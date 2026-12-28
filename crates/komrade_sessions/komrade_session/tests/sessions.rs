@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, FixedOffset, Utc};
+use komrade_agents::{AgentCli, ConversationId};
 use komrade_session::{
-    Answer, Bulletin, Called, Caller, ClientName, EndSessionError, EndShellsError, EnterLobby,
-    FindSessionError, ForgetSessionsError, Input, LiveTerminal, LiveTerminals, Lobby,
-    OpenSessionError, OpenShellError, OpenTerminalError, Opened, OpenedShell, Output,
-    RefusedRequest, Request, Runs, Session, SessionStoreError, Sessions, SessionsEvent, Show,
-    ShowTerminalError, Sight, StartSession, StartSessionError, StartTerminal, StartTerminalError,
-    StartedBy, TerminalName, TerminalState, Ticket,
+    Answer, Bulletin, Called, Caller, ClientName, Conversation, EndSessionError, EndShellsError,
+    EnterLobby, FindSessionError, ForgetSessionsError, Input, KeepConversationError, LiveTerminal,
+    LiveTerminals, Lobby, OpenSessionError, OpenShellError, OpenTerminalError, Opened, OpenedShell,
+    Output, RefusedRequest, Request, Runs, Session, SessionStoreError, Sessions, SessionsEvent,
+    Show, ShowTerminalError, Sight, StartSession, StartSessionError, StartTerminal,
+    StartTerminalError, StartedBy, TerminalName, TerminalState, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -980,6 +981,45 @@ fn forgetting_a_session_that_is_not_known_forgets_none() {
 }
 
 #[test]
+fn the_conversation_of_a_session_is_kept_with_it_when_it_is_another_one() {
+    let plain = session("abc123", "fix-login");
+    let mut sessions = sessions(std::slice::from_ref(&plain), &[], &[]);
+    let conversation = Conversation {
+        cli: AgentCli::Claude,
+        id: ConversationId::new("7c41e0b2").unwrap(),
+    };
+    let keep = |id: &str| Request::KeepConversation {
+        id: id.into(),
+        conversation: conversation.clone(),
+    };
+    let kept = Session {
+        conversation: Some(conversation.clone()),
+        ..plain
+    };
+
+    assert_eq!(
+        ask(&mut sessions, keep("abc123")),
+        [Output::Save {
+            ticket: TICKET,
+            session: kept,
+        }]
+    );
+    assert_eq!(
+        saved(&mut sessions),
+        [answer(Answer::ConversationKept(Ok(())))]
+    );
+    assert_eq!(
+        ask(&mut sessions, keep("abc123")),
+        [answer(Answer::ConversationKept(Ok(())))]
+    );
+    let unknown = KeepConversationError::NotKnown { id: "e5f6".into() };
+    assert_eq!(
+        ask(&mut sessions, keep("e5f6")),
+        [answer(Answer::ConversationKept(Err(unknown)))]
+    );
+}
+
+#[test]
 fn orphaning_a_session_lets_go_of_its_owner() {
     let owned = Session {
         owner: Some("issue/42".into()),
@@ -1124,12 +1164,17 @@ fn a_restarted_terminal_whose_session_is_not_kept_says_that_it_runs() {
         now(),
     );
 
+    let running = Session {
+        terminal: Some(name("fix-login")),
+        ..session("abc123", "fix-login")
+    };
     assert_eq!(
         outputs,
         [answer(Answer::Opened(Err(
             OpenSessionError::RestartedNotKept {
                 name: name("fix-login"),
                 reason: "disk full".to_owned(),
+                session: Box::new(running),
             }
         )))]
     );

@@ -60,6 +60,13 @@ pub enum MockPtyCall {
         name: PtyName,
         to: PtyName,
     },
+    KeepKeysOut {
+        name: PtyName,
+        why: String,
+    },
+    LetKeysIn {
+        name: PtyName,
+    },
     Announce {
         name: PtyName,
         lines: Vec<String>,
@@ -633,6 +640,21 @@ impl Pty for MockPty {
         self.record(MockPtyCall::SendClientsTo {
             name: self.name.clone(),
             to: to.clone(),
+        });
+        Ok(())
+    }
+
+    fn keep_keys_out(&self, why: &str) -> Result<(), TypeError> {
+        self.record(MockPtyCall::KeepKeysOut {
+            name: self.name.clone(),
+            why: why.to_owned(),
+        });
+        Ok(())
+    }
+
+    fn let_keys_in(&self) -> Result<(), TypeError> {
+        self.record(MockPtyCall::LetKeysIn {
+            name: self.name.clone(),
         });
         Ok(())
     }

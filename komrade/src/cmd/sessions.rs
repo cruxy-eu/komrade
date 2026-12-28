@@ -214,6 +214,7 @@ mod tests {
             prompt: (!prompt.is_empty()).then(|| prompt.into()),
             started_at: "2026-12-23T09:15:00Z".parse().unwrap(),
             agent: None,
+            conversation: None,
         }
     }
 

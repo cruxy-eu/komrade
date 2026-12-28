@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{SessionId, SessionName};
 
+use crate::agent::Conversation;
 use crate::owner::Owner;
 use crate::place::Place;
 use crate::terminal::TerminalName;
@@ -39,6 +40,8 @@ pub struct Session {
     pub name: Option<SessionName>,
     /// Who started it. Starting again with the same owner gives this session.
     pub owner: Option<Owner>,
+    /// The last conversation of an agent that ran in it. The agent goes on with it when the terminal starts again.
+    pub conversation: Option<Conversation>,
 }
 
 impl Session {
@@ -107,6 +110,7 @@ pub struct SessionBuilder {
     place: Place,
     name: Option<SessionName>,
     owner: Option<Owner>,
+    conversation: Option<Conversation>,
 }
 
 impl SessionBuilder {
@@ -165,6 +169,11 @@ impl SessionBuilder {
         self
     }
 
+    pub fn conversation(mut self, conversation: Conversation) -> Self {
+        self.conversation = Some(conversation);
+        self
+    }
+
     /// The session.
     ///
     /// # Panics
@@ -183,6 +192,7 @@ impl SessionBuilder {
             place: self.place,
             name: self.name,
             owner: self.owner,
+            conversation: self.conversation,
         }
     }
 }

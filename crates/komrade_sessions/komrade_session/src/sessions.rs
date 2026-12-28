@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 
+use crate::agent::Conversation;
 use crate::contracts::{
     EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, Show,
     ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow,
@@ -176,6 +177,11 @@ pub enum Request {
     KeepPlaces,
     /// Let go of who started a session, so it lives on as a plain one.
     Orphan { id: SessionId },
+    /// Keep which conversation the agent of a session was in last.
+    KeepConversation {
+        id: SessionId,
+        conversation: Conversation,
+    },
 }
 
 /// What a session that starts is called, and where it lives.
@@ -292,6 +298,7 @@ pub enum Answer {
     EndedAll(Result<Vec<Session>, EndAllError>),
     PlacesKept(Result<(), KeepPlacesError>),
     Orphaned(Result<Session, OrphanSessionError>),
+    ConversationKept(Result<(), KeepConversationError>),
     /// The request was not taken.
     Refused(RefusedRequest),
 }
@@ -411,7 +418,11 @@ pub enum OpenSessionError {
     #[error(
         "the terminal `{name}` was started again, and the session that names it could not be kept: {reason}"
     )]
-    RestartedNotKept { name: TerminalName, reason: String },
+    RestartedNotKept {
+        name: TerminalName,
+        reason: String,
+        session: Box<Session>,
+    },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown {
         name: TerminalName,
@@ -584,6 +595,14 @@ pub enum OrphanSessionError {
     NotSaved { id: SessionId, reason: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeepConversationError {
+    #[error("no session has the ID `{id}`")]
+    NotKnown { id: SessionId },
+    #[error("the session `{id}` could not be kept: {reason}")]
+    NotSaved { id: SessionId, reason: String },
+}
+
 /// What a request comes to when it is asked: steps to take, or an answer at once.
 enum Plan {
     Steps(Box<Pending>),
@@ -657,6 +676,9 @@ enum About {
     },
     Orphan {
         session: Session,
+    },
+    KeepConversation {
+        id: SessionId,
     },
 }
 
@@ -979,6 +1001,9 @@ impl Sessions {
             } => self.end_all_of(workspace, &going, &caller),
             Request::KeepPlaces => self.keep_places(),
             Request::Orphan { id } => self.orphan(&id),
+            Request::KeepConversation { id, conversation } => {
+                self.keep_conversation(id, conversation)
+            }
         };
         match planned {
             Plan::Steps(pending) => {
@@ -1242,6 +1267,7 @@ impl Sessions {
             place,
             name: own_name,
             owner: start.owner,
+            conversation: None,
         };
         let mut steps = vec![
             Step::Save(session.clone()),
@@ -1423,6 +1449,24 @@ impl Sessions {
             },
             [Step::Save(orphaned)],
         ))
+    }
+
+    fn keep_conversation(&self, id: SessionId, conversation: Conversation) -> Plan {
+        let kept = |result| Plan::answer(Answer::ConversationKept(result));
+        match self.record(&id) {
+            None => kept(Err(KeepConversationError::NotKnown { id })),
+            Some(session) if session.conversation.as_ref() == Some(&conversation) => kept(Ok(())),
+            Some(session) => {
+                let session = Session {
+                    conversation: Some(conversation),
+                    ..session.clone()
+                };
+                Plan::steps(Pending::of(
+                    About::KeepConversation { id },
+                    [Step::Save(session)],
+                ))
+            }
+        }
     }
 
     fn record(&self, id: &SessionId) -> Option<&Session> {
@@ -1709,6 +1753,7 @@ impl About {
                 })))]
             }
             About::Orphan { session } => vec![answer(Answer::Orphaned(Ok(session)))],
+            About::KeepConversation { .. } => vec![answer(Answer::ConversationKept(Ok(())))],
         }
     }
 
@@ -1751,6 +1796,7 @@ impl About {
                     OpenSessionError::RestartedNotKept {
                         name: opened.session().terminal(),
                         reason,
+                        session: Box::new(opened.session().clone()),
                     },
                 )))]
             }
@@ -1861,6 +1907,10 @@ impl About {
                 outputs
             }
             (about @ About::KeepPlaces { .. }, _) => about.succeeded(ticket),
+            (About::KeepConversation { id }, _) => {
+                let error = KeepConversationError::NotSaved { id, reason };
+                vec![answer(Answer::ConversationKept(Err(error)))]
+            }
             (About::Orphan { session }, _) => {
                 vec![answer(Answer::Orphaned(Err(
                     OrphanSessionError::NotSaved {

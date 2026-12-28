@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{AgentEvent, AgentState, BlockedOn, PluginFile, Speaker};
+use crate::{AgentEvent, AgentState, BlockedOn, ConversationId, PluginFile, Speaker};
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for. It
 /// holds a hook in the background to no `timeout`, so those name none: `komrade hook` ends itself.
@@ -34,6 +34,10 @@ pub fn brief(brief: &str) -> Vec<OsString> {
     vec!["--".into(), brief.into()]
 }
 
+pub fn resume(conversation: &ConversationId) -> Vec<OsString> {
+    vec!["--resume".into(), conversation.as_str().into()]
+}
+
 /// `claude update` is a command, and `claude udpate` is refused as one that was mistyped. That two dashes change this
 /// is not documented.
 pub fn may_be_a_command(brief: &str) -> bool {
@@ -49,6 +53,8 @@ const ASKS_ME: &str = "AskUserQuestion";
 #[derive(Deserialize)]
 struct Told {
     hook_event_name: String,
+    /// The conversation. Claude Code calls it a session.
+    session_id: Option<String>,
     /// The subagent that the hook runs in.
     agent_id: Option<String>,
     tool_name: Option<String>,
@@ -91,6 +97,18 @@ impl Told {
         let mut tasks = self.background_tasks.iter().flatten();
         tasks.any(|task| matches!(task.r#type.as_deref(), Some("subagent" | "workflow")))
     }
+}
+
+/// One that begins has nothing in it before my first prompt, and that such a conversation can be resumed is not
+/// documented. So the start of a session names one only when it was resumed.
+pub fn read_conversation(input: &str) -> Option<ConversationId> {
+    let told: Told = serde_json::from_str(input).ok()?;
+    let is_of_a_subagent = told.is_of_a_subagent() || told.hook_event_name == "SubagentStop";
+    let begins = told.hook_event_name == "SessionStart" && told.source.as_deref() != Some("resume");
+    if is_of_a_subagent || begins {
+        return None;
+    }
+    ConversationId::new(&told.session_id?).ok()
 }
 
 pub fn read_hook(input: &str) -> Option<AgentEvent> {
@@ -224,6 +242,35 @@ mod tests {
             assert_eq!(state(event, more), after, "{event}{more}");
         }
         assert_eq!(read_hook("no JSON"), None);
+    }
+
+    #[test]
+    fn a_conversation_is_named_once_something_was_said_in_it() {
+        let named = |event: &str, more: &str| {
+            let input =
+                format!(r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2"{more} }}"#);
+            read_conversation(&input).is_some()
+        };
+        for (event, more, is_named) in [
+            ("SessionStart", r#", "source": "startup""#, false),
+            ("SessionStart", r#", "source": "clear""#, false),
+            ("SessionStart", r#", "source": "fork""#, false),
+            ("SessionStart", r#", "source": "resume""#, true),
+            ("UserPromptSubmit", "", true),
+            ("Stop", "", true),
+            ("PostToolUse", r#", "agent_id": "a7""#, false),
+            ("SubagentStop", "", false),
+        ] {
+            assert_eq!(named(event, more), is_named, "{event}{more}");
+        }
+        for input in [
+            r#"{ "hook_event_name": "Stop" }"#,
+            r#"{ "hook_event_name": "Stop", "session_id": "--bg" }"#,
+        ] {
+            assert_eq!(read_conversation(input), None, "{input}");
+        }
+        let id = ConversationId::new("7c41e0b2").unwrap();
+        assert_eq!(resume(&id), ["--resume", "7c41e0b2"]);
     }
 
     #[test]

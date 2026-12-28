@@ -3,10 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
+use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 use komrade_kernel::SessionId;
 use komrade_machine::agent_files::AgentFiles;
-use komrade_session::{AgentReport, AgentRun, AgentStanding, Moment};
+use komrade_session::{AgentReport, AgentRun, AgentStanding, Conversation, Moment};
 use komrade_sessions_api as api;
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
@@ -16,6 +16,8 @@ pub(crate) struct AgentsSeen {
     /// `None` when nothing is left anywhere, as in a test.
     files: Option<AgentFiles>,
     known: Mutex<BTreeMap<SessionId, AgentStanding>>,
+    /// The conversation that is kept with each session, as far as this daemon saw it there.
+    kept: Mutex<BTreeMap<SessionId, Conversation>>,
 }
 
 impl AgentsSeen {
@@ -23,6 +25,7 @@ impl AgentsSeen {
         Self {
             files: Some(files),
             known: Mutex::default(),
+            kept: Mutex::default(),
         }
     }
 
@@ -59,18 +62,48 @@ impl AgentsSeen {
         }
     }
 
-    /// What the agent of each of `sessions` does, which are all there are, at `now`. It waits for the disk.
-    pub(crate) fn of_all(&self, sessions: &mut [api::Session], now: Moment) {
+    /// The conversation that the agent of `session` named last, as far as this daemon heard or read.
+    pub(crate) fn conversation(&self, session: &SessionId) -> Option<Conversation> {
+        self.known().get(session)?.conversation.clone()
+    }
+
+    /// The same, when it is not known to be kept with `session`.
+    pub(crate) fn unkept(&self, session: &SessionId) -> Option<Conversation> {
+        let last = self.conversation(session)?;
+        (self.kept_ones().get(session) != Some(&last)).then_some(last)
+    }
+
+    /// `conversation` is kept with `session` now.
+    pub(crate) fn kept(&self, session: SessionId, conversation: Conversation) {
+        self.kept_ones().insert(session, conversation);
+    }
+
+    /// What the agent of each of `sessions` does, which are all there are, at `now`, and its last conversation. Returns
+    /// those with which another conversation is kept, or none. It waits for the disk.
+    pub(crate) fn of_all(&self, sessions: &mut [api::Session], now: Moment) -> Vec<SessionId> {
         let ids: BTreeSet<SessionId> = sessions.iter().map(|it| it.id.clone()).collect();
         if let Some(files) = &self.files
             && let Err(error) = files.keep_only(&ids)
         {
             tracing::warn!(%error, "what the agent of a session that ended left behind stays");
         }
+        let mut unkept = Vec::new();
         for session in sessions {
             session.agent = self.of(&session.id, now);
+            let Some(last) = self.conversation(&session.id) else {
+                continue;
+            };
+            let told = conversation_to(&last);
+            if session.conversation.as_ref() == Some(&told) {
+                self.kept(session.id.clone(), last);
+            } else {
+                session.conversation = Some(told);
+                unkept.push(session.id.clone());
+            }
         }
         self.known().retain(|id, _| ids.contains(id));
+        self.kept_ones().retain(|id, _| ids.contains(id));
+        unkept
     }
 
     fn of(&self, session: &SessionId, now: Moment) -> Option<api::Agent> {
@@ -108,6 +141,10 @@ impl AgentsSeen {
         })
     }
 
+    fn kept_ones(&self) -> MutexGuard<'_, BTreeMap<SessionId, Conversation>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn known(&self) -> MutexGuard<'_, BTreeMap<SessionId, AgentStanding>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -123,6 +160,10 @@ pub(crate) fn report_from(report: api::ReportAgent) -> Option<(SessionId, AgentR
             at: report.at,
             order: report.order,
         },
+        // Whatever is no ID of one is left out, and the rest still counts.
+        conversation: report
+            .conversation
+            .and_then(|id| ConversationId::new(&id).ok()),
         event: match report.event {
             api::AgentEvent::Started => AgentEvent::Started,
             api::AgentEvent::Became { status, who } => AgentEvent::Became {
@@ -146,6 +187,13 @@ pub(crate) fn cli_from(cli: api::AgentCli) -> Option<AgentCli> {
     match cli {
         api::AgentCli::Claude => Some(AgentCli::Claude),
         api::AgentCli::Unknown => None,
+    }
+}
+
+pub(crate) fn conversation_to(conversation: &Conversation) -> api::Conversation {
+    api::Conversation {
+        cli: cli_to(conversation.cli),
+        id: conversation.id.as_str().to_owned(),
     }
 }
 
@@ -212,6 +260,7 @@ mod tests {
             run: AgentRun::new("one"),
             process: None,
             moment: at(second),
+            conversation: None,
             event,
         }
     }

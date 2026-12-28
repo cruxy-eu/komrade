@@ -28,9 +28,9 @@ pub use komrade_control_api::StreamMessage;
 pub use komrade_control_client::{Received, SubjectStreamError, WriteError};
 pub use komrade_sessions_api::{
     Agent, AgentCli, AgentEvent, AgentStartTaken, AgentState, AgentToStart, BlockedOn, Caller,
-    ClientName, ClientNameError, CommandLine, CommandLineError, EndSession, EndSessionError,
-    EndSessionWithWorktree, FirstMessage, FirstMessageError, KomradeName, Lobby, ModelName,
-    ModelNameError, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
+    ClientName, ClientNameError, CommandLine, CommandLineError, Conversation, EndSession,
+    EndSessionError, EndSessionWithWorktree, FirstMessage, FirstMessageError, KomradeName, Lobby,
+    ModelName, ModelNameError, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,

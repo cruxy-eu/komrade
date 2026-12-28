@@ -43,8 +43,8 @@ use komrade_control_api::Feature;
 pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
 pub use agent::{
-    Agent, AgentCli, AgentEvent, AgentState, BlockedOn, ReportAgent, ReportAgentError, Reported,
-    Speaker,
+    Agent, AgentCli, AgentEvent, AgentState, BlockedOn, Conversation, ReportAgent,
+    ReportAgentError, Reported, Speaker,
 };
 pub use agent_start::{
     AgentStartTaken, AgentToStart, FirstMessage, FirstMessageError, ModelName, ModelNameError,

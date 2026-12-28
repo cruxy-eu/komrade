@@ -81,7 +81,18 @@ pub struct ReportAgent {
     pub at: Timestamp,
     /// When it happened, by a clock of the machine that nobody sets. A report that a later one overtook changes nothing.
     pub order: u64,
+    /// What the agent CLI calls the conversation that it is in, once something was said in it. What was said is not here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
     pub event: AgentEvent,
+}
+
+/// A conversation that an agent CLI can go on with: `{ "cli": "claude", "id": "7c41e0b2" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    pub cli: AgentCli,
+    /// What the agent CLI calls it.
+    pub id: String,
 }
 
 /// What happened to an agent.

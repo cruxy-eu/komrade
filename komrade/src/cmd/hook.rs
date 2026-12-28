@@ -88,7 +88,8 @@ async fn say(cli: AgentCli, moment: Moment) -> Option<()> {
         let mut told = String::new();
         std::io::stdin().read_to_string(&mut told).map(|_| told)
     });
-    let event = cli.read_hook(&told.await.ok()?.ok()?)?;
+    let told = told.await.ok()?.ok()?;
+    let event = cli.read_hook(&told)?;
     let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
     let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket);
     let report = AgentReport {
@@ -96,6 +97,7 @@ async fn say(cli: AgentCli, moment: Moment) -> Option<()> {
         run,
         process,
         moment,
+        conversation: cli.read_conversation(&told),
         event,
     };
     reports.send(SessionId::from(session), report).await;

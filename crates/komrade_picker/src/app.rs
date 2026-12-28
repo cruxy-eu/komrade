@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// What the user picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    Open(Session),
+    Open(Box<Session>),
     /// Open my shell in the worktree at this path, which has no session.
     OpenWorktree(PathBuf),
     /// Open the tmux session of this name, which is no session of komrade's.
@@ -873,9 +873,9 @@ impl App {
 
     fn activate(&mut self) -> Option<Choice> {
         match self.selected_row()? {
-            Row::Session { session, .. } => {
-                Some(Choice::Open(self.sessions[session].session.clone()))
-            }
+            Row::Session { session, .. } => Some(Choice::Open(Box::new(
+                self.sessions[session].session.clone(),
+            ))),
             Row::Worktree { worktree, .. } => {
                 Some(Choice::OpenWorktree(self.worktrees[worktree].path.clone()))
             }
@@ -1311,7 +1311,7 @@ impl App {
                 self.mode = Mode::Normal;
                 None
             }
-            Key::Enter if made.is_some() => made.clone().map(Choice::Open),
+            Key::Enter if made.is_some() => made.clone().map(|made| Choice::Open(Box::new(made))),
             Key::Enter => {
                 let prompt = input.trim().to_string();
                 if prompt.is_empty() {
@@ -1489,6 +1489,7 @@ mod tests {
             prompt: Some(prompt.to_string()),
             started_at: Default::default(),
             agent: None,
+            conversation: None,
         })
     }
 

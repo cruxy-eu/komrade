@@ -149,7 +149,7 @@ pub struct AliveWindow {
 
 /// Factory for creating and reconnecting to PTY sessions.
 pub trait PtyBackend: Debug + Send + Sync {
-    type Pty: Pty;
+    type Pty: Pty + Send + 'static;
 
     /// Spawn a command in a detached PTY session called `name`, returning a handle.
     fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;
@@ -192,7 +192,16 @@ pub trait Pty: Debug {
     /// Type `line` as it is, and press Enter, in the pane that was its active one when this was first asked of the
     /// handle. Nothing is typed while no shell reads there, which is [`TypeError::NotReady`]: the shell would show the
     /// line twice or lose it, or something else would take it.
+    /// The keys that were [kept out](Self::keep_keys_out) come in again with the line, and not before it.
     fn type_line(&self, line: &str) -> Result<(), TypeError>;
+
+    /// Let no key into the pane that [`type_line`](Self::type_line) types in, so that nothing I type meanwhile is in
+    /// front of the line. They are lost, and the status line says `why`, unless the session has one of its own. They come
+    /// in again after some seconds, also when this program ends, and the status line is as it was.
+    fn keep_keys_out(&self, why: &str) -> Result<(), TypeError>;
+
+    /// Let the keys in again that were kept out.
+    fn let_keys_in(&self) -> Result<(), TypeError>;
 
     /// Show the session called `to` in every terminal client of the user that shows
     /// this session (for tmux: `switch-client -c` for each of its clients).

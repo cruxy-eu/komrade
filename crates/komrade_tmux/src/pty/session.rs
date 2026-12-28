@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -9,7 +10,7 @@ use komrade_pty::{
     RenameError, ScreenError, Sizing, StreamError, TypeError, WindowError, WindowState,
 };
 
-use crate::client::{Client, Execute, Operations};
+use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence};
 use crate::{Context, TmuxError, WindowId};
 
 use super::clients::Draws;
@@ -20,6 +21,9 @@ use super::{TmuxSession, TmuxStream, clients, exact};
 /// How long a program that the shell runs in its own group is taken for one that asks something. After that it is
 /// taken for one in the background, which may run for ever.
 const CHILD_MAY_ASK_FOR: Duration = Duration::from_secs(2);
+
+/// When tmux itself lets keys into a pane again that they were kept out of: whoever kept them out may be gone.
+const KEYS_KEPT_OUT_FOR: Duration = Duration::from_secs(15);
 
 /// Handle to a komrade session running as a tmux session.
 pub struct TmuxPty<C: Context> {
@@ -33,6 +37,8 @@ pub struct TmuxPty<C: Context> {
     child_since: Mutex<Option<Instant>>,
     /// How long that keeps it: [`CHILD_MAY_ASK_FOR`], but in a test.
     child_may_ask_for: Duration,
+    /// Set once the status line of the session says why no key reaches the pane.
+    says_why: OnceLock<()>,
     ctx: Arc<C>,
 }
 
@@ -55,6 +61,7 @@ impl<C: Context> TmuxPty<C> {
             in_front,
             child_since: Mutex::default(),
             child_may_ask_for: CHILD_MAY_ASK_FOR,
+            says_why: OnceLock::new(),
             name,
             ctx,
         }
@@ -69,12 +76,37 @@ impl<C: Context> TmuxPty<C> {
             in_front,
             child_since: Mutex::default(),
             child_may_ask_for: CHILD_MAY_ASK_FOR,
+            says_why: OnceLock::new(),
             ctx,
         }
     }
 
     fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
+    }
+
+    /// The commands that let keys into `pane` again, and give the session back the status line that I configured.
+    fn keys_in(&self, pane: &str) -> Sequence<'_, C::Backend> {
+        let client = Client::with_backend(self.ctx.backend());
+        let sequence = Sequence::new(self.ctx.backend());
+        let sequence = sequence.then(&client.select_pane(PaneInput::On).target(pane));
+        if self.says_why.get().is_none() {
+            return sequence;
+        }
+        let as_configured = |option| client.set_option(option).unset().target(pane);
+        sequence
+            .then(&as_configured("status"))
+            .then(&as_configured("status-format"))
+    }
+
+    /// Whether the session has a status line of its own, which a hook of mine may have given it.
+    fn has_its_own_status(&self) -> Result<bool, TmuxError> {
+        let own = self
+            .client()
+            .show_options()
+            .target(&self.target)
+            .execute()?;
+        Ok(own.lines.iter().any(|line| line.starts_with("status")))
     }
 
     /// What the active pane of its current window shows.
@@ -158,6 +190,30 @@ fn not_typed(error: impl fmt::Display) -> TypeError {
     TypeError::NotTyped {
         reason: error.to_string(),
     }
+}
+
+/// The line of `sh` with which the server runs `commands` by the program `tmux`, when `pane` takes no keys by then. It
+/// says nothing, because tmux would show me that.
+fn if_still_kept_out(tmux: &Path, pane: &str, commands: &str) -> String {
+    let tmux = tmux.to_string_lossy().replace('\'', r"'\''");
+    let tmux = tmux.replace('#', "##");
+    format!(
+        "'{tmux}' -S #{{q:socket_path}} if-shell -F -t '{pane}' '##{{pane_input_off}}' '{commands}' >/dev/null 2>&1 || :"
+    )
+}
+
+/// The first line of a status line that says `line`.
+fn stressed(line: &str) -> String {
+    format!("#[reverse,bold] {} #[default]", line.replace('#', "##"))
+}
+
+/// Where `program` is, for a server that may have another `PATH`.
+fn on_the_path(program: &OsStr) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(program))
+        .find(|file| file.is_file())
+        .unwrap_or_else(|| program.into())
 }
 
 /// `text` as tmux reads it back. A `;` at the end of an argument ends a tmux command, unless a `\` is before it.
@@ -253,19 +309,46 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         if !self.is_ready(pane)? {
             bail!(TypeError::NotReady);
         }
-        self.client()
-            .send_keys()
-            .target(&pane.id)
-            .literal()
-            .key(&as_one_argument(line))
+        let client = self.client();
+        let text = client.send_keys().target(&pane.id).literal();
+        self.keys_in(&pane.id)
+            .then(&text.key(&as_one_argument(line)))
+            .then(&client.send_keys().target(&pane.id).key("Enter"))
             .execute()
             .map_err(not_typed)?;
-        self.client()
-            .send_keys()
-            .target(&pane.id)
-            .key("Enter")
+        Ok(())
+    }
+
+    fn keep_keys_out(&self, why: &str) -> exn::Result<(), TypeError> {
+        let pane = &self.pane()?.id;
+        if !self.has_its_own_status().map_err(not_typed)? {
+            let _ = self.says_why.set(());
+        }
+        let keys_in = self.keys_in(pane);
+        let commands: Vec<String> = keys_in.args().to_vec();
+        let tmux = self.ctx.backend().command(&keys_in);
+        let tmux = on_the_path(tmux.get_program());
+        let forgotten = if_still_kept_out(&tmux, pane, &commands.join(" "));
+        let client = self.client();
+        // No key is kept out unless the server is sure to let them in again.
+        let mut commands = Sequence::new(self.ctx.backend())
+            .then(&client.run_later(KEYS_KEPT_OUT_FOR, &forgotten));
+        if self.says_why.get().is_some() {
+            let status = |option| client.set_option(option).target(pane);
+            commands = commands
+                .then(&status("status").value("on"))
+                .then(&status("status-format[0]").value(&stressed(why)));
+        }
+        commands
+            .then(&client.select_pane(PaneInput::Off).target(pane))
             .execute()
             .map_err(not_typed)?;
+        Ok(())
+    }
+
+    fn let_keys_in(&self) -> exn::Result<(), TypeError> {
+        let pane = &self.pane()?.id;
+        self.keys_in(pane).execute().map_err(not_typed)?;
         Ok(())
     }
 
@@ -297,11 +380,10 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             },
         )];
         for (index, line) in lines.iter().enumerate() {
-            let escaped = line.replace('#', "##");
             let styled = if index == 0 {
-                format!("#[reverse,bold] {escaped} #[default]")
+                stressed(line)
             } else {
-                format!(" {escaped}")
+                format!(" {}", line.replace('#', "##"))
             };
             options.push((format!("status-format[{index}]"), styled));
         }
@@ -522,8 +604,12 @@ mod tests {
                 vec![
                     vec!["display-message", "-p", "-t", "=fix-login:", format],
                     vec!["display-message", "-p", "-t", "%3", "#{pane_in_mode}"],
-                    vec!["send-keys", "-l", "-t", "%3", "--", sent],
-                    vec!["send-keys", "-t", "%3", "Enter"],
+                    [
+                        &["select-pane", "-e", "-t", "%3", ";"][..],
+                        &["send-keys", "-l", "-t", "%3", "--", sent, ";"],
+                        &["send-keys", "-t", "%3", "Enter"],
+                    ]
+                    .concat(),
                 ]
             );
         }
@@ -543,8 +629,50 @@ mod tests {
         shell.reads_each_key();
         pty.type_line("npm run dev").unwrap();
         let calls = pty.ctx.backend().all_args();
-        assert_eq!(calls.len(), 4);
-        assert_eq!(calls[2][..4], ["send-keys", "-l", "-t", "%3"]);
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2][..4], ["select-pane", "-e", "-t", "%3"]);
+    }
+
+    #[test]
+    fn keys_are_kept_out_of_its_pane_until_it_is_let_go_of_or_forgotten() {
+        let shell = TestTty::new();
+        let mine = "select-pane -e -t %3";
+        let and_its_status =
+            "select-pane -e -t %3 ; set-option -u -t %3 status ; set-option -u -t %3 status-format";
+        // What the session has of its own stays.
+        for (own, lets_in) in [
+            ("@komrade_started session\n", and_its_status),
+            ("status off\n", mine),
+            ("status-format[0] mine\n", mine),
+        ] {
+            let pty = pty_saying(&shell, &[own, "", ""]);
+
+            pty.keep_keys_out("#1 starts").unwrap();
+            pty.let_keys_in().unwrap();
+
+            let calls = pty.ctx.backend().all_args();
+            let [.., out, let_in] = &calls[..] else {
+                panic!("{calls:?}");
+            };
+            assert_eq!(out[..4], ["run-shell", "-b", "-d", "15"]);
+            assert!(out[4].contains(&format!("'{lets_in}'")), "{out:?}");
+            let says = out.contains(&"#[reverse,bold] ##1 starts #[default]".to_owned());
+            assert_eq!(says, lets_in == and_its_status, "{out:?}");
+            let last = &out[out.len() - 5..];
+            assert_eq!(last, [";", "select-pane", "-d", "-t", "%3"]);
+            assert_eq!(let_in.join(" "), lets_in);
+        }
+    }
+
+    #[test]
+    fn the_server_lets_the_keys_in_with_the_same_tmux_on_its_own_socket() {
+        assert_eq!(
+            if_still_kept_out(Path::new("/it's #1/tmux"), "%3", "select-pane -e"),
+            r"'/it'\''s ##1/tmux' -S #{q:socket_path} if-shell -F -t '%3' '##{pane_input_off}' 'select-pane -e' >/dev/null 2>&1 || :"
+        );
+        assert!(on_the_path(OsStr::new("sh")).is_absolute());
+        let missing = OsStr::new("no-such-program");
+        assert_eq!(on_the_path(missing), Path::new(missing));
     }
 
     #[test]
@@ -558,8 +686,8 @@ mod tests {
         pty.type_line("npm run dev").unwrap();
 
         let calls = pty.ctx.backend().all_args();
-        let sent = calls.iter().filter(|call| call[0] == "send-keys");
-        assert_eq!(sent.count(), 2, "the line, and Enter");
+        let sent = calls.iter().filter(|call| call[0] == "select-pane");
+        assert_eq!(sent.count(), 1);
     }
 
     #[test]
@@ -603,8 +731,8 @@ mod tests {
         pty.type_line("npm run dev").unwrap();
 
         let calls = pty.ctx.backend().all_args();
-        let sent = calls.iter().filter(|call| call[0] == "send-keys");
-        assert_eq!(sent.count(), 2, "the line, and Enter");
+        let sent = calls.iter().filter(|call| call[0] == "select-pane");
+        assert_eq!(sent.count(), 1);
     }
 
     #[test]

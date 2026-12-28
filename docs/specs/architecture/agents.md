@@ -1,7 +1,7 @@
 # Agents, hooks and status
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list` and `komrade workspace list` are there, with [step B1](../plan.md#b1-hooks-and-status).
-The rest is the target: the token and the address, the model and the brief of a first session, resuming, the skill, mail, and any agent CLI but Claude Code.
+The rest is the target: the token and the address, the skill, mail, and any agent CLI but Claude Code.
 
 An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -71,6 +71,7 @@ The first ends in the same command, which asks the daemon for the model and the 
   It says in the terminal that the message is gone, and how I start the agent by hand.
 - **A shell that is slow to start is waited for**, ten seconds at most, and then nothing is typed.
   The refusal says so, and `komrade` says with it how I start the agent in that terminal.
+  What I type there meanwhile is [dropped](../domains/sessions.md#what-the-feature-serves), so that it never runs with the line.
 - **A question that the configuration of my shell asks can get the line as its answer**, as with [any command that is typed](../domains/sessions.md#what-the-feature-serves).
   The agent does not start then, and `start-session-with-agent` refuses ten seconds later, saying that something else may have read the line.
   When the question took its first letter alone, the shell may wait for the end of the quote: `Ctrl-C` ends that.
@@ -88,7 +89,7 @@ The first ends in the same command, which asks the daemon for the model and the 
   The terminal says that it was not delivered, and how I start the agent by hand.
   So it is too when `claude` itself stops at once, of which only `claude` says why.
 - **The model and the message are not kept.**
-  A session that is started again gets a plain shell, until resuming is built.
+  Which conversation the agent was in is: see [resuming](#resuming).
 
 - **`komrade agent` becomes the agent.**
   It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.
@@ -102,6 +103,58 @@ The first ends in the same command, which asks the daemon for the model and the 
   It is the same for every session.
 - **Its hooks work in a directory that Claude Code trusts.**
   Until I trusted one, Claude Code runs no hook there, and the session shows no status.
+
+### Resuming
+
+A session keeps the last conversation of its agent in the [archive](../domains/reviewing.md#the-archive): the agent CLI, and the ID that this gave the conversation, `session_id` in what Claude Code tells its hooks.
+Nothing that was said in it is kept.
+
+- **It is the last conversation in which something was said.**
+  Another prompt after `/clear`, after `/branch` or in a new `claude` of the same session names another one, and `/resume` does so at once.
+  One that begins with nothing said in it does not count, because Claude Code does not document that it can be resumed: until my next prompt the one before it stays.
+  A subagent names none.
+- **It is resumed when I open its session and the terminal is down**, and never by itself.
+
+  | What asks for it | What the daemon does |
+  |---|---|
+  | `T` in HQ, `komrade session open`, `komrade workspace open` and the picker in tmux: `open-terminal` | It starts the terminal, resumes in it, and shows it. |
+  | The same commands outside tmux, and showing a session that ended again in HQ: `start-terminal` | It starts the terminal and resumes in it. Whoever asked attaches to it then. |
+  | HQ that starts, shows a workspace or passes one, comes to the front, or finds its daemon again: the list and the stream of a terminal | Nothing: a stream of a terminal that is down says that the session ended, and starts none. |
+  | A daemon that starts, also after the machine did | Nothing: it lists the sessions that are down. |
+
+- **The line is typed in a terminal that was just started, once.**
+  The shell starts and is shown, and the daemon types `komrade agent claude --resume` in it, with the whole path as [above](#starting-an-agent).
+  The command becomes `claude --resume <id>`, so I see the conversation as I left it, and it waits for my prompt.
+  For a long one Claude Code can first ask "Resume this conversation?", and waits for my answer.
+  A terminal that started and could not be shown is typed in too, because the next open finds it running.
+- **Several opens at once give one agent.**
+  The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while the line is still to be typed.
+  A second `komrade agent` in a session with an agent refuses, whoever types it.
+- **A terminal that runs is shown as it is**, also when its agent exited.
+  `komrade agent claude --resume`, which I type there, goes on with the conversation, and `komrade agent claude` starts a new one.
+- **A plain shell is under the agent**: I leave the agent, and it is there.
+  A session that had no agent, or whose agent was never told anything, starts with the shell alone.
+- **komrade never starts a new conversation in place of one that is gone.**
+  The command says which conversation it goes on with, and how I start a new one, before it becomes `claude`.
+  Claude Code removes a conversation after 30 days, unless I set that otherwise; it then says that it found none, and exits, and the shell stays.
+- **When `claude` is not on the `PATH`, the terminal says so**, and the conversation stays kept.
+- **When the shell does not read what is typed within ten seconds, nothing is typed**, and the status line of that terminal says so in place of what it showed.
+  What I type there before the line comes is [dropped](../domains/sessions.md#what-the-feature-serves), so that it never runs with it.
+- **The directory of the session has to be there**, as for any terminal.
+  Claude Code finds a conversation by its ID from any directory, since 2.1.223.
+- **komrade does not hand the model again**, because Claude Code goes on with the one that the conversation had, also when I changed it with `/model`.
+  It restores the permission mode too, but not one that bypasses every permission.
+- **Arguments that I gave after `--` are not kept**, since they may hold anything.
+  Claude Code does not restore the likes of `--allowedTools`, `--add-dir`, `--mcp-config` and `--settings`, so I give them again: `komrade agent claude --resume -- <arguments>`.
+- **A conversation that is open elsewhere is resumed all the same**: in another session, after I resumed it there, or in a terminal of my own.
+  When the agent of another session may have it open, the command names that session before it becomes `claude`, and refuses nothing; of a terminal of my own komrade knows nothing.
+  Claude Code documents no refusal either.
+  Both then write into one conversation, neither sees what the other does, and what one of them said can be missing when I resume it later.
+  Claude Code has a notice that begins with "This conversation is also open in", and does not document when it shows it.
+  To go on with a copy, I type `komrade agent claude --resume -- --fork-session`.
+- **A conversation that runs in the background of Claude Code is attached to**, since 2.1.285.
+  With arguments that configure the session, Claude Code refuses instead, says how I open it, and exits, so the shell stays.
+  Whether `--plugin-dir`, which komrade always hands it, is one of those is not documented.
 
 What komrade hands the agent, in both cases:
 
@@ -131,8 +184,7 @@ What komrade hands the agent, in both cases:
   When `/background` moves the conversation out of the terminal, the session keeps the status it had until its `claude` says something or exits, and so it does while I look at a copy from there.
   A Claude Code that sets neither variable is not told from its copies.
 - **The agent's own session id is reported, never chosen.**
-  Its first hook event says the id the agent CLI gave its conversation, which is what resuming needs.
-  How a session is resumed is in [the sessions' domain](../domains/sessions.md#agent).
+  Its hook events say the id the agent CLI gave its conversation, which is what [resuming](#resuming) needs.
 
 ## `komrade hook`
 
@@ -149,7 +201,7 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
 
 - **What was said never leaves the hook.**
   An agent CLI hands its hooks my prompt, what a tool is called with, what it answered and what the agent said.
-  `komrade_agents` reads the state that follows from the event, and the ID of the subagent that it is about.
+  `komrade_agents` reads the state that follows from the event, the ID of the conversation, and that of the subagent that it is about.
   Only these go to the daemon and to disk, with the session, the start and the process of the agent, and the time, and nothing is logged.
 - **The hook decides nothing.**
   What a report changes is decided by `komrade_session`, and what to answer in the daemon, by the features the event concerns.
@@ -165,7 +217,7 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   The agent never waits on a daemon that is down.
 - **A hook leaves what is known in a file, before it tells the daemon.**
   The file is what a daemon reads that did not hear the hook, because it was down or started again since.
-  It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments and the IDs of subagents, and never counts over something that the daemon heard later.
+  It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and never counts over something that the daemon heard later.
   It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
 - **A hook answers fast.**
   Every hook but the waiter answers within a second or two, because the agent waits for it.

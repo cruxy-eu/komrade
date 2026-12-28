@@ -860,6 +860,7 @@ fn serve_sessions(
                 prompt: Some("Why the form fails".to_owned()),
                 started_at: nine(),
                 agent: None,
+                conversation: None,
             })
             .collect(),
         ..komrade_sessions_server::SessionsSeen::default()

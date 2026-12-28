@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
+use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 
 /// When something happened, on one machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,13 @@ impl AgentRun {
     }
 }
 
+/// A conversation of an agent CLI, which that can go on with later. Nothing that was said in it is here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub cli: AgentCli,
+    pub id: ConversationId,
+}
+
 /// That something happened to the agent of a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentReport {
@@ -39,6 +46,8 @@ pub struct AgentReport {
     /// The process of the agent that says it, when it is one that does.
     pub process: Option<u32>,
     pub moment: Moment,
+    /// The conversation that the agent was in, when this says it.
+    pub conversation: Option<ConversationId>,
     pub event: AgentEvent,
 }
 
@@ -93,6 +102,10 @@ pub struct AgentStanding {
     pub ended: Option<u64>,
     /// The [`order`](Moment::order) of the last thing of all this.
     pub last: u64,
+    /// The last conversation that the agent itself named, or one before it in the same session.
+    pub conversation: Option<Conversation>,
+    /// The [`order`](Moment::order) of when it was named.
+    pub conversed: u64,
 }
 
 impl AgentStanding {
@@ -103,17 +116,27 @@ impl AgentStanding {
             run,
             process,
             moment,
+            conversation,
             event,
         } = report;
         let is_known = before.as_ref().is_some_and(|it| it.run == run);
         if event == AgentEvent::Started && !is_known {
-            return Some(Self::started(cli, run, moment.order));
+            return Some(Self {
+                conversation: before.and_then(|it| it.conversation),
+                ..Self::started(cli, run, moment.order)
+            });
         }
         let mut standing = before?;
         // The last hook of an agent may be overtaken by its exit, and still says what the agent finished.
         let is_late = standing.ended.is_some_and(|end| moment.order > end);
         if !is_known || is_late || !standing.is_said_by(process) {
             return Some(standing);
+        }
+        if let Some(id) = conversation
+            && moment.order > standing.conversed
+        {
+            standing.conversation = Some(Conversation { cli, id });
+            standing.conversed = moment.order;
         }
         match event {
             AgentEvent::Started => return Some(standing),
@@ -159,6 +182,8 @@ impl AgentStanding {
             alone: order,
             ended: None,
             last: order,
+            conversation: None,
+            conversed: 0,
         }
     }
 
@@ -293,6 +318,7 @@ mod tests {
             run: AgentRun::new("one"),
             process: Some(100),
             moment: moment(second),
+            conversation: None,
             event,
         }
     }
@@ -310,6 +336,37 @@ mod tests {
     fn status_of(standing: &AgentStanding) -> Option<(AgentState, i64)> {
         let status = standing.status()?;
         Some((status.state, status.since.timestamp()))
+    }
+
+    #[test]
+    fn the_last_conversation_that_the_agent_named_outlives_it() {
+        let named = |second, id: &str, run: &str| AgentReport {
+            run: AgentRun::new(run),
+            conversation: Some(ConversationId::new(id).unwrap()),
+            ..report(second, own(AgentState::Working))
+        };
+        let started = |second, run: &str| AgentReport {
+            run: AgentRun::new(run),
+            ..report(second, AgentEvent::Started)
+        };
+        let mut standing = None;
+        for (report, last) in [
+            (started(1, "one"), None),
+            (named(3, "b", "one"), Some("b")),
+            // It was overtaken by a later hook.
+            (named(2, "a", "one"), Some("b")),
+            (named(4, "c", "one"), Some("c")),
+            (report(5, AgentEvent::Ended), Some("c")),
+            // One that has nothing to say yet.
+            (started(6, "two"), Some("c")),
+            (named(7, "d", "one"), Some("c")),
+            (named(8, "e", "two"), Some("e")),
+        ] {
+            let said = format!("{report:?}");
+            standing = AgentStanding::after(standing, report);
+            let known = standing.as_ref().and_then(|it| it.conversation.as_ref());
+            assert_eq!(known.map(|it| it.id.as_str()), last, "{said}");
+        }
     }
 
     fn own(state: AgentState) -> AgentEvent {

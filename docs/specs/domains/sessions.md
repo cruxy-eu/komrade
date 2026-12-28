@@ -203,7 +203,9 @@ It is the session's occupant, or the session has none.
 - **When the agent exits, the session stays**, at the shell prompt.
   Its status becomes none, but done and error stay until I looked, and an agent can be started in it again.
 - **An agent is resumed where its CLI can resume.**
-  `komrade agent <cli>` in a session whose last agent ran that CLI offers to resume its conversation.
+  When the terminal of a session starts again, its agent goes on with the last conversation, over my shell.
+  `komrade agent <cli> --resume` does the same in a terminal that runs.
+  What happens when it cannot is in [resuming](../architecture/agents.md#resuming).
 - **Nothing is ever typed into my own shell.**
   Mail to a session with no agent waits until one starts there.
 
@@ -341,8 +343,13 @@ Those that are built are described in [the control plane](../architecture/contro
 - **The command waits until the shell reads what is typed**, which may take seconds with a configuration of its own.
   Until then the terminal itself would show the line, and the shell once more.
   tmux does not say when that is, so three things are asked: that the terminal of the pane hands on each key as it comes, as a line editor wants it; that the shell itself is in front there, and no program that it started; and that the pane is not in a mode of tmux, as while I scroll back.
+- **What I type in the terminal meanwhile is dropped.**
+  Otherwise it would stand in front of the command and run with it, and no key empties the line in every shell, with the keys of vi too.
+  So tmux takes no key for that pane until it types the command, in one step, and at most the ten seconds after which nothing is typed.
+  The status line of the terminal says so meanwhile, and is then again as I configured it; a session with a status line of its own keeps that, and says nothing.
+  The terminal opens again whatever ends meanwhile, the daemon and my own window included: before tmux drops a key, its server is told to take them again fifteen seconds later, and that needs nobody else.
 - **A question that the shell's own configuration asks can still get the command.**
-  In zsh, a program that my configuration starts and that asks something is waited for.
+  I cannot answer it before those ten seconds are over, and in zsh, where a program that asks is waited for, nothing is typed then.
   bash and fish run such a program in their own process group, where nothing tells it from a job in the background, as `sleep 1000 &` leaves one.
   So a program there only delays the command, by two seconds from when everything else is ready, and a question that stands longer than that gets it.
   When the shell itself asks by single keys, as `read -k` in zsh does, nothing tells that from its line editor: the first letter of the command answers, and the shell runs the rest.
@@ -355,7 +362,7 @@ Those that are built are described in [the control plane](../architecture/contro
   A session with an agent and no name is called after its CLI, `claude`.
   The answer comes once the agent starts, and a session whose agent did not start stays with its shell, as with a command.
 - **The command is not kept**: a session that is started again gets a plain shell.
-  [Step B1](../plan.md#b1-hooks-and-status) changes that for an agent, which goes on where it was.
+  An agent goes on [where it was](../architecture/agents.md#resuming).
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**
   `komrade session start` asks for one in a repository, also below the directory of a project: the worktree is listed there as discovered, and I may adopt it.
   It is made next to the checkout around the directory I am in.

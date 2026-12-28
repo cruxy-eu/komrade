@@ -161,6 +161,7 @@ fn free(
         prompt: prompt.map(str::to_owned),
         started_at,
         agent: None,
+        conversation: None,
     }
 }
 

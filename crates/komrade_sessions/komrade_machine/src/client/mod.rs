@@ -33,7 +33,8 @@ pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
 pub use terminal::{
-    EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn, TypeLineError,
+    EndShellsError, HeldTerminal, OpenShellError, OpenTerminalError, RunningSession, ShowIn,
+    TypeLineError,
 };
 
 mod list;
@@ -42,6 +43,8 @@ pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionE
 mod windows;
 pub use windows::SessionWindowError;
 
+mod conversation;
+pub use conversation::KeepConversationError;
 mod orphan;
 pub use orphan::OrphanSessionError;
 
@@ -417,14 +420,15 @@ impl<C: Context> Client<C> {
         terminal::attach_terminal(&self.context, name, size, sizing).await
     }
 
-    /// Type `line`, which is one line, in the terminal that is called `name`, and press Enter, once the shell in it
-    /// reads what is typed.
-    pub async fn type_line(
+    /// The terminal that is called `name` now, to type in. My keys do not reach it before that, and
+    /// its status line says `why`.
+    pub fn hold_terminal(
         &self,
         name: &komrade_session::TerminalName,
-        line: &str,
-    ) -> std::result::Result<(), TypeLineError> {
-        terminal::type_line(&self.context, name, line).await
+        why: &str,
+    ) -> std::result::Result<HeldTerminal<<C::Pty as komrade_pty::PtyBackend>::Pty>, TypeLineError>
+    {
+        terminal::hold_terminal(&self.context, name, why)
     }
 
     /// List the sessions, the newest first, with their status checks.
@@ -494,6 +498,15 @@ impl<C: Context> Client<C> {
         to: &str,
     ) -> std::result::Result<(), SessionWindowError> {
         windows::rename(&self.context, session, window, to)
+    }
+
+    /// Keep with the session `id` which conversation its agent was in last.
+    pub async fn keep_conversation(
+        &self,
+        id: SessionId,
+        conversation: komrade_session::Conversation,
+    ) -> std::result::Result<(), KeepConversationError> {
+        conversation::keep(&self.context, id, conversation).await
     }
 
     /// Orphan `session`: clear its owner, so it lives on as a plain session

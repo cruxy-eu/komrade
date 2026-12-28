@@ -1,4 +1,5 @@
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::prelude::*;
 
@@ -49,8 +50,11 @@ pub trait Operations<B: Backend> {
     fn rename_session(&self, new_name: &str) -> RenameSession<'_, B>;
     fn rename_window(&self, new_name: &str) -> RenameWindow<'_, B>;
     fn respawn_pane(&self, target: WindowId) -> RespawnPane<'_, B>;
+    fn run_later(&self, delay: Duration, command: &str) -> RunLater<'_, B>;
+    fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B>;
     fn select_window(&self) -> SelectWindow<'_, B>;
     fn send_keys(&self) -> SendKeys<'_, B>;
+    fn sequence(&self) -> Sequence<'_, B>;
     fn set_option(&self, option: &str) -> SetOption<'_, B>;
     fn show_options(&self) -> ShowOptions<'_, B>;
     fn split_window(&self) -> SplitWindow<'_, B>;
@@ -136,12 +140,24 @@ impl<B: Backend> Operations<B> for Client<B> {
         RespawnPane::new(&self.backend, target)
     }
 
+    fn run_later(&self, delay: Duration, command: &str) -> RunLater<'_, B> {
+        RunLater::new(&self.backend, delay, command)
+    }
+
+    fn select_pane(&self, input: PaneInput) -> SelectPane<'_, B> {
+        SelectPane::new(&self.backend, input)
+    }
+
     fn select_window(&self) -> SelectWindow<'_, B> {
         SelectWindow::new(&self.backend)
     }
 
     fn send_keys(&self) -> SendKeys<'_, B> {
         SendKeys::new(&self.backend)
+    }
+
+    fn sequence(&self) -> Sequence<'_, B> {
+        Sequence::new(&self.backend)
     }
 
     fn set_option(&self, option: &str) -> SetOption<'_, B> {

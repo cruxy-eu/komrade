@@ -6,16 +6,16 @@ use komrade_control_api::{AnyOperation, ByteSubject, Feature, Operation, Operati
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
     Agent, AgentCli, AgentEvent, AgentStartTaken, AgentState, AgentToStart, BlockedOn, Caller,
-    ClientName, CommandLine, EndSession, EndSessionError, EndSessionWithWorktree, FirstMessage,
-    Lobby, ModelName, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
-    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
-    RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionList,
-    SessionListChange, SessionTerminal, SessionTerminalName, SessionsOperation, Sizing, Speaker,
-    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell,
-    StartedTerminal, TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName,
-    TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView,
-    Window, WorkToLose,
+    ClientName, CommandLine, Conversation, EndSession, EndSessionError, EndSessionWithWorktree,
+    FirstMessage, Lobby, ModelName, NestedRepository, OpenTerminal, OpenTerminalError, Opened,
+    Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
+    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
+    SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionsOperation,
+    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
+    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
+    Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize,
+    TerminalSizeError, TerminalState, TerminalView, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -166,6 +166,7 @@ fn report(event: AgentEvent) -> ReportAgent {
         process: Some(31),
         at: "2026-12-28T09:15:00Z".parse().unwrap(),
         order: 81_250_000,
+        conversation: None,
         event,
     }
 }
@@ -185,6 +186,23 @@ fn a_report_says_what_happened_to_the_agent_of_a_session() {
             "at": "2026-12-28T09:15:00Z",
             "order": 81_250_000,
             "event": { "kind": "became", "status": { "state": "working" }, "who": { "helper": "a7" } },
+        }),
+    );
+    let named = ReportAgent {
+        conversation: Some("7c41e0b2".to_owned()),
+        ..report(AgentEvent::Opened)
+    };
+    is_written_as(
+        named,
+        json!({
+            "session": SESSION,
+            "cli": "claude",
+            "run": "1f-65a0",
+            "process": 31,
+            "at": "2026-12-28T09:15:00Z",
+            "order": 81_250_000,
+            "conversation": "7c41e0b2",
+            "event": { "kind": "opened" },
         }),
     );
     is_written_as(Speaker::Agent, json!("agent"));
@@ -732,6 +750,10 @@ fn list() -> SessionList {
                     },
                     since: "2026-12-23T09:20:00Z".parse().unwrap(),
                 }),
+                conversation: Some(Conversation {
+                    cli: AgentCli::Claude,
+                    id: "7c41e0b2".to_owned(),
+                }),
             },
             Session {
                 id: SessionId::from("e5f6a7b8"),
@@ -744,6 +766,7 @@ fn list() -> SessionList {
                 prompt: None,
                 started_at: "2026-12-22T17:00:00Z".parse().unwrap(),
                 agent: None,
+                conversation: None,
             },
         ],
         terminals: vec![Terminal {
@@ -785,6 +808,7 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
                         "status": { "state": "blocked", "on": "permission" },
                         "since": "2026-12-23T09:20:00Z",
                     },
+                    "conversation": { "cli": "claude", "id": "7c41e0b2" },
                 },
                 {
                     "id": "e5f6a7b8",

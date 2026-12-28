@@ -923,7 +923,7 @@ mod tests {
         picker.made(made.clone(), "no tmux client".to_owned());
         assert_eq!(picker.app.status.as_deref(), Some("no tmux client"));
         let opened = picker.handle(Input::Key(Key::Enter));
-        assert_eq!(opened, [Effect::Close(Choice::Open(made))]);
+        assert_eq!(opened, [Effect::Close(Choice::Open(Box::new(made)))]);
 
         press(&mut picker, " again");
         let other = picker.handle(Input::Key(Key::Enter));

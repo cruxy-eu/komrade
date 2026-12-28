@@ -544,6 +544,7 @@ mod tests {
             "komrade workspace start --agent claude fix it",
             "komrade session start fix-inbox --agent claude --model opus --brief --bg",
             "komrade agent claude --asked 5f0c",
+            "komrade agent claude --resume",
         ] {
             assert!(parse(line).is_ok(), "{line}");
         }
@@ -552,6 +553,7 @@ mod tests {
             "komrade session start fix-inbox --brief hello",
             "komrade start --agent claude --model --bg fix it",
             "komrade agent claude --asked 5f0c hello",
+            "komrade agent claude --asked 5f0c --resume",
             "komrade agent claude --asked",
         ] {
             assert!(parse(line).is_err(), "{line}");

@@ -1,4 +1,4 @@
-//! Streams of sessions on a tmux server of the test itself, which reads no configuration and ends with the test.
+//! Sessions on a tmux server of the test itself, which reads no configuration and ends with the test.
 //! tmux gets no environment but the way to its program, as from a daemon that the system starts.
 
 use std::path::Path;
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
     AttachError, Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed,
+    TypeError,
 };
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
 use komrade_tmux::{Context, TmuxConfig, TmuxPty, TmuxPtyBackend, TmuxStream};
@@ -109,6 +110,18 @@ impl Server {
     fn run(&self, args: &[&str]) {
         let ran = self.tmux.backend().command(&Line(args)).output().unwrap();
         assert!(ran.status.success(), "{args:?}: {ran:?}");
+    }
+
+    /// The options of its status line that `session` has of its own.
+    fn status_of(&self, session: &str) -> Vec<String> {
+        let own = Client::with_backend(self.tmux.backend())
+            .show_options()
+            .target(&format!("={session}:"))
+            .execute()
+            .unwrap();
+        let mut lines = own.lines;
+        lines.retain(|line| line.starts_with("status"));
+        lines
     }
 
     fn says(&self, session: &str, format: &str) -> String {
@@ -507,4 +520,105 @@ fn a_client_goes_when_the_daemon_is_killed() {
 
     until("the client is gone", || server.clients_of("fix").is_empty());
     assert!(server.session("fix").is_alive().unwrap());
+}
+
+/// Runs `shell` with a configuration of its own in `home`, which takes a second and may set the keys of vi.
+fn slow_shell(shell: &str, vi: Option<&str>, home: &Path) -> String {
+    let (file, start) = match shell {
+        "bash" => (".bashrc", "bash --rcfile \"$HOME/.bashrc\" -i"),
+        "zsh" => (".zshrc", "zsh -i"),
+        "fish" => (".config/fish/config.fish", "fish -i"),
+        other => panic!("{other} is not tried"),
+    };
+    let file = home.join(file);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let configuration = format!("sleep 1\n{}\n", vi.unwrap_or_default());
+    std::fs::write(file, configuration).unwrap();
+    // Ubuntu's own configuration of zsh may ask about the owners of its files.
+    let home = home.display();
+    format!(
+        "HOME='{home}' ZDOTDIR='{home}' skip_global_compinit=1; export HOME ZDOTDIR skip_global_compinit; exec {start}"
+    )
+}
+
+#[test]
+fn what_i_type_while_a_shell_starts_is_not_in_front_of_the_line_that_is_typed_for_me() {
+    let vi = [
+        ("bash", "set -o vi"),
+        ("zsh", "bindkey -v"),
+        ("fish", "fish_vi_key_bindings"),
+    ];
+    for (shell, keys_of_vi) in vi {
+        if Command::new(shell).arg("--version").output().is_err() {
+            assert!(std::env::var_os("CI").is_none(), "`{shell}` is not there");
+            continue;
+        }
+        for vi in [None, Some(keys_of_vi)] {
+            let server = Server::with(&["other"]);
+            let home = server.dir.path().join("home");
+            let start = slow_shell(shell, vi, &home);
+            let name = PtyName::new("shell");
+            let pty = server.sessions().spawn(&start, &name, &home).unwrap();
+            let is_there = |file: &str| home.join(file).exists();
+            let i_type = |keys: &[&str]| {
+                server.run(&[&["send-keys", "-t", "=shell:"], keys].concat());
+            };
+
+            pty.keep_keys_out("it starts").unwrap();
+            let status = server.status_of("shell").join("\n");
+            assert!(status.contains("it starts"), "{status}");
+            assert_eq!(server.says("shell", "#{pane_input_off}").trim(), "1");
+            i_type(&["touch wrong "]);
+            i_type(&["Escape"]);
+            until("the line is typed", || {
+                i_type(&["touch wrong "]);
+                match pty.type_line("touch right") {
+                    Ok(()) => true,
+                    Err(error) if matches!(*error, TypeError::NotReady) => false,
+                    Err(error) => panic!("{shell}: {error}"),
+                }
+            });
+
+            assert!(server.status_of("shell").is_empty());
+            until("the line runs", || is_there("right"));
+            assert!(!is_there("wrong"), "{shell}, {vi:?}");
+            assert_eq!(server.says("shell", "#{pane_input_off}").trim(), "0");
+            // What the line ran is over, and the shell takes my keys.
+            until("i type again", || {
+                i_type(&["touch after", "Enter"]);
+                is_there("after")
+            });
+        }
+    }
+}
+
+#[test]
+fn keys_that_nobody_lets_in_again_come_in_by_themselves() {
+    let server = Server::with(&["fix", "gone"]);
+    let gone = server.session("gone");
+    let session = server.session("fix");
+    // tmux may take it for the client of whoever keeps them out, and it closes before they come in.
+    let window = server.window("fix");
+
+    gone.keep_keys_out("it starts").unwrap();
+    session.keep_keys_out("it starts").unwrap();
+    gone.kill().unwrap();
+    drop(window);
+
+    let is_off = || server.says("fix", "#{pane_input_off}").trim() == "1";
+    assert!(is_off());
+    until("tmux lets them in", || !is_off());
+    until("it says so no more", || server.status_of("fix").is_empty());
+}
+
+#[test]
+fn a_status_line_that_a_session_has_of_its_own_stays() {
+    let server = Server::with(&["fix"]);
+    server.run(&["set-option", "-t", "=fix:", "status", "off"]);
+    let session = server.session("fix");
+
+    session.keep_keys_out("it starts").unwrap();
+    assert_eq!(server.status_of("fix"), ["status off"]);
+    session.let_keys_in().unwrap();
+    assert_eq!(server.status_of("fix"), ["status off"]);
 }

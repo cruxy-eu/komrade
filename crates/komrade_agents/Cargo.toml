@@ -10,3 +10,4 @@ description = "Each agent CLI that komrade knows, as data: what it is started wi
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
