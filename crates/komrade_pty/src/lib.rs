@@ -149,7 +149,7 @@ pub struct AliveWindow {
 
 /// Factory for creating and reconnecting to PTY sessions.
 pub trait PtyBackend: Debug + Send + Sync {
-    type Pty: Pty;
+    type Pty: Pty + Send + 'static;
 
     /// Spawn a command in a detached PTY session called `name`, returning a handle.
     fn spawn(&self, cmd: &str, name: &PtyName, cwd: &Path) -> Result<Self::Pty, SpawnError>;

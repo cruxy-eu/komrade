@@ -418,12 +418,18 @@ pub enum OpenSessionError {
     #[error(
         "the terminal `{name}` was started again, and the session that names it could not be kept: {reason}"
     )]
-    RestartedNotKept { name: TerminalName, reason: String },
+    RestartedNotKept {
+        name: TerminalName,
+        reason: String,
+        session: Box<Session>,
+    },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown {
         name: TerminalName,
         how: Show,
         reason: String,
+        /// What came of it before: it runs.
+        opened: Box<Opened>,
     },
 }
 
@@ -1757,11 +1763,12 @@ impl About {
     fn failed(self, ticket: Ticket, step: &Step, reason: String) -> Vec<Output> {
         let answer = |answer| Output::Answer { ticket, answer };
         match (self, step) {
-            (About::Open { .. }, Step::Show(name, how)) => {
+            (About::Open { opened }, Step::Show(name, how)) => {
                 vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {
                     name: name.clone(),
                     how: how.clone(),
                     reason,
+                    opened: Box::new(opened),
                 })))]
             }
             (About::OpenTerminal { name }, _) => {
@@ -1792,6 +1799,7 @@ impl About {
                     OpenSessionError::RestartedNotKept {
                         name: opened.session().terminal(),
                         reason,
+                        session: Box::new(opened.session().clone()),
                     },
                 )))]
             }

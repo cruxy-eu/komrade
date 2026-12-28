@@ -33,7 +33,8 @@ pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
 pub use terminal::{
-    EndShellsError, OpenShellError, OpenTerminalError, RunningSession, ShowIn, TypeLineError,
+    EndShellsError, HeldTerminal, OpenShellError, OpenTerminalError, RunningSession, ShowIn,
+    TypeLineError,
 };
 
 mod list;
@@ -426,7 +427,16 @@ impl<C: Context> Client<C> {
         name: &komrade_session::TerminalName,
         line: &str,
     ) -> std::result::Result<(), TypeLineError> {
-        terminal::type_line(&self.context, name, line).await
+        self.hold_terminal(name)?.type_line(line).await
+    }
+
+    /// The terminal that is called `name` now, to type in.
+    pub fn hold_terminal(
+        &self,
+        name: &komrade_session::TerminalName,
+    ) -> std::result::Result<HeldTerminal<<C::Pty as komrade_pty::PtyBackend>::Pty>, TypeLineError>
+    {
+        terminal::hold_terminal(&self.context, name)
     }
 
     /// List the sessions, the newest first, with their status checks.
@@ -505,15 +515,6 @@ impl<C: Context> Client<C> {
         conversation: komrade_session::Conversation,
     ) -> std::result::Result<(), KeepConversationError> {
         conversation::keep(&self.context, id, conversation).await
-    }
-
-    /// Show `lines` on the status line of the terminal that is called `name`, in place of what it shows.
-    pub async fn announce(
-        &self,
-        name: &komrade_session::TerminalName,
-        lines: &[String],
-    ) -> std::result::Result<(), komrade_session::AnnounceError> {
-        terminal::announce(&self.context, name, lines).await
     }
 
     /// Orphan `session`: clear its owner, so it lives on as a plain session

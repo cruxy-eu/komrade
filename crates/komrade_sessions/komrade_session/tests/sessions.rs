@@ -443,6 +443,9 @@ fn a_terminal_that_cannot_be_shown_says_how_it_was_to_be_shown() {
             name: name("fix-login"),
             how: Show::Attach,
             reason: "no client".to_owned(),
+            opened: Box::new(Opened::Shown {
+                session: session("abc123", "fix-login"),
+            }),
         })))]
     );
 }
@@ -1170,6 +1173,7 @@ fn a_restarted_terminal_whose_session_is_not_kept_says_that_it_runs() {
             OpenSessionError::RestartedNotKept {
                 name: name("fix-login"),
                 reason: "disk full".to_owned(),
+                session: Box::new(session("abc123", "fix-login")),
             }
         )))]
     );

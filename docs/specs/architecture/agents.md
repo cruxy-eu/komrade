@@ -112,9 +112,22 @@ Nothing that was said in it is kept.
   Another prompt after `/clear`, after `/branch` or in a new `claude` of the same session names another one, and `/resume` does so at once.
   One that begins with nothing said in it does not count, because Claude Code does not document that it can be resumed: until my next prompt the one before it stays.
   A subagent names none.
-- **It is resumed when the terminal of its session starts again**, whoever opens it: HQ, `komrade session open`, `komrade workspace open` or the picker.
+- **It is resumed when I open its session and the terminal is down**, and never by itself.
+
+  | What asks for it | What the daemon does |
+  |---|---|
+  | `T` in HQ, `komrade session open`, `komrade workspace open` and the picker in tmux: `open-terminal` | It starts the terminal, resumes in it, and shows it. |
+  | The same commands outside tmux, and showing a session that ended again in HQ: `start-terminal` | It starts the terminal and resumes in it. Whoever asked attaches to it then. |
+  | HQ that starts, shows a workspace or passes one, comes to the front, or finds its daemon again: the list and the stream of a terminal | Nothing: a stream of a terminal that is down says that the session ended, and starts none. |
+  | A daemon that starts, also after the machine did | Nothing: it lists the sessions that are down. |
+
+- **The line is typed in a terminal that was just started, once.**
   The shell starts and is shown, and the daemon types `komrade agent claude --resume` in it, with the whole path as [above](#starting-an-agent).
   The command becomes `claude --resume <id>`, so I see the conversation as I left it, and it waits for my prompt.
+  A terminal that started and could not be shown is typed in too, because the next open finds it running.
+- **Several opens at once give one agent.**
+  The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while the line is still to be typed.
+  A second `komrade agent` in a session with an agent refuses, whoever types it.
 - **A terminal that runs is shown as it is**, also when its agent exited.
   `komrade agent claude --resume`, which I type there, goes on with the conversation, and `komrade agent claude` starts a new one.
 - **A plain shell is under the agent**: I leave the agent, and it is there.
@@ -131,8 +144,14 @@ Nothing that was said in it is kept.
   It restores the permission mode too, but not one that bypasses every permission.
 - **Arguments that I gave after `--` are not kept**, since they may hold anything.
   Claude Code does not restore the likes of `--allowedTools`, `--add-dir`, `--mcp-config` and `--settings`, so I give them again: `komrade agent claude --resume -- <arguments>`.
-- **One conversation in two sessions is not prevented**, as when I `/resume` that of another session.
-  Claude Code then writes what both say into one conversation, and may lose some of it.
+- **A conversation that is open elsewhere is resumed all the same**: in another session, after I resumed it there, or in a terminal of my own.
+  komrade does not look for it, and Claude Code documents no refusal.
+  Both then write into one conversation, neither sees what the other does, and what one of them said can be missing when I resume it later.
+  Claude Code has a notice that begins with "This conversation is also open in", and does not document when it shows it.
+  To go on with a copy, I type `komrade agent claude --resume -- --fork-session`.
+- **A conversation that runs in the background of Claude Code is attached to**, since 2.1.285.
+  With arguments that configure the session, Claude Code refuses instead, says how I open it, and exits, so the shell stays.
+  Whether `--plugin-dir`, which komrade always hands it, is one of those is not documented.
 
 What komrade hands the agent, in both cases:
 

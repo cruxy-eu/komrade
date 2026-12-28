@@ -49,6 +49,9 @@ struct KeptConversation {
 #[serde(rename_all = "kebab-case")]
 enum KeptCli {
     Claude,
+    /// One that a newer build started.
+    #[serde(other)]
+    Unknown,
 }
 
 impl From<&Conversation> for KeptConversation {
@@ -63,11 +66,12 @@ impl From<&Conversation> for KeptConversation {
 }
 
 impl KeptConversation {
-    /// `None` when its ID is none: the session is worth more than its conversation.
+    /// `None` when this build cannot go on with it: the session is worth more than its conversation.
     fn read(self) -> Option<Conversation> {
         Some(Conversation {
             cli: match self.cli {
                 KeptCli::Claude => AgentCli::Claude,
+                KeptCli::Unknown => return None,
             },
             id: ConversationId::new(&self.id).ok()?,
         })
@@ -207,6 +211,19 @@ mod tests {
             let document = written(&session).to_string();
             assert_eq!(read("a1b2c3d4", &document), Ok(session));
         }
+    }
+
+    #[test]
+    fn a_document_of_a_newer_build_is_read_without_what_this_one_does_not_know() {
+        let mut document = written(&handed());
+        document["conversation"] = json!({ "cli": "another", "id": "7c41e0b2" });
+        document["something_newer"] = json!({ "id": "7c41e0b2" });
+        let session = Session {
+            conversation: None,
+            ..handed()
+        };
+
+        assert_eq!(read("a1b2c3d4", &document.to_string()), Ok(session));
     }
 
     #[test]

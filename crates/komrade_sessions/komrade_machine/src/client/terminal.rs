@@ -272,21 +272,17 @@ pub(in crate::client) async fn attach_terminal<C: Context>(
         .await
 }
 
-pub(in crate::client) async fn announce<C: Context>(
-    ctx: &C,
-    name: &TerminalName,
-    lines: &[String],
-) -> Result<(), AnnounceError> {
-    PtyTerminals::new(ctx.pty()).announce(name, lines).await
+/// One terminal that runs, and no other: also when it ends and another one gets its name.
+#[derive(Debug)]
+pub struct HeldTerminal<P> {
+    name: TerminalName,
+    pty: P,
 }
 
-/// Its pane is found once, so that the line goes nowhere else while the shell starts.
-#[tracing::instrument(skip_all, fields(%name))]
-pub(in crate::client) async fn type_line<C: Context>(
+pub(in crate::client) fn hold_terminal<C: Context>(
     ctx: &C,
     name: &TerminalName,
-    line: &str,
-) -> Result<(), TypeLineError> {
+) -> Result<HeldTerminal<<C::Pty as PtyBackend>::Pty>, TypeLineError> {
     let failed = |reason: String| TypeLineError {
         name: name.clone(),
         reason,
@@ -295,16 +291,47 @@ pub(in crate::client) async fn type_line<C: Context>(
     let pty = backend
         .connect(&pty_name(name))
         .map_err(|error| failed(error.to_string()))?;
-    // A look takes time too, so the time is what ends it, and not how many there were.
-    let began = Instant::now();
-    let until_it_reads = ConstantBuilder::default()
-        .with_delay(SHELL_LOOKED_AT_EVERY)
-        .without_max_times();
-    let typed = (|| async { pty.type_line(line) })
-        .retry(until_it_reads)
-        .when(|error| {
-            matches!(**error, TypeError::NotReady) && began.elapsed() < SHELL_READS_WITHIN
+    Ok(HeldTerminal {
+        name: name.clone(),
+        pty,
+    })
+}
+
+impl<P: Pty> HeldTerminal<P> {
+    /// Types `line`, which is one line, and presses Enter, once the shell in it reads what is typed. Its pane is found
+    /// once, so that the line goes nowhere else while the shell starts.
+    ///
+    /// # Errors
+    ///
+    /// [`TypeLineError`] when the terminal ended, or its shell did not read within ten seconds.
+    #[tracing::instrument(skip_all, fields(name = %self.name))]
+    pub async fn type_line(&self, line: &str) -> Result<(), TypeLineError> {
+        // A look takes time too, so the time is what ends it, and not how many there were.
+        let began = Instant::now();
+        let until_it_reads = ConstantBuilder::default()
+            .with_delay(SHELL_LOOKED_AT_EVERY)
+            .without_max_times();
+        let typed = (|| async { self.pty.type_line(line) })
+            .retry(until_it_reads)
+            .when(|error| {
+                matches!(**error, TypeError::NotReady) && began.elapsed() < SHELL_READS_WITHIN
+            })
+            .await;
+        typed.map_err(|error| TypeLineError {
+            name: self.name.clone(),
+            reason: error.to_string(),
         })
-        .await;
-    typed.map_err(|error| failed(error.to_string()))
+    }
+
+    /// Shows `lines` on its status line, in place of what that shows.
+    ///
+    /// # Errors
+    ///
+    /// [`AnnounceError`] when the terminal ended.
+    pub fn announce(&self, lines: &[String]) -> Result<(), AnnounceError> {
+        self.pty.announce(lines).map_err(|error| AnnounceError {
+            name: self.name.clone(),
+            reason: error.to_string(),
+        })
+    }
 }

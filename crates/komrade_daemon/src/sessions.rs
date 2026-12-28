@@ -11,8 +11,8 @@ use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
-    OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, ShowIn,
-    StartInDirectoryError, StartInDirectoryOpts,
+    OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, RunningSession,
+    ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
@@ -116,6 +116,66 @@ fn shell_in_going(directory: PathBuf) -> OpenShellError {
 
 /// Refuses to start the terminal of the session `id` again in a worktree that is `going`. One that runs is left to be
 /// shown.
+/// The terminal that opening a session started again, also when it could not be shown then, and the session.
+fn started_again(opened: &Result<RunningSession, OpenSessionError>) -> Option<&Session> {
+    let opened = match opened {
+        Ok(running) => &running.opened,
+        Err(OpenSessionError::Refused {
+            error: Refusal::NotShown { opened, .. },
+        }) => opened,
+        Err(OpenSessionError::Refused {
+            error: Refusal::RestartedNotKept { session, .. },
+        }) => return Some(session),
+        Err(_) => return None,
+    };
+    match opened {
+        OpenSessionOutput::Shown { .. } => None,
+        OpenSessionOutput::Restarted { session } => Some(session),
+    }
+}
+
+/// Has the agent of `session`, whose terminal was just started again, go on with its last conversation in the shell
+/// there. `komrade` is this program, as words of a shell.
+///
+/// It is for whoever changes the sessions at that moment, so each terminal that starts again is typed in once, and that
+/// one alone. Nobody waits for the shell.
+fn go_on<C: Context + Send + Sync + 'static>(
+    client: &Client<C>,
+    agents: &AgentsSeen,
+    komrade: Option<&str>,
+    session: &Session,
+) {
+    let last = agents.conversation(&session.id);
+    let last = last.or_else(|| session.conversation.clone());
+    let (Some(last), Some(komrade)) = (last, komrade) else {
+        return;
+    };
+    let not_there = "an agent does not go on with its conversation";
+    let terminal = match client.hold_terminal(&session.terminal()) {
+        Ok(terminal) => terminal,
+        Err(error) => {
+            tracing::warn!(%error, "{not_there}");
+            return;
+        }
+    };
+    let agent = format!("agent {} --resume", last.cli.name());
+    let line = format!("{komrade} {agent}");
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
+            return;
+        };
+        tracing::warn!(%error, "{not_there}");
+        let said = [
+            "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
+            format!("`komrade {agent}` does it."),
+        ];
+        if let Err(error) = terminal.announce(&said) {
+            tracing::warn!(%error, "and nothing says so in its terminal");
+        }
+    });
+}
+
 async fn check_not_going<C: Context>(
     going: &Going,
     client: &Client<C>,
@@ -364,39 +424,6 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     Err(error) => {
                         tracing::warn!(%error, "a conversation may be forgotten with this daemon");
                     }
-                }
-            });
-        });
-    }
-
-    /// Has the agent of a session whose terminal was started again go on with its last conversation, in the shell there.
-    /// Nobody waits for it: the shell is shown while it starts.
-    fn go_on(&self, opened: &OpenSessionOutput) {
-        let OpenSessionOutput::Restarted { session } = opened else {
-            return;
-        };
-        let last = self.agents.conversation(&session.id);
-        let last = last.or_else(|| session.conversation.clone());
-        let (Some(last), Some(komrade)) = (last, &self.komrade) else {
-            return;
-        };
-        let agent = format!("agent {} --resume", last.cli.name());
-        let line = format!("{komrade} {agent}");
-        let (client, terminal) = (Arc::clone(&self.client), session.terminal());
-        let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || {
-            runtime.block_on(async move {
-                let Err(error) = client.type_line(&terminal, &line).await else {
-                    return;
-                };
-                tracing::warn!(%error, "an agent does not go on with its conversation");
-                let said = [
-                    "The agent did not go on with its conversation: the shell was not ready."
-                        .to_owned(),
-                    format!("`komrade {agent}` does it."),
-                ];
-                if let Err(error) = client.announce(&terminal, &said).await {
-                    tracing::warn!(%error, "and nothing says so in its terminal");
                 }
             });
         });
@@ -683,15 +710,19 @@ where
         id: SessionId,
     ) -> Result<api::StartedTerminal, api::StartTerminalError> {
         let going = self.going.clone();
+        let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
         let running = self
             .change(move |client| async move {
                 check_not_going(&going, &client, &id).await?;
-                client.start_terminal(id).await
+                let started = client.start_terminal(id).await;
+                if let Some(session) = started_again(&started) {
+                    go_on(&client, &agents, komrade.as_deref(), session);
+                }
+                started
             })
             .await
             .map_err(|reason| api::StartTerminalError::NotStarted { reason })?
             .map_err(terminal_not_started)?;
-        self.go_on(&running.opened);
         Ok(api::StartedTerminal {
             outcome: match &running.opened {
                 OpenSessionOutput::Shown { .. } => api::TerminalOutcome::Ran,
@@ -739,21 +770,23 @@ where
             });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
-        let agents = Arc::clone(&self.agents);
+        let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
-                    let shown = client.show_session(id.clone(), show_in).await?;
-                    agents.look(&id, now());
-                    Ok(shown)
+                    let shown = client.show_session(id.clone(), show_in).await;
+                    if let Some(session) = started_again(&shown) {
+                        go_on(&client, &agents, komrade.as_deref(), session);
+                    }
+                    if shown.is_ok() {
+                        agents.look(&id, now());
+                    }
+                    shown
                 })
                 .await
                 .map_err(not_shown)?
-                .map(|running| {
-                    self.go_on(&running.opened);
-                    opened_as(&running.opened)
-                })
+                .map(|running| opened_as(&running.opened))
                 .map_err(session_not_shown),
             api::TerminalOf::Terminal { name } => self
                 .change(|client| async move {
@@ -1076,10 +1109,12 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
                     reason,
                 }
             }
-            Refusal::RestartedNotKept { name, reason } => api::StartTerminalError::StartedNotKept {
-                terminal: name.to_string(),
-                reason,
-            },
+            Refusal::RestartedNotKept { name, reason, .. } => {
+                api::StartTerminalError::StartedNotKept {
+                    terminal: name.to_string(),
+                    reason,
+                }
+            }
             Refusal::NotRestarted { reason, .. }
             | Refusal::TerminalsNotListed { reason, .. }
             | Refusal::NotShown { reason, .. } => api::StartTerminalError::NotStarted { reason },
@@ -1422,6 +1457,95 @@ pub(crate) mod tests {
             calls.iter().any(announced)
         })
         .await;
+    }
+
+    /// The agent of the session, whose terminal is down, was in a conversation.
+    async fn with_a_conversation(dir: &tempfile::TempDir) -> Machine {
+        let sessions = machine(dir, MockPtyBackend::new()).await;
+        let sessions = sessions.starting_agents_with("'/bin/komrade'");
+        let report = |order, conversation: Option<&str>, event| api::ReportAgent {
+            session: SessionId::from(SESSION),
+            cli: api::AgentCli::Claude,
+            run: "one".to_owned(),
+            process: None,
+            at: api::Timestamp::UNIX_EPOCH,
+            order,
+            conversation: conversation.map(str::to_owned),
+            event,
+        };
+        for report in [
+            report(1, None, api::AgentEvent::Started),
+            report(2, Some("7c41e0b2"), api::AgentEvent::Opened),
+        ] {
+            sessions.report_agent(report).await.unwrap();
+        }
+        sessions
+    }
+
+    #[tokio::test]
+    async fn no_agent_starts_unless_i_open_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let id = || SessionId::from(SESSION);
+
+        // What HQ does when it starts, shows a workspace, or finds the daemon again.
+        for sizing in [api::Sizing::GivesWay, api::Sizing::Fits] {
+            let attached = sessions.attach(id(), view(80, 24, sizing)).await;
+            assert!(attached.is_err(), "its terminal is down");
+            sessions.list().await.unwrap();
+        }
+        let shell = api::OpenTerminal {
+            of: api::TerminalOf::Shell {
+                directory: dir.path().to_owned(),
+            },
+            client: None,
+        };
+        assert_eq!(sessions.open(shell).await, Ok(Opened::Started));
+
+        let name = PtyName::from(TMUX);
+        assert!(!sessions.client.pty().unwrap().spawns().contains(&name));
+        assert!(typed(&sessions).is_empty());
+    }
+
+    #[tokio::test]
+    async fn several_opens_at_once_start_one_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let id = || SessionId::from(SESSION);
+        sessions.client.pty().unwrap().is_not_ready(3);
+
+        let (one, other, started) = tokio::join!(
+            sessions.open(by_id(SESSION)),
+            sessions.open(by_id(SESSION)),
+            sessions.start_terminal(id()),
+        );
+        // The line of the first is still to be typed.
+        let later = sessions.open(by_id(SESSION)).await;
+
+        let outcomes = [one.unwrap(), other.unwrap(), later.unwrap()];
+        let restarts = outcomes.iter().filter(|it| **it == Opened::Started).count()
+            + usize::from(started.unwrap().outcome == api::TerminalOutcome::Started);
+        assert_eq!(restarts, 1);
+        soon(async || !typed(&sessions).is_empty()).await;
+        assert_eq!(typed(&sessions), ["'/bin/komrade' agent claude --resume"]);
+        // Only a terminal that starts is typed in.
+        let name = PtyName::from(TMUX);
+        assert_eq!(sessions.client.pty().unwrap().spawns(), [name]);
+    }
+
+    #[tokio::test]
+    async fn an_agent_goes_on_also_when_its_terminal_could_not_be_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let in_no_client = api::OpenTerminal {
+            client: Some(api::ClientName::new("/dev/ttys9").unwrap()),
+            ..by_id(SESSION)
+        };
+
+        assert!(sessions.open(in_no_client).await.is_err());
+
+        soon(async || !typed(&sessions).is_empty()).await;
+        assert_eq!(typed(&sessions), ["'/bin/komrade' agent claude --resume"]);
     }
 
     #[tokio::test]
