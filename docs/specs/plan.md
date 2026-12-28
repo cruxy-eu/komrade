@@ -632,8 +632,11 @@ Depends on: H4 and [P1 to P6](#projects-in-factories): the dialog it extends is 
 Delivers:
 
 - Tabs dragged into [panes](domains/hq.md#terminal-panes), the line between two of them, and their keys.
-- "Move its tab" in the menu of a session.
+- "Move the tab right" in the menu of a session.
 - The [layout](domains/hq.md#aggregates) of each workspace, kept by the app: its panes, and which tabs are open.
+
+Built so far: the panes themselves, with `⌘D`, the keys of the arrows, the menu, and how they fold.
+Still to come: dragging a tab, dragging the line between two panes, and the layout that is kept.
 
 Needs of the daemon: nothing more than A7.
 Depends on: A7.
@@ -693,7 +696,7 @@ It delivers:
   An agent in it comes with [B1](#b1-hooks-and-status).
 - A workspace with no tab offers a plain shell, and Changes when it has any.
 - The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
-  Moving its tab comes with [H6](#h6-panes).
+  Moving its tab came with [H6](#h6-panes).
 - A session that I start comes to the front with the keys, also the first one of a new workspace.
   In the dialog, a plain shell no longer says "opens in your terminal".
 - `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).

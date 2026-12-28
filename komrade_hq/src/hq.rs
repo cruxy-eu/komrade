@@ -19,11 +19,11 @@ use komrade_hq_inbox::{
     InboxState, InboxView, SessionsMessage,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, Failure, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page,
-    PaletteCommand, PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, SessionMenuView,
-    SessionName, Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, ShownToast, Stream,
-    TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to,
-    command_for, is_a_first_key, key_lines, offered, repeats,
+    Area, ChangeRef, Connection, Failure, Focus, KeyLine, Offer, Over, PALETTE_KEYS,
+    PANES_BY_ARROW, Page, PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId,
+    SelectedBy, SessionMenuView, SessionName, Shell, ShellCommand, ShellEffect, ShellInput,
+    ShellStart, ShownToast, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp,
+    UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -31,7 +31,7 @@ use komrade_hq_start::{
 };
 use komrade_hq_terminal::{
     AttachId, KeysAt, Palette, Size, SizeWeight, TerminalCommand, TerminalConfig, TerminalEvent,
-    TerminalInput, TerminalState, TerminalView, WhenDown,
+    TerminalInput, TerminalState, TerminalsView, WhenDown,
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_workspaces_client::{
@@ -139,7 +139,10 @@ pub enum Input {
     TimePassed,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
-    /// What reaches the terminals of the sessions: what their streams say, and what I type and do in the one in front.
+    /// The main area, between the list and the files, is this large.
+    Resized(Room),
+    /// What reaches the terminals of the sessions: what their streams say, and what I type and do in
+    /// the ones in sight.
     Terminal(TerminalInput),
 }
 
@@ -149,7 +152,7 @@ pub enum Command {
     Shell(ShellCommand),
     Inbox(InboxCommand),
     Change(ChangeCommand),
-    /// Something I did in the terminal in front.
+    /// Something I did in the terminal that I am at.
     Terminal(TerminalCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
@@ -375,22 +378,34 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![in_the_tabs(TabCommand::GoTo(Tab::Changes))]
         }
         Event::Inbox(InboxEvent::Entered) => vec![in_the_tabs(TabCommand::Enter)],
-        Event::Tabs(TabsEvent::InFront { row, tab, by }) => {
+        Event::Tabs(TabsEvent::InSight {
+            row,
+            tabs,
+            at,
+            opened,
+        }) => {
+            // The code is in front while a pane shows it, also when I am at the terminal beside it.
             let changes = row.map(|row| {
                 Routed::Change(ChangeInput::Tab {
                     row,
-                    tab: match tab {
-                        Some(Tab::Changes) => Attention::InFront,
-                        Some(Tab::Session(_)) | None => Attention::Behind,
+                    tab: match tabs.contains(&Tab::Changes) {
+                        true => Attention::InFront,
+                        false => Attention::Behind,
                     },
-                    by,
+                    by: match opened.contains(&Tab::Changes) {
+                        true => SelectedBy::Me,
+                        false => SelectedBy::Itself,
+                    },
                 })
             });
-            let session = match tab {
-                Some(Tab::Session(session)) => Some(session),
-                Some(Tab::Changes) | None => None,
+            let session = |tab| match tab {
+                Tab::Session(session) => Some(session),
+                Tab::Changes => None,
             };
-            let terminal = Routed::Terminal(TerminalInput::Show { session });
+            let terminal = Routed::Terminal(TerminalInput::Show {
+                in_sight: tabs.into_iter().filter_map(session).collect(),
+                at: at.and_then(session),
+            });
             changes.into_iter().chain([terminal]).collect()
         }
         Event::Tabs(TabsEvent::SessionLeft(session)) => {
@@ -544,8 +559,8 @@ pub struct View<'a> {
     pub inbox: &'a InboxView,
     /// The tabs of the main area.
     pub tabs: TabsView<'a>,
-    /// The terminal of the session in front.
-    pub terminal: &'a TerminalView,
+    /// The terminal of each session in sight.
+    pub terminals: &'a TerminalsView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
     /// What heads the change that I am at.
@@ -651,7 +666,7 @@ impl Hq {
             let events = self.take(next, now, &mut effects);
             let set_off = events.into_iter().flat_map(route);
             waiting.extend(set_off.collect::<Vec<_>>().into_iter().rev());
-            // The terminal in front is the one it stays before that hears whether it has the keys.
+            // The terminal that I am at is the one it stays before that hears whether it has the keys.
             if waiting.is_empty() {
                 waiting.extend(self.keys_moved());
             }
@@ -802,6 +817,7 @@ impl Hq {
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
                 [shell].into_iter().chain(woke).chain(settled).collect()
             }
+            Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
@@ -1025,7 +1041,7 @@ impl Hq {
             keys_in: self.shell.area(),
             inbox: self.inbox.view(),
             tabs: self.shell.tabs(),
-            terminal: self.terminal.view(),
+            terminals: self.terminal.view(),
             change: self.change.view(),
             change_head: self.change.head(),
             streams: self
@@ -1075,7 +1091,8 @@ impl Hq {
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
     }
 
-    /// The command that `key` runs of what is in front. The terminal and the code have the same keys for what both can do.
+    /// The command that `key` runs of what is in sight. The terminal and the code have the same keys for what both can do,
+    /// which are the terminal's while I am at one.
     fn in_the_tab(&self, key: &str, focus: Focus) -> Option<Command> {
         let of_the_terminal = match self.shell.tab() {
             Some(Tab::Session(_)) => command_for(komrade_hq_terminal::COMMANDS, key, focus),
@@ -1139,7 +1156,7 @@ impl Hq {
         wakes.into_iter().flatten().min()
     }
 
-    /// Whether the window may show something else once it took `input` in. What a session writes behind the tab in front
+    /// Whether the window may show something else once it took `input` in. What a session writes that no pane shows
     /// changes nothing in sight.
     pub fn is_in_sight(&self, input: &Input) -> bool {
         match input {
@@ -1196,6 +1213,7 @@ fn every_key() -> Vec<KeyLine> {
     let mut keys: Vec<KeyLine> = key_lines(komrade_hq_shell::COMMANDS)
         .chain(key_lines(komrade_hq_inbox::COMMANDS))
         .chain([TABS_BY_PLACE])
+        .chain(PANES_BY_ARROW)
         .chain(key_lines(komrade_hq_change::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
@@ -1221,11 +1239,12 @@ pub mod fixtures {
     pub use komrade_hq_start::fixtures::Creating;
     use komrade_hq_terminal::fixtures::Fixture;
     use komrade_hq_terminal::{
-        End, Half, Modifiers, MouseButton, MouseDid, MouseInput, Place, Pointed, Size, StreamSaid,
-        TerminalInput, WhenDown,
+        AttachId, End, Half, Modifiers, MouseButton, MouseDid, MouseInput, Place, Pointed, Size,
+        StreamSaid, TerminalInput, WhenDown,
     };
 
     use komrade_kernel::SessionId;
+    use komrade_review_client::Attachment;
 
     use super::{Effect, Failure, FleetMessage, Input};
 
@@ -1257,12 +1276,14 @@ pub mod fixtures {
     }
 
     /// The answers of a daemon that is not there.
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct MadeUp {
         pub adopting: Adopting,
         pub creating: Creating,
         pub projects: Projects,
         pub terminal: TerminalScene,
+        /// The sessions that the window attached to.
+        pub attached: BTreeMap<AttachId, SessionId>,
     }
 
     /// What the terminal of each session shows. Its program says again what I type, as one that waits for a line does.
@@ -1286,6 +1307,14 @@ pub mod fixtures {
     }
 
     impl TerminalScene {
+        /// What `session` shows in it.
+        fn of(self, session: &SessionId) -> Self {
+            match self == Self::default() && *session == plain_shell() {
+                true => Self::Session(Fixture::Shell),
+                false => self,
+            }
+        }
+
         /// What the program draws in a terminal of `size`.
         fn draws(self, size: Size) -> StreamSaid {
             let fixture = match self {
@@ -1312,12 +1341,12 @@ pub mod fixtures {
         }
 
         /// A drag with shift, which selects here whatever the program does with the mouse.
-        fn selects(self) -> Vec<TerminalInput> {
+        fn selects(self, session: &SessionId) -> Vec<TerminalInput> {
             if self != Self::Selected {
                 return Vec::new();
             }
             let mouse = |did, row, column| {
-                TerminalInput::Mouse(MouseInput {
+                let did = MouseInput {
                     did,
                     at: Pointed {
                         place: Place { row, column },
@@ -1327,7 +1356,9 @@ pub mod fixtures {
                         shift: true,
                         ..Modifiers::default()
                     },
-                })
+                };
+                let session = session.clone();
+                TerminalInput::Mouse { session, did }
             };
             let button = MouseButton::Left;
             vec![
@@ -1348,21 +1379,26 @@ pub mod fixtures {
 
     impl MadeUp {
         /// What comes of `effect`, in this order.
-        pub fn answers(self, effect: Effect) -> Vec<Input> {
+        pub fn answers(&mut self, effect: Effect) -> Vec<Input> {
             let says = |attach, said| Input::Terminal(TerminalInput::Stream { attach, said });
             match effect {
                 Effect::Attach {
                     attach,
+                    session,
                     size,
                     when_down,
                     ..
                 } => {
-                    let said = self.terminal.opens(size, when_down).into_iter();
-                    let selects = self.terminal.selects().into_iter().map(Input::Terminal);
+                    let scene = self.terminal.of(&session);
+                    let said = scene.opens(size, when_down).into_iter();
+                    let selects = scene.selects(&session).into_iter().map(Input::Terminal);
+                    self.attached.insert(attach, session);
                     said.map(|said| says(attach, said)).chain(selects).collect()
                 }
                 Effect::Resize { attach, size, .. } => {
-                    vec![says(attach, self.terminal.draws(size))]
+                    let session = self.attached.get(&attach);
+                    let scene = session.map_or(self.terminal, |it| self.terminal.of(it));
+                    vec![says(attach, scene.draws(size))]
                 }
                 Effect::Write { attach, bytes } if !bytes.starts_with(b"\x1b") => {
                     let echo = String::from_utf8_lossy(&bytes).replace('\r', "\r\n");
@@ -1384,7 +1420,7 @@ pub mod fixtures {
             }
         }
 
-        fn answer(self, effect: Effect) -> Option<Input> {
+        fn answer(&self, effect: Effect) -> Option<Input> {
             use komrade_hq_start::fixtures;
             match effect {
                 Effect::AdoptWorktree { row, .. } => {
@@ -1461,6 +1497,33 @@ pub mod fixtures {
     /// The session of the workspace that is selected first.
     pub fn first_session() -> SessionId {
         SessionId::from("a1b2c3d4")
+    }
+
+    /// The third session of [`snapshot_of_three_sessions_at`]: a shell with no agent in it.
+    fn plain_shell() -> SessionId {
+        SessionId::from("0a1b2c3d")
+    }
+
+    /// The inbox as the first message of a stream, with three sessions in the workspace that is selected first.
+    pub fn snapshot_of_three_sessions_at(now: komrade_hq_shell::Timestamp) -> InboxMessage {
+        let mut message = snapshot_at(now);
+        let InboxMessage::Snapshot(snapshot) = &mut message else {
+            return message;
+        };
+        let rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+        let is_the_first = |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+        for row in rows.filter(|row| row.attachments.iter().any(is_the_first)) {
+            let more = [
+                (SessionId::from("b2c3d4e5"), "codex"),
+                (plain_shell(), "shell"),
+            ];
+            let more = more.map(|(id, name)| Attachment::Session {
+                id,
+                name: Some(name.to_owned()),
+            });
+            row.attachments.extend(more);
+        }
+        message
     }
 
     /// The inbox as the first message of a stream.

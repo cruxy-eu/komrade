@@ -61,7 +61,8 @@ fn press(shell: &mut Shell, key: &str) -> Vec<TabsEvent> {
 
 /// The names of the tabs, the one in front in brackets.
 fn tabs(shell: &Shell) -> String {
-    let tabs = shell.tabs().tabs;
+    let shown = shell.tabs();
+    let tabs = &shown.mine().expect("there is a pane").tabs;
     let names = tabs.iter().map(|tab| match tab.in_front {
         true => format!("[{}]", tab.name),
         false => tab.name.to_owned(),
@@ -70,8 +71,16 @@ fn tabs(shell: &Shell) -> String {
 }
 
 fn in_front(row: &str, tab: Option<Tab>, by: SelectedBy) -> TabsEvent {
-    let row = Some(RowId::new(row));
-    TabsEvent::InFront { row, tab, by }
+    let tabs: Vec<Tab> = tab.clone().into_iter().collect();
+    TabsEvent::InSight {
+        row: Some(RowId::new(row)),
+        opened: match by {
+            SelectedBy::Me => tabs.clone(),
+            SelectedBy::Itself => Vec::new(),
+        },
+        tabs,
+        at: tab,
+    }
 }
 
 #[test]

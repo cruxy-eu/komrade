@@ -1,4 +1,4 @@
-//! The row of tabs over the main area, and what stands under it while no tab is open.
+//! The row of tabs over a pane of the main area, and what stands under it while no tab is open.
 
 use std::rc::Rc;
 
@@ -7,7 +7,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::{Area, MenuAt, Page, ShellCommand, Tab, TabCommand, TabView, TabsView};
+use komrade_hq_shell::{Area, MenuAt, PaneView, ShellCommand, Tab, TabCommand, TabView, TabsView};
 use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SessionId;
@@ -16,7 +16,7 @@ use super::factories::OnShell;
 
 const WIDEST_TAB: f32 = 220.;
 
-/// The keys go to the first nine tabs by their place.
+/// The keys go to the first nine tabs of the pane I am in by their place.
 const TABS_WITH_A_KEY: usize = 9;
 
 /// What stands in the row next to the tabs.
@@ -32,19 +32,22 @@ pub(crate) struct Beside {
     pub session_menu: Option<AnyElement>,
 }
 
-/// The tabs of the open workspace, underlined while the keys are in the main area.
+/// The tabs of `pane`. The pane that I am in is underlined while the keys are in the main area.
 pub(crate) fn tabs(
     view: &TabsView<'_>,
+    pane: &PaneView<'_>,
     keys_in: Area,
     beside: Beside,
     theme: &Theme,
     run: &OnShell,
 ) -> Div {
-    let underline = match keys_in {
-        Area::Main => theme.accent,
-        Area::List => theme.line,
+    let has_the_keys = pane.is_mine && keys_in == Area::Main;
+    let underline = match has_the_keys {
+        true => theme.accent,
+        false => theme.line,
     };
-    let tabs = view.tabs.iter().enumerate();
+    let tabs = pane.tabs.iter().enumerate();
+    let id = pane.id;
     div()
         .relative()
         .h(px(HEAD_HEIGHT))
@@ -57,20 +60,25 @@ pub(crate) fn tabs(
         .border_b_1()
         .border_color(underline)
         // The line is twice as thick while the keys are here, and the tabs stay where they are.
-        .when(keys_in == Area::Main, |row| {
+        .when(has_the_keys, |row| {
             let second = div().absolute().left_0().right_0().bottom_0().h(px(1.));
             row.child(second.bg(underline))
         })
         .children(beside.before)
-        .children(tabs.map(|(at, shown)| tab(at + 1, *shown, theme, run)))
+        .children(tabs.map(|(at, shown)| tab(at + 1, *shown, pane.is_mine, theme, run)))
         .children(view.is_of_a_workspace().then(|| {
             let run = Rc::clone(run);
             let button = icon_button("new-tab", Icon::Plus, "New tab  ⌘T", theme)
-                .on_click(move |_, window, cx| run(NEW_TAB, window, cx));
+                .on_click(move |_, window, cx| run(ShellCommand::OpenNewTabIn(id), window, cx));
             holding(button, beside.new_tab)
         }))
-        .child(div().flex_1())
-        .children(session_in_front(view).map(|(session, name)| {
+        .child(div().flex_1().h_full().when(!pane.is_mine, |rest| {
+            let run = Rc::clone(run);
+            rest.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                run(ShellCommand::Tabs(TabCommand::EnterPane(id)), window, cx);
+            })
+        }))
+        .children(session_in_front(pane).map(|(session, name)| {
             let (run, session) = (Rc::clone(run), session.clone());
             let says = format!("Menu of {name}");
             let button = icon_button("session-menu-button", Icon::More, says, theme);
@@ -83,15 +91,13 @@ pub(crate) fn tabs(
         .children(beside.after)
 }
 
-const NEW_TAB: ShellCommand = ShellCommand::Open(Page::NEW_TAB);
-
 /// `button`, with the menu that drops from it.
 fn holding(button: Stateful<Div>, menu: Option<AnyElement>) -> Div {
     div().relative().flex_none().child(button).children(menu)
 }
 
-fn session_in_front<'a>(view: &TabsView<'a>) -> Option<(&'a SessionId, &'a str)> {
-    let mut tabs = view.tabs.iter();
+fn session_in_front<'a>(pane: &PaneView<'a>) -> Option<(&'a SessionId, &'a str)> {
+    let mut tabs = pane.tabs.iter();
     let front = tabs.find(|it| it.in_front)?;
     match front.tab {
         Tab::Session(session) => Some((session, front.name)),
@@ -100,7 +106,13 @@ fn session_in_front<'a>(view: &TabsView<'a>) -> Option<(&'a SessionId, &'a str)>
 }
 
 /// The tab at `place`, counted from one, with the button that closes it while it is in front or the mouse is on it.
-fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Stateful<Div> {
+fn tab(
+    place: usize,
+    shown: TabView<'_>,
+    is_in_my_pane: bool,
+    theme: &Theme,
+    run: &OnShell,
+) -> Stateful<Div> {
     let TabView {
         tab,
         name,
@@ -136,20 +148,26 @@ fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Statef
         }
         Tab::Changes => None,
     };
-    let (colour, hovered) = match in_front {
-        true => (theme.text, theme.text),
-        false => (theme.muted, theme.text),
+    let (colour, hovered, behind) = match (in_front, is_in_my_pane) {
+        (true, true) => (theme.text, theme.text, Some(theme.select)),
+        (true, false) => (theme.text_2, theme.text, Some(theme.raised)),
+        (false, _) => (theme.muted, theme.text, None),
     };
     let group = SharedString::from(format!("tab {place}"));
     let cross = div()
         .id("close")
         .flex_none()
-        .mr(px(-4.))
         .cursor_pointer()
-        .when(!in_front, |cross| {
-            cross
+        .map(|cross| match in_front {
+            true => cross.mr(px(-4.)),
+            // It lies over the end of the name while the mouse is there: the name has the room, and no tab moves.
+            false => cross
+                .absolute()
+                .right(px(7.))
+                .rounded(px(4.))
+                .bg(theme.bg)
                 .invisible()
-                .group_hover(group.clone(), |cross| cross.visible())
+                .group_hover(group.clone(), |cross| cross.visible()),
         })
         .tooltip(|window, cx| Tooltip::new("Close the tab  ⌘W").build(window, cx))
         .on_click(move |_, window, cx| {
@@ -157,11 +175,14 @@ fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Statef
             close(window, cx);
         })
         .child(Icon::Cross.in_colour(theme.muted).size(px(13.)));
-    div()
-        .id(("tab", place))
+    let mut shown = div().id(("tab", place));
+    // In a narrow pane a long name is cut before a short one, of which nothing would be left.
+    shown.style().flex_shrink = Some(name.chars().count().pow(2) as f32);
+    shown
         .group(group)
         // A press on it does not move the window.
         .occlude()
+        .relative()
         .h(px(30.))
         .min_w_0()
         .max_w(px(WIDEST_TAB))
@@ -172,8 +193,8 @@ fn tab(place: usize, shown: TabView<'_>, theme: &Theme, run: &OnShell) -> Statef
         .rounded(px(7.))
         .text_color(colour)
         .hover(move |it| it.text_color(hovered))
-        .when(in_front, |it| it.bg(theme.select))
-        .when(place <= TABS_WITH_A_KEY, |it| {
+        .when_some(behind, |it, behind| it.bg(behind))
+        .when(is_in_my_pane && place <= TABS_WITH_A_KEY, |it| {
             it.tooltip(move |window, cx| Tooltip::new(format!("⌘{place}")).build(window, cx))
         })
         .on_click(move |_, window, cx| go(window, cx))

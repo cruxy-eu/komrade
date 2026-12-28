@@ -86,6 +86,8 @@ mod app {
         FixturesCreating(Creating),
         /// The inbox that the state holds itself, with this as what each session shows.
         FixturesTerminal(TerminalScene),
+        /// The inbox that the state holds itself, with three sessions in the workspace that is selected first.
+        FixturesOfThreeSessions,
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -126,6 +128,7 @@ mod app {
             Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
             Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
             Source::FixturesTerminal(scene) => Ok(Feed::FixturesTerminal(scene)),
+            Source::FixturesOfThreeSessions => Ok(Feed::FixturesOfThreeSessions),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

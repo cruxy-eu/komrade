@@ -18,7 +18,7 @@ use komrade_hq_shell::{
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
-    AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, TerminalView, WhenDown,
+    AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, WhenDown,
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_review_client::{Attachment, Row, SourceStatus};
@@ -568,11 +568,19 @@ fn first_session() -> SessionId {
     SessionId::from("a1b2c3d4")
 }
 
-/// The window has room for this terminal.
+/// A second session, which some tests put in that workspace.
+fn another_session() -> SessionId {
+    SessionId::from("b2c3d4e5")
+}
+
+/// The window has room for the terminal of each of them.
 fn has_room(hq: &mut Hq) {
     let size = Size::new(90, 30).unwrap();
-    let resized = hq.handle(Input::Terminal(TerminalInput::Resized(size)), morning());
-    assert_eq!(resized, [], "nothing is attached to yet");
+    for session in [first_session(), another_session()] {
+        let resized = TerminalInput::Resized { session, size };
+        let resized = hq.handle(Input::Terminal(resized), morning());
+        assert_eq!(resized, [], "nothing is attached to yet");
+    }
 }
 
 /// Lets the time pass that a session is in front before it is attached to, and returns that attach.
@@ -650,7 +658,7 @@ fn t_goes_into_the_session_and_closing_its_tab_lets_go_of_the_terminal() {
     assert_eq!(hq.focus(), Focus::Session);
     assert_eq!(press(&mut hq, "cmd-w"), [Effect::Detach { attach }]);
     assert_eq!(hq.view().tabs.front(), None);
-    assert_eq!(hq.view().terminal, &TerminalView::Nothing);
+    assert_eq!(hq.view().terminals.in_sight, []);
     assert_eq!(hq.focus(), Focus::Commands, "no tab is left");
 
     press(&mut hq, "t");
@@ -702,7 +710,7 @@ fn typed_to(hq: &mut Hq, text: &str) -> Option<AttachId> {
 
 #[test]
 fn what_i_type_right_after_going_to_another_session_goes_there_and_only_that_one_is_in_sight() {
-    let another = SessionId::from("b2c3d4e5");
+    let another = another_session();
     let mut hq = Hq::new();
     hq.handle(Input::Review(with_another_session(&another)), morning());
     has_room(&mut hq);
@@ -835,10 +843,12 @@ fn a_session_that_i_end_is_asked_about_and_let_go_of() {
     assert!(end.is_some(), "{effects:?}");
     assert_eq!(hq.focus(), Focus::Commands);
 
-    answered(&mut hq, effects, fixtures::MadeUp::default());
+    answered(&mut hq, effects, &fixtures::MadeUp::default());
     let toasts = hq.view().toasts;
     assert_eq!(toasts.len(), 1, "the fixtures end nothing");
-    assert_eq!(hq.view().tabs.tabs.len(), 1, "it has its tab again");
+    let shown = hq.view().tabs;
+    let mine = shown.mine().expect("there is a pane");
+    assert_eq!(mine.tabs.len(), 1, "it has its tab again");
 }
 
 /// The fixtures, with the workspace `gadgets/login` next to the one that is selected, and `session` in it.
@@ -875,8 +885,8 @@ fn the_first_session_of_a_new_workspace_is_in_front_with_the_keys_once_the_list_
         let mut hq = over_the_fixtures();
         let made_up = fixtures::MadeUp::default();
         let effects = press(&mut hq, "n");
-        answered(&mut hq, effects, made_up);
-        type_a_name(&mut hq, "login", made_up);
+        answered(&mut hq, effects, &made_up);
+        type_a_name(&mut hq, "login", &made_up);
         let effects = press(&mut hq, "cmd-enter");
         let [Effect::StartWorkspace { question, .. }] = effects.as_slice() else {
             panic!("a workspace is made: {effects:?}");
@@ -1161,8 +1171,9 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     press(&mut hq, "?");
     let keys = hq.view().keys.expect("the list of every key");
     let with_a_key = every_command().iter().filter(|it| !it.1.is_empty()).count();
-    // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not.
-    assert_eq!(keys.len(), with_a_key + 2);
+    // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
+    // line together, those that move a tab and those that go to a pane.
+    assert_eq!(keys.len(), with_a_key + 2 - 2 * 3);
     assert!(keys.windows(2).all(|pair| pair[0].group <= pair[1].group));
     assert_eq!(hq.command_for("j"), None, "it has the keys");
     press(&mut hq, "escape");
@@ -1364,6 +1375,90 @@ fn an_unread_change_behind_another_window_is_marked_read_once_the_window_is_back
     assert_eq!(reads(behind), []);
     let head = PUSHED.to_owned();
     assert_eq!(reads(back), [Effect::MarkRead { change, head }]);
+}
+
+#[test]
+fn a_change_beside_a_session_is_read_each_time_i_go_to_it_and_not_as_i_work_in_the_session() {
+    const FIRST: &str = "1111111111111111111111111111111111111111";
+    const SECOND: &str = "2222222222222222222222222222222222222222";
+    let mut hq = over_the_fixtures();
+    let selected = hq.view().streams.first().map(|(change, _)| change.clone());
+    let change = selected.expect("the selected row names a change");
+    let pushed = |commit: &str| Input::Change {
+        change: change.clone(),
+        message: unread_at(commit, commit),
+    };
+    let reads = |effects: Vec<Effect>| -> Vec<String> {
+        let read = effects.into_iter().filter_map(|effect| match effect {
+            Effect::MarkRead { head, .. } => Some(head),
+            _ => None,
+        });
+        read.collect()
+    };
+    hq.handle(pushed(FIRST), morning());
+    assert_eq!(reads(open_changes(&mut hq)), [FIRST]);
+    assert_eq!(reads(press(&mut hq, "cmd-shift-right")), [""; 0]);
+
+    let goes = press(&mut hq, "alt-cmd-left");
+    assert_eq!(hq.focus(), Focus::Session);
+    assert_eq!(reads(goes), [""; 0]);
+    let comes = hq.handle(pushed(SECOND), noon());
+    assert_eq!(reads(comes), [""; 0], "I may not look there");
+    assert_eq!(reads(press(&mut hq, "cmd-l")), [""; 0]);
+    assert_eq!(reads(press(&mut hq, "alt-cmd-right")), [SECOND]);
+    assert_eq!(hq.focus(), Focus::Tab);
+}
+
+#[test]
+fn the_code_beside_a_session_has_its_keys_and_the_session_the_ones_that_both_have() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    press(&mut hq, "cmd-shift-right");
+    press(&mut hq, "alt-cmd-left");
+    press(&mut hq, "cmd-l");
+    let every_file = hq.command_for("alt-a");
+    assert!(
+        matches!(every_file, Some(Command::Change(_))),
+        "{every_file:?}"
+    );
+    let larger = Some(Command::Terminal(TerminalCommand::ZoomIn));
+    assert_eq!(hq.command_for("cmd-="), larger);
+    press(&mut hq, "alt-cmd-right");
+    let larger = hq.command_for("cmd-=");
+    assert!(matches!(larger, Some(Command::Change(_))), "{larger:?}");
+}
+
+#[test]
+fn two_sessions_beside_each_other_are_both_attached_and_what_i_type_goes_to_the_one_i_go_to() {
+    let another = another_session();
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(with_another_session(&another)), morning());
+    has_room(&mut hq);
+    let first = attached(&mut hq, &first_session());
+    hq.handle(says(first, StreamSaid::Opened), morning());
+
+    press(&mut hq, "cmd-shift-right");
+    let second = attached(&mut hq, &another);
+    hq.handle(says(second, StreamSaid::Opened), morning());
+    let writes = |attach| says(attach, StreamSaid::Bytes(b"$ ".to_vec()));
+    assert!(hq.is_in_sight(&writes(first)) && hq.is_in_sight(&writes(second)));
+    press(&mut hq, "t");
+    assert_eq!(typed_to(&mut hq, "a"), Some(first));
+    press(&mut hq, "alt-cmd-left");
+    assert_eq!(typed_to(&mut hq, "b"), Some(second));
+
+    // Both fit their panes until the window is behind.
+    let behind = hq.handle(Input::WindowLeft, morning());
+    let gives_way = |effect: &&Effect| {
+        matches!(
+            effect,
+            Effect::Resize {
+                weight: SizeWeight::GivesWay,
+                ..
+            }
+        )
+    };
+    assert_eq!(behind.iter().filter(gives_way).count(), 2);
 }
 
 #[test]
@@ -1673,7 +1768,8 @@ fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_pla
 
 /// Hands `hq` the answers of the fixtures to `effects`, and to what it asks for because of them. Returns what none is
 /// an answer to.
-fn answered(hq: &mut Hq, effects: Vec<Effect>, made_up: fixtures::MadeUp) -> Vec<Effect> {
+fn answered(hq: &mut Hq, effects: Vec<Effect>, made_up: &fixtures::MadeUp) -> Vec<Effect> {
+    let mut made_up = made_up.clone();
     let mut left = Vec::new();
     let mut effects = effects;
     while let Some(effect) = effects.pop() {
@@ -1693,7 +1789,7 @@ fn dialog(hq: &Hq) -> komrade_hq_start::FormView {
     }
 }
 
-fn type_a_name(hq: &mut Hq, name: &str, made_up: fixtures::MadeUp) {
+fn type_a_name(hq: &mut Hq, name: &str, made_up: &fixtures::MadeUp) {
     let typed = Command::Start(StartCommand::Type {
         field: Field::StartFrom,
         text: name.to_owned(),
@@ -1707,7 +1803,7 @@ fn n_opens_the_dialog_at_my_place_and_it_has_every_key_until_it_closes() {
     let made_up = fixtures::MadeUp::default();
     let mut hq = over_the_fixtures();
     let effects = press(&mut hq, "n");
-    assert_eq!(answered(&mut hq, effects, made_up), []);
+    assert_eq!(answered(&mut hq, effects, &made_up), []);
     assert_eq!(dialog(&hq).project, "gadgets");
     assert_eq!(hq.focus(), Focus::Menu);
     for key in ["j", "cmd-k", "cmd-r", "?"] {
@@ -1723,7 +1819,7 @@ fn what_the_daemon_did_not_answer_the_dialog_is_asked_again_when_a_stream_says_s
     let made_up = fixtures::MadeUp::default();
     let mut hq = over_the_fixtures();
     let effects = press(&mut hq, "n");
-    answered(&mut hq, effects, made_up);
+    answered(&mut hq, effects, &made_up);
     let typed = Command::Start(StartCommand::Type {
         field: Field::StartFrom,
         text: "login".to_owned(),
@@ -1746,7 +1842,7 @@ fn what_the_daemon_did_not_answer_the_dialog_is_asked_again_when_a_stream_says_s
             .any(|it| matches!(it, Effect::AskProposals { .. })),
         "{heard:?}"
     );
-    answered(&mut hq, heard, made_up);
+    answered(&mut hq, heard, &made_up);
     assert!(dialog(&hq).makes.is_some());
 }
 
@@ -1758,14 +1854,14 @@ fn a_session_that_did_not_start_is_said_in_the_dialog_and_the_workspace_is_asked
     };
     let mut hq = over_the_fixtures();
     let effects = press(&mut hq, "n");
-    answered(&mut hq, effects, made_up);
-    type_a_name(&mut hq, "login", made_up);
+    answered(&mut hq, effects, &made_up);
+    type_a_name(&mut hq, "login", &made_up);
     let effects = press(&mut hq, "cmd-enter");
     assert!(matches!(
         effects.as_slice(),
         [Effect::StartWorkspace { .. }]
     ));
-    assert_eq!(answered(&mut hq, effects, made_up), []);
+    assert_eq!(answered(&mut hq, effects, &made_up), []);
     assert!(dialog(&hq).half_way.is_some());
 
     let again = press(&mut hq, "cmd-enter");
@@ -1781,12 +1877,12 @@ fn a_refused_workspace_is_said_in_a_toast_once_its_dialog_is_closed() {
     let made_up = fixtures::MadeUp::default();
     let mut hq = over_the_fixtures();
     let effects = press(&mut hq, "n");
-    answered(&mut hq, effects, made_up);
-    type_a_name(&mut hq, "login", made_up);
+    answered(&mut hq, effects, &made_up);
+    type_a_name(&mut hq, "login", &made_up);
     let effects = press(&mut hq, "cmd-enter");
     press(&mut hq, "escape");
     assert_eq!(hq.view().toasts.len(), 0);
-    answered(&mut hq, effects, made_up);
+    answered(&mut hq, effects, &made_up);
     let toasts = hq.view().toasts;
     assert_eq!(toasts.len(), 1);
     assert_eq!(toasts[0].toast.title, "gadgets/login was not made");
@@ -1798,7 +1894,7 @@ fn what_the_next_dialog_starts_with_is_kept_once_a_workspace_is_made() {
     let mut hq = over_the_fixtures();
     let made_up = fixtures::MadeUp::default();
     let effects = press(&mut hq, "n");
-    answered(&mut hq, effects, made_up);
+    answered(&mut hq, effects, &made_up);
     let open = Command::Start(StartCommand::ToggleMenu {
         of: MenuOf::Session,
     });
@@ -1806,7 +1902,7 @@ fn what_the_next_dialog_starts_with_is_kept_once_a_workspace_is_made() {
     press(&mut hq, "down");
     press(&mut hq, "down");
     assert_eq!(press(&mut hq, "enter"), []);
-    type_a_name(&mut hq, "login", made_up);
+    type_a_name(&mut hq, "login", &made_up);
 
     let effects = press(&mut hq, "cmd-enter");
     assert_eq!(hq.settings().start.session, FirstSession::None);
@@ -1894,7 +1990,7 @@ fn work_that_i_start_nowhere_starts_in_the_factory_that_the_list_is_about() {
     choose_factory(&mut hq, Some("workshop"));
     let effects = press(&mut hq, "n");
     let made_up = fixtures::MadeUp::default();
-    assert_eq!(answered(&mut hq, effects, made_up), []);
+    assert_eq!(answered(&mut hq, effects, &made_up), []);
     assert_eq!(dialog(&hq).project, "platform");
 }
 

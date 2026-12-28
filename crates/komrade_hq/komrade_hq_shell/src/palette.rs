@@ -56,6 +56,8 @@ pub enum Symbol {
     Sidebar,
     /// The files at the other side.
     Files,
+    /// A pane next to another one.
+    Pane,
     /// The code in two columns.
     Columns,
     /// Make a new one.

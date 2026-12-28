@@ -1,4 +1,4 @@
-//! The view of a terminal, drawn with gpui: the grid of its session, what I am typing with an input method, and how its
+//! The view of the terminals in sight, drawn with gpui: the grid of each session, what I am typing with an input method, and how its
 //! stream stands when it is not live.
 //!
 //! It draws what [`ShownTerminal`] shows and decides nothing: a key, a text, the mouse and the room that there is become a
@@ -23,7 +23,8 @@ mod mouse;
 mod row;
 mod typing;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -31,11 +32,11 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use komrade_hq_theme::Theme;
+use komrade_kernel::SessionId;
 
 use crate::colour::{Palette, Rgb};
-use crate::size::Size;
 use crate::state::{TerminalCommand, TerminalInput};
-use crate::view::{ShownTerminal, Stand};
+use crate::view::{ShownTerminal, Stand, TerminalsView};
 use crate::words;
 use mouse::Pointer;
 use row::PaintedRow;
@@ -87,17 +88,24 @@ fn drawn(Rgb { red, green, blue }: Rgb) -> Hsla {
     .into()
 }
 
-/// What the view of a terminal holds between two frames.
+/// What the view of the terminals holds between two frames.
+///
+/// There is one place for the keys, however many terminals are in sight: the one that I am at has it.
 pub struct TerminalPane {
     focus: FocusHandle,
-    /// The rows as they were last shaped, each at its place on the screen.
-    rows: Rc<RefCell<Vec<PaintedRow>>>,
-    /// How many cells there is room for, as the state was last told.
-    told: Rc<Cell<Option<Size>>>,
     composing: Rc<RefCell<Composing>>,
-    pointer: Rc<Pointer>,
+    /// What is kept of each terminal in sight.
+    kept: RefCell<BTreeMap<SessionId, Kept>>,
     typed_now: TypedNow,
     _focus_out: Subscription,
+}
+
+/// What is kept of one terminal for its next frame.
+#[derive(Clone, Default)]
+struct Kept {
+    /// The rows as they were last shaped, each at its place on the screen.
+    rows: Rc<RefCell<Vec<PaintedRow>>>,
+    pointer: Rc<Pointer>,
 }
 
 impl TerminalPane {
@@ -112,52 +120,63 @@ impl TerminalPane {
         });
         Self {
             focus,
-            rows: Rc::default(),
-            told: Rc::default(),
             composing,
-            pointer: Rc::default(),
+            kept: RefCell::default(),
             typed_now,
             _focus_out: focus_out,
         }
     }
 
-    /// Whether what I type goes into the terminal.
+    /// Whether what I type goes into a terminal, the one that I am at.
     pub fn has_the_keys(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
 
-    /// Puts the keys in the terminal.
+    /// Puts the keys in the terminal that I am at.
     pub fn take_the_keys(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
     }
 
-    /// The terminal that `shown` shows, in all the room that its parent has.
+    /// The terminal of `session` in all the room that its parent has, or none when that is not in sight.
     pub fn terminal(
         &self,
-        shown: &ShownTerminal,
+        session: &SessionId,
+        terminals: &TerminalsView,
         theme: &Theme,
         run: &Run,
-    ) -> impl IntoElement + use<> {
-        self.composing.borrow_mut().is_in(&shown.session);
+    ) -> Option<impl IntoElement + use<>> {
+        let shown = terminals.of(session)?;
+        let kept = {
+            let mut kept = self.kept.borrow_mut();
+            kept.retain(|session, _| terminals.of(session).is_some());
+            kept.entry(session.clone()).or_default().clone()
+        };
+        if shown.is_mine {
+            self.composing.borrow_mut().is_in(session);
+        }
         let typed = Rc::clone(run);
         let option_key = shown.option_key;
         let typed_now = self.typed_now;
-        div()
+        let terminal = div()
             .relative()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if let Some(press) = typing::pressed(&event.keystroke, option_key, typed_now) {
-                    typed(TerminalInput::Key(press), window, cx);
-                    cx.stop_propagation();
-                }
+            .when(shown.is_mine, |it| {
+                it.key_context(CONTEXT)
+                    .track_focus(&self.focus)
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let press = typing::pressed(&event.keystroke, option_key, typed_now);
+                        if let Some(press) = press {
+                            typed(TerminalInput::Key(press), window, cx);
+                            cx.stop_propagation();
+                        }
+                    })
             })
             .bg(drawn(shown.screen.background))
-            .child(self.grid(shown, theme, run))
-            .children(stand(&shown.stand, theme, run))
+            .child(self.grid(shown, kept, theme, run))
+            .children(stand(shown, theme, run));
+        Some(terminal)
     }
 }
 
@@ -166,13 +185,13 @@ const STAND_HEIGHT: f32 = 34.;
 
 /// The line over the end of the screen that says why the terminal is not live. It lies over the grid, which keeps its
 /// size: another one would have the session drawn anew for a stream that is back in a moment.
-fn stand(stand: &Stand, theme: &Theme, run: &Run) -> Option<AnyElement> {
-    let says = words::stand(stand)?;
-    let again = matches!(stand, Stand::Ended(_)).then(|| {
+fn stand(shown: &ShownTerminal, theme: &Theme, run: &Run) -> Option<AnyElement> {
+    let says = words::stand(&shown.stand)?;
+    let again = matches!(shown.stand, Stand::Ended(_)).then(|| {
         let run = Rc::clone(run);
         let hover = theme.hover;
         div()
-            .id("show the terminal again")
+            .id(format!("show the terminal of {} again", shown.session))
             .flex_none()
             .px(px(8.))
             .py(px(2.))
@@ -215,11 +234,9 @@ mod tests {
     use std::time::SystemTime;
 
     use gpui::{Context, InputHandler, Render, TestAppContext};
-    use komrade_kernel::SessionId;
 
     use super::*;
     use crate::state::TerminalState;
-    use crate::view::TerminalView;
     use typing::Typing;
 
     /// A window with a terminal, and with something else that takes the keys.
@@ -231,14 +248,13 @@ mod tests {
 
     impl Render for Holder {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let TerminalView::Terminal(shown) = self.state.view() else {
-                panic!("a session is in front");
-            };
             let run: Run = Rc::new(|_, _, _| {});
-            let terminal = self.pane.terminal(shown, &Theme::of_the_mockup(&[]), &run);
+            let (terminals, theme) = (self.state.view(), Theme::of_the_mockup(&[]));
+            let terminal =
+                |it: &ShownTerminal| self.pane.terminal(&it.session, terminals, &theme, &run);
             div()
                 .size_full()
-                .child(terminal)
+                .children(terminals.in_sight.iter().filter_map(terminal))
                 .child(div().track_focus(&self.elsewhere))
         }
     }
@@ -249,8 +265,12 @@ mod tests {
     ) {
         let (holder, cx) = cx.add_window_view(|window, cx| {
             let mut state = TerminalState::new();
-            let session = Some(SessionId::from("claude"));
-            state.handle(TerminalInput::Show { session }, SystemTime::now().into());
+            let [claude, shell] = ["claude", "shell"].map(SessionId::from);
+            let shows = TerminalInput::Show {
+                in_sight: vec![shell, claude.clone()],
+                at: Some(claude),
+            };
+            state.handle(shows, SystemTime::now().into());
             Holder {
                 state,
                 pane: TerminalPane::new(|| None, window, cx),

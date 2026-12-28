@@ -18,12 +18,13 @@ use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{
-    Focus, Page, Panel, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
+    Focus, Page, PaneView, Panel, Room, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand,
+    ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
+use komrade_hq_terminal::TerminalInput;
 use komrade_hq_terminal::ui::TerminalPane;
-use komrade_hq_terminal::{TerminalInput, TerminalView};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
@@ -60,6 +61,8 @@ pub(crate) enum Feed {
     FixturesCreating(fixtures::Creating),
     /// The inbox that the state holds itself, with this as what each session shows.
     FixturesTerminal(fixtures::TerminalScene),
+    /// The inbox that the state holds itself, with three sessions in the workspace that is selected first.
+    FixturesOfThreeSessions,
 }
 
 /// Where the window keeps its settings, and the workspaces that I opened last.
@@ -175,6 +178,8 @@ pub struct HqWindow {
     pressed_in: Focus,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
+    /// How large the main area is, as the state was last told.
+    room: Option<Room>,
     /// How wide one column of the font of the code is, at the zoom I chose.
     column: Pixels,
     /// Whether the mouse is pressed on the top of the window.
@@ -271,6 +276,7 @@ impl HqWindow {
             is_held: native_key::is_held,
             pressed_in: Focus::Commands,
             columns: None,
+            room: None,
             pressed: Default::default(),
             column: px(0.),
             _subscriptions: subscriptions,
@@ -291,10 +297,12 @@ impl HqWindow {
             | Feed::FixturesWithoutProject
             | Feed::FixturesAdopting(_)
             | Feed::FixturesCreating(_)
-            | Feed::FixturesTerminal(_) => {
+            | Feed::FixturesTerminal(_)
+            | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 let inbox = match feed {
                     Feed::FixturesWithoutProject => fixtures::snapshot_without_project_at(now),
+                    Feed::FixturesOfThreeSessions => fixtures::snapshot_of_three_sessions_at(now),
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
@@ -323,10 +331,14 @@ impl HqWindow {
                         let taken = this.update_in(cx, |this, window, cx| {
                             this.arrive(input, at, window, cx);
                         });
-                        // The next batch of that terminal may come.
-                        drop(batch);
                         if taken.is_err() {
                             return;
+                        }
+                        if let Some(batch) = batch {
+                            // The next batch of that terminal may come.
+                            drop(batch);
+                            // Several sessions can write without a pause: a key that I pressed goes first.
+                            after_what_waits().await;
                         }
                     }
                 }));
@@ -338,8 +350,8 @@ impl HqWindow {
         this
     }
 
-    /// Tells the state how many columns of its font the code has room for, when that is another number than it
-    /// was last told.
+    /// Tells the state how large the main area is and how many columns of its font the code has room for in its pane,
+    /// when that is something else than it was last told.
     fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let theme = Theme::of(cx);
         let text = cx.text_system();
@@ -349,11 +361,23 @@ impl HqWindow {
             return;
         };
         self.column = column;
-        let room = px(self
-            .sides(window)
-            .between(f32::from(window.viewport_size().width)));
+        let window_size = window.viewport_size();
+        let width = self.sides(window).between(f32::from(window_size.width));
+        // No pane is as large as `u32::MAX` points, and a part of a point is none.
+        let room = Room {
+            width: width as u32,
+            height: f32::from(window_size.height) as u32,
+        };
+        if self.room != Some(room) {
+            self.room = Some(room);
+            self.arrive(Input::Resized(room), Utc::now(), window, cx);
+        }
+        let tabs = self.hq.view().tabs;
+        let mut panes = tabs.panes.iter();
+        let of_the_code = panes.find(|pane| pane.front().is_some_and(|it| *it.tab == Tab::Changes));
+        let width = of_the_code.map_or(width, |pane| pane.place.width as f32);
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
-        let columns = (room / column).floor() as u32;
+        let columns = (px(width) / column).floor() as u32;
         if self.columns != Some(columns) {
             self.columns = Some(columns);
             self.arrive(Input::CodeResized { columns }, Utc::now(), window, cx);
@@ -382,6 +406,8 @@ impl HqWindow {
         let in_sight = self.inbox.in_sight(self.hq.view().inbox);
         let row = self.hq.view().palette.map(parts::selected_row);
         let is_in_sight = self.hq.is_in_sight(&input);
+        // Of what a terminal says no pane gets another size, and it says much.
+        let may_move_panes = !matches!(input, Input::Terminal(_));
         let effects = self.hq.handle(input, at);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
         // The lines above the one I am at came or went.
@@ -397,6 +423,9 @@ impl HqWindow {
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
         if self.hq.focus() != focus || self.hq.view().start.is_some() {
             self.show(window, cx);
+        }
+        if may_move_panes {
+            self.measure(window, cx);
         }
         self.wake_in_time(window, cx);
     }
@@ -694,6 +723,19 @@ impl Focusable for HqWindow {
     }
 }
 
+/// Lets everything go first that waits for the main thread now.
+async fn after_what_waits() {
+    let mut waited = false;
+    std::future::poll_fn(|cx| match std::mem::replace(&mut waited, true) {
+        true => std::task::Poll::Ready(()),
+        false => {
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
 /// What else a command may call the key of `keystroke`, on whichever keyboard I pressed it.
 fn other_names(keystroke: &Keystroke) -> Vec<String> {
     let modifiers = keystroke.modifiers;
@@ -776,50 +818,10 @@ impl Render for HqWindow {
             zone: zone(),
         };
         let is_without = view.list == Panel::Hidden;
-        let beside = Beside {
-            before: is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
-            after: (view.files == FileTree::Hidden).then(|| {
-                let run = &run_in_the_change;
-                komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
-            }),
-            ..Beside::default()
-        };
         // The menu of the "+" drops from there, and the palette is over the window.
         let (menu, palette) = match view.palette {
             Some(menu) if menu.page == Page::NEW_TAB => (Some(menu), None),
             palette => (None, palette),
-        };
-        let beside = Beside {
-            new_tab: menu.map(|it| self.palette.menu(it, window, &theme, &run_in_the_palette)),
-            session_menu: view
-                .session_menu
-                .as_ref()
-                .map(|it| parts::session_menu(it, window, &theme, &run_in_the_shell)),
-            ..beside
-        };
-        let tabs = parts::tabs(&view.tabs, view.keys_in, beside, &theme, &run_in_the_shell);
-        let notice = is_without.then(|| komrade_hq_inbox::ui::notice(around, &theme));
-        let in_front = match (view.tabs.front(), view.terminal) {
-            (Some(Tab::Changes), _) => self
-                .change
-                .change(
-                    Shown {
-                        view: view.change,
-                        head: view.change_head.as_ref(),
-                        streams: &Streams::new(view.streams),
-                    },
-                    self.column,
-                    &theme,
-                    &run_in_the_change,
-                )
-                .into_any_element(),
-            (Some(Tab::Session(_)), TerminalView::Terminal(shown)) => self
-                .terminal
-                .terminal(shown, &theme, &run_in_the_terminal)
-                .into_any_element(),
-            (Some(Tab::Session(_)) | None, _) => {
-                parts::no_tab(&view.tabs, &theme, &run_in_the_shell).into_any_element()
-            }
         };
         let pressed_in = |command: TabCommand| {
             let run = Rc::clone(&run_in_the_shell);
@@ -830,6 +832,89 @@ impl Render for HqWindow {
                 }
             }
         };
+        let no_tab = || parts::no_tab(&view.tabs, &theme, &run_in_the_shell).into_any_element();
+        let mut shown_in = |pane: &PaneView<'_>| match pane.front().map(|it| it.tab) {
+            Some(Tab::Changes) => {
+                let shown = Shown {
+                    view: view.change,
+                    head: view.change_head.as_ref(),
+                    streams: &Streams::new(view.streams.clone()),
+                };
+                let run = &run_in_the_change;
+                self.change
+                    .change(shown, self.column, &theme, run)
+                    .into_any_element()
+            }
+            Some(Tab::Session(session)) => {
+                let run = &run_in_the_terminal;
+                let terminal = self.terminal.terminal(session, view.terminals, &theme, run);
+                terminal.map_or_else(no_tab, IntoElement::into_any_element)
+            }
+            None => no_tab(),
+        };
+        let first = view.tabs.panes.first().map(|pane| pane.id);
+        let at_the_top = view.tabs.panes.iter().filter(|pane| pane.place.top == 0);
+        let last = at_the_top.max_by_key(|pane| pane.place.left);
+        let last = last.map(|pane| pane.id);
+        let is_alone = view.tabs.panes.len() == 1;
+        let mut pane = |pane: &PaneView<'_>| {
+            let (is_first, is_last) = (first == Some(pane.id), last == Some(pane.id));
+            let beside = Beside {
+                before: (is_first && is_without)
+                    .then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
+                after: (is_last && view.files == FileTree::Hidden).then(|| {
+                    let run = &run_in_the_change;
+                    komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
+                }),
+                new_tab: menu
+                    .filter(|_| pane.is_mine)
+                    .map(|it| self.palette.menu(it, window, &theme, &run_in_the_palette)),
+                session_menu: view
+                    .session_menu
+                    .as_ref()
+                    .filter(|_| pane.is_mine)
+                    .map(|it| parts::session_menu(it, window, &theme, &run_in_the_shell)),
+            };
+            let keys_in = view.keys_in;
+            let tabs = parts::tabs(&view.tabs, pane, keys_in, beside, &theme, &run_in_the_shell);
+            let notice = (is_first && is_without)
+                .then(|| komrade_hq_inbox::ui::notice(around, &theme))
+                .flatten();
+            let place = pane.place;
+            div()
+                .id(("pane", pane.id.as_u64()))
+                .absolute()
+                .map(|it| match is_alone {
+                    true => it.inset_0(),
+                    false => it
+                        .left(px(place.left as f32))
+                        .top(px(place.top as f32))
+                        .w(px(place.width as f32))
+                        .h(px(place.height as f32)),
+                })
+                .flex()
+                .flex_col()
+                .child(tabs)
+                .children(notice)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .capture_any_mouse_down(pressed_in(TabCommand::EnterPane(pane.id)))
+                        .child(shown_in(pane)),
+                )
+        };
+        let panes: Vec<_> = view.tabs.panes.iter().map(&mut pane).collect();
+        let lines = view.tabs.lines.iter().map(|line| {
+            div()
+                .absolute()
+                .left(px(line.left as f32))
+                .top(px(line.top as f32))
+                .w(px(line.width as f32))
+                .h(px(line.height as f32))
+                .bg(theme.line)
+        });
         let asking = self.hq.asking(around.now).map(SharedString::from);
         let told = || {
             self.hq
@@ -882,20 +967,11 @@ impl Render for HqWindow {
                     }))
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(tabs)
-                            .children(notice.flatten())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .flex()
-                                    .capture_any_mouse_down(pressed_in(TabCommand::Enter))
-                                    .child(in_front),
-                            ),
+                            .children(panes)
+                            .children(lines),
                     )
                     .children(matches!(view.files, FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
@@ -1746,13 +1822,12 @@ mod tests {
     /// Longer than a session is in front before it is attached to.
     const ATTACHES_IN: Duration = Duration::from_secs(1);
 
-    /// The row that the cursor of the terminal in front is in, as text.
+    /// The row that the cursor of the terminal that I am at is in, as text.
     fn row_of_the_cursor(hq: &Entity<HqWindow>, cx: &mut VisualTestContext) -> String {
         cx.run_until_parked();
         cx.update(|_, cx| {
-            let TerminalView::Terminal(shown) = hq.read(cx).hq.view().terminal else {
-                panic!("a session is in front");
-            };
+            let shown = hq.read(cx).hq.view().terminals.mine();
+            let shown = shown.expect("I am at a session");
             let row = shown.screen.cursor_at.row;
             shown.screen.rows[row].text()
         })
@@ -1814,6 +1889,62 @@ mod tests {
                 hq.is_held = || false;
             });
         });
+    }
+
+    #[gpui::test]
+    fn a_click_in_another_pane_brings_the_keys_there_and_each_session_has_its_own_room(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window_over(Feed::FixturesOfThreeSessions, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("t cmd-shift-right");
+        cx.run_until_parked();
+        cx.executor().advance_clock(ATTACHES_IN);
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let hq = hq.read(cx);
+                let view = hq.hq.view();
+                let front = view.tabs.mine().and_then(|it| it.front());
+                (
+                    front.map(|it| it.name.to_owned()),
+                    view.focus,
+                    hq.terminal.has_the_keys(window),
+                )
+            })
+        };
+        let in_a_session = |name: &str| (Some(name.to_owned()), Focus::Session, true);
+        let moved = at(&mut cx);
+        let name = moved.0.clone().expect("a session is in front");
+        assert_eq!(moved, in_a_session(&name));
+
+        // The list, and then two panes that share the room.
+        let click = |x, cx: &mut VisualTestContext| {
+            cx.simulate_click(point(px(x), px(400.)), gpui::Modifiers::default());
+        };
+        click(400., &mut cx);
+        assert_eq!(at(&mut cx), in_a_session("codex"));
+        cx.simulate_input("left");
+        assert!(row_of_the_cursor(&hq, &mut cx).ends_with("left"));
+        click(1100., &mut cx);
+        assert_eq!(at(&mut cx), in_a_session(&name));
+        assert!(!row_of_the_cursor(&hq, &mut cx).contains("left"));
+
+        let rooms = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let terminals = hq.read(cx).hq.view().terminals.in_sight.iter();
+                let rooms = terminals.map(|it| it.room.expect("it was drawn").columns());
+                rooms.collect::<Vec<_>>()
+            })
+        };
+        let both = rooms(&mut cx);
+        assert_eq!(both.len(), 2);
+        cx.simulate_keystrokes("cmd-shift-left");
+        cx.run_until_parked();
+        let alone = rooms(&mut cx);
+        assert_eq!(alone.len(), 1);
+        assert!(alone[0] > both[0] + both[1], "{alone:?} and {both:?}");
     }
 
     #[gpui::test]

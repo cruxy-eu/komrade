@@ -22,7 +22,7 @@ use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::{Connection, Focus, ShellCommand, Tab, TabCommand, Toast, ToastTone};
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
-use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput, TerminalView as InFront};
+use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{ItemReference, Repository};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
@@ -823,7 +823,18 @@ fn serve_a_session(
     session: Echoing,
     opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
 ) -> ControlServer {
-    let rows = MemoryRows::new(stated_with(&["a1b2c3d4"], 0));
+    serve_sessions(socket, run, &["a1b2c3d4"], session, opened)
+}
+
+/// Serves a row with `ids` in it, each of which is as `session` is.
+fn serve_sessions(
+    socket: &Path,
+    run: u64,
+    ids: &[&str],
+    session: Echoing,
+    opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
+) -> ControlServer {
+    let rows = MemoryRows::new(stated_with(ids, 0));
     let memory = Memory {
         row_sources: BTreeMap::from([(SourceId::new("rows"), Titled::new("Rows", rows.clone()))]),
         forges: BTreeMap::new(),
@@ -833,17 +844,20 @@ fn serve_a_session(
     let run = RunId::from_random_bits(run);
     let (review, _events) = ReviewServer::start(memory, run);
     let seen = komrade_sessions_server::SessionsSeen {
-        sessions: vec![komrade_sessions_client::Session {
-            id: SessionId::from("a1b2c3d4"),
-            place: komrade_sessions_client::Place::Free,
-            name: "widgets/one".to_owned(),
-            terminal: "widgets/one".to_owned(),
-            state: komrade_sessions_client::TerminalState::Live,
-            directory: "/work/one".into(),
-            branch: None,
-            prompt: Some("Why the form fails".to_owned()),
-            started_at: nine(),
-        }],
+        sessions: ids
+            .iter()
+            .map(|id| komrade_sessions_client::Session {
+                id: SessionId::from(*id),
+                place: komrade_sessions_client::Place::Free,
+                name: "widgets/one".to_owned(),
+                terminal: "widgets/one".to_owned(),
+                state: komrade_sessions_client::TerminalState::Live,
+                directory: "/work/one".into(),
+                branch: None,
+                prompt: Some("Why the form fails".to_owned()),
+                started_at: nine(),
+            })
+            .collect(),
         ..komrade_sessions_server::SessionsSeen::default()
     };
     let context = Opening {
@@ -870,7 +884,7 @@ async fn a_row_says_what_its_session_is_about_and_the_daemon_opens_it_in_my_term
     let server = serve_a_session(&socket, FIRST_RUN, session, opened);
     let mut app = App::open(&socket);
     let named = |view: &View| {
-        let front = view.tabs.tabs.first();
+        let front = view.tabs.mine()?.tabs.first();
         front.map(|tab| tab.name.to_owned())
     };
     let view = app.until(|view| named(view).is_some()).await;
@@ -968,15 +982,11 @@ async fn next(did: &mut tokio::sync::mpsc::UnboundedReceiver<Did>) -> Did {
         .expect("the test holds the session")
 }
 
-/// What the terminal in front has in its first row, and how it stands.
+/// What the terminal that I am at has in its first row, and how it stands.
 fn terminal(view: &View) -> Option<(String, Stand)> {
-    match view.terminal {
-        InFront::Terminal(shown) => {
-            let first = shown.screen.rows.first()?;
-            Some((first.text().trim_end().to_owned(), shown.stand.clone()))
-        }
-        InFront::Nothing => None,
-    }
+    let shown = view.terminals.mine()?;
+    let first = shown.screen.rows.first()?;
+    Some((first.text().trim_end().to_owned(), shown.stand.clone()))
 }
 
 fn shows(text: &str, stand: Stand) -> impl Fn(&View<'_>) -> bool {
@@ -984,14 +994,17 @@ fn shows(text: &str, stand: Stand) -> impl Fn(&View<'_>) -> bool {
     move |view| terminal(view) == shown
 }
 
-/// Has the window draw a terminal of this size.
+/// Has the window draw the terminal that I am at in this size.
 fn resize(app: &mut App, columns: u16, rows: u16) -> TerminalSize {
     let size = komrade_hq_terminal::Size::new(columns, rows).unwrap();
-    app.take(Input::Terminal(TerminalInput::Resized(size)), nine());
+    let session = app.hq.view().terminals.mine().map(|it| it.session.clone());
+    let session = session.expect("I am at a session");
+    let resized = TerminalInput::Resized { session, size };
+    app.take(Input::Terminal(resized), nine());
     TerminalSize::new(columns, rows).unwrap()
 }
 
-/// Types `text` in the terminal in front.
+/// Types `text` in the terminal that I am at.
 fn types(app: &mut App, text: &str) {
     let text = text.to_owned();
     app.take(Input::Terminal(TerminalInput::Typed { text }), nine());
@@ -1041,6 +1054,52 @@ async fn a_session_in_front_is_drawn_takes_what_i_type_and_is_let_go_of_with_its
     server.stop().await;
 }
 
+/// What a terminal writes next. Other streams bring what they like meanwhile.
+async fn batch(app: &mut App) -> Arrived {
+    loop {
+        let arrived = app.inputs.next().await.expect("the tasks run");
+        if arrived.batch.is_some() {
+            return arrived;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_the_window_did_not_take_in_holds_back_none_in_another_pane() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let both = ["a1b2c3d4", ANOTHER];
+    let server = serve_sessions(&socket, FIRST_RUN, &both, session, opened);
+    let (mut app, _) = attached(&socket, &mut did).await;
+    let press = |app: &mut App, key: &str| {
+        let command = app.hq.command_for(key).expect("the key runs a command");
+        app.take(Input::Command(command), nine());
+    };
+
+    press(&mut app, "cmd-shift-right");
+    press(&mut app, "alt-cmd-left");
+    resize(&mut app, 40, 30);
+    let at = app.hq.wakes_at().expect("it waits for the other one");
+    app.take(Input::TimePassed, at);
+    app.until(shows("$", Stand::Live)).await;
+
+    press(&mut app, "alt-cmd-right");
+    types(&mut app, "one");
+    let held = tokio::time::timeout(PATIENCE, batch(&mut app)).await;
+    let held = held.expect("the session writes");
+    press(&mut app, "alt-cmd-left");
+    types(&mut app, "two");
+    app.until(shows("$ two", Stand::Live)).await;
+
+    press(&mut app, "alt-cmd-right");
+    app.take(held.input, held.at);
+    drop(held.batch);
+    app.until(shows("$ one", Stand::Live)).await;
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn a_terminal_brings_its_next_batch_once_the_window_took_in_the_one_before() {
     let dir = TempDir::new().unwrap();
@@ -1049,15 +1108,6 @@ async fn a_terminal_brings_its_next_batch_once_the_window_took_in_the_one_before
     let (session, mut did) = Echoing::start();
     let server = serve_a_session(&socket, FIRST_RUN, session, opened);
     let (mut app, _) = attached(&socket, &mut did).await;
-    // Other streams bring what they like meanwhile.
-    async fn batch(app: &mut App) -> Arrived {
-        loop {
-            let arrived = app.inputs.next().await.expect("the tasks run");
-            if arrived.batch.is_some() {
-                return arrived;
-            }
-        }
-    }
 
     types(&mut app, "one");
     let first = tokio::time::timeout(PATIENCE, batch(&mut app)).await;

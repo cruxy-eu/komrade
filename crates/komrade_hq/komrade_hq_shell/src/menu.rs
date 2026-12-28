@@ -1,7 +1,9 @@
-//! The menu of the session in front: open it in my terminal, close its tab, and end it, which asks first.
+//! The menu of the session in front: open it in my terminal, move its tab, close it, and end the session, which asks
+//! first.
 
 use komrade_kernel::SessionId;
 
+use crate::panes::Way;
 use crate::tabs::SessionName;
 
 /// Where the menu is drawn.
@@ -17,6 +19,8 @@ pub enum MenuAt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuLine {
     OpenInMyTerminal,
+    /// Move the tab to the pane that way, or into a new one.
+    MoveTheTab(Way),
     CloseTheTab,
     /// Ask whether the session ends, in the same menu.
     AskToEnd,
@@ -25,14 +29,8 @@ pub enum MenuLine {
     End,
 }
 
-const LINES: &[MenuLine] = &[
-    MenuLine::OpenInMyTerminal,
-    MenuLine::CloseTheTab,
-    MenuLine::AskToEnd,
-];
-
 /// The answer that loses nothing is the one I am at.
-const ANSWERS: &[MenuLine] = &[MenuLine::KeepRunning, MenuLine::End];
+const ANSWERS: [MenuLine; 2] = [MenuLine::KeepRunning, MenuLine::End];
 
 /// Something I did in the menu while it is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +64,7 @@ impl MenuCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionMenu {
     session: SessionName,
-    lines: &'static [MenuLine],
+    lines: Vec<MenuLine>,
     at: usize,
     opened: MenuAt,
 }
@@ -101,10 +99,14 @@ pub(crate) enum Chosen {
 }
 
 impl SessionMenu {
-    pub(crate) fn of(session: SessionName, opened: MenuAt) -> Self {
+    /// The menu of `session`, whose tab can go these `ways`.
+    pub(crate) fn of(session: SessionName, opened: MenuAt, ways: Vec<Way>) -> Self {
+        let moves = ways.into_iter().map(MenuLine::MoveTheTab);
+        let lines = [MenuLine::OpenInMyTerminal].into_iter().chain(moves);
+        let lines = lines.chain([MenuLine::CloseTheTab, MenuLine::AskToEnd]);
         Self {
             session,
-            lines: LINES,
+            lines: lines.collect(),
             at: 0,
             opened,
         }
@@ -113,8 +115,10 @@ impl SessionMenu {
     /// The menu that asks whether `session` ends.
     pub(crate) fn asking(session: SessionName, opened: MenuAt) -> Self {
         Self {
-            lines: ANSWERS,
-            ..Self::of(session, opened)
+            session,
+            lines: ANSWERS.to_vec(),
+            at: 0,
+            opened,
         }
     }
 
@@ -157,12 +161,20 @@ impl SessionMenu {
             line: *line,
             title: match line {
                 MenuLine::OpenInMyTerminal => "Open in my terminal".to_owned(),
+                MenuLine::MoveTheTab(Way::Left) => "Move the tab left".to_owned(),
+                MenuLine::MoveTheTab(Way::Right) => "Move the tab right".to_owned(),
+                MenuLine::MoveTheTab(Way::Up) => "Move the tab up".to_owned(),
+                MenuLine::MoveTheTab(Way::Down) => "Move the tab down".to_owned(),
                 MenuLine::CloseTheTab => "Close the tab".to_owned(),
                 MenuLine::AskToEnd => "End the session…".to_owned(),
                 MenuLine::KeepRunning => "Keep it running".to_owned(),
                 MenuLine::End => format!("End {name}"),
             },
             caps: match line {
+                MenuLine::MoveTheTab(Way::Left) => "⇧⌘←",
+                MenuLine::MoveTheTab(Way::Right) => "⇧⌘→",
+                MenuLine::MoveTheTab(Way::Up) => "⇧⌘↑",
+                MenuLine::MoveTheTab(Way::Down) => "⇧⌘↓",
                 MenuLine::CloseTheTab => "⌘W",
                 _ => "",
             },

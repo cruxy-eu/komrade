@@ -10,6 +10,7 @@ use crate::menu::{Chosen, MenuAt, MenuCommand, MenuLine, SessionMenu, SessionMen
 use crate::names::{ChangeRef, RowId};
 use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
+use crate::panes::{PaneId, Room, Way};
 use crate::tabs::{
     AllTabs, Failure, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand, TabsEvent,
     TabsView,
@@ -113,6 +114,8 @@ pub enum ShellCommand {
     Refresh,
     /// Open the palette on this page, or close it when it is open on it.
     Open(Page),
+    /// Go to this pane, and open the menu of its "+".
+    OpenNewTabIn(PaneId),
     /// Go to `session`, and open its menu.
     OpenSessionMenu { session: SessionId, at: MenuAt },
     /// Ask whether the session in front ends, in its menu.
@@ -252,6 +255,73 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     .with_keys("⌘W", &["cmd-w"])
     .in_fields_too(),
     Named::new(
+        "Split: a new shell on the right",
+        Group::Tabs,
+        Kind::Acts,
+        ShellCommand::Tabs(TabCommand::StartShellBeside),
+        |shell: &Shell| shell.tabs().can_start_a_shell,
+    )
+    .with_symbol(Symbol::Pane)
+    .with_keys("⌘D", &["cmd-d"])
+    .in_fields_too(),
+    // ⇧⌘ and an arrow selects text in a field.
+    moves(
+        "Split: move the tab left",
+        Way::Left,
+        "⇧⌘←",
+        &["cmd-shift-left"],
+        |shell| shell.tabs.can_move(Way::Left),
+    ),
+    moves(
+        "Split: move the tab right",
+        Way::Right,
+        "⇧⌘→",
+        &["cmd-shift-right"],
+        |shell| shell.tabs.can_move(Way::Right),
+    ),
+    moves(
+        "Split: move the tab up",
+        Way::Up,
+        "⇧⌘↑",
+        &["cmd-shift-up"],
+        |shell| shell.tabs.can_move(Way::Up),
+    ),
+    moves(
+        "Split: move the tab down",
+        Way::Down,
+        "⇧⌘↓",
+        &["cmd-shift-down"],
+        |shell| shell.tabs.can_move(Way::Down),
+    ),
+    goes(
+        "Go to the pane on the left",
+        Way::Left,
+        "⌥⌘←",
+        &["alt-cmd-left"],
+        |shell| shell.tabs.can_go(Way::Left),
+    ),
+    goes(
+        "Go to the pane on the right",
+        Way::Right,
+        "⌥⌘→",
+        &["alt-cmd-right"],
+        |shell| shell.tabs.can_go(Way::Right),
+    ),
+    goes(
+        "Go to the pane above",
+        Way::Up,
+        "⌥⌘↑",
+        &["alt-cmd-up"],
+        |shell| shell.tabs.can_go(Way::Up),
+    ),
+    goes(
+        "Go to the pane below",
+        Way::Down,
+        "⌥⌘↓",
+        &["alt-cmd-down"],
+        |shell| shell.tabs.can_go(Way::Down),
+    ),
+    Named::new(
         "End the session…",
         Group::Tabs,
         Kind::Acts,
@@ -296,12 +366,58 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     .with_keys("?", &["?", "shift-/"]),
 ];
 
+/// Moves the tab in front that way. The list of every key has one line for the four of them.
+const fn moves(
+    name: &'static str,
+    way: Way,
+    caps: &'static str,
+    keys: &'static [&'static str],
+    when: fn(&Shell) -> bool,
+) -> Named<ShellCommand, Shell> {
+    let command = ShellCommand::Tabs(TabCommand::Move(way));
+    Named::new(name, Group::Tabs, Kind::Acts, command, when)
+        .with_symbol(Symbol::Pane)
+        .with_keys(caps, keys)
+        .sharing_a_line()
+}
+
+/// Goes to the pane that way, with one line for the four of them too.
+const fn goes(
+    name: &'static str,
+    way: Way,
+    caps: &'static str,
+    keys: &'static [&'static str],
+    when: fn(&Shell) -> bool,
+) -> Named<ShellCommand, Shell> {
+    let command = ShellCommand::Tabs(TabCommand::Go(way));
+    Named::new(name, Group::Tabs, Kind::Moves, command, when)
+        .with_symbol(Symbol::Pane)
+        .with_keys(caps, keys)
+        .in_fields_too()
+        .repeating()
+        .sharing_a_line()
+}
+
 /// The keys that go to a tab by its place, as one line of the list of every key.
 pub const TABS_BY_PLACE: KeyLine = KeyLine {
     group: Group::Tabs,
     name: "Tab 1 to 9",
     caps: "⌘1–9",
 };
+
+/// The keys that move a tab to a pane and that go to one, each as one line of the list of every key.
+pub const PANES_BY_ARROW: [KeyLine; 2] = [
+    KeyLine {
+        group: Group::Tabs,
+        name: "Split: move the tab that way",
+        caps: "⇧⌘ arrow",
+    },
+    KeyLine {
+        group: Group::Tabs,
+        name: "Go to the pane that way",
+        caps: "⌥⌘ arrow",
+    },
+];
 
 /// The place of the tab that `key` goes to.
 fn place_of_the_tab(key: &str) -> Option<usize> {
@@ -352,6 +468,8 @@ pub enum ShellInput {
     Focused(Focus),
     /// I went to a line of the list, which takes the keys out of the main area.
     WentToTheList,
+    /// The main area is this large now.
+    Resized(Room),
     /// The main area is about `open` from now on, or about nothing, and each session is at the row that `sessions_at`
     /// says: the selection came to another tile, or a workspace has other sessions.
     Opened {
@@ -517,11 +635,20 @@ impl Shell {
                 if command == TabCommand::GoToTheList {
                     self.list = Panel::Shown;
                 }
+                if command == TabCommand::StartShellBeside && self.tabs.lacks_room_beside() {
+                    let says = words::NO_ROOM_FOR_A_PANE.to_owned();
+                    self.told = Some((says, now + TOLD_FOR));
+                    return Vec::new();
+                }
                 let done = self.tabs.run(command);
                 self.tell(done)
             }
             ShellInput::Opened { open, sessions_at } => {
                 let done = self.tabs.open(open, sessions_at);
+                self.tell(done)
+            }
+            ShellInput::Resized(room) => {
+                let done = self.tabs.resize(room);
                 self.tell(done)
             }
             ShellInput::WentToTheList => {
@@ -573,6 +700,19 @@ impl Shell {
                 }
                 Vec::new()
             }
+            ShellInput::Command(ShellCommand::OpenNewTabIn(pane)) => {
+                // The keys stay in the list when I am in that pane already.
+                let effects = match self.tabs.pane() == Some(pane) {
+                    true => Vec::new(),
+                    false => {
+                        let done = self.tabs.run(TabCommand::EnterPane(pane));
+                        self.tell(done)
+                    }
+                };
+                let page = Palette::on(Page::NEW_TAB, String::new());
+                self.open(Over::Palette(page));
+                effects
+            }
             ShellInput::Command(ShellCommand::OpenSessionMenu { session, at }) => {
                 let tab = Tab::Session(session.clone());
                 let done = self.tabs.run(TabCommand::GoTo(tab));
@@ -580,7 +720,8 @@ impl Shell {
                 // The one that I pressed may have left just before.
                 let front = self.session_in_front().filter(|it| it.id == session);
                 if let Some(session) = front {
-                    self.open(Over::SessionMenu(SessionMenu::of(session, at)));
+                    let menu = SessionMenu::of(session, at, self.ways_of_the_menu());
+                    self.open(Over::SessionMenu(menu));
                 }
                 effects
             }
@@ -783,6 +924,17 @@ impl Shell {
         events.into_iter().map(ShellEffect::Tell).collect()
     }
 
+    /// Where the menu of the session in front offers to move its tab: to the right, also into a new pane, and to each
+    /// pane that there is.
+    fn ways_of_the_menu(&self) -> Vec<Way> {
+        let is_offered = |way: &Way| match way {
+            Way::Right => self.tabs.can_move(*way),
+            Way::Left | Way::Up | Way::Down => self.tabs.can_go(*way),
+        };
+        let ways = [Way::Right, Way::Left, Way::Up, Way::Down];
+        ways.into_iter().filter(is_offered).collect()
+    }
+
     fn session_in_front(&self) -> Option<SessionName> {
         match self.tabs.front()? {
             Tab::Session(id) => self.tabs.named(id),
@@ -807,6 +959,7 @@ impl Shell {
         self.close();
         let done = match line {
             MenuLine::OpenInMyTerminal => self.tabs.run(TabCommand::OpenInMyTerminal),
+            MenuLine::MoveTheTab(way) => self.tabs.run(TabCommand::Move(way)),
             MenuLine::CloseTheTab => self.tabs.run(TabCommand::CloseFront),
             MenuLine::End => self.tabs.end(&session),
             MenuLine::AskToEnd | MenuLine::KeepRunning => return Vec::new(),
