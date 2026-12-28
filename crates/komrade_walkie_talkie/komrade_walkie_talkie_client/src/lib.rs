@@ -14,14 +14,15 @@ use komrade_control_client::{
 };
 
 pub use komrade_walkie_talkie_api::{
-    Address, Advice, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Ended, Field, KeptMessage,
-    Kind, Lacking, LastMessage, ListError, ListMessages, ListSafehouses, ListedMessages,
-    ListedSafehouse, ListedSafehouses, MailReference, MailReferenceError, MailText, Mark, MarkAs,
-    MarkError, Message, MessageId, MessageReference, MessageReferenceError, Messages,
-    MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
-    Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Scope, Send, SendError, SendKind,
-    Sent, SessionAddress, SessionId, Since, TakeBack, Then, Timestamp, ToMark, Undoing,
-    WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe,
+    Address, Advice, AgentProcess, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Delivery,
+    DeliveryError, DeliveryPrinted, Ended, Field, KeptMessage, Kind, Lacking, LastMessage,
+    ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses,
+    MailReference, MailReferenceError, MailText, Mark, MarkAs, MarkError, Message, MessageId,
+    MessageReference, MessageReferenceError, Messages, MessagesError, MessagesOf, Moment, MyMail,
+    MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
+    ReadSafehouse, Reply, Rest, SafehouseId, Scope, Send, SendError, SendKind, Sent,
+    SessionAddress, SessionId, Since, TakeBack, TakeDelivery, Then, Timestamp, ToMark, Turn,
+    Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe,
     WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 
@@ -103,6 +104,30 @@ impl WalkieTalkieClient {
         wait: &WaitForMail,
     ) -> Result<Result<Waited, CheckError>, Unsent> {
         self.carry_out(wait).await
+    }
+
+    /// Hands the agent of a session its mail as it works. It is for its hooks.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn take_delivery(
+        &self,
+        take: &TakeDelivery,
+    ) -> Result<Result<Delivery, DeliveryError>, Unsent> {
+        self.carry_out(take).await
+    }
+
+    /// Says that a delivery was printed for its agent. Without it, its messages come again.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn delivery_printed(
+        &self,
+        printed: &DeliveryPrinted,
+    ) -> Result<Result<(), DeliveryError>, Unsent> {
+        self.carry_out(printed).await
     }
 
     /// Lists safehouses, and marks nothing.

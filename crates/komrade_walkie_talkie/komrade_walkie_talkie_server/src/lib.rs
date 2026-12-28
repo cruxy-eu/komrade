@@ -263,11 +263,14 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     }
 
     /// The hook that took a delivery printed it for its agent.
-    pub async fn delivery_printed(&self, session: SessionAsks, printed: DeliveryPrinted) {
+    async fn delivery_printed(
+        &self,
+        session: SessionAsks,
+        printed: DeliveryPrinted,
+    ) -> Option<Answer> {
         let SessionAsks { id, address } = session;
         let actor = komrade_walkie_talkie::Actor::Session { id, address };
-        // Without an answer the message comes again.
-        let _ = self.ask(actor, Request::Printed(printed)).await;
+        self.ask(actor, Request::Printed(printed)).await
     }
 
     fn look(&self) {
@@ -330,14 +333,26 @@ impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
     type Feature = WalkieTalkieFeature;
 
     async fn carry_out(&self, actor: Actor, operation: WalkieTalkieOperation) -> Reply {
-        let request = match wire::asked(operation) {
-            Ok(request) => request,
+        let asked = match wire::asked(operation) {
+            Ok(asked) => asked,
             Err(refused) => return refused,
         };
-        let actor = wire::actor(actor);
-        let answer = match request {
-            Request::LookFor(sought) => self.wait_for(actor, sought).await,
-            request => self.ask(actor, request).await,
+        let answer = match (asked, actor) {
+            (wire::Asked::Request(Request::LookFor(sought)), actor) => {
+                self.wait_for(wire::actor(actor), sought).await
+            }
+            (wire::Asked::Request(request), actor) => self.ask(wire::actor(actor), request).await,
+            (wire::Asked::Take(_) | wire::Asked::Printed(_), Actor::Me) => {
+                Some(Answer::Delivered(Err(DeliveryError::NotASession)))
+            }
+            (wire::Asked::Take(take), Actor::Session { id, address }) => {
+                let delivered = self.take_delivery(SessionAsks { id, address }, take).await;
+                delivered.map(Answer::Delivered)
+            }
+            (wire::Asked::Printed(printed), Actor::Session { id, address }) => {
+                let printed = self.delivery_printed(SessionAsks { id, address }, printed);
+                printed.await
+            }
         };
         let reply = answer.and_then(wire::answered);
         reply.unwrap_or_else(Reply::unavailable)

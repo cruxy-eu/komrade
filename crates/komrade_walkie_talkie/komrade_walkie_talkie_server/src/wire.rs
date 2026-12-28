@@ -15,9 +15,40 @@ pub(crate) fn actor(actor: Actor) -> mail::Actor {
     }
 }
 
-/// The request that `operation` is, or the reply that refuses it because it can be none.
-pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> {
-    match operation {
+/// What an operation asks.
+pub(crate) enum Asked {
+    Request(Request),
+    /// It is a request only once it is known who the agent is.
+    Take(mail::TakeDelivery),
+    Printed(mail::DeliveryPrinted),
+}
+
+/// What `operation` asks, or the reply that refuses it because it can be no request.
+pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Asked, Reply> {
+    let request = match operation {
+        WalkieTalkieOperation::TakeDelivery(take) => {
+            return Ok(Asked::Take(mail::TakeDelivery {
+                agent: agent_from(take.agent),
+                turn: mail::Turn {
+                    conversation: take.turn.conversation,
+                    prompt: take.turn.prompt,
+                },
+                moment: match take.moment {
+                    wire::Moment::Prompt => mail::Moment::Prompt,
+                    wire::Moment::ToolBoundary => mail::Moment::ToolBoundary,
+                    wire::Moment::TurnEnd => mail::Moment::TurnEnd,
+                },
+                order: take.order,
+                characters: take.characters,
+            }));
+        }
+        WalkieTalkieOperation::DeliveryPrinted(printed) => {
+            return Ok(Asked::Printed(mail::DeliveryPrinted {
+                agent: agent_from(printed.agent),
+                taken: printed.taken,
+                order: printed.order,
+            }));
+        }
         WalkieTalkieOperation::Send(send) => message(send)
             .map(|message| Request::Send(Box::new(message)))
             .map_err(|refused| Reply::of::<wire::Send>(Err(refused))),
@@ -89,6 +120,14 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
                 wire::ToMark::Messages { messages } => mail::MarkRead::Messages { messages },
             })),
         },
+    };
+    request.map(Asked::Request)
+}
+
+fn agent_from(agent: wire::AgentProcess) -> mail::AgentProcess {
+    mail::AgentProcess {
+        run: agent.run,
+        process: agent.process,
     }
 }
 
@@ -316,8 +355,10 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
             Reply::of::<wire::ListMessages>(heard.map(heard_to).map_err(hear_error))
         }
         Answer::Marked(marked) => Reply::of::<wire::Mark>(marked.map_err(mark_error)),
-        // No operation asks for these.
-        Answer::Mine(_) | Answer::Delivered(_) | Answer::PrintedNoted => return None,
+        Answer::Delivered(delivered) => delivered_to(delivered),
+        Answer::PrintedNoted => Reply::of::<wire::DeliveryPrinted>(Ok(())),
+        // No operation asks for it.
+        Answer::Mine(_) => return None,
     })
 }
 
@@ -341,16 +382,47 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
     }
 }
 
+pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError>) -> Reply {
+    let delivered = delivered.map(|delivery| wire::Delivery {
+        address: delivery.address,
+        messages: delivery.messages.into_iter().map(handed_to).collect(),
+        closed: delivery.closed,
+        given_before: delivery.given_before,
+        unreadable: delivery.unreadable,
+        rest: match delivery.rest {
+            mail::Rest::Nothing => None,
+            mail::Rest::ComesNext { messages } => Some(wire::Rest::ComesNext { messages }),
+            mail::Rest::WaitsForACheck { messages } => {
+                Some(wire::Rest::WaitsForACheck { messages })
+            }
+        },
+        workspace_not_known: (delivery.workspace_not_known)
+            .map(|reason| wire::WorkspaceNotKnown { reason }),
+    });
+    Reply::of::<wire::TakeDelivery>(delivered.map_err(|error| match error {
+        mail::DeliveryError::NotASession => wire::DeliveryError::NotASession,
+        mail::DeliveryError::NotItsAgent => wire::DeliveryError::NotItsAgent,
+        mail::DeliveryError::AgentNotKnown { reason } => {
+            wire::DeliveryError::AgentNotKnown { reason }
+        }
+        mail::DeliveryError::Mail { error } => wire::DeliveryError::Mail {
+            error: check_error(error),
+        },
+    }))
+}
+
+fn handed_to(handed: mail::HandedMessage) -> wire::Message {
+    wire::Message {
+        cut: handed.cut_of.map(|of| wire::Cut { of }),
+        ..message_to(handed.message)
+    }
+}
+
 fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
     let messages = checked.messages.into_iter();
     wire::Checked {
         address: checked.address,
-        messages: messages
-            .map(|handed| wire::Message {
-                cut: handed.cut_of.map(|of| wire::Cut { of }),
-                ..message_to(handed.message)
-            })
-            .collect(),
+        messages: messages.map(handed_to).collect(),
         closed: checked.closed,
         unreadable: checked.unreadable,
         more_unreadable: checked.more_unreadable,

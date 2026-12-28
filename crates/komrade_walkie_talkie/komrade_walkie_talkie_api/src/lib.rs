@@ -14,6 +14,8 @@
 //! | [`Reply`] | Replies to a message, answered as [`Send`] is. |
 //! | [`Check`] | Hands over the unread mail of whoever asks, answered with [`Checked`]. |
 //! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
+//! | [`TakeDelivery`] | Hands an agent its mail as it works, answered with [`Delivery`]. |
+//! | [`DeliveryPrinted`] | Says that a delivery was printed for its agent. |
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
 //! | [`ListMessages`] | Reads the messages of a [`Scope`] one after the other, for me alone, answered with [`ListedMessages`]. |
@@ -23,12 +25,16 @@
 //! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
 
 mod asks;
+mod delivery;
 mod messages;
 mod mine;
 mod operation;
 mod text;
 
 pub use asks::{Advice, Asks, Choice, Lacking, Undoing};
+pub use delivery::{
+    AgentProcess, Delivery, DeliveryError, DeliveryPrinted, Moment, Rest, TakeDelivery, Turn,
+};
 use komrade_control_api::Feature;
 /// The names that mail speaks of, which its types carry.
 pub use komrade_kernel::{

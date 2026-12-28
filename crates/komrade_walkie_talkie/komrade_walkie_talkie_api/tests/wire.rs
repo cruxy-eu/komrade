@@ -5,13 +5,14 @@ use std::fmt::Debug;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
-    Advice, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Ended, Field, KeptMessage, Kind,
-    Lacking, LastMessage, ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse,
-    ListedSafehouses, MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError,
-    MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read,
-    ReadError, ReadSafehouse, Reply, Scope, Send, SendError, SendKind, Sent, Since, TakeBack, Then,
-    Timestamp, ToMark, Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation,
-    WentOn, WentOnWithoutMe, WorkspaceNotKnown, Writer,
+    Advice, AgentProcess, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Delivery,
+    DeliveryError, DeliveryPrinted, Ended, Field, KeptMessage, Kind, Lacking, LastMessage,
+    ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses,
+    MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError, MessagesOf, Moment,
+    MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
+    ReadSafehouse, Reply, Rest, Scope, Send, SendError, SendKind, Sent, Since, TakeBack,
+    TakeDelivery, Then, Timestamp, ToMark, Turn, Undoing, WaitForMail, Waited, Waiting,
+    WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -136,11 +137,91 @@ fn name(operation: &WalkieTalkieOperation) -> &'static str {
         WalkieTalkieOperation::Reply(_) => Reply::NAME,
         WalkieTalkieOperation::Check(_) => Check::NAME,
         WalkieTalkieOperation::WaitForMail(_) => WaitForMail::NAME,
+        WalkieTalkieOperation::TakeDelivery(_) => TakeDelivery::NAME,
+        WalkieTalkieOperation::DeliveryPrinted(_) => DeliveryPrinted::NAME,
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
         WalkieTalkieOperation::Messages(_) => ListMessages::NAME,
         WalkieTalkieOperation::Mark(_) => Mark::NAME,
     }
+}
+
+fn agent() -> AgentProcess {
+    AgentProcess {
+        run: "run-1".to_owned(),
+        process: 4711,
+    }
+}
+
+#[test]
+fn a_delivery_leaves_out_what_there_is_not() {
+    let nothing = Delivery {
+        address: "claude@kp/0.19/main".parse().unwrap(),
+        messages: vec![],
+        closed: vec![],
+        given_before: vec![],
+        unreadable: vec![],
+        rest: None,
+        workspace_not_known: None,
+    };
+    travels(
+        &nothing,
+        json!({ "address": "claude@kp/0.19/main", "messages": [] }),
+    );
+    travels(
+        &Delivery {
+            messages: vec![message()],
+            closed: vec!["msg-7f3a9c-815".parse().unwrap()],
+            given_before: vec!["msg-7f3a9c-811".parse().unwrap()],
+            unreadable: vec!["msg-7f3a9c-812".parse().unwrap()],
+            rest: Some(Rest::WaitsForACheck { messages: 3 }),
+            workspace_not_known: Some(WorkspaceNotKnown {
+                reason: "it is torn".to_owned(),
+            }),
+            ..nothing
+        },
+        json!({
+            "address": "claude@kp/0.19/main", "messages": [message_json()], "closed": ["msg-7f3a9c-815"],
+            "given_before": ["msg-7f3a9c-811"],
+            "unreadable": ["msg-7f3a9c-812"], "rest": { "how": "waits-for-a-check", "messages": 3 },
+            "workspace_not_known": { "reason": "it is torn" },
+        }),
+    );
+    travels(
+        &Rest::ComesNext { messages: 2 },
+        json!({ "how": "comes-next", "messages": 2 }),
+    );
+    for (moment, name) in [
+        (Moment::Prompt, "prompt"),
+        (Moment::ToolBoundary, "tool-boundary"),
+        (Moment::TurnEnd, "turn-end"),
+    ] {
+        travels(&moment, json!(name));
+    }
+}
+
+#[test]
+fn an_agent_that_is_handed_nothing_is_told_why() {
+    travels(
+        &DeliveryError::NotASession,
+        json!({ "error": "not-a-session" }),
+    );
+    travels(
+        &DeliveryError::NotItsAgent,
+        json!({ "error": "not-its-agent" }),
+    );
+    travels(
+        &DeliveryError::AgentNotKnown {
+            reason: "it is torn".to_owned(),
+        },
+        json!({ "error": "agent-not-known", "reason": "it is torn" }),
+    );
+    travels(
+        &DeliveryError::Mail {
+            error: CheckError::NoAddress,
+        },
+        json!({ "error": "mail", "mail": { "error": "no-address" } }),
+    );
 }
 
 #[test]
@@ -258,6 +339,34 @@ fn every_operation_is_its_name_and_its_keys() {
                 answer_to: Some("msg-7f3a9c-820".parse().unwrap()),
             }),
             json!({ "operation": "wait-for-mail", "answer_to": "msg-7f3a9c-820" }),
+        ),
+        (
+            request(&TakeDelivery {
+                agent: agent(),
+                turn: Turn {
+                    conversation: "7c41e0b2".to_owned(),
+                    prompt: "550e8400".to_owned(),
+                },
+                moment: Moment::ToolBoundary,
+                order: 81_230_044,
+                characters: 8_000,
+            }),
+            json!({
+                "operation": "take-delivery", "agent": { "run": "run-1", "process": 4711 },
+                "turn": { "conversation": "7c41e0b2", "prompt": "550e8400" }, "moment": "tool-boundary",
+                "order": 81_230_044, "characters": 8_000,
+            }),
+        ),
+        (
+            request(&DeliveryPrinted {
+                agent: agent(),
+                taken: 81_230_044,
+                order: 81_231_502,
+            }),
+            json!({
+                "operation": "delivery-printed", "agent": { "run": "run-1", "process": 4711 },
+                "taken": 81_230_044, "order": 81_231_502,
+            }),
         ),
         (
             request(&list),

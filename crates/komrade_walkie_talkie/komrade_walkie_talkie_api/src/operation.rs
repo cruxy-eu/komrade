@@ -6,6 +6,7 @@ use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceA
 use serde::{Deserialize, Serialize};
 
 use crate::asks::{as_asked, missing};
+use crate::delivery::{DeliveryPrinted, TakeDelivery};
 use crate::messages::{ListMessages, MessagesOf};
 use crate::{
     Advice, Asks, Choice, Lacking, MailReference, MailText, MessageReference, Timestamp, Undoing,
@@ -23,6 +24,8 @@ pub enum WalkieTalkieOperation {
     Reply(Reply),
     Check(Check),
     WaitForMail(WaitForMail),
+    TakeDelivery(TakeDelivery),
+    DeliveryPrinted(DeliveryPrinted),
     Safehouses(ListSafehouses),
     Read(Read),
     Messages(ListMessages),
@@ -38,6 +41,8 @@ impl AnyOperation for WalkieTalkieOperation {
         Reply::NAME,
         Check::NAME,
         WaitForMail::NAME,
+        TakeDelivery::NAME,
+        DeliveryPrinted::NAME,
         ListSafehouses::NAME,
         Read::NAME,
         ListMessages::NAME,

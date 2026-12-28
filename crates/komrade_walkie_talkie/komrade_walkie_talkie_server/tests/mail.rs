@@ -13,21 +13,19 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Delivery, DeliveryError,
-    DeliveryPrinted, Ended, Holder, KnownProject, KnownWorkspace, KnownWorkspaces, MailStore,
-    MailStores, MemoryMailStore, Moment, Placed, Speaks, Stands, TakeDelivery, Turn,
+    AddressBook, Addresses, AddressesError, Agents, Ended, Holder, KnownProject, KnownWorkspace,
+    KnownWorkspaces, MailStore, MailStores, MemoryMailStore, Placed, Speaks, Stands,
     WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Advice, Ask, Asks, Check, CheckError, Choice, Field, Lacking, LastMessage,
-    ListError, ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference,
-    MessagesError, MessagesOf, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope,
-    Send, SendError, SendKind, Since, Then, ToMark, Undoing, WaitForMail, Waited,
+    self as wire, Advice, AgentProcess, Ask, Asks, Check, CheckError, Choice, Delivery,
+    DeliveryError, DeliveryPrinted, Field, Lacking, LastMessage, ListError, ListMessages,
+    ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference, MessagesError, MessagesOf,
+    Moment, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope, Send, SendError,
+    SendKind, Since, TakeDelivery, Then, ToMark, Turn, Undoing, WaitForMail, Waited,
     WalkieTalkieClient, Writer,
 };
-use komrade_walkie_talkie_server::{
-    SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
-};
+use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::{Notify, oneshot, watch};
@@ -84,7 +82,11 @@ impl Addresses for Told {
 
 /// The process 1 is the agent of each session, and nobody ever says of the process 3.
 impl Agents for Told {
-    async fn speaks(&self, _: &komrade_kernel::SessionId, agent: &AgentProcess) -> Speaks {
+    async fn speaks(
+        &self,
+        _: &komrade_kernel::SessionId,
+        agent: &komrade_walkie_talkie::AgentProcess,
+    ) -> Speaks {
         match agent.process {
             1 => Speaks::ForTheAgent,
             3 => {
@@ -894,16 +896,7 @@ impl Served {
             order,
             characters: 9_000,
         };
-        soon(self.mail.take_delivery(main_asks(), take))
-            .await
-            .unwrap()
-    }
-}
-
-fn main_asks() -> SessionAsks {
-    SessionAsks {
-        id: MAIN.into(),
-        address: Some(MAIN.parse().unwrap()),
+        soon(self.agent(MAIN).take_delivery(&take)).await.unwrap()
     }
 }
 
@@ -964,10 +957,13 @@ async fn a_process_that_is_not_the_agent_is_handed_nothing_and_an_agent_reads_by
         taken: 2,
         order: 3,
     };
-    served.mail.delivery_printed(main_asks(), printed).await;
+    let said = served.agent(MAIN).delivery_printed(&printed).await;
+    said.unwrap().unwrap();
+    let by_me = me.delivery_printed(&printed).await.unwrap();
     let next = served.taken(1, 4).await.unwrap();
 
     assert_eq!(child, Err(DeliveryError::NotItsAgent));
+    assert_eq!(by_me, Err(DeliveryError::NotASession));
     assert_eq!(agent.messages.len(), 1);
     assert!(next.messages.is_empty());
     let holder = Holder::Session { id: MAIN.into() };
