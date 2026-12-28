@@ -26,7 +26,7 @@ impl Group {
         match self {
             Self::GoTo => "Go to",
             Self::Workspace => "Workspace",
-            Self::Tabs => "Tabs",
+            Self::Tabs => "Tabs and panes",
             Self::Changes => "Changes",
             Self::Window => "Window",
         }
@@ -61,6 +61,14 @@ enum WhenHeld {
     Repeats,
 }
 
+/// How a command with a key is in the list of every key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listed {
+    WithALine,
+    /// One line stands for several commands, and is no command itself.
+    WithOthers,
+}
+
 /// A command `C` of a feature whose state is `S`, with its name and its keys.
 #[derive(Debug, Clone, Copy)]
 pub struct Named<C, S> {
@@ -77,6 +85,7 @@ pub struct Named<C, S> {
     pub keys: &'static [&'static str],
     reach: Reach,
     when_held: WhenHeld,
+    listed: Listed,
     pub command: C,
     /// Whether it can be done now. The palette offers it only then.
     pub when: fn(&S) -> bool,
@@ -100,6 +109,7 @@ impl<C, S> Named<C, S> {
             keys: &[],
             reach: Reach::Window,
             when_held: WhenHeld::Nothing,
+            listed: Listed::WithALine,
             command,
             when,
         }
@@ -127,6 +137,12 @@ impl<C, S> Named<C, S> {
     /// The same, going on for as long as I hold its key: a command that goes one further each time.
     pub const fn repeating(mut self) -> Self {
         self.when_held = WhenHeld::Repeats;
+        self
+    }
+
+    /// The same, whose keys are in the list of every key by a line that stands for several commands.
+    pub const fn sharing_a_line(mut self) -> Self {
+        self.listed = Listed::WithOthers;
         self
     }
 
@@ -199,11 +215,11 @@ pub struct KeyLine {
     pub caps: &'static str,
 }
 
-/// Those of `commands` that have a key.
+/// Those of `commands` that have a key, and a line of their own for it.
 pub fn key_lines<C, S>(commands: &[Named<C, S>]) -> impl Iterator<Item = KeyLine> {
     commands
         .iter()
-        .filter(|named| !named.keys.is_empty())
+        .filter(|named| !named.keys.is_empty() && named.listed == Listed::WithALine)
         .map(|named| KeyLine {
             group: named.group,
             name: named.name,

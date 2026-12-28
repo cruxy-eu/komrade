@@ -43,6 +43,8 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
     }
 }
 
+pub(crate) const NO_ROOM_FOR_A_PANE: &str = "No room for another pane";
+
 pub(crate) fn no_shell(start: &ShellStart, failure: Failure) -> Toast {
     let workspace = &start.workspace;
     let (title, reason) = match failure {

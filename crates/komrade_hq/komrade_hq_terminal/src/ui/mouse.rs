@@ -8,6 +8,7 @@ use gpui::{
     CursorStyle, DispatchPhase, FocusHandle, Hitbox, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, ScrollDelta, ScrollEvent, TouchPhase, Window,
 };
+use komrade_kernel::SessionId;
 
 use super::Run;
 use super::metrics::Metrics;
@@ -76,103 +77,117 @@ fn button(button: gpui::MouseButton) -> Option<MouseButton> {
     }
 }
 
-/// Hands what the mouse does over the grid, which starts at `origin`, to the state for as long as this frame is shown.
-pub(super) fn listen(
-    pointer: &Rc<Pointer>,
-    hitbox: &Hitbox,
-    origin: Point<Pixels>,
-    metrics: &Metrics,
-    focus: &FocusHandle,
-    run: &Run,
-    window: &mut Window,
-) {
-    window.set_cursor_style(CursorStyle::IBeam, hitbox);
-    let input = {
-        let metrics = metrics.clone();
-        move |did, position, held| {
-            TerminalInput::Mouse(MouseInput {
+/// The grid of `session` in one frame, over which the mouse is heard.
+pub(super) struct Listener {
+    pub session: SessionId,
+    pub pointer: Rc<Pointer>,
+    pub hitbox: Hitbox,
+    /// The top left of the first cell.
+    pub origin: Point<Pixels>,
+    pub metrics: Metrics,
+    pub focus: FocusHandle,
+    pub run: Run,
+}
+
+impl Listener {
+    /// Hands what the mouse does over the grid to the state for as long as this frame is shown.
+    pub fn listen(self, window: &mut Window) {
+        let Self {
+            session,
+            pointer,
+            hitbox,
+            origin,
+            metrics,
+            focus,
+            run,
+        } = self;
+        window.set_cursor_style(CursorStyle::IBeam, &hitbox);
+        let row = metrics.row;
+        let input = move |did, position, held| TerminalInput::Mouse {
+            session: session.clone(),
+            did: MouseInput {
                 did,
                 at: metrics.pointed(origin, position),
                 modifiers: modifiers(held),
-            })
-        }
-    };
+            },
+        };
 
-    window.on_mouse_event({
-        let (pointer, hitbox, focus) = (Rc::clone(pointer), hitbox.clone(), focus.clone());
-        let (run, input) = (Rc::clone(run), input.clone());
-        move |event: &MouseDownEvent, phase, window, cx| {
-            let Some(button) = button(event.button) else {
-                return;
-            };
-            if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
-                return;
-            }
-            window.focus(&focus, cx);
-            pointer.press(button);
-            let did = MouseDid::Pressed {
-                button,
-                clicks: event.click_count,
-            };
-            run(input(did, event.position, event.modifiers), window, cx);
-            cx.stop_propagation();
-        }
-    });
-
-    window.on_mouse_event({
-        let (pointer, run, input) = (Rc::clone(pointer), Rc::clone(run), input.clone());
-        move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture {
-                return;
-            }
-            let released = button(event.button).and_then(|button| pointer.release(button));
-            if let Some(button) = released {
-                let did = MouseDid::Released { button };
+        window.on_mouse_event({
+            let (pointer, hitbox, focus) = (Rc::clone(&pointer), hitbox.clone(), focus);
+            let (run, input) = (Rc::clone(&run), input.clone());
+            move |event: &MouseDownEvent, phase, window, cx| {
+                let Some(button) = button(event.button) else {
+                    return;
+                };
+                if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                    return;
+                }
+                window.focus(&focus, cx);
+                pointer.press(button);
+                let did = MouseDid::Pressed {
+                    button,
+                    clicks: event.click_count,
+                };
                 run(input(did, event.position, event.modifiers), window, cx);
+                cx.stop_propagation();
             }
-        }
-    });
+        });
 
-    window.on_mouse_event({
-        let (pointer, hitbox) = (Rc::clone(pointer), hitbox.clone());
-        let (run, input) = (Rc::clone(run), input.clone());
-        move |event: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture && event.pressed_button.is_none() {
-                for button in pointer.release_all() {
+        window.on_mouse_event({
+            let (pointer, run, input) = (Rc::clone(&pointer), Rc::clone(&run), input.clone());
+            move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let released = button(event.button).and_then(|button| pointer.release(button));
+                if let Some(button) = released {
                     let did = MouseDid::Released { button };
                     run(input(did, event.position, event.modifiers), window, cx);
                 }
             }
-            let is_ours = pointer.is_held() || hitbox.is_hovered(window);
-            if phase == DispatchPhase::Bubble && is_ours {
-                run(
-                    input(MouseDid::Moved, event.position, event.modifiers),
-                    window,
-                    cx,
-                );
-            }
-        }
-    });
+        });
 
-    window.on_mouse_event({
-        let (pointer, hitbox) = (Rc::clone(pointer), hitbox.clone());
-        let (run, row) = (Rc::clone(run), metrics.row);
-        move |event: &ScrollEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
-                return;
+        window.on_mouse_event({
+            let (pointer, hitbox) = (Rc::clone(&pointer), hitbox.clone());
+            let (run, input) = (Rc::clone(&run), input.clone());
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && event.pressed_button.is_none() {
+                    for button in pointer.release_all() {
+                        let did = MouseDid::Released { button };
+                        run(input(did, event.position, event.modifiers), window, cx);
+                    }
+                }
+                // A drag that began in another pane is not about this one.
+                let is_over_it = event.pressed_button.is_none() && hitbox.is_hovered(window);
+                let is_ours = pointer.is_held() || is_over_it;
+                if phase == DispatchPhase::Bubble && is_ours {
+                    run(
+                        input(MouseDid::Moved, event.position, event.modifiers),
+                        window,
+                        cx,
+                    );
+                }
             }
-            let rows = match event.delta {
-                ScrollDelta::Lines(lines) => lines.y,
-                ScrollDelta::Pixels(moved) => moved.y / row,
-            };
-            let rows = pointer.scrolled(rows, event.touch_phase);
-            if rows != 0 {
-                let did = MouseDid::Scrolled { rows };
-                run(input(did, event.position, event.modifiers), window, cx);
+        });
+
+        window.on_mouse_event({
+            move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let rows = match event.delta {
+                    ScrollDelta::Lines(lines) => lines.y,
+                    ScrollDelta::Pixels(moved) => moved.y / row,
+                };
+                let rows = pointer.scrolled(rows, event.touch_phase);
+                if rows != 0 {
+                    let did = MouseDid::Scrolled { rows };
+                    run(input(did, event.position, event.modifiers), window, cx);
+                }
+                cx.stop_propagation();
             }
-            cx.stop_propagation();
-        }
-    });
+        });
+    }
 }
 
 #[cfg(test)]

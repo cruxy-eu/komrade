@@ -71,10 +71,18 @@ impl Fixture {
         let config = TerminalConfig::default();
         let rested = now + config.attach_after;
         let mut state = TerminalState::with_config(config);
-        state.handle(TerminalInput::Resized(size), now);
+        let session = self.session();
+        let resized = TerminalInput::Resized {
+            session: session.clone(),
+            size,
+        };
+        state.handle(resized, now);
         state.handle(TerminalInput::Keys(KeysAt::Terminal), now);
-        let session = Some(self.session());
-        state.handle(TerminalInput::Show { session }, now);
+        let shows = TerminalInput::Show {
+            in_sight: vec![session.clone()],
+            at: Some(session),
+        };
+        state.handle(shows, now);
         let events = state.handle(TerminalInput::Woke, rested);
         for event in events {
             if let TerminalEvent::Attach { attach, .. } = event {

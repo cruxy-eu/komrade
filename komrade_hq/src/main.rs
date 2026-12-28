@@ -36,6 +36,11 @@ mod mac {
         #[arg(long, requires = "fixtures", conflicts_with = "large")]
         without_project: bool,
 
+        /// With `--fixtures`, show an inbox with three sessions in the workspace that is selected first
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "fixtures", conflicts_with_all = ["large", "without_project"])]
+        three_sessions: bool,
+
         /// With `--fixtures`, what comes of adopting a worktree: `unanswered` or `refused`. It is only shown otherwise
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = adopting)]
@@ -244,6 +249,11 @@ mod mac {
             (true, _) => Source::Fixtures,
             (false, Some(socket)) => Source::Daemon(FollowConfiguration::new(socket)),
             (false, None) => Source::Daemon(FollowConfiguration::new(dirs.socket("daemon"))),
+        };
+        #[cfg(feature = "screenshot")]
+        let source = match args.three_sessions {
+            true => Source::FixturesOfThreeSessions,
+            false => source,
         };
         #[cfg(feature = "screenshot")]
         let source = match args.adopting {

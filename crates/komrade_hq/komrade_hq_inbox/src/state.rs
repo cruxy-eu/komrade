@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, Focus, Offer, OpenWorkspace, Page, RowId, SelectedBy, Timestamp, Toast,
+    ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, Timestamp, Toast,
     ToastSubject, UnreadCounts, offered,
 };
 use komrade_kernel::{
@@ -64,7 +64,8 @@ pub enum InboxInput {
     CameTo { change: ChangeRef },
     /// The moment came that [`InboxState::wakes_at`] named.
     TimePassed,
-    /// The keys left the list for the main area: they are at no heading any more, and a search with no word ends.
+    /// The keys left the list for the main area: they are at no heading any more, a search with no word ends, and the row
+    /// that they were passing is the one I chose.
     KeysLeft,
     /// List what is within this alone. When the selected tile is not, the selection goes to the first workspace that is.
     ListWithin(Within),
@@ -170,7 +171,7 @@ pub const LEFT_OUT: &str = "left-out";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxEvent {
     /// The selection came to another row, or to none, the selected row names another change than it did, or I
-    /// selected the row that the selection had come to by itself.
+    /// chose the row that the selection had come to by itself, or that my keys were passing.
     Selected(Option<SelectedRow>),
     /// The keys went into the search field.
     SearchEntered,
@@ -235,6 +236,18 @@ pub struct SelectedRow {
 /// a row that goes to another one may be gone before it is there.
 const COMES_BACK_WITHIN: TimeDelta = TimeDelta::minutes(1);
 
+/// How the selection came to the row it is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chosen {
+    /// I chose the row.
+    ByMe,
+    /// A key brought it there on its way through the list. I chose the row when it is still there at `rests_at`, or
+    /// when I go into it before.
+    Passing { rests_at: Timestamp },
+    /// It came there by itself.
+    ByItself,
+}
+
 /// A row that left the inbox while it was selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Left {
@@ -261,7 +274,7 @@ pub struct InboxState {
     /// The name of the selected row: the one that the selected tile opened, which is the tile itself or one of its
     /// repositories.
     selected: Option<String>,
-    selected_by: SelectedBy,
+    chosen: Chosen,
     /// The row that I was on when it left the inbox, until I select another one.
     left: Option<Left>,
     settling: Settling,
@@ -310,7 +323,7 @@ impl InboxState {
             sessions: Sessions::default(),
             held_sessions: None,
             selected: None,
-            selected_by: SelectedBy::Itself,
+            chosen: Chosen::ByItself,
             left: None,
             settling: Settling::default(),
             homes: Homes::default(),
@@ -360,7 +373,11 @@ impl InboxState {
                 inbox.take_sessions(message);
             }),
             InboxInput::SessionsEnded => self.held_sessions = None,
-            InboxInput::TimePassed => {}
+            InboxInput::TimePassed => {
+                if self.rests_at().is_some_and(|at| now >= at) {
+                    self.chosen = Chosen::ByMe;
+                }
+            }
             InboxInput::CameTo { change } => {
                 if let Some(row) = view::repository_of_the_open_tile(self, &change) {
                     self.put_the_selection_at(Some(row));
@@ -368,6 +385,9 @@ impl InboxState {
             }
             InboxInput::ListWithin(within) => self.list_within(within, &mut events),
             InboxInput::KeysLeft => {
+                if self.rests_at().is_some() {
+                    self.chosen = Chosen::ByMe;
+                }
                 self.heading = None;
                 self.search
                     .take_if(|query| arrange::words(query).is_empty());
@@ -427,8 +447,9 @@ impl InboxState {
         if let (Some(now), Some(before)) = (&mut selected, &self.said)
             && now.row == before.row
             && now.change != before.change
+            && self.chosen == Chosen::ByMe
         {
-            self.selected_by = SelectedBy::Itself;
+            self.chosen = Chosen::ByItself;
             now.by = SelectedBy::Itself;
         }
         if selected != self.said {
@@ -464,7 +485,16 @@ impl InboxState {
         let main = left.and_then(|left| self.settling.gone_at(left.at));
         main.into_iter()
             .chain(self.homes.wakes_at(&self.settling))
+            .chain(self.rests_at())
             .min()
+    }
+
+    /// When I chose the selected row, while I may only be passing it.
+    fn rests_at(&self) -> Option<Timestamp> {
+        match self.chosen {
+            Chosen::Passing { rests_at } => Some(rests_at),
+            Chosen::ByMe | Chosen::ByItself => None,
+        }
     }
 
     /// Whom a refresh at `now` asks, or nothing when it asks no source.
@@ -511,7 +541,10 @@ impl InboxState {
     }
 
     pub(crate) fn selected_by(&self) -> SelectedBy {
-        self.selected_by
+        match self.chosen {
+            Chosen::ByMe => SelectedBy::Me,
+            Chosen::Passing { .. } | Chosen::ByItself => SelectedBy::Itself,
+        }
     }
 
     /// The heading that I selected, while the keys are at one.
@@ -779,7 +812,11 @@ impl InboxState {
                 self.go_there(row.as_str(), events);
                 events.push(InboxEvent::ChangesChosen);
             }
-            InboxCommand::SelectRow { row } => self.select_the_tile_of(&row),
+            InboxCommand::SelectRow { row } => {
+                if let Some(chosen) = self.opened_by(&row) {
+                    self.select(chosen);
+                }
+            }
             InboxCommand::NextRepository => {
                 let selectable = self.selectable();
                 let next = self.selected_among(&selectable).and_then(|(_, tile)| {
@@ -964,7 +1001,7 @@ impl InboxState {
         if !tile.opens.contains(&row) {
             self.put_the_selection_at(Some(tile.opens_first.clone()));
         }
-        self.selected_by = SelectedBy::Itself;
+        self.chosen = Chosen::ByItself;
         true
     }
 
@@ -984,7 +1021,7 @@ impl InboxState {
             .iter()
             .find(|it| it.is_a_workspace)
             .or_else(|| selectable.first());
-        self.selected_by = SelectedBy::Itself;
+        self.chosen = Chosen::ByItself;
         self.put_the_selection_at(first.map(|it| it.opens_first.clone()));
         events.push(InboxEvent::ShowSelected);
     }
@@ -1019,7 +1056,7 @@ impl InboxState {
         };
         match stops.swap_remove(next).at {
             At::Heading(heading) => self.go_to(heading),
-            At::Row(row) => self.select_the_tile_of(&row),
+            At::Row(row) => self.pass(&row),
         }
     }
 
@@ -1036,7 +1073,7 @@ impl InboxState {
             (None, _) => stops.iter().find_map(tile),
         };
         match next {
-            Some(row) => self.select_the_tile_of(&row),
+            Some(row) => self.pass(&row),
             None => events.push(InboxEvent::ShowSelected),
         }
     }
@@ -1158,14 +1195,15 @@ impl InboxState {
         }
     }
 
-    /// Selects the tile that `row` names, or the tile that has the repository that `row` names, at that repository.
-    fn select_the_tile_of(&mut self, row: &RowId) {
+    /// The row to select for the tile that `row` names, or for the tile that has the repository that `row` names, at
+    /// that repository.
+    fn opened_by(&self, row: &RowId) -> Option<String> {
         let selectable = self.selectable();
         let is_at = |it: &Selectable| {
             let selected = self.selected.as_ref()?;
             it.opens.contains(selected).then(|| selected.clone())
         };
-        let chosen = selectable.iter().find_map(|it| {
+        selectable.iter().find_map(|it| {
             if it.opens.iter().any(|opens| opens == row.as_str()) {
                 Some(row.as_str().to_owned())
             } else if it.id == row.as_str() {
@@ -1173,20 +1211,35 @@ impl InboxState {
             } else {
                 None
             }
-        });
-        if let Some(chosen) = chosen {
-            self.select(chosen);
-        }
+        })
     }
 
     /// Selects the listed row that I chose.
     fn select(&mut self, row: String) {
+        self.come_to(row);
+        self.chosen = Chosen::ByMe;
+    }
+
+    /// Selects the tile of `row`, which a key brought me to on my way through the list. One that I am on already stays
+    /// as it was chosen.
+    fn pass(&mut self, row: &RowId) {
+        let Some(row) = self.opened_by(row) else {
+            return;
+        };
+        let stays = self.selected.as_ref() == Some(&row) && self.chosen != Chosen::ByItself;
+        self.come_to(row);
+        if !stays {
+            let rests_at = self.now + RESTS_AFTER;
+            self.chosen = Chosen::Passing { rests_at };
+        }
+    }
+
+    fn come_to(&mut self, row: String) {
         self.stay_where_i_go();
         self.left = None;
         self.put_the_selection_at(Some(row));
         self.expand_around_the_selection();
         self.heading = None;
-        self.selected_by = SelectedBy::Me;
     }
 
     /// Searches for `query`, or ends the search. A search looks under the headings I collapsed, so when its last word
@@ -1256,7 +1309,7 @@ impl InboxState {
         if selectable.iter().any(is_open) {
             return;
         }
-        self.selected_by = SelectedBy::Itself;
+        self.chosen = Chosen::ByItself;
         let Some(last) = selectable.len().checked_sub(1) else {
             self.put_the_selection_at(None);
             return;

@@ -361,7 +361,9 @@ The main area is the open workspace, as tabs.
   When the daemon gave no answer, the toast says that it is not known, and there is none when the list already shows how it went.
 - **The second click of a double click does nothing in a menu, in the dialog and on the buttons of a workspace with no tab**, because something else may be under the mouse by then.
   A line of [Display options](#display-options) stays where it is, so there every click counts.
-- **Agents come with [step B1](../plan.md#b1-hooks-and-status)**, and moving a tab with [step H6](../plan.md#h6-panes).
+- **The menu of a session moves its tab to the right**, also into a new pane.
+  *Assumed*: it names another way only when a pane is there, so that the menu stays short.
+- **Agents come with [step B1](../plan.md#b1-hooks-and-status)**.
   Until then no menu names them.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
   A tab whose session is gone is dropped when the workspace is opened.
@@ -371,6 +373,7 @@ The main area is the open workspace, as tabs.
   A pull request with no workspace has Changes alone, and no session can start there.
 - **A session has a tab unless I closed it.**
   One that starts later gets its tab after the others, and takes neither the front nor the keys.
+  *Assumed*: it comes into the pane I am in.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
 - *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
   A daemon that starts again says its rows one source after the other, so nothing is gone while it has not said them, nor in the first five seconds of its run.
@@ -400,22 +403,37 @@ A pane has tabs of its own, and shows one of them.
 - **A pane is at least 320 points wide and 170 high.**
   An edge at which no pane fits offers none.
   When the window gets too small for its panes they fold into one with all the tabs, and come back when there is room.
+  While they are folded I stay at the tab where I was, and the keys of the panes do nothing.
+- **A tab goes to the pane that is next to its own that way**, after the tabs that are there.
+  With none there it gets a new pane, when its own has another tab and room for two.
+- *Assumed*: **a new pane takes half of the room**, and more or less when a pane would get smaller than it may be.
+- **`⌘D` starts a plain shell in a new pane at the right of mine.**
+  With no tab open it comes into the pane that is there, and with no room for another pane HQ says so and starts nothing.
+  *Assumed*: when the room is gone once the shell is there, it comes into the pane I am in.
+- **A press in a pane goes there**, with the keys.
+  The "+" of a pane opens a tab in that pane.
+- **The first pane has the button that shows the list, and the one at the top right the button that shows the files.**
 - **The line between two panes can be dragged**, and a double click on it makes two halves.
-- **A pane whose last tab goes is gone.**
+- **A pane whose last tab goes is gone**, and what is next to it takes its room.
+  *Assumed*: when I was in it, I am in the pane that takes its room.
 - **A session is in one pane at most.**
 
 Each session is a terminal, and HQ is one more tmux client of it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
-A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`, from when it was in front for a moment until it is closed.
+A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`, from when it was in sight for a moment until it is closed.
 
 - **Passing through the list attaches to nothing.**
-  *Assumed*: a session is attached to once it was in front for a quarter of a second, `attach_after` of its configuration.
+  *Assumed*: a session is attached to once it was in sight for a quarter of a second, `attach_after` of its configuration.
+  By that moment a workspace that I came to with the keys counts as chosen too, which is when [what it changes is read](#changes).
   tmux runs the hooks of my configuration for each attach, so there are as few as can be.
-- **A tab that is not in front stays attached**, so it is there at once when I come back.
+- **A tab that is not in sight stays attached**, so it is there at once when I come back.
   Closing the tab lets go of its session.
 - **The window I am in always fits.**
-  A session has the size of its tab while that is in front and HQ is too.
+  A session has the size of its pane while its tab is in sight and HQ is in front, so several sessions fit at once.
   Otherwise HQ gives up its say over the size, and the other terminals of that session decide.
 - **One pane has the keys**, and [who gets them](#who-gets-the-keys) is always in sight.
+  In any other pane the tab in front is paler, and the cursor of its terminal is hollow.
+- **A session that writes a lot holds back only itself.**
+  Its next bytes wait until the window took in the ones before, and a key that I press goes before them.
 - **When an agent exits, its tab stays**, at the shell prompt of its session, and an agent can be started there again.
 - **A free session that I select has one tab, its own.**
 - **A session on another machine is drawn the same way.**
@@ -457,8 +475,11 @@ Quietly behind the title it says who opened the pull request when I did not, and
   Its line on the card is marked as I scroll into it, or choose a file of it.
 - **It reads commits.**
   An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
-- **A change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
-  Working in a session of the workspace reads nothing.
+- **A change is marked read once Changes is in sight**: when I open its workspace with that tab in front of a pane, or go to the tab, and the [setting](#settings) says so.
+  Passing a workspace in the list with the keys reads nothing.
+  I chose it once the selection rests there, by the same moment as [attaching to its session](#terminal-panes), or before that when I go into it with `Enter`, `T` or a click.
+  Working in a session of the workspace reads nothing, also not in the pane beside Changes.
+  Neither does Changes that comes in sight because the session in front of it ended or went to another pane: it is read when I go there.
   Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
   A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.
   Only a window that is in front reads: what arrived while it was behind another one stays unread, and is read when the window is in front again and I am at it, or see the whole of it.
@@ -892,9 +913,9 @@ The bindings are fixed in the first version.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key.
 - **"Show the terminal again" is a command of the palette without a key**, for a [terminal that ended](#terminal-panes).
 - **A key comes with what it is about.**
-  Until there are panes, their keys do nothing.
-- **`⌘C`, `⌘A`, `⌘+`, `⌘−` and `⌘0` are about the tab in front**, the code or the terminal.
-  The keys of the code alone, such as `X`, do nothing while a session is in front.
+- **`⇧⌘` and an arrow select text in a text field**, and move no tab there.
+- **`⌘C`, `⌘A`, `⌘+`, `⌘−` and `⌘0` are about the tab I am at**, the code or the terminal.
+  The keys of the code alone, such as `X`, work while Changes is in sight in any pane and the keys are not in a session.
   `?` and the palette list only what the app can do.
 
 These come with what they are about, and are not on the main screen yet:
@@ -1048,7 +1069,7 @@ Where the files of the selected row would be, the window says why there are none
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
 - **The other features have streams of their own**, followed while what they are about is in sight: a safehouse, the board of a factory, the journal from a number.
-  The [terminal](#terminal-panes) of a session is followed for as long as its tab is there, once that was in front.
+  The [terminal](#terminal-panes) of a session is followed for as long as its tab is there, once that was in sight.
 
 - **The app never shows an empty inbox for a broken connection.**
   It keeps what it held and says how old that is, above the cards.
@@ -1075,7 +1096,7 @@ The app holds it as features, each a crate of its own that has its state and the
 What belongs to no feature is the shell, `komrade_hq_shell`: which place or workspace is in front, where the keys are, and the state of the connection of each stream.
 Which factory the window is about is the shell's too: the inbox is told which groups to list, and knows no factory.
 It also holds whether the list is shown, and what is open over the window: the palette, the list of every key, or the dialog of a feature, which has the keys until it closes.
-The tabs and the panes of each workspace, the other panels, focus mode, the undo history and the settings join it as they are built.
+The other panels, focus mode, the undo history and the settings join it as they are built.
 A tab is a name to the shell, so it knows neither what a session is nor what a change is.
 The palette knows no feature: the app hands it what every feature offers.
 

@@ -434,7 +434,7 @@ fn icon(symbol: Symbol) -> Icon {
         Symbol::Refresh => Icon::Refresh,
         Symbol::Options => Icon::Options,
         Symbol::Sidebar => Icon::Sidebar,
-        Symbol::Files => Icon::Files,
+        Symbol::Files | Symbol::Pane => Icon::Files,
         Symbol::Columns => Icon::Columns,
         Symbol::New => Icon::Plus,
         Symbol::Stop => Icon::Alert,

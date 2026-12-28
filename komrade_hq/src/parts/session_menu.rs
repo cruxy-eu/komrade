@@ -28,6 +28,7 @@ pub(crate) fn session_menu(
     let lines = view.lines.iter().enumerate().map(|(at, line)| {
         let icon = match line.line {
             MenuLine::OpenInMyTerminal => Icon::Session,
+            MenuLine::MoveTheTab(_) => Icon::Files,
             MenuLine::CloseTheTab => Icon::Cross,
             MenuLine::AskToEnd | MenuLine::End => Icon::Alert,
             MenuLine::KeepRunning => Icon::Tick,

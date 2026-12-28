@@ -69,7 +69,8 @@ fn press(shell: &mut Shell, key: &str) -> Vec<TabsEvent> {
 }
 
 fn tabs(shell: &Shell) -> String {
-    let tabs = shell.tabs().tabs;
+    let shown = shell.tabs();
+    let tabs = &shown.mine().expect("there is a pane").tabs;
     let names = tabs.iter().map(|tab| match tab.in_front {
         true => format!("[{}]", tab.name),
         false => tab.name.to_owned(),
@@ -275,7 +276,12 @@ fn the_menu_of_a_session_goes_to_it_and_asks_before_it_ends_it() {
     assert_eq!(shell.focus(), Focus::Menu);
     assert_eq!(
         menu(&shell),
-        ["> Open in my terminal", "Close the tab", "End the session…"]
+        [
+            "> Open in my terminal",
+            "Move the tab right",
+            "Close the tab",
+            "End the session…"
+        ]
     );
 
     press(&mut shell, "up");

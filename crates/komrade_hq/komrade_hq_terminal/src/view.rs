@@ -10,20 +10,33 @@ use crate::colour::Rgb;
 use crate::keys::OptionKey;
 use crate::size::Size;
 
-/// What the window shows of the terminals.
+/// What the window shows of the terminals: each one that is in sight.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum TerminalView {
-    /// No session is in front.
-    #[default]
-    Nothing,
-    Terminal(ShownTerminal),
+pub struct TerminalsView {
+    pub in_sight: Vec<ShownTerminal>,
 }
 
-/// The terminal of the session in front.
+impl TerminalsView {
+    /// The terminal of `session`, when that is in sight.
+    pub fn of(&self, session: &SessionId) -> Option<&ShownTerminal> {
+        self.in_sight.iter().find(|it| it.session == *session)
+    }
+
+    /// The one that I am at.
+    pub fn mine(&self) -> Option<&ShownTerminal> {
+        self.in_sight.iter().find(|it| it.is_mine)
+    }
+}
+
+/// The terminal of a session that is in sight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShownTerminal {
     pub session: SessionId,
+    /// Whether I am at it: what I type goes there.
+    pub is_mine: bool,
     pub stand: Stand,
+    /// How many cells there is room for, as the state was last told. The view tells it when that is not so any more.
+    pub room: Option<Size>,
     /// What the session calls its window, when it says so. tmux does with `set-titles on`.
     pub title: Option<String>,
     /// How large its text is drawn. It is one size for every terminal of the window.

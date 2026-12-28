@@ -15,7 +15,7 @@ use super::metrics::{Metrics, plain};
 use super::mouse;
 use super::row::PaintedRow;
 use super::typing::Typing;
-use super::{Run, TerminalPane, drawn};
+use super::{Kept, Run, TerminalPane, drawn};
 use crate::colour::Rgb;
 use crate::state::TerminalInput;
 use crate::view::{Cursor, CursorShape, Place, Row, Screen, ShownTerminal, Width};
@@ -48,6 +48,7 @@ impl TerminalPane {
     pub(super) fn grid(
         &self,
         shown: &ShownTerminal,
+        Kept { rows, pointer }: Kept,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
@@ -58,12 +59,11 @@ impl TerminalPane {
         };
         let family = look.family.clone();
         let zoom = shown.zoom;
-        let told = Rc::clone(&self.told);
+        let (session, is_mine, told) = (shown.session.clone(), shown.is_mine, shown.room);
+        let resized_session = session.clone();
         let resized = Rc::clone(run);
         let screen = shown.screen.clone();
-        let rows = Rc::clone(&self.rows);
         let composing = Rc::clone(&self.composing);
-        let pointer = Rc::clone(&self.pointer);
         let focus = self.focus.clone();
         let run = Rc::clone(run);
         canvas(
@@ -78,11 +78,12 @@ impl TerminalPane {
                     bounds.size.height - room.y * 2.,
                 );
                 if let Some(size) = size
-                    && told.replace(Some(size)) != Some(size)
+                    && told != Some(size)
                 {
                     // The state hears of it once this frame is drawn: whoever holds it draws it now.
                     window.defer(cx, move |window, cx| {
-                        resized(TerminalInput::Resized(size), window, cx);
+                        let session = resized_session;
+                        resized(TerminalInput::Resized { session, size }, window, cx);
                     });
                 }
                 Some(Laid {
@@ -103,6 +104,7 @@ impl TerminalPane {
                 let mut rows = rows.borrow_mut();
                 shape(&mut rows, &screen, &metrics, window);
                 let composing_now = composing.borrow().text().map(str::to_owned);
+                let composing_now = composing_now.filter(|_| is_mine);
                 let mask = ContentMask { bounds };
                 window.with_content_mask(Some(mask), |window| {
                     let frame = Frame {
@@ -119,13 +121,24 @@ impl TerminalPane {
                         (None, None) => {}
                     }
                 });
-                let typing = Typing {
-                    composing,
-                    cursor: Rc::new(Cell::new(metrics.cells(origin, screen.cursor_at, 1))),
-                    run: Rc::clone(&run),
+                if is_mine {
+                    let typing = Typing {
+                        composing,
+                        cursor: Rc::new(Cell::new(metrics.cells(origin, screen.cursor_at, 1))),
+                        run: Rc::clone(&run),
+                    };
+                    window.handle_input(&focus, typing, cx);
+                }
+                let listener = mouse::Listener {
+                    session,
+                    pointer,
+                    hitbox,
+                    origin,
+                    metrics,
+                    focus,
+                    run,
                 };
-                window.handle_input(&focus, typing, cx);
-                mouse::listen(&pointer, &hitbox, origin, &metrics, &focus, &run, window);
+                listener.listen(window);
             },
         )
         .size_full()

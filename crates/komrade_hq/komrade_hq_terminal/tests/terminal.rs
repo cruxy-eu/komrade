@@ -1,5 +1,6 @@
 //! A terminal as the window drives it: what its stream writes, what I do, and what the window shows.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use komrade_hq_shell::{Focus, Timestamp, Zoom, command_for};
@@ -8,7 +9,7 @@ use komrade_hq_terminal::{
     AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
     MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen, ShownTerminal, Size,
     SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent, TerminalInput,
-    TerminalState, TerminalView, UnderlineShape, WhenDown, Width,
+    TerminalState, UnderlineShape, WhenDown, Width,
 };
 use komrade_kernel::SessionId;
 
@@ -44,7 +45,7 @@ impl Window {
     /// The session `claude`, live in a terminal of 20 by 5 with the keys in it, which wrote nothing yet.
     fn live() -> Self {
         let mut state = TerminalState::new();
-        state.handle(TerminalInput::Resized(size(20, 5)), at(0));
+        state.handle(resized("claude", size(20, 5)), at(0));
         state.handle(TerminalInput::Keys(KeysAt::Terminal), at(0));
         state.handle(show("claude"), at(0));
         let attach = attached(&rest(&mut state));
@@ -77,14 +78,17 @@ impl Window {
         (row, column): (usize, usize),
         modifiers: Modifiers,
     ) -> Vec<TerminalEvent> {
-        self.take(TerminalInput::Mouse(MouseInput {
-            did,
-            at: Pointed {
-                place: Place { row, column },
-                half: Half::Left,
+        self.take(TerminalInput::Mouse {
+            session: SessionId::from("claude"),
+            did: MouseInput {
+                did,
+                at: Pointed {
+                    place: Place { row, column },
+                    half: Half::Left,
+                },
+                modifiers,
             },
-            modifiers,
-        }))
+        })
     }
 
     fn copied(&mut self) -> Vec<TerminalEvent> {
@@ -111,9 +115,22 @@ impl Window {
     }
 }
 
+/// One session alone, which I am at.
 fn show(session: &str) -> TerminalInput {
+    show_all(&[session], session)
+}
+
+fn show_all(in_sight: &[&str], at: &str) -> TerminalInput {
     TerminalInput::Show {
-        session: Some(SessionId::from(session)),
+        in_sight: in_sight.iter().map(|it| SessionId::from(*it)).collect(),
+        at: Some(SessionId::from(at)),
+    }
+}
+
+fn resized(session: &str, size: Size) -> TerminalInput {
+    TerminalInput::Resized {
+        session: SessionId::from(session),
+        size,
     }
 }
 
@@ -123,10 +140,7 @@ fn rest(state: &mut TerminalState) -> Vec<TerminalEvent> {
 }
 
 fn shown(state: &TerminalState) -> &ShownTerminal {
-    match state.view() {
-        TerminalView::Terminal(terminal) => terminal,
-        TerminalView::Nothing => panic!("no session is in front"),
-    }
+    state.view().mine().expect("I am at a session")
 }
 
 fn attached(events: &[TerminalEvent]) -> AttachId {
@@ -183,7 +197,7 @@ fn a_session_is_attached_to_once_it_rested_in_front_and_there_is_room_for_it() {
     assert_eq!(shown(&state).stand, Stand::Connecting);
     assert_eq!(rest(&mut state), []);
 
-    let events = state.handle(TerminalInput::Resized(size(90, 30)), rested);
+    let events = state.handle(resized("claude", size(90, 30)), rested);
     assert_eq!(
         events,
         [TerminalEvent::Attach {
@@ -201,8 +215,9 @@ fn a_session_is_attached_to_once_it_rested_in_front_and_there_is_room_for_it() {
 #[test]
 fn passing_a_session_attaches_to_nothing() {
     let mut state = TerminalState::new();
-    state.handle(TerminalInput::Resized(size(20, 5)), at(0));
+    state.handle(resized("claude", size(20, 5)), at(0));
     state.handle(show("claude"), at(0));
+    state.handle(resized("shell", size(20, 5)), at(0));
     state.handle(show("shell"), at(100));
 
     // The moment of the one that I passed.
@@ -219,7 +234,7 @@ fn passing_a_session_attaches_to_nothing() {
 fn the_size_counts_only_while_the_window_is_in_front() {
     let mut window = Window::live();
     let attach = window.attach;
-    let resized = |columns, rows, weight| {
+    let told = |columns, rows, weight| {
         vec![TerminalEvent::Resize {
             attach,
             size: size(columns, rows),
@@ -228,13 +243,13 @@ fn the_size_counts_only_while_the_window_is_in_front() {
     };
 
     let behind = window.take(TerminalInput::Window(Attention::Behind));
-    assert_eq!(behind, resized(20, 5, SizeWeight::GivesWay));
-    let larger = window.take(TerminalInput::Resized(size(30, 6)));
-    assert_eq!(larger, resized(30, 6, SizeWeight::GivesWay));
+    assert_eq!(behind, told(20, 5, SizeWeight::GivesWay));
+    let larger = window.take(resized("claude", size(30, 6)));
+    assert_eq!(larger, told(30, 6, SizeWeight::GivesWay));
     let in_front = window.take(TerminalInput::Window(Attention::InFront));
-    assert_eq!(in_front, resized(30, 6, SizeWeight::Decides));
+    assert_eq!(in_front, told(30, 6, SizeWeight::Decides));
 
-    assert_eq!(window.take(TerminalInput::Resized(size(30, 6))), []);
+    assert_eq!(window.take(resized("claude", size(30, 6))), []);
     assert_eq!(window.screen().rows.len(), 6);
     assert_eq!(window.screen().rows[0].cells.len(), 30);
 }
@@ -243,7 +258,7 @@ fn the_size_counts_only_while_the_window_is_in_front() {
 fn a_window_that_is_behind_attaches_without_a_say_over_the_size() {
     let mut state = TerminalState::new();
     state.handle(TerminalInput::Window(Attention::Behind), at(0));
-    state.handle(TerminalInput::Resized(size(20, 5)), at(0));
+    state.handle(resized("claude", size(20, 5)), at(0));
     state.handle(show("claude"), at(0));
     assert!(matches!(
         rest(&mut state)[..],
@@ -259,7 +274,7 @@ fn a_session_that_is_not_shown_stays_attached_and_gives_way_on_its_size() {
     let mut window = Window::live();
     window.reads("hello");
     let claude = window.attach;
-    let resized = |columns, rows, weight| TerminalEvent::Resize {
+    let told = |columns, rows, weight| TerminalEvent::Resize {
         attach: claude,
         size: size(columns, rows),
         weight,
@@ -270,18 +285,19 @@ fn a_session_that_is_not_shown_stays_attached_and_gives_way_on_its_size() {
         leaves,
         [
             TerminalEvent::WakeAt(at(0) + attach_after()),
-            resized(20, 5, SizeWeight::GivesWay)
+            told(20, 5, SizeWeight::GivesWay)
         ]
     );
     assert_eq!(window.text()[0], "");
+    window.take(resized("shell", size(20, 5)));
     let shell = attached(&rest(&mut window.state));
     assert_ne!(shell, claude);
 
-    // It is read and answered as before, and the room of the tab in front is not its own.
+    // It is read and answered as before, and the room of another one is not its own.
     assert_eq!(window.reads(" you\x1b[6n"), window.wrote("\x1b[1;10R"));
     assert_eq!(window.text()[0], "");
     assert_eq!(
-        window.take(TerminalInput::Resized(size(30, 6))),
+        window.take(resized("shell", size(30, 6))),
         [TerminalEvent::Resize {
             attach: shell,
             size: size(30, 6),
@@ -291,9 +307,15 @@ fn a_session_that_is_not_shown_stays_attached_and_gives_way_on_its_size() {
 
     // It is there at once when I come back, and nothing attaches to it again.
     let back = window.take(show("claude"));
-    assert_eq!(back.len(), 2);
-    assert!(back.contains(&resized(30, 6, SizeWeight::Decides)));
+    let shell_gives_way = TerminalEvent::Resize {
+        attach: shell,
+        size: size(30, 6),
+        weight: SizeWeight::GivesWay,
+    };
+    assert_eq!(back, [shell_gives_way], "its pane may have another size");
     assert_eq!(window.text()[0], "hello you");
+    let drawn = window.take(resized("claude", size(40, 8)));
+    assert_eq!(drawn, [told(40, 8, SizeWeight::Decides)], "one size");
     assert_eq!(window.shown().stand, Stand::Live);
     assert_eq!(rest(&mut window.state), []);
 }
@@ -316,7 +338,7 @@ fn a_forgotten_session_is_let_go_of_and_leaves_no_screen() {
     let session = SessionId::from("claude");
     let events = window.take(TerminalInput::Forget { session });
     assert_eq!(events, [TerminalEvent::Detach { attach }]);
-    assert_eq!(*window.state.view(), TerminalView::Nothing);
+    assert_eq!(window.state.view().in_sight, []);
     assert_eq!(window.reads("too late"), []);
 
     window.take(show("claude"));
@@ -364,6 +386,8 @@ fn a_terminal_that_ended_is_shown_again_when_i_say_so() {
     // Going away and coming back is not saying so.
     window.take(show("shell"));
     window.take(show("claude"));
+    // The pane draws an ended terminal too, and says how large it is.
+    assert_eq!(window.take(resized("claude", size(20, 5))), []);
     assert_eq!(rest(&mut window.state), []);
     assert_eq!(window.shown().stand, Stand::Ended(End::Detached));
 
@@ -686,7 +710,7 @@ fn every_fixture_is_live_and_fills_its_screen() {
 #[test]
 fn a_timer_that_is_early_is_set_again() {
     let mut state = TerminalState::new();
-    state.handle(TerminalInput::Resized(size(20, 5)), at(0));
+    state.handle(resized("claude", size(20, 5)), at(0));
     state.handle(show("claude"), at(0));
     let rested = at(0) + attach_after();
     let early = state.handle(TerminalInput::Woke, at(249));
@@ -706,7 +730,7 @@ fn a_timer_that_is_early_is_set_again() {
 fn a_clock_that_is_set_back_makes_nothing_wait_longer() {
     const HOUR: u64 = 3_600_000;
     let mut state = TerminalState::new();
-    state.handle(TerminalInput::Resized(size(20, 5)), at(HOUR));
+    state.handle(resized("claude", size(20, 5)), at(HOUR));
     state.handle(show("claude"), at(HOUR));
     let again = state.handle(TerminalInput::Woke, at(0));
     let rested = at(0) + attach_after();
@@ -771,16 +795,16 @@ fn a_selection_stays_through_a_resize_only_when_its_rows_do() {
     };
 
     select(&mut window);
-    window.take(TerminalInput::Resized(size(20, 8)));
+    window.take(resized("claude", size(20, 8)));
     assert_eq!(window.copied(), copied("one\ntwo"));
-    window.take(TerminalInput::Resized(size(20, 1)));
+    window.take(resized("claude", size(20, 1)));
     assert_eq!(window.screen().selected, None);
     assert_eq!(window.copied(), []);
 
-    window.take(TerminalInput::Resized(size(20, 5)));
+    window.take(resized("claude", size(20, 5)));
     window.reads("\x1b[2J\x1b[Hone\r\ntwo");
     select(&mut window);
-    window.take(TerminalInput::Resized(size(10, 5)));
+    window.take(resized("claude", size(10, 5)));
     assert_eq!(window.copied(), []);
 }
 
@@ -938,8 +962,7 @@ fn every_terminal_of_the_window_has_the_size_of_text_that_i_chose() {
     assert_eq!(zoom(&window), 110);
     let chosen = Zoom::try_from(110).unwrap();
     assert_eq!(larger, [TerminalEvent::Zoomed(chosen)]);
-    let session = Some(SessionId::from("another"));
-    window.take(TerminalInput::Show { session });
+    window.take(show("another"));
     assert_eq!(zoom(&window), 110);
 
     window.take(TerminalInput::Command(named("cmd--")));
@@ -961,4 +984,91 @@ fn a_window_starts_on_the_size_of_text_that_was_kept_and_says_only_another_one()
     // It is the largest.
     let larger = TerminalInput::Command(TerminalCommand::ZoomIn);
     assert_eq!(state.handle(larger, at(0)), []);
+}
+
+/// `claude` at the left and `shell` at the right, both live, with the keys in `claude`.
+fn beside_each_other() -> (Window, AttachId) {
+    let mut window = Window::live();
+    window.take(show_all(&["claude", "shell"], "claude"));
+    window.take(resized("shell", size(30, 6)));
+    let shell = attached(&rest(&mut window.state));
+    let said = StreamSaid::Opened;
+    let attach = shell;
+    window.take(TerminalInput::Stream { attach, said });
+    (window, shell)
+}
+
+#[test]
+fn each_session_in_sight_has_the_size_of_its_own_pane_and_both_give_way_together() {
+    let (mut window, shell) = beside_each_other();
+    let claude = window.attach;
+    let sizes = |events: Vec<TerminalEvent>| {
+        let told = events.into_iter().map(|event| match event {
+            TerminalEvent::Resize {
+                attach,
+                size,
+                weight,
+            } => (attach, (size, weight)),
+            event => panic!("a size, and nothing else: {event:?}"),
+        });
+        told.collect::<BTreeMap<_, _>>()
+    };
+    let sizes = |events| {
+        let mut told = sizes(events);
+        (told.remove(&claude), told.remove(&shell))
+    };
+
+    let behind = window.take(TerminalInput::Window(Attention::Behind));
+    let gives_way = |columns, rows| Some((size(columns, rows), SizeWeight::GivesWay));
+    assert_eq!(sizes(behind), (gives_way(20, 5), gives_way(30, 6)));
+    window.take(TerminalInput::Window(Attention::InFront));
+
+    // Going to the other one leaves both as large as they are.
+    let goes = window.take(show_all(&["claude", "shell"], "shell"));
+    assert_eq!(goes, []);
+    let shell_alone = window.take(show("shell"));
+    assert_eq!(sizes(shell_alone), (gives_way(20, 5), None));
+}
+
+#[test]
+fn what_i_type_goes_to_the_one_i_am_at_and_the_other_one_is_read_as_it_writes() {
+    let (mut window, shell) = beside_each_other();
+    let said = StreamSaid::Bytes(b"$ make".to_vec());
+    window.take(TerminalInput::Stream {
+        attach: shell,
+        said,
+    });
+    window.reads("hello");
+    let in_sight = |window: &Window| {
+        let terminals = window.state.view().in_sight.iter();
+        let shown = terminals.map(|it| (it.screen.rows[0].text(), it.screen.cursor));
+        shown
+            .map(|(text, cursor)| (text, cursor.unwrap().shape))
+            .collect::<Vec<_>>()
+    };
+    let shown = |claude, shell| [("hello".to_owned(), claude), ("$ make".to_owned(), shell)];
+    let (filled, hollow) = (CursorShape::Block, CursorShape::Hollow);
+    assert_eq!(in_sight(&window), shown(filled, hollow));
+
+    let typed = || TerminalInput::Typed {
+        text: "x".to_owned(),
+    };
+    assert_eq!(window.take(typed()), window.wrote("x"));
+    window.take(show_all(&["claude", "shell"], "shell"));
+    assert_eq!(in_sight(&window), shown(hollow, filled));
+    let to_the_shell = TerminalEvent::Write {
+        attach: shell,
+        bytes: b"x".to_vec(),
+    };
+    assert_eq!(window.take(typed()), [to_the_shell]);
+}
+
+#[test]
+fn the_mouse_is_heard_by_the_terminal_that_it_is_over() {
+    let (mut window, _) = beside_each_other();
+    window.take(show_all(&["claude", "shell"], "shell"));
+    window.reads("\x1b[?1000h\x1b[?1006h");
+    let scrolled = window.mouse(MouseDid::Scrolled { rows: 1 }, (0, 0));
+    assert_eq!(scrolled, window.wrote("\x1b[<64;1;1M"));
+    assert_eq!(shown(&window.state).session, SessionId::from("shell"));
 }

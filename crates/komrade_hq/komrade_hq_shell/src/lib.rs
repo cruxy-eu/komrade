@@ -12,7 +12,8 @@
 //! | [`ShellCommand`], [`COMMANDS`] | What I do that no feature runs, such as a refresh, with its names and its keys. |
 //! | [`Over`], [`Panel`] | What is open over the window, the palette, the menu of a session, the list of every key or the one of the factories, and whether a part of the window is drawn. |
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`], [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] | Whether a refresh that I asked for waits for the sources, and how long it shows so at most, also when it asks no forge. |
-//! | [`Tab`], [`TabCommand`], [`TabsEvent`], [`TabsView`] | A tab of the main area, what I do with the tabs, what that tells the features, and the row of them as it is drawn. |
+//! | [`Tab`], [`TabCommand`], [`TabsEvent`], [`TabsView`] | A tab of the main area, what I do with the tabs, what that tells the features, and the panes with their tabs as they are drawn. |
+//! | [`PaneId`], [`Way`], [`Room`], [`PaneView`], [`PanePlace`] | What names a pane, where I go from one, how large the main area is, and a pane with its place in it. |
 //! | [`OpenWorkspace`] | What the main area is about, with the sessions that have a tab there. |
 //! | [`SessionMenu`], [`MenuCommand`], [`SessionMenuView`] | The menu of the session in front, which asks before it ends it, what I do in it, and how it is drawn. |
 //! | [`ShellStart`] | A plain shell that I asked for, until it is answered. |
@@ -51,6 +52,7 @@ mod names;
 mod new_tab;
 mod order;
 mod palette;
+mod panes;
 mod shell;
 mod tabs;
 mod toasts;
@@ -68,14 +70,16 @@ pub use order::{by_number, by_path};
 pub use palette::{
     Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
 };
+pub use panes::{PaneId, PanePlace, Room, Way};
 pub use shell::{
-    Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR,
-    REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts,
+    Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR,
+    REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refreshing, Refusal, Screen, SelectedBy, Shell,
+    ShellCommand, ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp,
+    UnreadCounts,
 };
 pub use tabs::{
-    Failure, OpenWorkspace, SessionName, ShellStart, StartId, Tab, TabCommand, TabView, TabsEvent,
-    TabsView, WorkspaceKind,
+    Failure, OpenWorkspace, PaneView, SessionName, ShellStart, StartId, Tab, TabCommand, TabView,
+    TabsEvent, TabsView, WorkspaceKind,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,
