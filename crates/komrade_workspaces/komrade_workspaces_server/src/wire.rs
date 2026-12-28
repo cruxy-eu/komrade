@@ -10,6 +10,8 @@ use komrade_workspaces_api::{
     RenameWorkspace, StartWorkspace, WorkspacesOperation,
 };
 
+use crate::layouts::ChangeLayout;
+
 /// What a client asks.
 pub(crate) enum Asked {
     Of(Box<Request>),
@@ -17,6 +19,8 @@ pub(crate) enum Asked {
     Clean {
         path: PathBuf,
     },
+    /// To lay out the panes of a workspace anew, which waits for no other request.
+    LayOut(ChangeLayout),
 }
 
 pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
@@ -24,6 +28,9 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
         WorkspacesOperation::CleanBuildDirectories(CleanBuildDirectories { path }) => {
             return Asked::Clean { path };
         }
+        WorkspacesOperation::PlaceTab(place) => return Asked::LayOut(ChangeLayout::Place(place)),
+        WorkspacesOperation::CloseTab(close) => return Asked::LayOut(ChangeLayout::Close(close)),
+        WorkspacesOperation::ShareSplit(share) => return Asked::LayOut(ChangeLayout::Share(share)),
         WorkspacesOperation::RenameWorkspace(RenameWorkspace { workspace, title }) => {
             Request::Rename { workspace, title }
         }

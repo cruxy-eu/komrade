@@ -503,9 +503,39 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | First session | What its first session is started with: an agent CLI, a model and a brief, or my shell alone. |
 | Unfinished | What its machine began and did not finish: making its worktrees, or removing them, and whether that was forced. See [what was cut off](#what-was-cut-off). |
 
+How its tabs are laid out is [kept next to it](#its-tabs-and-panes).
 Its sessions are not kept here: the machine that runs them keeps them, for the feature [`sessions`](sessions.md).
 The names of removed workspaces are kept too, so that none is handed out again.
 What is on disk and which branch is checked out is not kept: see [what is kept and what is found](#what-is-kept-and-what-is-found).
+
+### Its tabs and panes
+
+The hub also keeps how the tabs of a workspace are laid out in [panes](hq.md#terminal-panes), so every HQ on the same daemon shows the same, and what I do in one shows in the others.
+
+- **It keeps which tabs there are, in which order, how the panes are split and what each side of a split takes**, and which sessions have their tab closed.
+  Which tab or pane I am in, what is folded, and how wide a sidebar or a window is, is of each HQ and is not told.
+- **A change says one thing that I did**, and is made on the layout as it is then.
+  Of two at once both count, and when both are about the same tab or line the later one stays.
+  One that names a pane or a split that is gone is refused, and changes nothing.
+  Panes and splits are numbered from one count for each workspace, which is kept too, so no number ever means another one.
+- **A session that nobody placed is shown behind the tabs of the first pane that has a session that is there**, from the top left, or else of the first pane.
+  Nothing is written for it, and with the next change of the layout it is placed there.
+  One that I start in a pane is placed in that pane by the HQ that I start it in.
+- **A client that is behind takes nothing away.**
+  A change says which sessions its client knows of, and any other keeps its place.
+- **The tab of a session goes when komrade lets go of that session.**
+  One whose terminal is only down, or that is missing because something could not be read, keeps its place, and is not shown while it is not there.
+  One that ended without the daemon hearing of it goes as the daemon starts: a session without a record is let go of, but only when the IDs of all records are known, those that cannot be read among them.
+- **The layout goes with the record of its workspace**, in the same transaction, and with nothing else.
+  A disk or a search that fails takes nothing, and an archived workspace keeps its layout.
+- **A layout that cannot be read is logged, and counts as none**: one pane.
+  It is not written over until I change the layout of that workspace.
+  A tab of a kind that this komrade does not know is logged and left out alone, with its pane when that has nothing else, and it is lost once the layout of that workspace is changed.
+  When none can be read at all, every client is told so, none is changed, and the next change that I make has them read again first.
+- **A change is told and answered at once, and saved right after**, one save at a time for each workspace, where the newest waits.
+  A daemon that is killed may forget the last one.
+  While I drag a line, my own HQ alone shows it: it tells the daemon once, when I let go.
+- *Assumed*: a workspace has 32 panes and 500 tabs at most, with those that are closed.
 
 ### The life of a workspace
 
@@ -928,6 +958,22 @@ Invariants:
 - Its parent is in a project of the same factory, and it is not its parent's ancestor.
 - A branch of a repository belongs to one workspace of its project at most.
 
+### The layout of the panes
+
+| | |
+|---|---|
+| **Root** | `PaneLayout`, in `komrade_workspaces`. It is a root of its own, so that moving a tab waits for no clone. |
+| **Identifier** | The address of its workspace. |
+| **Entities** | A pane and a split, each with its number. |
+| **Value objects** | A tab: a session, by its ID, or Changes. The direction of a split, and the share of its first side. The sessions whose tab is closed. |
+| **Store** | `LayoutStore`, at the hub, in the archive next to the workspaces: load every root, save one. It goes with its workspace, through the store of that. |
+
+Invariants:
+
+- A tab is in one pane at most, and a closed one in none.
+- Only a pane that is alone has no tab.
+- No number is given twice.
+
 ### What is no aggregate
 
 | Thing | Why |
@@ -950,6 +996,7 @@ Decided:
 - No worktree is adopted by itself, and adopting one takes a name.
 - A project has a directory on each machine, and everything below it is that project's.
 - The folders below it group its workspaces, and are part of their address.
+- The hub keeps how the tabs of a workspace are laid out, and every HQ shows the same.
 
 Open:
 

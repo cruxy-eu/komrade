@@ -1,6 +1,7 @@
 //! The control plane a daemon serves on its Unix socket, the features it mounts there,
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock, Weak};
 
 use axum::Router;
@@ -10,16 +11,18 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
+use komrade_kernel::SessionId;
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
+use komrade_session::SessionsEvent;
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
 use komrade_workspaces::{Checkouts, OutsideProjects, WorkspacesEvent};
 use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 use crate::checkouts::{Attention, WorkspaceRows};
 use crate::configured_projects::InConfiguredProjectsAndSessions;
@@ -34,7 +37,7 @@ use crate::workspaces::{
 
 /// Every event that the daemon's bus carries: what each feature states, under the feature's name.
 ///
-/// Review, the fleet and the workspaces state events today.
+/// Review, the fleet, the workspaces and the sessions state events today.
 /// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
 /// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +45,7 @@ pub enum FeatureEvent {
     Review(ReviewEvent),
     Fleet(FleetEvent),
     Workspaces(Box<WorkspacesEvent>),
+    Sessions(Box<SessionsEvent>),
 }
 
 /// Why the control plane was not made.
@@ -78,6 +82,8 @@ pub(crate) struct Mounted {
     rows: OnceLock<WorkspaceRows>,
     /// The projects configured in `[projects]`, whose worktrees are listed where they are in no project.
     configured_projects: OnceLock<ProjectsConfig>,
+    /// The sessions that had a record as the daemon started, when every one of them is known.
+    recorded_sessions: OnceLock<BTreeSet<SessionId>>,
     /// The file of the codes of the repositories, for scripts.
     repo_codes: OnceLock<RepoCodesFile>,
     pub(crate) sessions: OnceLock<SessionsHandle>,
@@ -244,6 +250,10 @@ impl Control {
                 self.run,
             );
             tokio::spawn(put_workspaces_on_bus(events, bus));
+            // Nobody changes a layout before this is served, so none names a session that started since.
+            if let Some(recorded) = self.mounted.recorded_sessions.get() {
+                workspaces.sessions_recorded(recorded.clone());
+            }
             let workspaces = self.mounted.workspaces.get_or_init(|| workspaces).clone();
             if let Some(rows) = self.mounted.rows.get() {
                 let mounted = Arc::downgrade(&self.mounted);
@@ -260,17 +270,18 @@ impl Control {
         let not_mounted = || ControlError::NotMounted {
             feature: <Workspaces as komrade_control_api::Feature>::NAME,
         };
-        let files = workspaces.files();
+        let (files, layouts) = (workspaces.files(), workspaces.layouts());
         self.plane.mount(workspaces.clone()).or_raise(not_mounted)?;
         self.plane.mount_subject(workspaces).or_raise(not_mounted)?;
         self.plane.mount_subject(files).or_raise(not_mounted)?;
+        self.plane.mount_subject(layouts).or_raise(not_mounted)?;
         Ok(self)
     }
 
     /// The same control plane, which also mounts the sessions over `sessions`, with the terminal of each, and tells
     /// them of the workspaces.
     ///
-    /// The sessions state no event yet, so nothing of them goes on the bus.
+    /// What they say happened goes on the bus [apart from this](Self::with_session_events).
     ///
     /// # Errors
     ///
@@ -312,6 +323,21 @@ impl Control {
         self.with_sessions(sessions.next_to(mounted))
     }
 
+    /// The same control plane, which puts `events`, what the sessions say happened, on `bus`: the bus that the events
+    /// of the others go on. The workspaces close the tab of a session that ended.
+    #[must_use]
+    pub fn with_session_events<B>(
+        self,
+        events: mpsc::UnboundedReceiver<SessionsEvent>,
+        bus: B,
+    ) -> Self
+    where
+        B: Bus<Event = FeatureEvent>,
+    {
+        tokio::spawn(put_sessions_on_bus(events, bus));
+        self
+    }
+
     /// The same control plane, whose features work while the daemon is active and rest while it is idle, as `health`
     /// says and the menu of the menu bar item sets. Without it they work while somebody looks. It is said once review
     /// is mounted.
@@ -338,6 +364,15 @@ impl Control {
     #[must_use]
     pub fn with_configured_projects(self, projects: ProjectsConfig) -> Self {
         self.mounted.configured_projects.get_or_init(|| projects);
+        self
+    }
+
+    /// The same control plane, whose workspaces show no tab of a session that is not among `recorded`: every session that
+    /// has a record as the daemon starts. A session may have ended without them hearing of it. It is said before the
+    /// workspaces are mounted, and not at all when one may be missing.
+    #[must_use]
+    pub fn with_recorded_sessions(self, recorded: BTreeSet<SessionId>) -> Self {
+        self.mounted.recorded_sessions.get_or_init(|| recorded);
         self
     }
 
@@ -427,6 +462,16 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | FleetEvent::ProjectDeclared { .. }
             | FleetEvent::ProjectChanged { .. },
         ) => {}
+        // When it is lost, the layout of its panes names a session that is not there, which no window shows.
+        FeatureEvent::Sessions(event) => match *event {
+            SessionsEvent::SessionEnded { session } => {
+                if let Some(workspaces) = mounted.workspaces.get() {
+                    workspaces.session_ended(session.id);
+                }
+            }
+            // For whoever tells me of it: a window follows the sessions themselves.
+            SessionsEvent::SessionStarted { .. } => {}
+        },
         FeatureEvent::Workspaces(event) => {
             // The rows are told also where no sessions are served.
             if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
@@ -484,6 +529,18 @@ async fn put_workspaces_on_bus<B: Bus<Event = FeatureEvent>>(mut events: Workspa
     while let Some(event) = events.next().await {
         if let Err(error) = bus.publish(FeatureEvent::Workspaces(Box::new(event))).await {
             tracing::warn!(error = ?error, "an event of the workspaces did not reach the bus");
+        }
+    }
+}
+
+/// Puts every event of the sessions on the bus, until nobody tells of them any more.
+async fn put_sessions_on_bus<B: Bus<Event = FeatureEvent>>(
+    mut events: mpsc::UnboundedReceiver<SessionsEvent>,
+    bus: B,
+) {
+    while let Some(event) = events.recv().await {
+        if let Err(error) = bus.publish(FeatureEvent::Sessions(Box::new(event))).await {
+            tracing::warn!(error = ?error, "an event of the sessions did not reach the bus");
         }
     }
 }
@@ -1042,9 +1099,14 @@ pub(crate) mod tests {
 
     impl WorkspaceStores for Stores {
         type WorkspaceStore = Self;
+        type LayoutStore = komrade_workspaces::MemoryWorkspaceStore;
 
         fn workspaces(&self) -> &Self {
             self
+        }
+
+        fn layouts(&self) -> &komrade_workspaces::MemoryWorkspaceStore {
+            self.kept.layouts()
         }
     }
 
@@ -1455,8 +1517,10 @@ pub(crate) mod tests {
             let pty = komrade_pty::MockPtyBackend::new()
                 .with_alive_at(&by_hand, "by-hand")
                 .with_alive_at(by_hand.join("docs"), "Mine");
+            let (told, events) = mpsc::unbounded_channel();
             let machine = Arc::new(komrade_machine::Client::new(
                 crate::sessions::tests::Sessions {
+                    told: Some(told),
                     config: komrade_machine::Config::default(),
                     registry,
                     pty,
@@ -1501,6 +1565,7 @@ pub(crate) mod tests {
                     .unwrap()
                     .with_machine_sessions(sessions)
                     .unwrap()
+                    .with_session_events(events, bus.clone())
                     .with_workspaces(in_memory, bus)
                     .await
                     .unwrap();
@@ -1628,6 +1693,77 @@ pub(crate) mod tests {
         );
         assert_eq!(served.alive(), ["Mine"]);
         assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_tab_of_a_session_goes_when_it_ends_and_the_layout_with_its_workspace() {
+        use komrade_workspaces_client::{
+            LayoutChange, PaneId, PaneTab, PlaceTab, StreamMessage, TabPlace, Way,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let workspace = served.adopt_by_hand().await;
+        let mut followed = served.workspaces.follow_layouts().await.unwrap();
+        let mut next = async || {
+            let message = tokio::time::timeout(LONG_ENOUGH, followed.next()).await;
+            message.expect("it is told in time").unwrap()
+        };
+        let StreamMessage::Snapshot(before) = next().await else {
+            panic!("the snapshot comes first");
+        };
+
+        let session = PaneTab::Session {
+            id: "a1b2c3d4".into(),
+        };
+        let place = |tab: PaneTab| PlaceTab {
+            workspace: workspace.clone(),
+            sessions: vec!["a1b2c3d4".into()],
+            tab,
+            at: TabPlace::Beside {
+                pane: PaneId(1),
+                way: Way::Right,
+            },
+        };
+        let placed = served.workspaces.place_tab(place(PaneTab::Changes)).await;
+        let placed = placed.unwrap().unwrap();
+        let told = next().await;
+        let ended = komrade_sessions_client::EndSession {
+            id: "a1b2c3d4".into(),
+            caller: None,
+        };
+        served.sessions.end_session(ended).await.unwrap().unwrap();
+        let without = next().await;
+        served.remove(workspace.clone()).await;
+        let removed = next().await;
+
+        assert!(before.state.layouts.is_empty());
+        let tabs = |layout: &komrade_workspaces_client::WorkspaceLayout| -> Vec<Vec<PaneTab>> {
+            let panes = layout.root.panes();
+            panes.iter().map(|pane| pane.tabs.clone()).collect()
+        };
+        assert_eq!(
+            tabs(&placed.layout),
+            [vec![session], vec![PaneTab::Changes]]
+        );
+        let layout_in = |message: StreamMessage<_, LayoutChange>| match message {
+            StreamMessage::Change(change) => change.change,
+            other => panic!("no other message: {other:?}"),
+        };
+        assert_eq!(
+            layout_in(told),
+            LayoutChange::LayoutChanged {
+                layout: placed.layout
+            }
+        );
+        let LayoutChange::LayoutChanged { layout } = layout_in(without) else {
+            panic!("it is another layout");
+        };
+        assert_eq!(tabs(&layout), [[PaneTab::Changes]]);
+        assert_eq!(
+            layout_in(removed),
+            LayoutChange::LayoutRemoved { workspace }
+        );
     }
 
     /// Ending the session `by-hand` with its worktree, agreeing to `lose` that.

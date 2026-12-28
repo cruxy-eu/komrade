@@ -123,7 +123,6 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | `esc` lets go of a tab that I drag, and each side of a line between two panes keeps its share of the room when the window gets another size. | [Terminal panes](domains/hq.md#terminal-panes) |
-| The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | A workspace that is done keeps its place in the list when I look at it, for as long as it is selected. | [The inbox list](domains/hq.md#the-inbox-list) |
 | The line of a session with no agent says how its terminal stands only when it does not run. | [Cards](domains/hq.md#cards) |
 | A session whose directory is gone or out of reach says that, whatever its agent does. | [Cards](domains/hq.md#cards) |
@@ -377,6 +376,8 @@ It is due with [step 28](plan.md#28-forgejo).
 | `alacritty_terminal` is the terminal emulator of HQ, and gpui draws its grid with an element of komrade's own. | Its core is a state machine that fits a sans-IO crate, and its licence is Apache-2.0. | [A terminal in HQ](architecture/fleet.md#a-terminal-in-hq) |
 | The window I am in always fits: a session has the size of its tab while HQ is in front, and HQ gives up its say when it is behind. | Tom decided. | [Terminal panes](domains/hq.md#terminal-panes) |
 | tmux's status line is shown in the tab for now. | Tom decided. | [Terminal panes](domains/hq.md#terminal-panes) |
+| The daemon keeps how the tabs of a workspace are laid out, with the workspace and in the archive, and every HQ shows the same. | Tom decided. | [Its tabs and panes](domains/workspaces.md#its-tabs-and-panes) |
+| komrade does not support Codex. | Tom does not use it. | [B1](plan.md#b1-hooks-and-status) |
 
 ### By Tom, on 2026-12-27
 

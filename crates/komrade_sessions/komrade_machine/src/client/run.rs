@@ -170,9 +170,8 @@ impl<'a, C: Context> Run<'a, C> {
                     enter_lobby(&terminals, &enter).await;
                     continue;
                 }
-                // Nothing hears the events of the sessions yet.
                 Output::Event(event) => {
-                    tracing::debug!(?event, "the sessions said what happened");
+                    self.context.tell(event);
                     continue;
                 }
                 Output::Unexpected { ticket } => {

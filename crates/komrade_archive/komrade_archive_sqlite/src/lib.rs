@@ -10,6 +10,7 @@
 //! | [`SqliteDirectoryStore`] | `komrade_fleet::DirectoryStore` | This daemon's copy of the fleet directory: one root, in one row. | `fleet_directory` |
 //! | [`SqlitePollingStore`] | `komrade_fleet::PollingStore` | What the daemon was last told to poll, in one row. | `polling` |
 //! | [`SqliteWorkspaceStore`] | `komrade_workspaces::WorkspaceStore` | The workspaces of each project: one root for each, by its address, which stays when it is removed, and the directory of each that was only forgotten. | `workspaces`, `workspaces_forgotten` |
+//! | [`SqliteLayoutStore`] | `komrade_workspaces::LayoutStore` | How the panes of each workspace are laid out: one root for each, by the address of its workspace, which goes with that. | `workspace_layouts` |
 //! | [`SqliteSessionStore`] | `komrade_session::SessionStore` | The records of the sessions of this machine: one root for each, by its ID. | `sessions` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own,
@@ -29,7 +30,7 @@
 //!
 //! This crate is part of the IO edge: it reads and writes one database file, and the copies of it.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
-//! `kept_directory`, `kept_polling`, `kept_workspace` and `kept_session`, and which tables each version has is in `schema`.
+//! `kept_directory`, `kept_polling`, `kept_workspace`, `kept_layout` and `kept_session`, and which tables each version has is in `schema`.
 
 mod archive;
 mod change_marks;
@@ -39,11 +40,13 @@ mod former;
 mod former_files;
 mod kept;
 mod kept_directory;
+mod kept_layout;
 mod kept_marks;
 mod kept_polling;
 mod kept_session;
 mod kept_workspace;
 mod known_pull_requests;
+mod layouts;
 mod migration;
 mod polling;
 mod schema;
@@ -55,6 +58,7 @@ pub use change_marks::SqliteChangeMarksStore;
 pub use fleet_directory::SqliteDirectoryStore;
 pub use former_files::{FormerFiles, NoFormerFiles};
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
+pub use layouts::SqliteLayoutStore;
 pub use polling::SqlitePollingStore;
 pub use sessions::SqliteSessionStore;
 pub use workspaces::SqliteWorkspaceStore;

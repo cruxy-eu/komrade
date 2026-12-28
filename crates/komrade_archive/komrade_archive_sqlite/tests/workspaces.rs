@@ -1,6 +1,6 @@
 //! The workspaces in the archive pass what every store of workspaces does.
 
-use komrade_archive_sqlite::{SqliteArchive, SqliteWorkspaceStore};
+use komrade_archive_sqlite::{SqliteArchive, SqliteLayoutStore, SqliteWorkspaceStore};
 use komrade_workspaces::WorkspaceStores;
 use komrade_workspaces_conformance::{StoreUnderTest, check};
 use tempfile::TempDir;
@@ -13,6 +13,7 @@ struct InArchive {
 
 impl StoreUnderTest for InArchive {
     type Store = SqliteWorkspaceStore;
+    type Layouts = SqliteLayoutStore;
 
     async fn new() -> Self {
         let directory = tempfile::tempdir().expect("a temporary directory");
@@ -27,6 +28,10 @@ impl StoreUnderTest for InArchive {
 
     fn store(&self) -> &SqliteWorkspaceStore {
         self.archive.workspaces()
+    }
+
+    fn layouts(&self) -> &SqliteLayoutStore {
+        self.archive.layouts()
     }
 }
 

@@ -203,7 +203,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         },
     )
     .await?;
-    let client = Client::from_config(config, archive.sessions().clone());
+    let (told, session_events) = tokio::sync::mpsc::unbounded_channel();
+    let client = Client::from_config(config, archive.sessions().clone()).telling(told);
     // The repository's agents override the user's.
     let mut agent_dirs = vec![dirs.agents()];
     if let Ok(root) = client
@@ -225,6 +226,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     }
 
     let sessions = archive.sessions().clone();
+    let recorded_sessions = sessions.ids().await;
     let fleet = FleetParts::new(
         archive.clone(),
         MeshPairing::new(mesh.clone()),
@@ -237,7 +239,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let workspaces = WorkspacesParts::new(archive.clone(), branch_config);
     let bus = MemoryBus::default();
     let workspace_rows = checkouts.workspaces();
-    let control = review::control(
+    let mut control = review::control(
         &dirs.config_file(),
         dirs.review_clones(),
         archive,
@@ -258,9 +260,17 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             .starting_agents_with(&this_komrade),
     )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
-    .with_workspaces(workspaces, bus)
-    .await
-    .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?;
+    .with_session_events(session_events, bus.clone());
+    match recorded_sessions {
+        Ok(recorded) => control = control.with_recorded_sessions(recorded),
+        Err(error) => {
+            tracing::warn!(%error, "the layouts of the workspaces may name sessions that ended");
+        }
+    }
+    let control = control
+        .with_workspaces(workspaces, bus)
+        .await
+        .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?;
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.

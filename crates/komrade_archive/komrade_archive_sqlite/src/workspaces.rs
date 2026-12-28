@@ -6,6 +6,7 @@ use komrade_kernel::{ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
     KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore, WorkspaceStoreError,
 };
+use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row};
 
 use crate::connection::SharedDatabase;
@@ -15,6 +16,7 @@ use crate::kept_workspace;
 ///
 /// A save replaces its row whole, in one statement. A removed workspace leaves its row with no document, so its
 /// address is never handed out again. One that was only forgotten leaves its directory too, in a table of its own.
+/// How its panes are laid out goes in the same transaction, however it goes.
 /// A row that this build cannot read stays as it is, and is said by its address with why: the others are not held up,
 /// and its name is not free again. Removing it empties it as any other.
 /// One whose address is none is left out and logged, because no workspace could have that name.
@@ -118,28 +120,11 @@ impl WorkspaceStore for SqliteWorkspaceStore {
     }
 
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        // First, so that a removal that is cut off never leaves the name to a directory.
-        connection
-            .execute(
-                "DELETE FROM workspaces_forgotten WHERE address = ?1",
-                [address.to_string()],
-            )
-            .await
-            .map_err(failed)?;
-        retire(&connection, address).await
+        self.let_go(address, LeavesBehind::ItsName).await
     }
 
     async fn withdraw(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute(
-                "DELETE FROM workspaces WHERE address = ?1",
-                [address.to_string()],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+        self.let_go(address, LeavesBehind::Nothing).await
     }
 
     async fn forget(
@@ -147,51 +132,88 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         address: &WorkspaceAddress,
         directory: &Path,
     ) -> Result<(), WorkspaceStoreError> {
-        let Some(directory) = directory.to_str() else {
-            return self.remove(address).await;
+        let left = match directory.to_str() {
+            Some(directory) => LeavesBehind::ItsNameFor { directory },
+            None => LeavesBehind::ItsName,
         };
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        // First, so that one that is cut off leaves the workspace as it was: this row counts for nothing until then.
-        keep_directory(&connection, address, directory).await?;
-        retire(&connection, address).await
+        self.let_go(address, left).await
     }
 }
 
-/// Empties the row of `address`, whose name stays taken.
-async fn retire(
-    connection: &Connection,
-    address: &WorkspaceAddress,
-) -> Result<(), WorkspaceStoreError> {
-    connection
-        .execute(
-            "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, NULL) \
-             ON CONFLICT(address) DO UPDATE SET root = NULL",
-            [address.to_string(), address.project.to_string()],
-        )
-        .await
-        .map_err(failed)?;
-    Ok(())
+/// What stays of a workspace whose record goes.
+#[derive(Clone, Copy)]
+enum LeavesBehind<'a> {
+    /// It is as if there was none.
+    Nothing,
+    /// No other gets its name.
+    ItsName,
+    /// None does but one in `directory`.
+    ItsNameFor { directory: &'a str },
 }
 
-/// Keeps that `address` may be used again for `directory`, once its own row is empty.
-async fn keep_directory(
+impl SqliteWorkspaceStore {
+    /// Lets go of the workspace at `address`, and of how its panes are laid out: of both or of neither.
+    async fn let_go(
+        &self,
+        address: &WorkspaceAddress,
+        left: LeavesBehind<'_>,
+    ) -> Result<(), WorkspaceStoreError> {
+        let mut connection = self.database.connect_to_write().await.map_err(failed)?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await
+            .map_err(failed)?;
+        let gone = let_go(&transaction, address, left).await;
+        let ended = match gone {
+            Ok(()) => transaction.commit().await,
+            Err(_) => transaction.rollback().await,
+        };
+        gone.and(ended.map_err(failed))
+    }
+}
+
+/// The statements of [`SqliteWorkspaceStore::let_go`], in the transaction that `connection` is.
+async fn let_go(
     connection: &Connection,
     address: &WorkspaceAddress,
-    directory: &str,
+    left: LeavesBehind<'_>,
 ) -> Result<(), WorkspaceStoreError> {
-    connection
-        .execute(
-            "INSERT INTO workspaces_forgotten (address, project, directory) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
-            [
-                address.to_string(),
-                address.project.to_string(),
-                directory.to_owned(),
-            ],
-        )
-        .await
-        .map_err(failed)?;
-    Ok(())
+    let (name, project) = (address.to_string(), address.project.to_string());
+    let run = async |statement: &str, values: Vec<String>| {
+        let done = connection.execute(statement, values).await;
+        done.map(drop).map_err(failed)
+    };
+    run(
+        "DELETE FROM workspace_layouts WHERE address = ?1",
+        vec![name.clone()],
+    )
+    .await?;
+    match left {
+        LeavesBehind::Nothing => {
+            return run("DELETE FROM workspaces WHERE address = ?1", vec![name]).await;
+        }
+        LeavesBehind::ItsName => {
+            run(
+                "DELETE FROM workspaces_forgotten WHERE address = ?1",
+                vec![name.clone()],
+            )
+            .await?;
+        }
+        LeavesBehind::ItsNameFor { directory } => {
+            run(
+                "INSERT INTO workspaces_forgotten (address, project, directory) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
+                vec![name.clone(), project.clone(), directory.to_owned()],
+            )
+            .await?;
+        }
+    }
+    run(
+        "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, NULL) \
+         ON CONFLICT(address) DO UPDATE SET root = NULL",
+        vec![name, project],
+    )
+    .await
 }
 
 /// The text in the column `index` of `row`, or none where the column holds nothing.
@@ -309,7 +331,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forgetting_that_is_cut_off_leaves_the_workspace_or_its_name_with_its_directory() {
+    async fn forgetting_that_fails_leaves_the_workspace_and_is_done_when_it_is_tried_again() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let archive = SqliteArchive::open(directory.path().join("archive.db"))
             .await
@@ -326,10 +348,6 @@ mod tests {
             .await
             .expect("the row is written");
 
-        keep_directory(&connection, &main, "/git/kp/main")
-            .await
-            .expect("kept");
-        let cut_off = store.load(&kp).await.expect("loaded");
         connection
             .execute("DROP TABLE workspaces_forgotten", ())
             .await
@@ -343,11 +361,10 @@ mod tests {
         let forgotten = store.forget(&main, Path::new("/git/kp/main")).await;
         let after = store.load(&kp).await.expect("loaded");
 
-        for kept in [cut_off, after_the_failure] {
-            assert_eq!(kept.unreadable.len(), 1, "its record is still there");
-            assert!(kept.retired.is_empty());
-            assert!(kept.forgotten.is_empty());
-        }
+        let kept = after_the_failure;
+        assert_eq!(kept.unreadable.len(), 1, "its record is still there");
+        assert!(kept.retired.is_empty());
+        assert!(kept.forgotten.is_empty());
         assert!(not_kept.is_err());
         assert_eq!(forgotten, Ok(()));
         assert_eq!(after.forgotten, [(main, "/git/kp/main".into())].into());

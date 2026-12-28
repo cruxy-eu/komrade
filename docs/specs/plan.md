@@ -656,12 +656,13 @@ Delivers:
 
 - Tabs dragged into [panes](domains/hq.md#terminal-panes), the line between two of them, and their keys.
 - "Move the tab right" in the menu of a session.
-- The [layout](domains/hq.md#aggregates) of each workspace, kept by the app: its panes, and which tabs are open.
+- The [layout](domains/workspaces.md#its-tabs-and-panes) of each workspace, kept by the daemon, so that every HQ shows the same: its panes, and which tabs are open.
 
 Built so far: the panes themselves, with `⌘D`, the keys of the arrows, the menu, how they fold, and dragging a tab and the line between two panes.
-Still to come: the layout that is kept.
+The daemon keeps the layout, serves it and changes it.
+Still to come: HQ that shows and changes that one, and not its own.
 
-Needs of the daemon: nothing more than A7.
+Needs of the daemon: the layouts as a [subject of `workspaces`](architecture/control-plane.md#the-live-state-of-the-layouts), and the operations that change one.
 Depends on: A7.
 
 #### H7. Every file at the side
@@ -740,12 +741,13 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 ### B1. Hooks and status
 
 *Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, starting an agent with a session in the daemon, the CLI and HQ, which tell it the text of the issue or the pull request it starts on, resuming its conversation when the terminal starts again, and in HQ the signs, the order of the list, `Inbox`, and starting Claude from the dialog and from the "+" after the tabs.
-What is left comes in this order: the signs in the picker, and Codex.
+What is left is the signs in the picker.
+Codex is not built: Tom does not use it.
 komrade's skill comes with [B2](#b2-mail), which is the first to need it.
 
 Delivers:
 
-- `komrade_agents`: Claude Code and Codex as data, used by `komrade_session`, `komrade_machine`, the daemon and the CLI.
+- `komrade_agents`: Claude Code as data, used by `komrade_session`, `komrade_machine`, the daemon and the CLI.
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
   The list in the dialog is the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`, which says what the agent does with the operation `report-agent`: an agent started by komrade has its hooks, and the address of its session when it has one, for that session alone.

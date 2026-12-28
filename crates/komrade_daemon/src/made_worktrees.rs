@@ -469,6 +469,7 @@ mod tests {
                 registry: SessionFiles::open(records.clone()).unwrap(),
                 pty: MockPtyBackend::new(),
                 git,
+                told: None,
             })
         };
         let machine = Arc::new(client(None));

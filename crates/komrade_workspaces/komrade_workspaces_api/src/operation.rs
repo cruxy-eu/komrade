@@ -12,6 +12,7 @@ use komrade_kernel::{
 use serde::{Deserialize, Serialize};
 
 use crate::Workspaces;
+use crate::layout::{CloseTab, PlaceTab, ShareSplit};
 use crate::tree::{Timestamp, Workspace};
 
 /// Every operation of workspaces, as the server reads it.
@@ -30,6 +31,9 @@ pub enum WorkspacesOperation {
     RemoveWorktree(RemoveWorktree),
     RemoveClone(RemoveClone),
     CleanBuildDirectories(CleanBuildDirectories),
+    PlaceTab(PlaceTab),
+    CloseTab(CloseTab),
+    ShareSplit(ShareSplit),
 }
 
 impl AnyOperation for WorkspacesOperation {
@@ -46,6 +50,9 @@ impl AnyOperation for WorkspacesOperation {
         RemoveWorktree::NAME,
         RemoveClone::NAME,
         CleanBuildDirectories::NAME,
+        PlaceTab::NAME,
+        CloseTab::NAME,
+        ShareSplit::NAME,
     ];
 }
 

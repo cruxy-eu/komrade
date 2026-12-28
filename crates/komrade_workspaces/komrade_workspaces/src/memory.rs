@@ -9,17 +9,18 @@ use komrade_kernel::{BranchName, ProjectName, RemoteUrl, WorkspaceAddress};
 
 use crate::contracts::{
     BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
-    FetchBranchError, FindOutsideError, HeadAt, KeptWorkspaces, LeftBehind, MadeWorktree,
-    MakeCloneError, MakeWorktreeError, OutsideProjects, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace, WorkAt, WorkToLose,
-    WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    FetchBranchError, FindOutsideError, HeadAt, KeptWorkspaces, LayoutStore, LayoutStoreError,
+    LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, OutsideProjects, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace,
+    WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
 use crate::files::{TrackedFiles, TrackedFilesError, WorktreeIndex};
+use crate::panes::PaneLayout;
 use crate::workspace::Workspace;
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
-/// A [`WorkspaceStore`] that keeps workspaces in memory, for as long as it lives.
+/// A [`WorkspaceStore`] that keeps workspaces in memory, for as long as it lives, and the [`LayoutStore`] next to it.
 #[derive(Debug, Default)]
 pub struct MemoryWorkspaceStore {
     /// Each workspace by its address, and none where one was removed.
@@ -28,6 +29,9 @@ pub struct MemoryWorkspaceStore {
     unreadable: Mutex<Vec<UnreadableWorkspace>>,
     /// The directory of each that was forgotten.
     forgotten: Mutex<BTreeMap<WorkspaceAddress, PathBuf>>,
+    layouts: Mutex<BTreeMap<WorkspaceAddress, PaneLayout>>,
+    /// Why no layout can be read or written, when none can.
+    layouts_unavailable: Mutex<Option<String>>,
 }
 
 impl MemoryWorkspaceStore {
@@ -50,6 +54,38 @@ impl MemoryWorkspaceStore {
     /// The record of a workspace broke, as `unreadable` says.
     pub fn break_one(&self, unreadable: UnreadableWorkspace) {
         self.unreadable().push(unreadable);
+    }
+
+    /// No layout can be read or written any more, because of `reason`.
+    pub fn break_layouts(&self, reason: &str) {
+        *self.layouts_unavailable() = Some(reason.to_owned());
+    }
+
+    /// The layouts can be read and written again.
+    pub fn mend_layouts(&self) {
+        *self.layouts_unavailable() = None;
+    }
+
+    fn layouts_unavailable(&self) -> MutexGuard<'_, Option<String>> {
+        self.layouts_unavailable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn layouts(
+        &self,
+    ) -> Result<MutexGuard<'_, BTreeMap<WorkspaceAddress, PaneLayout>>, LayoutStoreError> {
+        match &*self.layouts_unavailable() {
+            Some(reason) => Err(LayoutStoreError {
+                reason: reason.clone(),
+            }),
+            None => Ok(self.layouts.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    fn remove_layout(&self, address: &WorkspaceAddress) {
+        let mut layouts = self.layouts.lock().unwrap_or_else(PoisonError::into_inner);
+        layouts.remove(address);
     }
 
     fn unreadable(&self) -> MutexGuard<'_, Vec<UnreadableWorkspace>> {
@@ -106,6 +142,7 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
         self.unreadable().retain(|it| &it.address != address);
         self.forgotten().remove(address);
+        self.remove_layout(address);
         self.keep(address.clone(), None);
         Ok(())
     }
@@ -113,6 +150,7 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     async fn withdraw(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.remove(address);
+        self.remove_layout(address);
         Ok(())
     }
 
@@ -123,6 +161,21 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     ) -> Result<(), WorkspaceStoreError> {
         self.remove(address).await?;
         self.forgotten().insert(address.clone(), directory.into());
+        Ok(())
+    }
+}
+
+impl LayoutStore for MemoryWorkspaceStore {
+    async fn load(&self) -> Result<Vec<PaneLayout>, LayoutStoreError> {
+        Ok(self.layouts()?.values().cloned().collect())
+    }
+
+    async fn save(&self, layout: &PaneLayout) -> Result<(), LayoutStoreError> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(Some(_)) = kept.get(layout.workspace()) {
+            self.layouts()?
+                .insert(layout.workspace().clone(), layout.clone());
+        }
         Ok(())
     }
 }
@@ -147,8 +200,13 @@ impl MemoryWorkspaceStores {
 
 impl WorkspaceStores for MemoryWorkspaceStores {
     type WorkspaceStore = MemoryWorkspaceStore;
+    type LayoutStore = MemoryWorkspaceStore;
 
     fn workspaces(&self) -> &MemoryWorkspaceStore {
+        &self.workspaces
+    }
+
+    fn layouts(&self) -> &MemoryWorkspaceStore {
         &self.workspaces
     }
 }

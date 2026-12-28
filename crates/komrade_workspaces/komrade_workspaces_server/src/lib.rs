@@ -19,6 +19,9 @@
 //!
 //! It reads which files git tracks in a worktree while a client follows them, and again each time its index was written.
 //!
+//! It keeps how the panes of each workspace are laid out next to that, with a state machine of its own: a change of one is
+//! told to every client and answered at once, and saved after that.
+//!
 //! Each time the tree is another one, it publishes what is, each part under the next revision, before the request that
 //! made it so is answered.
 //!
@@ -27,15 +30,17 @@
 //! | [`WorkspacesContext`] | The parts the workspaces are handed: their stores, the worktrees of this machine, how branches are named, and how often it is searched. |
 //! | [`WorkspacesServer`] | The handle of the task: what the control server mounts. |
 //! | [`WorktreeFilesServer`] | The files of each worktree, as a subject: mounted next to it. |
+//! | [`LayoutsServer`] | How the panes of every workspace are laid out, as a subject: mounted next to it too. |
 //! | [`WorkspacesEvents`] | What the workspaces tell without being asked, for the daemon to put on its bus. |
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it runs a task and its channels on Tokio.
-//! The mapping to the wire, and which failures of a search are new, and what is measured and read next, are
-//! sans-IO code.
+//! The mapping to the wire, and which failures of a search are new, and what is measured and read next, and how panes
+//! are laid out, are sans-IO code.
 
 mod files;
+mod layouts;
 mod sizes;
 mod unread;
 mod wire;
@@ -54,26 +59,28 @@ use komrade_control_server::{
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
 use komrade_kernel::{
-    BranchName, ItemNumber, MachineName, ProjectName, Repository, WorkspaceAddress,
+    BranchName, ItemNumber, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
 };
 use komrade_workspaces::{
     Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
-    EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input, LeftInError,
-    LookedUp, MadeWorktree, MergedAt, Merges, Occupants, Output, OutsideProjects,
-    ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, TakeBackError,
-    VacateError, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent,
-    WorktreeIndex, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input, LayoutStore,
+    LayoutStoreError, LeftInError, LookedUp, MadeWorktree, MergedAt, Merges, Occupants, Output,
+    OutsideProjects, PaneLayout, ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError,
+    Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
+    Workspaces, WorkspacesEvent, WorktreeIndex, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_api::{
     AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
-    CleanBuildDirectories, CleanBuildDirectoriesError, Ended, FileList, FilesIn, ForgetWorkspace,
-    Forgotten, ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, RenameWorkspace,
-    StartWorkspace, Tree, TreeChange, WorkspacesOperation, WorktreeFiles,
+    CleanBuildDirectories, CleanBuildDirectoriesError, Ended, EveryWorkspace, FileList, FilesIn,
+    ForgetWorkspace, Forgotten, LayoutList, ListBranches, PlaceTab, ProposeWorkspace,
+    RemoveWorkspace, RemoveWorktree, RenameWorkspace, StartWorkspace, Tree, TreeChange,
+    WorkspaceLayouts, WorkspacesOperation, WorktreeFiles,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use crate::files::{Files, Found, ReadingId};
+use crate::layouts::{ChangeLayout, LayoutStep, ServedLayouts};
 use crate::sizes::{Followed, Published, Sizes, every_worktree_in};
 use crate::unread::Unread;
 use crate::wire::Asked;
@@ -143,6 +150,7 @@ pub struct WorkspacesServer {
     publisher: Arc<Publisher<TreeChange>>,
     sizes: Arc<SubjectPublisher<BuildDirectories>>,
     files: Arc<SubjectPublisher<WorktreeFiles>>,
+    layouts: Arc<SubjectPublisher<WorkspaceLayouts>>,
     followed: Arc<FollowedTree>,
 }
 
@@ -151,6 +159,13 @@ pub struct WorkspacesServer {
 pub struct WorktreeFilesServer {
     messages: mpsc::UnboundedSender<Message>,
     publisher: Arc<SubjectPublisher<WorktreeFiles>>,
+}
+
+/// How the panes of every workspace are laid out. A clone reaches the same task.
+#[derive(Clone)]
+pub struct LayoutsServer {
+    messages: mpsc::UnboundedSender<Message>,
+    publisher: Arc<SubjectPublisher<WorkspaceLayouts>>,
 }
 
 /// Whether somebody follows the tree, or what is made of it. The worktrees in no project are looked for only then, and
@@ -212,6 +227,16 @@ enum Message {
         oneshot::Sender<Result<BTreeSet<WorkspaceAddress>, LeftInError>>,
     ),
     Claimed(oneshot::Sender<Claimed>),
+    Layouts(LayoutWork),
+}
+
+/// What is asked of the layouts of the panes, or told to them.
+enum LayoutWork {
+    Change(ChangeLayout, oneshot::Sender<Reply>),
+    Snapshot(oneshot::Sender<Snapshot<LayoutList>>),
+    SessionEnded(SessionId),
+    SessionsRecorded(BTreeSet<SessionId>),
+    WorkspaceRemoved(WorkspaceAddress),
 }
 
 /// What a piece of work ends as.
@@ -224,6 +249,14 @@ enum Done {
         Result<Cleaned, BuildDirectoriesError>,
         oneshot::Sender<Reply>,
     ),
+    /// The records of these workspaces were removed, and `input` says how that went.
+    Removed {
+        input: Box<Input>,
+        gone: Vec<WorkspaceAddress>,
+    },
+    LayoutsRead(Result<Vec<PaneLayout>, LayoutStoreError>),
+    /// The layout of a workspace was saved, or that failed and is logged.
+    LayoutSaved(WorkspaceAddress),
 }
 
 /// Tells the task that a search is due, for as long as somebody holds the workspaces: of the projects, and of what is in
@@ -283,6 +316,7 @@ impl WorkspacesServer {
         let publisher = Arc::new(Publisher::new());
         let sizes = Arc::new(SubjectPublisher::new());
         let files = Arc::new(SubjectPublisher::new());
+        let layouts = Arc::new(SubjectPublisher::new());
         let followed = Arc::new(FollowedTree::default());
         let searches = Searches {
             messages: messages.downgrade(),
@@ -313,6 +347,10 @@ impl WorkspacesServer {
             files: Files::default(),
             files_publisher: Arc::clone(&files),
             readings: BTreeMap::new(),
+            layouts: None,
+            is_reading_layouts: false,
+            waiting_for_layouts: Vec::new(),
+            layouts_publisher: Arc::clone(&layouts),
             messages: messages.downgrade(),
             run: run_id,
             published: Tree::default(),
@@ -326,6 +364,7 @@ impl WorkspacesServer {
                 publisher,
                 sizes,
                 files,
+                layouts,
                 followed,
             },
             WorkspacesEvents { events },
@@ -342,11 +381,14 @@ impl WorkspacesServer {
         sizes.close();
         let files = Arc::new(SubjectPublisher::new());
         files.close();
+        let layouts = Arc::new(SubjectPublisher::new());
+        layouts.close();
         Self {
             messages,
             publisher,
             sizes,
             files,
+            layouts,
             followed: Arc::default(),
         }
     }
@@ -357,6 +399,29 @@ impl WorkspacesServer {
             messages: self.messages.clone(),
             publisher: Arc::clone(&self.files),
         }
+    }
+
+    /// How the panes of every workspace are laid out, to mount as a subject.
+    pub fn layouts(&self) -> LayoutsServer {
+        LayoutsServer {
+            messages: self.messages.clone(),
+            publisher: Arc::clone(&self.layouts),
+        }
+    }
+
+    /// komrade let go of the session `id`: its tab goes. It is not told of one whose terminal is only down, because
+    /// opening that goes on with it.
+    pub fn session_ended(&self, id: SessionId) {
+        let ended = LayoutWork::SessionEnded(id);
+        let _ = self.messages.send(Message::Layouts(ended));
+    }
+
+    /// `recorded` are all the sessions that komrade keeps a record of, as the daemon starts: a tab of any other goes,
+    /// because that session ended and nobody heard of it. It is said before anything is served, and not at all when one
+    /// may be missing.
+    pub fn sessions_recorded(&self, recorded: BTreeSet<SessionId>) {
+        let recorded = LayoutWork::SessionsRecorded(recorded);
+        let _ = self.messages.send(Message::Layouts(recorded));
     }
 
     /// The workspaces that are left in `project`, by its own name: see [`Workspaces::left_in`]. `None` when the
@@ -481,6 +546,29 @@ impl SubjectServer for WorktreeFilesServer {
     }
 }
 
+impl SubjectServer for LayoutsServer {
+    type Subject = WorkspaceLayouts;
+
+    /// Answered once what was kept of them was read.
+    async fn snapshot(&self, _: &EveryWorkspace) -> SubjectSnapshotResult<LayoutList> {
+        let (answer, answered) = oneshot::channel();
+        let asked = Message::Layouts(LayoutWork::Snapshot(answer));
+        if self.messages.send(asked).is_err() {
+            return Err(SubjectSnapshotError::Unavailable.into());
+        }
+        answered
+            .await
+            .map_err(|_| SubjectSnapshotError::Unavailable.into())
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<WorkspaceLayouts> {
+        &self.publisher
+    }
+
+    /// They are kept whether anybody follows them or not.
+    fn followers_changed(&self, _: &EveryWorkspace, _: usize) {}
+}
+
 impl FeatureServer for WorkspacesServer {
     type Feature = komrade_workspaces_api::Workspaces;
 
@@ -547,6 +635,13 @@ struct Task<C, O, M, W> {
     files_publisher: Arc<SubjectPublisher<WorktreeFiles>>,
     /// The task that reads each of those, which ends with this.
     readings: BTreeMap<PathBuf, JoinSet<()>>,
+    /// None until they were read.
+    layouts: Option<ServedLayouts>,
+    /// Whether they are being read, the first time or again.
+    is_reading_layouts: bool,
+    /// What was asked and told meanwhile, in order.
+    waiting_for_layouts: Vec<LayoutWork>,
+    layouts_publisher: Arc<SubjectPublisher<WorkspaceLayouts>>,
     /// What those tasks tell this one, which holds no handle of itself.
     messages: mpsc::WeakUnboundedSender<Message>,
     run: RunId,
@@ -572,6 +667,9 @@ where
         let _closing_sizes = sizes.close_on_drop();
         let files = Arc::clone(&self.files_publisher);
         let _closing_files = files.close_on_drop();
+        let layouts = Arc::clone(&self.layouts_publisher);
+        let _closing_layouts = layouts.close_on_drop();
+        self.read_layouts();
         self.take(Input::ProjectsStated { projects });
         loop {
             tokio::select! {
@@ -601,7 +699,9 @@ where
                     self.take(Input::Asked { id, request });
                 }
                 Asked::Clean { path } => self.clean(path, reply),
+                Asked::LayOut(change) => self.lay_out(LayoutWork::Change(change, reply)),
             },
+            Message::Layouts(work) => self.lay_out(work),
             Message::ProjectRemoved(project) => self.take(Input::ProjectRemoved { project }),
             Message::SizesFollowed(project, followed) => {
                 self.sizes.followed(&project, followed);
@@ -653,6 +753,33 @@ where
     fn done(&mut self, done: Done) {
         match done {
             Done::Input(input) => self.take(*input),
+            Done::Removed { input, gone } => {
+                for workspace in gone {
+                    self.lay_out(LayoutWork::WorkspaceRemoved(workspace));
+                }
+                self.take(*input);
+            }
+            Done::LayoutsRead(kept) => {
+                self.is_reading_layouts = false;
+                match (&mut self.layouts, kept) {
+                    (None, kept) => self.layouts = Some(ServedLayouts::read(kept)),
+                    (Some(layouts), Ok(kept)) => {
+                        let steps = layouts.read_again(kept);
+                        self.carry_out_layouts(steps);
+                    }
+                    // Each change that waited is told so.
+                    (Some(_), Err(_)) => {}
+                }
+                for work in std::mem::take(&mut self.waiting_for_layouts) {
+                    self.lay_out_now(work);
+                }
+            }
+            Done::LayoutSaved(workspace) => {
+                if let Some(layouts) = &mut self.layouts {
+                    let steps = layouts.saved(&workspace);
+                    self.carry_out_layouts(steps);
+                }
+            }
             Done::Measured(path, directories) => {
                 let changes = self.sizes.measured(&path, directories);
                 self.publish_sizes(changes);
@@ -671,6 +798,86 @@ where
                     }),
                 };
                 let _ = reply.send(Reply::of::<CleanBuildDirectories>(answer));
+            }
+        }
+    }
+
+    fn read_layouts(&mut self) {
+        self.is_reading_layouts = true;
+        let context = Arc::clone(&self.context);
+        self.work.spawn(async move {
+            let kept = context.stores().layouts().load().await;
+            if let Err(error) = &kept {
+                tracing::error!(%error, "every workspace has one pane, and no other layout is kept");
+            }
+            Box::new(Done::LayoutsRead(kept))
+        });
+    }
+
+    /// Does `work` on the layouts, once they were read. When they could not be, a change has them read again first.
+    fn lay_out(&mut self, work: LayoutWork) {
+        let is_read = self.layouts.as_ref().is_some_and(ServedLayouts::is_read);
+        if let LayoutWork::Change(change, _) = &work
+            && !is_read
+            && !self.is_reading_layouts
+            && self.workspaces.check_kept(change.workspace()).is_ok()
+        {
+            self.read_layouts();
+        }
+        // Whoever follows them hears what is known by now, and the rest when it was read.
+        let may_go_now = matches!(work, LayoutWork::Snapshot(_)) && self.layouts.is_some();
+        if self.is_reading_layouts && !may_go_now {
+            self.waiting_for_layouts.push(work);
+        } else {
+            self.lay_out_now(work);
+        }
+    }
+
+    fn lay_out_now(&mut self, work: LayoutWork) {
+        let Some(layouts) = &mut self.layouts else {
+            return;
+        };
+        let steps = match work {
+            LayoutWork::Snapshot(answer) => {
+                let _ = answer.send(layouts.snapshot(self.run));
+                return;
+            }
+            LayoutWork::SessionEnded(id) => layouts.session_ended(id),
+            LayoutWork::SessionsRecorded(recorded) => layouts.sessions_recorded(recorded),
+            LayoutWork::WorkspaceRemoved(workspace) => layouts.workspace_removed(&workspace),
+            LayoutWork::Change(change, reply) => {
+                let is_kept = self.workspaces.check_kept(change.workspace());
+                let (answer, steps) = match is_kept {
+                    Ok(()) => layouts.change(change, self.run),
+                    Err(error) => (Err(crate::layouts::no_such_workspace(error)), Vec::new()),
+                };
+                self.carry_out_layouts(steps);
+                // Each of the operations has the same answer and the same error.
+                let _ = reply.send(Reply::of::<PlaceTab>(answer));
+                return;
+            }
+        };
+        self.carry_out_layouts(steps);
+    }
+
+    fn carry_out_layouts(&mut self, steps: Vec<LayoutStep>) {
+        for step in steps {
+            match step {
+                LayoutStep::Publish(revision, change) => {
+                    self.layouts_publisher
+                        .publish(&EveryWorkspace {}, revision, change);
+                }
+                LayoutStep::Save(layout) => {
+                    let context = Arc::clone(&self.context);
+                    self.work.spawn(async move {
+                        let saved = context.stores().layouts().save(&layout).await;
+                        let workspace = layout.workspace().clone();
+                        if let Err(error) = saved {
+                            tracing::error!(%workspace, %error, "how its panes are laid out may be forgotten with this daemon");
+                        }
+                        Box::new(Done::LayoutSaved(workspace))
+                    });
+                }
             }
         }
     }
@@ -822,24 +1029,29 @@ where
                 }
                 Input::Saved { id, saved }
             }),
-            Output::Forget { id, workspace } => self.spawn(async move {
+            Output::Forget { id, workspace } => self.spawn_removal(async move {
                 let forgotten = context.stores().workspaces().remove(&workspace).await;
                 if let Err(error) = &forgotten {
                     tracing::error!(%workspace, %error, "the record of the workspace was not removed");
                 }
-                Input::Forgotten { id, forgotten }
+                let gone = forgotten.is_ok().then_some(workspace);
+                (Input::Forgotten { id, forgotten }, Vec::from_iter(gone))
             }),
             Output::Drop {
                 project,
                 workspaces,
-            } => self.spawn(async move {
+            } => self.spawn_removal(async move {
                 let store = context.stores().workspaces();
-                for (workspace, directory) in &workspaces {
-                    if let Err(error) = store.forget(workspace, directory).await {
-                        tracing::error!(%workspace, %error, "the workspace is there again when its project is");
+                let mut gone = Vec::new();
+                for (workspace, directory) in workspaces {
+                    match store.forget(&workspace, &directory).await {
+                        Ok(()) => gone.push(workspace),
+                        Err(error) => {
+                            tracing::error!(%workspace, %error, "the workspace is there again when its project is");
+                        }
                     }
                 }
-                Input::Dropped { project }
+                (Input::Dropped { project }, gone)
             }),
             Output::ReadClone { id, path, within } => self.spawn(async move {
                 let read = context.checkouts().work_in_clone(&path, &within).await;
@@ -921,12 +1133,13 @@ where
                 let made = make(context.checkouts(), &worktrees, &if_one_fails).await;
                 Input::WorktreesMade { id, made }
             }),
-            Output::Withdraw { id, workspace } => self.spawn(async move {
+            Output::Withdraw { id, workspace } => self.spawn_removal(async move {
                 let forgotten = context.stores().workspaces().withdraw(&workspace).await;
                 if let Err(error) = &forgotten {
                     tracing::error!(%workspace, %error, "the workspace was not made, and is still kept");
                 }
-                Input::Forgotten { id, forgotten }
+                let gone = forgotten.is_ok().then_some(workspace);
+                (Input::Forgotten { id, forgotten }, Vec::from_iter(gone))
             }),
             Output::ReadWork {
                 id,
@@ -1017,6 +1230,20 @@ where
     fn spawn(&mut self, work: impl Future<Output = Input> + Send + 'static) {
         self.work
             .spawn(async move { Box::new(Done::Input(Box::new(work.await))) });
+    }
+
+    /// The same, for `work` that removes records of workspaces, and returns those that are gone.
+    fn spawn_removal(
+        &mut self,
+        work: impl Future<Output = (Input, Vec<WorkspaceAddress>)> + Send + 'static,
+    ) {
+        self.work.spawn(async move {
+            let (input, gone) = work.await;
+            Box::new(Done::Removed {
+                input: Box::new(input),
+                gone,
+            })
+        });
     }
 
     /// Publishes each part of the tree that is another one than when this was last called.

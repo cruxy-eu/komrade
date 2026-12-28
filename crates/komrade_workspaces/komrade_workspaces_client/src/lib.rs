@@ -32,20 +32,23 @@ pub use komrade_control_api::StreamMessage;
 pub use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
     AskForge, BranchIn, BranchesToStartFrom, BuildDirectories, BuildDirectoriesIn, BuildDirectory,
-    BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories,
-    CleanBuildDirectoriesError, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
-    FileList, FileListChange, FilesIn, FirstSession, Folder, ForgeItem, ForgetWorkspace,
-    ForgetWorkspaceError, Forgotten, InConfiguredProject, IssueState, ItemKind, LeftBehind,
-    ListBranches, Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree,
-    Placement, ProjectStatus, ProjectTree, Proposal, Proposals, ProposeWorkspace, PullRequestState,
-    RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
-    RenameWorkspaceError, RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace,
-    StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
-    Workspaces, Worktree, WorktreeFiles, WorktreeKind,
+    BuildSize, BuildSizeChange, BuildSizes, Caller, ChangeLayoutError, CleanBuildDirectories,
+    CleanBuildDirectoriesError, Cleaned, CloseTab, Consent, Contents, Direction, Discovered,
+    EndWorkspaceError, Ended, EveryWorkspace, FileList, FileListChange, FilesIn, FirstSession,
+    Folder, ForgeItem, ForgetWorkspace, ForgetWorkspaceError, Forgotten, InConfiguredProject,
+    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, LeftBehind, ListBranches, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab,
+    PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree, Proposal, Proposals,
+    ProposeWorkspace, PullRequestState, RemoveClone, RemoveWorkspace, RemoveWorktree,
+    RemoveWorktreeError, Removed, RenameWorkspace, RenameWorkspaceError, RepositoryBranches,
+    SessionThere, ShareSplit, Split, SplitId, Standing, StartOn, StartWorkspace,
+    StartWorkspaceError, TabPlace, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace, WorkspaceLayout,
+    WorkspaceLayouts, WorkspaceRepository, Workspaces, Worktree, WorktreeFiles, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
-    BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
+    WorkspaceName,
 };
 
 /// The live stream of workspaces: a snapshot of the tree, then what each part of it is now.
@@ -57,6 +60,9 @@ pub type BuildDirectoriesStream = SubjectStream<BuildDirectories>;
 
 /// The stream of the files of one worktree.
 pub type WorktreeFilesStream = SubjectStream<WorktreeFiles>;
+
+/// The stream of how the panes of every workspace are laid out.
+pub type LayoutsStream = SubjectStream<WorkspaceLayouts>;
 
 /// A client of workspaces, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
@@ -305,6 +311,63 @@ impl WorkspacesClient {
     ) -> Result<WorktreeFilesStream, SubjectStreamError> {
         self.control
             .follow_subject::<WorktreeFiles>(name)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Opens a tab, opens one again that was closed, or moves one.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn place_tab(
+        &self,
+        place: PlaceTab,
+    ) -> Result<Result<LaidOut, ChangeLayoutError>, SendError> {
+        self.control
+            .send(place)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Closes a tab. A session runs on without it.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn close_tab(
+        &self,
+        close: CloseTab,
+    ) -> Result<Result<LaidOut, ChangeLayoutError>, SendError> {
+        self.control
+            .send(close)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Gives the first part of a split another share of it.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn share_split(
+        &self,
+        share: ShareSplit,
+    ) -> Result<Result<LaidOut, ChangeLayoutError>, SendError> {
+        self.control
+            .send(share)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Opens the stream of how the panes of every workspace are laid out.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow_subject`] says: also of a daemon that is older than this.
+    pub async fn follow_layouts(&self) -> Result<LayoutsStream, SubjectStreamError> {
+        self.control
+            .follow_subject::<WorkspaceLayouts>(&EveryWorkspace {})
             .await
             .map_err(|error| (*error).clone())
     }

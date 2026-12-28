@@ -4,9 +4,11 @@ use crate::prelude::*;
 use crate::worktree::WorktreeManager;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
-use komrade_session::SessionStore;
+use komrade_session::{SessionStore, SessionsEvent};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
+
+use tokio::sync::mpsc;
 
 mod run;
 
@@ -69,6 +71,9 @@ pub trait Context {
     fn sessions(&self) -> &Self::Sessions;
     fn pty(&self) -> Option<&Self::Pty>;
     fn worktrees(&self) -> Result<WorktreeManager<'_, &Self::Git>, WorktreesUnavailable>;
+
+    /// Hears what happened to a session, once it did. Nobody does unless a context says who.
+    fn tell(&self, _event: SessionsEvent) {}
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -91,6 +96,7 @@ pub struct DefaultContext<S> {
     git: Option<GitoxideBackend>,
     sessions: S,
     pty: Option<TmuxPtyBackend<TmuxContext>>,
+    events: Option<mpsc::UnboundedSender<SessionsEvent>>,
 }
 
 impl<S: SessionStore> DefaultContext<S> {
@@ -116,6 +122,7 @@ impl<S: SessionStore> DefaultContext<S> {
             git,
             sessions,
             pty,
+            events: None,
         }
     }
 }
@@ -150,6 +157,13 @@ impl<S: SessionStore> Context for DefaultContext<S> {
             self.config.config_dir.as_deref(),
         ))
     }
+
+    fn tell(&self, event: SessionsEvent) {
+        if let Some(events) = &self.events {
+            // Whoever heard them is gone when the daemon stops.
+            let _ = events.send(event);
+        }
+    }
 }
 
 /// The komrade client.
@@ -172,6 +186,13 @@ impl<S: SessionStore> Client<DefaultContext<S>> {
     /// Create a client from config, keeping sessions in `sessions`.
     pub fn from_config(config: Config, sessions: S) -> Self {
         Client::with_context(DefaultContext::new(config, sessions))
+    }
+
+    /// The same client, which tells `events` each time a session started or ended.
+    #[must_use]
+    pub fn telling(mut self, events: mpsc::UnboundedSender<SessionsEvent>) -> Self {
+        self.context.events = Some(events);
+        self
     }
 
     /// Create a client for the repository containing `worktree`.

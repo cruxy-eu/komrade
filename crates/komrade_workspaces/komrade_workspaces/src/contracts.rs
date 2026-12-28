@@ -10,6 +10,7 @@ use komrade_kernel::{BranchName, ProjectName, RemoteUrl, Repository, SessionId, 
 
 use crate::discovered::{FoundCheckouts, OutsideWorktree};
 use crate::files::{TrackedFilesError, WorktreeIndex};
+use crate::panes::PaneLayout;
 use crate::workspace::{Workspace, WorkspaceDir};
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
@@ -82,11 +83,43 @@ pub struct WorkspaceStoreError {
     pub reason: String,
 }
 
+/// Where the layouts of the panes are kept, each whole.
+///
+/// It has no way to remove one. A layout goes with the record of its workspace, in the same step of the
+/// [`WorkspaceStore`] next to it, and with nothing else: [`remove`](WorkspaceStore::remove),
+/// [`withdraw`](WorkspaceStore::withdraw) and [`forget`](WorkspaceStore::forget) take it along.
+pub trait LayoutStore: Send + Sync {
+    /// Every layout that was kept, of every project. One that this build cannot read is left out and logged, and stays
+    /// where it is until its workspace has another.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutStoreError`] when none can be read.
+    fn load(&self) -> impl Future<Output = Result<Vec<PaneLayout>, LayoutStoreError>> + Send;
+
+    /// Keeps `layout`, in place of what was kept under its address. When no workspace is kept there, because it was
+    /// removed meanwhile, it does nothing.
+    fn save(
+        &self,
+        layout: &PaneLayout,
+    ) -> impl Future<Output = Result<(), LayoutStoreError>> + Send;
+}
+
+/// Why layouts were not read or written where they are kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the layouts of the panes could not be read or written where they are kept: {reason}")]
+pub struct LayoutStoreError {
+    pub reason: String,
+}
+
 /// Every store of workspaces, as one trait: what the feature keeps in a daemon's archive.
 pub trait WorkspaceStores: Send + Sync {
     type WorkspaceStore: WorkspaceStore;
+    type LayoutStore: LayoutStore;
 
     fn workspaces(&self) -> &Self::WorkspaceStore;
+
+    fn layouts(&self) -> &Self::LayoutStore;
 }
 
 /// The worktrees of this machine, as git has them.

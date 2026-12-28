@@ -198,7 +198,7 @@ So a stream or a bus may deliver twice, or late, and nothing is made twice.
 
 The bus of a daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
 `komrade_events` is its seam: the `Bus` and `Subscription` contracts, and `MemoryBus`.
-Review, the fleet and the workspaces state events today.
+Review, the fleet, the workspaces and the sessions state events today.
 
 - **The bus is a seam.**
   `Bus` puts an event on it, and a `Subscription` takes every event that was published after it was made, in order.
@@ -235,6 +235,7 @@ Every other event goes to the journal, or to nobody.
 | `WorkspaceMade`, with a first session | `workspaces` | `sessions` | The machine of the workspace starts that session in its directory, with the agent, the model and the brief it names. Built for my shell. When the event is lost the workspace has no session, and opening it starts one. Before a first session has a brief, in [step B1](../plan.md#b1-hooks-and-status), it must not get lost. |
 | `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions that were started in it meanwhile end. The others ended before its worktrees went, through [a contract](#six-ways-one-part-tells-another). Built. |
 | `CheckoutRemoved` | `workspaces` | `sessions` | The shells that komrade started in it end, and those that I started there by hand go on. When it is lost, such a shell runs on in a directory that is gone. Built. |
+| `SessionEnded` | `sessions` | `workspaces` | The tab of the session leaves [the layout](../domains/workspaces.md#its-tabs-and-panes) of its workspace. When it is lost, the layout names a session that is not there, which no client shows, until the daemon starts again and tells the workspaces which sessions have a record. Built. |
 | `ChangeReviewed` | `review` | `orchestration` | A [verdict](#verdicts) completes the task of the change, or dispatches it again. |
 | `SessionStatusChanged`, `SessionEnded` | `sessions` | `orchestration` | A worker whose turn ended while its dispatch is open is [supervised](../domains/orchestration.md#supervision). |
 | `TaskReady` | `orchestration` | `komrades` | The Komrade that works the board of the factory wakes with the task, when it has that trigger. |
