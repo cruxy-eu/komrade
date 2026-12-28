@@ -39,7 +39,11 @@ pub enum EndOutcome {
         nothing_at: Vec<PathBuf>,
     },
     /// It did not end: it holds this, and I did not agree to give it up.
-    Holds(Box<ToGiveUp>),
+    Holds {
+        to_give_up: Box<ToGiveUp>,
+        /// How it began to end before, when that is not finished: the next start of the daemon goes on with it.
+        unfinished: Option<WorkspaceEnd>,
+    },
     /// It did not end for another reason, or nobody knows whether it did.
     Failed(Failure),
 }
@@ -171,6 +175,8 @@ pub(crate) enum Stage {
 pub(crate) struct Holding {
     now: Box<ToGiveUp>,
     agreed: Agreed,
+    /// How it began to end before, when that is not finished.
+    unfinished: Option<WorkspaceEnd>,
 }
 
 /// What I agreed to give up before the daemon held the workspace back this time.
@@ -202,6 +208,10 @@ impl Holding {
             Agreed::BeforeTheEnd(_) => Because::MoreCame,
             Agreed::WithConsent(_) => Because::ItChanged,
         }
+    }
+
+    pub(crate) fn unfinished(&self) -> Option<WorkspaceEnd> {
+        self.unfinished
     }
 
     /// Whether anything but the work of agents goes with it.
@@ -469,7 +479,10 @@ impl Endings {
         };
         let end = running.end;
         let toast = match outcome {
-            EndOutcome::Holds(now) => {
+            EndOutcome::Holds {
+                to_give_up: now,
+                unfinished,
+            } => {
                 let agreed = match running.asked {
                     Asked::Again(agreed) if agreed.covers(&now) => {
                         let consent = now.consent();
@@ -487,7 +500,11 @@ impl Endings {
                     Asked::Plainly => Agreed::ToNothing,
                 };
                 if self.waits_for(&workspace) {
-                    let holds = Stage::Holds(Holding { now, agreed });
+                    let holds = Stage::Holds(Holding {
+                        now,
+                        agreed,
+                        unfinished,
+                    });
                     self.question = Some(Question::at_stage(workspace, end, holds));
                     return vec![InboxEvent::QuestionScrolled(Toward::Top)];
                 }
@@ -496,6 +513,7 @@ impl Endings {
                     &workspace,
                     end,
                     &now,
+                    unfinished,
                 ))
             }
             EndOutcome::Ended { left, nothing_at } => {

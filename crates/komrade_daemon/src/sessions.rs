@@ -1118,14 +1118,13 @@ fn not_all_ended(error: komrade_machine::EndAllError) -> EndAllError {
                 sessions: held_back.collect(),
             }
         }
-        OnMachine::NotLoaded { .. }
-        | OnMachine::Refused {
-            error: Refused::OthersInside { .. } | Refused::TerminalsNotListed { .. },
-        } => EndAllError::NothingEnded { reason },
-        OnMachine::Refused {
-            error: Refused::TerminalLeft { .. } | Refused::NotForgotten { .. },
+        OnMachine::NotLoaded { .. } => EndAllError::NothingEnded { reason },
+        OnMachine::Refused { error } if error.ended_nothing() => {
+            EndAllError::NothingEnded { reason }
         }
-        | OnMachine::NotAnswered { .. } => EndAllError::NotAllEnded { reason },
+        OnMachine::Refused { .. } | OnMachine::NotAnswered { .. } => {
+            EndAllError::NotAllEnded { reason }
+        }
     }
 }
 

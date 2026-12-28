@@ -540,25 +540,34 @@ pub enum ForgetSessionsError {
 /// Why not every session of a workspace ended. Those that did before are gone, and the others were not tried.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EndAllError {
-    /// None ended.
     #[error(
         "sessions that are not part of the workspace would lose their directory with it, so end them first: {}",
         listed(sessions)
     )]
     OthersInside { sessions: Vec<Session> },
-    /// None ended.
     #[error(
         "agents work in sessions that were not agreed to end: {}",
         listed(sessions)
     )]
     HeldBack { sessions: Vec<Session> },
-    /// None ended.
     #[error("the terminals could not be listed to end those of the workspace: {reason}")]
     TerminalsNotListed { reason: String },
     #[error("the terminal `{name}` did not end: {reason}")]
     TerminalLeft { name: TerminalName, reason: String },
     #[error("the session `{id}` could not be forgotten: {reason}")]
     NotForgotten { id: SessionId, reason: String },
+}
+
+impl EndAllError {
+    /// Whether every session is as it was. Otherwise some may have ended by then.
+    pub fn ended_nothing(&self) -> bool {
+        match self {
+            Self::OthersInside { .. } | Self::HeldBack { .. } | Self::TerminalsNotListed { .. } => {
+                true
+            }
+            Self::TerminalLeft { .. } | Self::NotForgotten { .. } => false,
+        }
+    }
 }
 
 /// Each of `sessions` by its terminal, with its directory.

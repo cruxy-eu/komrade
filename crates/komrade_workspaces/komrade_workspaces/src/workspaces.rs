@@ -140,6 +140,9 @@ pub struct Workspaces {
     asked_about: BTreeMap<RequestId, WorkspaceAddress>,
     /// Why the last try did not finish a workspace, of those that are unfinished.
     not_finished: BTreeMap<WorkspaceAddress, String>,
+    /// How each workspace is to be kept whose end failed, where that could not be kept: the disk still says that it
+    /// goes, or that its work may be lost.
+    to_put_right: BTreeMap<WorkspaceAddress, Workspace>,
     /// The projects whose records of clones are being dropped. One that is declared again meanwhile is read after that.
     dropping: BTreeSet<ProjectName>,
     /// The tree that was said last, and its moment.
@@ -206,16 +209,12 @@ enum Step {
     Clearing(Ending),
     /// That they were all removed is being kept, of a workspace that is archived.
     Archiving(Ending),
-    /// That its work may be lost no more is being kept, because its end failed with `error`.
-    Withdrawing {
-        workspace: Workspace,
-        error: Box<EndWorkspaceError>,
-    },
-    /// That it goes is being taken back, because its end failed with `error` before anything of it ended.
-    TakingMarkBack {
-        before: Workspace,
-        /// As it is kept until then.
-        marked: Workspace,
+    /// What the disk says of it is being put right, because its end failed with `error`: that its work may be lost no
+    /// more, or that it does not go at all.
+    PuttingRight {
+        right: Workspace,
+        /// As it is held when that is not kept.
+        otherwise: Workspace,
         error: Box<EndWorkspaceError>,
     },
     /// Its record is being removed.
@@ -578,6 +577,9 @@ pub enum EndWorkspaceError {
     ConsentNeeded {
         workspace: WorkspaceAddress,
         to_give_up: Box<ToGiveUp>,
+        /// How it goes when an end of it was begun and is not finished: the next start of the daemon goes on with that,
+        /// whatever I answer now, unless work would be lost or an agent works.
+        unfinished: Option<End>,
     },
     /// Nothing changed. No consent covers another workspace: that one is ended first.
     #[error(
@@ -618,14 +620,15 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         error: VacateError,
     },
-    /// Nothing ended, and it is still kept that it goes.
+    /// It did not end because of `error`, and the disk still says that it goes, or that its work may be lost.
     #[error(
-        "the workspace `{workspace}` did not end, and the next start of the daemon may end it, because it could not \
-         be kept that it stays: {error}"
+        "{error}. The next start of the daemon may go on with the end of the workspace `{workspace}`, and lose the \
+         work that was agreed to, because that could not be taken back: {reason}"
     )]
     NotTakenBack {
         workspace: WorkspaceAddress,
-        error: WorkspaceStoreError,
+        error: Box<EndWorkspaceError>,
+        reason: String,
     },
     /// It is kept that it goes, and asking again goes on. What komrade ran there may have ended.
     #[error("a worktree of the workspace `{workspace}` is still there: {error}")]
@@ -1094,6 +1097,7 @@ impl Workspaces {
             begun: BTreeSet::new(),
             asked_about: BTreeMap::new(),
             not_finished: BTreeMap::new(),
+            to_put_right: BTreeMap::new(),
             dropping: BTreeSet::new(),
             stated: None,
         }
@@ -1489,6 +1493,7 @@ impl Workspaces {
             }
             (Some(Step::Marking(marked)), Ok(())) => {
                 let ending = &marked.ending;
+                self.to_put_right.remove(&ending.workspace.address);
                 self.keep(&ending.workspace);
                 self.not_finished.remove(&ending.workspace.address);
                 let output = Output::Vacate {
@@ -1508,22 +1513,28 @@ impl Workspaces {
                 };
                 vec![self.give_up(id, &workspace, error)]
             }
-            (Some(Step::Withdrawing { workspace, error }), _) => {
-                self.keep(&workspace);
-                vec![not_ended(id, *error)]
+            (Some(Step::PuttingRight { right, error, .. }), Ok(())) => {
+                self.to_put_right.remove(&right.address);
+                self.keep(&right);
+                vec![self.refused(id, *error)]
             }
-            (Some(Step::TakingMarkBack { before, error, .. }), Ok(())) => {
-                self.keep(&before);
-                vec![not_ended(id, *error)]
-            }
-            (Some(Step::TakingMarkBack { mut marked, .. }), Err(error)) => {
-                lose_no_more(&mut marked);
-                self.keep(&marked);
-                let workspace = marked.address;
-                vec![not_ended(
-                    id,
-                    EndWorkspaceError::NotTakenBack { workspace, error },
-                )]
+            (
+                Some(Step::PuttingRight {
+                    right,
+                    otherwise,
+                    error,
+                }),
+                Err(WorkspaceStoreError { reason }),
+            ) => {
+                self.keep(&otherwise);
+                let workspace = right.address.clone();
+                self.to_put_right.insert(workspace.clone(), right);
+                let error = EndWorkspaceError::NotTakenBack {
+                    workspace,
+                    error,
+                    reason,
+                };
+                vec![not_ended(id, error)]
             }
             (step, _) => self.not_now(id, step),
         }
@@ -1789,6 +1800,7 @@ impl Workspaces {
             EndWorkspaceError::ConsentNeeded {
                 workspace: workspace.clone(),
                 to_give_up: Box::new(gives_up),
+                unfinished: None,
             }
         } else if let Some(path) = found_again {
             EndWorkspaceError::FoundAgain {
@@ -1804,7 +1816,8 @@ impl Workspaces {
     }
 
     /// The answer that `workspace` did not end. That its work may be lost was said for this once: when it is kept, it is
-    /// taken back first, because the work there may be another one when the end is tried again.
+    /// taken back first, because the work there may be another one when the end is tried again. What could not be put
+    /// right before is tried once more.
     fn give_up(
         &mut self,
         id: RequestId,
@@ -1812,20 +1825,18 @@ impl Workspaces {
         error: EndWorkspaceError,
     ) -> Output {
         let kept = self
-            .projects
-            .get(&workspace.project)
-            .and_then(|project| project.loaded()?.get(workspace))
-            .filter(|kept| kept.machine == self.this_machine && may_lose_work(kept));
-        let Some(mut workspace) = kept.cloned() else {
-            return not_ended(id, error);
+            .kept(workspace)
+            .filter(|kept| kept.machine == self.this_machine);
+        let Some(kept) = kept.cloned() else {
+            return self.refused(id, error);
         };
-        lose_no_more(&mut workspace);
-        let output = Output::Save {
-            id,
-            workspace: workspace.clone(),
+        let otherwise = losing_no_more(kept.clone());
+        let right = match self.to_put_right.get(workspace) {
+            Some(right) => ending_as(&kept, right),
+            None if may_lose_work(&kept) => otherwise.clone(),
+            None => return self.refused(id, error),
         };
-        let error = Box::new(error);
-        self.wait(id, Step::Withdrawing { workspace, error }, output)
+        self.put_right(id, right, otherwise, error)
     }
 
     /// The answer that the workspace of `marked` did not end, when nothing of it did: it is kept as it was before, so
@@ -1836,23 +1847,44 @@ impl Workspaces {
         marked: Marked,
         error: EndWorkspaceError,
     ) -> Output {
-        let mut before = marked.before;
-        lose_no_more(&mut before);
+        let before = losing_no_more(marked.before);
         let marked = marked.ending.workspace;
         if before == marked {
-            return not_ended(id, error);
+            return self.refused(id, error);
         }
+        self.put_right(id, before, losing_no_more(marked), error)
+    }
+
+    fn put_right(
+        &mut self,
+        id: RequestId,
+        right: Workspace,
+        otherwise: Workspace,
+        error: EndWorkspaceError,
+    ) -> Output {
         let output = Output::Save {
             id,
-            workspace: before.clone(),
+            workspace: right.clone(),
         };
-        let error = Box::new(error);
-        let step = Step::TakingMarkBack {
-            before,
-            marked,
-            error,
+        let step = Step::PuttingRight {
+            right,
+            otherwise,
+            error: Box::new(error),
         };
         self.wait(id, step, output)
+    }
+
+    /// The answer that a workspace did not end because of `error`, now that it is held as it stays.
+    fn refused(&self, id: RequestId, mut error: EndWorkspaceError) -> Output {
+        if let EndWorkspaceError::ConsentNeeded {
+            workspace,
+            unfinished,
+            ..
+        } = &mut error
+        {
+            *unfinished = self.kept(workspace).and_then(Workspace::how_it_ends);
+        }
+        not_ended(id, error)
     }
 
     /// Keeps that the workspace of `ending` goes, before anything of it does.
@@ -1863,6 +1895,10 @@ impl Workspaces {
         gives_up: ToGiveUp,
         now: DateTime<Utc>,
     ) -> Output {
+        // The disk may still say of an earlier end what was to be taken back.
+        if let Some(right) = self.to_put_right.get(&ending.workspace.address) {
+            ending.workspace = ending_as(&ending.workspace, right);
+        }
         let before = ending.workspace.clone();
         if ending.workspace.may_have_worktrees() {
             ending.workspace.unfinished = Some(Unfinished::Ending {
@@ -1917,6 +1953,7 @@ impl Workspaces {
                 let error = EndWorkspaceError::ConsentNeeded {
                     workspace,
                     to_give_up: Box::new(to_give_up),
+                    unfinished: None,
                 };
                 return vec![self.take_mark_back(id, marked, error)];
             }
@@ -1981,6 +2018,7 @@ impl Workspaces {
                     not_found,
                     ..ToGiveUp::default()
                 }),
+                unfinished: None,
             };
             return vec![self.give_up(id, &workspace, error)];
         }
@@ -2696,12 +2734,23 @@ fn may_lose_work(workspace: &Workspace) -> bool {
     workspace.unfinished == LOSE_IT
 }
 
-/// Agreeing to that counts for one try.
-fn lose_no_more(workspace: &mut Workspace) {
-    if may_lose_work(workspace) {
+/// `workspace`, whose work may not be lost: agreeing to that counts for one try.
+fn losing_no_more(mut workspace: Workspace) -> Workspace {
+    if may_lose_work(&workspace) {
         workspace.unfinished = Some(Unfinished::Ending {
             if_work_is_lost: IfWorkIsLost::Refuse,
         });
+    }
+    workspace
+}
+
+/// `workspace`, which goes or stays as `other` does. It may have another title by now.
+fn ending_as(workspace: &Workspace, other: &Workspace) -> Workspace {
+    Workspace {
+        metadata: other.metadata.clone(),
+        archived_at: other.archived_at,
+        unfinished: other.unfinished.clone(),
+        ..workspace.clone()
     }
 }
 

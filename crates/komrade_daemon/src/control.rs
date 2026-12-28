@@ -2105,6 +2105,7 @@ pub(crate) mod tests {
             refused,
             Err(EndWorkspaceError::ConsentNeeded {
                 workspace: adopted.clone(),
+                unfinished: None,
                 to_give_up: Box::new(ToGiveUp {
                     working: vec![SessionThere {
                         id: "a1b2c3d4".into(),

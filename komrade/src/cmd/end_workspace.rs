@@ -12,7 +12,7 @@ use komrade_workspaces_client::{
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::{Held, NOT_ANSWERED, ask_in_popup};
+use crate::cmd::stop_ask::{Begun, Held, NOT_ANSWERED, ask_in_popup};
 use crate::cmd::tmux::Here;
 use crate::prompt::Agree;
 
@@ -88,29 +88,36 @@ pub async fn end_workspace(
     how: &How,
     asked: HowIAmAsked<'_>,
 ) -> Result<Outcome, CmdError> {
-    let mut to_give_up = match send(daemon, workspace, how, Consent::default()).await? {
+    let (mut to_give_up, mut begun) = match send(daemon, workspace, how, Consent::default()).await?
+    {
         Said::Is(outcome) => return Ok(outcome),
-        Said::Holds(to_give_up) => to_give_up,
+        Said::Holds { to_give_up, begun } => (to_give_up, begun),
     };
     if !matches!(asked, HowIAmAsked::NotAtAll) {
         loop {
-            if !is_agreed(workspace, how, &asked, &held(&to_give_up))? {
+            if !is_agreed(workspace, how, &asked, &held(&to_give_up, begun))? {
                 return Ok(Outcome::Spared);
             }
             // Consent names paths and not what is there, so what came while I read the question is looked for first.
             match send(daemon, workspace, how, Consent::default()).await? {
                 Said::Is(outcome) => return Ok(outcome),
-                Said::Holds(now) if to_give_up.covers(&now) => break,
-                Said::Holds(now) => to_give_up = now,
+                Said::Holds {
+                    to_give_up: now, ..
+                } if to_give_up.covers(&now) => break,
+                Said::Holds {
+                    to_give_up: now,
+                    begun: now_begun,
+                } => (to_give_up, begun) = (now, now_begun),
             }
         }
     }
     match send(daemon, workspace, how, to_give_up.consent()).await? {
         Said::Is(outcome) => Ok(outcome),
-        Said::Holds(to_give_up) => bail!(CmdError::failed(format!(
-            "The workspace `{workspace}` is not {}: something else turned up meanwhile. It holds\n{}",
+        Said::Holds { to_give_up, begun } => bail!(CmdError::failed(format!(
+            "The workspace `{workspace}` is not {}: something else turned up meanwhile. It holds\n{}{}",
             how.done(),
-            held(&to_give_up).listed()
+            held(&to_give_up, begun).listed(),
+            and_goes_on(begun)
         ))),
     }
 }
@@ -151,7 +158,11 @@ fn is_agreed(
 enum Said {
     Is(Outcome),
     /// It ends once I agree to give this up.
-    Holds(Box<ToGiveUp>),
+    Holds {
+        to_give_up: Box<ToGiveUp>,
+        /// An earlier end that is not finished.
+        begun: Option<Begun>,
+    },
 }
 
 async fn send(
@@ -202,11 +213,18 @@ async fn send(
     match answer {
         Ok(ended) => Ok(Said::Is(Outcome::Ended(Box::new(ended)))),
         Err(EndWorkspaceError::IsClone { .. }) => Ok(Said::Is(Outcome::IsClone)),
-        Err(EndWorkspaceError::ConsentNeeded { mut to_give_up, .. }) => {
+        Err(EndWorkspaceError::ConsentNeeded {
+            mut to_give_up,
+            unfinished,
+            ..
+        }) => {
             let is_asked_about = |it: &SessionThere| Some(&it.id) != how.stops();
             to_give_up.working.retain(is_asked_about);
             to_give_up.may_work.retain(is_asked_about);
-            Ok(Said::Holds(to_give_up))
+            Ok(Said::Holds {
+                to_give_up,
+                begun: unfinished.map(Begun::from),
+            })
         }
         Err(
             unknown @ (EndWorkspaceError::UnknownWorkspace { .. }
@@ -235,14 +253,20 @@ fn unasked(workspace: &WorkspaceAddress, how: &How, holds: &Held, why: &str) -> 
         ),
     };
     CmdError::failed(format!(
-        "The workspace `{workspace}` is not {}, because it holds\n{}\nand {why}. {ask}",
+        "The workspace `{workspace}` is not {}, because it holds\n{}\nand {why}. {ask}{}",
         how.done(),
-        holds.listed()
+        holds.listed(),
+        and_goes_on(holds.begun)
     ))
 }
 
-/// Each thing that `to_give_up` names, in words.
-fn held(to_give_up: &ToGiveUp) -> Held {
+/// That an earlier end goes on, as the last lines of a refusal.
+fn and_goes_on(begun: Option<Begun>) -> String {
+    begun.map_or_else(String::new, |begun| format!("\n{}", begun.goes_on()))
+}
+
+/// Each thing that `to_give_up` names, in words, of a workspace whose end was `begun` before or was not.
+fn held(to_give_up: &ToGiveUp, begun: Option<Begun>) -> Held {
     let ToGiveUp {
         work,
         nested,
@@ -295,13 +319,16 @@ fn held(to_give_up: &ToGiveUp) -> Held {
     Held {
         agents: working.chain(may_work).collect(),
         work: lost.chain(not_read).chain(not_found).collect(),
+        begun,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use komrade_sessions_client::Place;
-    use komrade_workspaces_client::{NestedRepository, Unknown, WorkToLose};
+    use komrade_workspaces_client::{NestedRepository, UnfinishedEnd, Unknown, WorkToLose};
 
     use super::*;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
@@ -358,6 +385,7 @@ mod tests {
         let needed = EndWorkspaceError::ConsentNeeded {
             workspace: "kp/authz".parse().unwrap(),
             to_give_up: Box::new(needs),
+            unfinished: None,
         };
         let ended = Ended {
             workspace: workspace("kp/authz"),
@@ -370,6 +398,56 @@ mod tests {
         let authz = "kp/authz".parse().unwrap();
         let ended = soon(end_workspace(&daemon.plane, &authz, &how, how_asked)).await;
         (ended, daemon.asked())
+    }
+
+    /// What an archiving of `kp/authz` comes to that the daemon refuses as `refused` says.
+    async fn refused(refused: EndWorkspaceError, asked: HowIAmAsked<'_>) -> String {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], [Err(refused)]);
+        let authz = "kp/authz".parse().unwrap();
+        let how = How::Archive { caller: None };
+        match soon(end_workspace(&daemon.plane, &authz, &how, asked)).await {
+            Err(error) => error.to_string(),
+            Ok(outcome) => format!("{outcome:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_earlier_end_that_a_no_does_not_call_off_is_in_the_question_and_in_the_refusal() {
+        let needed = || EndWorkspaceError::ConsentNeeded {
+            workspace: "kp/authz".parse().unwrap(),
+            to_give_up: Box::new(with_agents(&["claude"], &[])),
+            unfinished: Some(UnfinishedEnd::Removing),
+        };
+        let questions = RefCell::new(Vec::new());
+        let agree = |question: &str| {
+            questions.borrow_mut().push(question.to_owned());
+            false
+        };
+
+        let spared = refused(needed(), HowIAmAsked::InTerminal { agree: &agree }).await;
+        let unasked = refused(needed(), HowIAmAsked::NobodyIsThere).await;
+
+        let goes_on = Begun::Removing.goes_on();
+        let questions = questions.into_inner();
+        assert_eq!(spared, "Spared");
+        assert_eq!(questions.len(), 1);
+        assert!(questions[0].contains(goes_on), "{questions:?}");
+        assert!(unasked.ends_with(goes_on), "{unasked}");
+    }
+
+    #[tokio::test]
+    async fn an_end_that_stays_begun_is_said_whole() {
+        let reason = "what runs there did not end within 30s. Asking again goes on with the end, and so does the next \
+                      start of the daemon, unless work would be lost or an agent works";
+        let not_ended = EndWorkspaceError::NotEnded {
+            workspace: "kp/authz".parse().unwrap(),
+            reason: reason.into(),
+            worktrees: Vec::new(),
+        };
+
+        let said = refused(not_ended, HowIAmAsked::NobodyIsThere).await;
+
+        assert!(said.ends_with(reason), "{said}");
     }
 
     #[tokio::test]
@@ -490,14 +568,14 @@ mod tests {
         };
 
         assert_eq!(
-            held(&to_give_up).agents,
+            held(&to_give_up, None).agents,
             [
                 "an agent that works, in `kp/authz/claude`",
                 "a session where an agent may be working, `kp/authz/docs`",
             ]
         );
         assert_eq!(
-            held(&to_give_up).work,
+            held(&to_give_up, None).work,
             [
                 "`/git/kp/authz` has 2 files not committed and 1 commits on no remote",
                 "another repository, `/git/kp/authz/vendor`, which cannot be read: denied",

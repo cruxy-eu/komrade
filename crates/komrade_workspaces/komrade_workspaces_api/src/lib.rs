@@ -66,7 +66,7 @@ pub use operation::{
     NestedWork, Placement, Proposal, Proposals, ProposeWorkspace, PullRequestState, RemoveClone,
     RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
     RenameWorkspaceError, RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace,
-    StartWorkspaceError, ToGiveUp, Unknown, WorkToLose, WorkspacesOperation,
+    StartWorkspaceError, ToGiveUp, UnfinishedEnd, Unknown, WorkToLose, WorkspacesOperation,
 };
 pub use tree::{
     Contents, Discovered, Folder, InConfiguredProject, OutsideWorktree, ProjectStatus, ProjectTree,

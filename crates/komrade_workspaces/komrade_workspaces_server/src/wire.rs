@@ -673,20 +673,36 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::ConsentNeeded {
             workspace,
             to_give_up,
+            unfinished,
         } => Wire::ConsentNeeded {
             workspace,
             to_give_up: self::to_give_up(*to_give_up),
+            unfinished: unfinished.map(|end| match end {
+                End::Archive => api::UnfinishedEnd::Archiving,
+                End::Remove => api::UnfinishedEnd::Removing,
+            }),
         },
         Core::FoundAgain { workspace, path } => Wire::FoundAgain {
             workspace,
             path: readable(&path),
         },
         Core::HoldsWorkspace { ref workspace, .. }
-        | Core::OccupantsNotRead { ref workspace, .. }
-        | Core::NotTakenBack { ref workspace, .. } => Wire::NotEnded {
+        | Core::OccupantsNotRead { ref workspace, .. } => Wire::NotEnded {
             workspace: workspace.clone(),
             reason: error.to_string(),
             worktrees: Vec::new(),
+        },
+        Core::NotTakenBack {
+            ref workspace,
+            error: ref refused,
+            ..
+        } => Wire::NotEnded {
+            workspace: workspace.clone(),
+            reason: error.to_string(),
+            worktrees: match refused.as_ref() {
+                Core::WorktreeLeft { left, .. } => left.iter().map(|path| readable(path)).collect(),
+                _ => Vec::new(),
+            },
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,

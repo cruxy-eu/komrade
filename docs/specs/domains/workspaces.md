@@ -595,6 +595,7 @@ stateDiagram-v2
     So no later start of the daemon goes on with an end that was refused.
     One that was [unfinished](#what-was-cut-off) before stays unfinished.
     When it cannot be taken back, because the disk is full for one, komrade says so, and the workspace is listed as unfinished.
+    The next refusal takes it back then, to what the workspace was before.
   - An agent that removes its own workspace works itself, so I am asked.
   - When nobody can say what runs there, nothing ends.
 - **Commits that a merged pull request holds are not lost.**
@@ -681,9 +682,11 @@ What it began is kept before it touches the first one, and the daemon that start
   It is lost only when I agreed to lose the work of every worktree of the workspace, none was forgotten, and the removal really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
 - **An end is unfinished once something of it ended, or may have.**
   A session that does not end, and an answer that takes longer than 30 seconds, do not tell whether another one ended by then, so the next start goes on with it.
+  I am told so when it happens, and again in the question when I try once more: a no then does not call the earlier end off.
 - **Forcing counts for one try.**
   A forced removal is one with the consent to lose the work of the worktrees that it names.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
+  When the disk does not take that, komrade says that the next start may still lose the work, and tries to keep it again with the next refusal.
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its project: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.

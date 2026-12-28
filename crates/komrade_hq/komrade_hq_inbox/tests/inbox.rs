@@ -4449,7 +4449,15 @@ fn work_of(uncommitted: usize) -> ToGiveUp {
 }
 
 fn holds(uncommitted: usize) -> EndOutcome {
-    EndOutcome::Holds(Box::new(work_of(uncommitted)))
+    holds_these(work_of(uncommitted))
+}
+
+/// That it holds `to_give_up`, and that no earlier end of it is unfinished.
+fn holds_these(to_give_up: ToGiveUp) -> EndOutcome {
+    EndOutcome::Holds {
+        to_give_up: Box::new(to_give_up),
+        unfinished: None,
+    }
 }
 
 fn ended() -> EndOutcome {
@@ -4541,10 +4549,10 @@ fn and_another_repository(work: ToGiveUp) -> EndOutcome {
             only_tagged: 0,
         },
     };
-    EndOutcome::Holds(Box::new(ToGiveUp {
+    holds_these(ToGiveUp {
         nested: vec![nested],
         ..work
-    }))
+    })
 }
 
 #[test]
@@ -4606,10 +4614,10 @@ fn a_worktree_that_is_gone_halfway_through_the_end_is_something_that_changed_and
             path: path.into(),
             reason: "nothing is there".to_owned(),
         });
-        EndOutcome::Holds(Box::new(ToGiveUp {
+        holds_these(ToGiveUp {
             not_found: not_found.collect(),
             ..ToGiveUp::default()
-        }))
+        })
     };
     let (gizmos, widgets) = (
         "/work/platform/0.19/links/gizmos",
@@ -4653,7 +4661,7 @@ fn a_worktree_that_i_agreed_to_lose_and_that_is_gone_is_new_because_i_did_not_ag
         not_found,
         ..ToGiveUp::default()
     };
-    came_of_ending(&mut inbox, EndOutcome::Holds(Box::new(only_gone)));
+    came_of_ending(&mut inbox, holds_these(only_gone));
 
     let question = inbox.question().expect("it asks once more");
     assert!(question.says[0].starts_with("Something changed since you agreed"));
@@ -4695,7 +4703,7 @@ fn held_back(inbox: &mut InboxState, end: WorkspaceEnd, holds: ToGiveUp) -> Ques
     ask_to(inbox, end);
     press(inbox, "right");
     press(inbox, "enter");
-    let holds = EndOutcome::Holds(Box::new(holds));
+    let holds = holds_these(holds);
     assert_eq!(
         came_of_ending(inbox, holds),
         [InboxEvent::QuestionScrolled(Toward::Top)]
@@ -4792,7 +4800,7 @@ fn work_and_agents_are_one_question_and_an_agent_that_no_stream_named_is_called_
 #[test]
 fn i_am_asked_again_when_another_agent_works_and_agree_to_the_sessions_i_was_shown() {
     let end = WorkspaceEnd::Remove;
-    let holds = |working: &[&str]| EndOutcome::Holds(Box::new(agents(working, &[])));
+    let holds = |working: &[&str]| holds_these(agents(working, &[]));
     let mut inbox = holding_links_with_a_session();
     held_back(&mut inbox, end, agents(&["one"], &[]));
     press(&mut inbox, "right");
@@ -4818,6 +4826,40 @@ fn i_am_asked_again_when_another_agent_works_and_agree_to_the_sessions_i_was_sho
     };
     let agreed = end_chosen(end, consent);
     assert_eq!(came_of_ending(&mut inbox, holds(&["one", "two"])), [agreed]);
+}
+
+#[test]
+fn an_earlier_end_that_a_no_does_not_call_off_is_said_in_the_question_and_after_it() {
+    for (unfinished, done) in [
+        (WorkspaceEnd::Archive, "archived"),
+        (WorkspaceEnd::Remove, "removed"),
+    ] {
+        let outcome = || EndOutcome::Holds {
+            to_give_up: Box::new(agents(&["one"], &[])),
+            unfinished: Some(unfinished),
+        };
+        let goes_on = format!(
+            "It began to be {done} before, and that is not finished. The next start of the daemon goes on with it, \
+             also when you keep it now, unless work would be lost or an agent works."
+        );
+        let mut inbox = holding_links_with_a_session();
+        ask_to(&mut inbox, WorkspaceEnd::Remove);
+        press(&mut inbox, "right");
+        press(&mut inbox, "enter");
+        came_of_ending(&mut inbox, outcome());
+        let question = inbox.question().expect("it is open");
+        assert!(question.says.contains(&goes_on), "{question:?}");
+
+        press(&mut inbox, "right");
+        press(&mut inbox, "enter");
+        press(&mut inbox, "escape");
+        let more = EndOutcome::Holds {
+            to_give_up: Box::new(agents(&["one", "two"], &[])),
+            unfinished: Some(unfinished),
+        };
+        let toast = said(came_of_ending(&mut inbox, more));
+        assert!(toast.reason.ends_with(&goes_on), "{toast:?}");
+    }
 }
 
 #[test]

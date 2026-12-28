@@ -741,7 +741,8 @@ The stream carries review's state to its clients, and the bus carries what happe
   "not_read": [{ "path": "/git/platform/0.19/fix-inbox/web", "reason": "its clone is gone" }],
   "not_found": [{ "path": "/git/platform/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/platform/docs`, which cannot be read" }],
   "working": [{ "id": "a1b2c3d4", "terminal": "platform/0.19/fix-inbox/claude" }],
-  "may_work": [{ "id": "e5f6a7b8", "terminal": "platform/0.19/fix-inbox/docs" }] }
+  "may_work": [{ "id": "e5f6a7b8", "terminal": "platform/0.19/fix-inbox/docs" }],
+  "unfinished": "removing" }
 ```
 
 - **A proposal says which branch is meant, where a clone and its `origin` both have one of that name.**
@@ -781,6 +782,9 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`left` says where the rest of a clone is, and why**: `{ "path": "/git/platform/.main.cloning-x1Yz", "reason": "Permission denied" }`.
 - **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths and its sessions is enough when nothing changed.
   A list that is empty is missing.
+- **`unfinished` of `consent-needed` says that an earlier end is not finished**, `archiving` or `removing`.
+  The next start of the daemon goes on with it, also when I do not agree now, so a client says that in its question.
+  It is missing when there is none.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
 - **No consent stands for another.**
   To lose the work is not to cut off an agent, nor the other way around.
@@ -793,6 +797,7 @@ The stream carries review's state to its clients, and the bus carries what happe
   An agent that begins to work after the sessions were read, and that `end_sessions` does not name, is answered with `consent-needed` too, with everything else that I agreed to, and no session ended.
   In both cases the workspace is [as it was before](../domains/workspaces.md#the-life-of-a-workspace).
   When a session does not end, or not within 30 seconds, the answer is `not-ended`, with the reason, every worktree is still there, and the workspace is unfinished.
+  The reason says that too: asking again goes on with the end, and so does the next start of the daemon.
   A tmux session that I started there by hand goes on, and the answer does not name it.
 - **`archive-workspace` and `remove-workspace` take the `caller` as `end-session` does**, when they are in a tmux session.
   When it is one of the workspace, it ends after the others, and its clients go to the lobby right before that.

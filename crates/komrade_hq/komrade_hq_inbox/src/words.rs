@@ -292,10 +292,27 @@ pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSai
             "When work would be lost, or an agent works, you are asked about that before anything goes.",
         ],
     };
+    if let Stage::Holds(holding) = stage {
+        says.extend(holding.unfinished().map(goes_on));
+    }
     if sessions == SessionsAreSaid::No {
         says.push("What its sessions do is not known now. They end too.");
     }
     says.into_iter().map(str::to_owned).collect()
+}
+
+/// What comes of an `end` that was begun before and is not finished, when I keep the workspace now.
+fn goes_on(end: WorkspaceEnd) -> &'static str {
+    match end {
+        WorkspaceEnd::Archive => {
+            "It began to be archived before, and that is not finished. The next start of the daemon goes on with it, \
+             also when you keep it now, unless work would be lost or an agent works."
+        }
+        WorkspaceEnd::Remove => {
+            "It began to be removed before, and that is not finished. The next start of the daemon goes on with it, \
+             also when you keep it now, unless work would be lost or an agent works."
+        }
+    }
 }
 
 /// What the line of a session says whose agent may work: nothing was heard of it, or it exited.
@@ -474,13 +491,17 @@ pub(crate) fn holds_back(
     workspace: &WorkspaceAddress,
     end: WorkspaceEnd,
     to_give_up: &ToGiveUp,
+    unfinished: Option<WorkspaceEnd>,
 ) -> Toast {
     let holds = match (to_give_up.loses_work(), to_give_up.working.is_empty()) {
         (true, true) => "It holds work that would be lost",
         (true, false) => "It holds work that would be lost, and an agent works in it",
         (false, _) => "An agent works in it",
     };
-    let reason = format!("{holds}. Ask for it again to see more.");
+    let mut reason = format!("{holds}. Ask for it again to see more.");
+    if let Some(unfinished) = unfinished {
+        reason = format!("{reason} {}", goes_on(unfinished));
+    }
     did_not_end(about, workspace, end, Failure::NotDone { reason })
 }
 

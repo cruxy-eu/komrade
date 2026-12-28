@@ -37,7 +37,8 @@ use komrade_sessions_client::{
 };
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError,
-    FilesIn, RemoveWorkspace, WorkspaceAddress, WorkspacesClient, WorktreeFilesStream,
+    FilesIn, RemoveWorkspace, UnfinishedEnd, WorkspaceAddress, WorkspacesClient,
+    WorktreeFilesStream,
 };
 use tokio::sync::{OwnedSemaphorePermit, mpsc as from_the_window};
 use tokio::task::JoinHandle;
@@ -717,9 +718,17 @@ async fn end_workspace(
             left: ended.left,
             nothing_at: ended.nothing_at,
         },
-        Ok(Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. })) => {
-            EndOutcome::Holds(to_give_up)
-        }
+        Ok(Err(EndWorkspaceError::ConsentNeeded {
+            to_give_up,
+            unfinished,
+            ..
+        })) => EndOutcome::Holds {
+            to_give_up,
+            unfinished: unfinished.map(|end| match end {
+                UnfinishedEnd::Archiving => WorkspaceEnd::Archive,
+                UnfinishedEnd::Removing => WorkspaceEnd::Remove,
+            }),
+        },
         Ok(Err(EndWorkspaceError::IsClone { path, .. })) => EndOutcome::Failed(Failure::NotDone {
             reason: words::is_the_clone(&path),
         }),

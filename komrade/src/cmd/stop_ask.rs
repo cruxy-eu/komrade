@@ -5,9 +5,10 @@
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use komrade_pty::PtyName;
 use komrade_tmux::{PopupAnswer, TmuxContext, TmuxError, TmuxPtyBackend};
+use komrade_workspaces_client::UnfinishedEnd;
 
 use crate::cmd::tmux::{quoted, quoted_text, server};
 
@@ -18,6 +19,40 @@ const WORK_GOES: &str = "What is not committed is lost, and so is every reposito
 /// What becomes of the agents.
 const AGENTS_GO: &str = "An agent that works is cut off, and its session ends.";
 
+/// An end that was begun before, and is not finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Begun {
+    Archiving,
+    Removing,
+}
+
+impl From<UnfinishedEnd> for Begun {
+    fn from(end: UnfinishedEnd) -> Self {
+        match end {
+            UnfinishedEnd::Archiving => Self::Archiving,
+            UnfinishedEnd::Removing => Self::Removing,
+        }
+    }
+}
+
+impl Begun {
+    /// What comes of it when I say no now.
+    pub fn goes_on(self) -> &'static str {
+        match self {
+            Self::Archiving => {
+                "The workspace began to be archived before, and that is not finished.\n\
+                 The next start of the daemon goes on with it, also when you say no now,\n\
+                 unless work would be lost or an agent works."
+            }
+            Self::Removing => {
+                "The workspace began to be removed before, and that is not finished.\n\
+                 The next start of the daemon goes on with it, also when you say no now,\n\
+                 unless work would be lost or an agent works."
+            }
+        }
+    }
+}
+
 /// What speaks against the end of something, each in words.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held {
@@ -25,6 +60,8 @@ pub struct Held {
     pub agents: Vec<String>,
     /// The work that would be lost.
     pub work: Vec<String>,
+    /// What a no does not call off.
+    pub begun: Option<Begun>,
 }
 
 impl Held {
@@ -34,11 +71,12 @@ impl Held {
         bullets(&lines)
     }
 
-    /// What becomes of it, once it is ended.
+    /// What becomes of it once it is ended, and what goes on when it is not.
     pub fn what_goes(&self) -> String {
         let agents = (!self.agents.is_empty()).then_some(AGENTS_GO);
         let work = (!self.work.is_empty()).then_some(WORK_GOES);
-        let goes: Vec<_> = agents.into_iter().chain(work).collect();
+        let goes_on = self.begun.map(Begun::goes_on);
+        let goes: Vec<_> = agents.into_iter().chain(work).chain(goes_on).collect();
         goes.join("\n")
     }
 }
@@ -66,6 +104,10 @@ pub struct StopAskArgs {
     /// One thing that would be lost
     #[arg(long = "holds")]
     pub holds: Vec<String>,
+
+    /// How it began to end before
+    #[arg(long, value_enum)]
+    pub begun: Option<Begun>,
 }
 
 /// Asks in a popup over the tmux session `over` whether `what` may end, though what is `held` goes with it.
@@ -87,6 +129,9 @@ fn arguments(what: &str, held: &Held) -> String {
             arguments.push_str(&format!(" --{name}={}", quoted_text(line)));
         }
     }
+    if let Some(begun) = held.begun.and_then(|it| it.to_possible_value()) {
+        arguments.push_str(&format!(" --begun={}", begun.get_name()));
+    }
     arguments.push_str(&format!(" -- {}", quoted_text(what)));
     arguments
 }
@@ -105,6 +150,7 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
     let held = Held {
         agents: args.agents,
         work: args.holds,
+        begun: args.begun,
     };
     println!();
     println!(" Komrade, {} still holds", args.what);
@@ -161,6 +207,7 @@ mod tests {
                 "`/git/kp/it's` has 2 files not committed".into(),
                 "-x".into(),
             ],
+            begun: Some(Begun::Archiving),
         };
         let line = arguments("the workspace `kp/authz`", &held);
 
@@ -174,6 +221,7 @@ mod tests {
 
         assert_eq!(args.what, "the workspace `kp/authz`");
         assert_eq!((args.agents, args.holds), (held.agents, held.work));
+        assert_eq!(args.begun, held.begun);
     }
 
     #[test]
@@ -185,5 +233,27 @@ mod tests {
 
         assert_eq!(agents.what_goes(), AGENTS_GO);
         assert_eq!(work(&["a file"]).what_goes(), WORK_GOES);
+    }
+
+    #[test]
+    fn an_end_that_goes_on_after_a_no_is_said_and_fits_in_the_popup() {
+        let width = usize::from(TmuxPtyBackend::<TmuxContext>::POPUP_WIDTH) - 2;
+        for (begun, done) in [(Begun::Archiving, "archived"), (Begun::Removing, "removed")] {
+            let held = Held {
+                begun: Some(begun),
+                ..work(&["a file"])
+            };
+
+            let said = held.what_goes();
+
+            assert!(said.starts_with(WORK_GOES), "{said}");
+            assert!(
+                said.contains(&format!("began to be {done} before")),
+                "{said}"
+            );
+            assert!(said.contains("also when you say no now"), "{said}");
+            assert!(said.lines().all(|line| line.len() < width), "{said}");
+            assert_eq!(height(&held), height(&work(&["a file"])) + 3);
+        }
     }
 }

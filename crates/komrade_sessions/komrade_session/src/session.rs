@@ -197,16 +197,23 @@ impl SessionBuilder {
     }
 }
 
+/// A session with everything that one needs to be [built](SessionBuilder::build), for a test that is about something
+/// else.
+#[cfg(test)]
+pub(crate) fn any_session() -> SessionBuilder {
+    Session::builder()
+        .id("01aryz6s41tsp7tt7k0k5ks1ks")
+        .path("/project/fix-bug")
+        .branch("fix/api-bug")
+        .created_at(DateTime::UNIX_EPOCH)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn session(path: &str) -> SessionBuilder {
-        Session::builder()
-            .id("01aryz6s41tsp7tt7k0k5ks1ks")
-            .path(path)
-            .branch("fix/api-bug")
-            .created_at(DateTime::UNIX_EPOCH)
+        any_session().path(path)
     }
 
     #[test]

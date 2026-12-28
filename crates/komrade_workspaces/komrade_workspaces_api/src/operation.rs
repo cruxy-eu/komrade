@@ -1077,11 +1077,15 @@ pub enum EndWorkspaceError {
     /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and
     /// `not_read`, to forget each of `not_found`, and to end each of `working`: all of them, also those that were agreed
     /// to. Nothing went, and no session ended, unless a worktree was there when all were looked at, and was not found any more when it was to go.
-    #[error("the workspace `{workspace}` did not end. {to_give_up}")]
+    #[error("the workspace `{workspace}` did not end. {to_give_up}{}", goes_on(*unfinished))]
     ConsentNeeded {
         workspace: WorkspaceAddress,
         #[serde(flatten)]
         to_give_up: Box<ToGiveUp>,
+        /// An end that was begun and is not finished. The next start of the daemon goes on with it, also when nobody
+        /// asks again, unless work would be lost or an agent works. Missing when there is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unfinished: Option<UnfinishedEnd>,
     },
     /// Nothing changed. The worktree was to be [forgotten](Consent::forget), and is there after all.
     #[error(
@@ -1107,6 +1111,26 @@ pub enum EndWorkspaceError {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         worktrees: Vec<PathBuf>,
     },
+}
+
+/// How a workspace goes whose end is not finished. With `serde`: `"archiving"` or `"removing"`, as in the live state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnfinishedEnd {
+    Archiving,
+    Removing,
+}
+
+fn goes_on(unfinished: Option<UnfinishedEnd>) -> String {
+    let done = match unfinished {
+        None => return String::new(),
+        Some(UnfinishedEnd::Archiving) => "archived",
+        Some(UnfinishedEnd::Removing) => "removed",
+    };
+    format!(
+        ". It began to be {done} before, and the next start of the daemon goes on with that, unless work would be lost \
+         or an agent works"
+    )
 }
 
 fn still_there(worktrees: &[PathBuf]) -> String {

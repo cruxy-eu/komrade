@@ -780,6 +780,7 @@ fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_los
                 work: vec![work_at_authz(2)],
                 ..ToGiveUp::default()
             }),
+            unfinished: None,
         }))]
     );
     assert_eq!(unchanged, [authz]);
@@ -838,6 +839,7 @@ fn needs(to_give_up: ToGiveUp) -> Output {
     ended(Err(EndWorkspaceError::ConsentNeeded {
         workspace: at("kp/0.19/authz"),
         to_give_up: Box::new(to_give_up),
+        unfinished: None,
     }))
 }
 

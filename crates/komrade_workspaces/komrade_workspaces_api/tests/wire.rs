@@ -14,8 +14,8 @@ use komrade_workspaces_api::{
     ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
     RenameWorkspace, RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn,
     StartWorkspace, StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch,
-    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace,
-    WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    Unfinished, UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose,
+    Workspace, WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -616,6 +616,7 @@ fn the_sessions_with_an_agent_that_works_come_with_what_would_be_lost() {
             may_work: vec![there("tests")],
             ..ToGiveUp::default()
         }),
+        unfinished: None,
     };
 
     let written = serde_json::to_value(&needed).expect("written");
@@ -642,9 +643,40 @@ fn the_sessions_with_an_agent_that_works_come_with_what_would_be_lost() {
 }
 
 #[test]
+fn an_end_that_is_not_finished_is_said_with_what_holds_it_back() {
+    let written = json!({
+        "error": "consent-needed",
+        "workspace": "kp/authz",
+        "working": [{ "id": "claude", "terminal": "kp/authz/claude" }],
+        "unfinished": "archiving",
+    });
+
+    let read: EndWorkspaceError = serde_json::from_value(written.clone()).expect("read");
+
+    assert!(
+        matches!(
+            read,
+            EndWorkspaceError::ConsentNeeded {
+                unfinished: Some(UnfinishedEnd::Archiving),
+                ..
+            }
+        ),
+        "{read:?}"
+    );
+    assert_eq!(serde_json::to_value(&read).expect("written"), written);
+    assert_eq!(
+        read.to_string(),
+        "the workspace `kp/authz` did not end. Agree to cut off the agents that work in kp/authz/claude. It began to \
+         be archived before, and the next start of the daemon goes on with that, unless work would be lost or an \
+         agent works"
+    );
+}
+
+#[test]
 fn the_errors_say_their_case_and_what_would_be_lost() {
     let needed = EndWorkspaceError::ConsentNeeded {
         workspace: "kp/0.19/authz".parse().expect("an address"),
+        unfinished: None,
         to_give_up: Box::new(ToGiveUp {
             work: vec![WorkToLose {
                 path: "/git/kp/0.19/authz/platform".into(),

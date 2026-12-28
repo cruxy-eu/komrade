@@ -499,7 +499,10 @@ pub enum VacateError {
     #[error("{reason}")]
     NothingEnded { reason: String },
     /// Something ended, or may have: that is not known either when nobody answered in time.
-    #[error("{reason}")]
+    #[error(
+        "{reason}. Asking again goes on with the end, and so does the next start of the daemon, unless work would be \
+         lost or an agent works"
+    )]
     NotAllEnded { reason: String },
 }
 

@@ -31,8 +31,8 @@ use komrade_workspaces_client::{
     LayoutList, MergedAt, MergedWorktree, PaneId, PaneTab, PaneTree, PlaceTab, Placement,
     ProjectStatus, Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
     RenameWorkspace, SessionThere, ShareSplit, SplitId, StartWorkspace, StartWorkspaceError,
-    TabPlace, ToGiveUp, Tree, TreeSearch, UnfinishedWork, Way, WorkToLose, Workspace,
-    WorkspacesClient, WorktreeFilesStream, WorktreeKind,
+    TabPlace, ToGiveUp, Tree, TreeSearch, UnfinishedEnd, UnfinishedWork, Way, WorkToLose,
+    Workspace, WorkspacesClient, WorktreeFilesStream, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -711,6 +711,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         refused,
         Err(EndWorkspaceError::ConsentNeeded {
             workspace: workspace.clone(),
+            unfinished: None,
             to_give_up: Box::new(ToGiveUp {
                 work: vec![WorkToLose {
                     path,
@@ -824,7 +825,9 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
         occupied,
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
-            reason: "tmux did not answer".into(),
+            reason: "tmux did not answer. Asking again goes on with the end, and so does the next start of the daemon, \
+                     unless work would be lost or an agent works"
+                .into(),
             worktrees: vec![],
         })
     );
@@ -1036,15 +1039,30 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
     let too_late = end().await;
     let left = checkouts.find(&path, &[]).await.worktrees.len();
     drop(hanging);
+    held(&daemon.machine.sessions).insert("claude".into(), core::AgentIs::Working);
+    let held_back = end().await;
+    held(&daemon.machine.sessions).clear();
     let removed = end().await;
 
     assert_eq!(
         too_late,
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
-            reason: "what runs there did not end within 200ms".into(),
+            reason: "what runs there did not end within 200ms. Asking again goes on with the end, and so does the next \
+                     start of the daemon, unless work would be lost or an agent works"
+                .into(),
             worktrees: vec![],
         })
+    );
+    assert!(
+        matches!(
+            held_back,
+            Err(EndWorkspaceError::ConsentNeeded {
+                unfinished: Some(UnfinishedEnd::Removing),
+                ..
+            })
+        ),
+        "{held_back:?}"
     );
     assert_eq!(left, 1);
     assert!(removed.is_ok(), "{removed:?}");

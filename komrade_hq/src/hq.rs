@@ -1509,19 +1509,22 @@ pub mod fixtures {
                     "headers", "schemas", "metrics",
                 ],
             };
-            Some(EndOutcome::Holds(Box::new(ToGiveUp {
-                work: vec![
-                    work(
-                        "/work/platform/0.19/fix-links/widgets",
-                        3,
-                        2,
-                        Some(MergedAt::NoForge),
-                    ),
-                    work("/work/platform/0.19/fix-links/gadgets", 1, 0, None),
-                ],
-                nested: names.iter().map(|name| nested(name)).collect(),
-                ..ToGiveUp::default()
-            })))
+            Some(EndOutcome::Holds {
+                to_give_up: Box::new(ToGiveUp {
+                    work: vec![
+                        work(
+                            "/work/platform/0.19/fix-links/widgets",
+                            3,
+                            2,
+                            Some(MergedAt::NoForge),
+                        ),
+                        work("/work/platform/0.19/fix-links/gadgets", 1, 0, None),
+                    ],
+                    nested: names.iter().map(|name| nested(name)).collect(),
+                    ..ToGiveUp::default()
+                }),
+                unfinished: None,
+            })
         }
 
         /// What comes of asking once more.

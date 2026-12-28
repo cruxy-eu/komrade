@@ -553,6 +553,7 @@ mod tests {
             Some(Err(EndWorkspaceError::ConsentNeeded {
                 workspace,
                 to_give_up,
+                unfinished: None,
             }))
         };
         let ended = Ok(Ended {

@@ -344,6 +344,7 @@ impl AgentIs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::any_session;
 
     const PERMISSION: AgentState = AgentState::Blocked {
         on: Some(BlockedOn::Permission),
@@ -581,11 +582,7 @@ mod tests {
     fn an_agent_is_not_known_only_when_one_was_there_that_says_nothing_and_may_run() {
         let id = ConversationId::new("7c41e0b2").unwrap();
         let cli = AgentCli::Claude;
-        let none_yet = Session::builder()
-            .id("one")
-            .path("/git/one")
-            .created_at(DateTime::UNIX_EPOCH)
-            .build();
+        let none_yet = any_session().build();
         let had_one = Session {
             conversation: Some(Conversation { cli, id }),
             ..none_yet.clone()

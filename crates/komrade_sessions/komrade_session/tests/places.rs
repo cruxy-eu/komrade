@@ -830,6 +830,32 @@ fn a_terminal_that_does_not_end_keeps_its_session_and_those_after_it() {
 }
 
 #[test]
+fn a_refusal_says_whether_a_session_may_have_ended_before_it() {
+    let reason = || "tmux failed".to_owned();
+    for (error, ended_nothing) in [
+        (EndAllError::OthersInside { sessions: vec![] }, true),
+        (EndAllError::HeldBack { sessions: vec![] }, true),
+        (EndAllError::TerminalsNotListed { reason: reason() }, true),
+        (
+            EndAllError::TerminalLeft {
+                name: terminal("fix-inbox"),
+                reason: reason(),
+            },
+            false,
+        ),
+        (
+            EndAllError::NotForgotten {
+                id: ID.into(),
+                reason: reason(),
+            },
+            false,
+        ),
+    ] {
+        assert_eq!(error.ended_nothing(), ended_nothing, "{error:?}");
+    }
+}
+
+#[test]
 fn no_session_of_a_workspace_ends_when_the_terminals_cannot_be_listed() {
     let mut sessions = two_of_the_workspace();
     let live = LiveTerminals::NotListed {
