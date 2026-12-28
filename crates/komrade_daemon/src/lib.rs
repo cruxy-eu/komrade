@@ -17,6 +17,7 @@ mod configured_projects;
 mod control;
 mod convert;
 mod error;
+mod former_polling;
 mod health;
 mod machines;
 mod made_worktrees;
@@ -41,6 +42,7 @@ pub type MachineContext =
 pub use agents::AgentDirs;
 pub use checkouts::{CheckoutReporter, WorkspaceRows};
 pub use control::{Control, ControlError, FeatureEvent};
+pub use former_polling::read_former_polling;
 pub use health::PollingHealth;
 pub use kibernetika_controller_runtime::Nudge;
 pub use made_worktrees::ClientIn;

@@ -1,5 +1,4 @@
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +7,7 @@ use kibernetika_controller_runtime::Nudge;
 use komrade_api_server::{IssuesOps, ServerError, ServerOps, WorkflowOps};
 use komrade_api_spec::{self as wire, CreateIssueRequest, IssueSummary};
 use komrade_factory::{Command, Dispatcher, EventSink, UseCaseEvent};
+use komrade_fleet::PollingStore;
 use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::Client;
 use komrade_orchestrator::Orchestrator;
@@ -40,16 +40,16 @@ pub struct CoreServer {
 impl CoreServer {
     /// The server, plus the [`Reconciler`] that runs the board's issues on this machine, which the caller runs or not,
     /// and the [`CheckoutReporter`], which review follows for the checkouts and sessions of this machine. What it polls
-    /// is kept in the file at `polling`.
-    pub fn new(
+    /// is kept in `polling`.
+    pub async fn new(
         client: Client<MachineContext>,
         store: SqliteStore,
         agents: AgentDirs,
-        polling: PathBuf,
+        polling: impl PollingStore + 'static,
     ) -> (Self, Reconciler, CheckoutReporter) {
         let nudge = Nudge::new();
         let client = Arc::new(client);
-        let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
+        let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling).await);
         let checkouts = CheckoutReporter::new(sessions_of(Arc::clone(&client)));
         let reconciler = Reconciler {
             orchestrator: Orchestrator::new(

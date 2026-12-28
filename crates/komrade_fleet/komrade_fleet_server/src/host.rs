@@ -54,7 +54,7 @@ impl<C: FleetContext> Host for ContextHost<C> {
                         .map_err(wire::remove_machine_error),
                 ),
                 HostRequest::ChangePolling(change) => {
-                    let health = self.0.health().change_polling(change);
+                    let health = self.0.health().change_polling(change).await;
                     Reply::of::<ChangePolling>(Ok(wire::health(health)))
                 }
             }

@@ -108,8 +108,8 @@ mod tests {
     use std::time::Duration;
 
     use komrade_archive_sqlite::SqliteArchive;
-    use komrade_dirs::KomradeDirs;
     use komrade_events::MemoryBus;
+    use komrade_fleet::FleetStores;
     use komrade_machine::{Client, Config};
     use komrade_session::SessionStores;
     use komrade_store_sqlite::SqliteStore;
@@ -167,7 +167,6 @@ mod tests {
     #[tokio::test]
     async fn over_tcp_there_is_health_and_nothing_of_the_control_plane() {
         let dir = tempfile::tempdir().unwrap();
-        let dirs = KomradeDirs::at(dir.path());
         let archive = SqliteArchive::open(dir.path().join("archive.db"))
             .await
             .unwrap();
@@ -175,7 +174,13 @@ mod tests {
         let store = SqliteStore::open(dir.path().join("komrade.db"))
             .await
             .unwrap();
-        let (server, ..) = CoreServer::new(client, store, AgentDirs::default(), dirs.polling());
+        let (server, ..) = CoreServer::new(
+            client,
+            store,
+            AgentDirs::default(),
+            archive.polling().clone(),
+        )
+        .await;
         let control = Control::default()
             .with_fleet(Fleet::default(), MemoryBus::default())
             .await

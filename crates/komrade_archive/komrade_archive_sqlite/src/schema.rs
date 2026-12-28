@@ -29,11 +29,19 @@ pub(crate) const STEPS: &[Step] = &[
         version: SESSIONS_SINCE,
         statements: &[SESSIONS],
     },
+    Step {
+        version: POLLING_SINCE,
+        statements: &[POLLING],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
 /// transaction, so an archive of this version has them, and never takes them over again.
 pub(crate) const SESSIONS_SINCE: i64 = 2;
+
+/// The version that has what the daemon was last told to poll. The step to it takes that over from its file, as the
+/// step to [`SESSIONS_SINCE`] does the sessions.
+pub(crate) const POLLING_SINCE: i64 = 3;
 
 /// The version that `steps` bring an archive to.
 pub(crate) fn newest(steps: &[Step]) -> i64 {
@@ -78,6 +86,12 @@ pub(crate) const WORKSPACES_FORGOTTEN: &str = "CREATE TABLE IF NOT EXISTS worksp
 /// The record of each session of this machine, under its ID.
 const SESSIONS: &str = "CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
+    root TEXT NOT NULL
+)";
+
+/// The document of what the daemon was last told to poll, in one row.
+const POLLING: &str = "CREATE TABLE polling (
+    id INTEGER PRIMARY KEY,
     root TEXT NOT NULL
 )";
 

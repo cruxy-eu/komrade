@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
 use komrade_review::ReviewStores;
-use komrade_session::{Session, SessionStores};
+use komrade_session::SessionStores;
 use komrade_workspaces::WorkspaceStores;
 use turso::Database;
 
@@ -13,8 +13,10 @@ use crate::change_marks::SqliteChangeMarksStore;
 use crate::connection::SharedDatabase;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
+use crate::former_files::{FormerFiles, NoFormerFiles};
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::migration::Before;
+use crate::polling::SqlitePollingStore;
 use crate::schema;
 use crate::sessions::SqliteSessionStore;
 use crate::workspaces::SqliteWorkspaceStore;
@@ -32,6 +34,7 @@ pub struct SqliteArchive {
     known_pull_requests: SqliteKnownPullRequestsStore,
     change_marks: SqliteChangeMarksStore,
     directory: SqliteDirectoryStore,
+    polling: SqlitePollingStore,
     workspaces: SqliteWorkspaceStore,
     sessions: SqliteSessionStore,
 }
@@ -125,16 +128,15 @@ impl SqliteArchive {
         former::set_aside_log_without_database(database)?;
         let backups = database.with_file_name("backups");
         let before = Before::look(schema::STEPS, database, &backups).await?;
-        Ok(Self::over(before.open(|| Ok(Vec::new())).await?))
+        Ok(Self::over(before.open(NoFormerFiles).await?))
     }
 
     /// Opens the archive at `database` as [`open`](Self::open) does, with its copies in `backups`, after moving the
     /// database that a daemon kept at `former` before the archive had its name, `workspace.db`, to `database`, with
-    /// the files next to it, and takes over the sessions that `former_sessions` reads, which were kept elsewhere
-    /// before the archive had them.
+    /// the files next to it, and takes over what `former_files` reads, which was kept elsewhere before the archive had
+    /// it: the sessions, and what the daemon was last told to poll.
     ///
-    /// The sessions are taken over once, whole or not at all: with the step that gives the archive its sessions.
-    /// `former_sessions` is asked only then, once the archive is locked. The reason it fails with is that of the error.
+    /// Each is taken over once, whole or not at all: with the step that gives the archive its table.
     ///
     /// It moves the database once: when `former` is there and `database` is not.
     /// It is copied to `backups` first, so where no copy can be made, nothing is moved.
@@ -144,13 +146,13 @@ impl SqliteArchive {
     /// # Errors
     ///
     /// [`OpenArchiveError::FormerInUse`] when another process has `former` open, [`OpenArchiveError::NotMoved`] when a
-    /// file could not be moved, [`OpenArchiveError::SessionsNotRead`] when `former_sessions` fails, and the errors
+    /// file could not be moved, [`OpenArchiveError::SessionsNotRead`] when `former_files` fails, and the errors
     /// of [`open`](Self::open).
     pub async fn open_moving(
         database: impl AsRef<Path>,
         former: impl AsRef<Path>,
         backups: impl AsRef<Path>,
-        former_sessions: impl FnOnce() -> Result<Vec<Session>, String>,
+        former_files: impl FormerFiles,
     ) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
@@ -160,7 +162,7 @@ impl SqliteArchive {
         } else {
             Before::look(schema::STEPS, database, backups).await?
         };
-        Ok(Self::over(before.open(former_sessions).await?))
+        Ok(Self::over(before.open(former_files).await?))
     }
 
     fn over(opened: Database) -> Self {
@@ -169,6 +171,7 @@ impl SqliteArchive {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
             directory: SqliteDirectoryStore::new(opened.clone()),
+            polling: SqlitePollingStore::new(opened.clone()),
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
             sessions: SqliteSessionStore::new(opened),
         }
@@ -200,9 +203,14 @@ impl ReviewStores for SqliteArchive {
 
 impl FleetStores for SqliteArchive {
     type DirectoryStore = SqliteDirectoryStore;
+    type PollingStore = SqlitePollingStore;
 
     fn directory(&self) -> &SqliteDirectoryStore {
         &self.directory
+    }
+
+    fn polling(&self) -> &SqlitePollingStore {
+        &self.polling
     }
 }
 

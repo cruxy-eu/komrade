@@ -9,9 +9,9 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
 use komrade_fleet::{
     Factory as DeclaredFactory, FleetDirectory, FleetEvent, FleetStores, FoundClone,
-    MemoryDaemonHealth, MemoryDirectoryStore, MemoryFleetStores, MemoryPairing, MemoryProjectDirs,
-    MemoryProjectWorkspaces, MeshState, NamedRepositories, PairedMachine, ProjectDir,
-    ProjectWorkspaces, ProjectWorkspacesError,
+    MemoryDaemonHealth, MemoryDirectoryStore, MemoryFleetStores, MemoryPairing, MemoryPollingStore,
+    MemoryProjectDirs, MemoryProjectWorkspaces, MeshState, NamedRepositories, PairedMachine,
+    ProjectDir, ProjectWorkspaces, ProjectWorkspacesError,
 };
 use komrade_fleet_client::{
     Activity, AddMachine, AddMachineError, ChangeFactory, ChangeProject, ChangeProjectError,
@@ -96,9 +96,14 @@ struct Shared(Arc<MemoryFleetStores>);
 
 impl FleetStores for Shared {
     type DirectoryStore = MemoryDirectoryStore;
+    type PollingStore = MemoryPollingStore;
 
     fn directory(&self) -> &MemoryDirectoryStore {
         self.0.directory()
+    }
+
+    fn polling(&self) -> &MemoryPollingStore {
+        self.0.polling()
     }
 }
 

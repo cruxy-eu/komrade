@@ -10,15 +10,14 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use komrade_session::Session;
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use turso::transaction::TransactionBehavior;
 use turso::{Builder, Connection, Database};
 
-use crate::OpenArchiveError;
+use crate::former_files::{FormerFiles, ToTakeOver};
 use crate::schema::{self, Step};
-use crate::sessions::take_over;
+use crate::{OpenArchiveError, polling, sessions};
 
 /// What SQLite adds to the name of a database for its log: what was written and is not in the database file yet.
 pub(crate) const LOG: &str = "-wal";
@@ -231,8 +230,9 @@ impl<'a> Before<'a> {
     }
 
     /// Opens the archive, which locks it, and takes each step that it did not have yet.
-    /// The step that brings the sessions takes over what `former_sessions` reads. It is asked once the archive is locked,
-    /// before anything changes, and only when that step is to be taken.
+    /// The step that brings the sessions, and the one that brings the polling, takes over what `former_files` reads of
+    /// them. It is asked for each once the archive is locked, before anything changes, and only when that step is to be
+    /// taken.
     /// Only now is a copy kept, unless [`keep_copy`](Self::keep_copy) did: while the archive is locked.
     ///
     /// # Errors
@@ -242,7 +242,7 @@ impl<'a> Before<'a> {
     /// Only the last may have changed the archive, by the steps before the one that failed.
     pub(crate) async fn open(
         mut self,
-        former_sessions: impl FnOnce() -> Result<Vec<Session>, String>,
+        former_files: impl FormerFiles,
     ) -> Result<Database, OpenArchiveError> {
         let database = self.database;
         let opened = open(database)
@@ -264,24 +264,22 @@ impl<'a> Before<'a> {
             return Err(self.not_copied("another process put an earlier one there".to_owned()));
         }
         self.keep_copy()?;
-        let takes_sessions_over = |step: &Step| step.version == schema::SESSIONS_SINCE;
-        let sessions =
-            if version < schema::SESSIONS_SINCE && self.steps.iter().any(takes_sessions_over) {
-                former_sessions().map_err(|reason| OpenArchiveError::SessionsNotRead {
-                    database: database.to_path_buf(),
-                    reason,
-                })?
-            } else {
-                Vec::new()
-            };
-        bring_up_to_date(
-            &mut connection,
-            self.steps,
-            self.database,
-            version,
-            &sessions,
-        )
-        .await?;
+        let takes_step_to =
+            |since: i64| version < since && self.steps.iter().any(|step| step.version == since);
+        let mut former = ToTakeOver::default();
+        if takes_step_to(schema::SESSIONS_SINCE) {
+            former.sessions =
+                former_files
+                    .sessions()
+                    .map_err(|reason| OpenArchiveError::SessionsNotRead {
+                        database: database.to_path_buf(),
+                        reason,
+                    })?;
+        }
+        if takes_step_to(schema::POLLING_SINCE) {
+            former.polling = former_files.polling();
+        }
+        bring_up_to_date(&mut connection, self.steps, database, version, &former).await?;
         Ok(opened)
     }
 
@@ -417,11 +415,11 @@ async fn bring_up_to_date(
     steps: &[Step],
     database: &Path,
     found: i64,
-    sessions: &[Session],
+    former: &ToTakeOver,
 ) -> Result<(), OpenArchiveError> {
     let mut version = found;
     for step in steps.iter().filter(|step| step.version > found) {
-        take(connection, step, sessions)
+        take(connection, step, former)
             .await
             .map_err(|reason| OpenArchiveError::NotMigrated {
                 database: database.to_path_buf(),
@@ -439,17 +437,13 @@ async fn bring_up_to_date(
 }
 
 /// Takes one step: its statements and its version are written together, or none of them.
-async fn take(
-    connection: &mut Connection,
-    step: &Step,
-    sessions: &[Session],
-) -> Result<(), String> {
+async fn take(connection: &mut Connection, step: &Step, former: &ToTakeOver) -> Result<(), String> {
     let failed = |error: turso::Error| error.to_string();
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await
         .map_err(failed)?;
-    match write(&transaction, step, sessions).await {
+    match write(&transaction, step, former).await {
         Ok(()) => transaction.commit().await.map_err(failed),
         Err(reason) => {
             if let Err(error) = transaction.rollback().await {
@@ -460,13 +454,20 @@ async fn take(
     }
 }
 
-async fn write(connection: &Connection, step: &Step, sessions: &[Session]) -> Result<(), String> {
+async fn write(connection: &Connection, step: &Step, former: &ToTakeOver) -> Result<(), String> {
     let failed = |error: turso::Error| error.to_string();
     for statement in step.statements {
         connection.execute(statement, ()).await.map_err(failed)?;
     }
     if step.version == schema::SESSIONS_SINCE {
-        take_over(connection, sessions)
+        sessions::take_over(connection, &former.sessions)
+            .await
+            .map_err(|error| error.reason)?;
+    }
+    if step.version == schema::POLLING_SINCE
+        && let Some(choice) = former.polling
+    {
+        polling::save(connection, choice)
             .await
             .map_err(|error| error.reason)?;
     }
@@ -555,9 +556,12 @@ fn newer(database: &Path, version: i64, known: i64) -> OpenArchiveError {
 
 #[cfg(test)]
 mod tests {
+    use komrade_fleet::PollingChoice;
+    use komrade_session::Session;
     use tempfile::TempDir;
 
     use super::*;
+    use crate::NoFormerFiles;
 
     const ONE: Step = Step {
         version: 1,
@@ -580,9 +584,20 @@ mod tests {
         ],
     };
 
-    /// No session was kept before.
-    fn none() -> Result<Vec<Session>, String> {
-        Ok(Vec::new())
+    /// These sessions were kept before, and a daemon that was told to stop.
+    struct Left<'a>(&'a [Session]);
+
+    impl FormerFiles for Left<'_> {
+        fn sessions(&self) -> Result<Vec<Session>, String> {
+            Ok(self.0.to_vec())
+        }
+
+        fn polling(&self) -> Option<PollingChoice> {
+            Some(PollingChoice {
+                stopped: true,
+                github: true,
+            })
+        }
     }
 
     struct Data {
@@ -604,7 +619,7 @@ mod tests {
     async fn migrate(data: &Data, steps: &[Step]) -> Result<(), OpenArchiveError> {
         Before::look(steps, &data.database, &data.backups)
             .await?
-            .open(none)
+            .open(NoFormerFiles)
             .await?;
         Ok(())
     }
@@ -651,7 +666,9 @@ mod tests {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .await
                 .expect("a transaction");
-            write(&transaction, &TWO, &[]).await.expect("written");
+            write(&transaction, &TWO, &ToTakeOver::default())
+                .await
+                .expect("written");
             transaction.cacheflush().expect("in the log");
             for suffix in ["", LOG] {
                 fs::copy(next_to(&data.database, suffix), next_to(&killed, suffix))
@@ -683,7 +700,7 @@ mod tests {
         ];
         let open = async |sessions: &[Session]| {
             let before = Before::look(schema::STEPS, &data.database, &data.backups).await?;
-            before.open(|| Ok(sessions.to_vec())).await.map(drop)
+            before.open(Left(sessions)).await.map(drop)
         };
 
         let failed = open(&sessions).await;
@@ -699,7 +716,9 @@ mod tests {
         );
         assert_eq!(after, (1, None));
         assert_eq!(again, Ok(()));
-        assert_eq!(state(&data.database, "sessions").await, (2, Some(1)));
+        let newest = schema::newest(schema::STEPS);
+        assert_eq!(state(&data.database, "sessions").await, (newest, Some(1)));
+        assert_eq!(state(&data.database, "polling").await, (newest, Some(1)));
     }
 
     #[tokio::test]
@@ -772,7 +791,7 @@ mod tests {
             .expect("written");
         drop(connection);
 
-        let refused = before.open(none).await.err();
+        let refused = before.open(NoFormerFiles).await.err();
 
         assert!(
             matches!(&refused, Some(OpenArchiveError::NotCopied { .. })),

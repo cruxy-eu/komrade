@@ -5,7 +5,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
+use komrade_archive_sqlite::{FormerFiles, OpenArchiveError, SqliteArchive};
+use komrade_fleet::{FleetStores, PollingChoice, PollingStore};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 use komrade_session::{Session, SessionStore, SessionStores};
 use komrade_session_files::read_left_in;
@@ -39,6 +40,29 @@ fn read_left(directory: &Path) -> Result<Vec<Session>, String> {
         .map_err(|error| error.reason)
 }
 
+/// What was kept next to the archive before it had it.
+struct Left<'a>(&'a Data);
+
+impl FormerFiles for Left<'_> {
+    fn sessions(&self) -> Result<Vec<Session>, String> {
+        read_left(&self.0.file("sessions"))
+    }
+
+    fn polling(&self) -> Option<PollingChoice> {
+        let text = std::fs::read_to_string(self.0.file("polling")).ok()?;
+        match text.as_str() {
+            "stopped" => Some(STOPPED),
+            "started" => Some(PollingChoice::default()),
+            _ => None,
+        }
+    }
+}
+
+const STOPPED: PollingChoice = PollingChoice {
+    stopped: true,
+    github: true,
+};
+
 /// Where a daemon has its archive.
 struct Data {
     directory: TempDir,
@@ -55,13 +79,18 @@ impl Data {
         self.directory.path().join(name)
     }
 
+    /// Leaves what the daemon was told to poll as `text`, which stands for the choice that [`Left`] reads of it.
+    fn left_polling(&self, text: &str) {
+        std::fs::write(self.file("polling"), text).expect("written");
+    }
+
     /// Opens the archive as the daemon does.
     async fn open(&self) -> Result<SqliteArchive, OpenArchiveError> {
         SqliteArchive::open_moving(
             self.file("archive.db"),
             self.file("workspace.db"),
             self.file("backups"),
-            || read_left(&self.file("sessions")),
+            Left(self),
         )
         .await
     }
@@ -409,7 +438,11 @@ async fn sessions_are_taken_over_once_whatever_becomes_of_them_and_of_their_file
 async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
     let data = Data::new();
     drop(data.open().await.expect("the archive opens"));
-    let without = ["DROP TABLE sessions", "PRAGMA user_version = 1"];
+    let without = [
+        "DROP TABLE sessions",
+        "DROP TABLE polling",
+        "PRAGMA user_version = 1",
+    ];
     write_to_the_file(&data.file("archive.db"), &without).await;
     data.left_sessions_of_v0_1_0();
 
@@ -434,6 +467,40 @@ async fn sessions_that_cannot_be_listed_stop_the_start_and_are_taken_over_by_the
         "{refused:?}"
     );
     assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER));
+}
+
+#[tokio::test]
+async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_copied_first() {
+    let data = Data::new();
+    data.left_sessions_of_v0_1_0();
+    drop(data.open().await.expect("the archive opens"));
+    let without = ["DROP TABLE polling", "PRAGMA user_version = 2"];
+    write_to_the_file(&data.file("archive.db"), &without).await;
+    data.left_polling("stopped");
+
+    let archive = data.open().await.expect("the archive opens");
+    assert_eq!(archive.polling().load().await, Ok(Some(STOPPED)));
+    assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER));
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-2.db")]);
+    drop(archive);
+    data.left_polling("started");
+
+    let archive = data.open().await.expect("the archive opens again");
+    assert_eq!(archive.polling().load().await, Ok(Some(STOPPED)));
+}
+
+#[tokio::test]
+async fn polling_that_is_not_known_keeps_no_archive_closed_and_is_never_asked_for_again() {
+    let data = Data::new();
+    data.left_polling("unreadable");
+
+    let archive = data.open().await.expect("the archive opens");
+    assert_eq!(archive.polling().load().await, Ok(None));
+    drop(archive);
+    data.left_polling("stopped");
+
+    let archive = data.open().await.expect("the archive opens again");
+    assert_eq!(archive.polling().load().await, Ok(None));
 }
 
 /// The variable that tells [`another_daemon`] which database to hold.

@@ -41,13 +41,14 @@ impl DaemonHealth for PollingHealth {
         self.polling.once_other(seen, health).await
     }
 
-    fn change_polling(&self, change: PollingChange) -> Health {
+    async fn change_polling(&self, change: PollingChange) -> Health {
         match change {
             PollingChange::Start => self.polling.start(),
             PollingChange::Stop => self.polling.stop(),
             PollingChange::EnableGithub => self.polling.set_github(true),
             PollingChange::DisableGithub => self.polling.set_github(false),
         }
+        self.polling.kept().await;
         self.health()
     }
 }
@@ -56,13 +57,15 @@ impl DaemonHealth for PollingHealth {
 mod tests {
     use std::time::Duration;
 
+    use komrade_fleet::MemoryPollingStore;
+
     use super::*;
 
     const IDLE_AFTER: Duration = Duration::from_secs(60);
 
-    fn daemon(dir: &tempfile::TempDir) -> PollingHealth {
-        let file = dir.path().join("polling.toml");
-        PollingHealth::new(Arc::new(Polling::restore(IDLE_AFTER, file)))
+    async fn daemon() -> PollingHealth {
+        let store = MemoryPollingStore::default();
+        PollingHealth::new(Arc::new(Polling::restore(IDLE_AFTER, store).await))
     }
 
     /// What `wait` gives, which a test does not wait for without an end.
@@ -84,8 +87,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn whoever_waits_hears_that_the_daemon_went_idle_and_does_not_keep_it_active() {
-        let dir = tempfile::tempdir().unwrap();
-        let daemon = daemon(&dir);
+        let daemon = daemon().await;
         tokio::time::advance(IDLE_AFTER / 2).await;
         assert_eq!(daemon.health(), ACTIVE);
         let waiting_since = tokio::time::Instant::now();
@@ -97,8 +99,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_start_while_somebody_waits_puts_off_that_the_daemon_goes_idle() {
-        let dir = tempfile::tempdir().unwrap();
-        let daemon = daemon(&dir);
+        let daemon = daemon().await;
         let since = tokio::time::Instant::now();
 
         let (health, ()) = tokio::join!(soon(daemon.health_after(ACTIVE)), async {
@@ -112,8 +113,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn each_change_of_the_polling_is_in_the_health_and_is_heard() {
-        let dir = tempfile::tempdir().unwrap();
-        let daemon = daemon(&dir);
+        let daemon = daemon().await;
 
         for (change, before, after) in [
             (PollingChange::Stop, ACTIVE, IDLE),
@@ -136,7 +136,7 @@ mod tests {
             ),
         ] {
             let (heard, changed) = tokio::join!(soon(daemon.health_after(before)), async {
-                daemon.change_polling(change)
+                daemon.change_polling(change).await
             });
             assert_eq!((heard, changed), (after, after), "{change:?}");
         }
@@ -144,8 +144,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_start_of_an_idle_daemon_is_heard() {
-        let dir = tempfile::tempdir().unwrap();
-        let daemon = daemon(&dir);
+        let daemon = daemon().await;
         tokio::time::advance(IDLE_AFTER).await;
 
         let (heard, _) = tokio::join!(soon(daemon.health_after(IDLE)), async {
@@ -153,6 +152,22 @@ mod tests {
         });
 
         assert_eq!(heard, ACTIVE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_change_is_kept_before_it_is_answered_and_is_there_also_when_it_cannot_be() {
+        let store = MemoryPollingStore::default();
+        for store in [store.clone(), MemoryPollingStore::unavailable()] {
+            let polling = Polling::restore(IDLE_AFTER, store).await;
+            let daemon = PollingHealth::new(Arc::new(polling));
+            assert_eq!(daemon.change_polling(PollingChange::Stop).await, IDLE);
+        }
+
+        let stopped = komrade_fleet::PollingChoice {
+            stopped: true,
+            github: true,
+        };
+        assert_eq!(store.kept(), Some(stopped));
     }
 
     /// A fleet in memory, whose daemon is a real one.
@@ -204,8 +219,8 @@ mod tests {
 
         const SOON: Duration = Duration::from_millis(300);
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("polling.toml");
-        let polling = Arc::new(Polling::restore(SOON, file.clone()));
+        let store = MemoryPollingStore::default();
+        let polling = Arc::new(Polling::restore(SOON, store.clone()).await);
         let fleet = Fleet {
             stores: komrade_fleet::MemoryFleetStores::new(),
             dirs: komrade_fleet::MemoryProjectDirs::default(),
@@ -245,8 +260,10 @@ mod tests {
         let mut second = client.follow_health().await.unwrap();
         soon(second.next()).await.unwrap();
         assert!(polling.is_idle());
-        assert!(
-            !file.exists(),
+        polling.kept().await;
+        assert_eq!(
+            store.kept(),
+            None,
             "following the health changed what is polled"
         );
     }

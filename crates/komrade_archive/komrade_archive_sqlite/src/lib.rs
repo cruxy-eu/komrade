@@ -8,6 +8,7 @@
 //! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
 //! | [`SqliteChangeMarksStore`] | `komrade_review::ChangeMarksStore` | The marks of each change: one root for each change, by its repository and its branch. | `review_change_marks` |
 //! | [`SqliteDirectoryStore`] | `komrade_fleet::DirectoryStore` | This daemon's copy of the fleet directory: one root, in one row. | `fleet_directory` |
+//! | [`SqlitePollingStore`] | `komrade_fleet::PollingStore` | What the daemon was last told to poll, in one row. | `polling` |
 //! | [`SqliteWorkspaceStore`] | `komrade_workspaces::WorkspaceStore` | The workspaces of each project: one root for each, by its address, which stays when it is removed, and the directory of each that was only forgotten. | `workspaces`, `workspaces_forgotten` |
 //! | [`SqliteSessionStore`] | `komrade_session::SessionStore` | The records of the sessions of this machine: one root for each, by its ID. | `sessions` |
 //!
@@ -19,6 +20,7 @@
 //!
 //! The archive has a version, and `schema` holds the steps from each to the next. An archive of an earlier version is
 //! copied, and then brought to the version of this build; one of a later version is refused and left as it is.
+//! What a daemon kept in files before the archive had it is handed in as [`FormerFiles`], and taken over once.
 //!
 //! It does not build on `komrade-store-sqlite`, the factory's database of issues and counters:
 //! the two stand side by side, and neither depends on the other.
@@ -27,20 +29,23 @@
 //!
 //! This crate is part of the IO edge: it reads and writes one database file, and the copies of it.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
-//! `kept_directory`, `kept_workspace` and `kept_session`, and which tables each version has is in `schema`.
+//! `kept_directory`, `kept_polling`, `kept_workspace` and `kept_session`, and which tables each version has is in `schema`.
 
 mod archive;
 mod change_marks;
 mod connection;
 mod fleet_directory;
 mod former;
+mod former_files;
 mod kept;
 mod kept_directory;
 mod kept_marks;
+mod kept_polling;
 mod kept_session;
 mod kept_workspace;
 mod known_pull_requests;
 mod migration;
+mod polling;
 mod schema;
 mod sessions;
 mod workspaces;
@@ -48,6 +53,8 @@ mod workspaces;
 pub use archive::{OpenArchiveError, SqliteArchive};
 pub use change_marks::SqliteChangeMarksStore;
 pub use fleet_directory::SqliteDirectoryStore;
+pub use former_files::{FormerFiles, NoFormerFiles};
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
+pub use polling::SqlitePollingStore;
 pub use sessions::SqliteSessionStore;
 pub use workspaces::SqliteWorkspaceStore;

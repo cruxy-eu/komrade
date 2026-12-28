@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use komrade_archive::ArchiveContext;
-use komrade_fleet::{FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores};
+use komrade_fleet::{
+    FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores, MemoryPollingStore,
+};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
 use komrade_session::{MemorySessionStore, SessionStores};
@@ -54,9 +56,14 @@ impl ReviewStores for DevArchive {
 
 impl FleetStores for DevArchive {
     type DirectoryStore = MemoryDirectoryStore;
+    type PollingStore = MemoryPollingStore;
 
     fn directory(&self) -> &MemoryDirectoryStore {
         self.fleet.directory()
+    }
+
+    fn polling(&self) -> &MemoryPollingStore {
+        self.fleet.polling()
     }
 }
 

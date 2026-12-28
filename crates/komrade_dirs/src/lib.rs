@@ -95,8 +95,8 @@ impl KomradeDirs {
         self.config.join("machines.toml")
     }
 
-    /// Whether the daemon polls, as it was last told.
-    pub fn polling(&self) -> PathBuf {
+    /// Where a daemon kept what it was last told to poll before its archive did, which takes it over once.
+    pub fn former_polling(&self) -> PathBuf {
         self.data.join("polling.toml")
     }
 
@@ -220,6 +220,7 @@ mod tests {
             dirs.former_workspace_database(),
             Path::new("/k/data/workspace.db")
         );
+        assert_eq!(dirs.former_polling(), Path::new("/k/data/polling.toml"));
         assert_eq!(dirs.hq_settings(), Path::new("/k/config/hq.toml"));
         assert_eq!(
             dirs.hq_recently_opened(),

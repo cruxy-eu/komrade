@@ -9,11 +9,11 @@ use std::time::Duration;
 use komrade_kernel::{MachineName, ProjectName, WorkspaceAddress};
 
 use crate::contracts::{
-    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, ProjectDirs, ProjectDirsError,
-    ProjectWorkspaces, ProjectWorkspacesError,
+    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, PollingStore, PollingStoreError,
+    ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
 };
 use crate::directory::FleetDirectory;
-use crate::health::{Activity, DaemonHealth, Health, PollingChange};
+use crate::health::{Activity, DaemonHealth, Health, PollingChange, PollingChoice};
 use crate::pairing::{
     AddMachineError, Invitation, ListMachinesError, MeshState, OffMesh, PairMachineError,
     PairedMachine, Pairing, PairingTicket, Reach, RemoveMachineError,
@@ -100,10 +100,61 @@ impl DirectoryStore for MemoryDirectoryStore {
     }
 }
 
+/// A [`PollingStore`] that keeps the choice in memory. A clone is the same store.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryPollingStore {
+    kept: Arc<Mutex<Option<PollingChoice>>>,
+    unavailable: bool,
+}
+
+impl MemoryPollingStore {
+    /// A store that fails whatever it is asked.
+    pub fn unavailable() -> Self {
+        Self {
+            unavailable: true,
+            ..Self::default()
+        }
+    }
+
+    /// The choice it keeps now.
+    pub fn kept(&self) -> Option<PollingChoice> {
+        *self.locked()
+    }
+
+    fn locked(&self) -> MutexGuard<'_, Option<PollingChoice>> {
+        self.kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn available(&self) -> Result<(), PollingStoreError> {
+        match self.unavailable {
+            true => Err(PollingStoreError {
+                reason: UNAVAILABLE.into(),
+            }),
+            false => Ok(()),
+        }
+    }
+}
+
+impl PollingStore for MemoryPollingStore {
+    async fn load(&self) -> Result<Option<PollingChoice>, PollingStoreError> {
+        self.available()?;
+        Ok(self.kept())
+    }
+
+    async fn save(&self, choice: PollingChoice) -> Result<(), PollingStoreError> {
+        self.available()?;
+        *self.locked() = Some(choice);
+        Ok(())
+    }
+}
+
 /// Every store of the fleet in memory.
 #[derive(Debug, Default)]
 pub struct MemoryFleetStores {
     directory: MemoryDirectoryStore,
+    polling: MemoryPollingStore,
 }
 
 impl MemoryFleetStores {
@@ -114,15 +165,23 @@ impl MemoryFleetStores {
 
     /// Stores over `directory`.
     pub fn over(directory: MemoryDirectoryStore) -> Self {
-        Self { directory }
+        Self {
+            directory,
+            polling: MemoryPollingStore::default(),
+        }
     }
 }
 
 impl FleetStores for MemoryFleetStores {
     type DirectoryStore = MemoryDirectoryStore;
+    type PollingStore = MemoryPollingStore;
 
     fn directory(&self) -> &MemoryDirectoryStore {
         &self.directory
+    }
+
+    fn polling(&self) -> &MemoryPollingStore {
+        &self.polling
     }
 }
 
@@ -404,7 +463,7 @@ impl DaemonHealth for MemoryDaemonHealth {
         self.health.after(&seen).await
     }
 
-    fn change_polling(&self, change: PollingChange) -> Health {
+    async fn change_polling(&self, change: PollingChange) -> Health {
         self.health.change(|health| {
             match change {
                 PollingChange::Start => health.activity = Activity::Active,

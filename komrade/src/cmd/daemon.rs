@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Args;
-use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive, SqliteSessionStore};
+use komrade_archive_sqlite::{FormerFiles, OpenArchiveError, SqliteArchive, SqliteSessionStore};
 use komrade_daemon::{
     AgentDirs, ClientIn, CoreServer, MachineContext, MeshPairing, MeshPlace, RepoCodesFile,
-    ServeOpts, Service, ServiceKind,
+    ServeOpts, Service, ServiceKind, read_former_polling,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
+use komrade_fleet::{FleetStores, PollingChoice};
 use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
@@ -196,7 +197,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         &dirs.archive_database(),
         &dirs.former_workspace_database(),
         &dirs.archive_backups(),
-        &dirs.sessions(),
+        &LeftFiles {
+            sessions: dirs.sessions(),
+            polling: dirs.former_polling(),
+        },
     )
     .await?;
     let client = Client::from_config(config, archive.sessions().clone());
@@ -208,8 +212,13 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     {
         agent_dirs.push(RepoDir::new(root).agents());
     }
-    let (server, reconciler, checkouts) =
-        CoreServer::new(client, store, AgentDirs::new(agent_dirs), dirs.polling());
+    let (server, reconciler, checkouts) = CoreServer::new(
+        client,
+        store,
+        AgentDirs::new(agent_dirs),
+        archive.polling().clone(),
+    )
+    .await;
     let ops = Arc::new(server);
     if args.orchestrator {
         tokio::spawn(reconciler.run());
@@ -282,12 +291,27 @@ async fn open_archive(
     database: &Path,
     former: &Path,
     backups: &Path,
-    session_files: &Path,
+    left: &LeftFiles,
 ) -> Result<SqliteArchive, CmdError> {
-    let sessions = || sessions_left_in(session_files);
-    match SqliteArchive::open_moving(database, former, backups, sessions).await {
+    match SqliteArchive::open_moving(database, former, backups, left).await {
         Err(OpenArchiveError::FormerInUse { former, .. }) => bail!(another_daemon_has(&former)),
         opened => opened.or_raise(|| CmdError::failed("The archive cannot be opened")),
+    }
+}
+
+/// Where `v0.1.0` left in files what the archive has now. They stay as they are.
+struct LeftFiles {
+    sessions: PathBuf,
+    polling: PathBuf,
+}
+
+impl FormerFiles for &LeftFiles {
+    fn sessions(&self) -> std::result::Result<Vec<Session>, String> {
+        sessions_left_in(&self.sessions)
+    }
+
+    fn polling(&self) -> Option<PollingChoice> {
+        read_former_polling(&self.polling)
     }
 }
 
@@ -415,7 +439,10 @@ mod tests {
             &file("archive.db"),
             &file("workspace.db"),
             &file("backups"),
-            &file("sessions"),
+            &LeftFiles {
+                sessions: file("sessions"),
+                polling: file("polling.toml"),
+            },
         )
         .await
         .err();

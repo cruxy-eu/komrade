@@ -727,7 +727,7 @@ Two things can replace this adapter later, behind the same contract, and nothing
 
 ### A forge that is switched off
 
-I switch GitHub off and on in the menu bar item, and the daemon keeps that over a restart.
+I switch GitHub off and on in the menu bar item, and the daemon [keeps that](../architecture/fleet.md#where-that-is-kept) over a restart.
 
 - **Review asks a forge that is off nothing at all**, whoever looks: no round, no question about a branch, and no fetch of a head.
 - **What it last said stays**, and the inbox says so: `GitHub · switched off, as of 14:02`.
