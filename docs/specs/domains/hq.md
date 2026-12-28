@@ -893,6 +893,28 @@ The choice is a [setting](#settings), kept in `hq.toml`.
   Going to a file moves where I am and nothing else; a layout or a fold works out where each file starts again, which costs one step for each file and nothing for each line.
   The syntax of each file is read up to `HIGHLIGHTED_UP_TO_LINES` lines, as for one file.
 
+### The whole of a file
+
+A click on the header of a hunk, its `@@` row, shows [the whole file](changes.md#the-whole-of-one-file) in the place of its diff, and so does `W` for the file I am at.
+The same key goes back to the diff.
+*Assumed*: the key, and what is marked so below.
+
+- **The same line stays at the same height.**
+  After a click that is the first line of that hunk, and after the key it is the first line in sight that the diff and the whole file both have.
+- **What changed is marked among the other lines**, as in the diff: added and removed lines with their colours, and both numbers.
+- **The whole file is one hunk**, so it has one `@@` row, at its top, and a click on that goes back too.
+  The `@@` rows of a diff look as they did, and nothing offers to show a few lines more.
+- **It works in one column and in two, for one file and among every file**, and the head of the file says "whole file".
+- *Assumed*: **a selection stays on its lines when a file opens, and ends when it closes**: the diff may not have them.
+- *Assumed*: **a collapsed file is expanded when I open it whole.**
+- *Assumed*: **a file stays whole** while I look at other files and other workspaces, until its change has another head.
+  Then it is its diff again, at the nearest line.
+- **A large file opens too, up to what review reads.**
+  Only the rows in sight are drawn, and over `HIGHLIGHTED_UP_TO_LINES` lines it has one colour, which its head says.
+- **When a file does not open, its diff stays and a [toast](#toasts) says why**: it is binary, too large, a symbolic link or a submodule, the head has no file there, review let go of the head, or the daemon is older than the app.
+  A file that the change made or deleted is not asked for: its diff has every line, and the toast says that.
+- **It is the head of the change**, so an edit that is not committed is not in it.
+
 ## The session of a change
 
 A card has a line for each session of its workspace.
@@ -1025,6 +1047,7 @@ The bindings are fixed in the first version.
 | `E` | Next repository in Changes |
 | `X` | Collapse or expand the file I am at |
 | `⇧X` | Collapse or expand its folder |
+| `W` | [The whole of the file](#the-whole-of-a-file) I am at, or its diff |
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
 | `\` | Hide or show the list |

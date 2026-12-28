@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, point,
-    prelude::*,
+    prelude::*, px,
 };
 use komrade_hq_shell::{ChangeRef, Connection, FilePath, RowId};
 use komrade_hq_theme::Theme;
@@ -24,7 +24,7 @@ use crate::selection::CodePoint;
 use crate::side::{Listing, SideNote, SideView};
 use crate::state::ChangeCommand;
 use crate::tree::TreeRow;
-use crate::view::{ChangeHead, ChangePart, ChangeView, Code};
+use crate::view::{ChangeHead, ChangePart, ChangeView, Code, DiffKey, InSight};
 use crate::words;
 use code::Painted;
 use diff::{Drawing, ScrollTo, Sight};
@@ -77,6 +77,8 @@ pub struct ChangePane {
     in_the_tree: Option<InTheTree>,
     /// What every file painted, and how the code stands with where I am.
     sight: Rc<RefCell<Sight>>,
+    /// The code whose lines were last put where they were on the screen, after a file was opened whole or closed.
+    stayed: Option<DiffKey>,
     /// What a scroll sideways moved by less than a column of the code, for the next one.
     left_over: Rc<Cell<f32>>,
     /// Where the selection was last told the mouse is.
@@ -128,6 +130,7 @@ impl ChangePane {
             listed: None,
             in_the_tree: None,
             sight: Rc::default(),
+            stayed: None,
             left_over: Rc::default(),
             dragged_to: Rc::default(),
         }
@@ -142,6 +145,23 @@ impl ChangePane {
             self.sight.borrow_mut().leave();
             return;
         };
+        let key = files.code.key();
+        if let Some(stays) = files.stays.as_ref().filter(|_| key != self.stayed) {
+            self.stayed = key;
+            if let Code::Whole(whole) = &files.code {
+                self.sight.borrow_mut().stay(whole);
+            }
+            let handle = self.code.0.borrow().base_handle.clone();
+            let offset = handle.offset();
+            let line = f32::from(diff::line_height(files));
+            let in_sight = InSight {
+                scrolled: f32::from(-offset.y),
+                height: f32::from(handle.bounds().size.height),
+            };
+            let scrolled = stays.scrolled(&files.code, in_sight, line);
+            handle.set_offset(point(offset.x, px(-scrolled)));
+            return;
+        }
         match &files.code {
             Code::Whole(whole) => {
                 self.reading = None;

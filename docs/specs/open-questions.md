@@ -114,6 +114,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | Assumed | Spec |
 |---|---|
 | The keys, as one table. `⌘L` leaves a session, and every key without `⌘` is typed into it. | [The keys](domains/hq.md#the-keys) |
+| `W` opens a file whole and goes back. A selection ends when the file closes, a collapsed file is expanded, and a push goes back to the diff. | [The whole of a file](domains/hq.md#the-whole-of-a-file) |
 | An issue gets a branch in its own repository alone. | [The smart input](domains/hq.md#the-smart-input) |
 | An agent gets the text of the issue or the pull request as its first message, and I can switch that off. | [The first session](domains/hq.md#the-first-session) |
 | When a workspace starts from my own words, an agent gets those as its first message, and nothing when they are one word. | [The first session](domains/hq.md#the-first-session) |

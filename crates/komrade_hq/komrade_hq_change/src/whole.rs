@@ -12,7 +12,7 @@ use komrade_hq_shell::ChangeRef;
 use komrade_review_diff::Layout;
 
 use crate::files::{ListedFile, ReadFiles};
-use crate::selection::{Side, line_from};
+use crate::selection::{Side, first_shared_line as line_that_both_have, line_from};
 use crate::view::{self, DiffKey, DiffView, FileHead, Fold};
 
 /// The diff of every file of a change, one after the other, each under its head.
@@ -56,7 +56,7 @@ pub struct StuckHead {
 }
 
 /// The row at the top while the code, of lines that are `line` high, is scrolled down by `scrolled`.
-fn row_at(scrolled: f32, line: f32) -> usize {
+pub(crate) fn row_at(scrolled: f32, line: f32) -> usize {
     // One above the start is at the start.
     (scrolled / line).floor() as usize
 }
@@ -239,6 +239,10 @@ impl WholeDiff {
         self.folds.len()
     }
 
+    pub(crate) fn key(&self) -> DiffKey {
+        self.key
+    }
+
     pub fn layout(&self) -> Layout {
         self.layout
     }
@@ -301,6 +305,28 @@ impl WholeDiff {
             None => top,
         };
         first.min(self.rows().saturating_sub(1))
+    }
+
+    /// The first line of `rows` that `now`, which has the same files, shows too: its row, and the one that it has there.
+    /// The head of a file that stays at the top hides the first of them.
+    pub(crate) fn first_shared_line(
+        &self,
+        now: &Self,
+        rows: Range<usize>,
+    ) -> Option<(usize, usize)> {
+        let at_the_top = self.row(rows.start)?.file();
+        self.files_in(rows.clone()).find_map(|file| {
+            let (first, first_now) = (self.first_row(file)?, now.first_row(file)?);
+            let hidden = match at_the_top == Some(file) && first < rows.start {
+                true => rows.start + HEAD_ROWS,
+                false => rows.start,
+            };
+            let lines = first + HEAD_ROWS;
+            let from = hidden.saturating_sub(lines);
+            let to = rows.end.saturating_sub(lines);
+            let shared = line_that_both_have(&self.lay_out(file)?, &now.lay_out(file)?, from..to)?;
+            Some((lines + shared.0, first_now + HEAD_ROWS + shared.1))
+        })
     }
 
     /// How far the code has to be scrolled down now to show what I saw first in `before`, scrolled down by `scrolled`, at

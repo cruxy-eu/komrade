@@ -1,15 +1,16 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
-use komrade_hq_shell::{Connection, Refusal, Zoom};
+use komrade_hq_shell::{Connection, FilePath, Refusal, Zoom};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::FetchFailure;
+use komrade_review_api::{FetchFailure, FileAtHead, ReadFileError};
 use komrade_review_diff::{FileStatus, LineRange};
 
 use crate::options::{DiffScope, FileTree};
 use crate::side::{Listing, SideNote};
+use crate::state::NotRead;
 use crate::view::{
-    About, ChangeView, ChecksMark, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Missing,
-    Syntax,
+    About, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView,
+    Missing, Syntax,
 };
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
@@ -252,7 +253,70 @@ pub fn remarks(head: &FileHead) -> Vec<String> {
     let generated = head.generated.then(|| "generated".to_owned());
     let plain = (head.syntax == Syntax::Plain)
         .then(|| format!("no colours over {HIGHLIGHTED_UP_TO_LINES} lines"));
-    generated.into_iter().chain(plain).collect()
+    let whole = (head.extent == Extent::Whole).then(|| "whole file".to_owned());
+    generated.into_iter().chain(plain).chain(whole).collect()
+}
+
+/// What the window says when the file at `path` does not open whole.
+pub fn does_not_open(path: &FilePath) -> String {
+    format!("{path} does not open whole")
+}
+
+/// Why there is no more of a file than its diff has, when what became of it says so.
+pub fn is_all_there(status: &FileStatus) -> Option<&'static str> {
+    match status {
+        FileStatus::Added => Some("The change made this file, so its diff has every line."),
+        FileStatus::Deleted => {
+            Some("The change deleted this file. Its diff has every line that it had.")
+        }
+        FileStatus::Modified | FileStatus::Renamed { .. } | FileStatus::Copied { .. } => None,
+    }
+}
+
+/// Why a file that is not text does not open whole. Of a text there is nothing to say.
+pub fn no_text(file: &FileAtHead) -> String {
+    match file {
+        FileAtHead::Text { .. } => String::new(),
+        FileAtHead::Binary { bytes } => format!("It is binary, of {}.", size(*bytes)),
+        FileAtHead::TooLarge { bytes, most } => format!(
+            "It is {}, and a file of more than {} is not read.",
+            size(*bytes),
+            size(*most)
+        ),
+        FileAtHead::SymbolicLink { target } => format!("It is a symbolic link to {target}."),
+        FileAtHead::Submodule { commit } => {
+            format!("It is a submodule, another repository at the commit {commit}.")
+        }
+    }
+}
+
+/// Why nobody says what is in a file.
+pub fn not_read(why: &NotRead) -> String {
+    match why {
+        NotRead::Refused(ReadFileError::NoSuchFile { .. }) => {
+            "The head of the change has no file there.".to_owned()
+        }
+        NotRead::Refused(ReadFileError::NotHeld { .. }) => {
+            "Review does not have this head of the change any more.".to_owned()
+        }
+        NotRead::Refused(ReadFileError::NotRead { reason }) | NotRead::NotAnswered { reason } => {
+            reason.clone()
+        }
+    }
+}
+
+/// Why a file that was read does not open whole when its lines are not those of the diff.
+pub const NOT_THE_FILE: &str = "What review read is not the file that this diff is about.";
+
+/// A size as somebody says it: `812 bytes`, `4.0 MiB`.
+fn size(bytes: u64) -> String {
+    const KIB: f64 = 1024.;
+    let of = |unit: f64| bytes as f64 / unit;
+    match bytes {
+        0..1024 => format!("{bytes} bytes"),
+        1024..1_048_576 => format!("{:.1} KiB", of(KIB)),
+        _ => format!("{:.1} MiB", of(KIB * KIB)),
+    }
 }
 
 /// The header of a hunk in one column, as a patch writes it: `@@ -38,14 +38,32 @@ impl Stream`.

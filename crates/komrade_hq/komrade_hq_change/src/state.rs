@@ -5,15 +5,15 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree,
-    UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
+    ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree, Toast,
+    ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ContentChange, FetchFailure, Heads, HeadsNow,
-    ReadState,
+    ChangeContent, ChangeFiles, ChangeSummary, ContentChange, FetchFailure, FileAtHead, Heads,
+    HeadsNow, ReadFileError, ReadState,
 };
-use komrade_review_diff::Layout;
+use komrade_review_diff::{FilePatch, Layout};
 
 use crate::commands::{self, COMMANDS};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
@@ -24,9 +24,11 @@ use crate::side::{
 };
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
-    self, About, ChangeHead, ChangePart, ChangeView, Code, DiffKey, FilesView, Fold, Missing,
+    self, About, ChangeHead, ChangePart, ChangeView, Code, DiffKey, Extent, FilesView, Fold,
+    Missing, Stays,
 };
 use crate::whole::{At, Place, WholeDiff};
+use crate::words;
 
 /// A message of the stream of one change.
 pub type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
@@ -144,12 +146,28 @@ pub enum ChangeInput {
         change: ChangeRef,
         lines: Vec<UnseenLines>,
     },
+    /// What came of [`ChangeEvent::WholeFileAsked`]: what `head` has at `path`, or why nobody says it.
+    FileRead {
+        change: ChangeRef,
+        head: String,
+        path: FilePath,
+        read: Result<FileAtHead, NotRead>,
+    },
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
     Counted(UnreadCounts),
     /// Something I did, by a key or a click.
     Command(ChangeCommand),
+}
+
+/// Why no file was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotRead {
+    /// Review says why.
+    Refused(ReadFileError),
+    /// Review gave no answer.
+    NotAnswered { reason: String },
 }
 
 /// Something I did among the files of a change.
@@ -171,6 +189,10 @@ pub enum ChangeCommand {
     ToggleFold,
     /// Show the lines of the file at `path`, or leave its header alone when they are shown.
     ToggleFoldOf { path: FilePath },
+    /// Show the whole of the file I am at, or its diff when the whole of it is shown.
+    ToggleWhole,
+    /// The same for the file that the header of a hunk at `row` of the code is of, which I clicked.
+    ToggleWholeAt { row: usize },
     /// Collapse the folder at `path` in the file tree, or expand it when it is collapsed.
     ToggleFolder { path: FolderPath },
     /// Collapse the folder of the file I am at in the file tree, or expand the collapsed folder that holds it.
@@ -225,6 +247,17 @@ pub enum ChangeEvent {
     LooksAtFilesOf { worktrees: Vec<String> },
     /// I chose to see the files of every change as `options` says, from now on.
     OptionsChanged(ChangeOptions),
+    /// I asked for the whole of the file at `path` of `change`, as its `head` has it. The answer is
+    /// [`ChangeInput::FileRead`].
+    WholeFileAsked {
+        change: ChangeRef,
+        head: String,
+        path: FilePath,
+    },
+    /// The window says this for a while.
+    Say(Toast),
+    /// The window need not say any more what it says about this.
+    Unsay(ToastSubject),
     /// I copied `text`, what I selected of the code.
     Copied { text: String },
 }
@@ -258,6 +291,18 @@ enum HeldFiles {
         base: String,
         files: Files,
     },
+}
+
+/// How a file stands that I asked for the whole of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum WholeFile {
+    /// Its text is on its way.
+    Asked {
+        /// The header that I clicked: the code as it was laid out then, and the row of the line under it.
+        clicked: Option<(DiffKey, usize)>,
+    },
+    /// The change of the file, with every line around it.
+    Open(Arc<FilePatch>),
 }
 
 impl Held {
@@ -381,6 +426,9 @@ pub struct ChangeState {
     /// The files whose lines I chose to show or not, by their change and their path in its repository.
     /// Any other file is as its path says: collapsed when a tool wrote it.
     folds: BTreeMap<(ChangeRef, FilePath), Fold>,
+    /// The files that I asked for the whole of, by their change and their path in its repository. Each is of the files
+    /// that are held of its change: when other ones come, its diff is shown again.
+    whole_files: BTreeMap<(ChangeRef, FilePath), WholeFile>,
     /// The folders at the side that I collapsed or expanded. Any other one is expanded when something in it changed.
     folders: Folds,
     /// The files at the side.
@@ -459,6 +507,7 @@ impl ChangeState {
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
             folds: BTreeMap::new(),
+            whole_files: BTreeMap::new(),
             folders: Folds::new(),
             beside: Beside::default(),
             side: SideView::default(),
@@ -499,7 +548,10 @@ impl ChangeState {
             ChangeInput::Coded(codes) => self.codes = codes,
             ChangeInput::Content { change, message } => {
                 let shown = self.subject.changes().contains(&change);
-                let other_files = self.held.entry(change).or_default().take(*message);
+                let other_files = self.held.entry(change.clone()).or_default().take(*message);
+                if other_files {
+                    self.whole_files.retain(|(of, _), _| *of != change);
+                }
                 if shown && other_files {
                     self.renew(Jumping::Stays);
                 }
@@ -529,6 +581,12 @@ impl ChangeState {
             ChangeInput::FilesRefused { worktree, refusal } => {
                 self.beside.refused(&worktree, refusal);
             }
+            ChangeInput::FileRead {
+                change,
+                head,
+                path,
+                read,
+            } => events.extend(self.file_was_read(change, &head, path, read)),
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
             }
@@ -872,12 +930,29 @@ impl ChangeState {
         if let [change] = changes {
             let read = self.read(change)?;
             if self.layout_of_the_row() == WorkspaceLayout::IsWorktree {
-                return Ok(Arc::clone(read));
+                return Ok(self.with_whole_files(Arc::clone(read)));
             }
         }
         let read = changes.iter().map(|change| self.read(change).ok().cloned());
         let named: Vec<_> = names(changes).into_iter().zip(read).collect();
-        Ok(Arc::new(ReadFiles::in_folders(&named)))
+        Ok(self.with_whole_files(Arc::new(ReadFiles::in_folders(&named))))
+    }
+
+    /// The files of `read`, of which the ones I opened whole show every line.
+    fn with_whole_files(&self, read: Arc<ReadFiles>) -> Arc<ReadFiles> {
+        let changes = self.subject.changes();
+        let open = self.whole_files.iter().filter_map(|((of, path), file)| {
+            let WholeFile::Open(patch) = file else {
+                return None;
+            };
+            let change = changes.iter().position(|it| it == of)?;
+            Some((read.position_in(change, path)?, Arc::clone(patch)))
+        });
+        let open: BTreeMap<usize, Arc<FilePatch>> = open.collect();
+        match open.is_empty() {
+            true => read,
+            false => Arc::new(read.with_whole(open)),
+        }
     }
 
     /// How the worktrees of the shown row are in its directory.
@@ -1013,6 +1088,7 @@ impl ChangeState {
             code,
             sideways: self.sideways,
             selection,
+            stays: None,
             row,
         }));
     }
@@ -1047,6 +1123,146 @@ impl ChangeState {
         files.code = code;
         files.options = self.options;
         files.selection = None;
+        files.stays = None;
+    }
+
+    /// Shows the whole of the file at `position` among the listed files, or its diff when the whole of it is shown. `row`
+    /// of the code stays where it is on the screen, or what I see first of the lines.
+    fn toggle_whole(&mut self, position: usize, row: Option<usize>) -> Option<ChangeEvent> {
+        let read = Arc::clone(self.shown()?);
+        let file = self.in_its_repository(&read, position)?;
+        let listed = read.file(position)?;
+        if let Some(why) = words::is_all_there(listed.patch.status()) {
+            return Some(self.does_not_open(&file, ToastTone::Warning, why.to_owned()));
+        }
+        let is_shown = self.fold_of(&read, position) == Fold::Expanded;
+        match self.whole_files.get(&file) {
+            // I changed my mind before its text came.
+            Some(WholeFile::Asked { .. }) => {
+                self.whole_files.remove(&file);
+                None
+            }
+            Some(WholeFile::Open(_)) if is_shown => {
+                self.whole_files.remove(&file);
+                self.renew_the_extent(row, Extent::Changes);
+                None
+            }
+            Some(WholeFile::Open(_)) => {
+                self.folds.insert(file, Fold::Expanded);
+                self.renew_the_extent(row, Extent::Whole);
+                None
+            }
+            None => {
+                let HeldFiles::At { head, .. } = &self.held.get(&file.0)?.files else {
+                    return None;
+                };
+                let head = head.clone();
+                let ChangeView::Files(files) = &self.view else {
+                    return None;
+                };
+                let clicked = files.code.key().zip(row);
+                self.whole_files
+                    .insert(file.clone(), WholeFile::Asked { clicked });
+                let (change, path) = file;
+                Some(ChangeEvent::WholeFileAsked { change, head, path })
+            }
+        }
+    }
+
+    /// Takes in what `head` of `change` has at `path`, when I still wait for it.
+    fn file_was_read(
+        &mut self,
+        change: ChangeRef,
+        head: &str,
+        path: FilePath,
+        read: Result<FileAtHead, NotRead>,
+    ) -> Option<ChangeEvent> {
+        let file = (change, path);
+        let Some(WholeFile::Asked { clicked }) = self.whole_files.get(&file) else {
+            return None;
+        };
+        let clicked = *clicked;
+        let held = self.held.get(&file.0)?;
+        if !matches!(&held.files, HeldFiles::At { head: here, .. } if here == head) {
+            return None;
+        }
+        let text = match read {
+            Ok(FileAtHead::Text { text }) => text,
+            Ok(other) => {
+                self.whole_files.remove(&file);
+                let why = words::no_text(&other);
+                return Some(self.does_not_open(&file, ToastTone::Warning, why));
+            }
+            Err(why) => {
+                self.whole_files.remove(&file);
+                let why = words::not_read(&why);
+                return Some(self.does_not_open(&file, ToastTone::Failed, why));
+            }
+        };
+        let whole = held.read().ok().and_then(|read| {
+            let position = read.position_in(0, &file.1)?;
+            read.file(position)?.patch.whole(text.as_str()).ok()
+        });
+        let Some(patch) = whole else {
+            self.whole_files.remove(&file);
+            let why = words::NOT_THE_FILE.to_owned();
+            return Some(self.does_not_open(&file, ToastTone::Failed, why));
+        };
+        let about = about_the_whole_of(&file);
+        let is_shown = self.subject.changes().contains(&file.0);
+        self.folds.insert(file.clone(), Fold::Expanded);
+        self.whole_files
+            .insert(file, WholeFile::Open(Arc::new(patch)));
+        if is_shown {
+            let here = match &self.view {
+                ChangeView::Files(files) => files.code.key(),
+                _ => None,
+            };
+            let row = clicked.filter(|(key, _)| Some(*key) == here);
+            self.renew_the_extent(row.map(|(_, row)| row), Extent::Whole);
+        }
+        Some(ChangeEvent::Unsay(about))
+    }
+
+    /// What the window says when the file `file` does not open whole, and `why`.
+    fn does_not_open(
+        &self,
+        file: &(ChangeRef, FilePath),
+        tone: ToastTone,
+        why: String,
+    ) -> ChangeEvent {
+        ChangeEvent::Say(Toast {
+            about: about_the_whole_of(file),
+            tone,
+            title: words::does_not_open(&file.1),
+            reason: why,
+            button: None,
+        })
+    }
+
+    /// Works out the code after a file was opened whole, or its diff is shown again. The line at `row` stays where it is on
+    /// the screen, or the first one in sight. What I selected stays selected while every line of it is still there.
+    fn renew_the_extent(&mut self, row: Option<usize>, extent: Extent) {
+        let Ok(read) = self.read_the_shown() else {
+            return;
+        };
+        self.shown = Some(read);
+        let (at, mut code) = self.lay_out();
+        let ChangeView::Files(files) = &mut self.view else {
+            return;
+        };
+        if let (Code::Whole(whole), Code::Whole(before)) = (&mut code, &files.code) {
+            whole.keep_the_jump_of(before);
+        }
+        let before = Arc::new(std::mem::replace(&mut files.code, code));
+        files.selection = match extent {
+            Extent::Whole => files
+                .selection
+                .and_then(|it| it.moved(|point| files.code.row_from(&before, point))),
+            Extent::Changes => None,
+        };
+        files.at = at;
+        files.stays = Some(Stays { before, row });
     }
 
     /// Where the file I am at is in the tree, and what the code shows: the diff of that file alone, laid out under a
@@ -1251,6 +1467,22 @@ impl ChangeState {
                 }
             }
             ChangeCommand::ToggleFoldOf { path } => self.toggle_fold(path),
+            ChangeCommand::ToggleWhole => {
+                let read = self.shown()?;
+                let position = self.position_in(read)?;
+                return self.toggle_whole(position, None);
+            }
+            ChangeCommand::ToggleWholeAt { row } => {
+                let ChangeView::Files(files) = &self.view else {
+                    return None;
+                };
+                let position = match &files.code {
+                    Code::NoFile => return None,
+                    Code::File(_) => self.position_in(self.shown()?)?,
+                    Code::Whole(whole) => whole.row(row)?.file()?,
+                };
+                return self.toggle_whole(position, Some(row + 1));
+            }
             ChangeCommand::ToggleFolder { path } => self.toggle_folder(&path),
             ChangeCommand::ToggleFolderOfFile => self.toggle_folder_of_file(),
             ChangeCommand::SelectUnchanged { path } => self.beside.mark(path),
@@ -1533,6 +1765,11 @@ impl ChangeState {
             (false, DiffScope::OneFile) => {}
         }
     }
+}
+
+/// What names what the window says of the whole of `file`.
+fn about_the_whole_of((change, path): &(ChangeRef, FilePath)) -> ToastSubject {
+    ToastSubject::new(format!("whole-file:{change}:{path}"))
 }
 
 /// What the repository of each of `changes` is called among the others: by its name, with its owner when another has the

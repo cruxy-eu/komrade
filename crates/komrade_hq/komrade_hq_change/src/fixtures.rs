@@ -9,9 +9,10 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::Repository;
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileStatus as WireStatus, FilesAtHead,
+    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileAtHead, FileStatus as WireStatus,
+    FileText, FilesAtHead,
 };
-use komrade_review_diff::{FileStatus, Patch};
+use komrade_review_diff::{FileStatus, LineKind, Patch};
 use komrade_workspaces_api::FileList;
 
 use crate::{ChangeMessage, FilesMessage, UnseenLines};
@@ -275,6 +276,48 @@ fn snapshot(patch: &str) -> ChangeMessage {
         commits: Vec::new(),
         files: files.collect(),
     }))
+}
+
+/// The whole of the file at `path` of `change`: the lines that its patch has, and made up ones where it has none.
+/// Nothing when the change does not have it.
+pub fn file_at_head(change: &ChangeRef, path: &FilePath) -> Option<FileAtHead> {
+    let is_it = |(repository, branch, _): &&(&str, &str, &str)| {
+        change.repository.to_string() == *repository && change.branch == *branch
+    };
+    let (_, _, patch) = PATCHES.iter().find(is_it)?;
+    let patch: Patch = patch.parse().ok()?;
+    let file = patch.files().iter().find(|it| it.path() == path.as_str())?;
+    if file.is_binary() {
+        return Some(FileAtHead::Binary { bytes: 48_213 });
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let made_up = |lines: &mut Vec<String>, up_to: usize| {
+        for number in lines.len() + 1..=up_to {
+            lines.push(match number % 6 {
+                1 => format!("/// Part {number} of this file, which the change leaves alone."),
+                2 => format!("fn part_{number}() -> usize {{"),
+                3 => format!("    let part = {number};"),
+                4 => "    part + 1".to_owned(),
+                5 => "}".to_owned(),
+                _ => String::new(),
+            });
+        }
+    };
+    for hunk in file.hunks() {
+        let range = hunk.new_lines();
+        let before = range.start as usize - usize::from(range.count > 0);
+        made_up(&mut lines, before);
+        let new = hunk
+            .lines()
+            .iter()
+            .filter(|it| it.kind != LineKind::Removed);
+        lines.extend(new.map(|it| it.text.clone()));
+    }
+    let end = lines.len() + 24;
+    made_up(&mut lines, end);
+    Some(FileAtHead::Text {
+        text: FileText::new(lines.join("\n") + "\n"),
+    })
 }
 
 /// The first message of the stream of a change whose files stand as `files`, of a run that no daemon has.

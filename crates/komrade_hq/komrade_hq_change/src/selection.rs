@@ -9,6 +9,7 @@
 //! A selection stays on one side of the code: in two columns, the old side or the new one, as a forge does.
 //! It holds the code of its lines alone, joined by a line break: no number, no sign and no header of a hunk.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use komrade_review_diff::Layout;
@@ -300,6 +301,25 @@ pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side
         Some(header) if skipped > 0 && is_a_header(header) => header,
         _ => line,
     })
+}
+
+/// The first line of the diff `before` among `lines` that `now`, another diff of that file, has too: where it is in each. A
+/// line is told by its number, on the new side when it is there.
+pub(crate) fn first_shared_line(
+    before: &DiffView,
+    now: &DiffView,
+    lines: Range<usize>,
+) -> Option<(usize, usize)> {
+    let name = |row: Option<&CodeRow>| {
+        let (side, cell) = cell_near(row?, Side::New)?;
+        Some((side == Side::New, cell.number))
+    };
+    let named = now.lines().enumerate();
+    let there: HashMap<_, _> = named
+        .filter_map(|(place, row)| Some((name(row)?, place)))
+        .collect();
+    let mut seen = before.lines().enumerate().take(lines.end).skip(lines.start);
+    seen.find_map(|(place, row)| Some((place, *there.get(&name(row)?)?)))
 }
 
 /// The line that `row` shows on `side`, or on the other one when it has none there, with the side it is on.

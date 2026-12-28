@@ -517,6 +517,16 @@ impl Sight {
         Some(ScrollTo::Offset(px(-scrolled)))
     }
 
+    /// Takes in `whole`, in which a file was opened whole or closed, while the code is put where it has to be.
+    pub(super) fn stay(&mut self, whole: &WholeDiff) {
+        self.painted.clear();
+        self.of = Some(whole.clone());
+        self.jumped = Some(whole.jump().key);
+        self.settled = None;
+        self.said = whole.place();
+        self.said_whole = None;
+    }
+
     /// Lets go of every file, as the code shows another thing.
     pub(super) fn leave(&mut self) {
         *self = Self::default();
@@ -693,7 +703,8 @@ fn in_one_column(
                 .children(gutter.old.map(|digits| number(None, digits, drawing)))
                 .children(gutter.new.map(|digits| number(None, digits, drawing)))
                 .child(sign(None, theme))
-                .child(header(both, drawing)),
+                .child(header(both, drawing))
+                .map(|this| opens_whole(this, row, run)),
             row,
             Vec::new(),
             drawing,
@@ -782,6 +793,10 @@ fn in_two_columns(
         None => new,
     });
     let row_of_code = self::line(drawing).children(old).children(new);
+    let row_of_code = match line {
+        PaintedLine::Hunk { .. } => opens_whole(row_of_code, row, run),
+        PaintedLine::Code { .. } => row_of_code,
+    };
     follows_the_mouse(row_of_code, row, texts.into_inner(), drawing, run)
 }
 
@@ -983,6 +998,20 @@ fn release(
             run(ChangeCommand::Release, window, cx);
         }
     }
+}
+
+/// `this`, the header of a hunk at `row` of the code: a click on it shows the whole of its file, or its diff again.
+fn opens_whole(this: Div, row: usize, run: &Run) -> Div {
+    let run = Rc::clone(run);
+    this.child(
+        div()
+            .id(("hunk", row))
+            .debug_selector(move || format!("hunk:{row}"))
+            .absolute()
+            .inset_0()
+            .cursor_pointer()
+            .on_click(move |_, window, cx| run(ChangeCommand::ToggleWholeAt { row }, window, cx)),
+    )
 }
 
 fn header(words: &SharedString, drawing: &Drawing) -> Div {

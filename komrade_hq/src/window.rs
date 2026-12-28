@@ -1341,6 +1341,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_on_the_header_of_a_hunk_opens_the_file_whole_and_the_key_goes_back(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{ChangeView, Extent};
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("shift-cmd-d");
+        cx.run_until_parked();
+        let extent = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| match hq.read(cx).hq.view().change {
+                ChangeView::Files(files) => files.code.head().map(|head| head.extent),
+                _ => None,
+            })
+        };
+        assert_eq!(extent(&mut cx), Some(Extent::Changes));
+
+        let header = cx.debug_bounds("hunk:0").expect("the first hunk").center();
+        click(&mut cx, header, 1);
+        assert_eq!(extent(&mut cx), Some(Extent::Whole));
+
+        cx.simulate_keystrokes("w");
+        assert_eq!(extent(&mut cx), Some(Extent::Changes));
+    }
+
+    #[gpui::test]
     fn the_command_of_a_first_shell_takes_what_i_type_once_i_click_it(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         cx.simulate_keystrokes("n tab enter down");

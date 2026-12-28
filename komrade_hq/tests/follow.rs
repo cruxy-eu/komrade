@@ -18,7 +18,7 @@ use komrade_control_server::{
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Effect, Hq, Input, View};
-use komrade_hq_change::{ChangeView, FetchFailure};
+use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
@@ -28,7 +28,7 @@ use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{ItemNumber, ItemReference, Repository};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
-    FetchSource, ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
+    FetchSource, FileAtHead, ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
 };
 use komrade_review_client::SourceStatus;
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -478,6 +478,38 @@ async fn the_app_says_why_the_selected_row_has_no_files_to_show() {
     feed.set([pull_request()]);
     let unreachable = ChangeView::Unavailable(FetchFailure::Unreachable);
     app.until(|view| view.change == &unreachable).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_file_that_i_open_whole_is_read_in_the_clone_of_review() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let patch = "diff --git a/NOTES.md b/NOTES.md\n--- a/NOTES.md\n+++ b/NOTES.md\n@@ -2 +2 @@\n-old\n+new\n";
+    let mut head = held_head();
+    head.diff.patch = patch.to_owned();
+    let clones = MemoryClones::new([head]);
+    let commit = pull_request().head_commit;
+    let text = FileAtHead::Text("first\nnew\nlast\n".to_owned());
+    clones.hold_file(&widgets(), &commit, "NOTES.md", text);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    let mut app = App::open(&socket);
+    app.until(|view| matches!(view.change, ChangeView::Files(_)))
+        .await;
+
+    let whole = Command::Change(ChangeCommand::ToggleWhole);
+    app.take(Input::Command(whole), nine());
+
+    let is_whole = |view: &View| match view.change {
+        ChangeView::Files(files) => {
+            let diff = files.code.file().expect("one file");
+            diff.head.extent == Extent::Whole && diff.lines().flatten().count() == 4
+        }
+        _ => false,
+    };
+    app.until(is_whole).await;
     server.stop().await;
 }
 

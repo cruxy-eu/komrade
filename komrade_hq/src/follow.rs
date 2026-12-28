@@ -21,7 +21,7 @@ use komrade_control_client::{
     StreamError, SubjectStreamError,
 };
 use komrade_fleet_client::FleetClient;
-use komrade_hq_change::{ChangeMessage, FilesMessage};
+use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
@@ -29,8 +29,8 @@ use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
 use komrade_review_client::{
-    ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
-    Unread,
+    ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
+    Timestamp, Unread,
 };
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
@@ -375,6 +375,40 @@ async fn serve(
                         }
                     }
                 });
+            }
+            Effect::ReadFile { change, head, path } => {
+                let (review, socket) = (review.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let read = review.read_file(ReadFile {
+                            repository: change.repository.clone(),
+                            head: head.clone(),
+                            path: path.to_string(),
+                        });
+                        let read = match read.await {
+                            Ok(read) => read.map_err(NotRead::Refused),
+                            Err(error) => Err(NotRead::NotAnswered {
+                                reason: match &*error {
+                                    SendError::Unavailable { .. } => {
+                                        "the daemon runs, but its review does not. Its log says why."
+                                            .to_owned()
+                                    }
+                                    error => not_answered(error, &socket, "read a whole file"),
+                                },
+                            }),
+                        };
+                        if let Err(why) = &read {
+                            tracing::warn!(%change, "a file was not read whole: {why:?}");
+                        }
+                        Input::FileRead {
+                            change,
+                            head,
+                            path,
+                            read,
+                        }
+                    }
+                    .boxed(),
+                );
             }
             Effect::Attach {
                 attach,

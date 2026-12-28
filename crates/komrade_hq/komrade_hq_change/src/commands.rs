@@ -30,6 +30,17 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     )
     .with_keys("X", &["x"]),
     Named::new(
+        "Whole file or its diff",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleWhole,
+        |change: &ChangeState| {
+            code_in_front(change).is_some_and(|files| files.code.head().is_some())
+        },
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("W", &["w"]),
+    Named::new(
         "Collapse or expand its folder",
         Group::Changes,
         Kind::Moves,

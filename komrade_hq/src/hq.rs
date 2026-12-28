@@ -12,14 +12,14 @@ use std::time::Duration;
 
 use komrade_hq_change::{
     Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
-    ChangeView, FileTree, FilesMessage, SideView, Subject, UnseenLines,
+    ChangeView, FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, Failure, Focus, KeyLine, LayoutAnswer, LayoutMessage,
+    Area, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer, LayoutMessage,
     LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand, PaletteView,
     Panel, Refreshing, Refusal, Room, RowId, SelectedBy, SessionMenuView, SessionName,
     SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast, StartAnswer, Stream,
@@ -35,7 +35,7 @@ use komrade_hq_terminal::{
     TerminalInput, TerminalState, TerminalsView, WhenDown,
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
-use komrade_review_client::{ItemText, ReadItemText};
+use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
 use komrade_workspaces_client::{
     BranchesToStartFrom, Consent, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
 };
@@ -105,6 +105,13 @@ pub enum Input {
     },
     /// The stream of the files of the worktree at `worktree` is not open. The tasks try again, and say so each time.
     FilesRefused { worktree: String, refusal: Refusal },
+    /// What came of [`Effect::ReadFile`]: what `head` has at `path`, or why nobody says it.
+    FileRead {
+        change: ChangeRef,
+        head: String,
+        path: FilePath,
+        read: Result<FileAtHead, NotRead>,
+    },
     /// The lines of `change` that are new since my last look were said. Only the fixtures say them yet.
     Unseen {
         change: ChangeRef,
@@ -254,6 +261,13 @@ pub enum Effect {
     FollowFiles { worktrees: Vec<String> },
     /// Set the read mark of `change` to `head`.
     MarkRead { change: ChangeRef, head: String },
+    /// Ask review for the whole of the file at `path` of `change`, as its `head` has it. It comes back as
+    /// [`Input::FileRead`].
+    ReadFile {
+        change: ChangeRef,
+        head: String,
+        path: FilePath,
+    },
     /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
     Keep(Settings),
     /// Keep the workspaces that I opened last, in the place of the ones that are kept.
@@ -627,6 +641,11 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::Read { change, head }) => {
             vec![Routed::Task(Effect::MarkRead { change, head })]
         }
+        Event::Change(ChangeEvent::WholeFileAsked { change, head, path }) => {
+            vec![Routed::Task(Effect::ReadFile { change, head, path })]
+        }
+        Event::Change(ChangeEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
+        Event::Change(ChangeEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
         Event::Change(ChangeEvent::LooksAtFilesOf { worktrees }) => {
             vec![Routed::Task(Effect::FollowFiles { worktrees })]
         }
@@ -931,6 +950,17 @@ impl Hq {
                     refusal,
                 })]
             }
+            Input::FileRead {
+                change,
+                head,
+                path,
+                read,
+            } => vec![Routed::Change(ChangeInput::FileRead {
+                change,
+                head,
+                path,
+                read,
+            })],
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
             }
@@ -1420,6 +1450,7 @@ pub mod fixtures {
 
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
+    use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_shell::ChangeRef;
     use komrade_hq_start::Places;
@@ -1431,7 +1462,7 @@ pub mod fixtures {
     };
 
     use komrade_kernel::SessionId;
-    use komrade_review_client::Attachment;
+    use komrade_review_client::{Attachment, ReadFileError};
     use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
     use super::{Effect, Failure, FleetMessage, Input};
@@ -1722,6 +1753,19 @@ pub mod fixtures {
                     question,
                     answer: fixtures::proposals(&propose),
                 }),
+                Effect::ReadFile { change, head, path } => {
+                    let read = komrade_hq_change::fixtures::file_at_head(&change, &path);
+                    let read = read.ok_or_else(|| {
+                        let path = path.to_string();
+                        NotRead::Refused(ReadFileError::NoSuchFile { path })
+                    });
+                    Some(Input::FileRead {
+                        change,
+                        head,
+                        path,
+                        read,
+                    })
+                }
                 Effect::ReadItemText { question, read } => {
                     let answer = self.creating.item_text(&read)?;
                     Some(Input::ItemText { question, answer })

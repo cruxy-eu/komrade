@@ -1,6 +1,7 @@
 //! What the window shows of a change: the files of the shown row, and the diff of the file I am at or of every
 //! file.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
@@ -10,9 +11,9 @@ use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
-use crate::selection::{self, CodePoint, Selection};
+use crate::selection::{self, CodePoint, Selection, Side};
 use crate::tree::TreeView;
-use crate::whole::WholeDiff;
+use crate::whole::{WholeDiff, row_at};
 
 /// What the window shows of what the shown row changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,8 +172,51 @@ pub struct FilesView {
     pub code: Code,
     /// How many columns of its font the code is scrolled sideways: its lines are never wrapped.
     pub sideways: u32,
-    /// What I selected of the code. Laying the code out another way ends it.
+    /// What I selected of the code. Laying the code out another way ends it, and opening a file whole does not.
     pub selection: Option<Selection>,
+    /// What stays at its height on the screen, when the code shows the whole of a file or its diff again since it was
+    /// laid out.
+    pub stays: Option<Stays>,
+}
+
+/// What stays where it is on the screen when a file is shown whole, and when its diff is shown again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stays {
+    /// What the code showed before.
+    pub(crate) before: Arc<Code>,
+    /// The row of the line which stays: the one under the header that I clicked. With none, it is the first line in sight
+    /// that the code shows before and after.
+    pub(crate) row: Option<usize>,
+}
+
+/// The part of the code that is in sight, in points: how far it is scrolled down, and how high it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InSight {
+    pub scrolled: f32,
+    pub height: f32,
+}
+
+impl Stays {
+    /// How far `now` has to be scrolled down, in lines that are `line` high, when `in_sight` was what I saw of the code
+    /// before it.
+    pub fn scrolled(&self, now: &Code, in_sight: InSight, line: f32) -> f32 {
+        let InSight { scrolled, height } = in_sight;
+        let rows = row_at(scrolled, line)..row_at(scrolled + height, line);
+        let shared = match self.row {
+            Some(_) => None,
+            None => self.before.first_shared_line(now, rows.clone()),
+        };
+        let (row, now) = shared.unwrap_or_else(|| {
+            let row = self.row.unwrap_or(rows.start);
+            let point = CodePoint {
+                row,
+                side: Side::New,
+                column: 0,
+            };
+            (row, now.row_from(&self.before, point).unwrap_or(row))
+        });
+        (scrolled + line * (now as f32 - row as f32)).max(0.)
+    }
 }
 
 /// What the code shows of the files of a change.
@@ -200,6 +244,27 @@ impl Code {
         match self {
             Self::Whole(whole) => Some(whole),
             Self::NoFile | Self::File(_) => None,
+        }
+    }
+
+    /// What tells it from any other that the same state laid out.
+    pub fn key(&self) -> Option<DiffKey> {
+        match self {
+            Self::NoFile => None,
+            Self::File(diff) => Some(diff.key),
+            Self::Whole(whole) => Some(whole.key()),
+        }
+    }
+
+    /// The first line of `rows` that `now`, the same files with other lines of them, shows too: its row, and the one that it
+    /// has there.
+    fn first_shared_line(&self, now: &Self, rows: Range<usize>) -> Option<(usize, usize)> {
+        match (self, now) {
+            (Self::File(before), Self::File(now)) => {
+                selection::first_shared_line(before, now, rows)
+            }
+            (Self::Whole(before), Self::Whole(now)) => before.first_shared_line(now, rows),
+            _ => None,
         }
     }
 
@@ -288,6 +353,8 @@ pub struct FileHead {
     pub generated: bool,
     /// Whether its lines are shown.
     pub fold: Fold,
+    /// Which of its lines are shown then.
+    pub extent: Extent,
     /// Whether its code is read for the colours of its syntax.
     pub syntax: Syntax,
     /// How wide the numbers of its lines are, on each side it has.
@@ -312,6 +379,15 @@ impl Gutter {
             Layout::Split => old.max(new),
         }
     }
+}
+
+/// Which lines of a file are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    /// The ones that changed, with some around them, as its diff has them.
+    Changes,
+    /// Every line, with what changed marked among them.
+    Whole,
 }
 
 /// Whether the lines of a file are shown.
@@ -418,6 +494,7 @@ pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
         binary: file.patch.is_binary(),
         generated: file.view.generated,
         fold,
+        extent: file.extent,
         syntax: Syntax::of(file.lines),
         gutter: file.gutter,
     }

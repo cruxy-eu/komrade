@@ -81,13 +81,14 @@ pub use options::{ChangeOptions, DiffScope, FileTree};
 pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use side::{ChangedView, FilesMessage, Listing, SideNote, SideView};
 pub use state::{
-    Attention, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject,
+    Attention, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead,
+    Subject,
 };
 pub use tree::{FolderPath, FolderView, Holds, TreeRow, TreeView, UnchangedFile};
 pub use view::{
     About, ChangeHead, ChangePart, ChangeView, ChecksMark, Code, CodeCell, CodeRow,
-    DEFAULT_BRANCHES, DiffKey, DiffView, FileHead, FileView, FilesView, Fold, Gutter,
-    HIGHLIGHTED_UP_TO_LINES, HunkView, Missing, Syntax,
+    DEFAULT_BRANCHES, DiffKey, DiffView, Extent, FileHead, FileView, FilesView, Fold, Gutter,
+    HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, Stays, Syntax,
 };
 pub use whole::{HEAD_ROWS, Jump, Part, Place, StuckHead, WholeDiff, WholeRow};
 
