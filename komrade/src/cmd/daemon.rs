@@ -24,6 +24,7 @@ use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::global::{GlobalArgs, current_repo};
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
+use crate::cmd::tmux::quoted;
 use crate::cmd::workspaces::WorkspacesParts;
 
 /// Arguments for the daemon command.
@@ -179,6 +180,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         None => MeshPlace::local(),
     };
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
+    let this_komrade = this_komrade(&socket)?;
     let opts = ServeOpts {
         listen: args.listen,
         socket,
@@ -243,7 +245,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_machine_sessions(
         ops.sessions(client_in(sessions), GitCheckouts)
-            .with_agents(AgentFiles::new(dirs.agent_files())),
+            .with_agents(AgentFiles::new(dirs.agent_files()))
+            .starting_agents_with(&this_komrade),
     )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_workspaces(workspaces, bus)
@@ -348,6 +351,20 @@ async fn stopped() {
         _ = terminated.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
+}
+
+/// This program as words of my shell, which a new session runs to start its agent. It asks the daemon on `socket`,
+/// whatever my shell says of another one.
+fn this_komrade(socket: &Path) -> Result<String, CmdError> {
+    let komrade = std::env::current_exe()
+        .or_raise(|| CmdError::failed("This program does not know where it is"))?;
+    let socket = std::path::absolute(socket)
+        .map_err(|error| CmdError::failed(format!("The socket has no path: {error}")))?;
+    Ok(format!(
+        "env KOMRADE_SOCKET={} {}",
+        quoted(&socket),
+        quoted(&komrade)
+    ))
 }
 
 #[cfg(test)]

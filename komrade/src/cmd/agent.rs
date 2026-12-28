@@ -5,8 +5,10 @@
 //! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
 //! It is no child of the agent and in no terminal, so neither has to wait for it.
 
-use std::ffi::OsString;
-use std::io::{ErrorKind, Write as _};
+use std::convert::Infallible;
+use std::ffi::{OsStr, OsString};
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,17 +17,21 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use clap::Args;
 use komrade_agents::{AgentCli, AgentEvent};
+use komrade_control_client::SendError;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
 use komrade_session::{AgentReport, AgentRun};
-use komrade_sessions_client::{Session, SessionId, SessionList};
+use komrade_sessions_client::{
+    AgentToStart, FirstMessage, ModelName, Place, Session, SessionId, SessionList, SessionName,
+    StartSession, StartSessionError, StartSessionWithAgent, StartTicket, TakeAgentStart,
+};
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
 use crate::cmd::CmdError;
-use crate::cmd::agent_report::Reports;
-use crate::cmd::hook::HookCli;
+use crate::cmd::agent_report::{Reports, cli_as_told};
+use crate::cmd::hook::AgentCliArg;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 use crate::cmd::tmux;
 
@@ -56,6 +62,11 @@ pub struct AgentClaudeArgs {
     #[arg(last = true)]
     pub arguments: Vec<OsString>,
 
+    /// Start with what the daemon was asked to start this session with. It types this into a new session, with a ticket
+    /// that is good for that start alone
+    #[arg(long, value_name = "TICKET", hide = true, conflicts_with_all = ["brief", "model", "arguments"])]
+    pub asked: Option<String>,
+
     #[command(flatten)]
     pub daemon: SocketArgs,
 }
@@ -77,7 +88,7 @@ pub struct AgentWatchArgs {
 
     /// The agent CLI
     #[arg(value_enum)]
-    pub cli: HookCli,
+    pub cli: AgentCliArg,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -90,18 +101,44 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         check_brief(cli, brief)?;
     }
     let socket = daemon_socket(args.daemon.socket.clone())?;
-    let session = session_here(&ControlPlane::at(args.daemon.clone())?).await?;
+    let daemon = ControlPlane::at(args.daemon.clone())?;
+    let session = session_here(&daemon).await?;
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let reports = Reports::to(&dirs, socket.clone());
-    let runs = say_it_runs(&reports.files, &session.id).await?;
-    let plugin = dirs.agent_plugin(cli.name());
-    write_plugin(cli, &plugin).or_raise(|| {
-        let plugin = plugin.display();
-        CmdError::failed(format!("The hooks were not written to `{plugin}`"))
-    })?;
-    let komrade = std::env::current_exe()
-        .or_raise(|| CmdError::failed("This program does not know where it is"))?;
+    // Whoever asked for it hears what is in the way, so all that can be is looked at first.
+    let prepared = prepare(cli, &dirs, &reports.files, &session.id).await;
+    let was_asked = args.asked.is_some();
+    let arguments = if let Some(ticket) = &args.asked {
+        let in_the_way = prepared.as_ref().err().map(ToString::to_string);
+        match asked_for(&daemon, &session.id, ticket, cli, in_the_way).await? {
+            Some(asked) => asked_arguments(cli, &dirs.agent_plugin(cli.name()), &asked),
+            None => Vec::new(),
+        }
+    } else {
+        arguments(cli, &dirs.agent_plugin(cli.name()), args)
+    };
+    let started = become_agent(cli, &session.id, socket, &reports, prepared?, arguments).await;
+    let Err(error) = started;
+    // Whoever asked was told by then that it starts, so only this terminal says it.
+    if was_asked {
+        bail!(CmdError::failed(format!(
+            "{error}. What it was to be told was not delivered, and is gone. {}",
+            by_hand(cli)
+        )));
+    }
+    Err(error)
+}
 
+/// Starts what watches the agent, and becomes the agent, so it returns only why it did not.
+async fn become_agent(
+    cli: AgentCli,
+    session: &SessionId,
+    socket: PathBuf,
+    reports: &Reports,
+    prepared: Prepared,
+    arguments: Vec<OsString>,
+) -> Result<Infallible, CmdError> {
+    let Prepared { runs, komrade } = prepared;
     let moment = now();
     let run = AgentRun::new(format!(
         "{:x}-{:x}",
@@ -115,9 +152,9 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         moment,
         event: AgentEvent::Started,
     };
-    reports.send(session.id.clone(), started).await;
+    reports.send(session.clone(), started).await;
     let watch = Command::new(&komrade)
-        .args(["agent-watch", cli.name(), "--session", session.id.as_str()])
+        .args(["agent-watch", cli.name(), "--session", session.as_str()])
         .args([
             "--run",
             run.as_str(),
@@ -136,8 +173,8 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         return Err(not_watched().into());
     }
     let error = Command::new(cli.program())
-        .args(arguments(cli, &plugin, args))
-        .env(SESSION, session.id.as_str())
+        .args(arguments)
+        .env(SESSION, session.as_str())
         .env(RUN, run.as_str())
         .env(PROGRAM, komrade)
         .env("KOMRADE_SOCKET", socket)
@@ -145,10 +182,126 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         .env_remove(cli.background_variable())
         .exec();
     let program = cli.program();
-    bail!(CmdError::failed(match error.kind() {
-        ErrorKind::NotFound => format!("`{program}` is not on your PATH"),
-        _ => format!("`{program}` did not run: {error}"),
-    }))
+    bail!(CmdError::failed(format!(
+        "`{program}` did not run: {error}"
+    )))
+}
+
+/// What an agent needs before it is started.
+struct Prepared {
+    /// Says that it runs.
+    runs: AgentRuns,
+    /// This program.
+    komrade: PathBuf,
+}
+
+async fn prepare(
+    cli: AgentCli,
+    dirs: &KomradeDirs,
+    files: &AgentFiles,
+    session: &SessionId,
+) -> Result<Prepared, CmdError> {
+    let program = cli.program();
+    if !is_on(std::env::var_os("PATH").as_deref(), program) {
+        bail!(CmdError::failed(format!(
+            "`{program}` is not on the PATH of this shell. Install it, or add its directory to your PATH."
+        )));
+    }
+    let runs = say_it_runs(files, session).await?;
+    let plugin = dirs.agent_plugin(cli.name());
+    write_plugin(cli, &plugin).or_raise(|| {
+        let plugin = plugin.display();
+        CmdError::failed(format!("The hooks were not written to `{plugin}`"))
+    })?;
+    let komrade = std::env::current_exe()
+        .or_raise(|| CmdError::failed("This program does not know where it is"))?;
+    Ok(Prepared { runs, komrade })
+}
+
+/// Whether one of the directories of `path` has a `program` that can be run.
+fn is_on(path: Option<&OsStr>, program: &str) -> bool {
+    let is_program = |file: PathBuf| {
+        file.metadata()
+            .is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0)
+    };
+    path.is_some_and(|path| {
+        std::env::split_paths(path).any(|directory| is_program(directory.join(program)))
+    })
+}
+
+/// What the daemon was asked to start the agent of the new session `session` with, or `None` when something is
+/// `in_the_way`, which it is told.
+async fn asked_for(
+    daemon: &ControlPlane,
+    session: &SessionId,
+    ticket: &str,
+    cli: AgentCli,
+    in_the_way: Option<String>,
+) -> Result<Option<AgentToStart>, CmdError> {
+    let take = TakeAgentStart {
+        session: session.clone(),
+        ticket: StartTicket::new(ticket),
+        cli: cli_as_told(cli),
+        refused: in_the_way.clone(),
+    };
+    let taken = daemon.sessions().take_agent_start(take).await;
+    match taken.map_err(|error| daemon.unsent(&error))? {
+        Ok(taken) => Ok(taken.agent),
+        // It does not start without what it was to be told: I would take it for one that works on that.
+        Err(refused) => {
+            let too = in_the_way.map(|reason| format!(" This is in the way too: {reason}"));
+            bail!(CmdError::failed(format!(
+                "{refused}: it was started before, or this shell was not ready in time, and then what it was to be \
+                 told is gone. {}{}",
+                by_hand(cli),
+                too.unwrap_or_default()
+            )))
+        }
+    }
+}
+
+/// How an agent gets into a terminal that is there without one.
+fn by_hand(cli: AgentCli) -> String {
+    let cli = cli.name();
+    format!("Start it with `komrade agent {cli} \"<what it is to do>\"` in its terminal.")
+}
+
+/// Starts a session in `directory`, called `name`, or else after its `agent` when there is one.
+pub async fn start_session(
+    daemon: &ControlPlane,
+    directory: PathBuf,
+    place: Option<Place>,
+    name: Option<SessionName>,
+    agent: Option<AgentToStart>,
+) -> Result<std::result::Result<Session, StartSessionError>, SendError> {
+    let sessions = daemon.sessions();
+    let Some(agent) = agent else {
+        let start = StartSession {
+            directory,
+            place,
+            name,
+            prompt: None,
+            command: None,
+        };
+        return sessions.start_session(start).await;
+    };
+    let start = StartSessionWithAgent {
+        directory,
+        place,
+        name,
+        agent,
+    };
+    sessions.start_session_with_agent(start).await
+}
+
+/// Why no session started, or why one is there without its agent, and what I do then.
+pub fn not_started(refused: &StartSessionError) -> CmdError {
+    CmdError::failed(match refused {
+        StartSessionError::AgentNotStarted { .. } => {
+            format!("{refused}. {}", by_hand(AgentCli::Claude))
+        }
+        _ => refused.to_string(),
+    })
 }
 
 /// Whether `brief` is a prompt without a doubt.
@@ -159,7 +312,13 @@ fn check_brief(cli: AgentCli, brief: &str) -> Result<(), CmdError> {
             "`{brief}` is no option of komrade. What is for `{program}` comes after two dashes: `-- {brief}`."
         )));
     }
+    refuse_a_command(cli, brief)
+}
+
+/// Refuses a `brief` that `cli` may take for a command of its own.
+pub fn refuse_a_command(cli: AgentCli, brief: &str) -> Result<(), CmdError> {
     if cli.may_be_a_command(brief) {
+        let program = cli.program();
         bail!(CmdError::failed(format!(
             "`{program}` may take `{brief}` for a command of its own. Say it in more than one word."
         )));
@@ -216,12 +375,35 @@ async fn exit_of(process: u32) {
 
 /// The arguments of the agent. The brief comes last, where it is never read as an option or as the value of one.
 fn arguments(cli: AgentCli, plugin: &Path, args: AgentClaudeArgs) -> Vec<OsString> {
+    let AgentClaudeArgs {
+        brief,
+        model,
+        arguments,
+        ..
+    } = args;
+    arguments_of(cli, plugin, model.as_deref(), arguments, brief.as_deref())
+}
+
+/// The same for an agent that a session starts with.
+fn asked_arguments(cli: AgentCli, plugin: &Path, asked: &AgentToStart) -> Vec<OsString> {
+    let model = asked.model.as_ref().map(ModelName::as_str);
+    let message = asked.message.as_ref().map(FirstMessage::as_str);
+    arguments_of(cli, plugin, model, Vec::new(), message)
+}
+
+fn arguments_of(
+    cli: AgentCli,
+    plugin: &Path,
+    model: Option<&str>,
+    mine: Vec<OsString>,
+    brief: Option<&str>,
+) -> Vec<OsString> {
     let mut arguments = cli.arguments(plugin);
-    if let Some(model) = args.model {
+    if let Some(model) = model {
         arguments.extend(["--model".into(), model.into()]);
     }
-    arguments.extend(args.arguments);
-    if let Some(brief) = &args.brief {
+    arguments.extend(mine);
+    if let Some(brief) = brief {
         arguments.extend(cli.brief(brief));
     }
     arguments
@@ -285,7 +467,8 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::cmd::scripted_daemon::session_in as session_of;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in as session_of};
 
     #[test]
     fn the_brief_comes_after_what_i_pass_on_and_is_no_option() {
@@ -293,6 +476,7 @@ mod tests {
             brief: Some("--bg: fix it".to_owned()),
             model: Some("opus".to_owned()),
             arguments: vec!["--allowedTools".into(), "Bash".into()],
+            asked: None,
             daemon: SocketArgs::default(),
         };
 
@@ -308,6 +492,59 @@ mod tests {
                 "--bg: fix it"
             ]
         );
+    }
+
+    #[test]
+    fn what_a_session_starts_with_reaches_the_agent_whole() {
+        let message = "- say \"hi\"\n\t'there' $(rm x) `y`; #z";
+        let asked = AgentToStart {
+            cli: komrade_sessions_client::AgentCli::Claude,
+            model: Some(ModelName::new("opus").unwrap()),
+            message: Some(FirstMessage::new(message).unwrap()),
+        };
+        assert_eq!(
+            asked_arguments(AgentCli::Claude, Path::new("/k"), &asked),
+            ["--plugin-dir=/k", "--model", "opus", "--", message]
+        );
+    }
+
+    #[test]
+    fn a_program_is_found_on_the_path_when_it_can_be_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (empty, bin) = (dir.path().join("empty"), dir.path().join("bin"));
+        std::fs::create_dir_all(bin.join("claude-is-a-directory")).unwrap();
+        for (name, mode) in [("claude", 0o755), ("notes", 0o644)] {
+            std::fs::write(bin.join(name), "").unwrap();
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(bin.join(name), mode).unwrap();
+        }
+        let path = std::env::join_paths([empty, bin]).unwrap();
+
+        assert!(is_on(Some(&path), "claude"));
+        for not_there in ["codex", "notes", "claude-is-a-directory"] {
+            assert!(!is_on(Some(&path), not_there), "{not_there}");
+        }
+        assert!(!is_on(None, "claude"));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_nobody_asked_an_agent_for_has_none_to_start() {
+        let daemon = ScriptedDaemon::with(Scripted::default());
+        let session = SessionId::from("a1b2c3d4");
+        let asked = asked_for(
+            &daemon.plane,
+            &session,
+            "5f0c",
+            AgentCli::Claude,
+            Some("no claude".to_owned()),
+        );
+
+        let refused = soon(asked).await.unwrap_err().to_string();
+        assert!(refused.contains("no agent waits"), "{refused}");
+        assert!(refused.contains("in the way too: no claude"), "{refused}");
+        assert!(refused.contains("`komrade agent claude \""), "{refused}");
+        let told = r#"{"session":"a1b2c3d4","ticket":"5f0c","cli":"claude","refused":"no claude"}"#;
+        assert_eq!(daemon.asked(), [told]);
     }
 
     #[test]

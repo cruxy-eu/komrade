@@ -54,9 +54,7 @@ impl Reports {
 fn as_told(session: SessionId, report: AgentReport) -> ReportAgent {
     ReportAgent {
         session,
-        cli: match report.cli {
-            AgentCli::Claude => wire::AgentCli::Claude,
-        },
+        cli: cli_as_told(report.cli),
         run: report.run.as_str().to_owned(),
         process: report.process,
         at: report.moment.at,
@@ -75,6 +73,12 @@ fn as_told(session: SessionId, report: AgentReport) -> ReportAgent {
             AgentEvent::Waits { on } => wire::AgentEvent::Waits { on: on_as_told(on) },
             AgentEvent::Ended => wire::AgentEvent::Ended,
         },
+    }
+}
+
+pub fn cli_as_told(cli: AgentCli) -> wire::AgentCli {
+    match cli {
+        AgentCli::Claude => wire::AgentCli::Claude,
     }
 }
 

@@ -116,10 +116,7 @@ impl AgentsSeen {
 /// `None` for an agent CLI that this daemon does not know.
 pub(crate) fn report_from(report: api::ReportAgent) -> Option<(SessionId, AgentReport)> {
     let taken = AgentReport {
-        cli: match report.cli {
-            api::AgentCli::Claude => AgentCli::Claude,
-            api::AgentCli::Unknown => return None,
-        },
+        cli: cli_from(report.cli)?,
         run: AgentRun::new(report.run),
         process: report.process,
         moment: Moment {
@@ -142,6 +139,14 @@ pub(crate) fn report_from(report: api::ReportAgent) -> Option<(SessionId, AgentR
         },
     };
     Some((report.session, taken))
+}
+
+/// `None` for one that this daemon does not know.
+pub(crate) fn cli_from(cli: api::AgentCli) -> Option<AgentCli> {
+    match cli {
+        api::AgentCli::Claude => Some(AgentCli::Claude),
+        api::AgentCli::Unknown => None,
+    }
 }
 
 fn cli_to(cli: AgentCli) -> api::AgentCli {

@@ -78,7 +78,7 @@ enum Commands {
     Hook {
         /// The agent CLI whose hook it is
         #[arg(value_enum)]
-        cli: cmd::HookCli,
+        cli: cmd::AgentCliArg,
     },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
@@ -533,6 +533,28 @@ mod tests {
         for hidden in ["hook", "agent-watch"] {
             let cli = Cli::command();
             assert!(cli.find_subcommand(hidden).unwrap().is_hide_set());
+        }
+    }
+
+    #[test]
+    fn a_model_and_a_brief_are_of_an_agent() {
+        let parse = |line: &str| Cli::try_parse_from(line.split(' '));
+        for line in [
+            "komrade start --agent claude --model opus kp fix it",
+            "komrade workspace start --agent claude fix it",
+            "komrade session start fix-inbox --agent claude --model opus --brief --bg",
+            "komrade agent claude --asked 5f0c",
+        ] {
+            assert!(parse(line).is_ok(), "{line}");
+        }
+        for line in [
+            "komrade start --model opus fix it",
+            "komrade session start fix-inbox --brief hello",
+            "komrade start --agent claude --model --bg fix it",
+            "komrade agent claude --asked 5f0c hello",
+            "komrade agent claude --asked",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
         }
     }
 

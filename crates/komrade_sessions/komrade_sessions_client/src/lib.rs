@@ -27,14 +27,16 @@ use komrade_control_client::{
 pub use komrade_control_api::StreamMessage;
 pub use komrade_control_client::{Received, SubjectStreamError, WriteError};
 pub use komrade_sessions_api::{
-    Agent, AgentCli, AgentEvent, AgentState, BlockedOn, Caller, ClientName, ClientNameError,
-    CommandLine, CommandLineError, EndSession, EndSessionError, EndSessionWithWorktree,
-    KomradeName, Lobby, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
+    Agent, AgentCli, AgentEvent, AgentStartTaken, AgentState, AgentToStart, BlockedOn, Caller,
+    ClientName, ClientNameError, CommandLine, CommandLineError, EndSession, EndSessionError,
+    EndSessionWithWorktree, FirstMessage, FirstMessageError, KomradeName, Lobby, ModelName,
+    ModelNameError, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,
-    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
+    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
+    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
     Terminal, TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome,
     TerminalSize, TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
     WorkspaceAddress,
@@ -100,6 +102,18 @@ impl SessionsClient {
         self.control.send(start).await
     }
 
+    /// Starts a session with an agent in a directory that is there. Nothing shows it.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn start_session_with_agent(
+        &self,
+        start: StartSessionWithAgent,
+    ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
+        self.control.send(start).await
+    }
+
     /// Removes the worktree that was made for a session, and ends the session. The client of the control plane needs a
     /// request timeout as long as that takes.
     ///
@@ -135,6 +149,18 @@ impl SessionsClient {
         report: ReportAgent,
     ) -> exn::Result<Result<Reported, ReportAgentError>, SendError> {
         self.control.send(report).await
+    }
+
+    /// Takes what the agent of a new session is started with, or says why it does not start.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn take_agent_start(
+        &self,
+        take: TakeAgentStart,
+    ) -> exn::Result<Result<AgentStartTaken, TakeAgentStartError>, SendError> {
+        self.control.send(take).await
     }
 
     /// Ends a session. Its directory stays, and a caller who is in it goes to the lobby.

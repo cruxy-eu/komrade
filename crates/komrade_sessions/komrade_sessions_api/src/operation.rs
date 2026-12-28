@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
 use crate::agent::ReportAgent;
+use crate::agent_start::{StartSessionWithAgent, TakeAgentStart};
 use crate::command_line::CommandLine;
 use crate::list::{Place, Session};
 use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
@@ -19,6 +20,7 @@ use crate::names::{ClientName, TerminalName};
 pub enum SessionsOperation {
     StartSession(StartSession),
     StartSessionInWorktree(StartSessionInWorktree),
+    StartSessionWithAgent(StartSessionWithAgent),
     RenameSession(RenameSession),
     EndSession(EndSession),
     EndSessionWithWorktree(EndSessionWithWorktree),
@@ -28,12 +30,14 @@ pub enum SessionsOperation {
     OpenTerminal(OpenTerminal),
     ReadTerminal(ReadTerminal),
     ReportAgent(ReportAgent),
+    TakeAgentStart(TakeAgentStart),
 }
 
 impl AnyOperation for SessionsOperation {
     const NAMES: &'static [&'static str] = &[
         StartSession::NAME,
         StartSessionInWorktree::NAME,
+        StartSessionWithAgent::NAME,
         RenameSession::NAME,
         EndSession::NAME,
         EndSessionWithWorktree::NAME,
@@ -43,6 +47,7 @@ impl AnyOperation for SessionsOperation {
         OpenTerminal::NAME,
         ReadTerminal::NAME,
         ReportAgent::NAME,
+        TakeAgentStart::NAME,
     ];
 }
 
@@ -304,6 +309,9 @@ pub enum StartSessionError {
     /// The session `id` is there with my shell in it, and its command was not typed there.
     #[error("the session runs, and its command was not started: {reason}")]
     CommandNotStarted { id: SessionId, reason: String },
+    /// The session `id` is there with my shell in it, and its agent did not start there.
+    #[error("the session runs, and its agent did not start: {reason}")]
+    AgentNotStarted { id: SessionId, reason: String },
 }
 
 /// Why a session was not renamed.

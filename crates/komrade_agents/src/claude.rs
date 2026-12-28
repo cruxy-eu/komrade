@@ -28,7 +28,8 @@ pub fn arguments(plugin: &Path) -> Vec<OsString> {
     vec![argument]
 }
 
-/// What follows two dashes is no option of Claude Code.
+/// What follows two dashes is no option of Claude Code. A word that [may be a command](may_be_a_command) is refused
+/// before it gets here.
 pub fn brief(brief: &str) -> Vec<OsString> {
     vec!["--".into(), brief.into()]
 }
@@ -273,7 +274,8 @@ mod tests {
         ] {
             assert_eq!(may_be_a_command(brief), may_be, "{brief:?}");
         }
-        assert_eq!(super::brief("- fix it"), ["--", "- fix it"]);
+        let whole = "- fix \"it\"\nand $(that)";
+        assert_eq!(super::brief(whole), ["--", whole]);
     }
 
     #[test]

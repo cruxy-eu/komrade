@@ -2,10 +2,11 @@
 
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{Place, Session, SessionName, StartSession, TerminalState};
+use komrade_sessions_client::{AgentToStart, Place, Session, SessionName, TerminalState};
 use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 
 use crate::cmd::CmdError;
+use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::open::show;
 use crate::cmd::workspace::{WorkspaceArg, named_in};
@@ -24,7 +25,7 @@ pub async fn workspace_open(args: WorkspaceOpenArgs) -> Result<(), CmdError> {
     let sessions = daemon.session_list().await?.sessions;
     let session = match last_of(&workspace.address, &sessions) {
         Some(session) => session.clone(),
-        None => started_in(&daemon, workspace, None).await?,
+        None => started_in(&daemon, workspace, None, None).await?,
     };
     show(&daemon, &session).await
 }
@@ -43,6 +44,7 @@ pub async fn started_in(
     daemon: &ControlPlane,
     workspace: Workspace,
     name: Option<SessionName>,
+    agent: Option<AgentToStart>,
 ) -> Result<Session, CmdError> {
     let address = workspace.address;
     if workspace.archived_at.is_some() {
@@ -55,20 +57,13 @@ pub async fn started_in(
             "The workspace `{address}` has no directory on this machine"
         ))
     })?;
-    let started = daemon
-        .sessions()
-        .start_session(StartSession {
-            directory,
-            place: Some(Place::Workspace { workspace: address }),
-            name,
-            prompt: None,
-            command: None,
-        })
+    let place = Place::Workspace { workspace: address };
+    let started = start_session(daemon, directory, Some(place), name, agent)
         .await
         .map_err(|error| daemon.unsent(&error))?;
     match started {
         Ok(session) => Ok(session),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+        Err(refused) => bail!(not_started(&refused)),
     }
 }
 
@@ -114,8 +109,8 @@ mod tests {
         let mut archived = workspace("kp/old");
         archived.archived_at = Some("2026-12-23T09:15:00Z".parse().unwrap());
 
-        let refused = soon(started_in(&daemon.plane, archived, None)).await;
-        let started = soon(started_in(&daemon.plane, workspace("kp/login"), None)).await;
+        let refused = soon(started_in(&daemon.plane, archived, None, None)).await;
+        let started = soon(started_in(&daemon.plane, workspace("kp/login"), None, None)).await;
 
         assert!(refused.unwrap_err().to_string().contains("is archived"));
         assert!(started.is_ok(), "{started:?}");

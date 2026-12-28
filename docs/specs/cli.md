@@ -100,8 +100,12 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **Without one, the workspace goes next to the workspace or the worktree I am in**, in the same folder.
 - **`list --factory` takes its name or an alias**, and lists no worktree that is in no project.
 - *Not built yet*: `list --needs-me`, which needs the [status](domains/sessions.md#status) of a session and comes with [step B1](plan.md#b1-hooks-and-status).
-- *Not built yet*: `--agent`, `--model` and `--terminal`, which come with [step B1](plan.md#b1-hooks-and-status), and `--label`.
-  Until then the first session is a terminal.
+- **`--agent claude` starts the first session with Claude Code**, and `--model` says with which model.
+  Without it the first session is a terminal.
+  The agent is told my prompt first, as I wrote it, or which pull request or issue the workspace is for: `github.com/acme/widgets#88: retry failed uploads`.
+  *Assumed*: a prompt of one word is a name or a branch and says nothing to do, so the agent is told nothing, and waits for me.
+- **When the agent does not start, the workspace stays, with a terminal**, and the command says why and fails.
+- *Not built yet*: `--terminal`, which says what is the case without `--agent`, and `--label`.
 
 - **`show` reads the pull requests from the inbox**, and says so when a forge has said nothing yet, or cannot be asked.
   Review asks the forges when somebody begins to look, so a second try a moment later may say more.
@@ -145,7 +149,9 @@ So a command typed in a session knows who asks, and an agent never passes its ow
   It says on stderr that it made one, and on which branch.
   `.` and the address of a workspace that exists are no description: without `--name` they are refused.
   With `--switch` nothing is refused, because a script passes on what I typed.
-- *Not built yet*: `session start --agent`, `--model` and `--brief`, which come with [step B1](plan.md#b1-hooks-and-status), and leaving the session out inside a session.
+- **`session start --agent claude` makes no worktree, also without `--name`**: its words name a workspace, and its session is called `claude`.
+  `--brief` is what the agent is told first.
+- *Not built yet*: leaving the session out inside a session.
 
 ## The Walkie Talkie
 
