@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures::{SinkExt, StreamExt};
 use komrade_control_api::{AnyOperation, BYTES_PER_FRAME, ByteSubject, Feature};
 use komrade_control_client::{
     ByteReader, ByteWriter, ControlClient, ControlClientConfiguration, Received, SubjectStreamError,
@@ -16,8 +17,10 @@ use komrade_control_server::{
 };
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
-use tokio::net::UnixListener;
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
 
 /// The feature of the tests. It has no operation and no live state.
 struct Plumbing;
@@ -62,6 +65,7 @@ struct Width {
 enum PipeEnd {
     Burst { pressure: u32 },
     Dry,
+    Clogged { by: String },
 }
 
 /// The pipes again, as a client that names one by another key than the server reads.
@@ -104,6 +108,9 @@ const DRY: &str = "dry";
 /// A pipe that nobody can attach to.
 const STUCK: &str = "stuck";
 
+/// A pipe whose attach never comes to an end.
+const HANGS: &str = "hangs";
+
 /// What a follower sent.
 #[derive(Debug, Clone, PartialEq)]
 enum Heard {
@@ -145,7 +152,7 @@ impl ByteSubjectServer for Pipes {
         view: Width,
     ) -> Result<Attached<PipeOutput, PipeInput>, AttachError<PipeEnd>> {
         match pipe.name.as_str() {
-            OPEN => {}
+            OPEN | HANGS => {}
             DRY => return Err(AttachError::Ended { end: PipeEnd::Dry }),
             STUCK => {
                 return Err(AttachError::Unavailable {
@@ -165,13 +172,17 @@ impl ByteSubjectServer for Pipes {
                 waits: Arc::clone(&waits),
             })
             .expect("the test holds the far ends");
-        Ok(Attached {
+        let attached = Attached {
             output: PipeOutput {
                 from_far_end,
                 waits,
             },
             input: PipeInput(to_far_end),
-        })
+        };
+        if pipe.name == HANGS {
+            std::future::pending::<()>().await;
+        }
+        Ok(attached)
     }
 }
 
@@ -437,7 +448,7 @@ async fn the_attach_of_a_client_that_goes_away_is_let_go() {
     let mut running = start(ControlServerConfiguration::default());
 
     let ((_reader, writer), far_end) = running.attach(80).await;
-    writer.close().await;
+    soon(writer.close()).await;
     far_end.wait_until_let_go().await;
 
     // A client that crashes sends no close frame: its connection goes away.
@@ -467,8 +478,7 @@ async fn an_attach_that_waits_for_its_next_bytes_is_let_go_at_once_when_the_clie
 #[tokio::test]
 async fn the_attach_of_a_client_that_answers_no_ping_is_let_go() {
     let mut running = start(ControlServerConfiguration {
-        // Long enough for the client to say its view on a busy machine.
-        ping_interval: PingInterval::new(Duration::from_millis(500)).expect("an interval"),
+        ping_interval: PingInterval::new(Duration::from_millis(50)).expect("an interval"),
         ..ControlServerConfiguration::default()
     });
 
@@ -502,8 +512,20 @@ async fn a_slow_reader_holds_the_source_back_and_loses_nothing() {
         }
     });
 
-    // Time enough for a source that nothing holds back to say everything.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The source goes on until it is held back, however slow the machine is.
+    let mut before = 0;
+    let held_at = loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let now = said.load(Ordering::SeqCst);
+        if now > 0 && now == before {
+            break now;
+        }
+        before = now;
+    };
+    assert!(
+        held_at <= AHEAD,
+        "the source said {held_at} bytes to nobody"
+    );
     let mut read = 0;
     loop {
         let ahead = said.load(Ordering::SeqCst).saturating_sub(read);
@@ -630,4 +652,213 @@ fn a_kind_of_subject_is_mounted_with_its_bytes_once() {
             kind: Pipe::KIND
         })
     );
+}
+
+#[tokio::test]
+async fn a_client_that_is_held_back_is_not_taken_for_gone() {
+    let mut running = start(ControlServerConfiguration {
+        ping_interval: PingInterval::new(Duration::from_secs(1)).expect("an interval"),
+        ..ControlServerConfiguration::default()
+    });
+    let ((mut reader, mut writer), mut far_end) = running.attach(80).await;
+    // The client answers pings, and the server reads none of the answers while it holds the client back.
+    let reading = tokio::spawn(async move { reader.next().await });
+    let writing = tokio::spawn(async move {
+        writer
+            .write(&numbered(0, MANY))
+            .await
+            .expect("the stream is open");
+        writer
+    });
+
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(!writing.is_finished(), "the writer is held back");
+
+    let heard = far_end.hear_bytes(MANY).await;
+    assert!(heard == numbered(0, MANY), "every byte, in order");
+    let _writer = soon(writing).await.expect("everything was written");
+    far_end.say(b"still here").await;
+    let received = soon(reading).await.expect("the reader ran");
+    assert_eq!(
+        received.expect("the stream is open"),
+        Received::Bytes(b"still here".to_vec())
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_reads_slowly_is_not_taken_for_gone() {
+    /// How many frames the client takes its time for: three pings long, with each ping behind the frames before it.
+    /// A system may make room only once most of a full connection was read, which stays well within one ping.
+    const SLOW_FRAMES: usize = 30;
+
+    let mut running = start(ControlServerConfiguration {
+        ping_interval: PingInterval::new(Duration::from_secs(2)).expect("an interval"),
+        ..ControlServerConfiguration::default()
+    });
+    let ((mut reader, _writer), far_end) = running.attach(80).await;
+    let saying = tokio::spawn(async move {
+        let mut start = 0;
+        while start < MANY {
+            far_end.say(&numbered(start, BYTES_PER_FRAME)).await;
+            start += BYTES_PER_FRAME;
+        }
+        far_end
+    });
+
+    let mut read = 0;
+    let mut frames = 0;
+    while read < MANY {
+        if frames < SLOW_FRAMES {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        frames += 1;
+        match soon(reader.next()).await.expect("the stream is open") {
+            Received::Bytes(bytes) => {
+                assert!(
+                    bytes == numbered(read, bytes.len()),
+                    "other bytes at {read}"
+                );
+                read += bytes.len();
+            }
+            Received::Ended(end) => panic!("bytes, and not {end:?}"),
+        }
+    }
+    soon(saying).await.expect("the source said everything");
+}
+
+#[tokio::test]
+async fn a_client_that_still_types_reads_why_the_stream_ended() {
+    let mut running = start(ControlServerConfiguration::default());
+
+    // The attach takes nothing, so what the client types is still on its way when the bytes end.
+    let ((mut reader, mut writer), far_end) = running.attach(80).await;
+    let typing = tokio::spawn(async move { writer.write(&numbered(0, MANY)).await });
+    far_end.say(b"the last words").await;
+    far_end.end(PipeEnd::Dry).await;
+    far_end.wait_until_let_go().await;
+    soon(typing)
+        .await
+        .expect("the writer ran")
+        .expect("what is typed after the end goes by");
+    assert_eq!(read(&mut reader, 14).await, b"the last words");
+    assert_eq!(
+        soon(reader.next()).await.expect("an end"),
+        Received::Ended(PipeEnd::Dry)
+    );
+
+    let (mut reader, mut writer) = running.follow("elsewhere").await;
+    soon(writer.write(&numbered(0, MANY)))
+        .await
+        .expect("what is typed to nothing goes by");
+    let error = soon(reader.next()).await.expect_err("the stream ended");
+    assert_eq!(*error, SubjectStreamError::NotKnown);
+}
+
+#[tokio::test]
+async fn the_attach_is_let_go_before_the_client_read_the_end() {
+    // No frame is given up on in the time of this test.
+    let mut running = start(ControlServerConfiguration {
+        ping_interval: PingInterval::new(Duration::from_secs(3600)).expect("an interval"),
+        ..ControlServerConfiguration::default()
+    });
+    let ((mut reader, _writer), far_end) = running.attach(80).await;
+    // More than the connection holds, so telling the end lasts until the client reads.
+    let end = PipeEnd::Clogged {
+        by: "hair ".repeat(MANY / 20),
+    };
+
+    far_end.end(end.clone()).await;
+    far_end.wait_until_let_go().await;
+
+    let ended = soon(reader.next()).await.expect("an end");
+    assert!(ended == Received::Ended(end), "the whole end");
+}
+
+#[tokio::test]
+async fn an_attach_that_hangs_is_let_go_and_the_client_hears_that_it_failed() {
+    let mut running = start(ControlServerConfiguration {
+        attach_timeout: Duration::from_secs(2),
+        ..ControlServerConfiguration::default()
+    });
+
+    let (mut reader, _writer) = running.follow(HANGS).await;
+    let far_end = soon(running.far_ends.recv()).await.expect("an attach");
+
+    far_end.wait_until_let_go().await;
+    let error = soon(reader.next()).await.expect_err("the stream ended");
+    assert_eq!(
+        *error,
+        SubjectStreamError::Closed {
+            reason: "the feature cannot attach to the subject".to_owned()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_blocked_stream_ends_when_the_client_lets_go_of_both_halves() {
+    let mut running = start(ControlServerConfiguration::default());
+    let mut hasty = running.client.configuration().clone();
+    hasty.request_timeout = Duration::from_secs(2);
+    running.client = ControlClient::new(hasty).expect("a client");
+    let ((reader, mut writer), far_end) = running.attach(80).await;
+
+    // The attach takes nothing, until the connection is full.
+    let blocked =
+        tokio::time::timeout(Duration::from_secs(1), writer.write(&numbered(0, MANY))).await;
+    assert!(blocked.is_err(), "the writer is held back");
+    soon(writer.close()).await;
+    drop(reader);
+
+    // The server reads nothing from the client now, and notices as it writes to it.
+    far_end.say(b"anyone there?").await;
+    far_end.wait_until_let_go().await;
+}
+
+/// The bytes of the open pipe as a client that sends whatever frames it likes.
+async fn open_by_hand(running: &Running) -> WebSocketStream<UnixStream> {
+    let socket = UnixStream::connect(&running.client.configuration().socket)
+        .await
+        .expect("a connection");
+    let url = format!("ws://komrade/api/plumbing/subjects/pipe/bytes?name={OPEN}");
+    let (stream, _) = soon(tokio_tungstenite::client_async(url, socket))
+        .await
+        .expect("a stream");
+    stream
+}
+
+/// The code of the close frame that ends `stream`.
+async fn close_code(stream: &mut WebSocketStream<UnixStream>) -> u16 {
+    match soon(stream.next()).await {
+        Some(Ok(Message::Close(Some(frame)))) => frame.code.into(),
+        other => panic!("a close frame, and not {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn bytes_before_the_first_view_are_not_read() {
+    let running = start(ControlServerConfiguration::default());
+    let mut stream = open_by_hand(&running).await;
+
+    soon(stream.send(Message::Binary(b"ls\r".as_slice().into())))
+        .await
+        .expect("the stream is open");
+
+    assert_eq!(close_code(&mut stream).await, 1002);
+}
+
+#[tokio::test]
+async fn a_frame_that_is_too_large_is_not_read() {
+    let mut running = start(ControlServerConfiguration::default());
+    let mut stream = open_by_hand(&running).await;
+    let view = r#"{ "message": "view", "view": { "width": 80 } }"#;
+    soon(stream.send(Message::Text(view.into())))
+        .await
+        .expect("the stream is open");
+    let far_end = soon(running.far_ends.recv()).await.expect("an attach");
+
+    // The daemon may close while the frame is still on its way.
+    let _ = soon(stream.send(Message::Binary(vec![0; BYTES_PER_FRAME + 1].into()))).await;
+
+    assert_eq!(close_code(&mut stream).await, 1002);
+    far_end.wait_until_let_go().await;
 }

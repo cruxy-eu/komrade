@@ -24,7 +24,8 @@ pub struct ControlClientConfiguration {
     /// Default: 30 seconds.
     ///
     /// How long the client waits for the daemon: for the answer to an operation,
-    /// for the daemon to take a new live stream, and for a [snapshot](crate::ControlClient::snapshot) alone.
+    /// for the daemon to take a new live stream, for it to take the [goodbye](crate::ByteWriter::close) of a client that
+    /// followed the bytes of a subject, and for a [snapshot](crate::ControlClient::snapshot) alone.
     /// A stream that is open waits for its next message as long as it takes, unless
     /// [`silence_limit`](Self::silence_limit) says otherwise.
     pub request_timeout: Duration,

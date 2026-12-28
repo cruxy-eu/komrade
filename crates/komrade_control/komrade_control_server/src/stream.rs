@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -27,6 +28,7 @@ use crate::{FeatureServer, PingInterval, StreamBacklog, SubjectServer, SubjectSn
 pub(crate) struct StreamContext {
     pub(crate) backlog: StreamBacklog,
     pub(crate) ping_interval: PingInterval,
+    pub(crate) attach_timeout: Duration,
     pub(crate) stopping: watch::Receiver<bool>,
     /// How many streams are open, so a stop knows when the last one ended.
     pub(crate) open: Arc<watch::Sender<usize>>,
@@ -64,8 +66,8 @@ pub(crate) enum End {
     NotKnown,
     /// A message has no JSON form.
     Unwritable,
-    /// The subject has no more bytes, and the follower was told why.
-    Ended,
+    /// The subject has no more bytes, and this is the message that tells the follower why.
+    Ended(String),
     /// The feature attached nothing for the follower of the bytes of a subject.
     NotAttached,
     /// The follower sent what the server cannot read.
@@ -267,8 +269,18 @@ impl<L: Followed> Stream<'_, L> {
             Message::Text(text.into()),
             self.liveness.taking_time(),
         )
-        .await
+        .await?;
+        Ok(())
     }
+}
+
+/// How a follower took one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// The connection had room for it, which says nothing about the follower.
+    AtOnce,
+    /// The connection was full, and the follower read until there was room.
+    AfterWaiting,
 }
 
 /// Sends one frame to a follower that takes it `within` that time.
@@ -277,10 +289,14 @@ pub(crate) async fn deliver(
     sender: &mut Sender,
     frame: Message,
     within: Duration,
-) -> Result<(), End> {
+) -> Result<Taken, End> {
+    let mut sending = pin!(sender.send(frame));
+    if let Poll::Ready(sent) = futures::poll!(&mut sending) {
+        return sent.map(|()| Taken::AtOnce).map_err(|_| End::Client);
+    }
     tokio::select! {
         biased;
-        sent = sender.send(frame) => sent.map_err(|_| End::Client),
+        sent = sending => sent.map(|()| Taken::AfterWaiting).map_err(|_| End::Client),
         () = tokio::time::sleep(within) => Err(End::Silent),
     }
 }
@@ -304,7 +320,7 @@ pub(crate) async fn close(mut sender: Sender, end: End) {
             "the feature cannot give a snapshot of its live state",
         ),
         End::NotKnown => frame(SUBJECT_NOT_KNOWN, "the feature does not know the subject"),
-        End::Ended => frame(close_code::NORMAL, "the subject has no more bytes"),
+        End::Ended(_) => frame(close_code::NORMAL, "the subject has no more bytes"),
         End::NotAttached => frame(
             close_code::ERROR,
             "the feature cannot attach to the subject",

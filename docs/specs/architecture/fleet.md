@@ -224,9 +224,9 @@ sequenceDiagram
   Each follower has one of its own: a PTY with `tmux attach` in it, with the size of that follower, for as long as it follows.
   Two panes on one session are two attaches, and closing one leaves the other alone.
   A follower that lost its stream follows again, and tmux draws the whole screen for the new attach.
+  HQ never runs tmux itself, so a session on another machine and one on mine are drawn the same way.
 - **A follower that reads slowly holds back its own attach.**
   tmux sees a slow client, as it does with a slow terminal window, and the session and its other clients go on.
-  HQ never runs tmux itself, so a session on another machine and one on mine are drawn the same way.
 - **HQ draws with a terminal emulator.**
   `komrade_hq_terminal` turns the bytes into a grid and gpui draws it.
   Which emulator, and its licence, is [open](../open-questions.md#the-terminal-emulator).

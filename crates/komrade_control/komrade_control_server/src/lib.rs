@@ -22,6 +22,7 @@
 //! | `POST /api/<feature>/operations` | `200` with the answer of the operation, `422` with its error, `400` with a `RequestError::Unreadable` for a body that is too large or no operation the feature knows the shape of, `501` with a `RequestError::NotServed` for an operation that the feature does not serve, and `503` with a `RequestError::Unavailable` when the feature replies [`Reply::unavailable`] or closed its [`Publisher`]. |
 //! | `GET /api/<feature>/stream`, a WebSocket | The snapshot, then every change, and a resync when the follower fell behind its [backlog](ControlServerConfiguration::backlog). |
 //! | `GET /api/<feature>/subjects/<kind>/stream?<name>`, a WebSocket | The same, for the one subject that the query names: its snapshot, then every change of it, and a resync. `400` with a `RequestError::Unreadable` and no upgrade for a query that is no name of the kind, and a close frame with the code `SUBJECT_NOT_KNOWN` for a subject that the feature does not know. |
+//! | `GET /api/<feature>/subjects/<kind>/bytes?<name>`, a WebSocket | The bytes of the subject that the query names, both ways, and why they ended. The follower says its view first. A query that is no name is refused in the same way. |
 //! | Any of them, for a feature or a kind of subject that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
 //!
 //! - **The snapshot comes first.** The server follows the feature's [`Publisher`] before it takes the snapshot,
@@ -38,8 +39,15 @@
 //! - **Each follower of the bytes of a subject has an attach of its own**, which the server lets go of when the follower
 //!   is gone. No byte is dropped: the server asks the attach for more only once the follower took what came before, and
 //!   reads on from the follower only once the attach took that.
-//! - **The server ends a stream with a close frame**: `1001 Going Away` when it stops, and `1011 Internal Error`
-//!   when the feature cannot give a snapshot or does not run any more.
+//! - **The server ends a stream with a close frame**, whose code says why:
+//!
+//!   | Code | Why |
+//!   |---|---|
+//!   | `1000` | The bytes of the subject ended, and the message before said why. |
+//!   | `1001` | The server stops. |
+//!   | `1002` | The follower of bytes sent what the server cannot read. |
+//!   | `1011` | The feature cannot give a snapshot, cannot attach to the subject, or does not run any more. |
+//!   | `4404`, `SUBJECT_NOT_KNOWN` | The feature does not know the subject. |
 //! - **A feature that does not run any more closes its publishers**, with the [`Closing`] that its task holds:
 //!   no follower is left with a state that nobody keeps current. In a release build a panic ends the whole daemon
 //!   (`panic = "abort"`), so only a task that ends without one closes them there.
@@ -48,7 +56,7 @@
 //!
 //! | What fails | Error |
 //! |---|---|
-//! | [`ControlPlane::mount`], [`ControlPlane::mount_subject`] | [`MountError`], [`MountSubjectError`] |
+//! | [`ControlPlane::mount`], [`ControlPlane::mount_subject`], [`ControlPlane::mount_byte_subject`] | [`MountError`], and [`MountSubjectError`] for the other two |
 //! | [`FeatureServer::snapshot`], [`SubjectServer::snapshot`] | [`SnapshotError`], [`SubjectSnapshotError`] |
 //! | [`ByteSubjectServer::attach`] | [`AttachError`] |
 //! | [`StreamBacklog::new`], [`RequestSizeLimit::new`], [`PingInterval::new`] | [`StreamBacklogError`], [`RequestSizeLimitError`], [`PingIntervalError`] |

@@ -83,6 +83,7 @@ impl ControlPlane {
         let context = StreamContext {
             backlog: configuration.backlog,
             ping_interval: configuration.ping_interval,
+            attach_timeout: configuration.attach_timeout,
             stopping: stopped,
             open,
         };

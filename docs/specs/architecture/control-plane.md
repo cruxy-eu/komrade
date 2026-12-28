@@ -178,6 +178,7 @@ So such a subject has another kind of stream, next to the ones above.
 - **A subject with bytes is named as any subject is**: by its kind, and by its name in the query.
 - **Each follower has an attach of its own**, with a **view** of its own, such as the size of what it draws on.
   The client says its view first, and nothing is attached before that.
+  It has 15 seconds to say it, and the feature has as long to attach: an attach that takes longer has failed.
   It says it again when it changes, and the new view counts from its place among the bytes.
 - **No byte is dropped, and flow control takes the place of the backlog.**
   The server asks the attach for more bytes only once the client took the ones before, and reads on from the client only once the attach took what it sent.
@@ -238,6 +239,9 @@ The terminal of a session needs no count: it travels to each follower for as lon
 - **A client that stops reading is gone**, because it answers no ping.
 - **A client that the server holds back is not gone.**
   While an attach does not take what a client sent, the server reads nothing from that client, its answers to pings among it, and does not take it for silent.
+  When such a client goes away, the server notices as it next writes to it: at the next bytes, or at the next ping, 15 seconds later at most.
+- **A client that reads slowly is not gone.**
+  A ping waits behind the bytes that were sent before it, so on [a byte stream](#byte-streams) making room on a full connection counts as an answer.
 - **A client can take a silent daemon for gone.**
   A daemon that hangs keeps its socket open, and sends no ping.
   A client that sets a silence limit has its stream end as unreachable when nothing came for that long; without one it waits.
@@ -356,6 +360,9 @@ The names in the example are not final.
 
 - **A request is refused as one for the stream of a subject is**: `501` for a kind that has no bytes, and `400` for a query that is no name.
 - **The server closes** with `1000` after an end, `4404` for a subject that the feature does not know, `1002` when it cannot read what the client sent, `1011` when the attach failed, and `1001` when the daemon stops.
+- **The client closes the connection, once it read why the stream ended**, so nothing that it still sends breaks the connection before that.
+  The attach is gone by then.
+  A daemon that stops waits one second for it.
 - **A subject that has no bytes any more when a client attaches** gets the same end, with no bytes before it.
 
 ### An older daemon

@@ -683,7 +683,7 @@ Depends on: P6, whose switch is in the head of the list.
 
 Delivers:
 
-- The terminal of a session as a subject stream of the feature `sessions`: bytes out, keys and the size in.
+- The terminal of a session as a [byte stream](architecture/control-plane.md#byte-streams) of the feature `sessions`: bytes out, keys and the size in.
   It is what this step needs of the daemon.
 - `komrade_hq_terminal`: a terminal emulator for each session in sight.
 - [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).

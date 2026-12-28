@@ -182,7 +182,7 @@ impl ControlClient {
         let socket = self
             .open(exchange::subject_bytes_url::<S>(name), not_served)
             .await?;
-        let (reader, mut writer) = bytes::halves(socket, self.configuration.silence_limit);
+        let (reader, mut writer) = bytes::halves(socket, &self.configuration);
         // A daemon that closed the stream already takes no view, and the reader says why it closed.
         let _ = writer.change_view(view).await;
         Ok((reader, writer))

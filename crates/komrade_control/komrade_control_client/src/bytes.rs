@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::exchange::{read_end, view_message};
 use crate::stream::{Frame, next_frame};
-use crate::{SubjectStreamError, WriteError};
+use crate::{ControlClientConfiguration, SubjectStreamError, WriteError};
 
 type Socket = WebSocketStream<UnixStream>;
 
@@ -33,8 +33,8 @@ pub enum Received<E> {
 /// for longer than their interval is taken for gone, and its stream ends.
 /// The stream does not reconnect: the client [follows](crate::ControlClient::follow_bytes) the subject again.
 ///
-/// Letting go of this half alone leaves nobody to read: a client that is done lets go of both, or
-/// [closes](ByteWriter::close) the other.
+/// Letting go of this half alone leaves nobody to read: a client that is done lets go of both, which always ends the
+/// stream, or [closes](ByteWriter::close) the other first to say so.
 pub struct ByteReader<S: ByteSubject> {
     frames: SplitStream<Socket>,
     silence_limit: Option<Duration>,
@@ -79,6 +79,8 @@ impl<S: ByteSubject> ByteReader<S> {
 /// It waits while the subject does not take what was sent before, and the other half reads on meanwhile.
 pub struct ByteWriter<S: ByteSubject> {
     frames: SplitSink<Socket, Message>,
+    /// How long the goodbye may take.
+    close_timeout: Duration,
     subject: PhantomData<fn() -> S>,
 }
 
@@ -107,10 +109,15 @@ impl<S: ByteSubject> ByteWriter<S> {
     }
 
     /// Ends the stream after the bytes that were sent before, and tells the daemon so.
-    /// Letting go of both halves ends it too, without a word.
+    ///
+    /// A subject that takes nothing holds this back too, so it gives up after the
+    /// [request timeout](crate::ControlClientConfiguration::request_timeout), and the daemon was then told nothing.
+    /// What ends such a stream is letting go of both halves, which closes the connection:
+    /// a caller that is done lets go of the reader too.
     pub async fn close(mut self) {
         // A stream that is over already needs no goodbye.
-        let _ = self.frames.send(Message::Close(None)).await;
+        let goodbye = self.frames.send(Message::Close(None));
+        let _ = tokio::time::timeout(self.close_timeout, goodbye).await;
     }
 
     async fn send(&mut self, frame: Message) -> exn::Result<(), WriteError> {
@@ -121,16 +128,17 @@ impl<S: ByteSubject> ByteWriter<S> {
 /// The two halves of the stream over `socket`.
 pub(crate) fn halves<S: ByteSubject>(
     socket: Socket,
-    silence_limit: Option<Duration>,
+    configuration: &ControlClientConfiguration,
 ) -> (ByteReader<S>, ByteWriter<S>) {
     let (sink, stream) = socket.split();
     let reader = ByteReader {
         frames: stream,
-        silence_limit,
+        silence_limit: configuration.silence_limit,
         over: None,
     };
     let writer = ByteWriter {
         frames: sink,
+        close_timeout: configuration.request_timeout,
         subject: PhantomData,
     };
     (reader, writer)

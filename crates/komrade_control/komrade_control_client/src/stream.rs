@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
-use futures::{SinkExt, Stream, StreamExt};
+use futures::{FutureExt, SinkExt, Stream, StreamExt};
 use komrade_control_api::{Feature, StreamMessage, Subject};
 use serde::de::DeserializeOwned;
 use tokio::net::UnixStream;
@@ -180,10 +180,14 @@ pub(crate) async fn next_frame<E: StreamEnd>(
         match frame.or_raise(E::unanswered)? {
             Message::Text(text) => return Ok(Frame::Text(text.as_str().to_owned())),
             Message::Binary(bytes) => return Ok(Frame::Bytes(bytes.into())),
-            Message::Close(Some(frame)) => {
+            Message::Close(frame) => {
+                // Reading on sends the answer to the close frame, which the daemon may wait for. Nothing else comes.
+                let _ = socket.next().now_or_never();
+                let Some(frame) = frame else {
+                    exn::bail!(E::unanswered());
+                };
                 exn::bail!(E::closed(frame.code.into(), frame.reason.as_str()))
             }
-            Message::Close(None) => exn::bail!(E::unanswered()),
             // The WebSocket answers a ping itself.
             Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
         }

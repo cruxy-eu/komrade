@@ -17,7 +17,9 @@ pub type AttachResult<S> = Result<
 /// [input](ByteInput), each at its own pace: one that waits never holds up the other.
 /// It lets go of both halves when the follower is gone, when the output ended and when the server stops, and that is
 /// how the feature hears that nobody is attached any more: the `Drop` of the halves ends the attach.
-/// It does not wait for a half that is waiting itself: it lets go of the future of [`ByteOutput::next`] with the half.
+/// A follower that goes away while the input still waits is noticed when the server next writes to it, at the next bytes
+/// or the next ping.
+/// The server does not wait for a half that is waiting itself: it lets go of the future of [`ByteOutput::next`] with the half.
 /// Two halves may share one handle, which then ends the attach when the second one is dropped.
 ///
 /// A feature's `server` crate implements this, once for each kind of subject with bytes, and
@@ -32,7 +34,8 @@ pub trait ByteSubjectServer: Send + Sync + 'static {
 
     /// Attaches one follower, which looks at `subject` as `view` says.
     ///
-    /// The follower waits for as long as it takes. A server that stops lets go of the future.
+    /// The follower waits meanwhile. The server lets go of the future when it stops, and when the attach takes longer than
+    /// the [attach timeout](crate::ControlServerConfiguration::attach_timeout): it tells the follower that it failed.
     ///
     /// # Errors
     ///
