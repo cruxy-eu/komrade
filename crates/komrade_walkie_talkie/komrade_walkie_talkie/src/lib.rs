@@ -20,16 +20,16 @@ pub use addresses::{
     KnownWorkspaces, Stands,
 };
 pub use contracts::{
-    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
-    MailStores, NewMessage,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
+    MailStoreError, MailStores, NewMessage,
 };
 pub use events::{Moved, MovedKind, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    Comes, Draft, Kind, Message, MessageSummary, NotInSafehouse, Safehouse, SafehouseError, Says,
-    Writer,
+    Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, Safehouse, SafehouseError,
+    Says, Writer,
 };
 pub use requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,

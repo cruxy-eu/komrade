@@ -57,7 +57,12 @@ fn workspace(address: &str) -> KnownWorkspace {
     KnownWorkspace {
         address: address.parse().unwrap(),
         stands: Stands::Living,
-        sessions: BTreeSet::from(["claude".parse().unwrap()]),
+        // The token of a session is its address, and so is its ID.
+        sessions: [(
+            "claude".parse().unwrap(),
+            format!("claude@{address}").into(),
+        )]
+        .into(),
     }
 }
 

@@ -10,11 +10,12 @@ use komrade_kernel::{
 
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
 use crate::contracts::{
-    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStoreError, NewMessage,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStoreError,
+    NewMessage,
 };
 use crate::events::{Moved, MovedKind, WalkieTalkieEvent};
 use crate::mailbox::{Entry, Mailbox, Read, Wants};
-use crate::message::{Draft, Kind, Message, MessageSummary, Safehouse, Writer};
+use crate::message::{Draft, Holder, Kind, Message, MessageSummary, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
@@ -74,7 +75,7 @@ pub enum Input {
         actor: Actor,
         /// The addresses as they are at this moment.
         addresses: Result<AddressBook, AddressesError>,
-        request: Request,
+        request: Box<Request>,
     },
     /// What [`Output::Load`] asked for.
     Loaded {
@@ -117,11 +118,15 @@ pub enum Wanted {
     /// Answered with [`Loaded::ToSend`].
     ToSend {
         /// Whose mailbox: none when nobody was found.
-        to: Option<Address>,
+        to: Option<Holder>,
         within: Option<SafehouseId>,
     },
+    /// Everybody who had an address before. Answered with [`Loaded::Holders`].
+    HoldersAt { address: Address },
     /// Answered with [`Loaded::Mailbox`].
-    Mailbox { address: Address },
+    Mailbox { holder: Holder },
+    /// The mailbox of everybody whose mail this is. Answered with [`Loaded::Mailboxes`].
+    Mailboxes { of: MailOf },
     /// Answered with [`Loaded::Messages`], in this order.
     Messages { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Summaries`], in this order.
@@ -136,7 +141,10 @@ pub enum Wanted {
 pub enum Loaded {
     SentBefore(Option<Box<Message>>),
     ToSend(Box<ToSend>),
+    /// The one of the newest message last.
+    Holders(Vec<Holder>),
     Mailbox(Mailbox),
+    Mailboxes(Vec<Mailbox>),
     Messages(Vec<LoadedMessage>),
     Summaries(Vec<LoadedSummary>),
     Safehouses(Vec<InList>),
@@ -196,6 +204,8 @@ struct Asked {
 enum Stage {
     /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
     BeforeSending(Unsent),
+    /// Nobody has the address now. Whoever had it last may be called something else.
+    ToFind(Sending),
     ToSend(Sending),
     KeepSent {
         request: RequestId,
@@ -217,7 +227,7 @@ enum Stage {
     ToList(Listing),
     List {
         listing: Listing,
-        mailbox: Mailbox,
+        left: Left,
         among: Among,
     },
     ToRead {
@@ -228,15 +238,15 @@ enum Stage {
         addresses: AddressBook,
     },
     MineThatWait {
-        mailbox: Mailbox,
+        mine: MyMailbox,
     },
     MineToDo {
         waits: Waits,
-        mailbox: Mailbox,
+        mine: MyMailbox,
     },
     MineNewest {
         waits: Waits,
-        mailbox: Mailbox,
+        mine: MyMailbox,
         to_do: Vec<InList>,
     },
 }
@@ -255,6 +265,24 @@ struct Waits {
     unreadable: BTreeSet<SafehouseId>,
 }
 
+/// My mailbox, with what I am called.
+#[derive(Debug)]
+struct MyMailbox {
+    me: Address,
+    mailbox: Mailbox,
+}
+
+/// What is left to do in each safehouse.
+type Left = BTreeMap<SafehouseId, LeftIn>;
+
+#[derive(Debug, Default)]
+struct LeftIn {
+    unread: usize,
+    /// The oldest one, with its position.
+    open_question: Option<(u64, MessageId)>,
+    waits: bool,
+}
+
 #[derive(Debug)]
 struct Unsent {
     message: SendMessage,
@@ -267,16 +295,23 @@ struct Sending {
     message: SendMessage,
     from: Address,
     by: Writer,
-    to: Result<Address, FindAddressError>,
+    to: Result<Recipient, FindAddressError>,
     /// The senders whose workspace ended are found in it.
     addresses: AddressBook,
+}
+
+/// Whom a message goes to, and what they are called now.
+#[derive(Debug)]
+struct Recipient {
+    holder: Holder,
+    address: Address,
 }
 
 #[derive(Debug)]
 struct Checking {
     check: CheckMail,
     address: Address,
-    session: Option<SessionId>,
+    holder: Holder,
 }
 
 /// Whether a request was handed these messages before.
@@ -288,7 +323,9 @@ enum Again {
 
 #[derive(Debug)]
 struct Listing {
-    of: Address,
+    /// What was asked for, in full.
+    address: Address,
+    of: MailOf,
     only: BTreeSet<Only>,
     most: usize,
     /// Why nobody has the address now. It may have mail all the same.
@@ -299,7 +336,7 @@ struct Listing {
 enum Reader {
     /// I read everything that this daemon keeps.
     Everything,
-    One(Address),
+    One(Holder),
 }
 
 /// How a request goes on.
@@ -346,7 +383,7 @@ impl WalkieTalkie {
                 ticket,
                 actor,
                 addresses,
-                request,
+                request: *request,
             }),
             Input::Loaded { ticket, loaded } => {
                 if let Some(stage) = self.stage_of(ticket) {
@@ -423,6 +460,7 @@ impl WalkieTalkie {
                 Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent.message))),
                 None => send_new(unsent),
             },
+            (Stage::ToFind(sending), Loaded::Holders(before)) => find_renamed(sending, &before),
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
                 match self.send(sending, *found, now) {
                     Ok(step) => step,
@@ -440,38 +478,29 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.handed_over(checking, mailbox, again, messages),
-            (Stage::ToList(listing), Loaded::Mailbox(mailbox)) => list(listing, mailbox),
+            (Stage::ToList(listing), Loaded::Mailboxes(mailboxes)) => list(listing, &mailboxes),
             (
                 Stage::List {
                     listing,
-                    mailbox,
+                    left,
                     among,
                 },
                 Loaded::Safehouses(safehouses),
-            ) => Step::done(Answer::Listed(listed(
-                listing, &mailbox, &among, safehouses,
-            ))),
+            ) => Step::done(Answer::Listed(listed(listing, &left, &among, safehouses))),
             (Stage::ToRead { named, reader }, Loaded::Safehouse(safehouse)) => {
                 Step::done(Answer::Read(read(&named, &reader, safehouse)))
             }
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
                 mine_that_wait(&addresses, mailbox)
             }
-            (Stage::MineThatWait { mailbox }, Loaded::Summaries(summaries)) => {
-                mine_to_do(mailbox, summaries)
+            (Stage::MineThatWait { mine }, Loaded::Summaries(summaries)) => {
+                mine_to_do(mine, summaries)
             }
-            (Stage::MineToDo { mailbox, waits }, Loaded::Safehouses(to_do)) => {
-                self.mine_newest(mailbox, waits, to_do)
+            (Stage::MineToDo { mine, waits }, Loaded::Safehouses(to_do)) => {
+                self.mine_newest(mine, waits, to_do)
             }
-            (
-                Stage::MineNewest {
-                    mailbox,
-                    waits,
-                    to_do,
-                },
-                Loaded::Safehouses(newest),
-            ) => {
-                let mine = my_mail(&mailbox, waits, to_do, newest, self.config.newest_of_mine);
+            (Stage::MineNewest { mine, waits, to_do }, Loaded::Safehouses(newest)) => {
+                let mine = my_mail(mine, waits, to_do, newest, self.config.newest_of_mine);
                 Step::done(Answer::Mine(Ok(mine)))
             }
             (stage, _) => Step::done(stage.failed(&MailStoreError::Unavailable {
@@ -510,17 +539,21 @@ impl WalkieTalkie {
                 Step::Done(Answer::Sent(Ok(sent)), said)
             }
             (Stage::KeepRead { checking, checked }, Ok(())) => {
+                let session = match &checking.holder {
+                    Holder::Me => None,
+                    Holder::Session { id } => Some(id),
+                };
                 let events = checked.messages.iter();
                 let events = events.map(|handed| {
                     Output::Event(WalkieTalkieEvent::MessageHandedOver {
                         message: handed.message.id.clone(),
                         to: checked.address.clone(),
-                        session: checking.session.clone(),
+                        session: session.cloned(),
                         at: now,
                     })
                 });
                 let mut said: Vec<_> = events.collect();
-                if checking.session.is_none() {
+                if checking.holder == Holder::Me {
                     said.push(Output::MyMailChanged);
                 }
                 Step::Done(Answer::Checked(Ok(checked)), said)
@@ -555,15 +588,18 @@ impl WalkieTalkie {
             addresses,
         } = sending;
         let to = to.map_err(|error| SendError::Address { error })?;
-        if to == from {
-            return Err(SendError::ToYourself { address: to });
+        let sender = Holder::from(&by);
+        if to.holder == sender {
+            return Err(SendError::ToYourself {
+                address: to.address,
+            });
         }
         let goes_on = match &message.within {
             None => None,
             Some(id) => {
                 let last = found.within.as_ref().and_then(|safehouse| {
                     let mut messages = safehouse.messages().rev();
-                    let last = messages.find(|it| by == Writer::Me || it.concerns(&from))?;
+                    let last = messages.find(|it| by == Writer::Me || it.concerns(&sender))?;
                     Some((safehouse, last.id.clone()))
                 });
                 Some(last.ok_or_else(|| SendError::NoSuchSafehouse {
@@ -571,8 +607,7 @@ impl WalkieTalkie {
                 })?)
             }
         };
-        let mut mailbox = found.mailbox.unwrap_or_else(|| Mailbox::empty(to.clone()));
-        let me = addresses.my_address();
+        let mut mailbox = (found.mailbox).unwrap_or_else(|| Mailbox::empty(to.holder.clone()));
         if let Writer::Session { id } = &by {
             let most = self.config.messages_in_a_safehouse;
             if (found.within.as_ref()).is_some_and(|safehouse| safehouse.count() >= most) {
@@ -583,14 +618,17 @@ impl WalkieTalkie {
             if mailbox.entries().len() >= most {
                 mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
             }
-            if to != me && mailbox.entries().len() >= most {
-                return Err(SendError::MailboxFull { address: to, most });
+            if to.holder != Holder::Me && mailbox.entries().len() >= most {
+                return Err(SendError::MailboxFull {
+                    address: to.address,
+                    most,
+                });
             }
         }
-        let is_mine = from == me
-            || to == me
+        let is_mine = sender == Holder::Me
+            || to.holder == Holder::Me
             || (found.within.as_ref())
-                .is_some_and(|safehouse| safehouse.messages().any(|it| it.concerns(&me)));
+                .is_some_and(|safehouse| safehouse.messages().any(|it| it.concerns(&Holder::Me)));
         let book = match found.book {
             Some(book) => book.next(),
             None => MailBook {
@@ -602,7 +640,8 @@ impl WalkieTalkie {
             id: MessageId::new(book.mark.clone(), book.last),
             from,
             by: by.clone(),
-            to,
+            to: to.address,
+            holder: to.holder,
             typed_to: Some(message.to),
             body: message.body,
             request: message.request,
@@ -764,28 +803,21 @@ impl WalkieTalkie {
     ) -> Step {
         match self.listing(actor, addresses, list) {
             Ok(listing) => {
-                let address = listing.of.clone();
-                Step::Load(
-                    Box::new(Stage::ToList(listing)),
-                    Wanted::Mailbox { address },
-                )
+                let of = listing.of.clone();
+                Step::Load(Box::new(Stage::ToList(listing)), Wanted::Mailboxes { of })
             }
             Err(error) => Step::done(Answer::Listed(Err(error))),
         }
     }
 
-    fn mine_newest(&self, mailbox: Mailbox, waits: Waits, to_do: Vec<InList>) -> Step {
+    fn mine_newest(&self, mine: MyMailbox, waits: Waits, to_do: Vec<InList>) -> Step {
         let filter = ListFilter {
-            of: mailbox.address().clone(),
+            of: MailOf::Holder(Holder::Me),
             among: Among::All,
             // Those with something to do may be among the newest.
             most: self.config.newest_of_mine.saturating_add(to_do.len()),
         };
-        let stage = Stage::MineNewest {
-            mailbox,
-            waits,
-            to_do,
-        };
+        let stage = Stage::MineNewest { mine, waits, to_do };
         Step::Load(Box::new(stage), Wanted::Safehouses { filter })
     }
 
@@ -799,29 +831,37 @@ impl WalkieTalkie {
             NoSender::NoAddress => ListError::NoAddress,
             NoSender::AddressesNotKnown { reason } => ListError::AddressesNotKnown { reason },
         })?;
-        let (of, missing) = match list.of {
-            Whose::Own => (own, None),
+        let holder = holder(&actor);
+        let (address, of, missing) = match list.of {
+            Whose::Own => (own, MailOf::Holder(holder), None),
             Whose::Of { address, near } => {
                 let book = addresses.map_err(|error| ListError::AddressesNotKnown {
                     reason: error.reason,
                 })?;
                 let near = workspace_of(&own).or(near);
-                let (of, missing) = match book.find(&address, near.as_ref()) {
-                    Ok(of) => (of, None),
+                let (address, missing) = match book.find(&address, near.as_ref()) {
+                    Ok(address) => (address, None),
                     Err(error) => match book.in_full(&address) {
-                        Some(of) => (of, Some(error)),
+                        Some(address) => (address, Some(error)),
                         None => return Err(ListError::Address { error }),
                     },
                 };
-                match actor {
-                    Actor::Session { .. } if of != own => {
-                        return Err(ListError::NotYours { address: of });
-                    }
-                    Actor::Session { .. } | Actor::Me => (of, missing),
+                if address == own {
+                    (address, MailOf::Holder(holder), None)
+                } else if holder == Holder::Me {
+                    let now = book.holder_at(&address);
+                    let of = MailOf::Address {
+                        address: address.clone(),
+                        now,
+                    };
+                    (address, of, missing)
+                } else {
+                    return Err(ListError::NotYours { address });
                 }
             }
         };
         Ok(Listing {
+            address,
             of,
             only: list.only,
             most: list.most.min(self.config.listed),
@@ -841,7 +881,11 @@ impl Stage {
                     reason,
                 }))
             }
-            Self::ToSend(Sending {
+            Self::ToFind(Sending {
+                message: SendMessage { request, .. },
+                ..
+            })
+            | Self::ToSend(Sending {
                 message: SendMessage { request, .. },
                 ..
             })
@@ -882,11 +926,8 @@ fn address_of(
     }
 }
 
-fn session_of(actor: Actor) -> Option<SessionId> {
-    match actor {
-        Actor::Me => None,
-        Actor::Session { id, .. } => Some(id),
-    }
+fn holder(actor: &Actor) -> Holder {
+    Holder::from(&writer(actor))
 }
 
 /// The workspace that the short forms of `address` start from.
@@ -945,9 +986,9 @@ fn send_new(unsent: Unsent) -> Step {
     };
     let near = workspace_of(&from).or_else(|| message.near.clone());
     let to = recipient(&addresses, &message.to, near.as_ref());
-    let wanted = Wanted::ToSend {
-        to: to.as_ref().ok().cloned(),
-        within: message.within.clone(),
+    let absent = match &to {
+        Ok(_) => None,
+        Err(_) => addresses.absent(&message.to, near.as_ref()),
     };
     let sending = Sending {
         message,
@@ -956,7 +997,34 @@ fn send_new(unsent: Unsent) -> Step {
         to,
         addresses,
     };
+    match absent {
+        Some(address) => Step::Load(
+            Box::new(Stage::ToFind(sending)),
+            Wanted::HoldersAt { address },
+        ),
+        None => load_to_send(sending),
+    }
+}
+
+fn load_to_send(sending: Sending) -> Step {
+    let wanted = Wanted::ToSend {
+        to: sending.to.as_ref().ok().map(|to| to.holder.clone()),
+        within: sending.message.within.clone(),
+    };
     Step::Load(Box::new(Stage::ToSend(sending)), wanted)
+}
+
+/// Sends to the last one of those who had the address `before`, when that session is called something else now.
+fn find_renamed(sending: Sending, before: &[Holder]) -> Step {
+    let renamed = before.last().and_then(|holder| {
+        let address = sending.addresses.address_of(holder)?;
+        let holder = holder.clone();
+        Some(Recipient { holder, address })
+    });
+    load_to_send(Sending {
+        to: renamed.map_or(sending.to, Ok),
+        ..sending
+    })
 }
 
 /// Whom mail to `typed` is for. A workspace has no session yet that gets its mail.
@@ -964,13 +1032,16 @@ fn recipient(
     addresses: &AddressBook,
     typed: &str,
     near: Option<&WorkspaceAddress>,
-) -> Result<Address, FindAddressError> {
-    match addresses.find(typed, near)? {
-        Address::Workspace { workspace } => Err(FindAddressError::Unknown {
+) -> Result<Recipient, FindAddressError> {
+    let address = addresses.find(typed, near)?;
+    match addresses.holder_at(&address) {
+        Some(holder) => Ok(Recipient { holder, address }),
+        None => Err(FindAddressError::Unknown {
             address: typed.to_owned(),
-            nearest: addresses.sessions_in(&workspace),
+            nearest: workspace_of(&address)
+                .map(|workspace| addresses.sessions_in(&workspace))
+                .unwrap_or_default(),
         }),
-        address => Ok(address),
     }
 }
 
@@ -1041,14 +1112,15 @@ fn begin_check(
             return refused(CheckError::AddressesNotKnown { reason });
         }
     };
+    let holder = holder(&actor);
     let checking = Checking {
         check,
-        address: address.clone(),
-        session: session_of(actor),
+        address,
+        holder: holder.clone(),
     };
     Step::Load(
         Box::new(Stage::ToCheck(checking)),
-        Wanted::Mailbox { address },
+        Wanted::Mailbox { holder },
     )
 }
 
@@ -1068,20 +1140,33 @@ fn characters_of(handed: &HandedMessage) -> usize {
     around + printed(message.subject.as_str()) + printed(message.body.as_str()) + options
 }
 
-fn list(listing: Listing, mailbox: Mailbox) -> Step {
-    let holds = |only: &Only, id: &SafehouseId| {
-        let mut entries = mailbox.entries().iter().filter(|it| it.safehouse == *id);
-        entries.any(|entry| match only {
-            Only::Unread => entry.read == Read::Unread,
-            Only::Waiting => entry.waits(),
-        })
+/// What is left to do in the safehouses of `mailboxes`.
+fn left_in<'a>(mailboxes: impl IntoIterator<Item = &'a Mailbox>) -> Left {
+    let mut left = Left::new();
+    for entry in mailboxes.into_iter().flat_map(Mailbox::entries) {
+        let left = left.entry(entry.safehouse.clone()).or_default();
+        left.unread += usize::from(entry.read == Read::Unread);
+        left.waits |= entry.waits();
+        let is_older = (left.open_question.as_ref()).is_none_or(|(at, _)| entry.position < *at);
+        if entry.wants == Wants::AnAnswer && is_older {
+            left.open_question = Some((entry.position, entry.message.clone()));
+        }
+    }
+    left
+}
+
+fn list(listing: Listing, mailboxes: &[Mailbox]) -> Step {
+    let left = left_in(mailboxes);
+    let holds = |only: &Only, left: &LeftIn| match only {
+        Only::Unread => left.unread > 0,
+        Only::Waiting => left.waits,
     };
     let among = if listing.only.is_empty() {
         Among::All
     } else {
-        let ids = mailbox.entries().iter().map(|it| &it.safehouse);
-        let ids = ids.filter(|id| listing.only.iter().all(|only| holds(only, id)));
-        Among::Only(ids.cloned().collect())
+        let asked = left.iter();
+        let asked = asked.filter(|(_, left)| listing.only.iter().all(|only| holds(only, left)));
+        Among::Only(asked.map(|(id, _)| id.clone()).collect())
     };
     let is_none = matches!(&among, Among::Only(ids) if ids.is_empty());
     let filter = if is_none {
@@ -1100,7 +1185,7 @@ fn list(listing: Listing, mailbox: Mailbox) -> Step {
     };
     let stage = Stage::List {
         listing,
-        mailbox,
+        left,
         among,
     };
     Step::Load(Box::new(stage), Wanted::Safehouses { filter })
@@ -1108,7 +1193,7 @@ fn list(listing: Listing, mailbox: Mailbox) -> Step {
 
 fn listed(
     listing: Listing,
-    mailbox: &Mailbox,
+    left: &Left,
     among: &Among,
     kept: Vec<InList>,
 ) -> Result<ListedSafehouses, ListError> {
@@ -1130,12 +1215,12 @@ fn listed(
     let mut unreadable = Vec::new();
     for place in kept {
         match place {
-            InList::Safehouse(safehouse) => safehouses.push(in_mailbox(mailbox, safehouse)),
+            InList::Safehouse(safehouse) => safehouses.push(with_left(left, safehouse)),
             InList::Unreadable { id } => unreadable.push(id),
         }
     }
     Ok(ListedSafehouses {
-        of: listing.of,
+        of: listing.address,
         safehouses,
         unreadable,
         more,
@@ -1149,30 +1234,23 @@ fn id_of(place: &InList) -> &SafehouseId {
     }
 }
 
-/// `safehouse` as whoever has `mailbox` has it.
-fn in_mailbox(mailbox: &Mailbox, safehouse: KeptSafehouse) -> ListedSafehouse {
-    let entries = || {
-        let entries = mailbox.entries().iter();
-        entries.filter(|it| it.safehouse == safehouse.id)
-    };
-    let unread = entries().filter(|it| it.read == Read::Unread).count();
-    let open = entries().find(|it| it.wants == Wants::AnAnswer);
+/// `safehouse` with what is `left` to do in it.
+fn with_left(left: &Left, safehouse: KeptSafehouse) -> ListedSafehouse {
+    let left = left.get(&safehouse.id);
+    let open = left.and_then(|it| it.open_question.as_ref());
     ListedSafehouse {
-        unread,
-        open_question: open.map(|it| it.message.clone()),
+        unread: left.map_or(0, |it| it.unread),
+        open_question: open.map(|(_, message)| message.clone()),
         safehouse,
     }
 }
 
 fn begin_mine(addresses: Result<AddressBook, AddressesError>) -> Step {
     match addresses {
-        Ok(addresses) => {
-            let address = addresses.my_address();
-            Step::Load(
-                Box::new(Stage::ToMine { addresses }),
-                Wanted::Mailbox { address },
-            )
-        }
+        Ok(addresses) => Step::Load(
+            Box::new(Stage::ToMine { addresses }),
+            Wanted::Mailbox { holder: Holder::Me },
+        ),
         Err(AddressesError { reason }) => {
             Step::done(Answer::Mine(Err(MyMailError::AddressesNotKnown { reason })))
         }
@@ -1183,13 +1261,17 @@ fn mine_that_wait(addresses: &AddressBook, mailbox: Mailbox) -> Step {
     let entries = mailbox.entries().iter();
     let waits = entries.filter(|it| it.waits() && !addresses.is_gone(&it.from));
     let ids = waits.map(|it| it.message.clone()).collect();
+    let mine = MyMailbox {
+        me: addresses.my_address(),
+        mailbox,
+    };
     Step::Load(
-        Box::new(Stage::MineThatWait { mailbox }),
+        Box::new(Stage::MineThatWait { mine }),
         Wanted::Summaries { ids },
     )
 }
 
-fn mine_to_do(mailbox: Mailbox, summaries: Vec<LoadedSummary>) -> Step {
+fn mine_to_do(mine: MyMailbox, summaries: Vec<LoadedSummary>) -> Step {
     let mut waits = Waits {
         messages: Vec::new(),
         unreadable: BTreeSet::new(),
@@ -1198,28 +1280,29 @@ fn mine_to_do(mailbox: Mailbox, summaries: Vec<LoadedSummary>) -> Step {
         match summary {
             LoadedSummary::Read(summary) => waits.messages.push(summary),
             LoadedSummary::Unreadable { id } => {
-                let entry = mailbox.entries().iter().find(|it| it.message == id);
+                let mut entries = mine.mailbox.entries().iter();
+                let entry = entries.find(|it| it.message == id);
                 waits
                     .unreadable
                     .extend(entry.map(|it| it.safehouse.clone()));
             }
         }
     }
-    let entries = mailbox.entries().iter();
+    let entries = mine.mailbox.entries().iter();
     let ids: BTreeSet<_> = entries.map(|it| it.safehouse.clone()).collect();
     let filter = ListFilter {
-        of: mailbox.address().clone(),
+        of: MailOf::Holder(Holder::Me),
         most: ids.len(),
         among: Among::Only(ids),
     };
     Step::Load(
-        Box::new(Stage::MineToDo { mailbox, waits }),
+        Box::new(Stage::MineToDo { mine, waits }),
         Wanted::Safehouses { filter },
     )
 }
 
 fn my_mail(
-    mailbox: &Mailbox,
+    mine: MyMailbox,
     waits: Waits,
     to_do: Vec<InList>,
     newest: Vec<InList>,
@@ -1227,16 +1310,17 @@ fn my_mail(
 ) -> MyMail {
     let ids: BTreeSet<_> = to_do.iter().map(|it| id_of(it).clone()).collect();
     let others = newest.into_iter().filter(|it| !ids.contains(id_of(it)));
+    let left = left_in([&mine.mailbox]);
     let mut mine = MyMail {
-        me: mailbox.address().clone(),
-        unread: mailbox.unread().count(),
+        unread: mine.mailbox.unread().count(),
+        me: mine.me,
         waits: waits.messages,
         safehouses: Vec::new(),
         unreadable: waits.unreadable,
     };
     for place in to_do.into_iter().chain(others.take(most)) {
         match place {
-            InList::Safehouse(safehouse) => mine.safehouses.push(in_mailbox(mailbox, safehouse)),
+            InList::Safehouse(safehouse) => mine.safehouses.push(with_left(&left, safehouse)),
             InList::Unreadable { id } => drop(mine.unreadable.insert(id)),
         }
     }
@@ -1251,7 +1335,7 @@ fn begin_read(
     let reader = match actor {
         Actor::Me => Reader::Everything,
         Actor::Session { .. } => match address_of(&actor, &addresses) {
-            Ok(address) => Reader::One(address),
+            Ok(_) => Reader::One(holder(&actor)),
             Err(NoSender::NoAddress) => {
                 return Step::done(Answer::Read(Err(ReadError::NoAddress)));
             }
@@ -1280,7 +1364,7 @@ fn read(
     let safehouse = safehouse.ok_or_else(not_found)?;
     let sees = |message: &&Message| match reader {
         Reader::Everything => true,
-        Reader::One(address) => message.concerns(address),
+        Reader::One(holder) => message.concerns(holder),
     };
     let messages: Vec<_> = safehouse.messages().filter(sees).cloned().collect();
     let is_there = match named {

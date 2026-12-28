@@ -54,6 +54,24 @@ pub(crate) const STEPS: &[Step] = &[
             MAILBOXES,
         ],
     },
+    Step {
+        version: 7,
+        // Whose the mail of before is was not kept with it, only what they were called then. The next session with that
+        // name would read it, so it is let go: the copy that is made before this step has it. The book stays, so no
+        // number is given twice.
+        statements: &[
+            "DROP TABLE mail_messages",
+            "DROP TABLE mailboxes",
+            MAIL_MESSAGES_WITH_HOLDER,
+            "CREATE INDEX mail_messages_by_id ON mail_messages (id)",
+            "CREATE INDEX mail_messages_by_safehouse ON mail_messages (safehouse)",
+            "CREATE INDEX mail_messages_by_request ON mail_messages (writer, request)",
+            "CREATE INDEX mail_messages_by_holder ON mail_messages (holder)",
+            "CREATE INDEX mail_messages_by_sender ON mail_messages (sender)",
+            "CREATE INDEX mail_messages_by_recipient ON mail_messages (recipient)",
+            MAILBOXES_OF_HOLDERS,
+        ],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -154,6 +172,27 @@ const MAIL_MESSAGES: &str = "CREATE TABLE mail_messages (
 /// The document of each mailbox, under its address.
 const MAILBOXES: &str = "CREATE TABLE mailboxes (
     address TEXT PRIMARY KEY,
+    mailbox TEXT NOT NULL
+)";
+
+/// [`MAIL_MESSAGES`] with whose mailbox each went to, which stays the same when their address changes. `writer` and
+/// `holder` are `me`, or `session:` and its ID; `sender` and `recipient` are what they were called.
+const MAIL_MESSAGES_WITH_HOLDER: &str = "CREATE TABLE mail_messages (
+    position INTEGER PRIMARY KEY,
+    id TEXT NOT NULL,
+    safehouse TEXT NOT NULL,
+    writer TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    holder TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    request TEXT NOT NULL,
+    message TEXT NOT NULL,
+    body TEXT NOT NULL
+)";
+
+/// The document of each mailbox, under its holder.
+const MAILBOXES_OF_HOLDERS: &str = "CREATE TABLE mailboxes (
+    holder TEXT PRIMARY KEY,
     mailbox TEXT NOT NULL
 )";
 

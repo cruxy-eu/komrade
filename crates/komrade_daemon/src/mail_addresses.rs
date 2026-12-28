@@ -1,11 +1,11 @@
 //! Which addresses there are: what the fleet, the workspaces and the sessions know, as the mail asks for it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use komrade_control_server::FeatureServer;
 use komrade_fleet_server::FleetServer;
-use komrade_kernel::{ProjectName, SessionAddress, SessionName, WorkspaceAddress};
+use komrade_kernel::{ProjectName, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, Ended, KnownProject, KnownWorkspace, KnownWorkspaces,
     Stands,
@@ -67,12 +67,12 @@ fn being_read() -> KnownWorkspaces {
 /// The workspaces of each project of `tree`, each with those of `sessions` that are in it.
 fn known_workspaces(
     tree: &Tree,
-    sessions: BTreeSet<SessionAddress>,
+    sessions: BTreeMap<SessionAddress, SessionId>,
 ) -> BTreeMap<ProjectName, KnownWorkspaces> {
-    let mut within: BTreeMap<WorkspaceAddress, BTreeSet<SessionName>> = BTreeMap::new();
-    for address in sessions {
+    let mut within = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for (address, id) in sessions {
         let names = within.entry(address.workspace).or_default();
-        names.insert(address.session);
+        names.insert(address.session, id);
     }
     let known = |project: &ProjectTree| match &project.status {
         ProjectStatus::Ready => {
@@ -92,7 +92,7 @@ fn known_workspaces(
 
 fn list(
     contents: &Contents,
-    sessions: &mut BTreeMap<WorkspaceAddress, BTreeSet<SessionName>>,
+    sessions: &mut BTreeMap<WorkspaceAddress, BTreeMap<SessionName, SessionId>>,
     known: &mut Vec<KnownWorkspace>,
 ) {
     let readable = contents.workspaces.iter();
@@ -167,7 +167,8 @@ mod tests {
         .unwrap();
         let sessions = ["claude@kp/0.19/api", "shell@kp/0.19/api", "claude@kp/torn"];
 
-        let known = known_workspaces(&tree, sessions.map(|it| it.parse().unwrap()).into());
+        let sessions = sessions.map(|it| (it.parse().unwrap(), format!("the ID of {it}").into()));
+        let known = known_workspaces(&tree, sessions.into());
 
         let is_not_read = |project: &str| {
             matches!(
@@ -180,7 +181,11 @@ mod tests {
             panic!("the project was read")
         };
         let said = workspaces.iter().map(|it| {
-            let sessions: Vec<_> = it.sessions.iter().map(SessionName::as_str).collect();
+            for (name, id) in &it.sessions {
+                let address = format!("{name}@{}", it.address);
+                assert_eq!(id.to_string(), format!("the ID of {address}"));
+            }
+            let sessions: Vec<_> = it.sessions.keys().map(SessionName::as_str).collect();
             (it.address.to_string(), it.stands, sessions.join(" "))
         });
         let expected = [

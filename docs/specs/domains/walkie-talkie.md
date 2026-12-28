@@ -83,8 +83,8 @@ There is no heartbeat, because silence never proves anything: see [supervision](
 
 ## Mailbox
 
-A mailbox holds the mail of one address: what it received, and whether each message was read.
-Every address has one.
+A mailbox holds the mail of one holder, a session or me: what they received, and whether each message was read.
+Each has one, and an address is what they are called now.
 
 | Address | Its mailbox lives on | Written by |
 |---|---|---|
@@ -99,8 +99,14 @@ Every address has one.
 - **My mailbox is the sum of its parts.**
   Each hub and each home keeps what was sent to me from there, and HQ follows every one of them.
   "What waits for me" is their merge: see [questions](#a-question-and-its-answer).
+- **A mailbox belongs to its session, and not to the address of it.**
+  A session that is renamed keeps its mail, its safehouses and the questions that wait for it.
+  The next session with that name has none of it: it neither checks, lists nor reads what the one before sent or received.
+- **Mail to a former name reaches the session that was renamed**, as long as no other session has that name.
+  The answer to `send` says the address that it has now.
 - **A mailbox outlives the session it belongs to.**
-  A session that ended keeps its address and its mail, and an agent that starts in a session of that name again finds it.
+  What a session that ended did not read stays kept, and I alone see it, with `komrade radio list --address`.
+  No session gets it, also not one of the same name.
   What an [address](workspaces.md#address) reaches when it no longer exists is the workspaces' matter.
 - **A session with no agent keeps its mail.**
   The mail waits until an agent starts there, and the agent is told at its start.
@@ -338,15 +344,15 @@ Nothing is ever removed.
 | | |
 |---|---|
 | **Root** | `Mailbox` |
-| **Identifier** | Its `Address`, on the daemon that keeps it. |
+| **Identifier** | Its `Holder`, on the daemon that keeps it: me, or a session by its ID. |
 | **Entities** | An `Entry` for each message to it with which something is left to do: it is unread, or it is a question that nobody answered. |
-| **Value objects** | `Address`, `MessageId`, `SafehouseId`, whether an entry is read, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
+| **Value objects** | `Holder`, `MessageId`, `SafehouseId`, whether an entry is read, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
 
 Invariants:
 
 - **A message with no entry was read.**
-  So a mailbox stays small, however much an address received, and one that cannot be read is an error and never an empty one.
-  What an address received stays known, because a message names its recipient.
+  So a mailbox stays small, however much its holder received, and one that cannot be read is an error and never an empty one.
+  What a holder received stays known, because a message names the holder next to the address that they had then.
 - A message is received once, whatever the number of times it was handed over.
 - Only this mailbox writes whether its messages were read.
 - The entries are in the order in which the messages were kept, never by the clock.
@@ -387,13 +393,13 @@ Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and
 |---|---|
 | `send` | A note, a question or an escalation, to a session or to me, in a new safehouse or in one that the sender is in. |
 | `check` | Whole, for a session and for me. |
-| `safehouses` | Whole. I also list those of any other address, and an address that is gone still has its mail. |
+| `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
 | Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
 | `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |
-| A session that is renamed | Its mail stays at its old address, and it neither lists nor reads its former safehouses. The next session that gets the old name reads that mail, as if it were its own. Mail that follows a rename comes with [the next part](../plan.md#b2-mail). |
+| A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |
 
 ## Decided and open

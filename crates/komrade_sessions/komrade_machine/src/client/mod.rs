@@ -383,11 +383,11 @@ impl<C: Context> Client<C> {
         handed::session_kept(&self.context, self.places(), id).await
     }
 
-    /// The address of each session that is kept and has one. Neither tmux nor a disk is asked.
+    /// The address of each session that is kept and has one, with its ID. Neither tmux nor a disk is asked.
     pub async fn addresses_kept(
         &self,
     ) -> std::result::Result<
-        std::collections::BTreeSet<komrade_kernel::SessionAddress>,
+        std::collections::BTreeMap<komrade_kernel::SessionAddress, komrade_session::SessionId>,
         komrade_session::SessionStoreError,
     > {
         handed::addresses_kept(&self.context, self.places()).await

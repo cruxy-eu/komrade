@@ -997,10 +997,10 @@ pub(crate) mod tests {
         async fn addresses(
             &self,
         ) -> Result<
-            BTreeSet<komrade_kernel::SessionAddress>,
+            BTreeMap<komrade_kernel::SessionAddress, SessionId>,
             komrade_sessions_server::ListSessionsError,
         > {
-            Ok(BTreeSet::new())
+            Ok(BTreeMap::new())
         }
 
         async fn start(

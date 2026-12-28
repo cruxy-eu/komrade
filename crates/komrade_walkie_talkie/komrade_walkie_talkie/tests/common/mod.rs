@@ -10,21 +10,26 @@ use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, Answer, Body, CheckError, CheckMail, CheckedMail, Ended,
     Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses,
-    ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailStore,
-    MailStoreError, MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError, ReadSafehouse,
-    Reference, Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then,
-    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf,
+    MailStore, MailStoreError, MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError,
+    ReadSafehouse, Reference, Request, RequestId, Says, SendError, SendMessage, Sent, Stands,
+    Subject, Then, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
 pub const MAIN: &str = "claude@kp/0.19/main";
 pub const REVIEWER: &str = "reviewer@kp/0.19/main";
 
+/// The ID of each session is the address that it has here, as [`agent`] has it.
 pub fn workspace(address: &str, stands: Stands, sessions: &[&str]) -> KnownWorkspace {
+    let sessions = sessions.iter().map(|name| {
+        let id = format!("{name}@{address}");
+        (name.parse().unwrap(), id.into())
+    });
     KnownWorkspace {
         address: address.parse().unwrap(),
         stands,
-        sessions: sessions.iter().map(|it| it.parse().unwrap()).collect(),
+        sessions: sessions.collect(),
     }
 }
 
@@ -164,7 +169,7 @@ impl Mail {
             ticket,
             actor,
             addresses: self.addresses.clone(),
-            request,
+            request: Box::new(request),
         };
         (ticket, self.walkie_talkie.handle(input, self.now))
     }
@@ -287,7 +292,23 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
                 None => None,
             },
         })),
-        Wanted::Mailbox { address } => Loaded::Mailbox(store.mailbox(&address).await?),
+        Wanted::HoldersAt { address } => Loaded::Holders(store.holders_at(&address).await?),
+        Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
+        Wanted::Mailboxes { of } => {
+            let holders = match of {
+                MailOf::Holder(holder) => vec![holder],
+                MailOf::Address { address, now } => {
+                    let mut holders = store.holders_at(&address).await?;
+                    holders.extend(now.filter(|now| !holders.contains(now)));
+                    holders
+                }
+            };
+            let mut mailboxes = Vec::new();
+            for holder in holders {
+                mailboxes.push(store.mailbox(&holder).await?);
+            }
+            Loaded::Mailboxes(mailboxes)
+        }
         Wanted::Messages { ids } => {
             let mut messages = Vec::new();
             for id in ids {

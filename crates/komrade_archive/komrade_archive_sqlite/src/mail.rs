@@ -1,12 +1,12 @@
 //! The mail of a daemon, in the tables `mail_book`, `mail_messages` and `mailboxes`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
-    Mailbox, Message, MessageSummary, NewMessage, RequestId, Safehouse, Writer,
+    Among, Holder, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
+    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, RequestId, Safehouse, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -19,7 +19,7 @@ use crate::{kept_mailbox, kept_message};
 const ROW: i64 = 1;
 
 /// The columns of a [`MessageRow`], in its order.
-const COLUMNS: &str = "id, safehouse, sender, message, writer, recipient, request, body";
+const COLUMNS: &str = "id, safehouse, sender, message, writer, recipient, holder, request, body";
 
 /// The columns of a [`SummaryRow`], in its order, which are the first ones of [`COLUMNS`].
 const SUMMARY_COLUMNS: &str = "id, safehouse, sender, message";
@@ -84,8 +84,9 @@ async fn rows(
             summary: summary_row(&row)?,
             writer: text(&row, 4)?,
             recipient: text(&row, 5)?,
-            request: text(&row, 6)?,
-            body: text(&row, 7)?,
+            holder: text(&row, 6)?,
+            request: text(&row, 7)?,
+            body: text(&row, 8)?,
         });
     }
     Ok(messages)
@@ -181,25 +182,50 @@ impl MailStore for SqliteMailStore {
         request: &RequestId,
     ) -> Result<Option<Message>, MailStoreError> {
         let connection = self.database.connect().map_err(failed)?;
-        let values = vec![kept_message::write_writer(by), request.to_string()];
+        let writer = kept_message::write_holder(&Holder::from(by));
+        let values = vec![writer, request.to_string()];
         let rows = rows(&connection, "writer = ?1 AND request = ?2", values).await?;
         rows.first().map(read).transpose()
     }
 
-    async fn mailbox(&self, address: &Address) -> Result<Mailbox, MailStoreError> {
+    async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let mut rows = connection
             .query(
-                "SELECT mailbox FROM mailboxes WHERE address = ?1",
-                [address.to_string()],
+                "SELECT mailbox FROM mailboxes WHERE holder = ?1",
+                [kept_message::write_holder(holder)],
             )
             .await
             .map_err(failed)?;
         let Some(row) = rows.next().await.map_err(failed)? else {
-            return Ok(Mailbox::empty(address.clone()));
+            return Ok(Mailbox::empty(holder.clone()));
         };
-        kept_mailbox::read(address.clone(), &text(&row, 0)?)
-            .map_err(|error| unreadable(format!("the mailbox of `{address}`"), error))
+        kept_mailbox::read(holder.clone(), &text(&row, 0)?)
+            .map_err(|error| unreadable(format!("the mailbox of {holder}"), error))
+    }
+
+    async fn holders_at(&self, address: &Address) -> Result<Vec<Holder>, MailStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let mut last = BTreeMap::new();
+        for (who, called) in [("writer", "sender"), ("holder", "recipient")] {
+            let query = format!(
+                "SELECT {who}, MAX(position) FROM mail_messages WHERE {called} = ?1 GROUP BY {who}"
+            );
+            let rows = connection.query(&query, [address.to_string()]).await;
+            let mut rows = rows.map_err(failed)?;
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                let (who, position) = (text(&row, 0)?, number(&row, 1)?);
+                let Some(holder) = kept_message::read_holder(&who) else {
+                    tracing::warn!("somebody that this build does not know had mail at an address");
+                    continue;
+                };
+                let last = last.entry(holder).or_insert(position);
+                *last = position.max(*last);
+            }
+        }
+        let mut holders: Vec<_> = last.into_iter().collect();
+        holders.sort_by_key(|(_, position)| *position);
+        Ok(holders.into_iter().map(|(holder, _)| holder).collect())
     }
 
     async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
@@ -255,21 +281,33 @@ struct Spans {
     last: i64,
 }
 
-/// The safehouses in which `address` sent or received a message, the one with the newest message first.
-async fn safehouses_of(
-    connection: &Connection,
-    address: &Address,
-) -> Result<Vec<Spans>, MailStoreError> {
-    let mut rows = connection
-        .query(
-            "SELECT safehouse, COUNT(*), MIN(position), MAX(position) AS newest FROM mail_messages \
-             WHERE safehouse IN (SELECT safehouse FROM mail_messages WHERE sender = ?1 \
-             UNION SELECT safehouse FROM mail_messages WHERE recipient = ?1) \
-             GROUP BY safehouse ORDER BY newest DESC",
-            [address.to_string()],
-        )
-        .await
-        .map_err(failed)?;
+/// The safehouses with mail that is `of` somebody, the one with the newest message first.
+async fn safehouses_of(connection: &Connection, of: &MailOf) -> Result<Vec<Spans>, MailStoreError> {
+    let (address, holder) = match of {
+        MailOf::Holder(holder) => (None, Some(holder)),
+        MailOf::Address { address, now } => (Some(address), now.as_ref()),
+    };
+    let named = [
+        ("sender", address.map(ToString::to_string)),
+        ("recipient", address.map(ToString::to_string)),
+        ("writer", holder.map(kept_message::write_holder)),
+        ("holder", holder.map(kept_message::write_holder)),
+    ];
+    let (mut among, mut values) = (Vec::new(), Vec::new());
+    for (column, value) in named {
+        let Some(value) = value else { continue };
+        values.push(value);
+        among.push(format!(
+            "SELECT safehouse FROM mail_messages WHERE {column} = ?{}",
+            values.len()
+        ));
+    }
+    let query = format!(
+        "SELECT safehouse, COUNT(*), MIN(position), MAX(position) AS newest FROM mail_messages \
+         WHERE safehouse IN ({}) GROUP BY safehouse ORDER BY newest DESC",
+        among.join(" UNION ")
+    );
+    let mut rows = connection.query(&query, values).await.map_err(failed)?;
     let mut safehouses = Vec::new();
     while let Some(row) = rows.next().await.map_err(failed)? {
         safehouses.push(Spans {
@@ -332,9 +370,9 @@ async fn keep(connection: &Connection, changes: &MailChanges) -> Result<(), Mail
         let document = kept_mailbox::write(mailbox).map_err(failed)?;
         connection
             .execute(
-                "INSERT INTO mailboxes (address, mailbox) VALUES (?1, ?2) \
-                 ON CONFLICT(address) DO UPDATE SET mailbox = excluded.mailbox",
-                [mailbox.address().to_string(), document],
+                "INSERT INTO mailboxes (holder, mailbox) VALUES (?1, ?2) \
+                 ON CONFLICT(holder) DO UPDATE SET mailbox = excluded.mailbox",
+                [kept_message::write_holder(mailbox.holder()), document],
             )
             .await
             .map_err(failed)?;
@@ -363,7 +401,7 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
     connection
         .execute(
             &format!(
-                "INSERT INTO mail_messages (position, {COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                "INSERT INTO mail_messages (position, {COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
             ),
             (
                 position,
@@ -373,6 +411,7 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
                 row.summary.message,
                 row.writer,
                 row.recipient,
+                row.holder,
                 row.request,
                 row.body,
             ),
@@ -398,6 +437,7 @@ mod tests {
                 id: "a1b2c3d4".into(),
             },
             to: "tom".parse().unwrap(),
+            holder: Holder::Me,
             typed_to: Some("tom".to_owned()),
             kind: Kind::Note,
             subject: Subject::new("The port").unwrap(),
@@ -453,7 +493,7 @@ mod tests {
         write(store, "DROP TABLE mailboxes").await;
 
         let second = MailChanges {
-            mailboxes: vec![Mailbox::empty("tom".parse().unwrap())],
+            mailboxes: vec![Mailbox::empty(Holder::Me)],
             ..note(2)
         };
         let refused = store.save(&second).await;
@@ -482,20 +522,19 @@ mod tests {
         .await;
         write(
             store,
-            "INSERT INTO mailboxes (address, mailbox) VALUES ('tom', '{}')",
+            "INSERT INTO mailboxes (holder, mailbox) VALUES ('me', '{}')",
         )
         .await;
         let is_unreadable = |error: Option<MailStoreError>| {
             matches!(error, Some(MailStoreError::Unreadable { .. }))
         };
 
-        let me: Address = "tom".parse().unwrap();
         let message = store.message(&"msg-7f3a9c-1".parse().unwrap()).await;
         let safehouse = store.safehouse(&"sh-7f3a9c-1".parse().unwrap()).await;
-        let mailbox = store.mailbox(&me).await;
+        let mailbox = store.mailbox(&Holder::Me).await;
         let listed = store
             .list(&ListFilter {
-                of: me,
+                of: MailOf::Holder(Holder::Me),
                 among: Among::All,
                 most: 10,
             })

@@ -1,9 +1,10 @@
-//! What is left to do with the mail of one address.
+//! What is left to do with the mail of one holder.
 
 use std::collections::{BTreeSet, VecDeque};
 
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
+use crate::message::Holder;
 use crate::text::RequestId;
 
 /// Whether the recipient was handed a message.
@@ -58,13 +59,13 @@ pub struct Handed {
     pub messages: Vec<MessageId>,
 }
 
-/// The mailbox of an address: each message to it that is unread or that waits for an answer, in the order in which
+/// The mailbox of its holder: each message to them that is unread or that waits for an answer, in the order in which
 /// they were kept, and what its last requests were handed.
 ///
 /// A message with no entry was read, so a mailbox that cannot be read is never taken for an empty one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mailbox {
-    address: Address,
+    holder: Holder,
     entries: Vec<Entry>,
     checks: VecDeque<Handed>,
 }
@@ -82,10 +83,10 @@ impl Mailbox {
     /// As many requests as a mailbox knows what they were handed.
     pub const KEPT_CHECKS: usize = 8;
 
-    /// The mailbox of `address` before it received anything.
-    pub fn empty(address: Address) -> Self {
+    /// The mailbox of `holder` before it received anything.
+    pub fn empty(holder: Holder) -> Self {
         Self {
-            address,
+            holder,
             entries: Vec::new(),
             checks: VecDeque::new(),
         }
@@ -93,7 +94,7 @@ impl Mailbox {
 
     /// A mailbox as it was kept. Of `checks`, the oldest first, only the last ones stay.
     pub fn kept(
-        address: Address,
+        holder: Holder,
         entries: Vec<Entry>,
         checks: Vec<Handed>,
     ) -> Result<Self, MailboxError> {
@@ -110,7 +111,7 @@ impl Mailbox {
         }
         let mut mailbox = Self {
             entries,
-            ..Self::empty(address)
+            ..Self::empty(holder)
         };
         for handed in checks {
             mailbox.remember(handed);
@@ -118,8 +119,8 @@ impl Mailbox {
         Ok(mailbox)
     }
 
-    pub fn address(&self) -> &Address {
-        &self.address
+    pub fn holder(&self) -> &Holder {
+        &self.holder
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -188,10 +189,6 @@ mod tests {
         }
     }
 
-    fn me() -> Address {
-        "tom".parse().unwrap()
-    }
-
     #[test]
     fn a_message_leaves_once_it_was_read_unless_it_waits_for_an_answer() {
         let entries = vec![
@@ -201,7 +198,7 @@ mod tests {
             entry(4, Read::Unread, Wants::Nothing),
         ];
         let messages: Vec<_> = entries[..3].iter().map(|it| it.message.clone()).collect();
-        let mut mailbox = Mailbox::kept(me(), entries, Vec::new()).unwrap();
+        let mut mailbox = Mailbox::kept(Holder::Me, entries, Vec::new()).unwrap();
         let request = RequestId::new("r-00000001").unwrap();
 
         mailbox.hand_over(request.clone(), messages.clone());
@@ -219,7 +216,7 @@ mod tests {
     #[test]
     fn only_the_last_requests_are_remembered() {
         let request = |number: usize| RequestId::new(&format!("r-0000000{number}")).unwrap();
-        let mut mailbox = Mailbox::empty(me());
+        let mut mailbox = Mailbox::empty(Holder::Me);
 
         for number in 0..9 {
             mailbox.hand_over(request(number), Vec::new());
@@ -233,7 +230,7 @@ mod tests {
     fn a_mailbox_holds_no_message_that_is_done_and_none_out_of_order() {
         let read = entry(1, Read::Read, Wants::Action);
         assert_eq!(
-            Mailbox::kept(me(), vec![read.clone()], Vec::new()),
+            Mailbox::kept(Holder::Me, vec![read.clone()], Vec::new()),
             Err(MailboxError::Done {
                 message: read.message
             })
@@ -243,7 +240,7 @@ mod tests {
             entry(2, Read::Unread, Wants::Nothing),
         );
         assert_eq!(
-            Mailbox::kept(me(), vec![two, one.clone()], Vec::new()),
+            Mailbox::kept(Holder::Me, vec![two, one.clone()], Vec::new()),
             Err(MailboxError::OutOfOrder {
                 message: one.message
             })

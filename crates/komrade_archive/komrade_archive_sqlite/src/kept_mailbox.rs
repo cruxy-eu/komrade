@@ -1,19 +1,19 @@
 //! What the database keeps of a mailbox, as a document of its own, and how it is read back.
 
 use komrade_kernel::{Address, MessageId, SafehouseId};
-use komrade_walkie_talkie::{Entry, Handed, Mailbox, Read, RequestId, Wants};
+use komrade_walkie_talkie::{Entry, Handed, Holder, Mailbox, Read, RequestId, Wants};
 use serde::{Deserialize, Serialize};
 
-/// What is kept under an address is no mailbox that this build reads, or a mailbox could not be written.
+/// What is kept of a holder is no mailbox that this build reads, or a mailbox could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum KeptMailboxError {
     #[error("it is no mailbox: {reason}")]
     NotAMailbox { reason: String },
-    #[error("the mailbox of `{address}` cannot be written: {reason}")]
-    NotWritten { address: Address, reason: String },
+    #[error("the mailbox of {holder} cannot be written: {reason}")]
+    NotWritten { holder: Holder, reason: String },
 }
 
-/// Everything of a mailbox but the address that names it.
+/// Everything of a mailbox but its holder.
 #[derive(Serialize, Deserialize)]
 struct KeptMailbox {
     entries: Vec<KeptEntry>,
@@ -77,13 +77,13 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
         checks: checks.collect(),
     };
     serde_json::to_string(&document).map_err(|error| KeptMailboxError::NotWritten {
-        address: mailbox.address().clone(),
+        holder: mailbox.holder().clone(),
         reason: error.to_string(),
     })
 }
 
-/// The mailbox of `address` that `document` is.
-pub(crate) fn read(address: Address, document: &str) -> Result<Mailbox, KeptMailboxError> {
+/// The mailbox of `holder` that `document` is.
+pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailboxError> {
     let document: KeptMailbox = serde_json::from_str(document).map_err(not_a_mailbox)?;
     let entries = document.entries.into_iter().map(|entry| Entry {
         message: entry.message,
@@ -108,7 +108,7 @@ pub(crate) fn read(address: Address, document: &str) -> Result<Mailbox, KeptMail
     });
     let checks = checks.collect::<Result<_, komrade_walkie_talkie::RequestIdError>>();
     let checks = checks.map_err(not_a_mailbox)?;
-    Mailbox::kept(address, entries.collect(), checks).map_err(not_a_mailbox)
+    Mailbox::kept(holder, entries.collect(), checks).map_err(not_a_mailbox)
 }
 
 fn not_a_mailbox(reason: impl ToString) -> KeptMailboxError {
@@ -129,12 +129,8 @@ mod tests {
         r#""checks":[{"request":"r-0d4f7b12","messages":["msg-7f3a9c-813"]}]}"#
     );
 
-    fn me() -> Address {
-        "tom".parse().unwrap()
-    }
-
     #[test]
-    fn a_mailbox_is_one_document_under_its_address() {
+    fn a_mailbox_is_one_document_and_does_not_say_whose() {
         let entry = |number: u64, read, wants| Entry {
             message: format!("msg-7f3a9c-{number}").parse().unwrap(),
             safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
@@ -151,10 +147,10 @@ mod tests {
             request: RequestId::new("r-0d4f7b12").unwrap(),
             messages: vec![entries[0].message.clone()],
         }];
-        let mailbox = Mailbox::kept(me(), entries, checks).unwrap();
+        let mailbox = Mailbox::kept(Holder::Me, entries, checks).unwrap();
 
         assert_eq!(write(&mailbox), Ok(DOCUMENT.to_owned()));
-        assert_eq!(read(me(), DOCUMENT), Ok(mailbox));
+        assert_eq!(read(Holder::Me, DOCUMENT), Ok(mailbox));
     }
 
     #[test]
@@ -167,7 +163,7 @@ mod tests {
             DOCUMENT.replace(":815", ":813"),
             DOCUMENT.replace("r-0d4f7b12", "r"),
         ] {
-            assert!(read(me(), &document).is_err(), "{document}");
+            assert!(read(Holder::Me, &document).is_err(), "{document}");
         }
     }
 }

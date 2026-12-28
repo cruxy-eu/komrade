@@ -34,8 +34,8 @@ use komrade_control_server::{
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMessage, LoadedSummary,
-    MailBook, MailConfig, MailStore, MailStoreError, MailStores, Output, Reference, Request,
-    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output, Reference,
+    Request, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkieOperation};
@@ -303,7 +303,7 @@ impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
             ticket: Ticket(self.tickets),
             actor,
             addresses,
-            request,
+            request: Box::new(request),
         };
         let mut outputs = VecDeque::from(self.walkie_talkie.handle(asked, Utc::now()));
         let (mut answered, mut mine) = (None, Mine::Untouched);
@@ -358,7 +358,23 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
                 None => None,
             },
         })),
-        Wanted::Mailbox { address } => Loaded::Mailbox(store.mailbox(&address).await?),
+        Wanted::HoldersAt { address } => Loaded::Holders(store.holders_at(&address).await?),
+        Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
+        Wanted::Mailboxes { of } => {
+            let holders = match of {
+                MailOf::Holder(holder) => vec![holder],
+                MailOf::Address { address, now } => {
+                    let mut holders = store.holders_at(&address).await?;
+                    holders.extend(now.filter(|now| !holders.contains(now)));
+                    holders
+                }
+            };
+            let mut mailboxes = Vec::with_capacity(holders.len());
+            for holder in holders {
+                mailboxes.push(store.mailbox(&holder).await?);
+            }
+            Loaded::Mailboxes(mailboxes)
+        }
         Wanted::Messages { ids } => {
             let mut messages = Vec::with_capacity(ids.len());
             for id in ids {

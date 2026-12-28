@@ -1,6 +1,7 @@
 //! A message, and the safehouse of those that answer one another.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
@@ -56,6 +57,32 @@ pub enum Writer {
     },
 }
 
+/// Whose a mailbox is. Who has an address changes: a session is renamed, and the next one gets its name. Whoever holds
+/// mail stays the same one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Holder {
+    Me,
+    Session { id: SessionId },
+}
+
+impl From<&Writer> for Holder {
+    fn from(writer: &Writer) -> Self {
+        match writer {
+            Writer::Me => Self::Me,
+            Writer::Session { id } => Self::Session { id: id.clone() },
+        }
+    }
+}
+
+impl fmt::Display for Holder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Me => f.write_str("the user"),
+            Self::Session { id } => write!(f, "the session `{id}`"),
+        }
+    }
+}
+
 /// One thing that one address says to another. It never changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -63,7 +90,10 @@ pub struct Message {
     pub safehouse: SafehouseId,
     pub from: Address,
     pub by: Writer,
+    /// What its recipient was called when it was sent.
     pub to: Address,
+    /// Whose mailbox it went to.
+    pub holder: Holder,
     /// Whom its sender wrote it to, as they typed it: a short form can mean somebody else later. None in a reply, which
     /// goes to whoever is at the other end of what it replies to.
     pub typed_to: Option<String>,
@@ -83,6 +113,7 @@ pub struct Draft {
     pub from: Address,
     pub by: Writer,
     pub to: Address,
+    pub holder: Holder,
     pub typed_to: Option<String>,
     pub body: Body,
     pub request: RequestId,
@@ -103,6 +134,7 @@ impl Draft {
             from: self.from,
             by: self.by,
             to: self.to,
+            holder: self.holder,
             typed_to: self.typed_to,
             kind,
             subject,
@@ -139,9 +171,9 @@ impl From<&Message> for MessageSummary {
 }
 
 impl Message {
-    /// Whether `address` sent or received it.
-    pub fn concerns(&self, address: &Address) -> bool {
-        self.from == *address || self.to == *address
+    /// Whether `holder` sent or received it, whatever they were called then.
+    pub fn concerns(&self, holder: &Holder) -> bool {
+        Holder::from(&self.by) == *holder || self.holder == *holder
     }
 }
 
@@ -315,6 +347,9 @@ mod tests {
             from: "tom".parse().unwrap(),
             by: Writer::Me,
             to: "claude@kp/main".parse().unwrap(),
+            holder: Holder::Session {
+                id: "c3d4e5f6".into(),
+            },
             typed_to: Some("claude@main".to_owned()),
             kind: Kind::Note,
             subject: Subject::new("The port").unwrap(),
@@ -370,6 +405,7 @@ mod tests {
             from: message.from,
             by,
             to: message.to,
+            holder: message.holder,
             typed_to: None,
             body: Body::new("On main.").unwrap(),
             request: message.request,

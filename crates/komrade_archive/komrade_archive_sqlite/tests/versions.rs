@@ -10,6 +10,7 @@ use komrade_fleet::{FleetStores, PollingChoice, PollingStore};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 use komrade_session::{Session, SessionStore, SessionStores};
 use komrade_session_files::read_left_in;
+use komrade_walkie_talkie::{MailStore, MailStores};
 use komrade_workspaces::{LayoutStore, PaneLayout, WorkspaceStores};
 use tempfile::TempDir;
 use turso::{Builder, Connection};
@@ -759,4 +760,34 @@ async fn a_move_that_was_cut_off_before_the_log_was_removed_is_finished() {
 
     assert_holds_what_v0_1_0_wrote(&archive).await;
     assert!(!data.file("workspace.db-wal").exists());
+}
+
+/// Mail of before says what somebody was called and not who it was, so the next session of that name would read it.
+#[tokio::test]
+async fn mail_that_does_not_say_whose_it_is_is_let_go_and_its_numbers_are_not_used_again() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    let of_before = [
+        "DROP TABLE mail_messages",
+        "DROP TABLE mailboxes",
+        "CREATE TABLE mail_messages (position INTEGER PRIMARY KEY, id TEXT NOT NULL, safehouse TEXT NOT NULL, \
+         writer TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, request TEXT NOT NULL, \
+         message TEXT NOT NULL, body TEXT NOT NULL)",
+        "CREATE INDEX mail_messages_by_id ON mail_messages (id)",
+        "CREATE TABLE mailboxes (address TEXT PRIMARY KEY, mailbox TEXT NOT NULL)",
+        "INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 7)",
+        "INSERT INTO mail_messages VALUES (7, 'msg-7f3a9c-7', 'sh-7f3a9c-7', 'me', 'tom', 'claude@kp/main', \
+         'r-00000001', '{}', '')",
+        "INSERT INTO mailboxes VALUES ('claude@kp/main', '{}')",
+        "PRAGMA user_version = 6",
+    ];
+    write_to_the_file(&data.file("archive.db"), &of_before).await;
+
+    let archive = data.open().await.expect("the archive opens");
+
+    let id = "msg-7f3a9c-7".parse().expect("an ID");
+    assert_eq!(archive.mail().message(&id).await, Ok(None));
+    let book = archive.mail().book().await.expect("the book is read");
+    assert_eq!(book.map(|it| it.last.get()), Some(7));
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-6.db")]);
 }

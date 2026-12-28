@@ -1,11 +1,13 @@
 //! Who can be written to now, and whom a typed address means.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::{
-    Address, FolderName, KomradeName, ProjectName, SessionAddress, SessionName, WorkspaceAddress,
-    WorkspaceName,
+    Address, FolderName, KomradeName, ProjectName, SessionAddress, SessionId, SessionName,
+    WorkspaceAddress, WorkspaceName,
 };
+
+use crate::message::Holder;
 
 /// Every address that this daemon knows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,8 +37,8 @@ pub enum KnownWorkspaces {
 pub struct KnownWorkspace {
     pub address: WorkspaceAddress,
     pub stands: Stands,
-    /// Its sessions that have an address.
-    pub sessions: BTreeSet<SessionName>,
+    /// Its sessions that have an address, each by the name it has now.
+    pub sessions: BTreeMap<SessionName, SessionId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +155,15 @@ impl<'a> Typed<'a> {
     }
 }
 
+/// Where an address points.
+enum Place<'a> {
+    Me,
+    In {
+        workspace: &'a KnownWorkspace,
+        session: Option<SessionName>,
+    },
+}
+
 impl AddressBook {
     /// Whom `typed` means: a full address, or a short form for someone in the workspace `near`.
     ///
@@ -164,13 +175,46 @@ impl AddressBook {
         typed: &str,
         near: Option<&WorkspaceAddress>,
     ) -> Result<Address, FindAddressError> {
+        let (found, session) = match self.place(typed, near)? {
+            Place::Me => return Ok(self.my_address()),
+            Place::In { workspace, session } => (workspace, session),
+        };
+        match session {
+            None => Ok(Address::Workspace {
+                workspace: found.address.clone(),
+            }),
+            Some(session) if found.sessions.contains_key(&session) => Ok(at(found, &session)),
+            Some(_) => Err(FindAddressError::Unknown {
+                address: typed.to_owned(),
+                nearest: sessions_of(found).take(NEAREST).collect(),
+            }),
+        }
+    }
+
+    /// The address that `typed` means when it is one that no session has now, in a workspace that is there.
+    pub(crate) fn absent(&self, typed: &str, near: Option<&WorkspaceAddress>) -> Option<Address> {
+        match self.place(typed, near) {
+            Ok(Place::In {
+                workspace,
+                session: Some(session),
+            }) if !workspace.sessions.contains_key(&session) => Some(at(workspace, &session)),
+            _ => None,
+        }
+    }
+
+    /// Where `typed` points: at me, or in a workspace that did not end.
+    fn place(
+        &self,
+        typed: &str,
+        near: Option<&WorkspaceAddress>,
+    ) -> Result<Place<'_>, FindAddressError> {
         let unknown = |nearest: Vec<Address>| FindAddressError::Unknown {
             address: typed.to_owned(),
             nearest,
         };
         let (session, workspace) = match Typed::read(typed) {
             None => return Err(unknown(Vec::new())),
-            Some(Typed::Name(name)) if self.me == *name => return Ok(self.my_address()),
+            Some(Typed::Name(name)) if self.me == *name => return Ok(Place::Me),
             Some(Typed::Name(name)) => return Err(unknown(self.sessions_called(name))),
             Some(Typed::In(session, workspace)) => (session, workspace),
         };
@@ -194,13 +238,37 @@ impl AddressBook {
                 how,
             });
         }
-        match session {
-            None => Ok(Address::Workspace {
-                workspace: found.address.clone(),
-            }),
-            Some(session) if found.sessions.contains(&session) => Ok(at(found, &session)),
-            Some(_) => Err(unknown(sessions_of(found).take(NEAREST).collect())),
+        Ok(Place::In {
+            workspace: found,
+            session,
+        })
+    }
+
+    /// Who has `address` now, when somebody does.
+    pub fn holder_at(&self, address: &Address) -> Option<Holder> {
+        match address {
+            Address::Name { name } => (*name == self.me).then_some(Holder::Me),
+            Address::Workspace { .. } => None,
+            Address::Session { session, workspace } => {
+                let mut all = self.projects.iter().flat_map(living);
+                let found = all.find(|it| it.address == *workspace)?;
+                let id = found.sessions.get(session)?.clone();
+                Some(Holder::Session { id })
+            }
         }
+    }
+
+    /// What `holder` is called now: nothing when it is a session that ended, or one of a workspace that did.
+    pub fn address_of(&self, holder: &Holder) -> Option<Address> {
+        let Holder::Session { id } = holder else {
+            return Some(self.my_address());
+        };
+        let mut all = self.projects.iter().flat_map(living);
+        all.find_map(|workspace| {
+            let mut sessions = workspace.sessions.iter();
+            let (name, _) = sessions.find(|(_, it)| *it == id)?;
+            Some(at(workspace, name))
+        })
     }
 
     /// The address that `typed` writes in full, by the name of its project and not by an alias, whether there is
@@ -384,7 +452,7 @@ fn at(workspace: &KnownWorkspace, session: &SessionName) -> Address {
 }
 
 fn sessions_of(workspace: &KnownWorkspace) -> impl Iterator<Item = Address> {
-    workspace.sessions.iter().map(|it| at(workspace, it))
+    workspace.sessions.keys().map(|it| at(workspace, it))
 }
 
 /// The sessions of the workspaces whose names are like `name`, those that are called `session` first.
@@ -404,7 +472,7 @@ fn nearest<'a>(
         })
         .filter(|(distance, _)| *distance <= 2)
         .flat_map(|(distance, it)| {
-            let named = it.sessions.iter();
+            let named = it.sessions.keys();
             named.map(move |called| (distance, Some(called) != session, at(it, called)))
         })
         .collect();

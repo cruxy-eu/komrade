@@ -99,7 +99,7 @@ A session started as `terminal` that later runs Claude Code is still `terminal@k
 |---|---|---|
 | `tom` | Me. It shows in HQ under [`Inbox`](../domains/hq.md#the-inbox-is-a-filter) and in `komrade radio check` when I run it as myself. | Always, until I read it. |
 | `yuri` | The Komrade's mailbox. It wakes the Komrade when it has a trigger on mail. | The Komrade works, is paused, or its machine is off. |
-| `claude@komrade/fix-inbox` | The mailbox of that session, and through it whatever agent runs there. | No agent runs in the session, or the agent is blocked on a permission, or I am typing in it. |
+| `claude@komrade/fix-inbox` | The mailbox of the session that has this name now, or else of the one that had it last and was renamed, and through it whatever agent runs there. | No agent runs in the session, or the agent is blocked on a permission, or I am typing in it. |
 | `komrade/fix-inbox` | The workspace's main session. | The workspace has no session with an agent. |
 
 - **The main session of a workspace** is the one its dispatch started, or else the first one that an agent ran in.
@@ -114,7 +114,8 @@ A session started as `terminal` that later runs Claude Code is still `terminal@k
 
 ## Where a mailbox lives
 
-Every address has one mailbox, on one machine, and the address says which.
+Whoever has an address has one mailbox, on one machine, and the address says which.
+A session [takes its mailbox along](../domains/walkie-talkie.md#mailbox) when it is renamed.
 
 | Address | Its mailbox is kept by | Found through |
 |---|---|---|

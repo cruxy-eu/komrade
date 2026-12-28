@@ -3,8 +3,8 @@
 use chrono::{DateTime, Utc};
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    Body, Entry, Kind, MailBook, MailChanges, MailStore, MailStores, Mailbox, Message, NewMessage,
-    Options, Read, RequestId, Subject, Wants, Writer,
+    Body, Entry, Holder, Kind, MailBook, MailChanges, MailStore, MailStores, Mailbox, Message,
+    NewMessage, Options, Read, RequestId, Subject, Wants, Writer,
 };
 use komrade_walkie_talkie_server::WalkieTalkieContext;
 
@@ -18,6 +18,7 @@ struct Seed {
     session: &'static str,
     from: &'static str,
     to: &'static str,
+    holder: fn() -> Holder,
     kind: fn() -> Kind,
     wants: Wants,
     subject: &'static str,
@@ -30,6 +31,9 @@ const SEEDS: [Seed; 3] = [
         session: "c3d4e5f6",
         from: "claude@widgets/auth",
         to: "claude@widgets/main",
+        holder: || Holder::Session {
+            id: "b7c8d9e0".into(),
+        },
         kind: || Kind::Note,
         wants: Wants::Nothing,
         subject: "The login page moved to /sign-in",
@@ -40,6 +44,7 @@ const SEEDS: [Seed; 3] = [
         session: "c3d4e5f6",
         from: "claude@widgets/auth",
         to: "dev",
+        holder: || Holder::Me,
         kind: || Kind::Question {
             options: Options::new(&["release/0.19", "main"]).ok(),
         },
@@ -52,6 +57,7 @@ const SEEDS: [Seed; 3] = [
         session: "b7c8d9e0",
         from: "claude@widgets/main",
         to: "dev",
+        holder: || Holder::Me,
         kind: || Kind::Escalation,
         wants: Wants::Action,
         subject: "The tests need a database that is not there",
@@ -90,7 +96,12 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
     let from: komrade_kernel::Address = seed.from.parse().expect("an address");
     let to: komrade_kernel::Address = seed.to.parse().expect("an address");
     let sent_at: DateTime<Utc> = seed.sent_at.parse().expect("a moment");
-    let mailbox = archive.mail().mailbox(&to).await.expect("memory reads it");
+    let holder = (seed.holder)();
+    let mailbox = archive
+        .mail()
+        .mailbox(&holder)
+        .await
+        .expect("memory reads it");
     let mut entries = mailbox.entries().to_vec();
     entries.push(Entry {
         message: id.clone(),
@@ -108,7 +119,8 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         by: Writer::Session {
             id: seed.session.into(),
         },
-        to: to.clone(),
+        to,
+        holder: holder.clone(),
         typed_to: Some(seed.to.to_owned()),
         kind: (seed.kind)(),
         subject: Subject::new(seed.subject).expect("a subject"),
@@ -118,7 +130,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
     };
     MailChanges {
         sent: Some(NewMessage { book, message }),
-        mailboxes: vec![Mailbox::kept(to, entries, Vec::new()).expect("a mailbox")],
+        mailboxes: vec![Mailbox::kept(holder, entries, Vec::new()).expect("a mailbox")],
     }
 }
 
@@ -138,9 +150,8 @@ mod tests {
     #[tokio::test]
     async fn two_messages_wait_for_me_and_one_for_a_session() {
         let mail = DevMail::seeded(DevArchive::with(fleet::directory(), [])).await;
-        let waiting = async |address: &str| {
-            let address = address.parse().unwrap();
-            let mailbox = mail.archive.mail().mailbox(&address).await.unwrap();
+        let waiting = async |holder: Holder| {
+            let mailbox = mail.archive.mail().mailbox(&holder).await.unwrap();
             let unread = mailbox.unread().count();
             (
                 unread,
@@ -148,7 +159,7 @@ mod tests {
             )
         };
 
-        assert_eq!(waiting("dev").await, (2, 2));
-        assert_eq!(waiting("claude@widgets/main").await, (1, 0));
+        assert_eq!(waiting(Holder::Me).await, (2, 2));
+        assert_eq!(waiting((SEEDS[0].holder)()).await, (1, 0));
     }
 }

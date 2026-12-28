@@ -1,7 +1,7 @@
 //! The app following review on a daemon's socket: the state and the tasks of `follow` together, as the window
 //! joins them, against review mounted on a control server over parts in memory.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -744,9 +744,11 @@ impl SessionsContext for Opening {
 
     async fn addresses(
         &self,
-    ) -> Result<BTreeSet<komrade_kernel::SessionAddress>, komrade_sessions_server::ListSessionsError>
-    {
-        Ok(BTreeSet::new())
+    ) -> Result<
+        BTreeMap<komrade_kernel::SessionAddress, SessionId>,
+        komrade_sessions_server::ListSessionsError,
+    > {
+        Ok(BTreeMap::new())
     }
 
     async fn start(
