@@ -120,7 +120,7 @@ Each has one, and an address is what they are called now.
 - **It waits while no main session is known there**, and the first one gets it.
   A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
-  What the one before was handed counts as read.
+  What the one before read does not come again.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
 - **A mailbox belongs to its workspace, and not to the address of it.**
   A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
@@ -156,7 +156,7 @@ Its identity is a `SafehouseId`, handed out with its first message.
 Each received message is read or unread, for its recipient alone.
 
 - **A message is unread until its recipient read it.**
-  For an agent, being handed the message is reading it.
+  An agent read it once it [went on](#when-a-message-handed-over-counts-as-read) after it was handed the message, or when it checked its mail.
   For me, opening the safehouse in HQ, or `komrade radio check`, is.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
@@ -176,13 +176,14 @@ A question is open until it has an answer.
 - **An answer to a session that ended closes the question too.**
   It stays kept, for me alone to read, and whoever answered is told so.
   A session ended when its record is gone.
-  One that is there and has no address at the moment is said to have none, and finds the answer once it has one again.
+  One that is there and has no address at the moment, as while its project is not declared, is said to have none, and finds the answer once it has one again.
   When the workspace of the asker ended, the answer is refused.
 - **A question waits for as long as the session that asked is there.**
   Once that session ended, or its workspace did, the question is in no list of what waits.
   Whoever has it can still read it.
   A session whose record cannot be read did not end, so its question goes on waiting, until its workspace ended.
   When its project was removed, the question of a session that goes on waits, and that of one that ended does not.
+  With a damaged record and a removed project it waits too, because the session may run.
 - **An escalation waits until I read it**, also when whoever sent it ended: it wants me to act, and not to answer.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
@@ -221,8 +222,37 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 - **Waking is the mailbox's decision, and the machine's act.**
   The hub knows the [status](sessions.md#status) of each of its sessions from the live state of `sessions` on their machines, and decides whether a message is handed over now.
   The machine that runs the session hands it over.
-- **A message is delivered once.**
-  An agent that was handed a message is not handed it again, also after its machine restarts.
+- **A message is read once its agent went on with it.**
+  See [below](#when-a-message-handed-over-counts-as-read).
+
+### When a message handed over counts as read
+
+A hook can print a message and its agent never see it: I press `Esc`, or the agent CLI crashes.
+So a message that was handed over stays unread until the agent is seen to go on.
+
+- **It is read when a later hook of the same turn shows that the agent went on.**
+  The hook that printed the message says so first.
+  Then the next tool boundary, or the end of the turn, confirms it.
+  My prompt confirms nothing, because I may have stopped the agent before it read anything.
+- **Twice rather than lost.**
+  A new prompt, another conversation and another start of the agent make what is not confirmed void, and it is handed over again.
+  What is not confirmed is in the memory of the daemon alone, so a daemon that restarts hands it over again too.
+- **Twice at most in one conversation.**
+  After that only the ID of the message is named, once in a turn, and `komrade radio check` prints it.
+- **What the agent went on with is never handed over again by this daemon,** also while it cannot be kept as read, as on a full disk.
+  That is tried again with each hook.
+- **A turn is handed 20 messages and about 27,000 characters at most.**
+  Beyond that the agent is told once how many wait for a check.
+- **Only the agent itself is handed its mail.**
+  What an agent runs has the token of its session too, another agent among it.
+  So whoever takes mail names the start of the agent and its process, and the [sessions](sessions.md) say whether that is the agent.
+- **A wait passes over what was just printed for the agent.**
+  A `check` prints it all the same, and marks it read.
+- **An agent with no mail costs next to nothing.**
+  The daemon remembers for whom nothing is unread, and forgets that when mail arrives for them, and when the addresses change.
+
+A message that was printed right before a compaction may be read by the summary alone, and counts as read.
+No hook tells the two apart.
 
 ### Handing mail to another machine
 
@@ -506,6 +536,7 @@ Invariants:
 
 Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list`, `show` and `listen`.
 [Step B2](../plan.md#b2-mail) says what comes next.
+Handing mail over to an agent that works is built in the state machine and in the server, and no hook asks for it yet.
 
 | Part | Today |
 |---|---|

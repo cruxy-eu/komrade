@@ -37,12 +37,13 @@ use komrade_control_server::{
     FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
-use komrade_kernel::MailMark;
+use komrade_kernel::{MailMark, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Answer, Arrived, HearError, HearMail, Input, Loaded,
-    LoadedMailbox, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore,
-    MailStoreError, MailStores, Output, Reference, Request, Since, Sought, Ticket, ToHear, ToSend,
-    WalkieTalkie, WalkieTalkieEvent, Wanted,
+    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
+    DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, Loaded, LoadedMailbox,
+    LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MailStores, Output, Reference, Request, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear,
+    ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -51,7 +52,7 @@ use komrade_walkie_talkie_api::{
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-/// How long the other features have to say which addresses there are.
+/// How long the other features have to say which addresses there are, and who is an agent.
 const ADDRESSES_WITHIN: Duration = Duration::from_secs(5);
 
 /// The parts the mail of a daemon is handed.
@@ -101,6 +102,14 @@ impl<A> Clone for WalkieTalkieServer<A> {
     }
 }
 
+/// A session that asks for its own mail, which its token proved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionAsks {
+    pub id: SessionId,
+    /// The one it has now, when it is in a workspace.
+    pub address: Option<SessionAddress>,
+}
+
 /// The scopes that somebody follows. A clone holds the same ones.
 #[derive(Clone, Default)]
 struct ListenedTo(Arc<Mutex<BTreeSet<Scope>>>);
@@ -133,20 +142,27 @@ enum Message {
         request: Box<Request>,
         reply: oneshot::Sender<Answer>,
     },
+    /// What is known of the mail of a session without reading any.
+    MailOf {
+        session: SessionId,
+        reply: oneshot::Sender<KnownMail>,
+    },
     Snapshot(SnapshotWanted),
     /// My mailbox may be another one.
     Look,
     /// Who reads what may be another one.
     AddressesChanged,
+    SessionEnded(SessionId),
 }
 
 type SnapshotWanted = oneshot::Sender<Option<Snapshot<MyMail>>>;
 
-impl<A: Addresses + 'static> WalkieTalkieServer<A> {
+impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     /// Starts the task that owns the mail over `context`, on the runtime that the caller runs on.
     ///
-    /// The `addresses` are not in the context, because other features know them. The first message that is ever kept gets
-    /// the mark `fresh`, and those after it too. The snapshots of the live state name `run`, the run of the daemon.
+    /// The `addresses`, which say who is an agent too, are not in the context, because other features know them. The
+    /// first message that is ever kept gets the mark `fresh`, and those after it too. The snapshots of the live state
+    /// name `run`, the run of the daemon.
     pub fn start<C: WalkieTalkieContext>(
         context: C,
         addresses: A,
@@ -195,11 +211,63 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
         (server, WalkieTalkieEvents { events })
     }
 
-    /// A workspace came or went, or a project, or a session ended: who waits for me may be others, and who reads the mail of
-    /// a workspace.
+    /// A workspace came or went, or a project, or a session has another address: who waits for me may be others, and who
+    /// reads the mail of a workspace.
     pub fn addresses_changed(&self) {
         // The task is gone when it failed, and then nobody waits.
         let _ = self.messages.send(Message::AddressesChanged);
+    }
+
+    /// The session `id` ended, and its record is gone.
+    pub fn session_ended(&self, id: SessionId) {
+        let _ = self.messages.send(Message::SessionEnded(id));
+    }
+
+    /// What there is for the agent that says `take`, or none when the mail does not run. Without mail it asks nobody and
+    /// reads nothing: each agent asks after each of its steps.
+    pub async fn take_delivery(
+        &self,
+        session: SessionAsks,
+        take: TakeDelivery,
+    ) -> Option<Result<Delivery, DeliveryError>> {
+        let SessionAsks { id, address } = session;
+        let (reply, answered) = oneshot::channel();
+        let asked = Message::MailOf {
+            session: id.clone(),
+            reply,
+        };
+        self.messages.send(asked).ok()?;
+        let addresses = match (answered.await.ok()?, &address) {
+            (KnownMail::Nothing, Some(address)) => {
+                return Some(Ok(Delivery::nothing(address.clone().into())));
+            }
+            // It is refused, as one with no address.
+            (KnownMail::Nothing, None) => Default::default(),
+            (KnownMail::NotKnown { addresses }, _) => addresses,
+        };
+        // Both may wait for a disk, and one after the other the mail of everybody else would wait with them.
+        let (speaks, book) = tokio::join!(
+            speaks_now(&*self.addresses, &id, &take.agent),
+            addresses_now(&*self.addresses)
+        );
+        let actor = komrade_walkie_talkie::Actor::Session { id, address };
+        let request = Request::Take {
+            take,
+            speaks,
+            addresses,
+        };
+        match self.ask_with(actor, book, request).await? {
+            Answer::Delivered(delivered) => Some(delivered),
+            _ => None,
+        }
+    }
+
+    /// The hook that took a delivery printed it for its agent.
+    pub async fn delivery_printed(&self, session: SessionAsks, printed: DeliveryPrinted) {
+        let SessionAsks { id, address } = session;
+        let actor = komrade_walkie_talkie::Actor::Session { id, address };
+        // Without an answer the message comes again.
+        let _ = self.ask(actor, Request::Printed(printed)).await;
     }
 
     fn look(&self) {
@@ -211,10 +279,20 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
 
     /// The answer to `request`, which is none when the task is gone.
     async fn ask(&self, actor: komrade_walkie_talkie::Actor, request: Request) -> Option<Answer> {
+        let addresses = addresses_now(&*self.addresses).await;
+        self.ask_with(actor, addresses, request).await
+    }
+
+    async fn ask_with(
+        &self,
+        actor: komrade_walkie_talkie::Actor,
+        addresses: Result<AddressBook, AddressesError>,
+        request: Request,
+    ) -> Option<Answer> {
         let (reply, answered) = oneshot::channel();
         let asked = Message::Request {
             actor,
-            addresses: Box::new(addresses_now(&*self.addresses).await),
+            addresses: Box::new(addresses),
             request: Box::new(request),
             reply,
         };
@@ -248,7 +326,7 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
     }
 }
 
-impl<A: Addresses + 'static> FeatureServer for WalkieTalkieServer<A> {
+impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
     type Feature = WalkieTalkieFeature;
 
     async fn carry_out(&self, actor: Actor, operation: WalkieTalkieOperation) -> Reply {
@@ -295,7 +373,7 @@ impl<A: Addresses + 'static> FeatureServer for WalkieTalkieServer<A> {
     }
 }
 
-impl<A: Addresses + 'static> SubjectServer for WalkieTalkieServer<A> {
+impl<A: Addresses + Agents + 'static> SubjectServer for WalkieTalkieServer<A> {
     type Subject = Messages;
 
     /// An agent reads what was sent to it, and nothing of anybody else's.
@@ -345,6 +423,14 @@ async fn addresses_now(addresses: &impl Addresses) -> Result<AddressBook, Addres
         Err(AddressesError {
             reason: "the daemon could not say in time".to_owned(),
         })
+    })
+}
+
+/// Whether `agent` is the one of `session`.
+async fn speaks_now(agents: &impl Agents, session: &SessionId, agent: &AgentProcess) -> Speaks {
+    let speaks = tokio::time::timeout(ADDRESSES_WITHIN, agents.speaks(session, agent)).await;
+    speaks.unwrap_or_else(|_| Speaks::NotKnown {
+        reason: "the daemon could not say in time".to_owned(),
     })
 }
 
@@ -401,7 +487,7 @@ struct Task<C, A> {
     look: Look,
 }
 
-impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
+impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let publisher = Arc::clone(&self.publisher);
         let _closing = publisher.close_on_drop();
@@ -431,14 +517,23 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
                 request,
                 reply,
             } => self.ask(actor, *addresses, request, Waiting::Reply(reply)),
+            Message::MailOf { session, reply } => {
+                // Whoever asked may have left.
+                let _ = reply.send(self.walkie_talkie.mail_of(&session));
+            }
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
-            Message::AddressesChanged => {
-                self.tells.send_replace(());
-                if self.is_followed.load(Ordering::SeqCst) {
-                    self.look(None);
-                }
-            }
+            Message::AddressesChanged => self.other_addresses(Input::AddressesChanged),
+            Message::SessionEnded(session) => self.other_addresses(Input::SessionEnded { session }),
+        }
+    }
+
+    /// Who reads what may be another one, as `input` says.
+    fn other_addresses(&mut self, input: Input) {
+        self.handle(input);
+        self.tells.send_replace(());
+        if self.is_followed.load(Ordering::SeqCst) {
+            self.look(None);
         }
     }
 

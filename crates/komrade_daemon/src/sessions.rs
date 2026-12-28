@@ -16,7 +16,7 @@ use komrade_machine::{
     RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
-    AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
+    AgentIs, AgentRun, AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
@@ -25,7 +25,7 @@ use komrade_session::{
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
     AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
-    SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, TerminalsSeen,
+    SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, Speaks, TerminalsSeen,
     WhileWorking,
 };
 use komrade_workspaces::Checkouts;
@@ -546,6 +546,19 @@ where
             not_read: kept.not_read,
             mains: kept.mains,
         })
+    }
+
+    async fn speaks(&self, id: SessionId, run: String, process: u32) -> Speaks {
+        let agents = Arc::clone(&self.agents);
+        let run = AgentRun::new(run);
+        let is_agent = self
+            .carry_out(move |_| async move { agents.is_agent(&id, &run, process, now()) })
+            .await;
+        match is_agent {
+            Ok(true) => Speaks::ForTheAgent,
+            Ok(false) => Speaks::ForAnother,
+            Err(reason) => Speaks::NotKnown { reason },
+        }
     }
 
     async fn report_agent(

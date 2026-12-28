@@ -398,8 +398,8 @@ impl AddressBook {
         }
     }
 
-    /// What `holder` is called now, or else the address that they had `last`, when their session ended or has none
-    /// now, in a workspace that is there.
+    /// What `holder` is called now, or else the address that they had `last`: when their session is there and has none
+    /// now, wherever it is, and when it ended in a workspace that is there.
     ///
     /// # Errors
     ///
@@ -411,6 +411,11 @@ impl AddressBook {
     ) -> Result<Address, FindAddressError> {
         if let Some(address) = self.address_of(holder) {
             return Ok(address);
+        }
+        if let Holder::Session { id } = holder
+            && self.without_address.contains(id)
+        {
+            return Ok(last.clone());
         }
         let place = self.place(&last.to_string(), None)?;
         match (holder, place) {

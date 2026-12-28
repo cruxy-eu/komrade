@@ -1,4 +1,5 @@
-//! Which addresses there are: what the fleet, the workspaces and the sessions know, as the mail asks for it.
+//! Which addresses there are, and who is the agent of a session: what the fleet, the workspaces and the sessions know,
+//! as the mail asks for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -7,8 +8,8 @@ use komrade_control_server::FeatureServer;
 use komrade_fleet_server::FleetServer;
 use komrade_kernel::{ProjectName, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Ended, KnownProject, KnownWorkspace, KnownWorkspaces,
-    Placed, Stands,
+    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Ended, KnownProject,
+    KnownWorkspace, KnownWorkspaces, Placed, Speaks, Stands,
 };
 use komrade_workspaces_api::{
     Contents, ProjectStatus, ProjectTree, Tree, UnfinishedWork, Workspace,
@@ -60,6 +61,22 @@ impl Addresses for AddressesHere {
             not_read: sessions.not_read,
             mains: sessions.mains,
         })
+    }
+}
+
+impl Agents for AddressesHere {
+    async fn speaks(&self, session: &SessionId, agent: &AgentProcess) -> Speaks {
+        let Some(sessions) = self.mounted.served_sessions.get() else {
+            return Speaks::NotKnown {
+                reason: "the feature `sessions` of this daemon does not run".to_owned(),
+            };
+        };
+        let speaks = sessions.speaks(session.clone(), agent.run.clone(), agent.process);
+        match speaks.await {
+            komrade_sessions_server::Speaks::ForTheAgent => Speaks::ForTheAgent,
+            komrade_sessions_server::Speaks::ForAnother => Speaks::ForAnother,
+            komrade_sessions_server::Speaks::NotKnown { reason } => Speaks::NotKnown { reason },
+        }
     }
 }
 

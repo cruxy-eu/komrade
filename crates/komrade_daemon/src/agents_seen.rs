@@ -117,6 +117,18 @@ impl AgentsSeen {
         })
     }
 
+    /// Whether `process` is the agent of `session` that `run` started, at `now`. It waits for the disk.
+    pub(crate) fn is_agent(
+        &self,
+        session: &SessionId,
+        run: &AgentRun,
+        process: u32,
+        now: Moment,
+    ) -> bool {
+        let standing = self.standing(session, now);
+        standing.is_some_and(|it| it.is_process(run, process))
+    }
+
     /// Whether an agent works in `session` at `now`. It waits for the disk.
     pub(crate) fn works(&self, session: &SessionId, now: Moment) -> bool {
         let standing = self.standing(session, now);
@@ -364,6 +376,28 @@ mod tests {
         // Another one starts, and did not say anything yet.
         let _runs = files.run(&id()).unwrap();
         assert_eq!(state(&agents, 5), None);
+    }
+
+    #[test]
+    fn the_agent_is_the_first_process_that_spoke_for_its_start_while_it_runs() {
+        let agents = AgentsSeen::default();
+        let run = AgentRun::new("one");
+        let said_by = |second, process| AgentReport {
+            process: Some(process),
+            ..report(second, own(AgentState::Working))
+        };
+        let is_agent = |run: &AgentRun, process| agents.is_agent(&id(), run, process, at(9));
+
+        agents.take(id(), report(1, AgentEvent::Started));
+        assert!(!is_agent(&run, 100), "nobody spoke yet");
+        agents.take(id(), said_by(2, 100));
+        agents.take(id(), said_by(3, 200));
+
+        assert!(is_agent(&run, 100));
+        assert!(!is_agent(&run, 200), "it is one that the agent runs");
+        assert!(!is_agent(&AgentRun::new("two"), 100));
+        agents.take(id(), report(4, AgentEvent::Ended));
+        assert!(!is_agent(&run, 100));
     }
 
     #[test]

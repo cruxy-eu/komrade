@@ -204,6 +204,11 @@ impl AgentStanding {
         }
     }
 
+    /// Whether `process` is the agent that `run` started, and it runs. One that did not speak yet is not.
+    pub fn is_process(&self, run: &AgentRun, process: u32) -> bool {
+        self.run == *run && self.ended.is_none() && self.process == Some(process)
+    }
+
     /// It was seen not to run any more at `now`, though nobody said that it exited.
     pub fn end(&mut self, now: Moment) {
         if self.ended.is_none() {

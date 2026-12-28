@@ -8,14 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Actor, AddressBook, AddressesError, Answer, Arrived, AskQuestion, Body, CheckError, CheckMail,
-    CheckedMail, Ended, Filed, HearError, HearMail, HeardMail, Input, KnownProject, KnownWorkspace,
+    Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, AskQuestion, Body,
+    CheckError, CheckMail, CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed,
+    HearError, HearMail, HeardMail, Input, KnownMail, KnownProject, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
     LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MemoryMailStore, MessageReference, MyMail, MyMailError, Only, Output, Placed, ReadError,
-    ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says, SendError,
-    SendMessage, Sent, Sought, Stands, Subject, Then, Ticket, ToSend, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, Whose,
+    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
+    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says,
+    SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Then, Ticket,
+    ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -132,6 +133,27 @@ pub fn checking(request: &str) -> CheckMail {
     }
 }
 
+pub fn process() -> AgentProcess {
+    AgentProcess {
+        run: "run-1".to_owned(),
+        process: 4711,
+    }
+}
+
+/// A hook of the agent, `order` after it started, in the turn of `prompt`.
+pub fn at(moment: Moment, prompt: &str, order: u64) -> TakeDelivery {
+    TakeDelivery {
+        agent: process(),
+        turn: Turn {
+            conversation: "conversation-1".to_owned(),
+            prompt: prompt.to_owned(),
+        },
+        moment,
+        order,
+        characters: 9_000,
+    }
+}
+
 pub fn message_id(number: u64) -> MessageId {
     format!("msg-7f3a9c-{number}").parse().unwrap()
 }
@@ -158,6 +180,10 @@ pub struct Mail {
     pub mine_changed: usize,
     /// Fails to read what this says.
     pub unreadable: fn(&Wanted) -> bool,
+    /// What the store says of a save that went so.
+    pub says_of_a_save: fn(Result<(), MailStoreError>) -> Result<(), MailStoreError>,
+    /// Whether it is the agent of its session who takes its mail.
+    pub speaks: Speaks,
     tickets: u64,
 }
 
@@ -176,6 +202,8 @@ impl Mail {
             filed: Vec::new(),
             mine_changed: 0,
             unreadable: |_| false,
+            says_of_a_save: |saved| saved,
+            speaks: Speaks::ForTheAgent,
             tickets: 0,
         }
     }
@@ -218,7 +246,7 @@ impl Mail {
                 },
                 Output::Save { ticket, changes } => Input::Saved {
                     ticket,
-                    saved: self.store.save(&changes).await,
+                    saved: (self.says_of_a_save)(self.store.save(&changes).await),
                 },
                 Output::Event(event) => {
                     self.events.push(event);
@@ -284,6 +312,43 @@ impl Mail {
     pub async fn look_for(&mut self, actor: Actor, sought: Sought) -> Result<Arrived, CheckError> {
         match self.ask(actor, Request::LookFor(sought)).await {
             Answer::LookedFor(looked) => looked,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    /// Takes the mail of an agent with addresses as they are now.
+    pub async fn take(
+        &mut self,
+        actor: Actor,
+        take: TakeDelivery,
+    ) -> Result<Delivery, DeliveryError> {
+        let addresses = match &actor {
+            Actor::Session { id, .. } => match self.walkie_talkie.mail_of(id) {
+                KnownMail::NotKnown { addresses } => addresses,
+                KnownMail::Nothing => panic!("nothing is unread, so nobody has to look"),
+            },
+            Actor::Me => Default::default(),
+        };
+        let request = Request::Take {
+            take,
+            speaks: self.speaks.clone(),
+            addresses,
+        };
+        match self.ask(actor, request).await {
+            Answer::Delivered(delivered) => delivered,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    /// The hook that took a delivery with `taken` printed it by `order`.
+    pub async fn printed(&mut self, actor: Actor, taken: u64, order: u64) {
+        let printed = DeliveryPrinted {
+            agent: process(),
+            taken,
+            order,
+        };
+        match self.ask(actor, Request::Printed(printed)).await {
+            Answer::PrintedNoted => {}
             other => panic!("another answer: {other:?}"),
         }
     }

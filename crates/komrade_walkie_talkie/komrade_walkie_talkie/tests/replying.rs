@@ -309,6 +309,31 @@ async fn a_session_without_an_address_is_not_said_to_have_ended_and_finds_its_an
 }
 
 #[tokio::test]
+async fn a_session_whose_project_was_removed_finds_my_answer_once_it_is_declared_again() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+    let book = mail.addresses.as_mut().unwrap();
+    let kp = book.projects.remove(0);
+    book.without_address.insert(API.into());
+
+    let sent = mail.reply(Actor::Me, replying("1", 1, "On main.")).await;
+
+    let sent = sent.unwrap();
+    assert_eq!(
+        sent.reaches,
+        Reaches::SessionWithoutAddress(API.parse().unwrap())
+    );
+    assert_eq!(sent.closes, Some(message_id(1)));
+    assert!(mail.mine().await.unwrap().waits.is_empty());
+
+    let book = mail.addresses.as_mut().unwrap();
+    book.projects.insert(0, kp);
+    book.without_address.clear();
+    let checked = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [2]);
+}
+
+#[tokio::test]
 async fn nothing_is_sent_to_a_workspace_that_ended_or_is_not_known_now() {
     let mut mail = Mail::new();
     let far = "claude@far/login";

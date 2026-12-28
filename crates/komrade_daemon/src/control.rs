@@ -510,14 +510,21 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
         FeatureEvent::Sessions(event) => match *event {
             SessionsEvent::SessionEnded { session } => {
                 if let Some(workspaces) = mounted.workspaces.get() {
-                    workspaces.session_ended(session.id);
+                    workspaces.session_ended(session.id.clone());
                 }
                 if let Some(mail) = mounted.mail.get() {
-                    mail.addresses_changed();
+                    mail.session_ended(session.id);
                 }
             }
             // For whoever tells me of it: a window follows the sessions themselves.
             SessionsEvent::SessionStarted { .. } => {}
+            // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.
+            // The tree tells of a workspace before the sessions are in it.
+            SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => {
+                if let Some(mail) = mounted.mail.get() {
+                    mail.addresses_changed();
+                }
+            }
         },
         // For whoever comes: the journal, and who hands an agent its mail.
         FeatureEvent::WalkieTalkie(event) => match *event {
@@ -1606,6 +1613,7 @@ pub(crate) mod tests {
         sessions: komrade_sessions_client::SessionsClient,
         workspaces: komrade_workspaces_client::WorkspacesClient,
         stores: Stores,
+        mounted: Arc<Mounted>,
         _streams: ControlStreams,
     }
 
@@ -1699,6 +1707,7 @@ pub(crate) mod tests {
                     .unwrap()
                     .with_walkie_talkie(MailInMemory::default(), bus)
                     .unwrap();
+            let mounted = Arc::clone(&control.mounted);
             let (router, streams) = control.into_router();
             let socket = dir.path().join("daemon.sock");
             let listener = UnixListener::bind(&socket).unwrap();
@@ -1728,6 +1737,7 @@ pub(crate) mod tests {
                 sessions: komrade_sessions_client::SessionsClient::new(client.clone()),
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
                 stores,
+                mounted,
                 _streams: streams,
             };
             served.until_ready().await;
@@ -1825,6 +1835,94 @@ pub(crate) mod tests {
         );
         assert_eq!(served.alive(), ["Mine"]);
         assert!(served.kept_once(|_| true).await.is_empty());
+    }
+
+    /// While it is remembered that nothing is unread, it is not even looked who asks.
+    #[tokio::test]
+    async fn the_mail_looks_again_when_a_session_may_read_that_of_another_workspace() {
+        use komrade_machine::Context;
+        use komrade_session::SessionsEvent;
+        use komrade_sessions_client::{AgentCli, AgentEvent, AgentState, ReportAgent, Speaker};
+        use komrade_walkie_talkie::{AgentProcess, DeliveryError, Moment, TakeDelivery, Turn};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        served.adopt_by_hand().await;
+        let id = komrade_session::SessionId::from("a1b2c3d4");
+        let (agent, another) = (100, 200);
+        let report = |order, event| ReportAgent {
+            session: id.clone(),
+            cli: AgentCli::Claude,
+            run: "run-1".to_owned(),
+            process: Some(agent),
+            at: nine(),
+            order,
+            conversation: None,
+            event,
+        };
+        let works = AgentEvent::Became {
+            status: AgentState::Working,
+            who: Speaker::Agent,
+        };
+        for report in [report(1, AgentEvent::Started), report(2, works)] {
+            served.sessions.report_agent(report).await.unwrap().unwrap();
+        }
+        let token = served.sessions.take_session_token(id.clone()).await;
+        let address = token.unwrap().unwrap().address;
+        let mail = served.mounted.mail.get().unwrap();
+        let order = std::cell::Cell::new(0);
+        let take = async |process| {
+            order.set(order.get() + 1);
+            let asks = komrade_walkie_talkie_server::SessionAsks {
+                id: id.clone(),
+                address: address.clone(),
+            };
+            let take = TakeDelivery {
+                agent: AgentProcess {
+                    run: "run-1".to_owned(),
+                    process,
+                },
+                turn: Turn {
+                    conversation: "conversation-1".to_owned(),
+                    prompt: "prompt-1".to_owned(),
+                },
+                moment: Moment::ToolBoundary,
+                order: order.get(),
+                characters: 9_000,
+            };
+            mail.take_delivery(asks, take).await.unwrap()
+        };
+        let in_time = async |becomes_it: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
+            let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_it).await;
+            in_time.expect("the mail hears of it");
+        };
+
+        for event in [
+            SessionsEvent::ConversationKept { id: id.clone() },
+            SessionsEvent::SessionsPlaced {
+                ids: vec![id.clone()],
+            },
+        ] {
+            // The adoption may be told of still.
+            in_time(Box::pin(async {
+                loop {
+                    take(agent).await.unwrap();
+                    if take(another).await.is_ok() {
+                        return;
+                    }
+                }
+            }))
+            .await;
+
+            served.machine.context().tell(event);
+
+            in_time(Box::pin(async {
+                while take(another).await != Err(DeliveryError::NotItsAgent) {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }))
+            .await;
+        }
     }
 
     #[tokio::test]

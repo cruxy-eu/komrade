@@ -13,8 +13,10 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Ended, Holder, KnownProject, KnownWorkspace,
-    KnownWorkspaces, MailStores, MemoryMailStore, Placed, Stands, WalkieTalkieEvent,
+    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Delivery, DeliveryError,
+    DeliveryPrinted, Ended, Holder, KnownProject, KnownWorkspace, KnownWorkspaces, MailStore,
+    MailStores, MemoryMailStore, Moment, Placed, Speaks, Stands, TakeDelivery, Turn,
+    WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, Ask, Check, Field, ListError, ListMessages, ListSafehouses, MailText,
@@ -22,10 +24,12 @@ use komrade_walkie_talkie_client::{
     ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then, WaitForMail, Waited,
     WalkieTalkieClient, Writer,
 };
-use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
+use komrade_walkie_talkie_server::{
+    SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
+};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::JoinHandle;
 
 const API: &str = "claude@kp/api";
@@ -62,6 +66,8 @@ struct Told {
     held: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
     /// How often they were asked for.
     asked: Arc<watch::Sender<usize>>,
+    /// Somebody asked for an agent that nobody ever says anything of.
+    stuck: Arc<Notify>,
 }
 
 impl Addresses for Told {
@@ -72,6 +78,20 @@ impl Addresses for Told {
             held.await.unwrap();
         }
         self.book.lock().unwrap().clone()
+    }
+}
+
+/// The process 1 is the agent of each session, and nobody ever says of the process 3.
+impl Agents for Told {
+    async fn speaks(&self, _: &komrade_kernel::SessionId, agent: &AgentProcess) -> Speaks {
+        match agent.process {
+            1 => Speaks::ForTheAgent,
+            3 => {
+                self.stuck.notify_one();
+                std::future::pending().await
+            }
+            _ => Speaks::ForAnother,
+        }
     }
 }
 
@@ -139,6 +159,7 @@ impl Served {
             book: Arc::new(Mutex::new(Ok(book()))),
             held: Arc::default(),
             asked: Arc::default(),
+            stuck: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
             InMemory(store.clone(), within),
@@ -776,4 +797,105 @@ fn a_change_of_my_mail_is_no_state() {
     let change = r#"{ "change": "waits-changed", "unread": 0, "waits": [] }"#;
     let read: MyMailChange = serde_json::from_str(change).unwrap();
     assert!(matches!(read, MyMailChange::WaitsChanged { unread: 0, .. }));
+}
+
+fn first(process: u32) -> AgentProcess {
+    AgentProcess {
+        run: "run-1".to_owned(),
+        process,
+    }
+}
+
+impl Served {
+    /// What the agent of `kp/main` is handed at a tool boundary.
+    async fn taken(&self, process: u32, order: u64) -> Result<Delivery, DeliveryError> {
+        let take = TakeDelivery {
+            agent: first(process),
+            turn: Turn {
+                conversation: "conversation-1".to_owned(),
+                prompt: "prompt-1".to_owned(),
+            },
+            moment: Moment::ToolBoundary,
+            order,
+            characters: 9_000,
+        };
+        soon(self.mail.take_delivery(main_asks(), take))
+            .await
+            .unwrap()
+    }
+}
+
+fn main_asks() -> SessionAsks {
+    SessionAsks {
+        id: MAIN.into(),
+        address: Some(MAIN.parse().unwrap()),
+    }
+}
+
+#[tokio::test]
+async fn an_agent_without_mail_is_answered_from_memory_until_some_arrives() {
+    let served = Served::start();
+    let asked = served.addresses.asked.subscribe();
+    let me = served.me();
+
+    served.taken(1, 1).await.unwrap();
+    let once = *asked.borrow();
+    let empty = served.taken(1, 2).await.unwrap();
+    let from_memory = *asked.borrow();
+    served.mail.addresses_changed();
+    served.taken(1, 3).await.unwrap();
+    let after_a_change = *asked.borrow();
+    let note = message("1", "kp/main", SendKind::Note);
+    soon(me.send(&note)).await.unwrap().unwrap();
+    let arrived = served.taken(1, 4).await.unwrap();
+
+    assert!(empty.messages.is_empty());
+    assert_eq!(from_memory, once, "it asks nobody");
+    assert_eq!(after_a_change, once + 1);
+    assert_eq!(arrived.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn while_nobody_can_say_who_the_agent_is_the_mail_of_others_goes_on() {
+    let served = Served::start();
+    let me = served.me();
+
+    let note = message("1", API, SendKind::Note);
+    let stuck = served.taken(3, 1);
+    let goes_on = async {
+        served.addresses.stuck.notified().await;
+        tokio::time::timeout(Duration::from_secs(2), me.send(&note)).await
+    };
+    let sent = tokio::select! {
+        taken = stuck => panic!("nobody said who it is: {taken:?}"),
+        sent = goes_on => sent,
+    };
+
+    let sent = sent.expect("it does not wait for the agent");
+    sent.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_process_that_is_not_the_agent_is_handed_nothing_and_an_agent_reads_by_going_on() {
+    let served = Served::start();
+    let me = served.me();
+    let note = message("1", MAIN, SendKind::Note);
+    soon(me.send(&note)).await.unwrap().unwrap();
+
+    let child = served.taken(2, 1).await;
+    let agent = served.taken(1, 2).await.unwrap();
+    let printed = DeliveryPrinted {
+        agent: first(1),
+        taken: 2,
+        order: 3,
+    };
+    served.mail.delivery_printed(main_asks(), printed).await;
+    let next = served.taken(1, 4).await.unwrap();
+
+    assert_eq!(child, Err(DeliveryError::NotItsAgent));
+    assert_eq!(agent.messages.len(), 1);
+    assert!(next.messages.is_empty());
+    let holder = Holder::Session { id: MAIN.into() };
+    let mailbox = served.store.mailbox(&holder).await.unwrap();
+    assert!(mailbox.entries().is_empty());
 }
