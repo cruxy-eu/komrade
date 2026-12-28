@@ -1278,6 +1278,10 @@ impl StartState {
                         *typed = text;
                         dialog.problem = None;
                     }
+                    // An emptied field is a fresh start: what I went to was about other words.
+                    if form.input.trim().is_empty() {
+                        dialog.proposed = None;
+                    }
                 }
             }
             StartCommand::ToggleAdvanced => self.toggle_advanced(),

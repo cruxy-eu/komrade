@@ -691,6 +691,7 @@ One question is with the daemon at a time, and an answer for a text that I typed
 A forge is asked for a number, a link or words of a title, once for each that I finished: when I typed nothing for 600 ms.
 Its answer counts for a minute, so another name asks nothing again.
 `↑` and `↓` choose another one.
+An emptied input is a fresh start: what was proposed is forgotten, and so is the line that I chose.
 
 | I type | It is | It makes |
 |---|---|---|

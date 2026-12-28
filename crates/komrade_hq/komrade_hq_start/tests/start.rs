@@ -910,6 +910,28 @@ fn the_item_of_a_number_stays_for_words_only_when_i_went_to_it() {
 }
 
 #[test]
+fn an_item_that_i_went_to_is_forgotten_once_i_empty_the_field() {
+    for empty in ["", " "] {
+        let mut start = without_proposals();
+        let waits = typed(&mut start, "#34");
+        answer_from_the_fixtures(&mut start, &waits);
+        start.handle(StartInput::Command(StartCommand::Next));
+        typed(&mut start, empty);
+        assert_eq!(form(&start).makes, None);
+
+        let at_once = typed(&mut start, "after a");
+        assert_eq!(form(&start).results.lines, [], "nothing of before is left");
+        answer_from_the_fixtures(&mut start, &at_once);
+
+        let lines = [
+            "> New workspace “after-a”",
+            "fix(client): retry after a timeout",
+        ];
+        assert_eq!(titles(form(&start)), lines);
+    }
+}
+
+#[test]
 fn the_first_line_stays_too_when_i_went_to_it_and_it_is_an_item() {
     let found = items_under("after a");
     let goes_to_it = |start: &mut StartState| {
