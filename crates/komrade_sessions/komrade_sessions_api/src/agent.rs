@@ -48,6 +48,17 @@ pub enum AgentState {
     Error,
 }
 
+impl AgentState {
+    /// Whether it needs me: it cannot go on without me, or its turn failed. One that is done does not. A failure that I
+    /// looked at is no state of it any more: the daemon says idle then, or nothing.
+    pub fn needs_me(self) -> bool {
+        match self {
+            Self::Blocked { .. } | Self::Error => true,
+            Self::Idle | Self::Working | Self::Done => false,
+        }
+    }
+}
+
 /// What a blocked agent needs of me: the kinds of the Program Status Protocol. With `serde`: `"permission"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

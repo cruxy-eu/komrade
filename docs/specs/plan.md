@@ -386,7 +386,7 @@ Built so far, of the CLI of workspaces and sessions:
 - [`komrade session end`, `rename` and `read`](cli.md#sessions), `komrade attach`, which reaches this machine alone until [step F6](#f6-attach-from-anywhere), and `komrade pick`.
   `komrade session open`, `rm` and `pick` stay as they were.
 - `komrade workspace list --factory`, `komrade session list <workspace>`, and `komrade session start <workspace> --name <n>`, which makes no worktree.
-  `komrade workspace list --needs-me` comes with [step B1](#b1-hooks-and-status).
+  `komrade workspace list --needs-me` came with [step B1](#b1-hooks-and-status).
 - [`komrade hq`](cli.md#the-daemon-and-its-clients), and `komrade_hq` in the archives of a release for macOS.
   It is a plain binary, with no signature or notarisation by Apple.
 
@@ -740,8 +740,7 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 
 ### B1. Hooks and status
 
-*Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, starting an agent with a session in the daemon, the CLI and HQ, which tell it the text of the issue or the pull request it starts on, resuming its conversation when the terminal starts again, the signs in the picker, and in HQ the signs, the order of the list, `Inbox`, and starting Claude from the dialog and from the "+" after the tabs.
-What is left is `komrade workspace list --needs-me`.
+*Built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, also with `--needs-me`, starting an agent with a session in the daemon, the CLI and HQ, which tell it the text of the issue or the pull request it starts on, resuming its conversation when the terminal starts again, the signs in the picker, and in HQ the signs, the order of the list, `Inbox`, and starting Claude from the dialog and from the "+" after the tabs.
 Codex is not built: Tom does not use it.
 komrade's skill comes with [B2](#b2-mail), which is the first to need it.
 

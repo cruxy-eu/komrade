@@ -116,6 +116,9 @@ komrade workspace list
 komrade workspace list --factory acme
 komrade session list login-bug
 
+# Only those with an agent that waits for you, is blocked, or failed
+komrade workspace list --needs-me
+
 # Remove the workspace you are in, or archive it and keep its record. It asks
 # before work is lost, and the branches stay
 komrade workspace rm .

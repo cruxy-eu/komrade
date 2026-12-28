@@ -31,6 +31,10 @@ pub struct WorkspaceListArgs {
     #[arg(long)]
     pub archived: bool,
 
+    /// Only those with a session whose agent waits for me, is blocked, or failed and I did not look since
+    #[arg(long)]
+    pub needs_me: bool,
+
     #[command(flatten)]
     pub daemon: SocketArgs,
 }
@@ -54,6 +58,15 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
         }
     }
     let sessions = daemon.session_list().await?.sessions;
+    let nothing_listed = match &args.factory {
+        _ if args.needs_me => nothing_needs_me(&tree),
+        Some(factory) => format!("No workspaces of the factory `{factory}` are here."),
+        None => "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
+            .to_owned(),
+    };
+    if args.needs_me {
+        tree = needing_me(tree, &sessions);
+    }
     let archived = if args.archived {
         Archived::Shown
     } else {
@@ -61,12 +74,7 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     };
     let lines = lines(&tree, &sessions, archived);
     if lines.is_empty() {
-        match &args.factory {
-            Some(factory) => println!("No workspaces of the factory `{factory}` are here."),
-            None => println!(
-                "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
-            ),
-        }
+        println!("{nothing_listed}");
     }
     for line in lines {
         println!("{line}");
@@ -88,6 +96,47 @@ fn of_factory(mut tree: Tree, fleet: &Directory, factory: &str) -> Result<Tree, 
     });
     tree.outside.clear();
     Ok(tree)
+}
+
+/// The workspaces of `tree` with one of `sessions` that needs me, in the projects that have any.
+fn needing_me(mut tree: Tree, sessions: &[Session]) -> Tree {
+    tree.projects
+        .retain_mut(|project| keep_needing_me(&mut project.contents, sessions));
+    tree.outside.clear();
+    tree
+}
+
+/// Keeps what [`needing_me`] does in `contents`, and says whether that is anything.
+fn keep_needing_me(contents: &mut Contents, sessions: &[Session]) -> bool {
+    contents.workspaces.retain(|workspace| {
+        sessions_of(workspace, sessions)
+            .filter_map(|session| session.agent)
+            .any(|agent| agent.status.needs_me())
+    });
+    contents.unreadable.clear();
+    contents.discovered.clear();
+    contents
+        .folders
+        .retain_mut(|folder| keep_needing_me(&mut folder.contents, sessions));
+    !(contents.workspaces.is_empty() && contents.folders.is_empty())
+}
+
+/// What is said when no workspace of `tree` needs me.
+fn nothing_needs_me(tree: &Tree) -> String {
+    match still_reading(tree) {
+        "" => "No workspace needs you.".to_owned(),
+        reading => format!("No workspace needs you{reading}"),
+    }
+}
+
+/// Those of `sessions` that run in `workspace`.
+fn sessions_of<'a>(
+    workspace: &'a Workspace,
+    sessions: &'a [Session],
+) -> impl Iterator<Item = &'a Session> {
+    sessions.iter().filter(|session| {
+        matches!(&session.place, Place::Workspace { workspace: of } if *of == workspace.address)
+    })
 }
 
 /// Whether the archived workspaces are listed.
@@ -136,10 +185,7 @@ fn push_contents(
         if let Some(says) = unfinished(workspace) {
             lines.push(format!("    {says}"));
         }
-        let own = sessions.iter().filter(|session| {
-            matches!(&session.place, Place::Workspace { workspace: of } if *of == workspace.address)
-        });
-        for session in own {
+        for session in sessions_of(workspace, sessions) {
             let agent = session
                 .agent
                 .map(|agent| format!("  {}", agent_word(agent)));
@@ -507,6 +553,82 @@ pub mod tests {
             lines(&tree, &[], Archived::Shown)
                 .contains(&"  kp/old  /git/kp/old  feat/old  (archived)".to_owned())
         );
+    }
+
+    /// The session `name` in `workspace`, whose agent is in `status`.
+    fn at_work(workspace: &str, name: &str, status: AgentState) -> Session {
+        Session {
+            id: format!("{workspace}/{name}").as_str().into(),
+            place: Place::Workspace {
+                workspace: workspace.parse().unwrap(),
+            },
+            name: name.into(),
+            terminal: format!("{workspace}/{name}"),
+            state: TerminalState::Live,
+            directory: format!("/git/{workspace}").into(),
+            branch: None,
+            prompt: None,
+            started_at: "2026-12-23T09:15:00Z".parse().unwrap(),
+            agent: Some(Agent {
+                cli: AgentCli::Claude,
+                status,
+                since: "2026-12-23T09:20:00Z".parse().unwrap(),
+            }),
+            conversation: None,
+        }
+    }
+
+    #[test]
+    fn the_workspaces_that_need_me_have_an_agent_that_waits_is_blocked_or_failed() {
+        let blocked = |on| AgentState::Blocked { on: Some(on) };
+        let names = ["asked", "failed", "done", "works", "idle", "quiet"];
+        let mut tree = tree_of(names.map(|name| workspace(&format!("kp/{name}"))).to_vec());
+        let contents = &mut tree.projects[0].contents;
+        let not_adopted = Discovered {
+            worktree: workspace("kp/api").worktrees.remove(0),
+            proposed: None,
+        };
+        contents.discovered.push(not_adopted);
+        contents.folders.push(Folder {
+            name: "0.19".parse().unwrap(),
+            contents: Contents {
+                workspaces: vec![workspace("kp/0.19/blocked")],
+                ..Contents::default()
+            },
+        });
+        let mut quiet = tree_of(vec![workspace("web/main")]).projects.remove(0);
+        quiet.name = "web".parse().unwrap();
+        tree.projects.push(quiet);
+        let sessions = [
+            at_work("kp/asked", "claude", blocked(BlockedOn::Question)),
+            at_work("kp/asked", "claude-2", AgentState::Working),
+            at_work("kp/failed", "claude", AgentState::Error),
+            at_work("kp/done", "claude", AgentState::Done),
+            at_work("kp/works", "claude", AgentState::Working),
+            at_work("kp/idle", "claude", AgentState::Idle),
+            at_work("kp/0.19/blocked", "claude", blocked(BlockedOn::Permission)),
+        ];
+
+        let need_me = needing_me(tree.clone(), &sessions);
+        assert_eq!(
+            lines(&need_me, &sessions, Archived::LeftOut),
+            [
+                "kp",
+                "  kp/asked  /git/kp/asked  feat/asked",
+                "    claude  live  waits for you",
+                "    claude-2  live  works",
+                "  kp/failed  /git/kp/failed  feat/failed",
+                "    claude  live  failed",
+                "  kp/0.19/blocked  /git/kp/0.19/blocked  feat/blocked",
+                "    claude  live  blocked",
+            ]
+        );
+
+        let none = needing_me(tree.clone(), &[]);
+        assert_eq!(lines(&none, &[], Archived::Shown), Vec::<String>::new());
+        assert_eq!(nothing_needs_me(&tree), "No workspace needs you.");
+        tree.projects[0].status = ProjectStatus::Reading;
+        assert!(nothing_needs_me(&tree).contains("still reading"));
     }
 
     #[test]
