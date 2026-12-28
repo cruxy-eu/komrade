@@ -8,6 +8,7 @@ use clap::Args;
 use komrade_agents::{TextTold, first_message, with_text};
 use komrade_control_client::SendError;
 use komrade_fleet_client::{Directory, Project};
+use komrade_kernel::ItemReference;
 use komrade_machine::prelude::*;
 use komrade_review_client::{ItemText, ReadItemText};
 use komrade_sessions_client::{FirstMessage, Place, StartSessionError};
@@ -108,7 +109,11 @@ async fn start_from(
             branch: None,
             repositories,
             base: args.base.clone(),
-            ask: AskForge::IfOn,
+            // Words are a name here, and nobody chooses one of the titles that have them.
+            ask: match input.parse::<ItemReference>() {
+                Ok(_) => AskForge::IfOn,
+                Err(_) => AskForge::Known,
+            },
         })
         .await
         .map_err(|error| daemon.unread_answer(&error))?;
@@ -695,12 +700,14 @@ mod tests {
         let [proposed, start, session] = &asked[..] else {
             panic!("{asked:?}")
         };
+        // Words are a name here, and what else they may be is not shown: no forge is asked which titles have them.
         assert_eq!(
             *proposed,
             json!({
                 "project": "kp",
                 "folders": ["0.19"],
                 "input": "partition metrics",
+                "ask": "known",
             })
         );
         assert_eq!(
@@ -871,6 +878,7 @@ mod tests {
                 "project": "kp",
                 "folders": ["0.19"],
                 "input": "partition metrics",
+                "ask": "known",
                 "name": "metrics",
                 "repositories": [WIDGETS],
                 "base": "release/0.19",

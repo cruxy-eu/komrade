@@ -215,7 +215,7 @@ It is due with [step B4](plan.md#b4-the-walkie-talkie-in-hq), which builds the f
 
 #### Issues of a forge
 
-The dialog that starts a workspace takes the number or the link of an issue, and its title later.
+The dialog that starts a workspace takes the number or the link of an issue, or words of its title.
 komrade keeps no issue, and [tasks from a tracker](plan.md#d7-tasks-from-a-tracker) come much later.
 
 **Assumed: review looks it up, as one operation over the adapters of its forges, and keeps nothing of an issue.**

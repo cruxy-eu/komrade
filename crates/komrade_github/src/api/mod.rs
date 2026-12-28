@@ -1,5 +1,5 @@
-//! GitHub's GraphQL API, asked four questions: which open pull requests concern the login, which ones of some
-//! branches were merged, what has one number, and what its text is.
+//! GitHub's GraphQL API, asked five questions: which open pull requests concern the login, which ones of some
+//! branches were merged, what has one number, what its text is, and which open titles have some words.
 //!
 //! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
 //!
@@ -13,6 +13,7 @@ mod client;
 mod items;
 mod merged;
 mod text;
+mod titles;
 
 use std::fmt;
 
@@ -46,6 +47,15 @@ pub trait GitHubApi: Send + Sync {
         repositories: &[RepositoryName],
     ) -> impl Future<Output = exn::Result<Vec<NumberIn>, AskError>> + Send;
 
+    /// The open pull requests and issues of `repositories` whose titles have every one of `words`, what changed last
+    /// first, as whole words. Of more words than GitHub takes the last ones are left out, so a title may lack them. A
+    /// repository that is not there, or that the login may not read, has none.
+    fn titles(
+        &self,
+        words: &[String],
+        repositories: &[RepositoryName],
+    ) -> impl Future<Output = exn::Result<TitlesPage, AskError>> + Send;
+
     /// The text of the pull request or the issue that has `number` in `repository`, or `None` when nothing that the
     /// login may read has it.
     fn item_text(
@@ -66,6 +76,22 @@ pub enum NumberIn {
     Nothing { repository: RepositoryName },
     /// The repository is not there, or the login may not read it.
     NotReadable { repository: RepositoryName },
+}
+
+/// The first page of what GitHub found under some words of a title.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TitlesPage {
+    pub titled: Vec<Titled>,
+    /// Whether there may be more than these, as when the words cannot be searched for.
+    pub has_more: bool,
+}
+
+/// One pull request or issue that was found by its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Titled {
+    pub repository: RepositoryName,
+    pub number: u64,
+    pub item: Item,
 }
 
 /// A pull request or an issue.

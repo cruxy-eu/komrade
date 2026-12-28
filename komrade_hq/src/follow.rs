@@ -462,6 +462,11 @@ async fn serve(
                     .boxed(),
                 ));
             }
+            Effect::DropProposals => {
+                if let Some(dropped) = proposing.take() {
+                    dropped.abort();
+                }
+            }
             Effect::ReadItemText { question, read } => {
                 let starting = starting.clone();
                 answer(

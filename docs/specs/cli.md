@@ -106,6 +106,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 `komrade start <prompt>...` is short for `komrade workspace start`.
 
 - **The daemon reads the prompt**, as it does for [the smart input](domains/hq.md#the-smart-input) of HQ: it may be words, a branch, `#88`, `widgets#88` or a link.
+  Words are a name here: no forge is asked which titles have them.
   `workspace start` starts the best of what `propose-workspace` answers, and asks nothing.
   Before it does, it says the name, the branch, and what that starts from in each repository.
 - **It starts nothing that is only like my words.**

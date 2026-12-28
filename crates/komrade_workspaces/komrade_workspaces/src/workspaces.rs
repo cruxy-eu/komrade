@@ -18,7 +18,7 @@ use crate::contracts::{
     VacateError, WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
-use crate::item::{AskForge, LookedUp};
+use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
 use crate::workspace::{
@@ -37,6 +37,7 @@ mod renaming;
 mod searching;
 mod starting;
 mod stating;
+mod titles;
 
 pub use adding::{AddRepository, AddRepositoryError};
 use adding::{Joining, not_made};
@@ -56,6 +57,7 @@ pub use renaming::RenameWorkspaceError;
 use searching::{LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
 pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
+use titles::{TitleSearch, TitlesSaid};
 
 /// The workspaces of the projects that this daemon is the hub of, and the worktrees that its machine found.
 ///
@@ -117,6 +119,10 @@ pub struct Workspaces {
     looking_up: BTreeMap<RequestId, (ProposeWorkspace, Question)>,
     /// What the forges said last of a number that I typed. It is asked for again after a while.
     remembered: Option<Remembered>,
+    /// Those who wait to hear which titles have the words that they typed.
+    finding_titles: BTreeMap<RequestId, (ProposeWorkspace, TitleSearch)>,
+    /// What the forges said last of the words of a title.
+    titles_said: Option<TitlesSaid>,
     /// The workspaces that wait for the branch that they check out to be fetched.
     fetching: BTreeMap<RequestId, StartWorkspace>,
     /// Those of them whose branch was fetched, until they are carried out.
@@ -757,6 +763,8 @@ pub enum Input {
         id: RequestId,
         found: BTreeMap<Repository, LookedUp>,
     },
+    /// The pull requests and issues whose titles have the words that the request `id` looked for.
+    TitlesFound { id: RequestId, found: FoundTitles },
     /// The branch that the request `id` asked for is in each of its clones, or could not be fetched.
     BranchFetched {
         id: RequestId,
@@ -859,6 +867,14 @@ pub enum Output {
     LookUp {
         id: RequestId,
         number: ItemNumber,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+    },
+    /// Find the open pull requests and issues of `repositories` whose titles have `words`, while everything else goes
+    /// on, and answer with [`Input::TitlesFound`].
+    FindTitles {
+        id: RequestId,
+        words: TitleWords,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
     },
@@ -1005,6 +1021,8 @@ impl Workspaces {
             proposing: BTreeMap::new(),
             looking_up: BTreeMap::new(),
             remembered: None,
+            finding_titles: BTreeMap::new(),
+            titles_said: None,
             fetching: BTreeMap::new(),
             was_fetched: BTreeSet::new(),
             cloning: BTreeMap::new(),
@@ -1123,6 +1141,7 @@ impl Workspaces {
             Input::Cloned { path, cloned } => self.cloned(&path, cloned),
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
             Input::LookedUp { id, found } => self.looked_up(id, found, now),
+            Input::TitlesFound { id, found } => self.titles_found(id, found, now),
             Input::BranchFetched { id, fetched } => self.branch_fetched(id, fetched),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),

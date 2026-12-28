@@ -1121,6 +1121,20 @@ where
                     Input::LookedUp { id, found }
                 });
             }
+            Output::FindTitles {
+                id,
+                words,
+                repositories,
+                ask,
+            } => {
+                let forges = Arc::clone(&self.forges);
+                self.spawn(async move {
+                    let asked = forges.titles(&words, &repositories, ask);
+                    let found = tokio::time::timeout(context.look_up_within(), asked).await;
+                    let found = found.unwrap_or_default();
+                    Input::TitlesFound { id, found }
+                });
+            }
             Output::FetchBranch { id, clones, branch } => self.spawn(async move {
                 let fetched = fetch_branch(context.checkouts(), &clones, &branch).await;
                 Input::BranchFetched { id, fetched }

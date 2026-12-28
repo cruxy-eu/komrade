@@ -15,9 +15,9 @@ use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    AskForge, BranchAt, Caller, Contents, EnrollError, FirstSession, ForgeItem, ForgeItems,
-    HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants, Premises,
-    PullRequestState, ReadOccupantsError, Tree, VacateError, Workspace,
+    AskForge, BranchAt, Caller, Contents, EnrollError, Extent, FirstSession, ForgeItem, ForgeItems,
+    FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants,
+    Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -260,10 +260,7 @@ impl ForgeItems for ForgesInReview {
         let Some(review) = &self.0 else {
             return in_all(LookedUp::NoForge);
         };
-        let ask = match ask {
-            AskForge::IfOn => review::AskForge::IfOn,
-            AskForge::Once => review::AskForge::Once,
-        };
+        let ask = asked_as(ask);
         match review.look_up(number, repositories.clone(), ask).await {
             Some(found) => found
                 .into_iter()
@@ -273,6 +270,38 @@ impl ForgeItems for ForgesInReview {
                 reason: "review does not run any more".into(),
             }),
         }
+    }
+
+    async fn titles(
+        &self,
+        words: &TitleWords,
+        repositories: &BTreeSet<Repository>,
+        ask: AskForge,
+    ) -> FoundTitles {
+        let words = review::TitleWords::of(&words.to_string());
+        let (Some(review), Some(words)) = (&self.0, words) else {
+            return FoundTitles::default();
+        };
+        let found = review.titles(words, repositories.clone(), asked_as(ask));
+        let Some(found) = found.await else {
+            return FoundTitles::default();
+        };
+        let items = found.items.into_iter();
+        FoundTitles {
+            items: items.map(|(item, as_of)| forge_item(item, as_of)).collect(),
+            extent: found.extent.map(|extent| match extent {
+                review::Extent::Everything => Extent::Everything,
+                review::Extent::Newest => Extent::Newest,
+            }),
+        }
+    }
+}
+
+fn asked_as(ask: AskForge) -> review::AskForge {
+    match ask {
+        AskForge::Known => review::AskForge::Known,
+        AskForge::IfOn => review::AskForge::IfOn,
+        AskForge::Once => review::AskForge::Once,
     }
 }
 
@@ -289,6 +318,9 @@ fn looked_up(found: review::LookedUp) -> LookedUp {
         } => LookedUp::SwitchedOff,
         review::LookedUp::NotAnswered { error } => LookedUp::NotAnswered {
             reason: error.to_string(),
+        },
+        review::LookedUp::NotAsked => LookedUp::NotAnswered {
+            reason: "no forge was asked".into(),
         },
         review::LookedUp::NoForge => LookedUp::NoForge,
     }

@@ -7,11 +7,13 @@ use std::sync::Arc;
 use exn::Exn;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use komrade_github::{AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn};
+use komrade_github::{
+    AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn, TitlesPage,
+};
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, FeedError, FeedNews, ForgeItem, ItemText, MergedBranch, PullRequestFeed,
-    PullRequestId,
+    ChangeId, FeedError, FeedNews, ForgeItem, FoundTitles, ItemText, MergedBranch, PullRequestFeed,
+    PullRequestId, TitleWords,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -90,6 +92,17 @@ impl PullRequestFeed for GitHubFeed {
         answered_by_the_task(answered).await
     }
 
+    async fn titles(
+        &self,
+        words: TitleWords,
+        repositories: Vec<Repository>,
+    ) -> exn::Result<FoundTitles, FeedError> {
+        let (answer, answered) = oneshot::channel();
+        // The task runs while the feed lives, so it answers.
+        let _ = self.told.send(Told::Titles(words, repositories, answer));
+        answered_by_the_task(answered).await
+    }
+
     async fn item_text(
         &self,
         number: ItemNumber,
@@ -130,6 +143,8 @@ enum Told {
     MergedFrom(Vec<ChangeId>, MergedReply),
     /// Someone waits to hear what has this number in these repositories.
     Items(ItemNumber, Vec<Repository>, ItemsReply),
+    /// Someone waits to hear which titles in these repositories have these words.
+    Titles(TitleWords, Vec<Repository>, TitlesReply),
     /// Someone waits for the text of what has this number in this repository.
     ItemText(ItemNumber, Repository, TextReply),
 }
@@ -139,6 +154,9 @@ type MergedReply = oneshot::Sender<Result<Vec<MergedBranch>, FeedError>>;
 
 /// Where the one who asked what has a number waits.
 type ItemsReply = oneshot::Sender<Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>>;
+
+/// Where the one who asked for titles waits.
+type TitlesReply = oneshot::Sender<Result<FoundTitles, FeedError>>;
 
 /// Where the one who asked for a text waits.
 type TextReply = oneshot::Sender<Result<Option<ItemText>, FeedError>>;
@@ -157,6 +175,11 @@ enum Answered {
         number: ItemNumber,
         answer: Result<Vec<NumberIn>, AskError>,
         reply: ItemsReply,
+    },
+    /// The answer to someone who asked for titles.
+    Titles {
+        answer: Result<TitlesPage, AskError>,
+        reply: TitlesReply,
     },
     /// The answer to someone who asked for a text.
     ItemText {
@@ -208,6 +231,20 @@ async fn run<G: GitHubApi + 'static>(
                     }
                     continue;
                 }
+                Some(Told::Titles(words, repositories, answer)) => {
+                    match feed.asked_to_wait(chrono::Utc::now()) {
+                        Some(error) => {
+                            let _ = answer.send(Err(error));
+                        }
+                        None => asked.push(Box::pin(ask_titles(
+                            Arc::clone(&github),
+                            words,
+                            repositories,
+                            answer,
+                        ))),
+                    }
+                    continue;
+                }
                 Some(Told::ItemText(number, repository, answer)) => {
                     match feed.asked_to_wait(chrono::Utc::now()) {
                         Some(error) => {
@@ -247,6 +284,14 @@ async fn run<G: GitHubApi + 'static>(
                         Err(error) => Err(feed.failed(error)),
                     };
                     let _ = reply.send(items);
+                    continue;
+                }
+                Answered::Titles { answer, reply } => {
+                    let titles = match answer {
+                        Ok(page) => Ok(items::titles_in(feed.host(), page)),
+                        Err(error) => Err(feed.failed(error)),
+                    };
+                    let _ = reply.send(titles);
                     continue;
                 }
                 Answered::ItemText { answer, reply } => {
@@ -358,6 +403,22 @@ async fn ask_items<G: GitHubApi>(
     }
 }
 
+/// Asks GitHub which titles in `repositories` have `words`, for the one who waits for `reply`.
+async fn ask_titles<G: GitHubApi>(
+    github: Arc<G>,
+    words: TitleWords,
+    repositories: Vec<Repository>,
+    reply: TitlesReply,
+) -> Answered {
+    let repositories: Vec<_> = repositories.iter().map(items::name_of).collect();
+    let answer = github.titles(words.as_slice(), &repositories).await;
+    let answer = answer.map_err(|error| {
+        tracing::warn!(error = ?error, "GitHub did not say which titles have some words");
+        (*error).clone()
+    });
+    Answered::Titles { answer, reply }
+}
+
 /// Asks GitHub for the text of what has `number` in `repository`, for the one who waits for `reply`.
 async fn ask_item_text<G: GitHubApi>(
     github: Arc<G>,
@@ -448,6 +509,14 @@ mod tests {
             Ok(Vec::new())
         }
 
+        async fn titles(
+            &self,
+            _words: &[String],
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<TitlesPage, AskError> {
+            Ok(TitlesPage::default())
+        }
+
         async fn item_text(
             &self,
             _number: u64,
@@ -477,6 +546,14 @@ mod tests {
             _number: u64,
             _repositories: &[RepositoryName],
         ) -> exn::Result<Vec<NumberIn>, AskError> {
+            Err(Exn::new(AskError::NotSignedIn))
+        }
+
+        async fn titles(
+            &self,
+            _words: &[String],
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<TitlesPage, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
 
@@ -598,6 +675,18 @@ mod tests {
             self.answer.clone().map(|_| Vec::new()).map_err(Exn::new)
         }
 
+        async fn titles(
+            &self,
+            _words: &[String],
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<TitlesPage, AskError> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.answer
+                .clone()
+                .map(|_| TitlesPage::default())
+                .map_err(Exn::new)
+        }
+
         async fn item_text(
             &self,
             _number: u64,
@@ -645,6 +734,28 @@ mod tests {
             Ok(repositories.iter().map(of).collect())
         }
 
+        async fn titles(
+            &self,
+            words: &[String],
+            repositories: &[RepositoryName],
+        ) -> exn::Result<TitlesPage, AskError> {
+            assert_eq!(words, ["tail"]);
+            let of = |repository: &RepositoryName| komrade_github::Titled {
+                repository: repository.clone(),
+                number: NUMBER,
+                item: komrade_github::Item {
+                    title: "the tail stops".into(),
+                    author: "ada".into(),
+                    state: komrade_github::ItemState::Open,
+                    kind: komrade_github::ItemKind::Issue,
+                },
+            };
+            Ok(TitlesPage {
+                titled: repositories.iter().map(of).collect(),
+                has_more: true,
+            })
+        }
+
         async fn item_text(
             &self,
             _number: u64,
@@ -652,6 +763,21 @@ mod tests {
         ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
             Ok(Some(komrade_github::ItemText("It stops.".into())))
         }
+    }
+
+    #[tokio::test]
+    async fn a_resting_feed_says_which_titles_have_some_words_and_that_there_are_more() {
+        let feed = GitHubFeed::start(OneIssue, config());
+        let widgets: Repository = "github.com/acme/widgets".parse().unwrap();
+        let words = TitleWords::of("Tail").unwrap();
+
+        let found = feed.titles(words, vec![widgets.clone()]).await.unwrap();
+
+        assert_eq!(found.extent, komrade_review::Extent::Newest);
+        let [item] = found.items.as_slice() else {
+            panic!("one issue: {found:?}");
+        };
+        assert_eq!((&item.repository, item.number.get()), (&widgets, NUMBER));
     }
 
     #[tokio::test]
@@ -755,6 +881,9 @@ mod tests {
         let number = ItemNumber::new(NUMBER).unwrap();
         let looked_up = feed.items(number, vec![login_form().repository]).await;
         assert_eq!(*looked_up.unwrap_err(), wait);
+        let words = TitleWords::of("tail").unwrap();
+        let titles = feed.titles(words, vec![login_form().repository]).await;
+        assert_eq!(*titles.unwrap_err(), wait);
         feed.work().await;
         assert_eq!(*feed.next().await.unwrap_err(), wait);
 

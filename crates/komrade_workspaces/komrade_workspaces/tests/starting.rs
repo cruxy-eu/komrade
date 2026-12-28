@@ -10,8 +10,8 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     Answer, AskForge, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent,
-    End, FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
-    IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
+    End, FirstSession, FoundBareClone, FoundCheckouts, FoundTitles, FoundWorktree, HubProject,
+    IfOneFails, IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
     MakeCloneError, MakeWorktreeError, Output, Placement, Proposal, Proposals, ProposeWorkspace,
     Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TakeBackError,
     Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
@@ -47,6 +47,11 @@ fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
                     checkouts,
                 },
             )
+        }
+        // No forge has anything here.
+        [Output::FindTitles { id, .. }] => {
+            let (id, found) = (*id, FoundTitles::default());
+            hears(hub, Input::TitlesFound { id, found })
         }
         _ => outputs,
     }

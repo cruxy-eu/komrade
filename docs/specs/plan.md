@@ -426,7 +426,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [H3](#h3-the-files-at-the-side) | Show the changed files at the right side, and the code at its full width. | H1 |
 | [H4](#h4-the-dialog) | Start a workspace from a name or a branch, in a folder. | H1 |
 | [P1 to P7](#projects-in-factories) | Show projects in their factories, start a workspace in a project, switch between factories, and say which directory stays. | H4 |
-| [H5](#h5-the-smart-input) | Start one from a number or a link, and later from words of a title. | P1 to P6 |
+| [H5](#h5-the-smart-input) | Start one from a number, a link or words of a title. | P1 to P6 |
 | [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, with Changes on demand. | H1, H3 |
 | [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
 | [H7](#h7-every-file-at-the-side) | List every file of a workspace. | H3 |
@@ -632,20 +632,20 @@ Depends on: P3.
 
 #### H5. The smart input
 
-Built, but for words of a title.
+Built.
 
 It delivers:
 
 - [The input](domains/hq.md#the-smart-input) reads a number and a link, with every case of them.
+- Words of a title list the pull requests and the issues that have them, from what is known at once, and from the forge once I stop typing.
 - An issue gets its branch in its own repository alone, and [another one joins later](domains/workspaces.md#adding-a-repository).
 - What the empty input says in full: "Name, #1234, branch or link" in it, and below it "A name, a number like #1234, a branch, or a GitHub link to a pull request or an issue".
-
-What is left: words of a title, which are looked up in what is known first and on the forge after that.
 
 Needs of the daemon:
 
 - To look up a pull request or an issue by its number, in the repositories of a project, on the forge, and from what is known when that gives no answer, with as of when.
   [Nothing of an issue is kept.](open-questions.md#issues-of-a-forge)
+- To find the open pull requests and issues of a project by words of their titles, in what is known, and on the forge when it is asked to.
 - A forge that is switched off is asked nothing, but for one number when I say so.
 
 Depends on: H4 and [P1 to P6](#projects-in-factories): the dialog it extends is another one after P5.

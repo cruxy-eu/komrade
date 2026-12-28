@@ -681,7 +681,7 @@ They are one input, called Project, and it holds one path, as a [heading](#headi
 
 The input is read as I type, and shows what it understood, three at most.
 One question is with the daemon at a time, and an answer for a text that I typed on from is not shown.
-A forge is asked for a number or a link alone, once for each that I finished: when I typed nothing for 600 ms.
+A forge is asked for a number, a link or words of a title, once for each that I finished: when I typed nothing for 600 ms.
 Its answer counts for a minute, so another name asks nothing again.
 `↑` and `↓` choose another one.
 
@@ -689,7 +689,7 @@ Its answer counts for a minute, so another name asks nothing again.
 |---|---|---|
 | Nothing | — | A line that says what can be typed. |
 | `partition metrics` | A name. | A workspace `partition-metrics` with a new branch of that name, in the default set of the project. |
-| Words of something that is there | A name. *Not built yet*: under it the workspaces, the pull requests, the issues and the branches that have every word. | What I choose of them. |
+| Words of something that is there | A name. Under it the workspaces, the pull requests, the issues and the branches that have every word. | What I choose of them. |
 | `#1234`, `1234` or `gizmos#1234` | A pull request or an issue of a repository of the project. | See the next two. |
 | A pull request | | A workspace named after its title, with **its branch checked out**, in its repository alone. The base cannot be chosen: it says what it goes into. |
 | An issue | | A workspace named after its title, with a new branch `1234-<name>`. *Assumed*: in **the repository of the issue alone**. Another one [joins later](workspaces.md#adding-a-repository). |
@@ -710,12 +710,29 @@ The cases in which it is something else:
 | GitHub is [switched off](changes.md#a-forge-that-is-switched-off) | What komrade knows of the number, with as of when, or that it is not known here. Nothing is asked, whatever I type. | "Ask once", which asks for this one and leaves GitHub off, and which `⏎` in the input does too. Or use the number as the name. |
 | No project has the repository of a link | "No project has acme/gizmos". | Add the repository to a project first. |
 
+- **Words of a title are looked for in what is known first**, at once: the workspaces, the open pull requests that komrade knows, and the branches.
+  Once I stop typing the forge is asked too, for the open pull requests and issues of the repositories of the project.
+  - The words may be in any order, in any case, and a part of a word counts.
+    GitHub itself finds whole words alone, so a word that I am still typing finds only what is known.
+  - Fewer than three characters are looked for in no title.
+  - The forge is not asked any more when I empty the field, close the dialog or make the workspace before that.
+  - The forge is not asked when two workspaces have the words, as the list is full then, and not for more words when it said everything it has for fewer.
+  - What I see of a forge that is switched off or does not answer is what komrade knew, with as of when, and nothing else is said of it.
+  - Its answer takes no line away that I went to with `↑` and `↓` or a click.
+    The name stays the first line, so `⌘⏎` makes what I typed until I choose another one.
+  - A pull request that is listed stands for its branch, which is no line of its own then, unless another repository has that branch too.
+  - A workspace whose branch has the words is listed with the workspaces.
+  - What cannot be started, as a pull request from a fork, comes last.
+  - Words that give no name, as `panic:`, are looked for in titles all the same, and only what has them there is listed: workspaces, pull requests and issues.
+    No pull request and no issue of them is chosen until I choose it, so `⌘⏎` makes nothing then, and opens a workspace at most.
+  - A pull request or an issue that has a workspace is not listed: the workspace is found by its own name and title, and the item by its number or its link.
+  - One that I chose stays chosen when I set another name for its workspace.
 - **A number is taken as the name only when I choose that line.**
   Until I do, nothing is created.
 - **The title becomes the title of the workspace.**
 - **A branch that the clone does not have is fetched first**, when I create the workspace, and the dialog says so before.
 - **A name is made from a title**: its first words that say something, without the type in front, as `feat(fetch):`.
-- **Nothing here needs the internet but a number or a link that komrade does not know.**
+- **Nothing here needs the internet but a number or a link that komrade does not know, and the titles of issues.**
 
 ### The first session
 

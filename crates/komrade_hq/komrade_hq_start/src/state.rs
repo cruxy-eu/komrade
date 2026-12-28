@@ -33,7 +33,8 @@ pub struct Question(u64);
 pub enum Field {
     /// The project and the folder in it, as one path.
     Project,
-    /// What the workspace starts from: a name, a branch, or the number of a pull request or an issue or a link to it.
+    /// What the workspace starts from: a name, a branch, words of a title, or the number of a pull request or an issue
+    /// or a link to it.
     StartFrom,
     Base,
     /// Who starts first, and with what.
@@ -268,6 +269,8 @@ pub enum StartEvent {
         propose: ProposeWorkspace,
         after: Duration,
     },
+    /// The last question about my words is not asked any more when it still waits, and its answer is not waited for.
+    ProposalsDropped,
     /// What does the pull request or the issue say that an agent is about to start on? The workspace is asked for once
     /// that is answered.
     ItemTextAsked {
@@ -400,9 +403,26 @@ impl Form {
             // The daemon knows which ones a new name takes, and which ones have a branch that is there.
             repositories: Vec::new(),
             base: self.base(),
-            ask: AskForge::IfOn,
+            ask: first_ask(&self.input),
         }))
     }
+}
+
+/// Which forges are asked at first for `input`: a number is only theirs to know, and words may be in what is known.
+fn first_ask(input: &str) -> AskForge {
+    match input.parse::<ItemReference>() {
+        Ok(_) => AskForge::IfOn,
+        Err(_) => AskForge::Known,
+    }
+}
+
+/// Who chose the line that I am at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChosenBy {
+    /// I went to it.
+    Me,
+    /// Nobody: it is the first one.
+    Default,
 }
 
 /// What the daemon proposed.
@@ -412,6 +432,9 @@ pub(crate) struct Proposed {
     pub(crate) answer: Result<Vec<Proposal>, NoAnswer>,
     /// Which one I am at. None until I choose, while several repositories have the number that I typed, or none has it.
     pub(crate) at: Option<usize>,
+    chosen_by: ChosenBy,
+    /// Which forges it was asked of: [`first_ask`] for words, until the forges were asked too.
+    asked: AskForge,
 }
 
 impl Proposed {
@@ -429,6 +452,31 @@ impl Proposed {
         self.answer.as_ref().ok().and_then(|it| none_found(it))
     }
 
+    /// Whether the daemon said what my words are, or that they are nothing.
+    fn is_said(&self) -> bool {
+        matches!(self.answer, Ok(_) | Err(NoAnswer::Refused { .. }))
+    }
+
+    /// The line that I went to.
+    fn mine(&self) -> Option<&Proposal> {
+        self.one().filter(|_| self.chosen_by == ChosenBy::Me)
+    }
+
+    fn go_to(&mut self, at: Option<usize>) {
+        self.at = at;
+        self.chosen_by = ChosenBy::Me;
+    }
+
+    /// The question to the forges which titles have the words that I typed, when they were not asked yet.
+    fn next_question(&self) -> Option<ProposeWorkspace> {
+        let is_long_enough = self.of.input.chars().count() >= FEWEST_SEARCHED;
+        let is_next = self.asked == AskForge::Known && self.is_said() && is_long_enough;
+        is_next.then(|| ProposeWorkspace {
+            ask: AskForge::IfOn,
+            ..self.of.clone()
+        })
+    }
+
     /// The first line that I can be at: why there is nothing is only said.
     fn first(&self) -> usize {
         usize::from(self.none_found().is_some())
@@ -442,34 +490,46 @@ fn none_found(proposals: &[Proposal]) -> Option<&StartWorkspaceError> {
     }
 }
 
-/// The one of `proposals` to be at: where I was `before`, for as long as that is proposed. Otherwise the first, unless
-/// they are what several repositories have under one number, or none has it.
+/// The one of `proposals` to be at, and who chose it: where I was `before`, for as long as that is proposed, and for
+/// words only when I went there. Otherwise the first, unless
+/// they are what several repositories have under one number, or none has it, or that is an item which I named no number
+/// of.
 fn at_first(
     of: &ProposeWorkspace,
     proposals: &[Proposal],
     before: Option<&Proposed>,
-) -> Option<usize> {
+) -> (Option<usize>, ChosenBy) {
     if none_found(proposals).is_some() {
         // Another name or base makes the same line another one.
         let i_took_it = before.filter(|it| it.none_found().is_some() && it.of.input == of.input);
         let at = i_took_it.and_then(|it| it.at);
-        return at.filter(|at| *at < proposals.len());
+        return (at.filter(|at| *at < proposals.len()), ChosenBy::Me);
     }
-    let before = before.and_then(Proposed::one);
-    let is_the_same = |it: &Proposal| {
-        let Some(before) = before else {
-            return false;
-        };
-        match (it.item(), before.item()) {
-            (Some(item), Some(other)) => {
-                item.repository == other.repository && item.number == other.number
-            }
-            _ => it == before,
-        }
+    let names_an_item = of.input.parse::<ItemReference>().is_ok();
+    let stays = before.and_then(|before| {
+        let one = match names_an_item {
+            true => before.one(),
+            false => before.mine(),
+        }?;
+        let at = proposals.iter().position(|it| is_same(it, one))?;
+        Some((Some(at), before.chosen_by))
+    });
+    let is_mine_to_choose = match names_an_item {
+        true => proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some()),
+        false => proposals.first().is_some_and(|it| it.item().is_some()),
     };
-    let is_mine_to_choose = proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some());
     let first = (!is_mine_to_choose).then_some(0);
-    proposals.iter().position(is_the_same).or(first)
+    stays.unwrap_or((first, ChosenBy::Default))
+}
+
+/// Whether both are the same line to me: a pull request or an issue is, whatever is known of it.
+fn is_same(one: &Proposal, other: &Proposal) -> bool {
+    match (one.item(), other.item()) {
+        (Some(item), Some(other)) => {
+            item.repository == other.repository && item.number == other.number
+        }
+        _ => one == other,
+    }
 }
 
 /// How far the dialog is.
@@ -547,11 +607,17 @@ impl Making {
 struct AskedProposals {
     question: Question,
     of: ProposeWorkspace,
+    /// Which forges it asks, which is no part of what I filled in.
+    asks: AskForge,
     after: Duration,
 }
 
-/// How long I type nothing before a number or a link counts as finished: each question about one goes to a forge.
+/// How long I type nothing before a number, a link or words of a title count as finished: each question about them goes
+/// to a forge.
 const FINISHED_AFTER: Duration = Duration::from_millis(600);
+
+/// How many characters I type before a forge is asked for titles: fewer are in nearly every one.
+const FEWEST_SEARCHED: usize = 3;
 
 /// The longest wait before something is asked again.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -612,6 +678,17 @@ impl Dialog {
     /// The pull request or the issue that I am at, when it is about what is filled in now.
     pub(crate) fn chosen_item(&self) -> Option<&ForgeItem> {
         self.current_one()?.item()
+    }
+
+    /// Whether what is filled in is anything to ask about: not when the field is empty.
+    fn wants_a_proposal(&self) -> bool {
+        let form = self.form.as_ref();
+        form.is_some_and(|form| matches!(form.proposal(), Ok(Some(_))))
+    }
+
+    fn drop_proposals(&mut self, events: &mut Vec<StartEvent>) {
+        let dropped = self.asked_proposals.take();
+        events.extend(dropped.map(|_| StartEvent::ProposalsDropped));
     }
 
     /// What a forge that is switched off can be asked for once, when I say so.
@@ -852,7 +929,7 @@ impl StartState {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let Some(AskedProposals { of, .. }) =
+        let Some(AskedProposals { of, asks, .. }) =
             dialog.asked_proposals.take_if(|it| it.question == question)
         else {
             return;
@@ -874,12 +951,33 @@ impl StartState {
                 return self.go_to(WorkPlace { project, folders });
             }
         }
+        if let Some(before) = &mut dialog.proposed
+            && before.of == of
+            && before.is_said()
+        {
+            // The forges add to what was known. A line that I went to stays, also when theirs take its place.
+            let is_mine = |proposals: &Vec<Proposal>| {
+                before
+                    .mine()
+                    .is_none_or(|mine| proposals.iter().any(|it| is_same(it, mine)))
+            };
+            if !answer.as_ref().is_ok_and(is_mine) {
+                before.asked = asks;
+                return;
+            }
+        }
         let before = dialog.proposed.take();
-        let at = match &answer {
+        let (at, chosen_by) = match &answer {
             Ok(proposals) => at_first(&of, proposals, before.as_ref()),
-            Err(_) => None,
+            Err(_) => (None, ChosenBy::Default),
         };
-        dialog.proposed = Some(Proposed { of, answer, at });
+        dialog.proposed = Some(Proposed {
+            of,
+            answer,
+            at,
+            chosen_by,
+            asked: asks,
+        });
     }
 
     /// Has the form at `place`, with what I typed.
@@ -963,9 +1061,10 @@ impl StartState {
                 question,
                 // What I fill in after it asks nothing of a forge that is off.
                 of: ProposeWorkspace {
-                    ask: AskForge::IfOn,
+                    ask: first_ask(&propose.input),
                     ..propose.clone()
                 },
+                asks: propose.ask,
                 after,
             });
             events.push(StartEvent::ProposalsAsked {
@@ -1004,6 +1103,11 @@ impl StartState {
         if needs_branches {
             self.ask_branches(Duration::ZERO, events);
         }
+        if let Some(dialog) = &mut self.dialog
+            && !dialog.wants_a_proposal()
+        {
+            dialog.drop_proposals(events);
+        }
         let propose = self.dialog.as_ref().and_then(|dialog| {
             let form = dialog.form.as_ref()?;
             let wanted = form.proposal().ok()??;
@@ -1016,7 +1120,12 @@ impl StartState {
                     may_take_long && asked.of != wanted
                 }
             };
-            let asks = dialog.stage == Stage::Filling && is_free && dialog.current().is_none();
+            if dialog.stage != Stage::Filling || !is_free {
+                return None;
+            }
+            if let Some(proposed) = dialog.current() {
+                return proposed.next_question().map(|it| (it, FINISHED_AFTER));
+            }
             let is_looked_up = dialog
                 .proposed_for_the_input()
                 .is_some_and(|it| it.answer.is_ok());
@@ -1024,7 +1133,7 @@ impl StartState {
                 true => FINISHED_AFTER,
                 false => Duration::ZERO,
             };
-            asks.then_some((wanted, after))
+            Some((wanted, after))
         });
         if let Some((propose, after)) = propose {
             self.ask_proposals(propose, after, events);
@@ -1155,7 +1264,7 @@ impl StartState {
                 if let Some(proposed) = &mut dialog.proposed
                     && (proposed.first()..proposed.count()).contains(&at)
                 {
-                    proposed.at = Some(at);
+                    proposed.go_to(Some(at));
                 }
             }
             StartCommand::Type { field, text } => {
@@ -1284,11 +1393,11 @@ impl StartState {
             _ => {
                 if let Some(proposed) = &mut dialog.proposed {
                     let (first, count) = (proposed.first(), proposed.count());
-                    proposed.at = match proposed.at {
+                    proposed.go_to(match proposed.at {
                         _ if first >= count => None,
                         None => Some(first),
                         Some(at) => Some(to(at, count).max(first)),
-                    };
+                    });
                 }
             }
         }
@@ -1346,12 +1455,15 @@ impl StartState {
                 let runs = dialog.asked_to_run.clone();
                 let not_told = dialog.not_told.clone();
                 let question = self.ask();
-                self.make(Making {
-                    question,
-                    workspace: workspace.clone(),
-                    once_read: None,
-                    not_told,
-                });
+                self.make(
+                    Making {
+                        question,
+                        workspace: workspace.clone(),
+                        once_read: None,
+                        not_told,
+                    },
+                    events,
+                );
                 events.push(StartEvent::SessionAsked {
                     question,
                     workspace,
@@ -1419,7 +1531,7 @@ impl StartState {
                     not_told: None,
                 };
                 // An agent that is told of an item gets its text too.
-                events.push(match (session, item) {
+                let asked = match (session, item) {
                     (
                         Some(SessionRuns::Agent {
                             agent:
@@ -1453,8 +1565,9 @@ impl StartState {
                         start,
                         session,
                     },
-                });
-                self.make(making);
+                };
+                self.make(making, events);
+                events.push(asked);
             }
         }
     }
@@ -1561,10 +1674,12 @@ impl StartState {
         });
     }
 
-    fn make(&mut self, making: Making) {
+    fn make(&mut self, making: Making, events: &mut Vec<StartEvent>) {
         if let Some(dialog) = &mut self.dialog {
             dialog.menu = None;
             dialog.problem = None;
+            // What I make is chosen, so what else my words may be is not asked any more.
+            dialog.drop_proposals(events);
             dialog.stage = Stage::Making(making);
         }
     }
@@ -1602,7 +1717,8 @@ impl StartState {
     }
 
     fn close(&mut self, events: &mut Vec<StartEvent>) {
-        if let Some(dialog) = self.dialog.take() {
+        if let Some(mut dialog) = self.dialog.take() {
+            dialog.drop_proposals(events);
             if let Stage::Making(making) = dialog.stage {
                 self.in_the_background.push(making);
             }

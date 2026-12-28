@@ -344,6 +344,9 @@ HQ asks for the rest in [one input](hq.md#the-smart-input).
   A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
 - **A number is looked up by [review](changes.md)**, on the forge of each repository of the project, and nothing of the answer is kept.
   The number of a repository that I name, `gizmos#1234` or its code, is looked up there alone.
+- **Words of a title are looked for by review too**, in the open pull requests that it knows, and on the forges when the client asks for that.
+  They stay a name first: what has them in its title is listed below it.
+  What the forges found is remembered for a minute, in memory alone.
 - **A pull request from a fork starts no workspace**: its branch is in another repository.
 
 ### Placement

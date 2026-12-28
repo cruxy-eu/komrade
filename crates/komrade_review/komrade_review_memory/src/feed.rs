@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, Delivery, FeedError, FeedNews, ForgeHost, ForgeItem, ItemText, MergedBranch,
-    MergedPullRequest, MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, Unmerged,
+    ChangeId, Delivery, Extent, FeedError, FeedNews, ForgeHost, ForgeItem, FoundTitles, ItemText,
+    MergedBranch, MergedPullRequest, MergesFound, PullRequestFeed, PullRequestId,
+    PullRequestSummary, TitleWords, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -59,6 +60,8 @@ struct Forge {
     texts: BTreeMap<(Repository, ItemNumber), ItemText>,
     /// The numbers that it was asked to look up, in that order.
     looked_up: Vec<ItemNumber>,
+    /// The words that it was asked to look for in titles, in that order.
+    searched: Vec<TitleWords>,
     /// How often it was asked for its open pull requests.
     rounds: u32,
 }
@@ -104,6 +107,7 @@ impl MemoryFeed {
                     items: Vec::new(),
                     texts: BTreeMap::new(),
                     looked_up: Vec::new(),
+                    searched: Vec::new(),
                     rounds: 0,
                 }),
                 delivered: Queue::new(),
@@ -155,6 +159,11 @@ impl MemoryFeed {
     /// The numbers that review looked up because someone waits for the answer, in that order.
     pub fn looked_up(&self) -> Vec<ItemNumber> {
         self.forge().looked_up.clone()
+    }
+
+    /// The words that review looked for in titles because someone waits for the answer, in that order.
+    pub fn searched(&self) -> Vec<TitleWords> {
+        self.forge().searched.clone()
     }
 
     /// Resolves once the forge answers those who wait.
@@ -310,6 +319,25 @@ impl PullRequestFeed for MemoryFeed {
             (repository, item)
         });
         Ok(in_each.collect())
+    }
+
+    async fn titles(
+        &self,
+        words: TitleWords,
+        repositories: Vec<Repository>,
+    ) -> exn::Result<FoundTitles, FeedError> {
+        self.forge().searched.push(words.clone());
+        self.answers().await;
+        let forge = self.forge();
+        if forge.silent {
+            return Err(Exn::new(is_silent()));
+        }
+        let is_meant =
+            |it: &&ForgeItem| repositories.contains(&it.repository) && words.are_in(&it.title);
+        Ok(FoundTitles {
+            items: forge.items.iter().filter(is_meant).cloned().collect(),
+            extent: Extent::Everything,
+        })
     }
 
     async fn item_text(

@@ -320,6 +320,8 @@ pub enum Effect {
         propose: ProposeWorkspace,
         after: Duration,
     },
+    /// Do not ask the last [`Effect::AskProposals`] any more when it still waits, and do not wait for its answer.
+    DropProposals,
     /// Ask review what a pull request or an issue says. It comes back as [`Input::ItemText`].
     ReadItemText {
         question: Question,
@@ -584,6 +586,7 @@ pub fn route(event: Event) -> Vec<Routed> {
                 after,
             })]
         }
+        Event::Start(StartEvent::ProposalsDropped) => vec![Routed::Task(Effect::DropProposals)],
         Event::Start(StartEvent::ItemTextAsked { question, read }) => {
             vec![Routed::Task(Effect::ReadItemText { question, read })]
         }

@@ -135,10 +135,12 @@ pub struct ProposeWorkspace {
     pub ask: AskForge,
 }
 
-/// Which forges a number is looked up on.
+/// Which forges are asked for a number, or for words of a title.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AskForge {
+    /// None: only what the daemon knows already counts.
+    Known,
     /// Those that are switched on.
     #[default]
     IfOn,

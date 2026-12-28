@@ -16,7 +16,7 @@ use crate::naming::words_of_title;
 
 /// For how long an answer of the forges counts. Each other field that I fill in for one number asks for a proposal
 /// again, and asks no forge.
-const REMEMBERED_FOR: TimeDelta = TimeDelta::seconds(60);
+pub(super) const REMEMBERED_FOR: TimeDelta = TimeDelta::seconds(60);
 
 /// What the forges said last of a number.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,30 +249,39 @@ impl Workspaces {
         clones: &Clones,
         taken: &Taken,
     ) -> Vec<Proposal> {
-        let of_item = |item: &ForgeItem| {
-            let makes = match &item.kind {
-                ItemKind::PullRequest {
-                    branch, from_fork, ..
-                } => match from_fork {
-                    true => Err(StartWorkspaceError::FromFork {
-                        number: item.number,
-                    }),
-                    false => self.of_pull_request(asked, item, branch, clones, taken),
-                },
-                ItemKind::Issue { .. } => self.of_issue(asked, item, clones, taken),
-            };
-            match makes {
-                Ok(makes) => Proposal::OfItem {
-                    item: item.clone(),
-                    makes: Box::new(makes),
-                },
-                Err(error) => Proposal::Refused {
-                    item: item.clone(),
-                    error: Box::new(error),
-                },
-            }
-        };
+        let of_item = |item| self.of_item(asked, item, clones, taken);
         items.iter().map(of_item).collect()
+    }
+
+    /// What can be made of `item`, or why nothing can.
+    pub(super) fn of_item(
+        &self,
+        asked: &ProposeWorkspace,
+        item: &ForgeItem,
+        clones: &Clones,
+        taken: &Taken,
+    ) -> Proposal {
+        let makes = match &item.kind {
+            ItemKind::PullRequest {
+                branch, from_fork, ..
+            } => match from_fork {
+                true => Err(StartWorkspaceError::FromFork {
+                    number: item.number,
+                }),
+                false => self.of_pull_request(asked, item, branch, clones, taken),
+            },
+            ItemKind::Issue { .. } => self.of_issue(asked, item, clones, taken),
+        };
+        match makes {
+            Ok(makes) => Proposal::OfItem {
+                item: item.clone(),
+                makes: Box::new(makes),
+            },
+            Err(error) => Proposal::Refused {
+                item: item.clone(),
+                error: Box::new(error),
+            },
+        }
     }
 
     /// A workspace that has the `branch` of the pull request `item` checked out.

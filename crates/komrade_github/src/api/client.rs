@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 use super::answer::Response;
 use super::{
     AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, ItemText, MergedBranch, NumberIn,
-    Page, Pages, RepositoryName, items, merged, text,
+    Page, Pages, RepositoryName, TitlesPage, items, merged, text, titles,
 };
 
 /// How [`GitHubClient`] reaches GitHub.
@@ -29,6 +29,9 @@ pub struct GitHubClientConfig {
     /// How long to wait when GitHub refuses for a rate limit and names no time.
     /// GitHub asks for a minute at least.
     pub wait_when_unsaid: Duration,
+    /// How many titles one search brings: more than anybody reads below a field, so that some are left when others are
+    /// listed already.
+    pub titles_per_search: u32,
 }
 
 impl Default for GitHubClientConfig {
@@ -39,6 +42,7 @@ impl Default for GitHubClientConfig {
             timeout: Duration::from_secs(30),
             token_timeout: Duration::from_secs(10),
             wait_when_unsaid: Duration::from_secs(60),
+            titles_per_search: 20,
         }
     }
 }
@@ -251,6 +255,22 @@ impl GitHubApi for GitHubClient {
         // It also says so of a number that nothing has.
         tracing::debug!(number, ?messages, "GitHub looked up a number");
         Ok(items::found(repositories, data))
+    }
+
+    async fn titles(
+        &self,
+        words: &[String],
+        repositories: &[RepositoryName],
+    ) -> exn::Result<TitlesPage, AskError> {
+        let Some(question) = titles::question(words, repositories, self.config.titles_per_search)
+        else {
+            return Ok(titles::not_searched());
+        };
+        let response = self.post(&question).await?;
+        let read = response.data(chrono::Utc::now(), self.config.wait_when_unsaid);
+        let (data, messages) = self.checked(read).await?;
+        tracing::debug!(?messages, "GitHub searched titles");
+        Ok(titles::found(repositories, data))
     }
 
     async fn item_text(

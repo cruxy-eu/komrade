@@ -11,7 +11,7 @@ use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
-use crate::item::{ForgeItem, ItemText};
+use crate::item::{ForgeItem, FoundTitles, ItemText, TitleWords};
 use crate::marks::CommitsSince;
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
@@ -56,6 +56,15 @@ pub trait PullRequestFeed: Send + Sync {
         number: ItemNumber,
         repositories: Vec<Repository>,
     ) -> impl Future<Output = Result<BTreeMap<Repository, Option<ForgeItem>>, Exn<FeedError>>> + Send;
+
+    /// The open pull requests and issues of `repositories`, all of this forge, whose titles have `words`, asked at once:
+    /// as many as fit the list that I choose one from. A feed that rests asks too, and what it answers is not in
+    /// [`next`](Self::next). A repository that I may not read has none.
+    fn titles(
+        &self,
+        words: TitleWords,
+        repositories: Vec<Repository>,
+    ) -> impl Future<Output = Result<FoundTitles, Exn<FeedError>>> + Send;
 
     /// The text of the pull request or the issue that has `number` in `repository`, asked at once, or `None` when
     /// nothing that I may read has it. A feed that rests asks too, and what it answers is not in [`next`](Self::next).

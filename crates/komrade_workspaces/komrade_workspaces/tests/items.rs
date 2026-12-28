@@ -8,10 +8,10 @@ use komrade_kernel::{
     Repository, RepositoryCode, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    Answer, AskForge, BranchIn, BranchNaming, FetchBranchError, ForgeItem, FoundCheckouts,
-    FoundWorktree, HubProject, Input, IssueState, ItemKind, KeptWorkspaces, Layout, LookedUp,
-    Output, Placement, Proposal, ProposeWorkspace, PullRequestState, Request, RequestId, Standing,
-    StartOn, StartWorkspace, StartWorkspaceError, Taken, Workspace, WorkspaceDir,
+    Answer, AskForge, BranchIn, BranchNaming, Extent, FetchBranchError, ForgeItem, FoundCheckouts,
+    FoundTitles, FoundWorktree, HubProject, Input, IssueState, ItemKind, KeptWorkspaces, Layout,
+    LookedUp, Output, Placement, Proposal, ProposeWorkspace, PullRequestState, Request, RequestId,
+    Standing, StartOn, StartWorkspace, StartWorkspaceError, Taken, Workspace, WorkspaceDir,
     WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
@@ -172,6 +172,15 @@ fn read(branches: &[&str]) -> Input {
     Input::TakenRead { id: ID, taken }
 }
 
+/// The titles that were found, `items`, and how much of all that the forge has they are.
+fn titles(items: &[ForgeItem], extent: Option<Extent>) -> Input {
+    let items = items.to_vec();
+    Input::TitlesFound {
+        id: ID,
+        found: FoundTitles { items, extent },
+    }
+}
+
 /// What the forge has of the number in each repository that it is asked about: `items`, and nothing in the others.
 fn found(items: &[ForgeItem], repositories: &BTreeSet<Repository>) -> Input {
     let in_one = |repository: &Repository| {
@@ -207,6 +216,7 @@ fn proposed(
                 found(items, repositories)
             }
             [Output::ReadTaken { .. }] => read(branches),
+            [Output::FindTitles { .. }] => titles(&[], None),
             [
                 Output::Answer {
                     answer: Answer::Proposed(proposed),
@@ -298,23 +308,23 @@ fn an_issue_gets_a_branch_with_its_number_in_its_repository_and_in_those_i_add()
     assert_eq!(one(both), new(&[WIDGETS, GIZMOS], &[GIZMOS]));
 }
 
-#[test]
-fn an_issue_that_has_a_workspace_is_opened_there() {
+/// The hub with a workspace called `name`, of that `title`, which has the branch `on` of the widgets checked out.
+fn hub_with_one_on(name: &str, title: &str, on: &str) -> Workspaces {
     let laptop = MachineName::new("laptop").expect("a machine name");
     let there = Workspace {
         metadata: Workspace::with_worktrees(),
-        address: at("kp/uploads"),
+        address: at(&format!("kp/{name}")),
         machine: laptop,
-        directory: WorkspaceDir::new("uploads".as_ref()).expect("a directory"),
+        directory: WorkspaceDir::new(name.as_ref()).expect("a directory"),
         layout: Layout::IsWorktree,
-        title: "uploads".into(),
+        title: title.into(),
         prompt: None,
         placement: Placement::Anywhere,
         parent: None,
         first_session: None,
         repositories: vec![WorkspaceRepository {
             repository: repository(WIDGETS),
-            branches: vec![branch("fix/88-uploads")],
+            branches: vec![branch(on)],
             base: None,
         }],
         archived_at: None,
@@ -324,9 +334,9 @@ fn an_issue_that_has_a_workspace_is_opened_there() {
     let worktrees = vec![
         clone("/git/kp/widgets", WIDGETS),
         FoundWorktree {
-            branch: Some(branch("fix/88-uploads")),
+            branch: Some(branch(on)),
             kind: WorktreeKind::Linked,
-            ..clone("/git/kp/uploads", WIDGETS)
+            ..clone(&format!("/git/kp/{name}"), WIDGETS)
         },
     ];
     hears(
@@ -339,6 +349,12 @@ fn an_issue_that_has_a_workspace_is_opened_there() {
             },
         },
     );
+    hub
+}
+
+#[test]
+fn an_issue_that_has_a_workspace_is_opened_there_by_its_number_and_not_listed_for_its_title() {
+    let mut hub = hub_with_one_on("uploads", "uploads", "fix/88-uploads");
 
     let (_, proposed) = proposed(
         &mut hub,
@@ -354,6 +370,20 @@ fn an_issue_that_has_a_workspace_is_opened_there() {
             branch: Some(branch("fix/88-uploads")),
         }
     );
+
+    let there = ForgeItem {
+        title: "Lost retries".into(),
+        ..issue(WIDGETS)
+    };
+    let found = [there, issue_called("Retries are lost at night", 7)];
+    let (_, of_words) = proposed_for_words(
+        &mut hub,
+        thinking_of("lost retries"),
+        titles(&found, Some(Extent::Everything)),
+        &["main", "fix/88-uploads"],
+        moment(),
+    );
+    assert_eq!(in_short(&of_words), ["new lost-retries", "issue 7"]);
 }
 
 #[test]
@@ -600,7 +630,7 @@ fn a_forge_that_is_off_is_asked_once_when_i_say_so_and_what_it_said_stays() {
         {
             how = Some(*ask);
             let answer = match ask {
-                AskForge::IfOn => off(repositories),
+                AskForge::Known | AskForge::IfOn => off(repositories),
                 AskForge::Once => found(&[issue(WIDGETS)], repositories),
             };
             outputs = hears_at(&mut hub, answer, now);
@@ -690,7 +720,7 @@ fn a_branch_that_was_never_fetched_is_fetched_before_it_is_checked_out() {
             branch: branch("fix/uploads"),
         }]
     );
-    assert!(matches!(other.as_slice(), [Output::ReadTaken { .. }]));
+    assert!(matches!(other.as_slice(), [Output::FindTitles { .. }]));
     assert!(matches!(looks_again.as_slice(), [Output::ReadTaken { .. }]));
     assert!(
         matches!(kept.as_slice(), [Output::Save { workspace, .. }] if workspace.address == at("kp/uploads")),
@@ -734,5 +764,375 @@ fn a_branch_that_cannot_be_fetched_or_is_not_there_after_it_refuses_the_workspac
     assert_eq!(
         answered(not_there),
         StartWorkspaceError::NoBranch { branch }
+    );
+}
+
+/// What `asked` is answered with at `now`, and how the forges were asked, when `answer` is what comes of that and the
+/// clone of the widgets has `branches`.
+fn proposed_for_words(
+    hub: &mut Workspaces,
+    asked: ProposeWorkspace,
+    answer: Input,
+    branches: &[&str],
+    now: DateTime<Utc>,
+) -> (AskForge, Vec<Proposal>) {
+    let request = Request::Propose(asked);
+    let outputs = hears_at(hub, Input::Asked { id: ID, request }, now);
+    let [Output::FindTitles { ask, .. }] = outputs.as_slice() else {
+        panic!("titles are looked for: {outputs:?}");
+    };
+    let mut outputs = hears_at(hub, answer, now);
+    while let [Output::ReadTaken { .. }] = outputs.as_slice() {
+        outputs = hears_at(hub, read(branches), now);
+    }
+    match outputs.as_slice() {
+        [
+            Output::Answer {
+                answer: Answer::Proposed(Ok(proposed)),
+                ..
+            },
+        ] => (*ask, proposed.proposals.clone()),
+        other => panic!("nothing proposed: {other:?}"),
+    }
+}
+
+/// What each of `proposals` is, in short.
+fn in_short(proposals: &[Proposal]) -> Vec<String> {
+    let one = |proposal: &Proposal| match proposal {
+        Proposal::New { branch, .. } => format!("new {branch}"),
+        Proposal::Open { workspace, .. } => format!("open {workspace}"),
+        Proposal::Checkout { branch, .. } => format!("checkout {branch}"),
+        Proposal::OfItem { item, .. } => match item.kind {
+            ItemKind::PullRequest { .. } => format!("pull request {}", item.number),
+            ItemKind::Issue { .. } => format!("issue {}", item.number),
+        },
+        Proposal::Refused { item, .. } => format!("refused {}", item.number),
+        other => format!("{other:?}"),
+    };
+    proposals.iter().map(one).collect()
+}
+
+fn issue_called(title: &str, of: u64) -> ForgeItem {
+    ForgeItem {
+        number: number(of),
+        title: title.into(),
+        ..issue(WIDGETS)
+    }
+}
+
+fn after(seconds: i64) -> DateTime<Utc> {
+    moment() + TimeDelta::seconds(seconds)
+}
+
+#[test]
+fn words_of_a_title_list_the_pull_requests_the_issues_and_then_the_branches_below_the_name() {
+    let of_the_issue = issue_called("Uploads that failed are lost", 7);
+    let of_the_pull_request = pull_request(WIDGETS, "fix/failed-uploads");
+    let found = [of_the_issue.clone(), of_the_pull_request];
+    let branches = ["main", "fix/failed-uploads", "spike/uploads-failed"];
+    let words = || thinking_of("Uploads failed");
+
+    let everything = Some(Extent::Everything);
+    let (_, three) = proposed_for_words(
+        &mut hub(),
+        words(),
+        titles(&found, everything),
+        &branches,
+        moment(),
+    );
+    let (_, of_one) = proposed_for_words(
+        &mut hub(),
+        words(),
+        titles(&found[1..], everything),
+        &branches,
+        moment(),
+    );
+
+    assert_eq!(
+        in_short(&three),
+        ["new uploads-failed", "pull request 88", "issue 7"]
+    );
+    assert_eq!(
+        in_short(&of_one),
+        [
+            "new uploads-failed",
+            "pull request 88",
+            "checkout spike/uploads-failed"
+        ],
+        "the branch of the pull request is no line of its own"
+    );
+}
+
+#[test]
+fn a_forge_is_asked_once_for_the_same_words_and_not_for_more_of_them_when_it_said_everything() {
+    let mut hub = hub();
+    let long = issue_called("Uploads that failed are lost", 7);
+    let short = issue_called("Uploads are slow", 8);
+    let everything = || titles(&[long.clone(), short.clone()], Some(Extent::Everything));
+    let nothing = || titles(&[], None);
+    let mut ask = |input: &str, answer: Input, now| {
+        let asked = thinking_of(input);
+        let (ask, proposals) = proposed_for_words(&mut hub, asked, answer, &["main"], now);
+        (ask, in_short(&proposals))
+    };
+    let of = |input: &str, lines: &[&str]| {
+        let new = format!("new {input}");
+        let lines = lines.iter().map(|it| (*it).to_owned());
+        [new].into_iter().chain(lines).collect::<Vec<_>>()
+    };
+
+    let both = of("uploads", &["issue 7", "issue 8"]);
+    assert_eq!(
+        ask("uploads", everything(), after(0)),
+        (AskForge::IfOn, both.clone())
+    );
+    assert_eq!(ask("uploads", nothing(), after(5)), (AskForge::Known, both));
+    // The end of a word is not there yet, and what was found has its beginning.
+    assert_eq!(
+        ask("uploads fai", nothing(), after(6)),
+        (AskForge::Known, of("uploads-fai", &["issue 7"]))
+    );
+    // A forge finds whole words, so it said nothing of this one.
+    let (how, _) = ask("upload", nothing(), after(7));
+    assert_eq!(how, AskForge::IfOn);
+    let (how, _) = ask("uploads", nothing(), after(61));
+    assert_eq!(how, AskForge::IfOn);
+
+    let newest = titles(std::slice::from_ref(&short), Some(Extent::Newest));
+    ask("uploads", newest, after(62));
+    let (how, _) = ask("uploads are", nothing(), after(63));
+    assert_eq!(how, AskForge::IfOn, "there is more than it said");
+}
+
+#[test]
+fn what_a_forge_said_a_while_ago_is_shown_as_of_then_until_it_answers() {
+    let mut hub = hub();
+    let item = issue_called("Uploads are slow", 8);
+    let said = titles(std::slice::from_ref(&item), Some(Extent::Everything));
+    let words = || thinking_of("uploads");
+    proposed_for_words(&mut hub, words(), said, &["main"], after(0));
+
+    let as_of = |proposals: &[Proposal]| match proposals {
+        [_, Proposal::OfItem { item, .. }] => item.as_of,
+        other => panic!("one issue: {other:?}"),
+    };
+    let silent = titles(&[], None);
+    let (_, later) = proposed_for_words(&mut hub, words(), silent, &["main"], after(90));
+    assert_eq!(as_of(&later), Some(after(0)));
+
+    let gone = titles(&[], Some(Extent::Everything));
+    let (_, closed) = proposed_for_words(&mut hub, words(), gone, &["main"], after(91));
+    assert_eq!(in_short(&closed), ["new uploads"]);
+}
+
+#[test]
+fn an_item_that_i_chose_by_its_title_stays_while_i_name_its_workspace() {
+    let called = ProposeWorkspace {
+        name: Some("lost".parse().expect("a name")),
+        ..thinking_of("uploads")
+    };
+    let found = [issue_called("Uploads are slow", 8)];
+    let found = titles(&found, Some(Extent::Everything));
+
+    let (_, proposals) = proposed_for_words(&mut hub(), called, found, &["main"], moment());
+
+    let [_, Proposal::OfItem { makes, .. }] = proposals.as_slice() else {
+        panic!("the issue is there: {proposals:?}");
+    };
+    assert!(
+        matches!(&**makes, Proposal::New { workspace, .. } if *workspace == at("kp/lost")),
+        "{makes:?}"
+    );
+}
+
+#[test]
+fn two_letters_are_looked_for_in_no_title() {
+    let mut hub = hub();
+    let request = Request::Propose(thinking_of(" up "));
+
+    let outputs = hears(&mut hub, Input::Asked { id: ID, request });
+
+    assert!(
+        matches!(outputs.as_slice(), [Output::ReadTaken { .. }]),
+        "{outputs:?}"
+    );
+}
+
+#[test]
+fn a_workspace_on_a_branch_that_has_my_words_stays_when_its_pull_request_is_found() {
+    let on = "fix/failed-uploads";
+    let branches = ["main", on];
+    let its_own = ForgeItem {
+        title: "Failed uploads".into(),
+        ..pull_request(WIDGETS, on)
+    };
+    let others = [
+        issue_called("Failed uploads are lost", 7),
+        issue_called("Failed uploads are slow", 8),
+    ];
+    let everything = Some(Extent::Everything);
+    let lines = |found: &[ForgeItem], extent| {
+        let mut hub = hub_with_one_on("lost-files", "lost files", on);
+        let words = thinking_of("failed uploads");
+        let found = titles(found, extent);
+        let (_, proposals) = proposed_for_words(&mut hub, words, found, &branches, moment());
+        in_short(&proposals)
+    };
+
+    let there = ["new failed-uploads", "open kp/lost-files"];
+    assert_eq!(lines(&[], None), there);
+    assert_eq!(lines(std::slice::from_ref(&its_own), None), there);
+    assert_eq!(lines(std::slice::from_ref(&its_own), everything), there);
+    let with_others = [&[its_own], &others[..]].concat();
+    assert_eq!(
+        lines(&with_others, everything),
+        ["new failed-uploads", "open kp/lost-files", "issue 7"]
+    );
+}
+
+#[test]
+fn words_that_give_no_name_list_what_has_them_in_its_title() {
+    let found = [issue_called("panic: the metrics? are gone, ошибка", 7)];
+    for words in ["panic:", "metrics?", "ошибка"] {
+        let asked = || Request::Propose(thinking_of(words));
+        let answers = |found: Input| {
+            let mut hub = hub();
+            let request = asked();
+            let outputs = hears(&mut hub, Input::Asked { id: ID, request });
+            assert!(
+                matches!(
+                    outputs.as_slice(),
+                    [Output::FindTitles {
+                        ask: AskForge::IfOn,
+                        ..
+                    }]
+                ),
+                "{outputs:?}"
+            );
+            let mut outputs = hears(&mut hub, found);
+            while let [Output::ReadTaken { .. }] = outputs.as_slice() {
+                outputs = hears(&mut hub, read(&["main"]));
+            }
+            match outputs.pop() {
+                Some(Output::Answer {
+                    answer: Answer::Proposed(proposed),
+                    ..
+                }) => proposed,
+                other => panic!("`{words}` is not answered: {other:?}"),
+            }
+        };
+
+        let some = answers(titles(&found, Some(Extent::Everything))).expect("the issue");
+        assert!(
+            matches!(some.proposals.as_slice(), [Proposal::OfItem { .. }]),
+            "{some:?}"
+        );
+        assert!(some.refused.is_some(), "`{words}` is no name");
+        assert!(answers(titles(&[], None)).is_err(), "`{words}` is nothing");
+    }
+}
+
+#[test]
+fn what_cannot_be_started_comes_after_what_can() {
+    let mut of_a_fork = pull_request(WIDGETS, "main");
+    if let ItemKind::PullRequest { from_fork, .. } = &mut of_a_fork.kind {
+        *from_fork = true;
+    }
+    let found = [of_a_fork, issue_called("The failed uploads are lost", 7)];
+    let lines = |branches: &[&str]| {
+        let found = titles(&found, Some(Extent::Everything));
+        let words = thinking_of("failed uploads");
+        let (_, proposals) = proposed_for_words(&mut hub(), words, found, branches, moment());
+        in_short(&proposals)
+    };
+
+    assert_eq!(
+        lines(&["main"]),
+        ["new failed-uploads", "issue 7", "refused 88"]
+    );
+    assert_eq!(
+        lines(&["main", "spike/failed-uploads"]),
+        [
+            "new failed-uploads",
+            "issue 7",
+            "checkout spike/failed-uploads"
+        ]
+    );
+}
+
+#[test]
+fn words_that_give_no_name_list_the_workspace_that_has_them_in_its_title() {
+    let title = "panic: metrics are gone";
+    let mut hub = hub_with_one_on("metrics", title, "7-metrics-are-gone");
+    let found = titles(&[issue_called(title, 7)], Some(Extent::Everything));
+    let branches = ["main", "7-metrics-are-gone"];
+
+    let words = thinking_of("panic:");
+    let (_, proposals) = proposed_for_words(&mut hub, words, found, &branches, moment());
+
+    assert_eq!(in_short(&proposals), ["open kp/metrics"]);
+}
+
+#[test]
+fn a_branch_that_another_repository_has_too_is_listed_below_its_pull_request() {
+    let on = "fix/failed-uploads";
+    let in_both = [("widgets", WIDGETS), ("gizmos", GIZMOS)];
+    let mut hub = hub();
+    let worktrees = in_both.map(|(name, of)| clone(&format!("/git/kp/{name}"), of));
+    let checkouts = FoundCheckouts {
+        worktrees: worktrees.into(),
+        ..FoundCheckouts::default()
+    };
+    let directory = "/git/kp".into();
+    hears(
+        &mut hub,
+        Input::Found {
+            directory,
+            checkouts,
+        },
+    );
+    let mut lines = |having: &[&str]| {
+        let taken = |name: &str| {
+            let branches = match having.contains(&name) {
+                true => vec!["main", on],
+                false => vec!["main"],
+            };
+            let branches: BTreeSet<_> = branches.into_iter().map(branch).collect();
+            (
+                std::path::PathBuf::from(format!("/git/kp/{name}")),
+                branches,
+            )
+        };
+        let taken = Taken {
+            branches: in_both.map(|(name, _)| taken(name)).into(),
+            ..Taken::default()
+        };
+        let request = Request::Propose(thinking_of("failed uploads"));
+        hears(&mut hub, Input::Asked { id: ID, request });
+        let its_own = ForgeItem {
+            title: "Failed uploads".into(),
+            ..pull_request(WIDGETS, on)
+        };
+        let mut outputs = hears(&mut hub, titles(&[its_own], Some(Extent::Everything)));
+        while let [Output::ReadTaken { .. }] = outputs.as_slice() {
+            let taken = Ok(taken.clone());
+            outputs = hears(&mut hub, Input::TakenRead { id: ID, taken });
+        }
+        match outputs.as_slice() {
+            [
+                Output::Answer {
+                    answer: Answer::Proposed(Ok(proposed)),
+                    ..
+                },
+            ] => in_short(&proposed.proposals),
+            other => panic!("nothing proposed: {other:?}"),
+        }
+    };
+
+    let of_the_item = ["new failed-uploads", "pull request 88"];
+    assert_eq!(lines(&["widgets"]), of_the_item);
+    assert_eq!(
+        lines(&["widgets", "gizmos"]),
+        [&of_the_item[..], &["checkout fix/failed-uploads"]].concat()
     );
 }
