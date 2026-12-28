@@ -1,16 +1,16 @@
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::{find, short_id};
+use crate::cmd::sessions::{named, short_id};
 use crate::cmd::tmux;
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_pty::{Pty, PtyBackend, PtyName};
 use komrade_sessions_client::{
-    OpenTerminal, OpenTerminalError, Opened, StartTerminal, StartTerminalError, TerminalOf,
-    TerminalOutcome,
+    OpenTerminal, OpenTerminalError, Opened, Session, StartTerminal, StartTerminalError,
+    TerminalOf, TerminalOutcome,
 };
 
-/// Arguments for the open command.
+/// Arguments for `komrade session open`, and for `komrade attach`.
 #[derive(Args)]
 pub struct OpenArgs {
     /// Session query (address, id, directory name, branch, or prompt word)
@@ -20,11 +20,15 @@ pub struct OpenArgs {
     pub daemon: SocketArgs,
 }
 
-/// Inside tmux, switch this client to the session; outside, attach to it.
+/// Open the session that I name.
 pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
-    let list = daemon.session_list().await?;
-    let session = find(&list.sessions, &args.query)?;
+    let session = named(&daemon, &args.query).await?.session();
+    show(&daemon, &session).await
+}
+
+/// Inside tmux, switch this client to `session`; outside, attach to it.
+pub async fn show(daemon: &ControlPlane, session: &Session) -> Result<(), CmdError> {
     let id = session.id.clone();
 
     if std::env::var_os("TMUX").is_some() {

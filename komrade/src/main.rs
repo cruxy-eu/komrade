@@ -30,6 +30,16 @@ enum Commands {
         #[command(flatten)]
         args: cmd::WorkspaceStartArgs,
     },
+    /// Open a session, on this machine: the same as `komrade session open`
+    Attach {
+        #[command(flatten)]
+        args: cmd::OpenArgs,
+    },
+    /// Pick a session to open, or start a new one, from a terminal UI: the same as `komrade session pick`
+    Pick {
+        #[command(flatten)]
+        args: cmd::PickArgs,
+    },
     /// Stop the session you are in: remove it and go to the lobby
     Stop {
         #[command(flatten)]
@@ -104,6 +114,21 @@ enum SessionCommands {
     List {
         #[command(flatten)]
         args: cmd::ListArgs,
+    },
+    /// End a session. Its workspace, or its directory, stays
+    End {
+        #[command(flatten)]
+        args: cmd::SessionEndArgs,
+    },
+    /// Give a session another name
+    Rename {
+        #[command(flatten)]
+        args: cmd::SessionRenameArgs,
+    },
+    /// Print what is on the screen of a session
+    Read {
+        #[command(flatten)]
+        args: cmd::SessionReadArgs,
     },
     /// Remove stale session entries whose worktrees no longer exist
     Prune {
@@ -219,6 +244,16 @@ enum WorkspaceCommands {
         #[command(flatten)]
         args: cmd::WorkspaceListArgs,
     },
+    /// Show one workspace: its directory, its branches, its pull requests and its sessions
+    Show {
+        #[command(flatten)]
+        args: cmd::WorkspaceShowArgs,
+    },
+    /// Open the last session of a workspace, or start a terminal in it when it has none
+    Open {
+        #[command(flatten)]
+        args: cmd::WorkspaceOpenArgs,
+    },
     /// Remove the worktrees of a workspace and end its sessions. Its branches and its record stay
     Archive {
         #[command(flatten)]
@@ -320,12 +355,17 @@ async fn carry_out(cli: Cli) -> ExitCode {
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
         Commands::Start { args } => run(cmd::workspace_start(args).await),
+        Commands::Attach { args } => run(cmd::open(args).await),
+        Commands::Pick { args } => run(cmd::pick(args).await),
         Commands::Stop { args } => run(cmd::stop(args).await),
         Commands::StopAsk { args } => cmd::stop_ask(args),
         Commands::Lobby { args } => run(cmd::lobby(args).await),
         Commands::Session { command } => match command {
             SessionCommands::Start { args } => run(cmd::session_start(args).await),
             SessionCommands::List { args } => run(cmd::list(args).await),
+            SessionCommands::End { args } => run(cmd::session_end(args).await),
+            SessionCommands::Rename { args } => run(cmd::session_rename(args).await),
+            SessionCommands::Read { args } => run(cmd::session_read(args).await),
             SessionCommands::Prune { args } => run(cmd::prune(args).await),
             SessionCommands::Rm { args } => run(cmd::rm(args).await),
             SessionCommands::Open { args } => run(cmd::open(args).await),
@@ -354,6 +394,8 @@ async fn carry_out(cli: Cli) -> ExitCode {
             WorkspaceCommands::Adopt { args } => run(cmd::workspace_adopt(args).await),
             WorkspaceCommands::AddRepo { args } => run(cmd::workspace_add_repo(args).await),
             WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
+            WorkspaceCommands::Show { args } => run(cmd::workspace_show(args).await),
+            WorkspaceCommands::Open { args } => run(cmd::workspace_open(args).await),
             WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args).await),
             WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args).await),
             WorkspaceCommands::Forget { args } => run(cmd::workspace_forget(args).await),
@@ -385,6 +427,21 @@ mod tests {
         assert!(!cli.find_subcommand("stop").unwrap().is_hide_set());
         assert!(cli.find_subcommand("stop-ask").unwrap().is_hide_set());
         assert!(cli.find_subcommand("lobby").unwrap().is_hide_set());
+    }
+
+    #[test]
+    fn the_commands_that_scripts_use_keep_their_names_and_flags() {
+        for line in [
+            "session pick",
+            "session pick --new",
+            "session start --switch fixing api login-bug",
+            "session open login-bug",
+            "session list -o json --skip-checks",
+            "stop",
+        ] {
+            let words = std::iter::once("komrade").chain(line.split(' '));
+            assert!(Cli::try_parse_from(words).is_ok(), "{line}");
+        }
     }
 
     #[test]

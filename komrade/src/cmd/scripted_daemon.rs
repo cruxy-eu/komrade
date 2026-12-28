@@ -10,9 +10,9 @@ use komrade_control_server::{
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_sessions_api::{
-    EndSession, EndSessionError, EndSessionWithWorktree, Place, Session, SessionList,
-    SessionListChange, Sessions, SessionsOperation, StartSession, TerminalState, Timestamp,
-    WorkToLose,
+    EndSession, EndSessionError, EndSessionWithWorktree, Place, ReadTerminal, RenameSession,
+    Screen, Session, SessionList, SessionListChange, Sessions, SessionsOperation, StartSession,
+    TerminalState, Timestamp, WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
@@ -20,8 +20,8 @@ use komrade_workspaces_api::{
 };
 use tokio::net::UnixListener;
 
-use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::local_daemon::tests::at;
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 
 /// The session of the daemon, which lives in `place`, in a worktree that was made for it.
 pub fn session_in(place: Place) -> Session {
@@ -120,6 +120,19 @@ impl FeatureServer for ScriptedSessions {
                     Terminals::Start => Reply::of::<StartSession>(Ok(session)),
                     Terminals::Unavailable => Reply::unavailable(),
                 }
+            }
+            SessionsOperation::RenameSession(rename) => {
+                self.0
+                    .ask(format!("rename the session to `{}`", rename.name));
+                Reply::of::<RenameSession>(Ok(Session {
+                    name: rename.name.to_string(),
+                    ..session
+                }))
+            }
+            SessionsOperation::ReadTerminal(read) => {
+                self.0.ask(format!("read `{}`", read.terminal.as_str()));
+                let text = "one\ntwo\nthree\n\n".to_owned();
+                Reply::of::<ReadTerminal>(Ok(Screen { text }))
             }
             SessionsOperation::EndSession(_) => {
                 self.0.ask("end the session");
@@ -226,7 +239,7 @@ pub struct ScriptedDaemon {
     pub plane: ControlPlane,
     script: Arc<Script>,
     _server: ControlServer,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
 }
 
 impl ScriptedDaemon {
@@ -274,8 +287,13 @@ impl ScriptedDaemon {
             plane: ControlPlane::at(at(&socket)).unwrap(),
             script,
             _server: ControlServer::start(served, UnixListener::bind(&socket).unwrap()),
-            _directory: directory,
+            directory,
         }
+    }
+
+    /// Where it listens, for a command that is run whole.
+    pub fn socket(&self) -> SocketArgs {
+        at(&self.directory.path().join("daemon.sock"))
     }
 
     /// What it was asked to do, in order.

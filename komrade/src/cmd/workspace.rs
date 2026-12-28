@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_workspaces_client::{
-    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ForgetWorkspace,
-    WorkspaceAddress, WorkspaceName,
+    AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ForgetWorkspace, Tree,
+    Workspace, WorkspaceAddress, WorkspaceName,
 };
 
 use crate::cmd::CmdError;
@@ -18,7 +18,7 @@ use crate::cmd::end_workspace::{
 };
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::Here;
-use crate::cmd::workspace_list::{Named, line, named, repository_named};
+use crate::cmd::workspace_list::{Named, line, named, repository_named, workspaces_of};
 use crate::prompt;
 
 /// Arguments for `komrade workspace adopt`.
@@ -87,6 +87,19 @@ pub struct WorkspaceArg {
 
     #[command(flatten)]
     pub daemon: SocketArgs,
+}
+
+/// The workspace of `tree` that `of` names, for a command that takes nothing away.
+pub fn named_in(tree: &Tree, of: &WorkspaceArg) -> Result<Workspace, CmdError> {
+    let here = std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let (Named::Exactly(address) | Named::Loosely(address)) =
+        named(tree, &of.workspace.join(" "), &here)?;
+    let workspace = workspaces_of(tree).find(|it| it.address == address);
+    workspace
+        .cloned()
+        .ok_or_raise(|| CmdError::failed(format!("There is no workspace `{address}`")))
 }
 
 /// Adopt a worktree as a workspace.

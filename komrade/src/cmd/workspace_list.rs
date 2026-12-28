@@ -125,7 +125,8 @@ fn push_contents(
     }
 }
 
-fn state(state: TerminalState) -> &'static str {
+/// How the terminal of a session stands, in a word.
+pub fn state(state: TerminalState) -> &'static str {
     match state {
         TerminalState::Live => "live",
         TerminalState::Down => "down",
