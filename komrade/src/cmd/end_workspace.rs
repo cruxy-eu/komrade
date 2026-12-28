@@ -14,7 +14,7 @@ use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::stop_ask::{Held, NOT_ANSWERED, ask_in_popup};
 use crate::cmd::tmux::Here;
-use crate::prompt;
+use crate::prompt::Agree;
 
 /// That the directory of a workspace which ended stays, and why.
 pub fn directory_stays(left: &LeftBehind) -> String {
@@ -54,17 +54,16 @@ impl How {
     }
 }
 
-/// What to do when the workspace holds what would be lost, or an agent that works.
-#[derive(Debug, Clone)]
-pub enum WhenSomethingIsLost {
-    /// Ask here, in this terminal.
-    AskInTerminal,
-    /// Ask in a tmux popup over the session that this runs in.
-    AskInPopup { here: Here },
-    /// Nobody can be asked.
-    Refuse,
-    /// Agree to what the daemon just said, without asking.
-    LoseIt,
+/// How I am asked whether what the workspace holds may go with it: work, and agents that work.
+pub enum HowIAmAsked<'a> {
+    /// In the terminal that this runs in.
+    InTerminal { agree: Agree<'a> },
+    /// In a tmux popup over the session that this runs in.
+    InPopup { here: Here },
+    /// Nobody can be asked, so it is refused.
+    NobodyIsThere,
+    /// I am not: I agree to whatever the daemon just said.
+    NotAtAll,
 }
 
 /// How the end of a workspace went.
@@ -81,21 +80,21 @@ pub enum Outcome {
     },
 }
 
-/// Ends `workspace`, and asks as `when` says before anything is lost or cut off: again when it holds more by the time I
+/// Ends `workspace`, and asks as `asked` says before anything is lost or cut off: again when it holds more by the time I
 /// agreed.
 pub async fn end_workspace(
     daemon: &ControlPlane,
     workspace: &WorkspaceAddress,
     how: &How,
-    when: WhenSomethingIsLost,
+    asked: HowIAmAsked<'_>,
 ) -> Result<Outcome, CmdError> {
     let mut to_give_up = match send(daemon, workspace, how, Consent::default()).await? {
         Said::Is(outcome) => return Ok(outcome),
         Said::Holds(to_give_up) => to_give_up,
     };
-    if !matches!(when, WhenSomethingIsLost::LoseIt) {
+    if !matches!(asked, HowIAmAsked::NotAtAll) {
         loop {
-            if !is_agreed(workspace, how, &when, &held(&to_give_up))? {
+            if !is_agreed(workspace, how, &asked, &held(&to_give_up))? {
                 return Ok(Outcome::Spared);
             }
             // Consent names paths and not what is there, so what came while I read the question is looked for first.
@@ -120,20 +119,20 @@ pub async fn end_workspace(
 fn is_agreed(
     workspace: &WorkspaceAddress,
     how: &How,
-    when: &WhenSomethingIsLost,
+    asked: &HowIAmAsked<'_>,
     holds: &Held,
 ) -> Result<bool, CmdError> {
-    let why_not = match when {
-        WhenSomethingIsLost::LoseIt => return Ok(true),
-        WhenSomethingIsLost::AskInTerminal => {
-            return Ok(prompt::confirm(&format!(
+    let why_not = match asked {
+        HowIAmAsked::NotAtAll => return Ok(true),
+        HowIAmAsked::InTerminal { agree } => {
+            return Ok(agree(&format!(
                 "The workspace `{workspace}` still holds\n{}\n{}\nIs it to be {}?",
                 holds.listed(),
                 holds.what_goes(),
                 how.done()
             )));
         }
-        WhenSomethingIsLost::AskInPopup { here } => {
+        HowIAmAsked::InPopup { here } => {
             let what = format!("the workspace `{workspace}`");
             match ask_in_popup(&here.terminal, &what, holds) {
                 Ok(PopupAnswer::Yes) => return Ok(true),
@@ -143,7 +142,7 @@ fn is_agreed(
                 Err(error) => error.to_string(),
             }
         }
-        WhenSomethingIsLost::Refuse => "there is no terminal to ask in".to_owned(),
+        HowIAmAsked::NobodyIsThere => "there is no terminal to ask in".to_owned(),
     };
     bail!(unasked(workspace, how, holds, &why_not))
 }
@@ -353,7 +352,7 @@ mod tests {
     /// The end of `kp/authz` as `how` says, by a daemon that says once what it `needs`, and ends it when asked again.
     async fn ending(
         how: How,
-        when: WhenSomethingIsLost,
+        how_asked: HowIAmAsked<'_>,
         needs: ToGiveUp,
     ) -> (Result<Outcome, CmdError>, Vec<String>) {
         let needed = EndWorkspaceError::ConsentNeeded {
@@ -369,7 +368,7 @@ mod tests {
         let answers = [Err(needed), Ok(ended)];
         let daemon = ScriptedDaemon::start(session_in(Place::Free), [], answers);
         let authz = "kp/authz".parse().unwrap();
-        let ended = soon(end_workspace(&daemon.plane, &authz, &how, when)).await;
+        let ended = soon(end_workspace(&daemon.plane, &authz, &how, how_asked)).await;
         (ended, daemon.asked())
     }
 
@@ -379,7 +378,7 @@ mod tests {
             working: vec![there("claude")],
             ..holding(2, 0)
         };
-        let refuse = || WhenSomethingIsLost::Refuse;
+        let refuse = || HowIAmAsked::NobodyIsThere;
 
         let (archived, asked_to_archive) =
             ending(How::Archive { caller: None }, refuse(), both()).await;
@@ -419,12 +418,8 @@ mod tests {
             ..holding(2, 0)
         };
 
-        let (outcome, asked) = ending(
-            How::Remove { caller: None },
-            WhenSomethingIsLost::LoseIt,
-            both,
-        )
-        .await;
+        let (outcome, asked) =
+            ending(How::Remove { caller: None }, HowIAmAsked::NotAtAll, both).await;
 
         assert!(matches!(outcome, Ok(Outcome::Ended(_))), "{outcome:?}");
         assert_eq!(
@@ -444,7 +439,7 @@ mod tests {
         };
         let working = with_agents(&["claude", "docs"], &[]);
 
-        let (refused, asked) = ending(how, WhenSomethingIsLost::Refuse, working).await;
+        let (refused, asked) = ending(how, HowIAmAsked::NobodyIsThere, working).await;
 
         let refused = refused.unwrap_err().to_string();
         assert!(refused.contains("kp/authz/docs"), "{refused}");
@@ -461,7 +456,7 @@ mod tests {
         let workspace = "kp/authz".parse().unwrap();
 
         let how = How::Remove { caller: None };
-        let ending = end_workspace(&daemon, &workspace, &how, WhenSomethingIsLost::LoseIt);
+        let ending = end_workspace(&daemon, &workspace, &how, HowIAmAsked::NotAtAll);
         let ended = soon(ending).await;
 
         assert!(matches!(ended, Ok(Outcome::NotKnown { .. })), "{ended:?}");

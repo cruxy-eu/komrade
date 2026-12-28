@@ -69,6 +69,8 @@ impl AgentStatus {
 pub struct HelperStanding {
     /// The [`order`](Moment::order) of the last thing that it said.
     pub heard: u64,
+    /// Whether a turn of it runs, as far as it said.
+    pub works: bool,
     /// `None` while it goes on without me.
     pub blocked: Option<HelperBlocked>,
 }
@@ -279,7 +281,13 @@ impl AgentStanding {
             _ => None,
         };
         let heard = moment.order;
-        self.helpers.insert(id, HelperStanding { heard, blocked });
+        let works = state == AgentState::Working;
+        let standing = HelperStanding {
+            heard,
+            works,
+            blocked,
+        };
+        self.helpers.insert(id, standing);
     }
 
     /// What the agent does, or `None` when it did not say or runs no more.
@@ -294,6 +302,13 @@ impl AgentStanding {
             since: blocked.since,
         });
         helper.or(self.own)
+    }
+
+    /// Whether a turn of the agent itself or of a helper runs, also while its [status](Self::status) says that another
+    /// one waits for me.
+    pub fn works(&self) -> bool {
+        let own = self.own.map(|own| own.state);
+        own == Some(AgentState::Working) || self.helpers.values().any(|helper| helper.works)
     }
 }
 
@@ -507,6 +522,30 @@ mod tests {
 
         events.push((6, of_helper(AgentState::Working)));
         assert_eq!(status(&events), Some((AgentState::Done, 5)));
+    }
+
+    #[test]
+    fn a_turn_that_runs_counts_whoever_else_waits_for_me() {
+        let works = |events: &[(u32, AgentEvent)]| after(events).unwrap().works();
+        let started = (1, AgentEvent::Started);
+        let agent_works = [
+            started.clone(),
+            (2, own(AgentState::Working)),
+            (3, of_helper(PERMISSION)),
+        ];
+        let mut helper_works = vec![
+            started,
+            (2, own(AgentState::Working)),
+            (3, own(AgentState::Done)),
+            (4, of_helper(AgentState::Working)),
+        ];
+
+        assert_eq!(status(&agent_works), Some((PERMISSION, 3)));
+        assert!(works(&agent_works));
+        assert_eq!(status(&helper_works), Some((AgentState::Done, 3)));
+        assert!(works(&helper_works));
+        helper_works.push((5, of_helper(AgentState::Done)));
+        assert!(!works(&helper_works));
     }
 
     #[test]

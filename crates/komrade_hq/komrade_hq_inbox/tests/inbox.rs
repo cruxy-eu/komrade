@@ -26,7 +26,7 @@ use komrade_sessions_api::{
     TerminalState,
 };
 use komrade_workspaces_api::{
-    Consent, LeftBehind, NestedRepository, NestedWork, SessionThere, ToGiveUp, WorkToLose,
+    Consent, LeftBehind, NestedRepository, NestedWork, SessionThere, ToGiveUp, Unknown, WorkToLose,
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
@@ -4597,6 +4597,68 @@ fn what_comes_after_hq_sent_my_consent_is_marked_too() {
     let question = inbox.question().expect("it asks once more");
     assert_eq!(question.holds[0].came, Came::Since);
     assert_eq!(question.holds[1].came, Came::Before);
+}
+
+#[test]
+fn a_worktree_that_is_gone_halfway_through_the_end_is_something_that_changed_and_not_more() {
+    let gone = |paths: &[&str]| {
+        let not_found = paths.iter().map(|path| Unknown {
+            path: path.into(),
+            reason: "nothing is there".to_owned(),
+        });
+        EndOutcome::Holds(Box::new(ToGiveUp {
+            not_found: not_found.collect(),
+            ..ToGiveUp::default()
+        }))
+    };
+    let (gizmos, widgets) = (
+        "/work/platform/0.19/links/gizmos",
+        "/work/platform/0.19/links/widgets",
+    );
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, gone(&[gizmos]));
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    let sent = came_of_ending(&mut inbox, gone(&[gizmos]));
+    assert!(matches!(sent.as_slice(), [InboxEvent::EndChosen { .. }]));
+
+    came_of_ending(&mut inbox, gone(&[gizmos, widgets]));
+
+    let question = inbox.question().expect("it asks once more");
+    assert!(question.says[0].starts_with("Something changed since you agreed"));
+    assert!(question.says.iter().all(|it| !it.contains("More came")));
+    let held = question.holds.iter().map(|it| (it.path.as_str(), it.came));
+    assert_eq!(
+        held.collect::<Vec<_>>(),
+        [(widgets, Came::Since), (gizmos, Came::Before)]
+    );
+    assert_eq!(answer_i_am_at(&inbox), Answer::Close);
+}
+
+#[test]
+fn a_worktree_that_i_agreed_to_lose_and_that_is_gone_is_new_because_i_did_not_agree_to_forget_it() {
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, holds(2));
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    came_of_ending(&mut inbox, holds(2));
+
+    let not_found = vec![Unknown {
+        path: "/work/platform/0.19/links/gizmos".into(),
+        reason: "nothing is there".to_owned(),
+    }];
+    let only_gone = ToGiveUp {
+        not_found,
+        ..ToGiveUp::default()
+    };
+    came_of_ending(&mut inbox, EndOutcome::Holds(Box::new(only_gone)));
+
+    let question = inbox.question().expect("it asks once more");
+    assert!(question.says[0].starts_with("Something changed since you agreed"));
+    assert_eq!(question.holds.len(), 1);
+    assert_eq!(question.holds[0].came, Came::Since);
 }
 
 #[test]

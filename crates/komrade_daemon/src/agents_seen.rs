@@ -6,8 +6,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 use komrade_kernel::SessionId;
 use komrade_machine::agent_files::AgentFiles;
-use komrade_session::{AgentReport, AgentRun, AgentStanding, Conversation, Moment};
+use komrade_session::{
+    AgentReport, AgentRun, AgentStanding, Conversation, Moment, Session, TerminalState,
+};
 use komrade_sessions_api as api;
+use komrade_sessions_server::AgentIs;
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
 /// did not hear, as before it ran.
@@ -107,19 +110,46 @@ impl AgentsSeen {
     }
 
     fn of(&self, session: &SessionId, now: Moment) -> Option<api::Agent> {
+        let standing = self.standing(session, now)?;
+        standing.status().map(|status| api::Agent {
+            cli: cli_to(standing.cli),
+            status: state_to(status.state),
+            since: status.since,
+        })
+    }
+
+    /// Whether an agent works in `session` at `now`. It waits for the disk.
+    pub(crate) fn works(&self, session: &SessionId, now: Moment) -> bool {
+        let standing = self.standing(session, now);
+        standing.is_some_and(|it| it.works())
+    }
+
+    /// Whether an agent works in `session`, whose terminal is in `state`, at `now`. It waits for the disk.
+    pub(crate) fn agent_is(&self, session: &Session, state: TerminalState, now: Moment) -> AgentIs {
+        let standing = self.standing(&session.id, now);
+        if standing.as_ref().is_some_and(AgentStanding::works) {
+            return AgentIs::Working;
+        }
+        let spoke = |it: &AgentStanding| it.conversation.is_some();
+        let had_one = session.conversation.is_some() || standing.as_ref().is_some_and(spoke);
+        let says_nothing = standing.is_none_or(|it| it.status().is_none());
+        let may_run = matches!(state, TerminalState::Live | TerminalState::Unknown);
+        match had_one && says_nothing && may_run {
+            true => AgentIs::NotKnown,
+            false => AgentIs::NotWorking,
+        }
+    }
+
+    /// All that is known of the agent of `session` at `now`. It waits for the disk.
+    fn standing(&self, session: &SessionId, now: Moment) -> Option<AgentStanding> {
         let mut known = self.known();
         let mut standing = AgentStanding::later(known.remove(session), self.left(session))?;
         // Whoever says that an agent started holds it as running by then, so this is asked last.
         if !self.is_running(session) {
             standing.end(now);
         }
-        let said = standing.status().map(|status| api::Agent {
-            cli: cli_to(standing.cli),
-            status: state_to(status.state),
-            since: status.since,
-        });
-        known.insert(session.clone(), standing);
-        said
+        known.insert(session.clone(), standing.clone());
+        Some(standing)
     }
 
     fn left(&self, session: &SessionId) -> Option<AgentStanding> {

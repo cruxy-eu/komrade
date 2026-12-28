@@ -334,7 +334,10 @@ pub trait Occupants: Send + Sync {
         directory: &Path,
     ) -> impl Future<Output = Result<(), EnrollError>> + Send;
 
-    /// Ends everything that komrade runs in `workspace`, busy or not. When nothing runs there, that is done.
+    /// Ends everything that komrade runs in `workspace`. When nothing runs there, that is done.
+    ///
+    /// Nothing ends while an agent works in a session that was not `agreed` to end: one may have started, or begun to
+    /// work, since [`of_workspace`](Self::of_workspace) said what runs there.
     ///
     /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
     /// neither is a terminal that I started there by hand: they go on.
@@ -351,10 +354,11 @@ pub trait Occupants: Send + Sync {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        agreed: &BTreeSet<SessionId>,
         caller: Option<&Caller>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
 
-    /// What is part of `workspace`: what [`vacate`](Self::vacate) ends. Nothing ends.
+    /// What is part of `workspace`: what [`vacate`](Self::vacate) ends with the same `premises`. Nothing ends.
     ///
     /// # Errors
     ///
@@ -362,9 +366,11 @@ pub trait Occupants: Send + Sync {
     fn of_workspace(
         &self,
         workspace: &WorkspaceAddress,
+        premises: &Premises,
     ) -> impl Future<Output = Result<BTreeSet<Occupant>, ReadOccupantsError>> + Send;
 
-    /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends.
+    /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends. What
+    /// its agents do need not be known: each is named before it ends.
     ///
     /// # Errors
     ///

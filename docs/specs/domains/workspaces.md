@@ -582,11 +582,14 @@ stateDiagram-v2
   It names the sessions that work, in one answer with the work that would be lost, and goes ahead once I agree to end each of them.
   Nothing has ended by then, neither for the one reason nor for the other.
   - Only an agent that [works](sessions.md#status) now holds the end back: not one that is idle, done, failed or blocked, and no plain shell.
+    One whose subagent waits for me is shown as blocked, and still works while a turn of it or of another subagent runs.
   - Of a session that had an agent of which nothing is known now, komrade says that an agent may be working there.
     It may just as well have exited, which the sessions do not tell apart, so that is no reason to refuse.
   - The sessions are read last, right before the end is kept.
     An agent that works by then, and that I did not agree to, refuses it again.
-    One that starts to work after that is cut off.
+  - What ends is what was read: both look for the sessions by the same directories, and the sessions are told which ones I agreed to end.
+    They look once more right before the first one ends, and end none while an agent works in another.
+    The workspace is [unfinished](#what-was-cut-off) then, with every session and every worktree in place, and when I ask again it names that agent.
   - An agent that removes its own workspace works itself, so I am asked.
   - When nobody can say what runs there, nothing ends.
 - **Commits that a merged pull request holds are not lost.**

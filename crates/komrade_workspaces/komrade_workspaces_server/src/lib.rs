@@ -1078,11 +1078,15 @@ where
                     Input::OccupantsRead { id, occupants }
                 });
             }
-            Output::ReadOccupantsOf { id, workspace } => {
+            Output::ReadOccupantsOf {
+                id,
+                workspace,
+                premises,
+            } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let occupants = tokio::time::timeout(limit, occupants.of_workspace(&workspace))
+                    let occupants = tokio::time::timeout(limit, occupants.of_workspace(&workspace, &premises))
                         .await
                         .unwrap_or_else(|_| {
                             let reason = format!("there was no answer within {limit:?}");
@@ -1208,12 +1212,13 @@ where
                 id,
                 workspace,
                 premises,
+                agreed,
                 caller,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let vacating = occupants.vacate(&workspace, &premises, caller.as_ref());
+                    let vacating = occupants.vacate(&workspace, &premises, &agreed, caller.as_ref());
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {

@@ -318,6 +318,7 @@ async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
             BTreeMap::new(),
             vec![started.path.clone()],
             Caller::Elsewhere,
+            |_| false,
             || true,
         )
         .await
@@ -349,13 +350,34 @@ async fn a_session_ends_with_the_workspace_whose_directory_it_is_in_now_and_with
     let of_others = BTreeMap::from([(started.path.clone(), Place::Free)]);
 
     let nowhere = client
-        .end_all_of(login(), BTreeMap::new(), vec![], Caller::Elsewhere, || true)
+        .end_all_of(
+            login(),
+            BTreeMap::new(),
+            vec![],
+            Caller::Elsewhere,
+            |_| false,
+            || true,
+        )
         .await;
     let not_its_own = client
-        .end_all_of(login(), of_others, vec![], Caller::Elsewhere, || true)
+        .end_all_of(
+            login(),
+            of_others,
+            vec![],
+            Caller::Elsewhere,
+            |_| false,
+            || true,
+        )
         .await;
     let ended = client
-        .end_all_of(login(), in_login, going, Caller::Elsewhere, || true)
+        .end_all_of(
+            login(),
+            in_login,
+            going,
+            Caller::Elsewhere,
+            |_| false,
+            || true,
+        )
         .await
         .unwrap();
 
@@ -385,6 +407,7 @@ async fn no_further_session_ends_once_nobody_waits_for_it() {
             BTreeMap::new(),
             vec![],
             Caller::Elsewhere,
+            |_| false,
             for_the_first,
         )
         .await;

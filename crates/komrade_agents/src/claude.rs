@@ -149,8 +149,7 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         // That a batch of a subagent is told is not documented, so each tool of it counts too. One that ends may hide
         // another that waits.
         "PostToolUse" | "PostToolUseFailure" if told.is_of_a_subagent() => AgentState::Working,
-        // Whatever kept the subagent from going on does so no more.
-        "SubagentStop" => AgentState::Working,
+        "SubagentStop" => AgentState::Done,
         "Stop" if told.waits_for_a_subagent() => AgentState::Working,
         "Stop" => AgentState::Done,
         "StopFailure" => match told.error.as_deref() {
@@ -351,18 +350,15 @@ mod tests {
         let who = Speaker::Helper {
             id: "a7".to_owned(),
         };
-        let works = AgentEvent::Became {
-            state: AgentState::Working,
-            who,
-        };
-        for event in [
-            "SubagentStop",
-            "PostToolBatch",
-            "PostToolUse",
-            "PostToolUseFailure",
+        for (event, state) in [
+            ("PostToolBatch", AgentState::Working),
+            ("PostToolUse", AgentState::Working),
+            ("PostToolUseFailure", AgentState::Working),
+            ("SubagentStop", AgentState::Done),
         ] {
             let said = told(event, r#", "agent_id": "a7""#);
-            assert_eq!(said.as_ref(), Some(&works), "{event}");
+            let who = who.clone();
+            assert_eq!(said, Some(AgentEvent::Became { state, who }), "{event}");
         }
         assert_eq!(told("SubagentStop", ""), None);
     }

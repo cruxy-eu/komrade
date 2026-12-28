@@ -538,6 +538,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         id: ID,
         workspace: archived.address,
         premises: Premises::default(),
+        agreed: BTreeSet::new(),
         caller: None,
     };
     assert!(vacating.contains(&vacates), "{vacating:?}");

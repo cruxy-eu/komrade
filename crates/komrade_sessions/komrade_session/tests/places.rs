@@ -1,6 +1,6 @@
 //! Where a session lives and what it is called there, driven by plain calls.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -638,6 +638,7 @@ fn end_all() -> Request {
     Request::EndAllOf {
         workspace,
         going: vec![WORKTREE.into()],
+        held_back: BTreeSet::new(),
         caller: Caller::Elsewhere,
     }
 }
@@ -694,6 +695,45 @@ fn every_session_of_a_workspace_ends_its_terminal_first_and_what_i_started_by_ha
 }
 
 #[test]
+fn no_session_of_a_workspace_ends_while_one_of_them_is_held_back_and_another_ones_does_not_count() {
+    let holding = |id: &str| {
+        let Request::EndAllOf {
+            workspace, going, ..
+        } = end_all()
+        else {
+            unreachable!("it ends all of a workspace");
+        };
+        let held_back = [id.into()].into();
+        let request = Request::EndAllOf {
+            workspace,
+            going,
+            held_back,
+            caller: Caller::Elsewhere,
+        };
+        ask(&mut two_of_the_workspace(), request)
+    };
+
+    // The answer is all there is: no `End` and no `Remove`.
+    let of_it = holding("two");
+    let [
+        Output::Answer {
+            answer: Answer::EndedAll(Err(EndAllError::HeldBack { sessions })),
+            ..
+        },
+    ] = of_it.as_slice()
+    else {
+        panic!("something ends: {of_it:?}");
+    };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id.as_str(), "two");
+    let of_another = holding("other");
+    assert!(
+        matches!(of_another.as_slice(), [Output::End { .. }]),
+        "{of_another:?}"
+    );
+}
+
+#[test]
 fn the_session_i_am_in_ends_after_the_others_of_its_workspace_and_sends_me_to_the_lobby_first() {
     let ends = |caller_in: &str| {
         let mut sessions = two_of_the_workspace();
@@ -716,6 +756,7 @@ fn the_session_i_am_in_ends_after_the_others_of_its_workspace_and_sends_me_to_th
             Request::EndAllOf {
                 workspace,
                 going,
+                held_back: BTreeSet::new(),
                 caller,
             },
         );
@@ -956,6 +997,7 @@ fn a_session_with_a_worktree_of_its_own_that_stays_holds_up_no_workspace() {
         Request::EndAllOf {
             workspace,
             going,
+            held_back: BTreeSet::new(),
             caller: Caller::Elsewhere,
         },
     );

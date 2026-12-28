@@ -464,6 +464,8 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
 - **HQ looks again after the second yes**, and asks once more when there is more than it listed, another agent among that.
   It says then that more came, and what is new, a path or a session, is marked and stands first in its list.
   I agree to the listed paths and sessions alone.
+- **When something changes while the workspace ends, it says that**, and not that more came: a worktree that I agreed to lose may be gone by the time it is removed.
+  Its sessions and some of its worktrees may be gone by then, and only what I did not agree to is marked.
 - **The dialog says that it runs**, and closes when the workspace ended.
   When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
   After the first yes I agreed to lose nothing: when it holds work, or an agent works, nothing goes, and a toast says so.

@@ -161,8 +161,9 @@ pub enum Request {
     End { id: SessionId, caller: Caller },
     /// Forget sessions, and end their terminals first.
     Forget { ids: Vec<SessionId> },
-    /// End every session of `workspace`, busy or not: each terminal first, and then its record.
+    /// End every session of `workspace`: each terminal first, and then its record.
     ///
+    /// None ends while one of them is `held_back`, because its agent works and nobody agreed to cut that off.
     /// The directories `going` go next. So none ends while a session that is not one of its own is in one of them,
     /// as in a worktree that was made for that session, and it stops at the first terminal that does not end.
     /// A terminal that I started there by hand is no session of the workspace's, and goes on.
@@ -170,6 +171,7 @@ pub enum Request {
     EndAllOf {
         workspace: WorkspaceAddress,
         going: Vec<PathBuf>,
+        held_back: BTreeSet<SessionId>,
         caller: Caller,
     },
     /// Keep the place of each session that is in one by its directory alone. Its terminal keeps its name.
@@ -544,6 +546,12 @@ pub enum EndAllError {
         listed(sessions)
     )]
     OthersInside { sessions: Vec<Session> },
+    /// None ended.
+    #[error(
+        "agents work in sessions that were not agreed to end: {}",
+        listed(sessions)
+    )]
+    HeldBack { sessions: Vec<Session> },
     #[error("the terminals could not be listed to end those of the workspace: {reason}")]
     TerminalsNotListed { reason: String },
     #[error("the terminal `{name}` did not end: {reason}")]
@@ -1017,8 +1025,9 @@ impl Sessions {
             Request::EndAllOf {
                 workspace,
                 going,
+                held_back,
                 caller,
-            } => self.end_all_of(workspace, &going, &caller),
+            } => self.end_all_of(workspace, &going, &held_back, &caller),
             Request::KeepPlaces => self.keep_places(),
             Request::Orphan { id } => self.orphan(&id),
             Request::KeepConversation { id, conversation } => {
@@ -1406,7 +1415,13 @@ impl Sessions {
             .collect()
     }
 
-    fn end_all_of(&self, workspace: WorkspaceAddress, going: &[PathBuf], caller: &Caller) -> Plan {
+    fn end_all_of(
+        &self,
+        workspace: WorkspaceAddress,
+        going: &[PathBuf],
+        held_back: &BTreeSet<SessionId>,
+        caller: &Caller,
+    ) -> Plan {
         let place = Place::Workspace { workspace };
         let sessions = self.others_inside(going, &place);
         if !sessions.is_empty() {
@@ -1421,6 +1436,13 @@ impl Sessions {
         }
         let own = self.records.iter();
         let own = own.filter(|session| self.place_of(session) == place);
+        let holding = own
+            .clone()
+            .filter(|session| held_back.contains(&session.id));
+        let sessions: Vec<_> = holding.cloned().collect();
+        if !sessions.is_empty() {
+            return Plan::answer(Answer::EndedAll(Err(EndAllError::HeldBack { sessions })));
+        }
         // Whoever asks may run in its terminal, and hears what keeps another session from ending only while it is there.
         let (of_caller, others): (Vec<_>, Vec<_>) =
             own.partition(|session| self.lobby_for(session, caller).is_some());

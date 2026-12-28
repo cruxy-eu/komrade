@@ -275,6 +275,7 @@ impl Occupants for Running {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        _: &BTreeSet<SessionId>,
         caller: Option<&core::Caller>,
     ) -> Result<(), VacateError> {
         *held(&self.0.caller) = caller.cloned();
@@ -294,6 +295,7 @@ impl Occupants for Running {
     async fn of_workspace(
         &self,
         _: &WorkspaceAddress,
+        _: &Premises,
     ) -> Result<BTreeSet<core::Occupant>, ReadOccupantsError> {
         Ok(BTreeSet::new())
     }

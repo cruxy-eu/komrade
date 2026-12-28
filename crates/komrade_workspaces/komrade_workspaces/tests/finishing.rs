@@ -280,6 +280,7 @@ fn vacates(premises: Premises) -> Output {
         id: ID,
         workspace: at("kp/fix-links"),
         premises,
+        agreed: BTreeSet::new(),
         caller: None,
     }
 }

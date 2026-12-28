@@ -170,13 +170,38 @@ pub(crate) enum Stage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Holding {
     now: Box<ToGiveUp>,
-    /// What I agreed to give up before, when there is more now.
-    agreed: Option<Box<ToGiveUp>>,
+    agreed: Agreed,
+}
+
+/// What I agreed to give up before the daemon held the workspace back this time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Agreed {
+    /// Nobody asked me yet.
+    ToNothing,
+    /// This, and HQ looked again before it sent my consent, so nothing went.
+    BeforeTheEnd(Box<ToGiveUp>),
+    /// This, and the daemon had my consent, so some of it may be gone.
+    WithConsent(Box<ToGiveUp>),
+}
+
+/// Why I am asked for a consent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Because {
+    /// The workspace holds something, and I did not agree to anything yet.
+    ItHolds,
+    /// More came before anything went.
+    MoreCame,
+    /// Something changed while the workspace ended.
+    ItChanged,
 }
 
 impl Holding {
-    pub(crate) fn is_more_than_agreed(&self) -> bool {
-        self.agreed.is_some()
+    pub(crate) fn because(&self) -> Because {
+        match self.agreed {
+            Agreed::ToNothing => Because::ItHolds,
+            Agreed::BeforeTheEnd(_) => Because::MoreCame,
+            Agreed::WithConsent(_) => Because::ItChanged,
+        }
     }
 
     /// Whether anything but the work of agents goes with it.
@@ -186,10 +211,11 @@ impl Holding {
 
     /// When `one` came, which is a part of what the workspace holds now.
     fn came(&self, one: &ToGiveUp) -> Came {
-        let is_new = self.agreed.as_ref().is_some_and(|it| !it.covers(one));
-        match is_new {
-            true => Came::Since,
-            false => Came::Before,
+        match &self.agreed {
+            Agreed::BeforeTheEnd(agreed) | Agreed::WithConsent(agreed) if !agreed.covers(one) => {
+                Came::Since
+            }
+            _ => Came::Before,
         }
     }
 
@@ -456,8 +482,9 @@ impl Endings {
                             consent,
                         }];
                     }
-                    Asked::Again(agreed) | Asked::WithConsent(agreed) => Some(agreed),
-                    Asked::Plainly => None,
+                    Asked::Again(agreed) => Agreed::BeforeTheEnd(agreed),
+                    Asked::WithConsent(agreed) => Agreed::WithConsent(agreed),
+                    Asked::Plainly => Agreed::ToNothing,
                 };
                 if self.waits_for(&workspace) {
                     let holds = Stage::Holds(Holding { now, agreed });

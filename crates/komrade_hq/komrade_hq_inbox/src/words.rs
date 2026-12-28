@@ -17,7 +17,7 @@ use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
-use crate::ending::{Answer, Came, Held, Stage, WorkspaceEnd};
+use crate::ending::{Answer, Because, Came, Held, Stage, WorkspaceEnd};
 use crate::signs::Sign;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
@@ -270,7 +270,12 @@ pub(crate) fn asks(workspace: &WorkspaceAddress, stage: &Stage, end: WorkspaceEn
 pub(crate) fn becomes(stage: &Stage, end: WorkspaceEnd, sessions: SessionsAreSaid) -> Vec<String> {
     let mut says = match (stage, end) {
         (Stage::Runs, _) => return vec!["It goes on when you close this.".to_owned()],
-        (Stage::Holds(holding), _) if holding.is_more_than_agreed() => vec![
+        (Stage::Holds(holding), _) if holding.because() == Because::ItChanged => vec![
+            "Something changed since you agreed, so it did not end. Its sessions and some of its worktrees may be \
+             gone already.",
+            "What you did not agree to is marked as new, and all of this would go with it.",
+        ],
+        (Stage::Holds(holding), _) if holding.because() == Because::MoreCame => vec![
             "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
         ],
         (Stage::Holds(holding), _) if holding.loses_work() => {

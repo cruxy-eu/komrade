@@ -430,7 +430,8 @@ impl ScriptedDaemon {
         Self::serving(has, [], [])
     }
 
-    fn serving(
+    /// It has what `has` says, and gives these answers, as [`start`](Self::start) does.
+    pub fn serving(
         has: Scripted,
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,

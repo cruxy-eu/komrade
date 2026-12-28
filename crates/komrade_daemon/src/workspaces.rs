@@ -13,9 +13,11 @@ use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAd
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{
-    self as sessions_api, AgentState, Place, SessionList, StartSession, TerminalState,
+    self as sessions_api, Place, SessionList, StartSession, TerminalState,
 };
-use komrade_sessions_server::{SessionsContext, SessionsServer};
+use komrade_sessions_server::{
+    ListSessionsError, SessionOfWorkspace, SessionsContext, SessionsServer,
+};
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EnrollError, Extent, FirstSession, ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree, VacateError, Workspace,
 };
@@ -89,6 +91,7 @@ impl Occupants for SessionsInWorkspaces {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        agreed: &BTreeSet<SessionId>,
         caller: Option<&Caller>,
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
@@ -98,7 +101,13 @@ impl Occupants for SessionsInWorkspaces {
         let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
         let going = premises.worktrees.clone();
         let vacated = sessions
-            .vacate(workspace, places, going, caller.and_then(caller_in))
+            .vacate(
+                workspace,
+                places,
+                going,
+                agreed.clone(),
+                caller.and_then(caller_in),
+            )
             .await;
         vacated.map_err(|error| VacateError {
             reason: error.reason,
@@ -108,10 +117,23 @@ impl Occupants for SessionsInWorkspaces {
     async fn of_workspace(
         &self,
         workspace: &WorkspaceAddress,
+        premises: &Premises,
     ) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
-        let list = self.listed().await;
-        let list = list.map_err(|reason| ReadOccupantsError { reason })?;
-        Ok(sessions_of(&list, workspace))
+        let Some(sessions) = self.0.served_sessions.get() else {
+            let reason = NO_SESSIONS.to_owned();
+            return Err(ReadOccupantsError { reason });
+        };
+        let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
+        let of_it = sessions.of_workspace(workspace, places).await;
+        let of_it = of_it.map_err(|error| ReadOccupantsError {
+            reason: error.reason,
+        })?;
+        let of_it = of_it.into_iter().map(|session| Occupant {
+            id: session.id,
+            name: session.terminal,
+            agent: agent_is(session.agent),
+        });
+        Ok(of_it.collect())
     }
 
     async fn within(&self, directory: &Path) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
@@ -191,37 +213,20 @@ fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<Occupant> {
         .collect()
 }
 
-/// The sessions of `list` that are part of `workspace`.
-fn sessions_of(list: &SessionList, workspace: &WorkspaceAddress) -> BTreeSet<Occupant> {
-    let place = sessions_api::Place::Workspace {
-        workspace: workspace.clone(),
-    };
-    let sessions = list.sessions.iter();
-    let of_it = sessions.filter(|session| session.place == place);
-    of_it.map(occupant).collect()
-}
-
+/// Whether its agent works is not asked: whoever removes a directory names each session in it, busy or not.
 fn occupant(session: &sessions_api::Session) -> Occupant {
     Occupant {
         id: session.id.clone(),
         name: session.terminal.clone(),
-        agent: agent_of(session),
+        agent: AgentIs::NotKnown,
     }
 }
 
-/// What the agent of `session` does. The list says the same of one that exited as of one that was not heard yet: that
-/// it had a conversation once.
-fn agent_of(session: &sessions_api::Session) -> AgentIs {
-    match &session.agent {
-        Some(agent) if agent.status == AgentState::Working => AgentIs::Working,
-        Some(_) => AgentIs::NotWorking,
-        None if session.conversation.is_none() => AgentIs::NotWorking,
-        None => match session.state {
-            TerminalState::Live | TerminalState::Unknown => AgentIs::NotKnown,
-            TerminalState::Down | TerminalState::Gone | TerminalState::Unreachable => {
-                AgentIs::NotWorking
-            }
-        },
+fn agent_is(agent: komrade_sessions_server::AgentIs) -> AgentIs {
+    match agent {
+        komrade_sessions_server::AgentIs::Working => AgentIs::Working,
+        komrade_sessions_server::AgentIs::NotWorking => AgentIs::NotWorking,
+        komrade_sessions_server::AgentIs::NotKnown => AgentIs::NotKnown,
     }
 }
 
@@ -232,6 +237,13 @@ pub(crate) trait ServedSessions: Send + Sync {
     /// The sessions as they are now, or none when they cannot be listed.
     fn list(&self) -> Answered<'_, Option<SessionList>>;
 
+    /// The sessions of `workspace`, where `places` says whose each directory of it is now.
+    fn of_workspace<'a>(
+        &'a self,
+        workspace: &'a WorkspaceAddress,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> Answered<'a, Result<Vec<SessionOfWorkspace>, ListSessionsError>>;
+
     /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
 }
@@ -239,6 +251,14 @@ pub(crate) trait ServedSessions: Send + Sync {
 impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
     fn list(&self) -> Answered<'_, Option<SessionList>> {
         Box::pin(async { Some(self.snapshot().await.ok()?.state) })
+    }
+
+    fn of_workspace<'a>(
+        &'a self,
+        workspace: &'a WorkspaceAddress,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> Answered<'a, Result<Vec<SessionOfWorkspace>, ListSessionsError>> {
+        Box::pin(self.sessions_of(workspace, places))
     }
 
     fn end(&self, id: SessionId) -> Answered<'_, ()> {
@@ -650,47 +670,5 @@ mod tests {
             "/git/kp/login".into(),
         );
         assert_eq!(start.unwrap().directory, Path::new("/git/kp/login"));
-    }
-    #[test]
-    fn whether_an_agent_works_is_as_its_session_says_it_and_not_known_once_it_says_nothing() {
-        let conversation = sessions_api::Conversation {
-            cli: sessions_api::AgentCli::Claude,
-            id: "7c41e0b2".to_owned(),
-        };
-        let session = |state, status: Option<AgentState>, conversation| sessions_api::Session {
-            id: "a1b2c3d4".into(),
-            place: Place::Free,
-            name: "login".to_owned(),
-            terminal: "login".to_owned(),
-            state,
-            directory: "/git/login".into(),
-            branch: None,
-            prompt: None,
-            started_at: sessions_api::Timestamp::UNIX_EPOCH,
-            agent: status.map(|status| sessions_api::Agent {
-                cli: sessions_api::AgentCli::Claude,
-                status,
-                since: sessions_api::Timestamp::UNIX_EPOCH,
-            }),
-            conversation,
-        };
-        let live = |status, conversation| session(TerminalState::Live, status, conversation);
-        let spoke = || Some(conversation.clone());
-
-        let working = agent_of(&live(Some(AgentState::Working), spoke()));
-        let others = [
-            AgentState::Idle,
-            AgentState::Done,
-            AgentState::Error,
-            AgentState::Blocked { on: None },
-        ]
-        .map(|status| agent_of(&live(Some(status), spoke())));
-
-        assert_eq!(working, AgentIs::Working);
-        assert_eq!(others, [AgentIs::NotWorking; 4]);
-        assert_eq!(agent_of(&live(None, None)), AgentIs::NotWorking);
-        assert_eq!(agent_of(&live(None, spoke())), AgentIs::NotKnown);
-        let down = session(TerminalState::Down, None, spoke());
-        assert_eq!(agent_of(&down), AgentIs::NotWorking);
     }
 }

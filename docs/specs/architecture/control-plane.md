@@ -384,6 +384,8 @@ The app and the daemon are installed together, and one can still be older than t
 | `501` for the stream of a subject | It says that the daemon does not serve that kind of subject yet, and shows what the live stream of the feature gives it. |
 | A message or a key it does not know | It ignores the key. A message it cannot read ends the stream with an error that says the daemon is of another version. |
 
+A client relies on the daemon to refuse the end of a workspace in which an agent works, and a daemon from before that rule does not refuse: no released one is, because v0.1.0 has no feature `workspaces`, and nothing after it is kept compatible.
+
 ## Over the mesh
 
 Proposed, and still [open](../open-questions.md#the-control-plane-over-the-mesh): daemons speak the control plane to each other.

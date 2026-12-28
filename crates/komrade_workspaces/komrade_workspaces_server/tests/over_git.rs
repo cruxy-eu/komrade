@@ -178,6 +178,7 @@ impl Occupants for Nobody {
         &self,
         _: &WorkspaceAddress,
         _: &Premises,
+        _: &BTreeSet<SessionId>,
         _: Option<&komrade_workspaces::Caller>,
     ) -> Result<(), VacateError> {
         Ok(())
@@ -186,6 +187,7 @@ impl Occupants for Nobody {
     async fn of_workspace(
         &self,
         _: &WorkspaceAddress,
+        _: &Premises,
     ) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
         Ok(BTreeSet::new())
     }

@@ -944,6 +944,7 @@ pub enum Output {
     ReadOccupantsOf {
         id: RequestId,
         workspace: WorkspaceAddress,
+        premises: Premises,
     },
     /// End each of `named` that runs in `directory`, and answer with [`Input::OccupantsEnded`].
     EndOccupants {
@@ -976,11 +977,13 @@ pub enum Output {
         workspace: WorkspaceAddress,
         directory: PathBuf,
     },
-    /// End everything that komrade runs in `workspace`, which has `premises`, and answer with [`Input::Vacated`].
+    /// End everything that komrade runs in `workspace`, which has `premises`, unless an agent works in a session that
+    /// was not `agreed` to end, and answer with [`Input::Vacated`].
     Vacate {
         id: RequestId,
         workspace: WorkspaceAddress,
         premises: Premises,
+        agreed: BTreeSet<SessionId>,
         caller: Option<Caller>,
     },
     /// Remove `worktrees`, one after another up to the first that stays, then `directory_above` when nothing is left
@@ -1456,11 +1459,8 @@ impl Workspaces {
                 let output = Output::Vacate {
                     id,
                     workspace: ending.workspace.address.clone(),
-                    premises: Premises {
-                        directory: ending.directory.clone(),
-                        worktrees: ending.worktrees.clone(),
-                        of_others: ending.of_others.clone(),
-                    },
+                    premises: ending.premises(),
+                    agreed: ending.consent.end_sessions.clone(),
                     caller: ending.caller.clone(),
                 };
                 vec![self.wait(id, Step::Vacating(ending), output)]
@@ -1646,7 +1646,11 @@ impl Workspaces {
         merged: BTreeMap<PathBuf, MergedAt>,
     ) -> Output {
         let workspace = ending.workspace.address.clone();
-        let output = Output::ReadOccupantsOf { id, workspace };
+        let output = Output::ReadOccupantsOf {
+            id,
+            workspace,
+            premises: ending.premises(),
+        };
         self.wait(id, Step::Counting(ending, looked, merged), output)
     }
 
@@ -2283,6 +2287,15 @@ fn not_ready_to_end(project: &ProjectName, not_ready: NotReady) -> EndWorkspaceE
 }
 
 impl Ending {
+    /// Where what runs in the workspace is looked for, and ended.
+    fn premises(&self) -> Premises {
+        Premises {
+            directory: self.directory.clone(),
+            worktrees: self.worktrees.clone(),
+            of_others: self.of_others.clone(),
+        }
+    }
+
     /// Whether each worktree that was `not_found` may be forgotten.
     fn is_to_forget(&self, not_found: &[Unknown]) -> bool {
         not_found

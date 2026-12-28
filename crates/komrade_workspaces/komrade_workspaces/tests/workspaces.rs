@@ -684,11 +684,8 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::Vacate {
                 id: END,
                 workspace: at("kp/0.19/authz"),
-                premises: Premises {
-                    directory: Some(AUTHZ.into()),
-                    worktrees: vec![AUTHZ.into()],
-                    of_others: vec![],
-                },
+                premises: premises_of_authz(),
+                agreed: BTreeSet::new(),
                 caller: None,
             }],
             vec![Output::RemoveWorktrees {
@@ -792,6 +789,14 @@ fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_los
     );
 }
 
+fn premises_of_authz() -> Premises {
+    Premises {
+        directory: Some(AUTHZ.into()),
+        worktrees: vec![AUTHZ.into()],
+        of_others: vec![],
+    }
+}
+
 fn occupant(id: &str, agent: AgentIs) -> Occupant {
     Occupant {
         id: id.into(),
@@ -816,6 +821,7 @@ fn ending_with(
         [Output::ReadOccupantsOf {
             id: END,
             workspace: at("kp/0.19/authz"),
+            premises: premises_of_authz(),
         }]
     );
     hub.handle(there(END, occupants.iter().cloned()), now())
@@ -869,6 +875,32 @@ fn an_agent_that_works_holds_back_the_end_together_with_the_work_that_would_be_l
             "{goes_on:?}"
         );
     }
+}
+
+#[test]
+fn whoever_vacates_a_workspace_is_told_which_sessions_i_agreed_to_and_where_they_were_looked_for() {
+    let (mut hub, _) = hub_of_authz(WorktreeKind::Linked);
+    let consent = to_end(&["claude"]);
+    let agreed = consent.end_sessions.clone();
+    let there = [occupant("claude", AgentIs::Working)];
+
+    ending_with(&mut hub, End::Remove, consent, 0, &there);
+    let saved = Input::Saved {
+        id: END,
+        saved: Ok(()),
+    };
+    let vacating = hub.handle(saved, now());
+
+    assert_eq!(
+        vacating,
+        [Output::Vacate {
+            id: END,
+            workspace: at("kp/0.19/authz"),
+            premises: premises_of_authz(),
+            agreed,
+            caller: None,
+        }]
+    );
 }
 
 #[test]

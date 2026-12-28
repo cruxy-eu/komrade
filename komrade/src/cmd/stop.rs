@@ -1,8 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::end_session::{self, WhenWorkIsLost, end_with_worktree};
-use crate::cmd::end_workspace::{
-    How, Outcome, WhenSomethingIsLost, directory_stays, end_workspace,
-};
+use crate::cmd::end_workspace::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::short_id;
 use crate::cmd::tmux::Here;
@@ -52,12 +50,12 @@ async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), 
             caller: here.of_workspaces(),
             session: session.id.clone(),
         };
-        let when = if force {
-            WhenSomethingIsLost::LoseIt
+        let asked = if force {
+            HowIAmAsked::NotAtAll
         } else {
-            WhenSomethingIsLost::AskInPopup { here: here.clone() }
+            HowIAmAsked::InPopup { here: here.clone() }
         };
-        match end_workspace(daemon, workspace, &how, when).await? {
+        match end_workspace(daemon, workspace, &how, asked).await? {
             Outcome::Ended(ended) => {
                 stopped_as(&session.terminal);
                 if let Some(left) = &ended.left {

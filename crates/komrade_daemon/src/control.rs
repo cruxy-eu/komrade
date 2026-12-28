@@ -1003,11 +1003,23 @@ pub(crate) mod tests {
             Ok(())
         }
 
+        async fn sessions_of(
+            &self,
+            _: &komrade_kernel::WorkspaceAddress,
+            _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
+        ) -> Result<
+            Vec<komrade_sessions_server::SessionOfWorkspace>,
+            komrade_sessions_server::ListSessionsError,
+        > {
+            Ok(Vec::new())
+        }
+
         async fn end_all_of(
             &self,
             _: komrade_kernel::WorkspaceAddress,
             _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
             _: Vec<PathBuf>,
+            _: komrade_sessions_server::WhileWorking,
             _: Option<komrade_sessions_api::Caller>,
         ) -> Result<(), komrade_sessions_server::EndAllError> {
             Ok(())
@@ -2367,6 +2379,7 @@ pub(crate) mod tests {
             .vacate(
                 &"widgets/by-hand".parse().unwrap(),
                 &Premises::default(),
+                &BTreeSet::new(),
                 None,
             )
             .await;
