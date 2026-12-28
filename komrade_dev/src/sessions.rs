@@ -345,6 +345,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_workspace_has_its_seeded_session_in_which_no_agent_works() {
+        let sessions = DevSessions::seeded(None);
+        let there = async |workspace: &str| {
+            let workspace = workspace.parse().unwrap();
+            sessions.sessions_of(&workspace, BTreeMap::new()).await
+        };
+
+        let seeded = SessionOfWorkspace {
+            id: "b7c8d9e0".into(),
+            terminal: "widgets/main/claude".to_owned(),
+            agent: AgentIs::NotWorking,
+        };
+        assert_eq!(there("widgets/main").await, Ok(vec![seeded]));
+        assert_eq!(there("widgets/none").await, Ok(vec![]));
+    }
+
+    #[tokio::test]
     async fn a_token_of_no_seeded_session_and_one_that_is_changed_prove_nothing() {
         let sessions = DevSessions::seeded(Some(KEY));
 
