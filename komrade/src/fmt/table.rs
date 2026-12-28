@@ -20,8 +20,8 @@ fn visible_width(s: &str) -> usize {
 
 /// Simple table formatter with aligned columns
 pub struct Table {
-    headers: Vec<String>,
-    rows: Vec<Vec<String>>,
+    pub(super) headers: Vec<String>,
+    pub(super) rows: Vec<Vec<String>>,
 }
 
 impl Table {

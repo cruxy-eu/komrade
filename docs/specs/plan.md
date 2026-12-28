@@ -385,6 +385,8 @@ Built so far, of the CLI of workspaces and sessions:
   `komrade workspace list` shows a title that is not the name; HQ and the picker show the name.
 - [`komrade session end`, `rename` and `read`](cli.md#sessions), `komrade attach`, which reaches this machine alone until [step F6](#f6-attach-from-anywhere), and `komrade pick`.
   `komrade session open`, `rm` and `pick` stay as they were.
+- `komrade workspace list --factory`, `komrade session list <workspace>`, and `komrade session start <workspace> --name <n>`, which makes no worktree.
+  `komrade workspace list --needs-me` comes with [step B1](#b1-hooks-and-status).
 - [`komrade hq`](cli.md#the-daemon-and-its-clients), and `komrade_hq` in the archives of a release for macOS.
   It is a plain binary, with no signature or notarisation by Apple.
 
@@ -736,7 +738,7 @@ Delivers:
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
   The list in the dialog becomes the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
-- The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.
+- The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, `komrade workspace list --needs-me`, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.
 
 Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its part in HQ, and on [the archive before phase B](#the-archive-before-phase-b).
 
