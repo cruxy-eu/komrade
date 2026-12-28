@@ -312,7 +312,8 @@ A message may be damaged where it is kept, or written in a way that this komrade
   A `check` names the first ten and counts the others that it came to, and each stays unread.
 - **It holds up none of the messages after it.**
 - **Nothing is sent that would go by it**: a message into its safehouse, or a reply there, is refused.
-- **Only who sent or received it hears of it.**
+- **Only who has a message in its safehouse hears of it.**
+  Whoever sent or received something there is told that the safehouse holds a damaged message, by its ID.
   To anybody else it is not there, as mail of others never is.
 - **When it was sent with a request that comes again, the answer is that it was sent, and is damaged.**
   The same request would never find out more, so it is not advised.
