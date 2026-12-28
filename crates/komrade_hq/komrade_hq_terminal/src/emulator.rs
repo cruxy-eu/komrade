@@ -191,7 +191,6 @@ impl Emulator {
         Modes {
             application_cursor: mode.contains(TermMode::APP_CURSOR),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
-            focus_reports: mode.contains(TermMode::FOCUS_IN_OUT),
             wheel_is_arrows: mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL),
             mouse: mouse
                 .into_iter()

@@ -7,8 +7,6 @@ pub(crate) struct Modes {
     pub application_cursor: bool,
     /// A paste has a mark before and after it.
     pub bracketed_paste: bool,
-    /// The program wants to know when the keys come to the terminal and when they leave.
-    pub focus_reports: bool,
     /// A wheel is arrows, for a program that has the whole screen and no use for the mouse.
     pub wheel_is_arrows: bool,
     /// What of the mouse it wants to know. With nothing, the mouse is mine and selects.

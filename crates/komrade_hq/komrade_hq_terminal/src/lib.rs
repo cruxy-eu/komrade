@@ -2,16 +2,16 @@
 //!
 //! `docs/specs/domains/hq.md` describes the app, and `docs/specs/architecture/fleet.md` how HQ is one more client of
 //! tmux. [`TerminalState`] is told which session is in front, attaches to it, reads what its terminal writes, and
-//! turns what I do into the bytes that the session gets. What the window shows is its [`TerminalView`]: a grid of
+//! turns what I do into the bytes that the session gets. It stays attached while another session is in front. What the window shows is its [`TerminalView`]: a grid of
 //! cells with the colours to draw. It names no other feature, and knows nothing of tmux's daemon: bytes, sizes and ends
 //! are types of its own, which the app maps to those of the stream.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`TerminalState`] | The state: [`TerminalState::handle`] takes a [`TerminalInput`] and returns [`TerminalEvent`]s. |
-//! | [`AttachId`], [`StreamSaid`] | One attach to a session, and what its stream says. |
+//! | [`AttachId`], [`StreamSaid`], [`ATTACH_AFTER`] | One attach to a session, what its stream says, and how long a session is in front before it is attached to. |
 //! | [`TerminalConfig`], [`Palette`], [`Rgb`] | The colours that a program means by a number, and that it is told when it asks. |
-//! | [`Size`], [`SizeWeight`] | How many cells there are, and whether the session gets that size: it does while the window is in front. |
+//! | [`Size`], [`SizeWeight`] | How many cells there are, and whether the session gets that size: it does while it is shown and the window is in front. |
 //! | [`KeyPress`], [`Key`], [`Modifiers`] | A key that I pressed. |
 //! | [`OPTION_KEY`], [`OptionKey`] | What the option key does, in one place. |
 //! | [`MouseInput`], [`MouseDid`], [`Pointed`] | What the mouse did, and where. |
@@ -40,6 +40,11 @@
 //! same `Arc` as before. So the app hands over what waits on the stream as one input before each frame, and a build
 //! that writes a million lines costs the view one screen a frame.
 //!
+//! # Focus
+//!
+//! A program that wants to know whether it has the focus is told by tmux, which the attach tells as the weight of
+//! the size changes. Nothing is written to it from here.
+//!
 //! # IO
 //!
 //! This crate is sans-IO. The emulator that it is built on can run a process, and is only used for its grid and its
@@ -63,8 +68,8 @@ pub use keys::{Key, KeyPress, Modifiers, OPTION_KEY, OptionKey};
 pub use mouse::{Half, MouseButton, MouseDid, MouseInput, Pointed};
 pub use size::{Size, SizeError, SizeWeight};
 pub use state::{
-    AttachId, Attention, KeysAt, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent,
-    TerminalInput, TerminalState,
+    ATTACH_AFTER, AttachId, Attention, KeysAt, StreamSaid, TerminalCommand, TerminalConfig,
+    TerminalEvent, TerminalInput, TerminalState,
 };
 pub use view::{
     Cell, Cursor, CursorShape, End, Place, Row, Screen, Selected, ShownTerminal, Stand, Style,

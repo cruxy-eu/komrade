@@ -13,6 +13,8 @@
 //! So `ESC CR` alone reaches the program as something else than `⏎` whatever the configuration of tmux is, and Claude
 //! Code starts a new line for it, as it does for `⌥⏎`.
 //!
+//! The cost: no program can tell `⇧⏎` from `⌥⏎`.
+//!
 //! tmux asks its terminal for longer forms of the keys with xterm's `modifyOtherKeys` alone, never with kitty's
 //! protocol. Neither is answered here: every key is written as terminals always did.
 

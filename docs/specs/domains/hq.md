@@ -382,8 +382,16 @@ A pane has tabs of its own, and shows one of them.
 - **A session is in one pane at most.**
 
 Each session is a terminal, and HQ is one more tmux client of it: see [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
-A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`, while it is in sight.
+A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject of the feature `sessions`, from when it was in front for a moment until it is closed.
 
+- **Passing through the list attaches to nothing.**
+  *Assumed*: a session is attached to once it was in front for a quarter of a second, `ATTACH_AFTER`.
+  tmux runs the hooks of my configuration for each attach, so there are as few as can be.
+- **A tab that is not in front stays attached**, so it is there at once when I come back.
+  Closing the tab lets go of its session.
+- **The window I am in always fits.**
+  A session has the size of its tab while that is in front and HQ is too.
+  Otherwise HQ gives up its say over the size, and the other terminals of that session decide.
 - **One pane has the keys**, and [who gets them](#who-gets-the-keys) is always in sight.
 - **When an agent exits, its tab stays**, at the shell prompt of its session, and an agent can be started there again.
 - **A free session that I select has one tab, its own.**
@@ -780,6 +788,9 @@ The bindings are fixed in the first version.
 | The main area, on a session | Every key without `⌘` is typed into the session, `⌃` and `⌥` among them. The keys with `⌘` are HQ's. | The same line, and the filled cursor of the terminal. |
 | A text field, a menu, the palette or the dialog | It has them until it closes. `esc` closes it. | It is in front. |
 
+- **`⇧⏎` starts a new line in an agent, with nothing to set in tmux.**
+  HQ writes it as `ESC CR`, the one form that tmux hands on whatever its `extended-keys` says.
+  The cost: that is also what `⌥⏎` is, so no program in a session can tell the two apart.
 - **`⌘L` leaves a session**, and gives the keys to the list.
   `T`, `⏎` or a click goes into one.
 - **Nothing takes the keys by itself.**
@@ -991,7 +1002,8 @@ Where the files of the selected row would be, the window says why there are none
 | Names a change whose commits are on their way | That they are being fetched. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
-- **The other features have streams of their own**, followed while what they are about is in sight: the terminal of each session whose tab is in front, a safehouse, the board of a factory, the journal from a number.
+- **The other features have streams of their own**, followed while what they are about is in sight: a safehouse, the board of a factory, the journal from a number.
+  The [terminal](#terminal-panes) of a session is followed for as long as its tab is there, once that was in front.
 
 - **The app never shows an empty inbox for a broken connection.**
   It keeps what it held and says how old that is, above the cards.

@@ -48,7 +48,7 @@ impl Size {
 /// Whether the size of this terminal counts for the size of the session, which other terminals may show too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizeWeight {
-    /// The session gets this size: I am in this window.
+    /// The session gets this size: it is shown, in the window that I am in.
     Decides,
     /// The other terminals of the session decide: I am elsewhere.
     GivesWay,

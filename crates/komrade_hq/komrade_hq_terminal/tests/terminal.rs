@@ -5,10 +5,10 @@ use std::sync::Arc;
 use komrade_hq_shell::Timestamp;
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::{
-    AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
-    MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen, ShownTerminal, Size,
-    SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalEvent, TerminalInput, TerminalState,
-    TerminalView, UnderlineShape, Width,
+    ATTACH_AFTER, AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt,
+    Modifiers, MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen,
+    ShownTerminal, Size, SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalEvent,
+    TerminalInput, TerminalState, TerminalView, UnderlineShape, Width,
 };
 use komrade_kernel::SessionId;
 
@@ -41,8 +41,8 @@ impl Window {
         let mut state = TerminalState::new();
         state.handle(TerminalInput::Resized(size(20, 5)), at(0));
         state.handle(TerminalInput::Keys(KeysAt::Terminal), at(0));
-        let events = state.handle(show("claude"), at(0));
-        let attach = attached(&events);
+        state.handle(show("claude"), at(0));
+        let attach = attached(&rest(&mut state));
         let mut window = Self { state, attach };
         window.hear(StreamSaid::Opened);
         window
@@ -112,6 +112,11 @@ fn show(session: &str) -> TerminalInput {
     }
 }
 
+/// The session in front was there for long enough.
+fn rest(state: &mut TerminalState) -> Vec<TerminalEvent> {
+    state.handle(TerminalInput::Woke, at(0) + ATTACH_AFTER)
+}
+
 fn shown(state: &TerminalState) -> &ShownTerminal {
     match state.view() {
         TerminalView::Terminal(terminal) => terminal,
@@ -165,12 +170,15 @@ fn what_a_session_writes_is_on_the_screen_and_what_i_type_is_written_to_it() {
 }
 
 #[test]
-fn a_session_is_attached_to_once_there_is_room_for_it() {
+fn a_session_is_attached_to_once_it_rested_in_front_and_there_is_room_for_it() {
     let mut state = TerminalState::new();
-    assert_eq!(state.handle(show("claude"), at(0)), []);
+    let rested = at(0) + ATTACH_AFTER;
+    let shows = state.handle(show("claude"), at(0));
+    assert_eq!(shows, [TerminalEvent::WakeAt(rested)]);
     assert_eq!(shown(&state).stand, Stand::Connecting);
+    assert_eq!(rest(&mut state), []);
 
-    let events = state.handle(TerminalInput::Resized(size(90, 30)), at(0));
+    let events = state.handle(TerminalInput::Resized(size(90, 30)), rested);
     assert_eq!(
         events,
         [TerminalEvent::Attach {
@@ -181,6 +189,23 @@ fn a_session_is_attached_to_once_there_is_room_for_it() {
         }]
     );
     assert_eq!(shown(&state).screen.rows.len(), 30);
+    assert_eq!(rest(&mut state), []);
+}
+
+#[test]
+fn passing_a_session_attaches_to_nothing() {
+    let mut state = TerminalState::new();
+    state.handle(TerminalInput::Resized(size(20, 5)), at(0));
+    state.handle(show("claude"), at(0));
+    state.handle(show("shell"), at(100));
+
+    // The moment of the one that I passed.
+    assert_eq!(rest(&mut state), []);
+    let events = state.handle(TerminalInput::Woke, at(100) + ATTACH_AFTER);
+    assert!(matches!(
+        &events[..],
+        [TerminalEvent::Attach { session, .. }] if *session == SessionId::from("shell")
+    ));
 }
 
 #[test]
@@ -212,9 +237,9 @@ fn a_window_that_is_behind_attaches_without_a_say_over_the_size() {
     let mut state = TerminalState::new();
     state.handle(TerminalInput::Window(Attention::Behind), at(0));
     state.handle(TerminalInput::Resized(size(20, 5)), at(0));
-    let events = state.handle(show("claude"), at(0));
+    state.handle(show("claude"), at(0));
     assert!(matches!(
-        events[..],
+        rest(&mut state)[..],
         [TerminalEvent::Attach {
             weight: SizeWeight::GivesWay,
             ..
@@ -223,29 +248,56 @@ fn a_window_that_is_behind_attaches_without_a_say_over_the_size() {
 }
 
 #[test]
-fn another_session_takes_the_place_of_the_one_before_which_keeps_its_screen() {
+fn a_session_that_is_not_shown_stays_attached_and_gives_way_on_its_size() {
     let mut window = Window::live();
     window.reads("hello");
-    let left = window.attach;
+    let claude = window.attach;
+    let resized = |columns, rows, weight| TerminalEvent::Resize {
+        attach: claude,
+        size: size(columns, rows),
+        weight,
+    };
 
-    let events = window.take(show("shell"));
-    assert_eq!(events[0], TerminalEvent::Detach { attach: left });
-    assert_ne!(attached(&events), left);
+    let leaves = window.take(show("shell"));
+    assert_eq!(
+        leaves,
+        [
+            TerminalEvent::WakeAt(at(0) + ATTACH_AFTER),
+            resized(20, 5, SizeWeight::GivesWay)
+        ]
+    );
     assert_eq!(window.text()[0], "");
+    let shell = attached(&rest(&mut window.state));
+    assert_ne!(shell, claude);
 
-    // What the stream of the one before still says is not taken for this one's.
-    window.reads("too late");
+    // It is read and answered as before, and the room of the tab in front is not its own.
+    assert_eq!(window.reads(" you\x1b[6n"), window.wrote("\x1b[1;10R"));
     assert_eq!(window.text()[0], "");
+    assert_eq!(
+        window.take(TerminalInput::Resized(size(30, 6))),
+        [TerminalEvent::Resize {
+            attach: shell,
+            size: size(30, 6),
+            weight: SizeWeight::Decides,
+        }]
+    );
 
+    // It is there at once when I come back, and nothing attaches to it again.
     let back = window.take(show("claude"));
-    assert_eq!(window.text()[0], "hello");
-    assert_eq!(window.shown().stand, Stand::Connecting);
+    assert_eq!(back.len(), 2);
+    assert!(back.contains(&resized(30, 6, SizeWeight::Decides)));
+    assert_eq!(window.text()[0], "hello you");
+    assert_eq!(window.shown().stand, Stand::Live);
+    assert_eq!(rest(&mut window.state), []);
+}
 
-    window.attach = attached(&back);
-    window.hear(StreamSaid::Opened);
-    assert_eq!(window.text()[0], "hello");
-    window.reads("new");
-    assert_eq!(window.text()[0], "new");
+#[test]
+fn a_program_hears_that_the_button_is_up_when_i_go_to_another_session() {
+    let mut window = Window::live();
+    window.reads("\x1b[?1002h\x1b[?1006h");
+    window.mouse(PRESSED, (1, 2));
+    let leaves = window.take(show("shell"));
+    assert_eq!(leaves[..1], window.wrote("\x1b[<0;3;2m"));
 }
 
 #[test]
@@ -258,6 +310,7 @@ fn a_forgotten_session_is_let_go_of_and_leaves_no_screen() {
     let events = window.take(TerminalInput::Forget { session });
     assert_eq!(events, [TerminalEvent::Detach { attach }]);
     assert_eq!(*window.state.view(), TerminalView::Nothing);
+    assert_eq!(window.reads("too late"), []);
 
     window.take(show("claude"));
     assert_eq!(window.text()[0], "");
@@ -278,8 +331,12 @@ fn a_terminal_says_how_it_stands_and_takes_keys_only_while_it_is_live() {
     assert_eq!(window.text()[0], "hello");
     assert_eq!(window.take(x()), []);
 
+    // The new stream starts on an empty screen, and the old one stays until it writes.
     window.hear(StreamSaid::Opened);
     assert_eq!(window.shown().stand, Stand::Live);
+    assert_eq!(window.text()[0], "hello");
+    window.reads("new");
+    assert_eq!(window.text()[0], "new");
     assert_eq!(window.take(x()), window.wrote("x"));
 }
 
@@ -296,6 +353,12 @@ fn a_terminal_that_ended_is_shown_again_when_i_say_so() {
         .find(|named| named.command == TerminalCommand::ShowAgain)
         .unwrap();
     assert!((named.when)(&window.state));
+
+    // Going away and coming back is not saying so.
+    window.take(show("shell"));
+    window.take(show("claude"));
+    assert_eq!(rest(&mut window.state), []);
+    assert_eq!(window.shown().stand, Stand::Ended(End::Detached));
 
     let ended = window.attach;
     assert_ne!(attached(&window.take(again)), ended);
@@ -409,17 +472,12 @@ fn a_question_of_the_program_is_answered() {
 }
 
 #[test]
-fn a_program_that_wants_to_know_hears_where_the_keys_are() {
+fn a_program_hears_nothing_of_the_focus_from_here() {
     let mut window = Window::live();
-    window.take(TerminalInput::Keys(KeysAt::Elsewhere));
-    assert_eq!(window.reads("\x1b[?1004h"), window.wrote("\x1b[O"));
-    assert_eq!(
-        window.take(TerminalInput::Keys(KeysAt::Terminal)),
-        window.wrote("\x1b[I")
-    );
-    assert_eq!(window.reads("more"), []);
+    assert_eq!(window.reads("\x1b[?1004h"), []);
+    assert_eq!(window.take(TerminalInput::Keys(KeysAt::Elsewhere)), []);
     let behind = window.take(TerminalInput::Window(Attention::Behind));
-    assert_eq!(behind[1..], window.wrote("\x1b[O"));
+    assert!(matches!(behind[..], [TerminalEvent::Resize { .. }]));
 }
 
 #[test]
