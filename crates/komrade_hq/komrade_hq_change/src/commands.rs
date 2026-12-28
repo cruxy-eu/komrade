@@ -34,7 +34,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Changes,
         Kind::Moves,
         ChangeCommand::ToggleFolderOfFile,
-        |change: &ChangeState| files(change).is_some_and(is_in_a_folder),
+        is_in_a_folder,
     )
     .with_keys("⇧X", &["shift-x"]),
     Named::new(
@@ -54,6 +54,14 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         |change: &ChangeState| code_in_front(change).is_some(),
     )
     .with_symbol(Symbol::Columns),
+    Named::new(
+        "List only the changed files",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleListing,
+        |change: &ChangeState| change.side().lists.len() > 1,
+    )
+    .with_symbol(Symbol::File),
     // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
     Named::new(
         "Larger text",
@@ -116,17 +124,18 @@ fn code_in_front(change: &ChangeState) -> Option<&FilesView> {
 }
 
 /// Whether the file I am at is in a folder of the file tree that is drawn.
-fn is_in_a_folder(files: &FilesView) -> bool {
-    let tree = &files.tree;
-    let in_sight = files
+fn is_in_a_folder(change: &ChangeState) -> bool {
+    let side = change.side();
+    let tree = &side.tree;
+    let in_sight = side
         .at
         .and_then(|at| tree.in_sight(tree.sight_of(at)?))
         .map(|(row, _)| row);
-    files.options.file_tree == FileTree::Shown
+    change.options().file_tree == FileTree::Shown
         && match in_sight {
             // The folder is collapsed, and holds the file out of sight.
             Some(TreeRow::Folder(_)) => true,
-            Some(TreeRow::File(file)) => file.depth > 0,
+            Some(row @ (TreeRow::File(_) | TreeRow::Unchanged(_))) => row.depth() > 0,
             None => false,
         }
 }

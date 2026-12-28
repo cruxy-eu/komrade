@@ -128,7 +128,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The sources of the list are named only when one of them is not current. | [The inbox list](domains/hq.md#the-inbox-list) |
 | The workspaces I opened last are first in the palette while nothing is typed, then the commands. They are not on top of the list. | [The palette](domains/hq.md#command-palette) |
 | A question or a gate that is of no workspace has a card of its own at the top of `Inbox`. | [The inbox is a filter](domains/hq.md#the-inbox-is-a-filter) |
-| In the files at the side, folders come first and then files, each by name. | [Files](domains/hq.md#files) |
+| In `Files`, folders come first and then files, each by name. `Changed` keeps the order of the patch, as the code does. | [Files](domains/hq.md#files) |
+| `Files` starts with the folders expanded in which something changed. Going to Changes or away from it chooses between `Files` and `Changed` again. | [The files at the side](domains/hq.md#the-files-at-the-side) |
 | The files of a worktree are the ones that git tracks: a new one is listed once it is added to git, a submodule is not, and at most 100,000 files and 8 MiB of paths are. | [The files of a worktree](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) |
 
 #### What is assumed of projects

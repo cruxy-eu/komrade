@@ -56,6 +56,26 @@ impl fmt::Display for ChangeRef {
     }
 }
 
+/// How the worktrees of a workspace are in its directory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkspaceLayout {
+    /// The directory is the one worktree. So it is for a worktree in no workspace.
+    #[default]
+    IsWorktree,
+    /// It holds a worktree for each repository, under the name of that, also while it has one of the several of its
+    /// project.
+    HoldsWorktrees,
+}
+
+/// A worktree of a row, as the row states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownWorktree {
+    /// Where it is on the machine of the daemon.
+    pub path: String,
+    /// The change of the branch that it has checked out, when the row names one.
+    pub change: Option<ChangeRef>,
+}
+
 /// What names a file of a change: its path in the repository after the change, and the path it had when the change
 /// removed it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

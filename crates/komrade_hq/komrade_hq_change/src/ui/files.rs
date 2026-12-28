@@ -1,4 +1,5 @@
-//! The files at the side: the ones that changed under their folders, nested, each with a mark that says how.
+//! The files at the side, under their folders, nested: every file or only the ones that changed, each of those with a
+//! mark that says how.
 
 use std::rc::Rc;
 
@@ -12,9 +13,10 @@ use komrade_review_diff::FileStatus;
 
 use super::{Run, head};
 use crate::options::FileTree;
+use crate::side::{ChangedView, Listing, SideView};
 use crate::state::ChangeCommand;
-use crate::tree::{FolderView, TreeRow};
-use crate::view::{ChangeView, FileView, FilesView, Fold};
+use crate::tree::{FolderView, TreeRow, UnchangedFile};
+use crate::view::{FileView, Fold};
 use crate::words;
 
 /// The width of the files of the page.
@@ -30,42 +32,28 @@ const IN_FOLDER: f32 = 15.;
 /// How far the icon of a file stands behind the chevron of a folder that is as deep.
 const PAST_THE_CHEVRON: f32 = 19.;
 
-/// The files of what `view` shows, or none of them while it shows why there are none.
+/// The files that `side` lists, under what can be listed.
 pub(super) fn files(
     scroll: &UniformListScrollHandle,
-    view: &ChangeView,
+    side: &SideView,
     width: f32,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
-    let files = match view {
-        ChangeView::Files(files) if !files.tree.rows.is_empty() => Some(files),
-        _ => None,
-    };
-    let count = files.map(|files| {
-        div()
-            .text_size(theme.small_size)
-            .text_color(theme.faint)
-            .child(files.count.to_string())
-    });
     let head = div()
         .h(px(HEAD_HEIGHT))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(10.))
+        .gap(px(14.))
         .pl(px(18.))
         .pr(px(10.))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(5.))
-                .child("Changed")
-                .children(count),
+        .children(
+            side.lists
+                .iter()
+                .map(|listing| list_button(*listing, side, theme, run)),
         )
-        .child(sum(files.map(Box::as_ref), theme))
+        .child(sum(side.changed, theme))
         .child(
             div()
                 .flex_none()
@@ -80,12 +68,50 @@ pub(super) fn files(
         .border_color(theme.line)
         .bg(theme.panel)
         .child(head)
-        .children(files.map(|files| tree(scroll, files, theme, run)))
+        .child(tree(scroll, side, theme, run))
+        .children(side.note.as_ref().map(|note| {
+            div()
+                .flex_none()
+                .px(px(18.))
+                .py(px(8.))
+                .text_size(theme.small_size)
+                .text_color(theme.faint)
+                .child(words::side_note(note))
+        }))
+}
+
+/// The button that lists `listing`, with how many files changed at the one that lists those.
+fn list_button(listing: Listing, side: &SideView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let count = side.changed.filter(|_| listing == Listing::Changed);
+    let count = count.map(|changed| {
+        div()
+            .text_size(theme.small_size)
+            .text_color(theme.faint)
+            .child(changed.files.to_string())
+    });
+    let run = Rc::clone(run);
+    let words = words::listing(listing);
+    let button = div()
+        .id(words)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .child(words)
+        .children(count);
+    if side.listing == listing {
+        return button.text_color(theme.text);
+    }
+    button
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(|it| it.text_color(theme.text))
+        .on_click(move |_, window, cx| run(ChangeCommand::List { listing }, window, cx))
 }
 
 /// The lines that the whole change gains and loses, or nothing where there is no room for both: they go to a line that is
 /// out of sight then, because half of a number reads as another one.
-fn sum(files: Option<&FilesView>, theme: &Theme) -> Div {
+fn sum(changed: Option<ChangedView>, theme: &Theme) -> Div {
     const LINE: f32 = 16.;
     // Only what comes after something on a line goes to the next one.
     let first = || div().w(px(0.)).h(px(LINE));
@@ -98,19 +124,19 @@ fn sum(files: Option<&FilesView>, theme: &Theme) -> Div {
         .flex()
         .flex_wrap()
         .child(first())
-        .children(files.map(|files| lines(files.added, files.removed, theme)))
+        .children(changed.map(|it| lines(it.added, it.removed, theme)))
 }
 
 /// The rows of the tree that are in sight. Only the ones on the screen are drawn, and every row is as high as every
 /// other.
 fn tree(
     scroll: &UniformListScrollHandle,
-    files: &FilesView,
+    side: &SideView,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
-    let tree = files.tree.clone();
-    let at = files.at.and_then(|at| tree.sight_of(at));
+    let tree = side.tree.clone();
+    let at = side.at.and_then(|at| tree.sight_of(at));
     let drawn_in = Rc::new(theme.clone());
     let run = Rc::clone(run);
     uniform_list("files", tree.shown.len(), move |range, _, _| {
@@ -128,6 +154,9 @@ fn tree(
                     }
                     TreeRow::File(file) => {
                         self::file(file, selection, &drawn_in, &run).into_any_element()
+                    }
+                    TreeRow::Unchanged(file) => {
+                        unchanged(file, selection, &drawn_in, &run).into_any_element()
                     }
                 })
             })
@@ -255,4 +284,27 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
                 .text_color(theme.accent_text)
                 .child(words::file_mark(&file.status)),
         )
+}
+
+/// A file that did not change. A click selects it, and opens nothing.
+fn unchanged(
+    file: &UnchangedFile,
+    selection: Selection,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let path = file.path.clone();
+    let run = Rc::clone(run);
+    entry(file.depth, PAST_THE_CHEVRON, selection, theme)
+        .id(SharedString::from(format!("file:{}", file.path)))
+        .text_color(match selection {
+            Selection::At => theme.text,
+            Selection::Elsewhere => theme.text_2,
+        })
+        .on_click(move |_, window, cx| {
+            let path = path.clone();
+            run(ChangeCommand::SelectUnchanged { path }, window, cx)
+        })
+        .child(Icon::File.in_colour(theme.faint).size(px(15.)))
+        .child(div().min_w_0().truncate().child(file.name.clone()))
 }

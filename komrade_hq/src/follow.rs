@@ -1,5 +1,5 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
-//! the fleet, the stream of each change that the window looks at and the [terminals](crate::attached) that it is
+//! the fleet, the stream of each change that the window looks at, the files of each worktree that it lists and the [terminals](crate::attached) that it is
 //! attached to, send the operations of review, ask the sessions to start, open and end one, and ask the workspaces to
 //! adopt a worktree or to add a repository.
 //!
@@ -21,7 +21,7 @@ use komrade_control_client::{
     StreamError, SubjectStreamError,
 };
 use komrade_fleet_client::FleetClient;
-use komrade_hq_change::ChangeMessage;
+use komrade_hq_change::{ChangeMessage, FilesMessage};
 use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage};
 use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
 use komrade_review_client::{
@@ -32,7 +32,8 @@ use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
 use komrade_workspaces_client::{
-    AddRepository, AdoptWorktree, AdoptWorktreeError, WorkspacesClient,
+    AddRepository, AdoptWorktree, AdoptWorktreeError, FilesIn, WorkspacesClient,
+    WorktreeFilesStream,
 };
 use tokio::sync::{OwnedSemaphorePermit, mpsc as from_the_window};
 use tokio::task::JoinHandle;
@@ -217,6 +218,7 @@ async fn serve(
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
+    let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
     let mut attached = Attached::new(sessions.clone(), configuration.clone(), arrived.clone());
     while let Some(effect) = asked.recv().await {
         match effect {
@@ -239,6 +241,25 @@ async fn serve(
                             review.clone(),
                             configuration.clone(),
                             change.clone(),
+                            arrived.clone(),
+                        ))
+                    });
+                }
+            }
+            Effect::FollowFiles { worktrees } => {
+                listing.retain(|worktree, stream| {
+                    let stays = worktrees.contains(worktree) && !stream.is_finished();
+                    if !stays {
+                        stream.abort();
+                    }
+                    stays
+                });
+                for worktree in worktrees {
+                    listing.entry(worktree).or_insert_with_key(|worktree| {
+                        tokio::spawn(follow_files(
+                            starting.asking.clone(),
+                            configuration.clone(),
+                            worktree.clone(),
                             arrived.clone(),
                         ))
                     });
@@ -554,7 +575,8 @@ async fn serve(
     }
     let one_each = [following, following_sessions, following_fleet];
     let one_each = one_each.into_iter().flatten();
-    for stream in one_each.chain(looking.into_values()) {
+    let of_worktrees = listing.into_values();
+    for stream in one_each.chain(looking.into_values()).chain(of_worktrees) {
         stream.abort();
     }
 }
@@ -684,6 +706,76 @@ async fn open_change(
 ) -> exn::Result<(ChangeStream, ChangeMessage), SubjectStreamError> {
     let mut stream = review.follow_change(change).await?;
     let first = stream.next().await?;
+    Ok((stream, first))
+}
+
+/// Follows the files of the worktree at `worktree`, and opens their stream again each time it ends: a daemon that has
+/// not searched its projects yet does not know the worktree, and does so later. One that serves no such stream is asked
+/// as seldom as the app waits at most: a newer one may take its place.
+async fn follow_files(
+    workspaces: WorkspacesClient,
+    configuration: FollowConfiguration,
+    worktree: String,
+    arrived: to_the_window::UnboundedSender<Arrived>,
+) {
+    let say = |input: Input| {
+        // A window that is gone needs no input.
+        let _ = arrived.unbounded_send(Arrived::now(input));
+    };
+    let refused = |error: &SubjectStreamError| Input::FilesRefused {
+        worktree: worktree.clone(),
+        refusal: change_refusal(error),
+    };
+    let said = |message: FilesMessage| Input::Files {
+        worktree: worktree.clone(),
+        message: Box::new(message),
+    };
+    let files = FilesIn {
+        path: PathBuf::from(&worktree),
+    };
+    loop {
+        let opened = (|| open_files(&workspaces, &files))
+            .retry(configuration.waits())
+            .when(|error: &SubjectStreamError| change_refusal(error) != Refusal::NotServed)
+            .notify(|error: &SubjectStreamError, _| {
+                tracing::debug!(
+                    worktree,
+                    "the files of a worktree are not followed: {error}"
+                );
+                say(refused(error));
+            })
+            .await;
+        let (mut stream, first) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                tracing::debug!(worktree, "the files of a worktree are not served: {error}");
+                say(refused(&error));
+                tokio::time::sleep(configuration.longest_wait).await;
+                continue;
+            }
+        };
+        say(said(first));
+        loop {
+            match stream.next().await {
+                Ok(message) => say(said(message)),
+                Err(error) => {
+                    tracing::info!(worktree, "the stream of the files ended: {error:?}");
+                    break;
+                }
+            }
+        }
+        // One that ends as soon as it is open is not opened over and over.
+        tokio::time::sleep(configuration.first_wait).await;
+    }
+}
+
+/// The stream of the files of a worktree that is open, with its first message.
+async fn open_files(
+    workspaces: &WorkspacesClient,
+    files: &FilesIn,
+) -> Result<(WorktreeFilesStream, FilesMessage), SubjectStreamError> {
+    let mut stream = workspaces.follow_worktree_files(files).await?;
+    let first = stream.next().await.map_err(|error| (*error).clone())?;
     Ok((stream, first))
 }
 

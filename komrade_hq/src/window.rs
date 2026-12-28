@@ -988,7 +988,7 @@ impl Render for HqWindow {
                     )
                     .children(matches!(view.files, FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
-                        self.change.files(view.change, sides.files, &theme, run)
+                        self.change.files(view.side, sides.files, &theme, run)
                     })),
             )
             .children(

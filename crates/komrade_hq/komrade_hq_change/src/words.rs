@@ -1,11 +1,12 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
-use komrade_hq_shell::{Connection, Zoom};
+use komrade_hq_shell::{Connection, Refusal, Zoom};
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
 use crate::options::{DiffScope, FileTree};
+use crate::side::{Listing, SideNote};
 use crate::view::{
     About, ChangeView, ChecksMark, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Missing,
     Syntax,
@@ -104,6 +105,42 @@ pub fn file_mark(status: &FileStatus) -> &'static str {
         FileStatus::Added | FileStatus::Copied { .. } => "A",
         FileStatus::Deleted => "D",
         FileStatus::Modified | FileStatus::Renamed { .. } => "M",
+    }
+}
+
+/// How the files at the side are listed, as the head of them says it.
+pub fn listing(listing: Listing) -> &'static str {
+    match listing {
+        Listing::Files => "Files",
+        Listing::Changed => "Changed",
+    }
+}
+
+/// Why the side does not list every file.
+pub fn side_note(note: &SideNote) -> String {
+    match note {
+        SideNote::Reading => "Reading the files…".to_owned(),
+        SideNote::Unavailable { reason } => format!("The files cannot be read: {reason}"),
+        SideNote::Refused(Refusal::Unreachable) => {
+            "No daemon answers, so nothing says which files there are.".to_owned()
+        }
+        SideNote::Refused(Refusal::NotServed) => {
+            "The daemon is older than this app, and does not list the files.".to_owned()
+        }
+        SideNote::Refused(Refusal::NotKnown) => {
+            "The daemon does not know this worktree yet.".to_owned()
+        }
+        SideNote::Outdated(Refusal::Unreachable) => {
+            "No daemon answers: these are the files that it listed last.".to_owned()
+        }
+        SideNote::Outdated(Refusal::NotServed) => {
+            "The daemon no longer lists the files: these are the last ones.".to_owned()
+        }
+        SideNote::Outdated(Refusal::NotKnown) => {
+            "The daemon no longer knows this worktree: these are its last files.".to_owned()
+        }
+        SideNote::LeftOut { files: 1 } => "1 more file is not listed.".to_owned(),
+        SideNote::LeftOut { files } => format!("{files} more files are not listed."),
     }
 }
 

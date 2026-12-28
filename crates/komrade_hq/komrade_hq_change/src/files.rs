@@ -9,8 +9,8 @@ use komrade_review_api::ChangedFile;
 use komrade_review_diff::{FilePatch, FileStatus, Layout, Patch};
 
 use crate::generated::is_generated;
-use crate::tree::{FolderPath, Tree, TreeRow, TreeView};
-use crate::view::{FileView, Gutter};
+use crate::tree::{FolderPath, FolderView, Tree, TreeRow, TreeView};
+use crate::view::{FileView, Fold, Gutter};
 
 /// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +81,7 @@ impl Files {
     }
 }
 
-/// A change that was read, or the changes of a workspace of several repositories, one after the other, with everything
+/// A change that was read, or the changes of a workspace that has a folder for each repository, one after the other, with everything
 /// about their files that stays the same until one is said again: it is worked out once, when the files arrive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadFiles {
@@ -89,7 +89,8 @@ pub(crate) struct ReadFiles {
     patches: Vec<Arc<Patch>>,
     /// Which of the listed files are of each change. The ones of one change are together.
     of_changes: Vec<Range<usize>>,
-    /// The name that the files of each change are under in the tree. The one change of a row has none.
+    /// The name that the files of each change are under in the tree. The change of a workspace that is its worktree has
+    /// none.
     names: Vec<Option<String>>,
     unseen: Vec<UnseenLines>,
     /// How many lines the change adds, over all its files.
@@ -157,9 +158,9 @@ impl ReadFiles {
         Self::with(vec![patch], vec![(None, whole)], unseen, tree, listed)
     }
 
-    /// The changes of a workspace of several repositories, one after the other: each with the name that its files are
+    /// The changes of a workspace that has a folder for each repository, one after the other: each with the name that its files are
     /// under, and what was read of it when something was.
-    pub(crate) fn of_several(changes: &[(String, Option<Arc<ReadFiles>>)]) -> Self {
+    pub(crate) fn in_folders(changes: &[(String, Option<Arc<ReadFiles>>)]) -> Self {
         let mut patches = Vec::new();
         let mut of_changes = Vec::new();
         let mut unseen = Vec::new();
@@ -277,24 +278,9 @@ impl ReadFiles {
         self.removed
     }
 
-    /// The tree with the folders at `collapsed` collapsed.
-    pub(crate) fn tree(&self, collapsed: &BTreeSet<FolderPath>) -> TreeView {
-        self.tree.view(collapsed)
-    }
-
-    /// Whether the change has a folder at `path`.
-    pub(crate) fn has_folder(&self, path: &FolderPath) -> bool {
-        self.tree.has(path)
-    }
-
-    /// The folder that holds the row `row` of the tree itself, when a folder holds it.
-    pub(crate) fn folder_of(&self, row: usize) -> Option<&FolderPath> {
-        self.tree.holder_of(row)
-    }
-
-    /// Every folder that holds the row `row` of the tree.
-    pub(crate) fn folders_of(&self, row: usize) -> impl Iterator<Item = &FolderPath> {
-        self.tree.holders_of(row)
+    /// The tree with each folder as `fold` says.
+    pub(crate) fn tree(&self, fold: impl Fn(&FolderView) -> Fold) -> TreeView {
+        self.tree.view(fold)
     }
 
     /// Where the file at `path` is among the listed files.
@@ -326,25 +312,9 @@ impl ReadFiles {
     pub(crate) fn folder_in_repository(&self, path: &FolderPath) -> Option<(usize, FolderPath)> {
         let holders = self.names.iter().enumerate();
         let inside = |(change, name): (usize, &Option<String>)| {
-            let rest = match name {
-                None => path.as_str(),
-                Some(name) => match path.as_str().strip_prefix(name.as_str())? {
-                    "" => "",
-                    rest => rest.strip_prefix('/')?,
-                },
-            };
-            Some((change, FolderPath::new(rest)))
+            Some((change, path.in_repository(name.as_deref())?))
         };
         holders.filter_map(inside).next()
-    }
-
-    /// What the folder at `path` in the repository of the change `change` is called in the tree.
-    pub(crate) fn folder_in_tree(&self, change: usize, path: &FolderPath) -> Option<FolderPath> {
-        Some(match self.names.get(change)? {
-            None => path.clone(),
-            Some(name) if path.as_str().is_empty() => FolderPath::new(name.as_str()),
-            Some(name) => FolderPath::new(format!("{name}/{path}")),
-        })
     }
 
     /// The file at `position` among the listed files.
@@ -441,7 +411,7 @@ fn widest_of(file: &FilePatch) -> usize {
 }
 
 /// The path of a file that is at `path` in the repository `name` of a workspace of several.
-fn below(name: &str, path: &FilePath) -> FilePath {
+pub(crate) fn below(name: &str, path: &FilePath) -> FilePath {
     FilePath::new(format!("{name}/{path}"))
 }
 

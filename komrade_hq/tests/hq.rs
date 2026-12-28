@@ -15,7 +15,7 @@ use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
     PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal, RowId, SelectedBy,
     SessionName, ShellCommand, ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts,
-    Zoom,
+    WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -42,6 +42,14 @@ fn over_the_fixtures() -> Hq {
     hq
 }
 
+/// `effects` without the ones that follow the files of worktrees, which have a test of their own.
+fn but_for_the_files(effects: Vec<Effect>) -> Vec<Effect> {
+    let others = effects.into_iter();
+    others
+        .filter(|effect| !matches!(effect, Effect::FollowFiles { .. }))
+        .collect()
+}
+
 /// Runs a command of the inbox, and returns the changes that the tasks were told to look at, when they were told.
 fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
     let effects = hq.handle(Input::Command(Command::Inbox(command)), morning());
@@ -49,6 +57,7 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
     for effect in effects {
         match effect {
             Effect::LookAt { changes, .. } => looked = Some(changes),
+            Effect::FollowFiles { .. } => {}
             other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
         }
     }
@@ -89,7 +98,7 @@ fn last_file(hq: &Hq) -> FilePath {
     let mut rows = files.tree.rows.iter().rev();
     let last = rows.find_map(|row| match row {
         TreeRow::File(file) => Some(file.path.clone()),
-        TreeRow::Folder(_) => None,
+        TreeRow::Folder(_) | TreeRow::Unchanged(_) => None,
     });
     last.expect("the change has a file")
 }
@@ -117,16 +126,26 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
             tile: login(),
             changes: change.iter().cloned().collect(),
             change,
+            layout: WorkspaceLayout::HoldsWorktrees,
+            worktrees: Vec::new(),
             codes: codes(),
             by: SelectedBy::Me,
         })))
     };
-    let shown = |codes, subject, by, looked| {
-        vec![
+    let shown = |codes, subject: Subject, by, looked| {
+        let of_the_row = subject.row().cloned().map(|row| {
+            Routed::Change(ChangeInput::Worktrees {
+                row,
+                layout: WorkspaceLayout::HoldsWorktrees,
+                worktrees: Vec::new(),
+            })
+        });
+        let shown = [
             Routed::Change(ChangeInput::Coded(codes)),
             Routed::Change(ChangeInput::Show { subject, by }),
             Routed::Shell(ShellInput::Looked(looked)),
-        ]
+        ];
+        of_the_row.into_iter().chain(shown).collect::<Vec<_>>()
     };
 
     assert_eq!(
@@ -162,6 +181,8 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
         tile: login(),
         changes: vec![its_change()],
         change: None,
+        layout: WorkspaceLayout::HoldsWorktrees,
+        worktrees: Vec::new(),
         codes: codes(),
         by: SelectedBy::Me,
     })));
@@ -236,6 +257,48 @@ fn command_r_refreshes_review_and_wait_for_its_sources() {
     }
     hq.handle(Input::Review(StreamMessage::Resync(answered)), noon());
     assert_eq!(hq.asking(noon()), None);
+}
+
+#[test]
+fn the_files_of_the_worktrees_are_followed_while_they_are_listed() {
+    let follows = |effects: Vec<Effect>| -> Vec<Vec<String>> {
+        let of_files = effects.into_iter().filter_map(|effect| match effect {
+            Effect::FollowFiles { worktrees } => Some(worktrees),
+            _ => None,
+        });
+        of_files.collect()
+    };
+    let mut hq = Hq::new();
+    let arrived = follows(hq.handle(Input::Review(fixtures::snapshot()), morning()));
+    let worktree = "/work/acme/gadgets/operations".to_owned();
+    assert_eq!(arrived, [vec![worktree.clone()]], "a session is in front");
+    for said in fixtures::changes() {
+        assert_eq!(follows(hq.handle(said, morning())), [] as [Vec<String>; 0]);
+    }
+
+    let followed = worktree.clone();
+    let worktrees = vec![worktree];
+    let said = fixtures::MadeUp::default().answers(Effect::FollowFiles { worktrees });
+    for said in said {
+        hq.handle(said, morning());
+    }
+    let unchanged = |hq: &Hq| {
+        let mut rows = hq.view().side.tree.rows.iter();
+        rows.any(|row| matches!(row, TreeRow::Unchanged(file) if file.name == "README.md"))
+    };
+    assert!(unchanged(&hq));
+
+    let command = |hq: &mut Hq, command| hq.handle(Input::Command(command), morning());
+    let changes = hq.command_for("cmd-shift-d").expect("a command");
+    assert_eq!(follows(command(&mut hq, changes)), [Vec::<String>::new()]);
+    assert!(
+        !unchanged(&hq),
+        "only what changed is listed beside Changes"
+    );
+    let listing = Command::Change(ChangeCommand::ToggleListing);
+    assert_eq!(follows(command(&mut hq, listing)), [vec![followed]]);
+    let hides = Command::Change(ChangeCommand::ToggleFileTree);
+    assert_eq!(follows(command(&mut hq, hides)), [Vec::<String>::new()]);
 }
 
 #[test]
@@ -385,7 +448,7 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
     let (first, second) = (named("feature/api/operations"), named("main"));
 
     // The first row of the inbox, the item that changed last, is selected as soon as there is one.
-    let arrived = hq.handle(Input::Review(fixtures::snapshot()), morning());
+    let arrived = but_for_the_files(hq.handle(Input::Review(fixtures::snapshot()), morning()));
     assert_eq!(
         arrived,
         [Effect::LookAt {
@@ -415,7 +478,7 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
         state: komrade_review_client::Inbox::default(),
     });
     assert_eq!(
-        hq.handle(Input::Review(empty), noon()),
+        but_for_the_files(hq.handle(Input::Review(empty), noon())),
         [Effect::LookAt {
             changes: Vec::new(),
             unread: UnreadCounts::Pushed,
@@ -452,7 +515,7 @@ fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_str
         change: change.clone(),
         message: Box::new(said.message),
     };
-    assert_eq!(hq.handle(content, noon()), []);
+    assert_eq!(but_for_the_files(hq.handle(content, noon())), []);
     let view = hq.view();
     assert!(matches!(view.change, ChangeView::Files(_)));
     assert_eq!(stream(&hq), Some(Connection::Live));
@@ -1521,6 +1584,7 @@ fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_s
         scope: DiffScope::AllFiles,
         ..ChangeOptions::default()
     };
+    let hidden = but_for_the_files(hidden);
     let [Effect::Keep(after_the_tree)] = hidden.as_slice() else {
         panic!("the settings are kept, and not {hidden:?}");
     };
@@ -1719,7 +1783,7 @@ fn refuse(hq: &mut Hq, row: &RowId) {
 
 fn press(hq: &mut Hq, key: &str) -> Vec<Effect> {
     let command = hq.command_for(key).expect("the key runs a command");
-    hq.handle(Input::Command(command), morning())
+    but_for_the_files(hq.handle(Input::Command(command), morning()))
 }
 
 #[test]
