@@ -91,6 +91,16 @@ pub enum Proposal {
     NoneFound { error: Box<StartWorkspaceError> },
 }
 
+/// What my words may mean.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proposals {
+    /// The best first. None when nothing was asked for.
+    pub proposals: Vec<Proposal>,
+    /// Why what I typed itself comes to nothing, when it does not: `proposals` are then only like it, and none of them
+    /// is to be started unless I choose it.
+    pub refused: Option<Box<StartWorkspaceError>>,
+}
+
 /// A branch in one repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchIn {
@@ -160,7 +170,7 @@ impl Workspaces {
         let says_nothing =
             asked.input.trim().is_empty() && asked.name.is_none() && asked.branch.is_none();
         if says_nothing {
-            return proposed(id, Ok(Vec::new()));
+            return proposed(id, Ok(Proposals::default()));
         }
         match asked.input.parse::<ItemReference>() {
             Ok(reference) => return self.propose_item(id, asked, reference, now),
@@ -219,17 +229,24 @@ impl Workspaces {
             Proposing::Workspace(asked, about, clones, mut compared) => {
                 let proposals = taken.and_then(|taken| match &about {
                     About::Words => self.proposals(&asked, &clones, &taken),
-                    About::Items(items) => Ok(self.of_items(&asked, items, &clones, &taken)),
+                    About::Items(items) => Ok(Proposals {
+                        proposals: self.of_items(&asked, items, &clones, &taken),
+                        refused: None,
+                    }),
                     About::NoItem(error) => {
                         let error = Box::new(error.clone());
                         let of_the_name = self.proposals(&asked, &clones, &taken);
-                        let of_the_name = of_the_name.unwrap_or_default();
+                        let of_the_name = of_the_name.unwrap_or_default().proposals;
                         let why = [Proposal::NoneFound { error }];
-                        Ok(why.into_iter().chain(of_the_name).collect())
+                        Ok(Proposals {
+                            proposals: why.into_iter().chain(of_the_name).collect(),
+                            refused: None,
+                        })
                     }
                 });
                 let before = compared.len();
-                compared.extend(proposals.iter().flatten().filter_map(Proposal::checks_out));
+                let all = proposals.iter().flat_map(|it| &it.proposals);
+                compared.extend(all.filter_map(Proposal::checks_out));
                 if compared.len() == before {
                     return proposed(id, proposals);
                 }
@@ -283,7 +300,7 @@ impl Workspaces {
         asked: &ProposeWorkspace,
         clones: &Clones,
         taken: &Taken,
-    ) -> Result<Vec<Proposal>, StartWorkspaceError> {
+    ) -> Result<Proposals, StartWorkspaceError> {
         let (_, workspaces, _) = self.loaded_project(&asked.project)?;
         let is_there = |workspace: &&Workspace| workspace.archived_at.is_none();
         let branches = branches_of(asked, clones, taken);
@@ -329,7 +346,9 @@ impl Workspaces {
             if asked.branch.is_none() || !branches.contains_key(&read.branch) {
                 match self.new_on(asked, &read, taken) {
                     Ok(new) => proposals.push(new),
-                    Err(error) => refused = refused.or(Some(error)),
+                    // What is there already is what I typed too.
+                    Err(error) if proposals.is_empty() => refused = refused.or(Some(error)),
+                    Err(_) => {}
                 }
             }
         }
@@ -372,7 +391,10 @@ impl Workspaces {
         }
         match refused {
             Some(error) if proposals.is_empty() => Err(error),
-            _ => Ok(proposals),
+            refused => Ok(Proposals {
+                proposals,
+                refused: refused.map(Box::new),
+            }),
         }
     }
 
@@ -512,10 +534,7 @@ impl Proposal {
     }
 }
 
-pub(super) fn proposed(
-    id: RequestId,
-    proposals: Result<Vec<Proposal>, StartWorkspaceError>,
-) -> Output {
+pub(super) fn proposed(id: RequestId, proposals: Result<Proposals, StartWorkspaceError>) -> Output {
     Output::Answer {
         id,
         answer: Answer::Proposed(proposals),

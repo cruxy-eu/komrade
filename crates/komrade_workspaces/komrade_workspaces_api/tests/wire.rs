@@ -1120,6 +1120,18 @@ fn a_proposal_is_asked_for_and_answered_as_documented() {
 }
 
 #[test]
+fn proposals_that_are_only_like_my_words_say_why_those_come_to_nothing() {
+    let answer = json!({
+        "proposals": [{ "kind": "open", "workspace": "kp/fix-inbox" }],
+        "refused": { "error": "no-name" },
+    });
+
+    let read: Proposals = serde_json::from_value(answer.clone()).expect("read");
+
+    assert_eq!(serde_json::to_value(read).expect("written"), answer);
+}
+
+#[test]
 fn a_chosen_branch_is_new_or_there() {
     let new = StartOn::New("fix/inbox".parse().expect("a branch"));
     let existing = StartOn::Existing("fix/inbox".parse().expect("a branch"));

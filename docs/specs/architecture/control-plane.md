@@ -730,6 +730,8 @@ The stream carries review's state to its clients, and the bus carries what happe
   `starts_from` of `new` lists the base in each repository that has it, and `stands` of `checkout` the branch in each: `{ "repository": "github.com/acme/platform", "branch": "release/0.19", "standing": { "both": { "ahead": 0, "behind": 3 } } }`.
   `standing` is `not-on-origin` or `on-origin-alone` when one of the two alone has it.
   A repository that is missing in `starts_from` starts from its default branch, or is cloned first.
+- **`refused` of a proposal says why what I typed itself comes to nothing**, in the form of the error, when it does not.
+  The `proposals` next to it are only like my words, so a client lists them and starts none that I did not choose.
 - **An operation on a workspace is answered with it**, as the live state says it, and a removed one as it was last.
   One that ended though a worktree was not found lists where, as `nothing_at`.
   One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/platform/0.19/fix-inbox/gizmos", "pull_request": 12 }]`.

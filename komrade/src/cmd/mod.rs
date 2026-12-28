@@ -22,12 +22,12 @@ mod scripted_daemon;
 mod service;
 mod session_start;
 pub mod sessions;
-mod start;
 mod stop;
 mod stop_ask;
 mod tmux;
 mod workspace;
 mod workspace_list;
+mod workspace_start;
 mod workspaces;
 
 pub use config::{ConfigViewArgs, view};
@@ -53,7 +53,6 @@ pub use project::{
 pub use prune::{PruneArgs, prune};
 pub use rm::{RmArgs, rm};
 pub use session_start::{SessionStartArgs, session_start};
-pub use start::{StartArgs, start};
 pub use stop::{StopArgs, stop};
 pub use stop_ask::{StopAskArgs, stop_ask};
 pub use workspace::{
@@ -62,6 +61,7 @@ pub use workspace::{
     workspace_rm,
 };
 pub use workspace_list::{WorkspaceListArgs, workspace_list};
+pub use workspace_start::{WorkspaceStartArgs, workspace_start};
 
 use thiserror::Error;
 

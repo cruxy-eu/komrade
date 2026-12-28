@@ -3,17 +3,20 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use komrade_control_api::{Revision, RunId, Snapshot};
+use komrade_control_api::{Feature, Revision, RunId, Snapshot};
 use komrade_control_server::{
     ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, Publisher,
     Reply, SnapshotError,
 };
+use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, Place, Session, SessionList,
-    SessionListChange, Sessions, SessionsOperation, TerminalState, Timestamp, WorkToLose,
+    SessionListChange, Sessions, SessionsOperation, StartSession, TerminalState, Timestamp,
+    WorkToLose,
 };
 use komrade_workspaces_api::{
-    EndWorkspaceError, Ended, RemoveWorkspace, Tree, TreeChange, Workspaces, WorkspacesOperation,
+    EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
+    StartWorkspaceError, Tree, TreeChange, Workspace, Workspaces, WorkspacesOperation,
 };
 use tokio::net::UnixListener;
 
@@ -46,10 +49,52 @@ pub fn holding(uncommitted: usize) -> EndSessionError {
     }
 }
 
+/// A machine with no factory and no project.
+pub fn empty_fleet() -> Directory {
+    Directory {
+        this_machine: "laptop".parse().unwrap(),
+        machines: Vec::new(),
+        factories: Vec::new(),
+        projects: Vec::new(),
+        mesh: Mesh::Local,
+    }
+}
+
+/// What a daemon has, and what it answers to whoever starts a workspace.
+pub struct Scripted {
+    pub session: Session,
+    pub fleet: Directory,
+    pub tree: Tree,
+    pub proposed: Result<Proposals, StartWorkspaceError>,
+    /// None when no workspace is to be started.
+    pub started: Option<Result<Workspace, StartWorkspaceError>>,
+    pub terminals: Terminals,
+}
+
+/// Whether the daemon starts sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminals {
+    Start,
+    /// It says that its sessions do not run.
+    Unavailable,
+}
+
+impl Default for Scripted {
+    fn default() -> Self {
+        Self {
+            session: session_in(Place::Free),
+            fleet: empty_fleet(),
+            tree: Tree::default(),
+            proposed: Ok(Proposals::default()),
+            started: None,
+            terminals: Terminals::Start,
+        }
+    }
+}
+
 /// What it answers, and what it was asked.
-#[derive(Default)]
 struct Script {
-    sessions: Vec<Session>,
+    has: Scripted,
     with_worktree: Mutex<VecDeque<Result<(), EndSessionError>>>,
     of_workspace: Mutex<VecDeque<Result<Ended, EndWorkspaceError>>>,
     asked: Mutex<Vec<String>>,
@@ -67,8 +112,15 @@ impl FeatureServer for ScriptedSessions {
     type Feature = Sessions;
 
     async fn carry_out(&self, operation: SessionsOperation) -> Reply {
-        let session = self.0.sessions[0].clone();
+        let session = self.0.has.session.clone();
         match operation {
+            SessionsOperation::StartSession(start) => {
+                self.0.ask(serde_json::to_string(&start).unwrap());
+                match self.0.has.terminals {
+                    Terminals::Start => Reply::of::<StartSession>(Ok(session)),
+                    Terminals::Unavailable => Reply::unavailable(),
+                }
+            }
             SessionsOperation::EndSession(_) => {
                 self.0.ask("end the session");
                 Reply::of::<EndSession>(Ok(session))
@@ -91,7 +143,7 @@ impl FeatureServer for ScriptedSessions {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
             state: SessionList {
-                sessions: self.0.sessions.clone(),
+                sessions: vec![self.0.has.session.clone()],
                 terminals: Vec::new(),
             },
         })
@@ -116,6 +168,15 @@ impl FeatureServer for ScriptedWorkspaces {
                 let answer = self.0.of_workspace.lock().unwrap().pop_front();
                 Reply::of::<RemoveWorkspace>(answer.expect("an answer in the script"))
             }
+            WorkspacesOperation::ProposeWorkspace(propose) => {
+                self.0.ask(serde_json::to_string(&propose).unwrap());
+                Reply::of::<ProposeWorkspace>(self.0.has.proposed.clone())
+            }
+            WorkspacesOperation::StartWorkspace(start) => {
+                self.0.ask(serde_json::to_string(&start).unwrap());
+                let answer = self.0.has.started.clone();
+                Reply::of::<StartWorkspace>(answer.expect("an answer in the script"))
+            }
             other => panic!("the script has no answer to {other:?}"),
         }
     }
@@ -124,11 +185,36 @@ impl FeatureServer for ScriptedWorkspaces {
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
-            state: Tree::default(),
+            state: self.0.has.tree.clone(),
         })
     }
 
     fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.1
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// The fleet, which only says what is declared.
+struct ScriptedFleet(Arc<Script>, Publisher<DirectoryChange>);
+
+impl FeatureServer for ScriptedFleet {
+    type Feature = Fleet;
+
+    async fn carry_out(&self, operation: <Fleet as Feature>::Operation) -> Reply {
+        panic!("the script has no answer to {operation:?}")
+    }
+
+    async fn snapshot(&self) -> exn::Result<Snapshot<Directory>, SnapshotError> {
+        Ok(Snapshot {
+            run: RunId::from_random_bits(1),
+            revision: Revision::INITIAL,
+            state: self.0.has.fleet.clone(),
+        })
+    }
+
+    fn publisher(&self) -> &Publisher<DirectoryChange> {
         &self.1
     }
 
@@ -151,8 +237,25 @@ impl ScriptedDaemon {
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,
     ) -> Self {
+        let has = Scripted {
+            session,
+            ..Scripted::default()
+        };
+        Self::serving(has, with_worktree, of_workspace)
+    }
+
+    /// It has what `has` says, and nobody ends anything there.
+    pub fn with(has: Scripted) -> Self {
+        Self::serving(has, [], [])
+    }
+
+    fn serving(
+        has: Scripted,
+        with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
+        of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,
+    ) -> Self {
         let script = Arc::new(Script {
-            sessions: vec![session],
+            has,
             with_worktree: Mutex::new(with_worktree.into_iter().collect()),
             of_workspace: Mutex::new(of_workspace.into_iter().collect()),
             asked: Mutex::default(),
@@ -164,6 +267,9 @@ impl ScriptedDaemon {
         let workspaces = ScriptedWorkspaces(Arc::clone(&script), Publisher::new());
         served.mount(sessions).unwrap();
         served.mount(workspaces).unwrap();
+        served
+            .mount(ScriptedFleet(Arc::clone(&script), Publisher::new()))
+            .unwrap();
         Self {
             plane: ControlPlane::at(at(&socket)).unwrap(),
             script,

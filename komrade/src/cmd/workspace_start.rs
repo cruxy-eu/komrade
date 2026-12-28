@@ -1,0 +1,941 @@
+//! `komrade workspace start`, and `komrade start`, which is short for it.
+//!
+//! The daemon reads my words and says what they would make, and just that is started, as every other client does.
+
+use std::path::Path;
+
+use clap::Args;
+use komrade_control_client::SendError;
+use komrade_fleet_client::{Directory, Project};
+use komrade_machine::prelude::*;
+use komrade_sessions_client::{Place, StartSession};
+use komrade_workspaces_client::{
+    AskForge, BranchIn, BranchName, FolderName, ForgeItem, MachineName, Placement, ProjectName,
+    Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace, StartWorkspaceError,
+    Tree, Workspace, WorkspaceAddress, WorkspaceName,
+};
+
+use crate::cmd::CmdError;
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::tmux::quoted;
+use crate::cmd::workspace_list::{Named, directories_of, line, named, workspaces_of};
+
+/// Arguments for `komrade workspace start`.
+#[derive(Args)]
+pub struct WorkspaceStartArgs {
+    /// What it is for, in words. Or a branch, the number of a pull request or an issue, as `#88` or `widgets#88`, or
+    /// a link to one. The project, or a folder of it, may come first, as `kp` or `kp/0.19`: otherwise it is the one of
+    /// the directory I am in
+    #[arg(required = true, num_args = 1..)]
+    pub prompt: Vec<String>,
+
+    /// What to call it [default: made from the prompt]
+    #[arg(long)]
+    pub name: Option<WorkspaceName>,
+
+    /// A repository of the project that it touches, by its name, its code or in full. May be given several times
+    /// [default: the default set of the project]
+    #[arg(long = "repo")]
+    pub repositories: Vec<String>,
+
+    /// The branch that its own starts from [default: that of the parent, or the default branch]
+    #[arg(long)]
+    pub base: Option<BranchName>,
+
+    /// The workspace that it is stacked on: its address, `.` for the one I am in, or words that only it has
+    #[arg(long)]
+    pub parent: Option<String>,
+
+    /// The machine it runs on [default: anywhere]
+    #[arg(long, value_name = "MACHINE")]
+    pub on: Option<MachineName>,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Start a workspace, with a terminal in it.
+pub async fn workspace_start(args: WorkspaceStartArgs) -> Result<(), CmdError> {
+    let here = std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let daemon = ControlPlane::at(args.daemon.clone())?;
+    start_from(&daemon, &here, args).await
+}
+
+/// Starts what `args` ask for, for a command that runs in `here`.
+async fn start_from(
+    daemon: &ControlPlane,
+    here: &Path,
+    args: WorkspaceStartArgs,
+) -> Result<(), CmdError> {
+    let fleet = daemon.fleet_directory().await?;
+    let tree = daemon.tree().await?;
+    let (within, input) = read(&args.prompt, &fleet, &tree, here)?;
+    let repositories = args
+        .repositories
+        .iter()
+        .map(|wanted| repository_of(within.project, wanted))
+        .collect::<Result<Vec<_>, _>>()?;
+    let parent = match &args.parent {
+        Some(words) => {
+            let (Named::Exactly(parent) | Named::Loosely(parent)) = named(&tree, words, here)?;
+            let parent = workspaces_of(&tree).find(|it| it.address == parent);
+            Some(
+                parent
+                    .ok_or_raise(|| CmdError::failed(format!("There is no workspace `{words}`")))?,
+            )
+        }
+        None => None,
+    };
+
+    let proposed = daemon
+        .workspaces()
+        .propose_workspace(ProposeWorkspace {
+            project: within.project.name.clone(),
+            folders: within.folders,
+            input: input.clone(),
+            name: args.name,
+            branch: None,
+            repositories,
+            base: args.base.clone(),
+            ask: AskForge::IfOn,
+        })
+        .await
+        .map_err(|error| daemon.unread_answer(&error))?;
+    let proposals = match proposed {
+        // The rest is only like my words, and here nobody asks me whether I mean it.
+        Ok(proposed) => match proposed.refused {
+            Some(refused) => bail!(CmdError::failed(refusal(&refused))),
+            None => proposed.proposals,
+        },
+        Err(refused) => bail!(CmdError::failed(refusal(&refused))),
+    };
+    let chosen = Chosen::of(&proposals)?;
+    if let (StartOn::Existing(branch), Some(_)) = (&chosen.on, &args.base) {
+        bail!(CmdError::failed(format!(
+            "The branch `{branch}` is there already, so it starts from nothing else: leave out `--base`."
+        )));
+    }
+    for line in chosen.lines(parent, args.base.as_ref()) {
+        println!("{line}");
+    }
+
+    let started = daemon
+        .patient_workspaces()
+        .start_workspace(StartWorkspace {
+            project: chosen.workspace.project.clone(),
+            folders: chosen.workspace.folders.clone(),
+            prompt: chosen.item.map_or(input, |item| item.title.clone()),
+            name: Some(chosen.workspace.name.clone()),
+            branch: Some(chosen.on),
+            repositories: chosen.repositories.to_vec(),
+            base: args.base,
+            parent: parent.map(|parent| parent.address.clone()),
+            placement: args.on.map_or(Placement::Anywhere, Placement::Machine),
+            // It is started below, so that I hear it when it does not start.
+            first_session: None,
+        })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    let workspace = match started {
+        Ok(workspace) => workspace,
+        Err(refused) => bail!(CmdError::failed(refusal(&refused))),
+    };
+    println!("Started {}", line(&workspace));
+
+    let Some(directory) = workspace.directory else {
+        bail!(CmdError::failed(format!(
+            "The workspace `{}` is there, without a terminal: the daemon did not say in which directory it is.",
+            workspace.address
+        )));
+    };
+    let session = daemon
+        .sessions()
+        .start_session(StartSession {
+            directory,
+            place: Some(Place::Workspace {
+                workspace: workspace.address.clone(),
+            }),
+            name: None,
+            prompt: None,
+            command: None,
+        })
+        .await
+        .map_err(|error| without_terminal(&workspace.address, daemon, &error))?;
+    match session {
+        Ok(session) => println!("tmux session: {}", session.terminal),
+        Err(refused) => bail!(CmdError::failed(format!(
+            "The workspace `{}` is there, without a terminal: {refused}",
+            workspace.address
+        ))),
+    }
+    Ok(())
+}
+
+/// That the workspace at `address` is there, though the daemon gave no answer about its terminal.
+fn without_terminal(
+    address: &WorkspaceAddress,
+    daemon: &ControlPlane,
+    error: &SendError,
+) -> CmdError {
+    let stands = match error {
+        SendError::Unanswered { .. } => "whether it has a terminal is not known",
+        _ => "it has no terminal",
+    };
+    let CmdError::Failed(reason) = daemon.unsent(error);
+    CmdError::failed(format!(
+        "The workspace `{address}` is there, and {stands}. {reason}"
+    ))
+}
+
+/// Where a new workspace goes.
+#[derive(Debug, PartialEq, Eq)]
+struct Within<'a> {
+    project: &'a Project,
+    /// The folder of the project, from the top.
+    folders: Vec<FolderName>,
+}
+
+/// Where the workspace goes that `words` ask for in `here`, and what it is for. The first word is the place when it
+/// names a project, unless it is quoted together with what follows it.
+fn read<'a>(
+    words: &[String],
+    fleet: &'a Directory,
+    tree: &Tree,
+    here: &Path,
+) -> Result<(Within<'a>, String), CmdError> {
+    if let [first, rest @ ..] = words
+        && !first.contains(char::is_whitespace)
+    {
+        let path = first.trim_end_matches('/');
+        let (name, folders) = match path.split_once('/') {
+            Some((name, folders)) => (name, folders.split('/').collect()),
+            None => (path, Vec::new()),
+        };
+        if let Ok(name) = ProjectName::new(name) {
+            let project = fleet.projects.iter().find(|it| it.is_called(&name));
+            if let Some(project) = project {
+                if rest.is_empty() {
+                    bail!(CmdError::failed(format!(
+                        "`{first}` is where the workspace goes. Say after it what the workspace is for."
+                    )));
+                }
+                let folders = folders.into_iter().map(folder).collect::<Result<_, _>>()?;
+                return Ok((Within { project, folders }, rest.join(" ")));
+            }
+            // A branch stands alone, so a path with words after it is most likely a project that I mistyped.
+            if !rest.is_empty() && !folders.is_empty() {
+                bail!(CmdError::failed(format!(
+                    "There is no project `{name}`. When `{first}` is part of the prompt, put the prompt in quotes."
+                )));
+            }
+        }
+    }
+    Ok((around(here, fleet, tree)?, words.join(" ")))
+}
+
+fn folder(name: &str) -> Result<FolderName, CmdError> {
+    FolderName::new(name).or_raise(|| CmdError::failed(format!("`{name}` is no name of a folder")))
+}
+
+/// The project whose directory `here` is in, and the folder of it: the one that holds the checkout I am in, or `here`
+/// itself.
+fn around<'a>(here: &Path, fleet: &'a Directory, tree: &Tree) -> Result<Within<'a>, CmdError> {
+    let projects = fleet.projects.iter();
+    let (directory, project) = projects
+        .filter_map(|it| Some((it.directory.as_deref()?, it)))
+        .filter(|(directory, _)| here.starts_with(directory))
+        .max_by_key(|(directory, _)| directory.components().count())
+        .ok_or_raise(|| CmdError::failed(no_project_at(here, fleet)))?;
+    let checkout = directories_of(tree)
+        .filter(|it| it.starts_with(directory) && here.starts_with(it))
+        .min_by_key(|it| it.components().count());
+    let within = checkout.map_or(Some(here), Path::parent);
+    let below = within.and_then(|it| it.strip_prefix(directory).ok());
+    let folders = below
+        .into_iter()
+        .flat_map(Path::components)
+        .map(|it| folder(&it.as_os_str().to_string_lossy()))
+        .collect::<Result<_, _>>()?;
+    Ok(Within { project, folders })
+}
+
+fn no_project_at(here: &Path, fleet: &Directory) -> String {
+    let here = here.display();
+    if fleet.projects.is_empty() {
+        return format!(
+            "`{here}` is in no project, and there is none. Declare one with `komrade project add <name> --dir <path>`."
+        );
+    }
+    let names: Vec<&str> = fleet.projects.iter().map(|it| it.name.as_str()).collect();
+    format!(
+        "`{here}` is in no project. Name one before the prompt: {}.",
+        names.join(", ")
+    )
+}
+
+/// The repository of `project` that `wanted` names: by its name or its code, in any case, or any other in full, for the
+/// daemon to say what is wrong with it.
+fn repository_of(project: &Project, wanted: &str) -> Result<Repository, CmdError> {
+    let is_wanted = |it: &&Repository| {
+        let with_owner = format!("{}/{}", it.owner(), it.name());
+        let code = project.codes.get(*it).map(|code| code.as_str().to_owned());
+        [it.name().to_owned(), with_owner, it.to_string()]
+            .into_iter()
+            .chain(code)
+            .any(|way| way.eq_ignore_ascii_case(wanted))
+    };
+    let found: Vec<&Repository> = project.repositories.iter().filter(is_wanted).collect();
+    let listed = |repositories: &[&Repository]| -> String {
+        let lines = repositories.iter().map(|it| format!("\n  {it}"));
+        lines.collect()
+    };
+    match found[..] {
+        [repository] => return Ok(repository.clone()),
+        [] => {}
+        _ => bail!(CmdError::failed(format!(
+            "Several repositories are called `{wanted}`, by their name or their code. Name one of:{}",
+            listed(&found)
+        ))),
+    }
+    if let Ok(repository) = Repository::from_remote_url(wanted) {
+        return Ok(repository);
+    }
+    if let Ok(repository) = wanted.parse() {
+        return Ok(repository);
+    }
+    let own: Vec<&Repository> = project.repositories.iter().collect();
+    bail!(CmdError::failed(format!(
+        "`{wanted}` is no repository of the project `{}`. It has:{}",
+        project.name,
+        listed(&own)
+    )))
+}
+
+/// What is started of what the daemon proposed: its best reading of my words, when that makes a workspace.
+#[derive(Debug)]
+struct Chosen<'a> {
+    workspace: &'a WorkspaceAddress,
+    on: StartOn,
+    repositories: &'a [Repository],
+    to_clone: &'a [Repository],
+    /// How the branch stands that is checked out, or that the new one starts from.
+    branches: &'a [BranchIn],
+    /// The pull request or the issue that I named.
+    item: Option<&'a ForgeItem>,
+}
+
+impl<'a> Chosen<'a> {
+    fn of(proposals: &'a [Proposal]) -> Result<Self, CmdError> {
+        let items: Vec<&ForgeItem> = proposals.iter().filter_map(Proposal::item).collect();
+        if let [first, _, ..] = items[..] {
+            let lines = items.iter().map(|it| format!("\n  {}", said(it)));
+            bail!(CmdError::failed(format!(
+                "Several repositories have #{}. Name one of:{}",
+                first.number,
+                lines.collect::<String>()
+            )));
+        }
+        let Some(best) = proposals.first() else {
+            bail!(CmdError::failed("Say what the workspace is for."));
+        };
+        Self::made_by(best)
+    }
+
+    fn made_by(proposal: &'a Proposal) -> Result<Self, CmdError> {
+        match proposal {
+            Proposal::New {
+                workspace,
+                branch,
+                repositories,
+                to_clone,
+                starts_from,
+            } => Ok(Self {
+                workspace,
+                on: StartOn::New(branch.clone()),
+                repositories,
+                to_clone,
+                branches: starts_from,
+                item: None,
+            }),
+            Proposal::Checkout {
+                workspace,
+                branch,
+                repositories,
+                to_clone,
+                stands,
+            } => Ok(Self {
+                workspace,
+                on: StartOn::Existing(branch.clone()),
+                repositories,
+                to_clone,
+                branches: stands,
+                item: None,
+            }),
+            Proposal::OfItem { item, makes } => Ok(Self {
+                item: Some(item),
+                ..Self::made_by(makes)?
+            }),
+            Proposal::Open {
+                workspace,
+                branch: Some(branch),
+            } => bail!(CmdError::failed(format!(
+                "Nothing was started: the workspace `{workspace}` has the branch `{branch}`."
+            ))),
+            Proposal::Open {
+                workspace,
+                branch: None,
+            } => bail!(CmdError::failed(format!(
+                "Nothing was started: the workspace `{workspace}` is there already. For another one, choose a name \
+                 with `--name`."
+            ))),
+            Proposal::CheckedOutAt { branch, path } => bail!(CmdError::failed(format!(
+                "Nothing was started: the branch `{branch}` is checked out in a worktree that is no workspace. Adopt \
+                 it with `komrade workspace adopt {}`.",
+                quoted(path)
+            ))),
+            Proposal::Refused { item, error } => {
+                bail!(CmdError::failed(format!(
+                    "Nothing was started from {}: {error}",
+                    said(item)
+                )))
+            }
+            // The number becomes a name only when I say so, and here nobody asks me.
+            Proposal::NoneFound { error } => bail!(CmdError::failed(format!(
+                "Nothing was started: {error}. Without a pull request or an issue, say in words what the workspace \
+                 is for."
+            ))),
+        }
+    }
+
+    /// What is about to be made: where, on which branch, under which `parent`, and what the branch starts from in each
+    /// repository. The daemon proposed it without the parent, which a new branch is stacked on when there is no `base`.
+    fn lines(&self, parent: Option<&Workspace>, base: Option<&BranchName>) -> Vec<String> {
+        let stacked_on = parent.filter(|_| base.is_none());
+        let mut lines = Vec::new();
+        lines.extend(self.item.map(said));
+        lines.push(match &self.on {
+            StartOn::New(branch) => {
+                format!("Making `{}` on the new branch `{branch}`", self.workspace)
+            }
+            StartOn::Existing(branch) => format!(
+                "Making `{}` on the branch `{branch}`, which is there",
+                self.workspace
+            ),
+        });
+        // Words may have named it, so I see which one was meant.
+        lines.extend(parent.map(|it| format!("  under the workspace `{}`", it.address)));
+        lines.extend(self.repositories.iter().map(|repository| {
+            let of = self.branches.iter().find(|it| it.repository == *repository);
+            let parent = stacked_on.and_then(|parent| {
+                let mut touched = parent.repositories.iter();
+                let branch = touched
+                    .find(|it| it.repository == *repository)?
+                    .branches
+                    .last()?;
+                Some(format!("from `{branch}` of `{}`", parent.address))
+            });
+            let says = match &self.on {
+                _ if self.to_clone.contains(repository) => {
+                    Some("is cloned first, which may take minutes".to_owned())
+                }
+                StartOn::Existing(_) => of.and_then(checked_out),
+                StartOn::New(_) => parent
+                    .or_else(|| of.map(|base| format!("from {}", starting_at(base))))
+                    .or_else(|| Some("from its default branch".to_owned())),
+            };
+            match says {
+                Some(says) => format!("  {repository}  {says}"),
+                None => format!("  {repository}"),
+            }
+        }));
+        lines
+    }
+}
+
+/// A pull request or an issue, as `widgets#88  retry failed uploads`.
+fn said(item: &ForgeItem) -> String {
+    format!("{}#{}  {}", item.repository.name(), item.number, item.title)
+}
+
+/// Which of the two branches of one name a new one starts from: that of `origin`, unless mine has commits of its own.
+fn starting_at(base: &BranchIn) -> String {
+    let branch = &base.branch;
+    match base.standing {
+        Standing::OnOriginAlone | Standing::Both { ahead: 0, .. } => {
+            format!("`{branch}` of origin")
+        }
+        Standing::NotOnOrigin => format!("your `{branch}`, which is not on origin"),
+        Standing::NotFetched => format!("`{branch}`, which is fetched first"),
+        Standing::Both { ahead, behind } => {
+            format!("your `{branch}`, {ahead} ahead of origin and {behind} behind")
+        }
+    }
+}
+
+/// What there is to know of a branch that is checked out as it is.
+fn checked_out(branch: &BranchIn) -> Option<String> {
+    match branch.standing {
+        Standing::NotFetched => Some("is fetched first".to_owned()),
+        Standing::Both { behind, .. } if behind > 0 => Some(format!("{behind} behind origin")),
+        Standing::Both { .. } | Standing::NotOnOrigin | Standing::OnOriginAlone => None,
+    }
+}
+
+/// Why no workspace was started, with what to do about it.
+fn refusal(refused: &StartWorkspaceError) -> String {
+    match refused {
+        StartWorkspaceError::OfOtherProject { project, .. } => {
+            format!("{refused}. Name that project first: `komrade start {project} <link>`.")
+        }
+        StartWorkspaceError::NotFinished { workspace, .. } => {
+            format!("{refused}. `komrade workspace rm {workspace}` removes what is there.")
+        }
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use komrade_kernel::ItemNumber;
+    use komrade_workspaces_client::{
+        Discovered, Folder, IssueState, ItemKind, Proposals, WorkspaceRepository,
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::cmd::local_daemon::tests::{at, soon};
+    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, Terminals, empty_fleet};
+    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+
+    const GIZMOS: &str = "github.com/acme/gizmos";
+    const WIDGETS: &str = "github.com/acme/widgets";
+
+    /// The project `kp` in `/git/kp`, also called `platform`.
+    fn fleet() -> Directory {
+        Directory {
+            projects: vec![Project {
+                name: "kp".parse().unwrap(),
+                factory: "acme".parse().unwrap(),
+                aliases: vec!["platform".parse().unwrap()],
+                repositories: vec![GIZMOS.parse().unwrap(), WIDGETS.parse().unwrap()],
+                default_repositories: vec![],
+                codes: BTreeMap::from([(WIDGETS.parse().unwrap(), "w".parse().unwrap())]),
+                directory: Some("/git/kp".into()),
+            }],
+            ..empty_fleet()
+        }
+    }
+
+    fn new(address: &str) -> Proposal {
+        Proposal::New {
+            workspace: address.parse().unwrap(),
+            branch: "partition-metrics".parse().unwrap(),
+            repositories: vec![WIDGETS.parse().unwrap()],
+            to_clone: vec![],
+            starts_from: vec![],
+        }
+    }
+
+    fn issue(repository: &str) -> ForgeItem {
+        ForgeItem {
+            repository: repository.parse().unwrap(),
+            number: ItemNumber::new(88).unwrap(),
+            title: "retry failed uploads".to_owned(),
+            author: "ada".to_owned(),
+            kind: ItemKind::Issue {
+                state: IssueState::Open,
+            },
+            as_of: None,
+        }
+    }
+
+    fn args(prompt: &[&str]) -> WorkspaceStartArgs {
+        WorkspaceStartArgs {
+            prompt: prompt.iter().map(ToString::to_string).collect(),
+            name: None,
+            repositories: vec![],
+            base: None,
+            parent: None,
+            on: None,
+            daemon: SocketArgs::default(),
+        }
+    }
+
+    /// What a daemon that proposes `proposals` was asked for `args`, and how that went.
+    async fn started(
+        proposals: Vec<Proposal>,
+        args: WorkspaceStartArgs,
+    ) -> (Vec<Value>, Result<(), CmdError>) {
+        let proposed = Proposals {
+            proposals,
+            refused: None,
+        };
+        started_of(proposed, Terminals::Start, args).await
+    }
+
+    async fn started_of(
+        proposed: Proposals,
+        terminals: Terminals,
+        args: WorkspaceStartArgs,
+    ) -> (Vec<Value>, Result<(), CmdError>) {
+        let daemon = ScriptedDaemon::with(Scripted {
+            fleet: fleet(),
+            proposed: Ok(proposed),
+            started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
+            tree: tree_of(vec![workspace("kp/0.19/authz")]),
+            terminals,
+            ..Scripted::default()
+        });
+        let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
+        let asked = daemon.asked();
+        let asked = asked.iter().map(|it| serde_json::from_str(it).unwrap());
+        (asked.collect(), done)
+    }
+
+    #[tokio::test]
+    async fn just_what_the_daemon_proposed_is_started_with_a_terminal_in_it() {
+        let proposals = vec![new("kp/0.19/partition-metrics"), new("kp/0.19/other")];
+
+        let (asked, done) =
+            started(proposals, args(&["platform/0.19", "partition", "metrics"])).await;
+
+        assert!(done.is_ok(), "{done:?}");
+        let [proposed, start, session] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(
+            *proposed,
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "input": "partition metrics",
+            })
+        );
+        assert_eq!(
+            *start,
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "prompt": "partition metrics",
+                "name": "partition-metrics",
+                "branch": { "new": "partition-metrics" },
+                "repositories": [WIDGETS],
+                "placement": "anywhere",
+            })
+        );
+        assert_eq!(
+            *session,
+            json!({
+                "directory": "/git/kp/0.19/partition-metrics",
+                "place": { "kind": "workspace", "workspace": "kp/0.19/partition-metrics" },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn what_i_set_is_proposed_and_started_with() {
+        let args = WorkspaceStartArgs {
+            name: Some("metrics".parse().unwrap()),
+            repositories: vec!["w".to_owned()],
+            base: Some("release/0.19".parse().unwrap()),
+            parent: Some("authz".to_owned()),
+            on: Some("minipc".parse().unwrap()),
+            ..args(&["kp/0.19", "partition", "metrics"])
+        };
+
+        let (asked, done) = started(vec![new("kp/0.19/metrics")], args).await;
+
+        assert!(done.is_ok(), "{done:?}");
+        assert_eq!(
+            asked[0],
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "input": "partition metrics",
+                "name": "metrics",
+                "repositories": [WIDGETS],
+                "base": "release/0.19",
+            })
+        );
+        assert_eq!(
+            asked[1],
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "prompt": "partition metrics",
+                "name": "metrics",
+                "branch": { "new": "partition-metrics" },
+                "repositories": [WIDGETS],
+                "base": "release/0.19",
+                "parent": "kp/0.19/authz",
+                "placement": { "machine": "minipc" },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_only_like_my_words_is_not_started() {
+        let like = Proposal::Checkout {
+            workspace: "kp/offset".parse().unwrap(),
+            branch: "hotfix/offset".parse().unwrap(),
+            repositories: vec![WIDGETS.parse().unwrap()],
+            to_clone: vec![],
+            stands: vec![],
+        };
+        let refused = StartWorkspaceError::BranchInTheWay {
+            branch: "fix/offset".parse().unwrap(),
+            other: "fix".parse().unwrap(),
+        };
+        let proposed = Proposals {
+            proposals: vec![like],
+            refused: Some(Box::new(refused.clone())),
+        };
+
+        let (asked, done) =
+            started_of(proposed, Terminals::Start, args(&["kp", "fix/offset"])).await;
+
+        let said = done.unwrap_err().to_string();
+        assert!(said.contains(&refused.to_string()), "{said}");
+        assert_eq!(asked.len(), 1, "nothing is started: {asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_workspace_whose_terminal_was_not_started_is_named() {
+        let proposed = Proposals {
+            proposals: vec![new("kp/0.19/partition-metrics")],
+            refused: None,
+        };
+        let args = args(&["kp", "partition", "metrics"]);
+
+        let (_, done) = started_of(proposed, Terminals::Unavailable, args).await;
+
+        let said = done.unwrap_err().to_string();
+        assert!(
+            said.starts_with(
+                "The workspace `kp/0.19/partition-metrics` is there, and it has no terminal. "
+            ),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_is_called_after_the_issue_that_it_is_for() {
+        let proposal = Proposal::OfItem {
+            item: issue(WIDGETS),
+            makes: Box::new(new("kp/retry-failed-uploads")),
+        };
+
+        let (asked, done) = started(vec![proposal], args(&["kp", "#88"])).await;
+
+        assert!(done.is_ok(), "{done:?}");
+        assert_eq!(asked[1]["prompt"], "retry failed uploads");
+    }
+
+    #[tokio::test]
+    async fn what_makes_no_workspace_starts_nothing_and_says_why() {
+        let no_item = StartWorkspaceError::NoItem {
+            number: ItemNumber::new(88).unwrap(),
+            repositories: vec![WIDGETS.parse().unwrap()],
+        };
+        let of = |repository| Proposal::OfItem {
+            item: issue(repository),
+            makes: Box::new(new("kp/retry-failed-uploads")),
+        };
+        let cases = [
+            (
+                vec![
+                    Proposal::Open {
+                        workspace: "kp/authz".parse().unwrap(),
+                        branch: None,
+                    },
+                    new("kp/authz-2"),
+                ],
+                "`kp/authz` is there already",
+            ),
+            (
+                vec![Proposal::CheckedOutAt {
+                    branch: "authz".parse().unwrap(),
+                    path: "/git/authz".into(),
+                }],
+                "komrade workspace adopt '/git/authz'",
+            ),
+            (
+                vec![
+                    Proposal::NoneFound {
+                        error: Box::new(no_item),
+                    },
+                    new("kp/88"),
+                ],
+                "there is no #88 in widgets",
+            ),
+            (
+                vec![of(GIZMOS), of(WIDGETS)],
+                "\n  widgets#88  retry failed uploads",
+            ),
+            (vec![], "Say what the workspace is for"),
+        ];
+        for (proposals, reason) in cases {
+            let (asked, done) = started(proposals, args(&["kp", "#88"])).await;
+
+            let said = done.unwrap_err().to_string();
+            assert!(said.contains(reason), "{said}");
+            assert_eq!(asked, [json!({ "project": "kp", "input": "#88" })]);
+        }
+    }
+
+    #[test]
+    fn the_first_word_is_the_place_when_it_names_a_project() {
+        let fleet = fleet();
+        let here = Path::new("/git/kp/0.20");
+        let read = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(ToString::to_string).collect();
+            read(&words, &fleet, &Tree::default(), here)
+                .map(|(within, input)| {
+                    (
+                        within.folders.iter().map(ToString::to_string).collect(),
+                        input,
+                    )
+                })
+                .map_err(|error| error.to_string())
+        };
+        let goes = |folders: &[&str], input: &str| {
+            let folders: Vec<String> = folders.iter().map(ToString::to_string).collect();
+            Ok((folders, input.to_owned()))
+        };
+
+        assert_eq!(read(&["kp", "fix", "it"]), goes(&[], "fix it"));
+        assert_eq!(read(&["platform/0.19/", "fix"]), goes(&["0.19"], "fix"));
+        assert_eq!(read(&["fix", "kp"]), goes(&["0.20"], "fix kp"));
+        assert_eq!(read(&["kp is slow"]), goes(&["0.20"], "kp is slow"));
+        assert_eq!(read(&["fix/offset"]), goes(&["0.20"], "fix/offset"));
+        assert!(
+            read(&["kp"])
+                .unwrap_err()
+                .contains("what the workspace is for")
+        );
+        assert!(
+            read(&["pk/0.19", "fix"])
+                .unwrap_err()
+                .contains("no project `pk`")
+        );
+    }
+
+    #[test]
+    fn without_a_place_it_goes_next_to_the_checkout_that_i_am_in() {
+        let fleet = fleet();
+        let mut tree = tree_of(vec![workspace("kp/main")]);
+        let discovered = Discovered {
+            worktree: workspace("kp/0.19/api").worktrees.remove(0),
+            proposed: None,
+        };
+        let mut folder = Folder {
+            name: "0.19".parse().unwrap(),
+            contents: Default::default(),
+        };
+        folder.contents.discovered.push(discovered);
+        tree.projects[0].contents.folders.push(folder);
+        let folders = |here: &str| {
+            around(Path::new(here), &fleet, &tree).map(|within| {
+                let folders = within.folders.iter().map(ToString::to_string);
+                folders.collect::<Vec<_>>().join("/")
+            })
+        };
+
+        assert_eq!(folders("/git/kp").unwrap(), "");
+        assert_eq!(folders("/git/kp/main/src").unwrap(), "");
+        assert_eq!(folders("/git/kp/0.19").unwrap(), "0.19");
+        assert_eq!(folders("/git/kp/0.19/api/src/cmd").unwrap(), "0.19");
+        let said = folders("/git/other").unwrap_err().to_string();
+        assert!(said.ends_with("Name one before the prompt: kp."), "{said}");
+    }
+
+    #[test]
+    fn a_repository_is_named_by_its_name_its_code_or_in_full() {
+        let fleet = fleet();
+        let of = |wanted: &str| repository_of(&fleet.projects[0], wanted).map(|it| it.to_string());
+
+        assert_eq!(of("Widgets").unwrap(), WIDGETS);
+        assert_eq!(of("w").unwrap(), WIDGETS);
+        assert_eq!(of("acme/gizmos").unwrap(), GIZMOS);
+        assert_eq!(
+            of("https://github.com/acme/docs").unwrap(),
+            "github.com/acme/docs"
+        );
+        assert!(of("docs").unwrap_err().to_string().contains(GIZMOS));
+    }
+
+    #[test]
+    fn what_a_branch_starts_from_is_said_for_each_repository() {
+        let proposal = Proposal::New {
+            workspace: "kp/0.19/authz".parse().unwrap(),
+            branch: "authz".parse().unwrap(),
+            repositories: vec![
+                GIZMOS.parse().unwrap(),
+                WIDGETS.parse().unwrap(),
+                "github.com/acme/docs".parse().unwrap(),
+            ],
+            to_clone: vec!["github.com/acme/docs".parse().unwrap()],
+            starts_from: vec![BranchIn {
+                repository: GIZMOS.parse().unwrap(),
+                branch: "release/0.19".parse().unwrap(),
+                standing: Standing::Both {
+                    ahead: 2,
+                    behind: 1,
+                },
+            }],
+        };
+        let proposals = [proposal];
+
+        assert_eq!(
+            Chosen::of(&proposals).unwrap().lines(None, None),
+            [
+                "Making `kp/0.19/authz` on the new branch `authz`",
+                "  github.com/acme/gizmos  from your `release/0.19`, 2 ahead of origin and 1 behind",
+                "  github.com/acme/widgets  from its default branch",
+                "  github.com/acme/docs  is cloned first, which may take minutes",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_branch_is_said_to_start_from_the_branch_of_the_workspace_it_is_stacked_on() {
+        let mut parent = workspace("kp/authz");
+        parent.repositories.push(WorkspaceRepository {
+            repository: WIDGETS.parse().unwrap(),
+            branches: vec!["authz".parse().unwrap(), "authz-roles".parse().unwrap()],
+            base: None,
+        });
+        let proposals = [new("kp/partition-metrics")];
+
+        let chosen = Chosen::of(&proposals).unwrap();
+        let base = "release/0.19".parse().unwrap();
+
+        let stacked = chosen.lines(Some(&parent), None);
+        let on_a_base = chosen.lines(Some(&parent), Some(&base));
+
+        let under = "  under the workspace `kp/authz`";
+        assert_eq!(
+            stacked[1..],
+            [
+                under,
+                "  github.com/acme/widgets  from `authz-roles` of `kp/authz`"
+            ]
+        );
+        assert_eq!(on_a_base[1], under);
+    }
+
+    #[tokio::test]
+    async fn fails_clearly_when_no_daemon_is_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut args = args(&["fix", "the", "login"]);
+        args.daemon = at(&dir.path().join("daemon.sock"));
+
+        let said = workspace_start(args).await.unwrap_err().to_string();
+
+        assert!(said.starts_with("No komrade daemon running"), "{said}");
+    }
+}

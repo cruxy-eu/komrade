@@ -317,9 +317,11 @@ pub(crate) fn readable(path: &Path) -> PathBuf {
     path.to_string_lossy().into_owned().into()
 }
 
-pub(crate) fn proposals(proposals: Vec<core::Proposal>) -> api::Proposals {
+pub(crate) fn proposals(proposals: core::Proposals) -> api::Proposals {
+    let core::Proposals { proposals, refused } = proposals;
     api::Proposals {
         proposals: proposals.into_iter().map(proposed).collect(),
+        refused: refused.map(|error| Box::new(start_error(*error))),
     }
 }
 

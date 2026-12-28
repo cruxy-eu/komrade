@@ -70,7 +70,7 @@ pub use workspace::{
 pub use workspaces::{
     AddRepository, AddRepositoryError, AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed,
     CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft, ForgetWorkspaceError, HeldBack,
-    HubProject, Input, LeftInError, ListBranches, Output, ProjectUnavailable, Proposal,
+    HubProject, Input, LeftInError, ListBranches, Output, ProjectUnavailable, Proposal, Proposals,
     ProposeWorkspace, RemoveCheckoutError, Removed, RepositoryBranches, Request, RequestId,
     StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown, WhatToRemove, Workspaces,
     WorkspacesEvent, WorktreeToRemove,

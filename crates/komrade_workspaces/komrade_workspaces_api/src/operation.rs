@@ -154,6 +154,10 @@ impl Operation for ProposeWorkspace {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposals {
     pub proposals: Vec<Proposal>,
+    /// Why what I typed itself comes to nothing, when it does not. The proposals are then only like it: list them, and
+    /// start none that I did not choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Box<StartWorkspaceError>>,
 }
 
 /// One thing that my words may mean.

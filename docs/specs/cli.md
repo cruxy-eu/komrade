@@ -84,6 +84,19 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 `komrade start <prompt>...` is short for `komrade workspace start`.
 
+- **The daemon reads the prompt**, as it does for [the smart input](domains/hq.md#the-smart-input) of HQ: it may be words, a branch, `#88`, `widgets#88` or a link.
+  `workspace start` starts the best of what `propose-workspace` answers, and asks nothing.
+  Before it does, it says the name, the branch, and what that starts from in each repository.
+- **It starts nothing that is only like my words.**
+  When `fix/offset` cannot be made, because there is a branch `fix`, it says so, also when there is a `hotfix/offset`.
+- **It starts nothing, and says why, when that is no new workspace**: one that is there already, a branch that a worktree has checked out, a number that several repositories have, or one that no pull request and no issue has.
+- **The first word is the project, or a folder of it, when it names a project**: `komrade start platform/0.19 fix the inbox`.
+  A prompt in quotes is a prompt as a whole: `komrade start "platform is slow"`.
+  A path before other words that names no project is refused, because it is most likely mistyped.
+- **Without one, the workspace goes next to the workspace or the worktree I am in**, in the same folder.
+- *Not built yet*: `--agent`, `--model` and `--terminal`, which come with [step B1](plan.md#b1-hooks-and-status), and `--label`.
+  Until then the first session is a terminal.
+
 - **`archive` and `rm` first ask komrade to end the workspace with no consent.**
   When work would be lost, or a worktree was not found, komrade answers with each of them, and nothing is removed.
 - **Then they show what would be lost and what was not found, and ask me.**
@@ -197,4 +210,5 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade stop` | Stays, inside a session, and drops me in the lobby. In a worktree that I adopted it removes the workspace. In one that I did not adopt it does what it does today. |
 | `komrade machine pair`, `add`, `list`, `rm` | Stay. Adding a machine brings it into the fleet, both ways. |
 | `komrade daemon`, `daemon install`, `menubar install` | Stay. `--orchestrator` goes. |
-| `komrade start`, and the issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |
+| `komrade start` | Stays, and starts a workspace. It made an issue of the old factory before. |
+| The issue commands | Go, with the old factory. Work starts from `komrade task create` and `komrade dispatch start`. |
