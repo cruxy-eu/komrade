@@ -2,7 +2,8 @@
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
 So are the token and the address, [the skills](#the-skills) for mail, for a question to me and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
-The rest is the target: how mail reaches an agent by itself, and what a hook answers.
+So is [mail that reaches an agent by itself](#how-mail-reaches-an-agent) at a tool boundary and with my prompt, with a part of [step B3](../plan.md#b3-delivery).
+The rest is the target: mail at the end of a turn and to an idle agent, and its own send-message tool.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -221,7 +222,7 @@ What komrade hands the agent, in both cases:
 
 ## `komrade hook`
 
-Every hook of every agent CLI runs one command: `komrade hook <cli>`.
+Every hook of every agent CLI runs one command: `komrade hook <cli>`, with `--mail` where it may [speak of mail](#how-mail-reaches-an-agent).
 
 1. It reads the event the agent CLI wrote on its standard input, which names itself.
 2. It sends what follows from it to the daemon of its machine, on the Unix socket, as an operation of the feature `sessions`, with the token from its environment.
@@ -229,7 +230,7 @@ Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 3. It prints what the daemon answers, in the form the agent CLI reads at that event, and exits as the daemon says.
 
 Today it answers with [mail](#how-mail-reaches-an-agent) alone, which it asks the feature `walkie-talkie` for next to its report.
-It always succeeds, and gives up after a second, or after 200 ms where the agent waits for it.
+It always succeeds, and gives up after a second.
 Claude Code waits for the one at an interrupt, and for the two that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit` and `PostToolBatch`.
 The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
@@ -255,7 +256,7 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and never counts over something that the daemon heard later.
   It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
 - **A hook answers fast.**
-  Every hook but the waiter answers within a second, and one that hands over mail within 200 ms, because the agent waits for it.
+  Every hook but the waiter answers within a second, and one that hands over mail gives up on the daemon after 200 ms, because the agent waits for it.
   The waiter is the one hook that runs in the background: see [an idle agent](#how-mail-reaches-an-agent).
 - **Every event is also a fact.**
   `komrade_agents` turns it into a status, and a change of status that matters becomes an entry of the [journal](../domains/journal.md), with the session's address as its actor.
@@ -334,13 +335,13 @@ For a session, what the recipient is doing decides how and when.
 
 | What the session is doing | How the mail is handed over |
 |---|---|
-| Its agent is mid-turn | At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
+| Its agent is mid-turn | *Built.* At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
 | Its agent's turn ends | The `Stop` hook holds the stop, with the mail as its reason, so the turn goes on and the agent reads it. |
 | Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
-| Its agent is blocked on a permission, or waits for my answer in its terminal | The mail waits, and is handed over at the next tool boundary after I answered. |
-| I am typing in it | The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
-| It has no agent | The mail waits until an agent starts there, and the `SessionStart` hook hands it over. |
-| Its agent CLI has no hooks | One line is typed into its terminal while it is idle and its prompt is empty: `You have 2 messages. Run komrade radio check.` The agent runs that command and reads them. |
+| Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
+| I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
+| It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over nothing, because an agent reads what that says only with a prompt. |
+| Its agent CLI has no hooks | In no step yet, because the one agent CLI that komrade starts has hooks: one line is typed into its terminal while it is idle and its prompt is empty: `You have 2 messages. Run komrade radio check.` The agent runs that command and reads them. |
 | Its machine is off | The mail waits at the hub, which hands it over when the machine is back. |
 
 - **Mail is handed over as facts, never pasted into a prompt.**
@@ -352,13 +353,23 @@ For a session, what the recipient is doing decides how and when.
 - **A hook answers with a text for the agent, and with nothing else.**
   It allows no tool and stops nothing.
   I see nothing of it on my screen.
-- **An agent waits 200 ms for such a hook at most**, with the report of its status in it.
-  What the daemon did not say by then comes with a later hook.
+- **An agent waits 200 ms at most for what the daemon says of its mail**, from when the hook starts.
+  What was not said by then comes with a later hook.
+  The report of its status goes next to it, and gives up on the daemon at the same moment.
+  Reading the event and writing the report to disk have a second in all, so on a disk that hangs an agent waits that long at each batch of its tools.
+- **The first hook of an agent may bring no mail.**
+  Its report and its question go side by side, and the daemon hands over nothing before a report said which process the agent is.
+  The mail then comes at the next batch.
+- **A hook takes mail only when its command says that the agent reads what it prints.**
+  An agent reads its hooks as it starts, and goes on with them when komrade is updated.
+  Those of an older komrade throw the output away, and mail that is printed there would count as read.
+  So `--mail hand-over` stands in the two hooks that hand over, and `--mail confirm` in `Stop`, whose output reaches nobody.
+  An agent that was started before gets its mail with `komrade radio check`, until it is started again.
 - **A held stop is held once in a row.**
   When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter.
 - **The waiter is answered only when it is safe to wake.**
   It waits on the daemon, and the daemon answers it when there is mail and no client of the session sent keys in the last few seconds.
-  Its timeout is long; when it runs out with no mail, an idle agent gets its next mail as the typed line.
+  Its timeout is long; when it runs out with no mail, an idle agent gets its next mail with my next prompt.
 - **Nothing is ever typed into my own shell.**
   A line is typed only into an agent CLI with no hooks, only while it is idle, only on an empty prompt.
 - **A message is read once the agent is seen to go on, not when it is printed.**
