@@ -8,7 +8,7 @@ use crate::places::Places;
 use crate::preferences::{FirstSession, Setting};
 use crate::sessions::{self, StartsFrom};
 use crate::state::{Dialog, Field, Form, NoAnswer, Outcome, Stage};
-use crate::words;
+use crate::words::{self, NotTold};
 
 /// What the dialog shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,7 +260,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         advanced: dialog.shows_advanced.then(|| advanced(dialog, form)),
         problem,
         half_way: match &dialog.stage {
-            Stage::HalfWay(outcome) => half_way(outcome),
+            Stage::HalfWay(outcome) => half_way(outcome, dialog.not_told.as_ref()),
             Stage::Filling | Stage::Making(_) => None,
         },
         button: button(dialog),
@@ -526,8 +526,8 @@ fn can_start_again(outcome: &Outcome) -> bool {
     )
 }
 
-fn half_way(outcome: &Outcome) -> Option<HalfWayView> {
-    words::half_way(outcome).map(|said| HalfWayView {
+fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<HalfWayView> {
+    words::half_way(outcome, not_told).map(|said| HalfWayView {
         title: said.title,
         reason: said.reason,
         go_on: said.go_on,

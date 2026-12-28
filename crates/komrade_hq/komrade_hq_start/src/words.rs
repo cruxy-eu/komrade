@@ -438,8 +438,8 @@ pub(crate) struct HalfWay {
     pub(crate) go_on: String,
 }
 
-/// What to say of `outcome`, or none when it left nothing or everything.
-pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
+/// What to say of `outcome`, or none when it left nothing or everything. `not_told` is what its agent was not told.
+pub(crate) fn half_way(outcome: &Outcome, not_told: Option<&NotTold>) -> Option<HalfWay> {
     match outcome {
         Outcome::Unfinished { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is there, and not all of its worktrees"),
@@ -457,7 +457,13 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
         }),
         Outcome::SessionNotAnswered { workspace, reason } => Some(HalfWay {
             title: format!("{workspace} is made, and it is not known whether its session started"),
-            reason: sentence(reason),
+            reason: match not_told {
+                Some(NotTold { starts, why }) => format!(
+                    "{} If Claude started, it did so {starts}. {why}",
+                    sentence(reason)
+                ),
+                None => sentence(reason),
+            },
             go_on: "Go to the workspace: its card says which sessions it has.".to_owned(),
         }),
         Outcome::CommandNotStarted {
@@ -479,8 +485,13 @@ pub(crate) fn half_way(outcome: &Outcome) -> Option<HalfWay> {
     }
 }
 
-/// The toast about a workspace that ended other than I asked, once its dialog is closed.
-pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<Toast> {
+/// The toast about a workspace that ended other than I asked, once its dialog is closed. `not_told` is what its agent was
+/// not told.
+pub(crate) fn toast(
+    workspace: &WorkspaceAddress,
+    outcome: &Outcome,
+    not_told: Option<&NotTold>,
+) -> Option<Toast> {
     let (tone, title, reason) = match outcome {
         Outcome::Made { .. } => return None,
         Outcome::NotMade { reason } => (
@@ -498,7 +509,7 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         | Outcome::SessionNotAnswered { .. }
         | Outcome::CommandNotStarted { .. }
         | Outcome::AgentNotStarted { .. } => {
-            let said = half_way(outcome)?;
+            let said = half_way(outcome, not_told)?;
             (
                 ToastTone::Failed,
                 said.title,
@@ -515,40 +526,46 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
     })
 }
 
-/// Claude started in `workspace` and was not told the text of `item`.
-pub(crate) fn without_the_text(
-    workspace: &WorkspaceAddress,
-    item: &ForgeItem,
-    reason: &str,
-) -> Toast {
-    let title = format!("Claude started without the text of {}", in_short(item));
-    let reason = format!(
-        "{} It was told the number and the title alone.",
-        sentence(reason)
-    );
-    about_the_text(workspace, title, reason)
+/// What an agent that starts on an item is not told of its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotTold {
+    /// As in "Claude started without the text of widgets#34".
+    starts: String,
+    why: String,
 }
 
-/// Claude started in `workspace` with the beginning of the text of `item` at most.
-pub(crate) fn with_the_beginning(workspace: &WorkspaceAddress, item: &ForgeItem) -> Toast {
-    let title = format!(
-        "Claude started without the whole text of {}",
-        in_short(item)
-    );
-    let reason = format!(
-        "It is too long, or a comment in it is never closed. Claude was told to read the rest on {}.",
-        item.repository.host()
-    );
-    about_the_text(workspace, title, reason)
-}
+impl NotTold {
+    /// Nothing of the text, for `reason`.
+    pub(crate) fn text(item: &ForgeItem, reason: &str) -> Self {
+        Self {
+            starts: format!("without the text of {}", in_short(item)),
+            why: format!(
+                "{} It was told the number and the title alone.",
+                sentence(reason)
+            ),
+        }
+    }
 
-fn about_the_text(workspace: &WorkspaceAddress, title: String, reason: String) -> Toast {
-    Toast {
-        about: ToastSubject::new(format!("text:{workspace}")),
-        tone: ToastTone::Warning,
-        title,
-        reason,
-        button: None,
+    /// The beginning of the text at most.
+    pub(crate) fn whole_text(item: &ForgeItem) -> Self {
+        Self {
+            starts: format!("without the whole text of {}", in_short(item)),
+            why: format!(
+                "It is too long, or a comment in it is never closed. Claude was told to read the rest on {}.",
+                item.repository.host()
+            ),
+        }
+    }
+
+    /// Once the agent started in `workspace`.
+    pub(crate) fn toast(self, workspace: &WorkspaceAddress) -> Toast {
+        Toast {
+            about: ToastSubject::new(format!("text:{workspace}")),
+            tone: ToastTone::Warning,
+            title: format!("Claude started {}", self.starts),
+            reason: self.why,
+            button: None,
+        }
     }
 }
 

@@ -711,7 +711,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_review_server` | One task, its channels and the system clock. |
 | `komrade_archive_sqlite` | One database file, and the copies of it. |
 | `komrade_events` | None outside its process: the bus in memory awaits its own channels. |
-| `komrade_review_client` | Nothing of its own: it calls `komrade_control_client`. |
+| `komrade_review_client` | A timer for `read-item-text`, and nothing else of its own: it calls `komrade_control_client`. |
 | `komrade_review_github` | GitHub through `komrade_github`. No timer. |
 | `komrade_review_forgejo`, later | HTTP to a Forgejo, and the webhooks the daemon hands it. No timer. |
 | `komrade_review_git` | Review's clones, and the fetches into them, through `komrade_git`. No timer. |

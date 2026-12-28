@@ -111,7 +111,7 @@ The first ends in the same command, which asks the daemon for the model and the 
     The agent is told so, and where the rest is, and I am told too.
     An issue on GitHub has 65,536 characters at most, so only a long one with many characters outside ASCII is cut.
   - **When the text cannot be read, the agent starts all the same**, with the number and the title, and I am told why.
-    So it is offline, when the forge refuses it, as when an organization on GitHub wants a sign-on first, when its forge is switched off, and when the forge does not answer within five seconds.
+    So it is offline, when the forge refuses it, as when an organization on GitHub wants a sign-on first, when its forge is switched off, when the forge does not answer within five seconds, and when the daemon does not within seven.
     One that has no text is only named, and nothing is said of it.
 - **When the agent cannot start, the session stays, with my shell.**
   The command says why in the terminal, as that `claude` is not on the `PATH`, and `start-session-with-agent` refuses with `agent-not-started` and the same words.

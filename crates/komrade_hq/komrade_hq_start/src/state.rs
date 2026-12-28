@@ -22,7 +22,7 @@ use crate::places::{Places, WorkPlace};
 use crate::preferences::{FirstSession, Model, SessionRuns, Setting, StartPreferences, Told};
 use crate::sessions::{self, InSessions, Unfit};
 use crate::view::{self, StartView};
-use crate::words;
+use crate::words::{self, NotTold};
 
 /// What names a question to the daemon. Its answer comes back with it, and is left out when another one was asked since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -490,7 +490,7 @@ pub(crate) struct Making {
     /// What waits for the text of an item, while that is read. Nothing is made before.
     once_read: Option<Box<OnceRead>>,
     /// What I am told once its agent started: that it was not told the whole text.
-    not_told: Option<Toast>,
+    not_told: Option<NotTold>,
 }
 
 /// A workspace to make once the text of `item` is read, which its agent is told.
@@ -526,11 +526,11 @@ impl Making {
         let message = match told {
             Ok((message, TextTold::Whole)) => message,
             Ok((message, TextTold::Beginning)) => {
-                self.not_told = Some(words::with_the_beginning(&self.workspace, &item));
+                self.not_told = Some(NotTold::whole_text(&item));
                 message
             }
             Err(reason) => {
-                self.not_told = Some(words::without_the_text(&self.workspace, &item, &reason));
+                self.not_told = Some(NotTold::text(&item, &reason));
                 message
             }
         };
@@ -591,7 +591,7 @@ pub(crate) struct Dialog {
     /// What the first session runs of the workspace that I last asked for, or none.
     asked_to_run: Option<SessionRuns>,
     /// What I am told once its agent started, when it starts at the second time.
-    not_told: Option<Toast>,
+    pub(crate) not_told: Option<NotTold>,
     pub(crate) stage: Stage,
     pub(crate) field: Field,
     pub(crate) menu: Option<Menu>,
@@ -1615,8 +1615,8 @@ impl StartState {
         if let Some(at) = self.in_the_background.iter().position(is_it) {
             let making = self.in_the_background.remove(at);
             let toast = match &outcome {
-                Outcome::Made { .. } => making.not_told,
-                other => words::toast(&making.workspace, other),
+                Outcome::Made { workspace, .. } => making.not_told.map(|it| it.toast(workspace)),
+                other => words::toast(&making.workspace, other, making.not_told.as_ref()),
             };
             events.extend(toast.map(StartEvent::Say));
             return;
@@ -1632,6 +1632,7 @@ impl StartState {
             Outcome::Made { workspace, session } => {
                 dialog.stage = Stage::Filling;
                 self.close(events);
+                let not_told = not_told.map(|it| it.toast(&workspace));
                 events.push(StartEvent::WorkspaceChosen { workspace, session });
                 events.extend(not_told.map(StartEvent::Say));
             }

@@ -684,11 +684,12 @@ The cases in which it is something else:
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
   The repository, the number and the title come before it, as `acme/widgets#34: fix(client): retry after a timeout`.
 - **The text is read when I create, before anything is made**, with [`read-item-text`](../architecture/control-plane.md#the-operations-of-review), so it is what the forge has at that moment.
-  That takes up to five seconds, in which the button says "Reading the pull request…" or "Reading the issue…", and then "Creating…".
+  That takes up to five seconds, and seven when the daemon itself is silent, in which the button says "Reading the pull request…" or "Reading the issue…", and then "Creating…".
   `esc` closes the dialog meanwhile, and the work goes on as it does later.
   For a plain shell, for no session and for "Nothing" it is not read.
 - **An agent starts without the text when it cannot be read**, as when its forge is switched off or the daemon is older.
   It gets the line with the title alone, and once it started a [toast](#toasts) says why.
+  When it is not known whether it started, what says so says this too.
   A toast also says when the agent got [the beginning of the text at most](../architecture/agents.md#starting-an-agent), and where the rest is.
 - **The app keeps the text nowhere**: not in a file, and not in its log.
 - *Assumed*: **when I start from my own words, those are the first message.**

@@ -6706,7 +6706,10 @@ dependencies = [
  "exn",
  "komrade_control_api",
  "komrade_control_client",
+ "komrade_kernel",
  "komrade_review_api",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

@@ -1475,6 +1475,39 @@ fn without_the_text_claude_starts_with_the_title_and_i_am_told_why_once_it_did()
 }
 
 #[test]
+fn when_it_is_not_known_whether_claude_started_i_am_still_told_that_it_has_no_text() {
+    for closes_the_dialog in [true, false] {
+        let (mut window, question) = reading();
+        if closes_the_dialog {
+            window.press("escape");
+        }
+        window.take(no_text(question));
+        window.said();
+        let outcome = Outcome::SessionNotAnswered {
+            workspace: address("platform/retry"),
+            reason: "the daemon gave no answer".to_owned(),
+        };
+        window.end(question, outcome);
+
+        let said = window.said();
+        let reason = match said.as_slice() {
+            [StartEvent::Say(toast)] => &toast.reason,
+            _ => {
+                &window
+                    .form()
+                    .half_way
+                    .as_ref()
+                    .expect("what is there")
+                    .reason
+            }
+        };
+        let expected = "The daemon gave no answer. If Claude started, it did so without the text of \
+                        widgets#34. Its forge is switched off.";
+        assert!(reason.starts_with(expected), "{reason}");
+    }
+}
+
+#[test]
 fn of_a_text_that_is_too_long_claude_gets_the_beginning_and_i_am_told() {
     let (mut window, question) = reading();
     let answer = Ok(ItemText::new("é".repeat(FirstMessage::LONGEST)));
