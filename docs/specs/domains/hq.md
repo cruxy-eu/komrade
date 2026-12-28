@@ -399,8 +399,17 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   Its machine runs the attach, and the bytes travel over the mesh.
 - **Quitting HQ ends nothing.**
   Its clients detach, the sessions run on in tmux, and `tmux attach` from a shell still reaches each.
-- **A terminal is drawn by a terminal emulator**, as a grid that gpui draws.
-  [Which emulator](../open-questions.md#the-terminal-emulator) is open.
+- **A terminal is drawn by a terminal emulator**, `alacritty_terminal`, as a grid that gpui draws.
+  See [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
+- **tmux's status line is shown in the tab** for now, as my configuration of tmux has it.
+- **HQ keeps no history of a terminal.**
+  tmux has it, and the wheel goes to tmux, which scrolls when its `mouse` option is on.
+- **With tmux's mouse on, a drag selects in tmux**, and what tmux copies is put on the clipboard.
+  A drag with `⇧` selects in HQ, and `⌘C` copies that.
+  With it off, a drag selects in HQ.
+- **What I type while a terminal is connecting is dropped**, and never typed later.
+- **A terminal that ended stays ended**, and its tab says why, until I run "Show the terminal again".
+  A stream that was lost is followed again by itself.
 
 ## Changes
 
@@ -791,6 +800,8 @@ The bindings are fixed in the first version.
 - **`⇧⏎` starts a new line in an agent, with nothing to set in tmux.**
   HQ writes it as `ESC CR`, the one form that tmux hands on whatever its `extended-keys` says.
   The cost: that is also what `⌥⏎` is, so no program in a session can tell the two apart.
+- *Assumed*: **`⌥` with a character types what the keyboard has there**, so `⌥` is no Meta key.
+  `esc` and then the key is, in a program that waits for a key after `esc`.
 - **`⌘L` leaves a session**, and gives the keys to the list.
   `T`, `⏎` or a click goes into one.
 - **Nothing takes the keys by itself.**
@@ -837,6 +848,7 @@ The bindings are fixed in the first version.
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
+| `⌘V` | Paste into the session |
 | `?` | Every key |
 
 - **`N` and `P` do not go to the next and the previous file any more.**
@@ -851,6 +863,7 @@ The bindings are fixed in the first version.
 - **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.
   Until A7 it has `T`.
+- **"Show the terminal again" is a command of the palette without a key**, for a [terminal that ended](#terminal-panes).
 - **A key comes with what it is about.**
   Until there are tabs and panes, their keys do nothing.
   `?` and the palette list only what the app can do.
@@ -1119,6 +1132,5 @@ Open:
 - [What is assumed of projects.](../open-questions.md#what-is-assumed-of-projects)
 - [How a place is reached.](../open-questions.md#how-a-place-is-reached)
 - [What the main screen needs of issues.](../open-questions.md#issues-of-a-forge)
-- [Which terminal emulator draws a pane.](../open-questions.md#the-terminal-emulator)
 - [Syntax highlighting.](../open-questions.md#syntax-highlighting)
 - [Whether keys can be rebound.](../open-questions.md#rebinding-keys)

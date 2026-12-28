@@ -696,8 +696,7 @@ Delivers:
 
 Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs, and P4 for "Add <repo>".
 Its daemon part and the emulator wait for A5 alone, so they can be built next to H1 to H5.
-Open before it starts: [the emulator and its licence](open-questions.md#the-terminal-emulator).
-`alacritty_terminal`, under Apache-2.0, is recommended.
+The emulator is `alacritty_terminal`, under Apache-2.0.
 
 ## Phase B: status and the Walkie Talkie
 

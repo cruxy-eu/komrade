@@ -230,7 +230,8 @@ sequenceDiagram
   tmux sees a slow client, as it does with a slow terminal window, and the session and its other clients go on.
 - **HQ draws with a terminal emulator.**
   `komrade_hq_terminal` turns the bytes into a grid and gpui draws it.
-  Which emulator, and its licence, is [open](../open-questions.md#the-terminal-emulator).
+  The emulator is `alacritty_terminal`, under Apache-2.0, and no other crate names it.
+- **tmux's status line is part of what is drawn**, for now.
 - **Quitting HQ detaches.**
   The attach ends, the session runs on, and `tmux attach` from a shell still reaches it.
 - **The window I am in always fits.**
