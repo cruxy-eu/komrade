@@ -1737,10 +1737,11 @@ pub(crate) mod tests {
         };
         assert_eq!(of, id);
         assert_eq!(address, taken.address);
-        let Some(komrade_kernel::SessionAddress { workspace, .. }) = address else {
-            panic!("a session in a workspace has an address, and not {address:?}")
+        let expected = komrade_kernel::SessionAddress {
+            session: "by-hand".parse().unwrap(),
+            workspace: adopted,
         };
-        assert_eq!(workspace, adopted);
+        assert_eq!(address, Some(expected));
 
         let changed = Token::new(format!("{}0", taken.token.reveal())).unwrap();
         let client = showing(changed);

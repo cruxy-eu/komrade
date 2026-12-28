@@ -18,8 +18,9 @@ use crate::cmd::agent::{SESSION, TOKEN};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::output::OutputFormat;
 
-/// What is said of a free session.
-const NO_ADDRESS: &str = "a session in no workspace, which has no address";
+/// What is said of a session without an address. The daemon does not say which of the two it is.
+const NO_ADDRESS: &str = "a session that has no address: it is in no workspace, or it was given no name and its \
+                          terminal has one that no address can hold";
 
 /// Arguments for `komrade whoami`.
 #[derive(Args)]
@@ -118,7 +119,7 @@ async fn as_who_asks(args: SocketArgs, asks: Asks) -> Result<ControlPlane, CmdEr
 /// Who asks, as `komrade whoami -o json` prints it.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Who {
-    /// `null` for a session in no workspace.
+    /// `null` for a session that has none.
     address: Option<Address>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<WorkspaceAddress>,
@@ -313,7 +314,7 @@ mod tests {
             serde_json::to_value(&free).unwrap(),
             json!({ "address": null, "me": "tom" })
         );
-        assert!(free.in_words().starts_with("a session in no workspace"));
+        assert!(free.in_words().starts_with("a session that has no address"));
         assert_eq!(mine.address_alone().unwrap(), "tom");
         let refused = free.address_alone().unwrap_err().to_string();
         assert!(refused.contains("has no address"), "{refused}");

@@ -850,13 +850,25 @@ impl Sessions {
         )
     }
 
-    /// The address of `session` as it is now. One that is in no workspace has none.
+    /// The address of `session` as it is now, by the name it is listed under. One that is in no workspace has none, and
+    /// neither has one that was given no name while its terminal has one that no address can hold, or that another
+    /// session there was given.
     pub fn address_of(&self, session: &Session) -> Option<SessionAddress> {
-        let Place::Workspace { workspace } = self.place_of(session) else {
+        let place = self.place_of(session);
+        let name = self.own_name_of(session).or_else(|| {
+            let called = SessionName::new(session.terminal().as_str()).ok()?;
+            let is_given = self.records.iter().any(|other| {
+                self.own_name_of(other).as_ref() == Some(&called) && self.place_of(other) == place
+            });
+            (!is_given).then_some(called)
+        })?;
+        let Place::Workspace { workspace } = place else {
             return None;
         };
-        let session = self.own_name_of(session)?;
-        Some(SessionAddress { session, workspace })
+        Some(SessionAddress {
+            session: name,
+            workspace,
+        })
     }
 
     /// The terminals that are no session's, by name. The lobby is none.
@@ -927,7 +939,7 @@ impl Sessions {
             .expect("finitely many sessions leave a number free")
     }
 
-    /// Whether another session than `but` has `name` in `place`, or a terminal has the one that follows from it.
+    /// Whether another session than `but` is listed as `name` in `place`, or a terminal has the one that follows from it.
     /// The lobby's is taken, also while no lobby runs.
     fn is_taken(&self, place: &Place, name: &SessionName, but: Option<&SessionId>) -> bool {
         let terminal = place.terminal_of(name);
@@ -941,8 +953,7 @@ impl Sessions {
             .filter(|session| Some(&session.id) != but)
             .any(|session| {
                 session.terminal() == terminal
-                    || (self.own_name_of(session).as_ref() == Some(name)
-                        && self.place_of(session) == *place)
+                    || (self.name_of(session) == name.as_str() && self.place_of(session) == *place)
             });
         is_anothers || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
     }
