@@ -54,6 +54,7 @@ reqwest = { version = "0.12", features = ["json"] }
 tokio-tungstenite = "0.29"
 nanoid = "0.4"
 strsim = "0.11"
+unicode-width = "0.2.3"
 dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
 tempfile = "3"
@@ -119,7 +120,10 @@ komrade_fleet_client = { path = "crates/komrade_fleet/komrade_fleet_client" }
 komrade_fleet_conformance = { path = "crates/komrade_fleet/komrade_fleet_conformance" }
 komrade_fleet_server = { path = "crates/komrade_fleet/komrade_fleet_server" }
 komrade_walkie_talkie = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie" }
+komrade_walkie_talkie_api = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_api" }
+komrade_walkie_talkie_client = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_client" }
 komrade_walkie_talkie_conformance = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_conformance" }
+komrade_walkie_talkie_server = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_server" }
 komrade_workspaces = { path = "crates/komrade_workspaces/komrade_workspaces" }
 komrade_workspaces_api = { path = "crates/komrade_workspaces/komrade_workspaces_api" }
 komrade_workspaces_client = { path = "crates/komrade_workspaces/komrade_workspaces_client" }
