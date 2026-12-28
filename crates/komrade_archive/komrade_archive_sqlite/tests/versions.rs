@@ -48,14 +48,12 @@ impl FormerFiles for Left<'_> {
         read_left(&self.0.file("sessions"))
     }
 
-    fn polling(&self) -> Result<Option<PollingChoice>, String> {
-        let Ok(text) = std::fs::read_to_string(self.0.file("polling")) else {
-            return Ok(None);
-        };
+    fn polling(&self) -> Option<PollingChoice> {
+        let text = std::fs::read_to_string(self.0.file("polling")).ok()?;
         match text.as_str() {
-            "stopped" => Ok(Some(STOPPED)),
-            "started" => Ok(Some(PollingChoice::default())),
-            _ => Err(format!("`{text}` is neither")),
+            "stopped" => Some(STOPPED),
+            "started" => Some(PollingChoice::default()),
+            _ => None,
         }
     }
 }
@@ -492,21 +490,17 @@ async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_
 }
 
 #[tokio::test]
-async fn polling_that_cannot_be_read_stops_the_start_and_is_taken_over_by_the_next() {
+async fn polling_that_is_not_known_keeps_no_archive_closed_and_is_never_asked_for_again() {
     let data = Data::new();
-    data.left_sessions_of_v0_1_0();
     data.left_polling("unreadable");
 
-    let refused = data.open().await.err().expect("it is not opened");
-    data.left_polling("stopped");
     let archive = data.open().await.expect("the archive opens");
+    assert_eq!(archive.polling().load().await, Ok(None));
+    drop(archive);
+    data.left_polling("stopped");
 
-    assert!(
-        matches!(&refused, OpenArchiveError::PollingNotRead { .. }),
-        "{refused:?}"
-    );
-    assert_eq!(archive.polling().load().await, Ok(Some(STOPPED)));
-    assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER));
+    let archive = data.open().await.expect("the archive opens again");
+    assert_eq!(archive.polling().load().await, Ok(None));
 }
 
 /// The variable that tells [`another_daemon`] which database to hold.

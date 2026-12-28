@@ -108,10 +108,10 @@ When the row cannot be read, the daemon starts and polls everything, a warning s
 Until version 3 of the archive it was a file, `polling.toml` in komrade's data directory, which is what [`v0.1.0`](../plan.md#a0-releases) reads and writes.
 
 - **A daemon takes the file over once**, in [the step](../domains/reviewing.md#the-version-of-the-archive) that gives the archive its row, as it does [the sessions](../domains/sessions.md#where-the-records-are).
-- **When the file cannot be read, the daemon does not start.**
-  It names the file, the archive has the version it had, and the next start tries again.
-- **A file that is read and holds no choice is read once more after a moment**, because a daemon may have been writing it.
-  When it still holds none, the daemon polls everything, as `v0.1.0` does with such a file, and one warning in the log names it.
+- **A file that cannot be read, or holds no choice, never keeps the daemon from starting**: I make the choice again in one click.
+  It is read once more after a moment, because a daemon may have been writing it, and never after that.
+  Then nothing is taken over, and the daemon polls everything, as `v0.1.0` does with such a file.
+  One warning in the log names the file, and says that GitHub is polled until I switch it off again.
 - **The file stays as it is.**
   Nothing writes or removes it, so a `v0.1.0` that I go back to finds my choice of the moment of the upgrade.
 

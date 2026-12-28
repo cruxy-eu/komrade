@@ -238,8 +238,7 @@ impl<'a> Before<'a> {
     /// # Errors
     ///
     /// [`OpenArchiveError::Unusable`], also when another process has it open, [`OpenArchiveError::Newer`],
-    /// [`OpenArchiveError::NotCopied`], [`OpenArchiveError::SessionsNotRead`], [`OpenArchiveError::PollingNotRead`] and
-    /// [`OpenArchiveError::NotMigrated`].
+    /// [`OpenArchiveError::NotCopied`], [`OpenArchiveError::SessionsNotRead`] and [`OpenArchiveError::NotMigrated`].
     /// Only the last may have changed the archive, by the steps before the one that failed.
     pub(crate) async fn open(
         mut self,
@@ -278,13 +277,7 @@ impl<'a> Before<'a> {
                     })?;
         }
         if takes_step_to(schema::POLLING_SINCE) {
-            former.polling =
-                former_files
-                    .polling()
-                    .map_err(|reason| OpenArchiveError::PollingNotRead {
-                        database: database.to_path_buf(),
-                        reason,
-                    })?;
+            former.polling = former_files.polling();
         }
         bring_up_to_date(&mut connection, self.steps, database, version, &former).await?;
         Ok(opened)
@@ -599,11 +592,11 @@ mod tests {
             Ok(self.0.to_vec())
         }
 
-        fn polling(&self) -> Result<Option<PollingChoice>, String> {
-            Ok(Some(PollingChoice {
+        fn polling(&self) -> Option<PollingChoice> {
+            Some(PollingChoice {
                 stopped: true,
                 github: true,
-            }))
+            })
         }
     }
 

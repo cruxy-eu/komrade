@@ -94,13 +94,6 @@ pub enum OpenArchiveError {
         database.display()
     )]
     SessionsNotRead { database: PathBuf, reason: String },
-    /// The archive does not say yet what the daemon was last told to poll, and what said so before could not be read,
-    /// so it was not changed.
-    #[error(
-        "the archive `{}` is left as it is, because what the daemon was last told to poll could not be read: {reason}",
-        database.display()
-    )]
-    PollingNotRead { database: PathBuf, reason: String },
     /// The archive could not be brought from one version to the next. It still has the version `from`, whole.
     #[error("the archive `{}` could not be brought from version {from} to {to}: {reason}", database.display())]
     NotMigrated {
@@ -153,8 +146,8 @@ impl SqliteArchive {
     /// # Errors
     ///
     /// [`OpenArchiveError::FormerInUse`] when another process has `former` open, [`OpenArchiveError::NotMoved`] when a
-    /// file could not be moved, [`OpenArchiveError::SessionsNotRead`] and [`OpenArchiveError::PollingNotRead`] when
-    /// `former_files` fails, and the errors of [`open`](Self::open).
+    /// file could not be moved, [`OpenArchiveError::SessionsNotRead`] when `former_files` fails, and the errors
+    /// of [`open`](Self::open).
     pub async fn open_moving(
         database: impl AsRef<Path>,
         former: impl AsRef<Path>,

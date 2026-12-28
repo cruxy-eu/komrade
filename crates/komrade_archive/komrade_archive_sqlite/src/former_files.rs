@@ -6,12 +6,13 @@ use komrade_session::Session;
 /// Reads what was kept elsewhere before the archive had it. The archive does not know where that was.
 ///
 /// Each is asked once at most: when the archive is locked and is to take the step that brings the table of it, before
-/// anything changes. The reason that one fails with is that of the error with which the archive is not opened.
+/// anything changes.
 pub trait FormerFiles {
+    /// The reason that it fails with is that of the error with which the archive is not opened.
     fn sessions(&self) -> Result<Vec<Session>, String>;
 
-    /// What the daemon was last told to poll, or `None` where nothing says so.
-    fn polling(&self) -> Result<Option<PollingChoice>, String>;
+    /// What the daemon was last told to poll, or `None` where that is not known.
+    fn polling(&self) -> Option<PollingChoice>;
 }
 
 /// Nothing was kept elsewhere before.
@@ -23,8 +24,8 @@ impl FormerFiles for NoFormerFiles {
         Ok(Vec::new())
     }
 
-    fn polling(&self) -> Result<Option<PollingChoice>, String> {
-        Ok(None)
+    fn polling(&self) -> Option<PollingChoice> {
+        None
     }
 }
 

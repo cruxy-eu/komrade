@@ -310,8 +310,8 @@ impl FormerFiles for &LeftFiles {
         sessions_left_in(&self.sessions)
     }
 
-    fn polling(&self) -> std::result::Result<Option<PollingChoice>, String> {
-        read_former_polling(&self.polling).map_err(|error| error.to_string())
+    fn polling(&self) -> Option<PollingChoice> {
+        read_former_polling(&self.polling)
     }
 }
 
