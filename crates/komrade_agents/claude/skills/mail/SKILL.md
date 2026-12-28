@@ -44,8 +44,14 @@ komrade radio check
 ```
 
 It prints your unread messages and marks them read.
-Nothing tells you that mail came, so check when you start on a task, before a step that an answer may change, and before you end your turn.
+While you work, komrade hands you your mail by itself, with a prompt or after your tools, as a text that begins with `From komrade:`.
+What stands there needs no check.
+Nothing reaches you once your turn has ended, so check before you end it.
 Do not check in a loop.
+
+A message may come a second time, with the same ID. Act on it once.
+
+A subagent leaves the mail alone: it checks nothing and sends nothing. When you are one, tell the agent that started you what somebody else needs to know.
 
 - **note**: something to know. It wants no reply.
 - **question**: answer it with a reply, unless `nobody waits for an answer any more` stands below it.
@@ -77,7 +83,7 @@ Never open a question dialog of your own for a question to somebody else: they d
 
 Then go on with what does not depend on the answer.
 When nothing is left, end your turn, and say what you wait for.
-The answer is there the next time you check.
+The answer comes to you while you work, and otherwise it is there the next time you check.
 
 When the answer should come soon and you can do nothing without it, wait for it, once:
 

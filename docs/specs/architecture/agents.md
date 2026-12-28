@@ -228,13 +228,15 @@ Every hook of every agent CLI runs one command: `komrade hook <cli>`.
    The actor of that operation is the session.
 3. It prints what the daemon answers, in the form the agent CLI reads at that event, and exits as the daemon says.
 
-Today it answers nothing: it prints nothing, always succeeds, and gives up after a second.
-Claude Code waits for none of them but the one at an interrupt, because the others run in the background.
+Today it answers with [mail](#how-mail-reaches-an-agent) alone, which it asks the feature `walkie-talkie` for next to its report.
+It always succeeds, and gives up after a second, or after 200 ms where the agent waits for it.
+Claude Code waits for the one at an interrupt, and for the two that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit` and `PostToolBatch`.
+The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
 
 - **What was said never leaves the hook.**
   An agent CLI hands its hooks my prompt, what a tool is called with, what it answered and what the agent said.
-  `komrade_agents` reads the state that follows from the event, the ID of the conversation, and that of the subagent that it is about.
+  `komrade_agents` reads the state that follows from the event, the IDs of the conversation and of the prompt, and that of the subagent that it is about.
   Only these go to the daemon and to disk, with the session, the start and the process of the agent, and the time, and nothing is logged.
 - **The hook decides nothing.**
   What a report changes is decided by `komrade_session`, and what to answer in the daemon, by the features the event concerns.
@@ -253,7 +255,7 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and never counts over something that the daemon heard later.
   It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
 - **A hook answers fast.**
-  Every hook but the waiter answers within a second or two, because the agent waits for it.
+  Every hook but the waiter answers within a second, and one that hands over mail within 200 ms, because the agent waits for it.
   The waiter is the one hook that runs in the background: see [an idle agent](#how-mail-reaches-an-agent).
 - **Every event is also a fact.**
   `komrade_agents` turns it into a status, and a change of status that matters becomes an entry of the [journal](../domains/journal.md), with the session's address as its actor.
@@ -344,7 +346,14 @@ For a session, what the recipient is doing decides how and when.
 - **Mail is handed over as facts, never pasted into a prompt.**
   The text the model reads says what arrived: from whom, of which type, in which safehouse, and its body.
   It gives no orders: how to act on mail is what [the skill `mail`](#the-skills) teaches.
-  A message that is too long for one answer of a hook (10 000 characters for Claude Code) is handed over as its header and its start, with `komrade radio check <id>` to read the rest.
+  A message that is too long for one answer of a hook is handed over as its header and its start, with `komrade radio show <id>` to read the rest.
+  Claude Code shows the agent the first 2,000 characters alone of an answer above 10,000, so komrade keeps below 9,000.
+- **`(the user)` above a message is no proof**, and the text says so each time, because the agent may not have read the skill.
+- **A hook answers with a text for the agent, and with nothing else.**
+  It allows no tool and stops nothing.
+  I see nothing of it on my screen.
+- **An agent waits 200 ms for such a hook at most**, with the report of its status in it.
+  What the daemon did not say by then comes with a later hook.
 - **A held stop is held once in a row.**
   When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter.
 - **The waiter is answered only when it is safe to wake.**
@@ -357,6 +366,7 @@ For a session, what the recipient is doing decides how and when.
   Until then it is unread, and it may be handed over again: see [when a message handed over counts as read](../domains/walkie-talkie.md#when-a-message-handed-over-counts-as-read).
 - **Only the agent itself is handed its mail.**
   What it runs has the token of its session too, so a hook also says which start of the agent it is from, and the process of that agent.
+  A hook that runs in a subagent asks for no mail.
 
 ```mermaid
 sequenceDiagram

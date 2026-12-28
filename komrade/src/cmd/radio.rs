@@ -1231,7 +1231,7 @@ fn workspace_not_known(reason: &str) -> String {
 }
 
 /// Those of `messages` that are `closed` say so. Whoever reads a safehouse sees there what closed a question.
-fn to_read<'a>(messages: &'a [Message], closed: &[MessageId]) -> Vec<MailToRead<'a>> {
+pub(crate) fn to_read<'a>(messages: &'a [Message], closed: &[MessageId]) -> Vec<MailToRead<'a>> {
     let to_read = messages.iter().map(|message| MailToRead {
         id: message.id.to_string(),
         safehouse: message.safehouse.to_string(),

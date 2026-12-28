@@ -6,6 +6,7 @@
 //! It is no child of the agent and in no terminal, so neither has to wait for it.
 
 mod hook;
+mod mail;
 mod report;
 
 use std::convert::Infallible;

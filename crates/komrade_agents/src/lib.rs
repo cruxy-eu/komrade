@@ -7,6 +7,7 @@
 //! | [`first_message`] | What an agent is told first about the work that a workspace is for, which may be a [`ForgeItem`]. |
 //! | [`with_text`] | The first message of an agent that starts on a pull request or an issue, with the [`ItemText`] of that. |
 //! | [`mail_text`] | The mail that a command prints, each a [`MailToRead`], with whose words they are. |
+//! | [`MailHandedOver`] | The mail that a hook hands an agent, for [`AgentCli::handed_over_text`]. [`AgentCli::read_mail_moment`] says when, and [`AgentCli::hook_answer`] is what the hook prints. |
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
@@ -30,6 +31,7 @@
 
 mod claude;
 mod conversation;
+mod delivery;
 pub mod environment;
 mod first_message;
 mod harmless;
@@ -38,6 +40,7 @@ mod mail;
 use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
+pub use delivery::{HandedOverText, MailHandedOver, RestOfMail};
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 pub use mail::{
     AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,
@@ -109,6 +112,26 @@ pub enum Speaker {
     AgentAlone,
     /// A helper of the agent, which works by itself, by the ID that the agent CLI gave it.
     Helper { id: String },
+}
+
+/// What an agent is at when a hook of it can speak of its mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailMoment {
+    /// It was sent a prompt, which it did not read yet.
+    Prompt,
+    /// Its tools are done, and it goes on with what they brought.
+    ToolBoundary,
+    /// Its turn ends. A hook says nothing to it here.
+    TurnEnd,
+}
+
+/// A [`MailMoment`] in a turn of an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailMomentOfTurn {
+    pub moment: MailMoment,
+    pub conversation: ConversationId,
+    /// What the agent CLI calls the prompt that began the turn.
+    pub prompt: String,
 }
 
 /// A file of the plugin that hands an agent CLI its hooks.
@@ -209,6 +232,42 @@ impl AgentCli {
     pub fn read_conversation(self, input: &str) -> Option<ConversationId> {
         match self {
             Self::Claude => claude::read_conversation(input),
+        }
+    }
+
+    /// Whether the agent itself can be handed mail by the hook that was told `input`, or says there that it went on.
+    pub fn read_mail_moment(self, input: &str) -> Option<MailMomentOfTurn> {
+        match self {
+            Self::Claude => claude::read_mail_moment(input),
+        }
+    }
+
+    /// Whether the agent, or a helper of it, stands still until the hook that was told `input` ended, because that may
+    /// hand over mail.
+    pub fn holds_the_agent_up(self, input: &str) -> bool {
+        match self {
+            Self::Claude => claude::holds_the_agent_up(input),
+        }
+    }
+
+    /// How much of the [text](Self::handed_over_text) of a hook is for messages.
+    pub const fn mail_characters(self) -> usize {
+        match self {
+            Self::Claude => claude::MOST_HANDED_OVER - claude::AROUND_THE_MAIL,
+        }
+    }
+
+    /// The text with which a hook hands over `mail`.
+    pub fn handed_over_text(self, mail: &MailHandedOver<'_>) -> HandedOverText {
+        match self {
+            Self::Claude => delivery::handed_over_text(mail, claude::MOST_HANDED_OVER),
+        }
+    }
+
+    /// What a hook prints at `moment` for the agent to read `text`. `None` when it says nothing to it there.
+    pub fn hook_answer(self, moment: MailMoment, text: &str) -> Option<String> {
+        match self {
+            Self::Claude => claude::hook_answer(moment, text),
         }
     }
 

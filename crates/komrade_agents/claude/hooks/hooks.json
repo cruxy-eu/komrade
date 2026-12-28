@@ -17,8 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true
+            "command": "\"$KOMRADE_BIN\" hook claude 2>/dev/null || true",
+            "timeout": 2
           }
         ]
       }
@@ -85,8 +85,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true
+            "command": "\"$KOMRADE_BIN\" hook claude 2>/dev/null || true",
+            "timeout": 2
           }
         ]
       }

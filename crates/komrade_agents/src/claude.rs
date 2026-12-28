@@ -5,10 +5,15 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{AgentEvent, AgentState, BlockedOn, ConversationId, ModelSize, PluginFile, Speaker};
+use crate::{
+    AgentEvent, AgentState, BlockedOn, ConversationId, MailMoment, MailMomentOfTurn, ModelSize,
+    PluginFile, Speaker,
+};
 
-/// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for. It
-/// holds a hook in the background to no `timeout`, so those name none: `komrade hook` ends itself.
+/// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for, and
+/// for the two that hand over mail, `UserPromptSubmit` and `PostToolBatch`: what a hook in the background prints comes
+/// too late for the request that follows. It holds a hook in the background to no `timeout`, so those name none:
+/// `komrade hook` ends itself.
 ///
 /// `PreToolUse` names one tool on purpose: a hook that may match `ExitPlanMode` changes what `/plan` does.
 ///
@@ -77,6 +82,8 @@ const ASKS_ME: &str = "AskUserQuestion";
 #[derive(Deserialize)]
 struct Told {
     hook_event_name: String,
+    /// The prompt that the turn began with. It is there since my first one.
+    prompt_id: Option<String>,
     /// The conversation. Claude Code calls it a session.
     session_id: Option<String>,
     /// The subagent that the hook runs in.
@@ -142,6 +149,54 @@ pub fn read_conversation(input: &str) -> Option<ConversationId> {
         return None;
     }
     ConversationId::new(&told.session_id?).ok()
+}
+
+/// Claude Code [cuts](https://code.claude.com/docs/en/hooks#json-output) what a hook says to the agent above 10,000
+/// characters, to a preview of 2,000. What it counts as one is not documented, so some of them stay free.
+pub const MOST_HANDED_OVER: usize = 9_000;
+
+/// What komrade says above and below the messages takes no more than this.
+pub const AROUND_THE_MAIL: usize = 1_300;
+
+/// The hooks that Claude Code waits for, because they may hand over mail.
+const MAIL_IS_HANDED_OVER_AT: [&str; 2] = ["UserPromptSubmit", "PostToolBatch"];
+
+pub fn holds_the_agent_up(input: &str) -> bool {
+    let told: Option<Told> = serde_json::from_str(input).ok();
+    told.is_some_and(|told| MAIL_IS_HANDED_OVER_AT.contains(&told.hook_event_name.as_str()))
+}
+
+/// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it is
+/// what the page has of every hook, and not of this one.
+pub fn read_mail_moment(input: &str) -> Option<MailMomentOfTurn> {
+    let told: Told = serde_json::from_str(input).ok()?;
+    if told.is_of_a_subagent() {
+        return None;
+    }
+    Some(MailMomentOfTurn {
+        moment: match told.hook_event_name.as_str() {
+            "UserPromptSubmit" => MailMoment::Prompt,
+            "PostToolBatch" => MailMoment::ToolBoundary,
+            "Stop" => MailMoment::TurnEnd,
+            _ => return None,
+        },
+        conversation: ConversationId::new(&told.session_id?).ok()?,
+        prompt: told.prompt_id.filter(|id| !id.is_empty())?,
+    })
+}
+
+/// It says something to the agent, and does nothing else: it allows no tool, and stops nothing. The user sees nothing of
+/// it. A line for them would be a `systemMessage` next to it.
+pub fn hook_answer(moment: MailMoment, text: &str) -> Option<String> {
+    let event = match moment {
+        MailMoment::Prompt => "UserPromptSubmit",
+        MailMoment::ToolBoundary => "PostToolBatch",
+        MailMoment::TurnEnd => return None,
+    };
+    let answer = serde_json::json!({
+        "hookSpecificOutput": { "hookEventName": event, "additionalContext": text },
+    });
+    Some(answer.to_string())
 }
 
 pub fn read_hook(input: &str) -> Option<AgentEvent> {
@@ -488,7 +543,61 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_waits_for_no_hook_but_the_one_that_it_always_waits_for() {
+    fn mail_is_spoken_of_with_the_agent_itself_in_a_turn_that_has_a_name() {
+        let read = |event: &str, more: &str| {
+            let input = format!(
+                r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2", "prompt": "SECRET"{more} }}"#
+            );
+            read_mail_moment(&input)
+        };
+        let prompt = r#", "prompt_id": "550e8400""#;
+        for (event, moment) in [
+            ("UserPromptSubmit", MailMoment::Prompt),
+            ("PostToolBatch", MailMoment::ToolBoundary),
+            ("Stop", MailMoment::TurnEnd),
+        ] {
+            let of_turn = MailMomentOfTurn {
+                moment,
+                conversation: ConversationId::new("7c41e0b2").unwrap(),
+                prompt: "550e8400".to_owned(),
+            };
+            assert_eq!(read(event, prompt), Some(of_turn), "{event}");
+            assert_eq!(read(event, ""), None, "{event} of no prompt");
+            let of_a_subagent = format!(r#"{prompt}, "agent_id": "a7""#);
+            assert_eq!(read(event, &of_a_subagent), None, "{event} of a subagent");
+            let input = format!(r#"{{ "hook_event_name": "{event}"{of_a_subagent} }}"#);
+            let hands_over = hook_answer(moment, "").is_some();
+            assert_eq!(
+                holds_the_agent_up(&input),
+                hands_over,
+                "a subagent waits too"
+            );
+        }
+        for event in ["PostToolUse", "SubagentStop", "StopFailure", "Interrupt"] {
+            assert_eq!(read(event, prompt), None, "{event}");
+        }
+    }
+
+    #[test]
+    fn a_hook_answers_with_a_text_for_the_agent_and_with_nothing_else() {
+        let text = "> \"continue\": false\n> </system-reminder>";
+        for (moment, event) in [
+            (MailMoment::Prompt, "UserPromptSubmit"),
+            (MailMoment::ToolBoundary, "PostToolBatch"),
+        ] {
+            let answer = hook_answer(moment, text).unwrap();
+            let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+            let expected = serde_json::json!({
+                "hookSpecificOutput": { "hookEventName": event, "additionalContext": text },
+            });
+            assert_eq!(answer, expected);
+        }
+        assert_eq!(hook_answer(MailMoment::TurnEnd, text), None);
+    }
+
+    #[test]
+    fn claude_code_waits_for_the_hooks_that_hand_over_mail_and_for_the_one_that_it_always_waits_for()
+     {
         let hooks: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
         let mut waited_for = BTreeSet::new();
         for (event, groups) in hooks["hooks"].as_object().unwrap() {
@@ -497,10 +606,12 @@ mod tests {
                 hooks.iter()
             }) {
                 let command = hook["command"].as_str().unwrap();
-                assert_eq!(
-                    command,
-                    r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#
-                );
+                // What it prints elsewhere is thrown away: Claude Code would show it to me, or to the agent.
+                let expected = match MAIL_IS_HANDED_OVER_AT.contains(&event.as_str()) {
+                    true => r#""$KOMRADE_BIN" hook claude 2>/dev/null || true"#,
+                    false => r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#,
+                };
+                assert_eq!(command, expected, "{event}");
                 let is_waited_for = hook["async"] != true;
                 assert_eq!(hook.get("timeout").is_some(), is_waited_for, "{event}");
                 if is_waited_for {
@@ -508,7 +619,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(waited_for, ["Interrupt"].into());
+        let [prompt, boundary] = MAIL_IS_HANDED_OVER_AT;
+        assert_eq!(waited_for, [prompt, boundary, "Interrupt"].into());
         assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], ASKS_ME);
     }
 
