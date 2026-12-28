@@ -103,6 +103,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **`list --needs-me` keeps the workspaces with a session whose agent waits for me, is blocked, or failed and I did not look since**, each with all its sessions.
   It goes by the rule by which a session puts its workspace in [`Inbox`](domains/hq.md#the-inbox-is-a-filter), so one that is done does not count.
   What else `Inbox` keeps, such as an unread change or a failed check, is not in it, and neither is a worktree that nobody adopted.
+  An archived workspace is in it only while its archive is unfinished, or with `--archived`.
+  A project of which not everything is known keeps its heading, which says so, and a record that cannot be read keeps its line, because a workspace that needs me may be behind either.
 - **`--agent claude` starts the first session with Claude Code**, and `--model` says with which model.
   Without it the first session is a terminal.
   The agent is told my prompt first, as I wrote it, or which pull request or issue the workspace is for, `github.com/acme/widgets#88: retry failed uploads`, with [its text](architecture/agents.md#starting-an-agent).

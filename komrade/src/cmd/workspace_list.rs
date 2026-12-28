@@ -59,19 +59,19 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     }
     let sessions = daemon.session_list().await?.sessions;
     let nothing_listed = match &args.factory {
-        _ if args.needs_me => nothing_needs_me(&tree),
+        _ if args.needs_me => "No workspace needs you.".to_owned(),
         Some(factory) => format!("No workspaces of the factory `{factory}` are here."),
         None => "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
             .to_owned(),
     };
-    if args.needs_me {
-        tree = needing_me(tree, &sessions);
-    }
-    let archived = if args.archived {
-        Archived::Shown
-    } else {
-        Archived::LeftOut
+    let archived = match (args.archived, args.needs_me) {
+        (true, _) => Archived::Shown,
+        (false, true) => Archived::Unfinished,
+        (false, false) => Archived::LeftOut,
     };
+    if args.needs_me {
+        tree = needing_me(tree, &sessions, archived);
+    }
     let lines = lines(&tree, &sessions, archived);
     if lines.is_empty() {
         println!("{nothing_listed}");
@@ -98,35 +98,30 @@ fn of_factory(mut tree: Tree, fleet: &Directory, factory: &str) -> Result<Tree, 
     Ok(tree)
 }
 
-/// The workspaces of `tree` with one of `sessions` that needs me, in the projects that have any.
-fn needing_me(mut tree: Tree, sessions: &[Session]) -> Tree {
-    tree.projects
-        .retain_mut(|project| keep_needing_me(&mut project.contents, sessions));
+/// The workspaces of `tree` with one of `sessions` that needs me, in the projects that have any, and what may hide
+/// another one: each project of which not everything is known, and each record that cannot be read.
+fn needing_me(mut tree: Tree, sessions: &[Session], archived: Archived) -> Tree {
+    tree.projects.retain_mut(|project| {
+        let has_any = keep_needing_me(&mut project.contents, sessions, archived);
+        has_any || project.status != ProjectStatus::Ready
+    });
     tree.outside.clear();
     tree
 }
 
 /// Keeps what [`needing_me`] does in `contents`, and says whether that is anything.
-fn keep_needing_me(contents: &mut Contents, sessions: &[Session]) -> bool {
+fn keep_needing_me(contents: &mut Contents, sessions: &[Session], archived: Archived) -> bool {
     contents.workspaces.retain(|workspace| {
-        sessions_of(workspace, sessions)
-            .filter_map(|session| session.agent)
-            .any(|agent| agent.status.needs_me())
+        let mut agents = sessions_of(workspace, sessions).filter_map(|session| session.agent);
+        archived.lists(workspace) && agents.any(|agent| agent.status.needs_me())
     });
-    contents.unreadable.clear();
     contents.discovered.clear();
     contents
         .folders
-        .retain_mut(|folder| keep_needing_me(&mut folder.contents, sessions));
-    !(contents.workspaces.is_empty() && contents.folders.is_empty())
-}
-
-/// What is said when no workspace of `tree` needs me.
-fn nothing_needs_me(tree: &Tree) -> String {
-    match still_reading(tree) {
-        "" => "No workspace needs you.".to_owned(),
-        reading => format!("No workspace needs you{reading}"),
-    }
+        .retain_mut(|folder| keep_needing_me(&mut folder.contents, sessions, archived));
+    !(contents.workspaces.is_empty()
+        && contents.unreadable.is_empty()
+        && contents.folders.is_empty())
 }
 
 /// Those of `sessions` that run in `workspace`.
@@ -139,11 +134,24 @@ fn sessions_of<'a>(
     })
 }
 
-/// Whether the archived workspaces are listed.
+/// Which of the archived workspaces are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Archived {
     Shown,
+    /// Those whose archive did not finish: their sessions may still run.
+    Unfinished,
     LeftOut,
+}
+
+impl Archived {
+    fn lists(self, workspace: &Workspace) -> bool {
+        workspace.archived_at.is_none()
+            || match self {
+                Self::Shown => true,
+                Self::Unfinished => workspace.unfinished.is_some(),
+                Self::LeftOut => false,
+            }
+    }
 }
 
 fn lines(tree: &Tree, sessions: &[Session], archived: Archived) -> Vec<String> {
@@ -177,7 +185,7 @@ fn push_contents(
     lines: &mut Vec<String>,
 ) {
     for workspace in &contents.workspaces {
-        if workspace.archived_at.is_some() && archived == Archived::LeftOut {
+        if !archived.lists(workspace) {
             continue;
         }
         let title = title(workspace).map_or(String::new(), |title| format!("  \"{title}\""));
@@ -446,7 +454,8 @@ pub mod tests {
     use komrade_fleet_client::{Factory, Mesh, Project};
     use komrade_sessions_client::{Agent, AgentCli, AgentState, BlockedOn};
     use komrade_workspaces_client::{
-        Discovered, Folder, OutsideWorktree, Placement, WorkspaceRepository,
+        Discovered, Folder, OutsideWorktree, Placement, Unfinished, UnreadableWorkspace,
+        WorkspaceRepository,
     };
 
     use super::*;
@@ -609,9 +618,9 @@ pub mod tests {
             at_work("kp/0.19/blocked", "claude", blocked(BlockedOn::Permission)),
         ];
 
-        let need_me = needing_me(tree.clone(), &sessions);
+        let need_me = needing_me(tree.clone(), &sessions, Archived::Unfinished);
         assert_eq!(
-            lines(&need_me, &sessions, Archived::LeftOut),
+            lines(&need_me, &sessions, Archived::Unfinished),
             [
                 "kp",
                 "  kp/asked  /git/kp/asked  feat/asked",
@@ -624,11 +633,108 @@ pub mod tests {
             ]
         );
 
-        let none = needing_me(tree.clone(), &[]);
+        let none = needing_me(tree, &[], Archived::Shown);
         assert_eq!(lines(&none, &[], Archived::Shown), Vec::<String>::new());
-        assert_eq!(nothing_needs_me(&tree), "No workspace needs you.");
-        tree.projects[0].status = ProjectStatus::Reading;
-        assert!(nothing_needs_me(&tree).contains("still reading"));
+    }
+
+    #[test]
+    fn an_archived_workspace_that_needs_me_is_listed_until_its_archive_is_finished() {
+        let archived = |address: &str| Workspace {
+            archived_at: Some("2026-12-23T09:15:00Z".parse().unwrap()),
+            ..workspace(address)
+        };
+        let not_ended = Workspace {
+            unfinished: Some(Unfinished {
+                work: UnfinishedWork::Archiving,
+                reason: Some("claude does not end".to_owned()),
+            }),
+            ..archived("kp/stuck")
+        };
+        let sessions = [
+            at_work("kp/stuck", "claude", AgentState::Error),
+            at_work("kp/old", "claude", AgentState::Error),
+        ];
+        let listed = |workspaces: Vec<Workspace>, archived| {
+            let need_me = needing_me(tree_of(workspaces), &sessions, archived);
+            lines(&need_me, &sessions, archived)
+        };
+
+        assert_eq!(
+            listed(vec![archived("kp/old"), not_ended], Archived::Unfinished),
+            [
+                "kp",
+                "  kp/stuck  /git/kp/stuck  feat/stuck  (archived)",
+                "    was not archived: claude does not end",
+                "    claude  live  failed",
+            ]
+        );
+        assert_eq!(
+            listed(vec![archived("kp/old")], Archived::Unfinished),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            listed(vec![archived("kp/old")], Archived::Shown),
+            [
+                "kp",
+                "  kp/old  /git/kp/old  feat/old  (archived)",
+                "    claude  live  failed",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_not_known_is_said_next_to_what_needs_me() {
+        let project = |name: &str, status| ProjectTree {
+            name: name.parse().unwrap(),
+            status,
+            ..tree_of(vec![workspace(&format!("{name}/main"))])
+                .projects
+                .remove(0)
+        };
+        let unavailable = ProjectStatus::Unavailable {
+            reason: "the disk is full".to_owned(),
+        };
+        let mut unreadable = project("old", ProjectStatus::Ready);
+        unreadable.contents.folders.push(Folder {
+            name: "0.19".parse().unwrap(),
+            contents: Contents {
+                unreadable: vec![UnreadableWorkspace {
+                    address: "old/0.19/api".parse().unwrap(),
+                    directory: None,
+                    reason: "no title".to_owned(),
+                }],
+                ..Contents::default()
+            },
+        });
+        let tree = Tree {
+            projects: vec![
+                project("kp", ProjectStatus::Ready),
+                project("web", ProjectStatus::Reading),
+                project("api", unavailable),
+                unreadable,
+                project("quiet", ProjectStatus::Ready),
+            ],
+            ..Tree::default()
+        };
+        let sessions = [at_work("kp/main", "claude", AgentState::Error)];
+        let not_known = [
+            "web  (still being read)",
+            "api  (not everything is known: the disk is full)",
+            "old",
+            "  old/0.19/api  its record cannot be read: no title",
+        ];
+
+        let listed = |sessions: &[Session]| {
+            let need_me = needing_me(tree.clone(), sessions, Archived::Unfinished);
+            lines(&need_me, sessions, Archived::Unfinished)
+        };
+        assert_eq!(listed(&[]), not_known);
+        let needs_me = [
+            "kp",
+            "  kp/main  /git/kp/main  feat/main",
+            "    claude  live  failed",
+        ];
+        assert_eq!(listed(&sessions), [&needs_me[..], &not_known].concat());
     }
 
     #[test]
