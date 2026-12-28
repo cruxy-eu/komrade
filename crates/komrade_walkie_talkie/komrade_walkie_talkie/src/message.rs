@@ -199,9 +199,15 @@ pub enum Reader {
 
 impl Reader {
     pub fn sees(&self, message: &Message) -> bool {
+        self.sees_mail_of(&[Holder::from(&message.by), message.holder.clone()])
+    }
+
+    /// Whether they see a message of which `ends` are its writer and its holder: those of the two that are known, when it
+    /// is damaged.
+    pub fn sees_mail_of(&self, ends: &[Holder]) -> bool {
         match self {
             Self::Everything => true,
-            Self::One(holder) => message.concerns(holder),
+            Self::One(holder) => ends.contains(holder),
         }
     }
 }
@@ -246,6 +252,9 @@ pub enum SafehouseError {
     NoQuestion { message: MessageId },
     #[error("`{message}` is not where it says that it is among the answers to its question")]
     AnswerMisplaced { message: MessageId },
+    /// It would be taken for words of whoever answered.
+    #[error("`{message}` is an answer, and has a subject")]
+    AnswerWithSubject { message: MessageId },
 }
 
 /// Why a message cannot go on in a [`Safehouse`].
@@ -339,6 +348,9 @@ impl Safehouse {
                 }
                 if comes != next_answer(&later[..at], &answered.id) {
                     return Err(SafehouseError::AnswerMisplaced { message: id });
+                }
+                if message.subject.is_some() {
+                    return Err(SafehouseError::AnswerWithSubject { message: id });
                 }
             }
             if before.insert(&message.id, message).is_some() {
@@ -534,6 +546,7 @@ mod tests {
         let answer = |number, to, comes| Message {
             kind: Kind::Answer { comes },
             by: agent.clone(),
+            subject: None,
             ..message(number, Some(to))
         };
         use Comes::{First, Later};
@@ -561,6 +574,15 @@ mod tests {
         assert_eq!(
             of(vec![answer(3, 1, First), answer(4, 2, Later)]),
             misplaced(4)
+        );
+        let with_subject = Message {
+            subject: message(1, None).subject,
+            ..answer(3, 1, First)
+        };
+        let message = with_subject.id.clone();
+        assert_eq!(
+            of(vec![with_subject]),
+            Err(SafehouseError::AnswerWithSubject { message })
         );
     }
 

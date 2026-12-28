@@ -22,7 +22,7 @@
 
 mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -443,10 +443,10 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
-                MailOf::Holder(holder) => vec![holder],
+                MailOf::Holder(holder) => BTreeSet::from([holder]),
                 MailOf::Address { address, now } => {
                     let mut holders = store.holders_at(&address).await?;
-                    holders.extend(now.filter(|now| !holders.contains(now)));
+                    holders.extend(now);
                     holders
                 }
             };

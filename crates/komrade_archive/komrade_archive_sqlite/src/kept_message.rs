@@ -182,6 +182,10 @@ fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
 }
 
 fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary, KeptMessageError> {
+    let is_answer = matches!(document.kind, KeptKind::Answer | KeptKind::LaterAnswer);
+    if is_answer && document.subject.is_some() {
+        return Err(not_a_message("it is an answer, and has a subject"));
+    }
     let options = document.options.map(|options| Options::new(&options));
     let options = options.transpose().map_err(not_a_message)?;
     Ok(MessageSummary {
@@ -320,6 +324,21 @@ mod tests {
             r#"{"kind":"answer","in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}"#
         );
         assert_eq!(read(&row), Ok(reply));
+    }
+
+    #[test]
+    fn an_answer_with_a_subject_is_refused_also_by_itself() {
+        for comes in [Comes::First, Comes::Later] {
+            let answer = Message {
+                kind: Kind::Answer { comes },
+                ..question()
+            };
+            let row = write(&answer).unwrap();
+
+            let error = not_a_message("it is an answer, and has a subject");
+            assert_eq!(read(&row), Err(error.clone()));
+            assert_eq!(read_summary(&row.summary), Err(error));
+        }
     }
 
     #[test]

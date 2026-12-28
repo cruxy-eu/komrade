@@ -153,11 +153,11 @@ pub trait MailStore: Send + Sync {
         holder: &Holder,
     ) -> impl Future<Output = Result<Mailbox, MailStoreError>> + Send;
 
-    /// Everybody who sent or received a message under `address`, the one of the newest message last.
+    /// Everybody who sent or received a message under `address`.
     fn holders_at(
         &self,
         address: &Address,
-    ) -> impl Future<Output = Result<Vec<Holder>, MailStoreError>> + Send;
+    ) -> impl Future<Output = Result<BTreeSet<Holder>, MailStoreError>> + Send;
 
     /// The safehouses that `filter` lets through, the one with the newest message first. It reads no body.
     fn list(

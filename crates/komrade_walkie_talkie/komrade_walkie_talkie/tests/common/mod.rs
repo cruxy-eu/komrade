@@ -329,10 +329,10 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
-                MailOf::Holder(holder) => vec![holder],
+                MailOf::Holder(holder) => BTreeSet::from([holder]),
                 MailOf::Address { address, now } => {
                     let mut holders = store.holders_at(&address).await?;
-                    holders.extend(now.filter(|now| !holders.contains(now)));
+                    holders.extend(now);
                     holders
                 }
             };

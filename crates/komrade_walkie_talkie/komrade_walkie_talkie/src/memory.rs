@@ -154,16 +154,13 @@ impl MailStore for MemoryMailStore {
         Ok(kept.unwrap_or_else(|| Mailbox::empty(holder.clone())))
     }
 
-    async fn holders_at(&self, address: &Address) -> Result<Vec<Holder>, MailStoreError> {
+    async fn holders_at(&self, address: &Address) -> Result<BTreeSet<Holder>, MailStoreError> {
         let mail = self.mail();
-        let mut holders: Vec<Holder> = Vec::new();
+        let mut holders = BTreeSet::new();
         for message in &mail.messages {
             let sent = (message.from == *address).then(|| Holder::from(&message.by));
             let received = (message.to == *address).then(|| message.holder.clone());
-            for holder in sent.into_iter().chain(received) {
-                holders.retain(|it| *it != holder);
-                holders.push(holder);
-            }
+            holders.extend(sent.into_iter().chain(received));
         }
         Ok(holders)
     }

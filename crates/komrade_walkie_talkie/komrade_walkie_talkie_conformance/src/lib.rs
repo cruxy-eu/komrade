@@ -518,9 +518,10 @@ async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
         let holders = store.holders_at(&address(called)).await;
         holders.expect("the store looks")
     };
-    assert_eq!(holders(API).await, [holder(API), Holder::from(&other())]);
-    assert_eq!(holders(NOW).await, [holder(API)]);
-    assert_eq!(holders("nobody@kp/0.19/api").await, []);
+    let both = BTreeSet::from([holder(API), Holder::from(&other())]);
+    assert_eq!(holders(API).await, both);
+    assert_eq!(holders(NOW).await, BTreeSet::from([holder(API)]));
+    assert_eq!(holders("nobody@kp/0.19/api").await, BTreeSet::new());
 }
 
 #[cfg(test)]
