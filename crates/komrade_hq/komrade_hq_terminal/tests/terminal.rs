@@ -167,8 +167,8 @@ fn what_a_session_writes_is_on_the_screen_and_what_i_type_is_written_to_it() {
     assert_eq!(window.text(), ["❯ cargo", "", "", "", ""]);
     let prompt = &window.screen().rows[0].cells[0];
     assert_eq!(prompt.foreground, Palette::default().ansi[2]);
-    let cursor = window.screen().cursor.unwrap();
-    assert_eq!((cursor.at.row, cursor.at.column), (0, 7));
+    let cursor = window.screen().cursor_at;
+    assert_eq!((cursor.row, cursor.column), (0, 7));
 
     let shift_enter = window.take(key("enter", SHIFT, None));
     assert_eq!(shift_enter, window.wrote("\x1b\r"));
@@ -424,7 +424,7 @@ fn a_wide_character_takes_two_cells_and_an_accent_none() {
     assert_eq!(row.cells[2].marks, ['\u{301}']);
     assert_eq!(row.text(), "漢e\u{301}!");
     // The cursor is on the second half of the wide one, and is drawn at the first.
-    assert_eq!(window.screen().cursor.unwrap().at.column, 0);
+    assert_eq!(window.screen().cursor_at.column, 0);
 }
 
 #[test]
@@ -452,8 +452,14 @@ fn the_cursor_is_filled_only_where_the_keys_are() {
     window.take(TerminalInput::Window(Attention::Behind));
     assert_eq!(shape(&window), Some(CursorShape::Hollow));
 
-    window.reads("\x1b[?25l");
+    window.reads("\x1b[3;5H\x1b[?25l");
     assert_eq!(shape(&window), None);
+    let hidden_at = Place { row: 2, column: 4 };
+    assert_eq!(
+        window.screen().cursor_at,
+        hidden_at,
+        "what I compose is drawn there"
+    );
 }
 
 #[test]

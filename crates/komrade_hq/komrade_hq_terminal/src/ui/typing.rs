@@ -7,13 +7,17 @@ use std::rc::Rc;
 use gpui::{App, Bounds, InputHandler, Keystroke, Pixels, Point, UTF16Selection, Window};
 use komrade_kernel::SessionId;
 
-use super::Run;
+use super::{Run, TypedNow};
 use crate::keys::{Key, KeyPress, Modifiers, OptionKey};
 use crate::state::TerminalInput;
 
 /// `keystroke` as a key of the session, or none for one that is the app's, that no terminal has bytes for, or that macOS
-/// makes the text of.
-pub(super) fn pressed(keystroke: &Keystroke, option_key: OptionKey) -> Option<KeyPress> {
+/// makes the text of. `typed_now` is asked where gpui says no text: with `⌃`.
+pub(super) fn pressed(
+    keystroke: &Keystroke,
+    option_key: OptionKey,
+    typed_now: TypedNow,
+) -> Option<KeyPress> {
     let modifiers = modifiers(keystroke.modifiers);
     if modifiers.command {
         return None;
@@ -23,10 +27,15 @@ pub(super) fn pressed(keystroke: &Keystroke, option_key: OptionKey) -> Option<Ke
     if matches!(key, Key::Character(_)) && !modifiers.control && !is_meta {
         return None;
     }
+    let is_behind_option = modifiers.control && modifiers.option && !is_meta;
+    let text = match &keystroke.key_char {
+        None if is_behind_option => typed_now(),
+        text => text.clone(),
+    };
     Some(KeyPress {
         key,
         modifiers,
-        text: keystroke.key_char.clone(),
+        text,
     })
 }
 
@@ -59,6 +68,16 @@ impl Composing {
         (!self.text.is_empty()).then_some(self.text.as_str())
     }
 
+    /// The text is `text` now, and the session does not have it yet.
+    fn mark(&mut self, text: &str) {
+        self.text = text.to_owned();
+    }
+
+    /// Ends it, and returns the text as it stands: the session gets it when that is what macOS wants.
+    pub fn end(&mut self) -> Option<String> {
+        Some(std::mem::take(&mut self.text)).filter(|text| !text.is_empty())
+    }
+
     fn length(&self) -> usize {
         self.text.encode_utf16().count()
     }
@@ -70,6 +89,12 @@ pub(super) struct Typing {
     /// The cell that the cursor is on, where an input method shows what it can make.
     pub cursor: Rc<Cell<Bounds<Pixels>>>,
     pub run: Run,
+}
+
+impl Typing {
+    fn typed(&self, text: String, window: &mut Window, cx: &mut App) {
+        (self.run)(TerminalInput::Typed { text }, window, cx);
+    }
 }
 
 impl InputHandler for Typing {
@@ -109,10 +134,9 @@ impl InputHandler for Typing {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.composing.borrow_mut().text.clear();
+        self.composing.borrow_mut().end();
         if !text.is_empty() {
-            let text = text.to_owned();
-            (self.run)(TerminalInput::Typed { text }, window, cx);
+            self.typed(text.to_owned(), window, cx);
         }
         window.refresh();
     }
@@ -125,12 +149,16 @@ impl InputHandler for Typing {
         window: &mut Window,
         _: &mut App,
     ) {
-        self.composing.borrow_mut().text = text.to_owned();
+        self.composing.borrow_mut().mark(text);
         window.refresh();
     }
 
-    fn unmark_text(&mut self, window: &mut Window, _: &mut App) {
-        self.composing.borrow_mut().text.clear();
+    /// macOS takes the text as it stands.
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
+        let accepted = self.composing.borrow_mut().end();
+        if let Some(text) = accepted {
+            self.typed(text, window, cx);
+        }
         window.refresh();
     }
 
@@ -153,6 +181,7 @@ impl InputHandler for Typing {
     }
 
     /// A key that I hold goes on, and offers no accents: a program in a terminal moves by it.
+    /// What it repeats is made by gpui, which leaves caps lock out: `A`, and then `aaa`.
     fn apple_press_and_hold_enabled(&mut self) -> bool {
         false
     }
@@ -165,6 +194,8 @@ impl InputHandler for Typing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys;
+    use crate::modes::Modes;
 
     fn press(written: &'static str) -> Option<KeyPress> {
         with(written, OptionKey::TypesACharacter)
@@ -172,7 +203,42 @@ mod tests {
 
     fn with(written: &'static str, option_key: OptionKey) -> Option<KeyPress> {
         let keystroke = Keystroke::parse(written).expect("it is a keystroke");
-        pressed(&keystroke, option_key)
+        pressed(&keystroke, option_key, || None)
+    }
+
+    #[test]
+    fn control_with_a_character_behind_option_has_that_character() {
+        // `[` on a German keyboard, and on a French one, where I hold shift too and gpui says the digit alone.
+        let keystroke = Keystroke::parse("ctrl-alt-5").expect("it is a keystroke");
+        let on = |option_key| {
+            let press = pressed(&keystroke, option_key, || Some("[".to_owned()));
+            keys::bytes(
+                &press.expect("it is a key of the session"),
+                Modes::default(),
+                option_key,
+            )
+        };
+        assert_eq!(on(OptionKey::TypesACharacter), b"\x1b");
+        assert_eq!(on(OptionKey::IsMeta), b"\x1b\x1d");
+    }
+
+    #[test]
+    fn a_composition_is_shown_until_it_ends_or_i_go_elsewhere() {
+        let mut composing = Composing::default();
+        composing.is_in(&SessionId::from("one"));
+        assert_eq!(composing.end(), None);
+
+        composing.mark("´");
+        composing.is_in(&SessionId::from("one"));
+        assert_eq!(composing.text(), Some("´"));
+        composing.mark("にほ");
+        assert_eq!(composing.length(), 2);
+        assert_eq!(composing.end().as_deref(), Some("にほ"));
+        assert_eq!(composing.text(), None);
+
+        composing.mark("´");
+        composing.is_in(&SessionId::from("two"));
+        assert_eq!(composing.end(), None);
     }
 
     #[test]

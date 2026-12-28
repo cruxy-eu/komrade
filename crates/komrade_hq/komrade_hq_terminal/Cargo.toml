@@ -25,3 +25,7 @@ thiserror.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { workspace = true, optional = true }
 komrade_hq_theme = { workspace = true, optional = true }
+
+# The view is tested on the platform that gpui has for tests: in memory, with nothing on the screen.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

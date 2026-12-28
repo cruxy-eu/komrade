@@ -359,6 +359,7 @@ impl Emulator {
             size: self.size,
             background: self.colour(Color::Named(NamedColor::Background)),
             rows: self.rows.clone(),
+            cursor_at: self.cursor_at(),
             cursor: self.cursor(keys),
             selected: self.selected(),
         }
@@ -376,18 +377,21 @@ impl Emulator {
             ansi::CursorShape::Underline => CursorShape::Underline,
             ansi::CursorShape::Beam => CursorShape::Beam,
         };
+        Some(Cursor {
+            shape,
+            colour: self.colour(Color::Named(NamedColor::Cursor)),
+        })
+    }
+
+    fn cursor_at(&self) -> Place {
         let Point { line, column } = self.term.grid().cursor.point;
         let in_a_wide_one = self.term.grid()[line][column]
             .flags
             .contains(Flags::WIDE_CHAR_SPACER);
-        Some(Cursor {
-            at: Place {
-                row: usize::try_from(line.0).unwrap_or(0),
-                column: column.0.saturating_sub(usize::from(in_a_wide_one)),
-            },
-            shape,
-            colour: self.colour(Color::Named(NamedColor::Cursor)),
-        })
+        Place {
+            row: usize::try_from(line.0).unwrap_or(0),
+            column: column.0.saturating_sub(usize::from(in_a_wide_one)),
+        }
     }
 
     /// What the program asked for in what was read.

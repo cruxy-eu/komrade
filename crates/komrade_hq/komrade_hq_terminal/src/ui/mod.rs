@@ -28,7 +28,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, FocusHandle, Hsla, IntoElement, KeyBinding, KeyDownEvent, NoAction, Rgba,
-    Window, div, prelude::*, px,
+    Subscription, Window, div, prelude::*, px,
 };
 use komrade_hq_theme::Theme;
 
@@ -43,6 +43,10 @@ use typing::Composing;
 
 /// What the view does with what I do: it hands it to the state.
 pub type Run = Rc<dyn Fn(TerminalInput, &mut Window, &mut App)>;
+
+/// What the key that is pressed now types on my keyboard, with the shift and the option key that I hold and without `⌃`.
+/// gpui does not say it, and the app asks the system.
+pub type TypedNow = fn() -> Option<String>;
 
 /// The context of the keys while a terminal has them.
 const CONTEXT: &str = "Terminal";
@@ -92,16 +96,28 @@ pub struct TerminalPane {
     told: Rc<Cell<Option<Size>>>,
     composing: Rc<RefCell<Composing>>,
     pointer: Rc<Pointer>,
+    typed_now: TypedNow,
+    _focus_out: Subscription,
 }
 
 impl TerminalPane {
-    pub fn new(cx: &mut App) -> Self {
+    pub fn new(typed_now: TypedNow, window: &mut Window, cx: &mut App) -> Self {
+        let focus = cx.focus_handle();
+        let composing = Rc::<RefCell<Composing>>::default();
+        // What I was making goes with the keys: the session would get it when I am back, after something else.
+        let left = Rc::clone(&composing);
+        let focus_out = window.on_focus_out(&focus, cx, move |_, window, _| {
+            left.borrow_mut().end();
+            window.refresh();
+        });
         Self {
-            focus: cx.focus_handle(),
+            focus,
             rows: Rc::default(),
             told: Rc::default(),
-            composing: Rc::default(),
+            composing,
             pointer: Rc::default(),
+            typed_now,
+            _focus_out: focus_out,
         }
     }
 
@@ -125,6 +141,7 @@ impl TerminalPane {
         self.composing.borrow_mut().is_in(&shown.session);
         let typed = Rc::clone(run);
         let option_key = shown.option_key;
+        let typed_now = self.typed_now;
         div()
             .relative()
             .size_full()
@@ -133,7 +150,7 @@ impl TerminalPane {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if let Some(press) = typing::pressed(&event.keystroke, option_key) {
+                if let Some(press) = typing::pressed(&event.keystroke, option_key, typed_now) {
                     typed(TerminalInput::Key(press), window, cx);
                     cx.stop_propagation();
                 }
@@ -195,7 +212,95 @@ fn stand(stand: &Stand, theme: &Theme, run: &Run) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
+    use gpui::{Context, InputHandler, Render, TestAppContext};
+    use komrade_kernel::SessionId;
+
     use super::*;
+    use crate::state::TerminalState;
+    use crate::view::TerminalView;
+    use typing::Typing;
+
+    /// A window with a terminal, and with something else that takes the keys.
+    struct Holder {
+        state: TerminalState,
+        pane: TerminalPane,
+        elsewhere: FocusHandle,
+    }
+
+    impl Render for Holder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let TerminalView::Terminal(shown) = self.state.view() else {
+                panic!("a session is in front");
+            };
+            let run: Run = Rc::new(|_, _, _| {});
+            let terminal = self.pane.terminal(shown, &Theme::of_the_mockup(&[]), &run);
+            div()
+                .size_full()
+                .child(terminal)
+                .child(div().track_focus(&self.elsewhere))
+        }
+    }
+
+    #[gpui::test]
+    fn what_i_compose_is_typed_when_macos_takes_it_and_is_gone_when_the_keys_leave(
+        cx: &mut TestAppContext,
+    ) {
+        let (holder, cx) = cx.add_window_view(|window, cx| {
+            let mut state = TerminalState::new();
+            let session = Some(SessionId::from("claude"));
+            state.handle(TerminalInput::Show { session }, SystemTime::now().into());
+            Holder {
+                state,
+                pane: TerminalPane::new(|| None, window, cx),
+                elsewhere: cx.focus_handle(),
+            }
+        });
+        let composing = cx.update(|window, cx| {
+            window.activate_window();
+            let holder = holder.read(cx);
+            let (focus, composing) = (holder.pane.focus.clone(), &holder.pane.composing);
+            let composing = Rc::clone(composing);
+            window.focus(&focus, cx);
+            composing
+        });
+        cx.run_until_parked();
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let mut typing = Typing {
+            composing: Rc::clone(&composing),
+            cursor: Rc::default(),
+            run: Rc::new({
+                let said = Rc::clone(&said);
+                move |input, _: &mut Window, _: &mut App| said.borrow_mut().push(input)
+            }),
+        };
+        let typed = |text: &str| TerminalInput::Typed {
+            text: text.to_owned(),
+        };
+        let shown = || composing.borrow().text().map(str::to_owned);
+
+        cx.update(|window, cx| {
+            typing.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            assert_eq!(shown().as_deref(), Some("´"));
+            typing.replace_text_in_range(None, "é", window, cx);
+            assert_eq!(shown(), None);
+            typing.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+            typing.unmark_text(window, cx);
+            assert_eq!(shown(), None);
+            typing.replace_and_mark_text_in_range(None, "`", None, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown().as_deref(), Some("`"));
+
+        cx.update(|window, cx| {
+            let elsewhere = holder.read(cx).elsewhere.clone();
+            window.focus(&elsewhere, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shown(), None);
+        assert_eq!(*said.borrow(), [typed("é"), typed("にほ")]);
+    }
 
     #[test]
     fn the_state_starts_with_the_colours_of_the_theme() {

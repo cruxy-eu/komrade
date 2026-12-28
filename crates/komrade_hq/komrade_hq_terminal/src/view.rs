@@ -68,7 +68,10 @@ pub struct Screen {
     /// The rows from the top, as many as `size` says. A row that an input did not change is the same `Arc` as before,
     /// so a view can keep what it made of it.
     pub rows: Vec<Arc<Row>>,
-    /// Where the cursor is, unless the program hides it.
+    /// Where the cursor is, also while the program hides it: at the first cell of the character it is on. What I am
+    /// making with an input method is shown there.
+    pub cursor_at: Place,
+    /// How the cursor looks, unless the program hides it.
     pub cursor: Option<Cursor>,
     pub selected: Option<Selected>,
 }
@@ -159,10 +162,9 @@ pub enum UnderlineShape {
     Dashed,
 }
 
-/// The cursor, at the first cell of the character it is on.
+/// How the cursor looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
-    pub at: Place,
     pub shape: CursorShape,
     pub colour: Rgb,
 }

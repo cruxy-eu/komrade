@@ -16,6 +16,8 @@ use komrade_hq_terminal::{
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::HEAD_HEIGHT;
 
+use crate::native_key;
+
 /// What a terminal over the fixtures shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalScene {
@@ -65,7 +67,7 @@ impl FixtureTerminal {
                 zoom,
                 ..TerminalConfig::default()
             }),
-            pane: TerminalPane::new(cx),
+            pane: TerminalPane::new(native_key::typed_now, window, cx),
             at: Utc::now(),
             zoomed: None,
         };
@@ -182,7 +184,7 @@ impl FixtureTerminal {
         let TerminalView::Terminal(shown) = self.state.view() else {
             return String::new();
         };
-        let row = shown.screen.cursor.map_or(0, |cursor| cursor.at.row);
+        let row = shown.screen.cursor_at.row;
         shown.screen.rows[row].text()
     }
 

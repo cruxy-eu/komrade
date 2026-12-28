@@ -36,8 +36,8 @@ pub enum OptionKey {
 pub struct KeyPress {
     pub key: Key,
     pub modifiers: Modifiers,
-    /// What it types on my keyboard, with shift and option in it. A key that starts an accent types nothing yet, and
-    /// one with control may say nothing.
+    /// What it types on my keyboard, with shift and option in it. A key that starts an accent types nothing yet.
+    /// With control it is said for a key with option alone: it may be `\` or `[` that is behind it.
     pub text: Option<String>,
 }
 

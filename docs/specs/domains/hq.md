@@ -935,6 +935,7 @@ The sidebar has no "dismiss": a workspace leaves it when it is archived or remov
 
 A setting is a default that a key can override for the moment.
 The app keeps the settings in a file of its own, `hq.toml`, in komrade's configuration directory.
+A value in it that is none of its setting counts as the default, and the others stay.
 
 | Setting | Values | Default |
 |---|---|---|

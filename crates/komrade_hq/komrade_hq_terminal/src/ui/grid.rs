@@ -16,6 +16,7 @@ use super::mouse;
 use super::row::PaintedRow;
 use super::typing::Typing;
 use super::{Run, TerminalPane, drawn};
+use crate::colour::Rgb;
 use crate::state::TerminalInput;
 use crate::view::{Cursor, CursorShape, Place, Row, Screen, ShownTerminal, Width};
 
@@ -112,19 +113,15 @@ impl TerminalPane {
                     };
                     frame.rows(&rows, window, cx);
                     match (&composing_now, screen.cursor) {
-                        (Some(text), Some(cursor)) => {
-                            frame.composing(text, cursor.at, bounds, window, cx);
-                        }
+                        // A program that draws a cursor of its own hides this one, and its place counts all the same.
+                        (Some(text), _) => frame.composing(text, bounds, window, cx),
                         (None, Some(cursor)) => frame.cursor(cursor, window, cx),
-                        (_, None) => {}
+                        (None, None) => {}
                     }
                 });
-                let at = screen
-                    .cursor
-                    .map_or(Place { row: 0, column: 0 }, |it| it.at);
                 let typing = Typing {
                     composing,
-                    cursor: Rc::new(Cell::new(metrics.cells(origin, at, 1))),
+                    cursor: Rc::new(Cell::new(metrics.cells(origin, screen.cursor_at, 1))),
                     run: Rc::clone(&run),
                 };
                 window.handle_input(&focus, typing, cx);
@@ -145,6 +142,11 @@ fn shape(rows: &mut Vec<PaintedRow>, screen: &Screen, metrics: &Metrics, window:
             None => rows.push(PaintedRow::of(row, screen.background, metrics, window)),
         }
     }
+}
+
+/// The colour of a character on a filled cursor: the one behind it elsewhere, unless the `cursor` has that colour too.
+fn on_the_cursor(cursor: Rgb, behind: Rgb, background: Rgb) -> Rgb {
+    if behind == cursor { background } else { behind }
 }
 
 /// What is painted in one frame, and where.
@@ -175,7 +177,8 @@ impl Frame<'_> {
     }
 
     fn cursor(&self, cursor: Cursor, window: &mut Window, cx: &mut App) {
-        let Cursor { at, shape, colour } = cursor;
+        let Cursor { shape, colour } = cursor;
+        let at = self.screen.cursor_at;
         let Some(cell) = self
             .screen
             .rows
@@ -197,7 +200,7 @@ impl Frame<'_> {
         match shape {
             CursorShape::Block => {
                 window.paint_quad(fill(block, drawn(colour)));
-                // The character under it is written again, in the colour that is behind it elsewhere.
+                // The character under it is written again.
                 let mut row = Row {
                     cells: self.screen.rows[at.row].cells.clone(),
                 };
@@ -208,7 +211,8 @@ impl Frame<'_> {
                     }
                     cell.style.underline = None;
                     cell.style.struck = false;
-                    cell.foreground = cell.background;
+                    cell.foreground =
+                        on_the_cursor(colour, cell.background, self.screen.background);
                 }
                 let row = PaintedRow::of(&Arc::new(row), self.screen.background, metrics, window);
                 let top = self.origin + point(px(0.), metrics.y(at.row));
@@ -234,14 +238,7 @@ impl Frame<'_> {
     }
 
     /// The text that I am making, over the cells from the cursor on. At the end of a row it goes to the left.
-    fn composing(
-        &self,
-        text: &str,
-        at: Place,
-        pane: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn composing(&self, text: &str, pane: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let metrics = self.metrics;
         let colour = self
             .screen
@@ -264,12 +261,30 @@ impl Frame<'_> {
         let line = window
             .text_system()
             .shape_line(text, metrics.text, &[run], None);
-        let cell = metrics.cells(self.origin, at, 1);
+        let cell = metrics.cells(self.origin, self.screen.cursor_at, 1);
         let last = pane.right() - px(ROOM_AT_THE_SIDES * metrics.factor) - line.width();
         let origin = point(cell.left().min(last).max(self.origin.x), cell.top());
         let behind = Bounds::new(origin, size(line.width(), metrics.row));
         window.paint_quad(fill(behind, drawn(self.screen.background)));
         // Text that cannot be painted is not seen until the session has it.
         let _ = line.paint(origin, metrics.row, TextAlign::Left, None, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_character_is_seen_on_a_cursor_of_the_colour_behind_it() {
+        let grey = |part| Rgb {
+            red: part,
+            green: part,
+            blue: part,
+        };
+        let (cursor, screen) = (grey(230), grey(10));
+        assert_eq!(on_the_cursor(cursor, screen, screen), screen);
+        assert_eq!(on_the_cursor(cursor, grey(90), screen), grey(90));
+        assert_eq!(on_the_cursor(cursor, cursor, screen), screen);
     }
 }
