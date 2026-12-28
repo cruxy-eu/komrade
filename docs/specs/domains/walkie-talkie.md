@@ -8,6 +8,7 @@ Every message is kept before anything else happens to it, so nothing is lost whe
 A thread of mail is a [safehouse](#safehouse).
 
 This document says what a message is, where it is kept, and the rules of its delivery.
+What of it is built today is in [what is built](#what-is-built).
 How a message physically reaches an agent, through its hooks or its terminal, is in [agents, hooks and status](../architecture/agents.md#how-mail-reaches-an-agent).
 [Orchestration](orchestration.md) builds on it: a dispatch, a done and an escalation are messages.
 
@@ -32,20 +33,23 @@ It never changes once it is sent.
 
 | Field | Meaning | Example |
 |---|---|---|
-| ID | A `MessageId`, handed out by the side that keeps the sender's mail. Unique in the fleet. | `msg-7f3a…` |
+| ID | A `MessageId`, handed out by the side that keeps the sender's mail: the mark of its daemon, six characters that are drawn once, and a number that goes up. Unique in the fleet. | `msg-7f3a9c-813` |
 | From | The address that sent it. | `claude@komrade/fix-inbox` |
 | To | The address it is for. One address: a message to several is several messages in one safehouse. | `yuri` |
 | Type | What kind of message it is: see [types](#types). | `question` |
-| Subject | One line. | `Which base for the stack?` |
-| Body | Text, as long as it needs to be. | |
-| Safehouse | The [safehouse](#safehouse) it belongs to. | `sh-21c0…` |
-| In reply to | The message it answers, when it answers one. | `msg-6e01…` |
+| Subject | One line, of 200 characters at most. | `Which base for the stack?` |
+| Body | Text of at most 64 KiB, which may be empty. A longer text is a file, and the message names its path. | |
+| Safehouse | The [safehouse](#safehouse) it belongs to. | `sh-7f3a9c-809` |
+| In reply to | The message it answers, when it answers one. | `msg-7f3a9c-811` |
 | Payload | Fields of its type, for the types that carry one. | |
 | Request | The ID of the request that sent it, chosen by the sender: see [requests that can be sent twice](#requests-that-can-be-sent-twice). | |
 | Sent | When its sender's side kept it. | `2026-12-11 14:02` |
 
 - **The sender is who asked, never what the message says.**
   The control plane knows [who asks](../architecture/agents.md#who-asks), and a session can only send as its own address.
+- **A text is cleaned when it is sent.**
+  Control characters but line breaks and tabs are dropped, and so are those that turn the direction of writing around, so nothing that is kept can move a cursor or colour a terminal.
+- **What a message says is in no log**, in no error and in no event.
 - **A message names no machine.**
   An address names no machine, and neither does anything a message holds.
 - **A message holds text and fields, never files.**
@@ -113,6 +117,7 @@ Its identity is a `SafehouseId`, handed out with its first message.
 - **Every side keeps the safehouse as far as it took part.**
   The side of the sender keeps a message as sent, and the side of the recipient keeps it as received.
   A message never changes, so the two copies never differ, and nothing is merged.
+- **Its `SafehouseId` has the number of that first message**: `msg-7f3a9c-813` opens `sh-7f3a9c-813`.
 - **It has a subject: the subject of its first message.**
 - **It has no state of its own.**
   It is never closed: a safehouse that nobody writes to any more is simply quiet.
@@ -215,10 +220,26 @@ Every operation that changes mail carries a request ID, which the sender chooses
 
 - **The same request again gives the same answer, and does nothing else.**
   A `send` that is sent twice, because the first answer was lost, keeps one message and answers both with its ID.
+  That holds also when the recipient is gone since, or a [limit](#limits) is reached.
 - **The same request ID with other content is refused.**
 - **A sender never retries with a new request ID.**
   That would send the message twice.
   The CLI and the skill keep the request ID of a send until it is answered.
+
+## Limits
+
+| Limit | Value | Reason |
+|---|---|---|
+| Messages in a safehouse | 200 | It ends two agents that go on answering each other. |
+| What is left to do in a mailbox | 500 messages | Questions that were read, and whose asker's workspace is archived or removed, make room first. |
+| What a session sends | 60 messages in 10 minutes | A loop is stopped, and a coordinator with ten workers is not. |
+| Answers to choose from | 2 to 8, of 80 characters each | |
+| The text of one `check` | 24,000 characters, and at least one message | An agent CLI keeps about 30,000 of what a command prints. |
+| One message in a `check` | 8,000 characters of its body, and how long it is | One long message leaves room for the others, and `read` has all of it. |
+
+- **I am held by the sizes, and by none of the counts.**
+- **A refusal says the limit and what works instead.**
+- *Assumed*: all of these numbers, and that no setting changes them.
 
 ## Operations
 
@@ -281,8 +302,8 @@ sequenceDiagram
 ## Aggregates
 
 Mail is two aggregates on each side that keeps it.
-A store works on a whole root, as everywhere in komrade: see [changes](changes.md#aggregates).
-Both are kept in the [archive](reviewing.md#the-archive) of the daemon that keeps them.
+Both are kept in the [archive](reviewing.md#the-archive) of the daemon that keeps them, by one store, `MailStore`: one request changes a message and a mailbox, and both are kept or neither is.
+Nothing is ever removed.
 
 ### Mailbox
 
@@ -290,16 +311,19 @@ Both are kept in the [archive](reviewing.md#the-archive) of the daemon that keep
 |---|---|
 | **Root** | `Mailbox` |
 | **Identifier** | Its `Address`, on the daemon that keeps it. |
-| **Entities** | A received entry for each message it received, by `MessageId`, and a sent entry for each message it sent that another machine does not have yet. |
-| **Value objects** | `Address`, `MessageId`, `SafehouseId`, whether an entry is read, whether it was delivered, the machine a sent entry is owed to, the request IDs it answered. |
-| **Store** | `MailboxStore`: load one root, save one root, remove one root. |
+| **Entities** | An `Entry` for each message to it with which something is left to do: it is unread, or it is a question that nobody answered. |
+| **Value objects** | `Address`, `MessageId`, `SafehouseId`, whether an entry is read, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
 
 Invariants:
 
+- **A message with no entry was read.**
+  So a mailbox stays small, however much an address received, and one that cannot be read is an error and never an empty one.
+  What an address received stays known, because a message names its recipient.
 - A message is received once, whatever the number of times it was handed over.
 - Only this mailbox writes whether its messages were read.
-- A sent entry stays until the machine it is owed to has confirmed it.
-- A request ID gives one message, always the same one.
+- The entries are in the order in which the messages were kept, never by the clock.
+
+With mail between machines it also holds a sent entry for each message that another machine does not have yet, which stays until that machine has confirmed it.
 
 ### Safehouse
 
@@ -307,15 +331,15 @@ Invariants:
 |---|---|
 | **Root** | `Safehouse` |
 | **Identifier** | Its `SafehouseId`. |
-| **Entities** | `Message`, each by its `MessageId`. |
-| **Value objects** | The addresses in it, the type, subject, body and payload of each message, `in reply to`, when each was sent. |
-| **Store** | `SafehouseStore`: load one root, save one root, remove one root. |
+| **Entities** | `Message`, each by its `MessageId`, in the order in which this daemon kept them. |
+| **Value objects** | The addresses in it, the type, subject, body and payload of each message, `in reply to`, the request that sent it, when each was sent. |
 
 Invariants:
 
 - A message never changes once it is kept.
-- A reply is in the safehouse of the message it answers.
+- It has a message, and each one after the first answers one before it in the same safehouse.
 - A message is in one safehouse.
+- A request ID of a sender gives one message, always the same one.
 - A `done` and an `escalation` about a dispatch name a dispatch of that factory.
 
 ### What is no aggregate
@@ -325,6 +349,22 @@ Invariants:
 | What waits for me | It is worked out from every mailbox of `tom`, and from the gates, when HQ asks. |
 | The delivery of a message | It is a decision over the status of the recipient, which is live state, and the received entry. |
 | Where an address lives | It is read from the [fleet directory](fleet.md#the-fleet-directory). |
+
+## What is built
+
+The rules of mail on one hub, `komrade_walkie_talkie`, and the store of the archive.
+No daemon mounts them yet, so there is no feature `walkie-talkie` and no `komrade radio`: [step B2](../plan.md#b2-mail) says what comes next.
+
+| Part | Today |
+|---|---|
+| `send` | A note, a question or an escalation, to a session or to me, in a new safehouse or in one that the sender is in. |
+| `check` | Whole, for a session and for me. |
+| `safehouses` | Whole. I also list those of any other address, and an address that is gone still has its mail. |
+| `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
+| Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
+| `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |
+| A session that is renamed | Its unread mail stays at its old address, where I can list it. |
+| Delivery, mail between machines, Komrades | Not there. |
 
 ## Decided and open
 

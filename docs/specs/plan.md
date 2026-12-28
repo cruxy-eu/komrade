@@ -759,6 +759,7 @@ Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its
 Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
+  Built: the core, its conformance check and the store of the archive, for mail to a session and to me.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
