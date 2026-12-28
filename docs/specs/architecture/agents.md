@@ -1,7 +1,8 @@
 # Agents, hooks and status
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
-The rest is the target: the token and the address, the skill and mail.
+So are the token and the address, [the skill](#the-skill) for mail and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
+The rest is the target: how mail reaches an agent by itself, and what a hook answers.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -400,7 +401,14 @@ It teaches any agent komrade's CLI, in the agent's own terms:
 - **For a coordinator**: missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail.
 
 The rules it gives a worker and a coordinator are in [orchestration](../domains/orchestration.md).
-What the skill says of mail is in [the Walkie Talkie](../domains/walkie-talkie.md): answer what is asked, and send no acknowledgements.
+What the skill says of mail is in [the Walkie Talkie](../domains/walkie-talkie.md#what-an-agent-is-told-about-mail): answer what is asked, and send no acknowledgements.
+
+- **It is short, and an agent loads it when it needs it.**
+  Claude Code shows an agent its description from the start, which names the situations, and the rest once one of them is there.
+- **It teaches what is built, and nothing else.**
+  A test reads each command in it as the CLI does.
+- *Built*: who am I, mail, and adding a repository, as `skills/komrade/SKILL.md` of the plugin.
+  Reporting done comes with [orchestration](../plan.md), and so does what is for a coordinator.
 
 ## Who asks
 
