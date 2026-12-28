@@ -820,13 +820,42 @@ fn a_late_answer_of_a_forge_takes_no_line_away_that_i_went_to_and_a_failure_none
 }
 
 #[test]
+fn a_dialog_that_i_close_asks_nothing_any_more() {
+    let mut start = without_proposals();
+    let at_once = typed(&mut start, "login");
+    let then = answer_from_the_fixtures(&mut start, &at_once);
+    assert_eq!(asked(&then).1.ask, AskForge::IfOn);
+    assert_eq!(
+        start.handle(StartInput::Command(StartCommand::Close)),
+        [StartEvent::ProposalsDropped, StartEvent::Closed]
+    );
+
+    let mut start = without_proposals();
+    assert_eq!(
+        start.handle(StartInput::Command(StartCommand::Close)),
+        [StartEvent::Closed],
+        "nothing was asked"
+    );
+}
+
+#[test]
 fn what_i_create_while_a_forge_is_asked_is_what_i_saw() {
     let mut start = without_proposals();
     let at_once = typed(&mut start, "login");
     let then = answer_from_the_fixtures(&mut start, &at_once);
     let made = create(&mut start);
+    let made: Vec<_> = made
+        .into_iter()
+        .filter(|it| *it != StartEvent::PreferencesChanged)
+        .collect();
     assert!(
-        matches!(made.last(), Some(StartEvent::WorkspaceAsked { .. })),
+        matches!(
+            made.as_slice(),
+            [
+                StartEvent::ProposalsDropped,
+                StartEvent::WorkspaceAsked { .. }
+            ]
+        ),
         "{made:?}"
     );
     assert_eq!(answer_from_the_fixtures(&mut start, &then), []);

@@ -269,6 +269,8 @@ pub enum StartEvent {
         propose: ProposeWorkspace,
         after: Duration,
     },
+    /// The last question about my words is not asked any more when it still waits, and its answer is not waited for.
+    ProposalsDropped,
     /// What does the pull request or the issue say that an agent is about to start on? The workspace is asked for once
     /// that is answered.
     ItemTextAsked {
@@ -639,6 +641,11 @@ impl Dialog {
     /// The pull request or the issue that I am at, when it is about what is filled in now.
     pub(crate) fn chosen_item(&self) -> Option<&ForgeItem> {
         self.current_one()?.item()
+    }
+
+    fn drop_proposals(&mut self, events: &mut Vec<StartEvent>) {
+        let dropped = self.asked_proposals.take();
+        events.extend(dropped.map(|_| StartEvent::ProposalsDropped));
     }
 
     /// What a forge that is switched off can be asked for once, when I say so.
@@ -1398,12 +1405,15 @@ impl StartState {
                 let runs = dialog.asked_to_run.clone();
                 let not_told = dialog.not_told.clone();
                 let question = self.ask();
-                self.make(Making {
-                    question,
-                    workspace: workspace.clone(),
-                    once_read: None,
-                    not_told,
-                });
+                self.make(
+                    Making {
+                        question,
+                        workspace: workspace.clone(),
+                        once_read: None,
+                        not_told,
+                    },
+                    events,
+                );
                 events.push(StartEvent::SessionAsked {
                     question,
                     workspace,
@@ -1471,7 +1481,7 @@ impl StartState {
                     not_told: None,
                 };
                 // An agent that is told of an item gets its text too.
-                events.push(match (session, item) {
+                let asked = match (session, item) {
                     (
                         Some(SessionRuns::Agent {
                             agent:
@@ -1505,8 +1515,9 @@ impl StartState {
                         start,
                         session,
                     },
-                });
-                self.make(making);
+                };
+                self.make(making, events);
+                events.push(asked);
             }
         }
     }
@@ -1613,12 +1624,12 @@ impl StartState {
         });
     }
 
-    fn make(&mut self, making: Making) {
+    fn make(&mut self, making: Making, events: &mut Vec<StartEvent>) {
         if let Some(dialog) = &mut self.dialog {
             dialog.menu = None;
             dialog.problem = None;
             // What I make is chosen, so what else my words may be is not asked any more.
-            dialog.asked_proposals = None;
+            dialog.drop_proposals(events);
             dialog.stage = Stage::Making(making);
         }
     }
@@ -1656,7 +1667,8 @@ impl StartState {
     }
 
     fn close(&mut self, events: &mut Vec<StartEvent>) {
-        if let Some(dialog) = self.dialog.take() {
+        if let Some(mut dialog) = self.dialog.take() {
+            dialog.drop_proposals(events);
             if let Stage::Making(making) = dialog.stage {
                 self.in_the_background.push(making);
             }
