@@ -766,12 +766,11 @@ Delivers:
 
 - **Mail follows a session that is renamed.**
   Built: a mailbox and a message name their holder by the ID of the session, so the next session with that name has nothing of it.
+- **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
+  Built: `--wait` builds on it.
 
 What is left to build starts with these:
 
-- **Requests wait in one queue.**
-  They wait twice today, in the core and in the task of the server, which asks for one after the other.
-  `--wait` needs answers that are kept by ticket, with the queue of the core as the only one.
 - **`reply` comes early**, because nothing else closes a question.
   Until then my mailbox only grows: each message to me writes the whole document again, and `list --unread` compares every entry with every other one.
 - **Messages that cannot be read do not block those after them.**

@@ -1,7 +1,8 @@
 //! The edge of the Walkie Talkie inside a daemon.
 //!
-//! One task owns the state machine, `komrade_walkie_talkie::WalkieTalkie`: it hands it one request at a time, reads and
-//! keeps mail where it says so, and answers once that was kept. It binds the operations of
+//! One task owns the state machine, `komrade_walkie_talkie::WalkieTalkie`: it hands it every request as it comes, reads
+//! and keeps mail where it says so, and answers whoever waits for a ticket. The state machine holds the only queue, so
+//! nothing that is asked waits for anything but the requests before it. The task binds the operations of
 //! `komrade_walkie_talkie_api` to requests, and says who asks by the actor of the control plane alone.
 //!
 //! The live state is my own mailbox, which no session may follow. While somebody follows it, the task works it out again
@@ -21,7 +22,8 @@
 
 mod wire;
 
-use std::collections::VecDeque;
+use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -89,7 +91,7 @@ impl WalkieTalkieEvents {
     }
 }
 
-/// What the task takes, one at a time.
+/// What the task takes.
 enum Message {
     Request {
         actor: komrade_walkie_talkie::Actor,
@@ -97,10 +99,12 @@ enum Message {
         request: Box<Request>,
         reply: oneshot::Sender<Reply>,
     },
-    Snapshot(oneshot::Sender<Option<Snapshot<MyMail>>>),
+    Snapshot(SnapshotWanted),
     /// My mailbox may be another one.
     Look,
 }
+
+type SnapshotWanted = oneshot::Sender<Option<Snapshot<MyMail>>>;
 
 impl<A: Addresses + 'static> WalkieTalkieServer<A> {
     /// Starts the task that owns the mail over `context`, on the runtime that the caller runs on.
@@ -120,7 +124,7 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
         let addresses = Arc::new(addresses);
         let task = Task {
             walkie_talkie: WalkieTalkie::new(context.config(), fresh),
-            context,
+            context: Arc::new(context),
             addresses: Arc::clone(&addresses),
             emitted,
             publisher: Arc::clone(&publisher),
@@ -129,6 +133,9 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
             published: None,
             revision: Revision::INITIAL,
             tickets: 0,
+            waiting: BTreeMap::new(),
+            working: None,
+            look: Look::default(),
         };
         tokio::spawn(task.run(inbox));
         let server = Self {
@@ -213,16 +220,41 @@ async fn addresses_now(addresses: &impl Addresses) -> Result<AddressBook, Addres
     })
 }
 
-/// Whether my mail may be another one after a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mine {
-    Changed,
-    Untouched,
+/// Something that the task waits for, next to what else it does.
+type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// What `work` came to, after which there is none. Without work it waits for ever.
+async fn done<T>(work: &mut Option<Work<T>>) -> T {
+    let Some(doing) = work else {
+        return std::future::pending().await;
+    };
+    let done = doing.as_mut().await;
+    *work = None;
+    done
+}
+
+/// Who waits for the answer to a ticket.
+enum Waiting {
+    Reply(oneshot::Sender<Reply>),
+    /// My mailbox is worked out, for the live state and for these.
+    Snapshots(Vec<SnapshotWanted>),
+}
+
+/// A look at my mailbox, which starts with the addresses as they are.
+///
+/// One asks for them at a time, so what is known later is never published before what was known earlier.
+#[derive(Default)]
+struct Look {
+    asking: Option<Work<Result<AddressBook, AddressesError>>>,
+    /// Those for whom the addresses are asked for now.
+    waiting: Vec<SnapshotWanted>,
+    /// Whether to look once more after that, and for whom.
+    next: Option<Vec<SnapshotWanted>>,
 }
 
 struct Task<C, A> {
     walkie_talkie: WalkieTalkie,
-    context: C,
+    context: Arc<C>,
     addresses: Arc<A>,
     emitted: mpsc::UnboundedSender<WalkieTalkieEvent>,
     publisher: Arc<Publisher<MyMailChange>>,
@@ -232,113 +264,157 @@ struct Task<C, A> {
     published: Option<MyMail>,
     revision: Revision,
     tickets: u64,
+    waiting: BTreeMap<Ticket, Waiting>,
+    /// What the state machine waits for. It carries out one request at a time, so there is never a second one.
+    working: Option<Work<Input>>,
+    look: Look,
 }
 
-impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
+impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
     async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let publisher = Arc::clone(&self.publisher);
         let _closing = publisher.close_on_drop();
-        while let Some(message) = inbox.recv().await {
-            match message {
-                Message::Request {
-                    actor,
-                    addresses,
-                    request,
-                    reply,
-                } => {
-                    let (answer, my_mail) = self.ask(actor, addresses, *request).await;
-                    let answer = answer.and_then(wire::answered);
-                    let _ = reply.send(answer.unwrap_or_else(Reply::unavailable));
-                    if my_mail == Mine::Changed && self.is_followed.load(Ordering::SeqCst) {
-                        self.look().await;
-                    }
+        let mut is_open = true;
+        loop {
+            tokio::select! {
+                message = inbox.recv(), if is_open => match message {
+                    Some(message) => self.take(message),
+                    None => is_open = false,
+                },
+                input = done(&mut self.working), if self.working.is_some() => self.handle(input),
+                addresses = done(&mut self.look.asking), if self.look.asking.is_some() => {
+                    self.look_with(addresses);
                 }
-                Message::Snapshot(answer) => {
-                    let _ = answer.send(self.look().await);
-                }
-                Message::Look => {
-                    self.look().await;
-                }
+                else => break,
             }
         }
     }
 
-    /// Works out my mailbox, publishes what is another one in it, and returns it. None when it cannot be read: what was
-    /// published last stands.
-    async fn look(&mut self) -> Option<Snapshot<MyMail>> {
-        let addresses = addresses_now(&*self.addresses).await;
-        let me = komrade_walkie_talkie::Actor::Me;
-        let (answer, _) = self.ask(me, addresses, Request::Mine).await;
-        let mine = match answer {
-            Some(Answer::Mine(Ok(mine))) => wire::my_mail(mine),
-            Some(Answer::Mine(Err(error))) => {
-                tracing::warn!(%error, "my mailbox is not known now");
-                return None;
-            }
-            _ => return None,
-        };
-        if let Some(published) = &self.published {
-            for change in published.changes_to(&mine) {
-                self.revision = self.revision.next();
-                self.publisher.publish(self.revision, change);
-            }
+    fn take(&mut self, message: Message) {
+        match message {
+            Message::Request {
+                actor,
+                addresses,
+                request,
+                reply,
+            } => self.ask(actor, addresses, request, Waiting::Reply(reply)),
+            Message::Snapshot(wanted) => self.look(Some(wanted)),
+            Message::Look => self.look(None),
         }
-        self.published = Some(mine.clone());
-        Some(Snapshot {
-            run: self.run,
-            revision: self.revision,
-            state: mine,
-        })
     }
 
-    /// Carries out `request` to its end: reads and keeps what the mail says, until it answers.
-    async fn ask(
+    fn ask(
         &mut self,
         actor: komrade_walkie_talkie::Actor,
         addresses: Result<AddressBook, AddressesError>,
-        request: Request,
-    ) -> (Option<Answer>, Mine) {
+        request: Box<Request>,
+        waiting: Waiting,
+    ) {
         self.tickets += 1;
-        let asked = Input::Asked {
-            ticket: Ticket(self.tickets),
+        let ticket = Ticket(self.tickets);
+        self.waiting.insert(ticket, waiting);
+        self.handle(Input::Asked {
+            ticket,
             actor,
             addresses,
-            request: Box::new(request),
-        };
-        let mut outputs = VecDeque::from(self.walkie_talkie.handle(asked, Utc::now()));
-        let (mut answered, mut mine) = (None, Mine::Untouched);
-        while let Some(output) = outputs.pop_front() {
-            let input = match output {
-                Output::Load { ticket, wanted } => Input::Loaded {
-                    ticket,
-                    loaded: load(self.context.stores().mail(), wanted)
-                        .await
-                        .inspect_err(|error| tracing::warn!(%error, "mail was not read")),
-                },
+            request,
+        });
+    }
+
+    /// Works out my mailbox, for `wanted` too, once the addresses are known.
+    fn look(&mut self, wanted: Option<SnapshotWanted>) {
+        // What is asked for now may have been known before the change that this look is for.
+        self.look.next.get_or_insert_default().extend(wanted);
+        self.ask_for_addresses();
+    }
+
+    fn ask_for_addresses(&mut self) {
+        if self.look.asking.is_none()
+            && let Some(waiting) = self.look.next.take()
+        {
+            self.look.waiting = waiting;
+            let addresses = Arc::clone(&self.addresses);
+            self.look.asking = Some(Box::pin(async move { addresses_now(&*addresses).await }));
+        }
+    }
+
+    fn look_with(&mut self, addresses: Result<AddressBook, AddressesError>) {
+        let me = komrade_walkie_talkie::Actor::Me;
+        let waiting = Waiting::Snapshots(std::mem::take(&mut self.look.waiting));
+        self.ask(me, addresses, Box::new(Request::Mine), waiting);
+        self.ask_for_addresses();
+    }
+
+    fn handle(&mut self, input: Input) {
+        for output in self.walkie_talkie.handle(input, Utc::now()) {
+            match output {
+                Output::Load { ticket, wanted } => {
+                    let context = Arc::clone(&self.context);
+                    self.working = Some(Box::pin(async move {
+                        let loaded = load(context.stores().mail(), wanted).await;
+                        let loaded =
+                            loaded.inspect_err(|error| tracing::warn!(%error, "mail was not read"));
+                        Input::Loaded { ticket, loaded }
+                    }));
+                }
                 Output::Save { ticket, changes } => {
-                    let saved = self.context.stores().mail().save(&changes).await;
-                    if let Err(error) = &saved {
-                        tracing::error!(%error, "mail was not kept");
-                    }
-                    Input::Saved { ticket, saved }
+                    let context = Arc::clone(&self.context);
+                    self.working = Some(Box::pin(async move {
+                        let saved = context.stores().mail().save(&changes).await;
+                        let saved =
+                            saved.inspect_err(|error| tracing::error!(%error, "mail was not kept"));
+                        Input::Saved { ticket, saved }
+                    }));
                 }
                 Output::Event(event) => {
                     // Nobody may take the events: the mail goes on.
                     let _ = self.emitted.send(event);
-                    continue;
                 }
                 Output::MyMailChanged => {
-                    mine = Mine::Changed;
-                    continue;
+                    if self.is_followed.load(Ordering::SeqCst) {
+                        self.look(None);
+                    }
                 }
-                Output::Answer { answer, .. } => {
-                    answered = Some(answer);
-                    continue;
-                }
-            };
-            outputs.extend(self.walkie_talkie.handle(input, Utc::now()));
+                Output::Answer { ticket, answer } => match self.waiting.remove(&ticket) {
+                    Some(Waiting::Reply(reply)) => {
+                        let answer = wire::answered(answer).unwrap_or_else(Reply::unavailable);
+                        let _ = reply.send(answer);
+                    }
+                    Some(Waiting::Snapshots(wanted)) => self.looked(answer, wanted),
+                    None => {}
+                },
+            }
         }
-        (answered, mine)
+    }
+
+    /// Publishes what is another one in my mailbox, and hands it to those who `wanted` it. They get none when it cannot be
+    /// read: what was published last stands.
+    fn looked(&mut self, answer: Answer, wanted: Vec<SnapshotWanted>) {
+        let mine = match answer {
+            Answer::Mine(Ok(mine)) => Some(wire::my_mail(mine)),
+            Answer::Mine(Err(error)) => {
+                tracing::warn!(%error, "my mailbox is not known now");
+                None
+            }
+            _ => None,
+        };
+        let snapshot = mine.map(|mine| {
+            if let Some(published) = &self.published {
+                for change in published.changes_to(&mine) {
+                    self.revision = self.revision.next();
+                    self.publisher.publish(self.revision, change);
+                }
+            }
+            self.published = Some(mine.clone());
+            Snapshot {
+                run: self.run,
+                revision: self.revision,
+                state: mine,
+            }
+        });
+        for wanted in wanted {
+            let _ = wanted.send(snapshot.clone());
+        }
     }
 }
 

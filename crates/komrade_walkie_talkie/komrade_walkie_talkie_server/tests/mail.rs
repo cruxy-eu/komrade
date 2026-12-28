@@ -21,6 +21,7 @@ use komrade_walkie_talkie_client::{
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
+use tokio::sync::oneshot;
 
 const API: &str = "claude@kp/api";
 const MAIN: &str = "claude@kp/main";
@@ -45,11 +46,19 @@ impl WalkieTalkieContext for InMemory {
 
 /// Addresses that a test changes while the mail has them.
 #[derive(Clone)]
-struct Told(Arc<Mutex<Result<AddressBook, AddressesError>>>);
+struct Told {
+    book: Arc<Mutex<Result<AddressBook, AddressesError>>>,
+    /// Whoever asks next waits for this.
+    held: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
+}
 
 impl Addresses for Told {
     async fn now(&self) -> Result<AddressBook, AddressesError> {
-        self.0.lock().unwrap().clone()
+        let held = self.held.lock().unwrap().take();
+        if let Some(held) = held {
+            held.await.unwrap();
+        }
+        self.book.lock().unwrap().clone()
     }
 }
 
@@ -104,7 +113,10 @@ struct Served {
 impl Served {
     fn start() -> Self {
         let store = MemoryMailStore::new();
-        let addresses = Told(Arc::new(Mutex::new(Ok(book()))));
+        let addresses = Told {
+            book: Arc::new(Mutex::new(Ok(book()))),
+            held: Arc::default(),
+        };
         let (mail, events) = WalkieTalkieServer::start(
             InMemory(store.clone()),
             addresses.clone(),
@@ -325,7 +337,7 @@ async fn i_follow_my_mailbox_and_no_session_does() {
     assert_eq!(asked.waits[0].subject.as_str(), "Which base?");
 
     // The one who asks is gone with its workspace, so nobody waits any more.
-    if let Ok(AddressBook { projects, .. }) = &mut *served.addresses.0.lock().unwrap()
+    if let Ok(AddressBook { projects, .. }) = &mut *served.addresses.book.lock().unwrap()
         && let KnownWorkspaces::Read(workspaces) = &mut projects[0].workspaces
     {
         workspaces[0].stands = Stands::Ended(Ended::Archived);
@@ -336,9 +348,72 @@ async fn i_follow_my_mailbox_and_no_session_does() {
 }
 
 #[tokio::test]
+async fn each_of_many_that_ask_at_once_has_its_own_answer() {
+    let served = Served::start();
+    let (me, api, main) = (served.me(), served.agent(API), served.agent(MAIN));
+    let requests: Vec<_> = (0..20).map(|it| it.to_string()).collect();
+    let from = async |asks: &WalkieTalkieClient, to: &str, request: &str| {
+        let sent = asks.send(&message(request, to, SendKind::Note)).await;
+        let sent = sent.unwrap().unwrap();
+        assert_eq!(sent.to.to_string(), to);
+        sent.id
+    };
+    let all_of = async |asks: &WalkieTalkieClient, to: &str| {
+        let mut ids = Vec::new();
+        for request in &requests {
+            ids.push(from(asks, to, request).await);
+        }
+        ids
+    };
+
+    let check = check("a");
+    let all = async {
+        tokio::join!(
+            all_of(&api, MAIN),
+            all_of(&main, API),
+            all_of(&me, API),
+            me.my_mail(),
+            api.check(&check),
+        )
+    };
+    let (of_api, of_main, of_me, mine, checked) = soon(all).await;
+
+    assert!(mine.is_ok());
+    assert!(checked.unwrap().is_ok());
+    let each: BTreeSet<_> = [&of_api, &of_main, &of_me].into_iter().flatten().collect();
+    assert_eq!(each.len(), 60, "every message has a number of its own");
+    let again = soon(all_of(&main, API)).await;
+    assert_eq!(again, of_main, "and is the one that its sender was told of");
+}
+
+#[tokio::test]
+async fn a_look_at_my_mailbox_that_waits_holds_up_no_request() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let mut stream = soon(me.follow()).await.unwrap();
+    soon(stream.next()).await.unwrap();
+    let (release, held) = oneshot::channel();
+    *served.addresses.held.lock().unwrap() = Some(held);
+    served.mail.addresses_changed();
+    let is_asking = async {
+        while served.addresses.held.lock().unwrap().is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    soon(is_asking).await;
+
+    let sent = soon(api.send(&message("1", "tom", SendKind::Question))).await;
+    sent.unwrap().unwrap();
+    release.send(()).unwrap();
+
+    let change = soon(stream.next()).await;
+    assert!(matches!(change, Ok(StreamMessage::Change(_))), "{change:?}");
+}
+
+#[tokio::test]
 async fn no_address_is_known_when_the_projects_are_not() {
     let served = Served::start();
-    *served.addresses.0.lock().unwrap() = Err(AddressesError {
+    *served.addresses.book.lock().unwrap() = Err(AddressesError {
         reason: "the fleet does not run".to_owned(),
     });
 
