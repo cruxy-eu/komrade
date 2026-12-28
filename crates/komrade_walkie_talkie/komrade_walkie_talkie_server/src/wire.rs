@@ -154,6 +154,9 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
             mail::Reaches::Me => wire::Reaches::Me,
             mail::Reaches::Session(session) => wire::Reaches::Session { session },
             mail::Reaches::SessionEnded(session) => wire::Reaches::SessionEnded { session },
+            mail::Reaches::SessionWithoutAddress(session) => {
+                wire::Reaches::SessionWithoutAddress { session }
+            }
             mail::Reaches::NobodyYet => wire::Reaches::NobodyYet,
         },
     }

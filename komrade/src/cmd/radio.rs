@@ -623,22 +623,28 @@ fn sent_line(sent: &Sent) -> String {
         ..
     } = sent;
     if let Some(question) = closes {
-        let ended = match reaches {
+        let who_reads = match reaches {
             Reaches::SessionEnded { .. } => {
                 " That session ended, so the user alone can read the answer."
             }
-            Reaches::Me | Reaches::Session { .. } | Reaches::NobodyYet => "",
+            Reaches::SessionWithoutAddress { .. } => {
+                " That session has no address now, and finds the answer once it has one again."
+            }
+            Reaches::Me | Reaches::Session { .. } | Reaches::NobodyYet | Reaches::Unknown => "",
         };
-        return format!("Answered {question} with {id}, to {to}.{ended} Over and out.");
+        return format!("Answered {question} with {id}, to {to}.{who_reads} Over and out.");
     }
     match reaches {
-        Reaches::Me => format!("Sent to {to}: {id}. Over."),
+        Reaches::Me | Reaches::Unknown => format!("Sent to {to}: {id}. Over."),
         Reaches::Session { .. } => {
             format!("Sent to {to}: {id}, which is read when that session checks its mail. Over.")
         }
         Reaches::SessionEnded { .. } => {
             format!("Sent to {to}: {id}. That session ended, so the user alone can read it. Over.")
         }
+        Reaches::SessionWithoutAddress { .. } => format!(
+            "Sent to {to}: {id}. That session has no address now, and finds it once it has one again. Over."
+        ),
         Reaches::NobodyYet => {
             format!("Sent to {to}: {id}. Nobody works there yet, so it waits. Over.")
         }
@@ -958,6 +964,12 @@ mod tests {
             sent_line(&answered(Reaches::SessionEnded { session: session() })),
             "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. That session ended, so the user alone can \
              read the answer. Over and out."
+        );
+        let without = Reaches::SessionWithoutAddress { session: session() };
+        assert_eq!(
+            sent_line(&answered(without)),
+            "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. That session has no address now, and \
+             finds the answer once it has one again. Over and out."
         );
         let later = sent(
             "claude@kp/api",
@@ -1448,6 +1460,7 @@ mod tests {
                         sessions: [("claude".parse().unwrap(), "a1b2c3d4".into())].into(),
                     }]),
                 }],
+                without_address: BTreeSet::new(),
             })
         }
     }

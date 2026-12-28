@@ -157,6 +157,8 @@ A question is open until it has an answer.
   A later answer is still delivered, and wakes the asker again.
 - **An answer to a session that ended closes the question too.**
   It stays kept, for me alone to read, and whoever answered is told so.
+  A session ended when its record is gone.
+  One that is there and has no address at the moment is said to have none, and finds the answer once it has one again.
   When the workspace of the asker ended, nobody waits there, and the answer is refused.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).

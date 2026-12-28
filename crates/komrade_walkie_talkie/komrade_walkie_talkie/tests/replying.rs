@@ -235,6 +235,38 @@ async fn an_answer_to_a_session_that_ended_closes_the_question_and_says_who_read
 }
 
 #[tokio::test]
+async fn a_session_without_an_address_is_not_said_to_have_ended_and_finds_its_answer() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    // Its place is not kept yet, or another session was given its name.
+    let api = &mut workspaces(&mut mail)[0].sessions;
+    let id = api.remove(&"claude".parse().unwrap()).unwrap();
+    let book = mail.addresses.as_mut().unwrap();
+    book.without_address.insert(id.clone());
+    let reply = replying("1", 1, "On main.");
+
+    let sent = mail.reply(agent(MAIN), reply.clone()).await.unwrap();
+    assert_eq!(
+        sent.reaches,
+        Reaches::SessionWithoutAddress(API.parse().unwrap())
+    );
+    assert_eq!(sent.closes, Some(message_id(1)));
+
+    mail.addresses.as_mut().unwrap().without_address.clear();
+    let ended = mail.reply(agent(MAIN), reply).await.unwrap();
+    assert_eq!(ended.reaches, Reaches::SessionEnded(API.parse().unwrap()));
+
+    let api = &mut workspaces(&mut mail)[0].sessions;
+    api.insert("worker".parse().unwrap(), id.clone());
+    let again = Actor::Session {
+        id,
+        address: Some("worker@kp/0.19/api".parse().unwrap()),
+    };
+    let checked = mail.check(again, checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [2]);
+}
+
+#[tokio::test]
 async fn nothing_is_sent_to_a_workspace_that_ended_or_is_not_known_now() {
     let mut mail = Mail::new();
     let far = "claude@far/login";

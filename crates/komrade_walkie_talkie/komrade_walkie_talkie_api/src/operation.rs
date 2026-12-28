@@ -166,8 +166,15 @@ pub enum Reaches {
     SessionEnded {
         session: SessionAddress,
     },
+    /// The session that it is for has no address now, and reads its mail once it has one again.
+    SessionWithoutAddress {
+        session: SessionAddress,
+    },
     /// It is for a workspace in which no session gets its mail yet, so it waits.
     NobodyYet,
+    /// Somebody that a later version tells of. The message was sent all the same.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why nothing was sent now.

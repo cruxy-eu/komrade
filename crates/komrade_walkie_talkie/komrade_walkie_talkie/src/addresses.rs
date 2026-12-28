@@ -14,6 +14,8 @@ use crate::message::Holder;
 pub struct AddressBook {
     pub me: KomradeName,
     pub projects: Vec<KnownProject>,
+    /// The sessions that are there and have no address now. Each reads its mail once it has one again.
+    pub without_address: BTreeSet<SessionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,16 @@ impl std::fmt::Display for Ended {
             Self::Removed => "removed",
         })
     }
+}
+
+/// Whether a session gets its mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionStands {
+    AtAnAddress,
+    /// It is there, and reads nothing until it has an address again.
+    WithoutAddress,
+    Ended,
+    NotKnown,
 }
 
 /// Why a typed address means nobody that mail can be sent to.
@@ -260,8 +272,8 @@ impl AddressBook {
         })
     }
 
-    /// What `holder` is called now, or else the address that they had `last` when their session ended in a workspace that
-    /// is there.
+    /// What `holder` is called now, or else the address that they had `last`, when their session ended or has none
+    /// now, in a workspace that is there.
     ///
     /// # Errors
     ///
@@ -277,9 +289,20 @@ impl AddressBook {
         }
     }
 
-    /// Whether `holder` is a session that ended, which was called `last` in a workspace that is there.
-    pub(crate) fn has_ended(&self, holder: &Holder, last: &Address) -> bool {
-        self.address_of(holder).is_none() && self.place(&last.to_string(), None).is_ok()
+    /// How the session `id` stands, which was called `last`.
+    pub(crate) fn standing_of(&self, id: &SessionId, last: &SessionAddress) -> SessionStands {
+        let holder = Holder::Session { id: id.clone() };
+        if self.address_of(&holder).is_some() {
+            return SessionStands::AtAnAddress;
+        }
+        if self.without_address.contains(id) {
+            return SessionStands::WithoutAddress;
+        }
+        // It ended for certain only when the workspace that it was in is known.
+        match self.place(&last.to_string(), None) {
+            Ok(_) => SessionStands::Ended,
+            Err(_) => SessionStands::NotKnown,
+        }
     }
 
     /// The address that `typed` writes in full, by the name of its project and not by an alias, whether there is

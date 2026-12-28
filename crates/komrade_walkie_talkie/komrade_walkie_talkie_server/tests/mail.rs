@@ -84,6 +84,7 @@ fn book() -> AddressBook {
             aliases: BTreeSet::new(),
             workspaces: KnownWorkspaces::Read(vec![workspace("kp/api"), workspace("kp/main")]),
         }],
+        without_address: BTreeSet::new(),
     }
 }
 

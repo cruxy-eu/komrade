@@ -8,7 +8,7 @@ use komrade_kernel::{
     Address, MailMark, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
 };
 
-use crate::addresses::{AddressBook, AddressesError, FindAddressError};
+use crate::addresses::{AddressBook, AddressesError, FindAddressError, SessionStands};
 use crate::contracts::{
     Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStoreError,
     NewMessage,
@@ -1290,13 +1290,16 @@ fn is_the_same_reply(before: &Message, reply: &ReplyToMessage) -> bool {
 /// What is answered about `message`, by the `addresses` of now.
 fn sent(message: &Message, addresses: &AddressBook) -> Sent {
     let sent = sent_to_whoever_was_there(message);
-    match sent.reaches {
-        Reaches::Session(session) if addresses.has_ended(&message.holder, &message.to) => Sent {
-            reaches: Reaches::SessionEnded(session),
-            ..sent
-        },
-        _ => sent,
-    }
+    let (Reaches::Session(session), Holder::Session { id }) = (&sent.reaches, &message.holder)
+    else {
+        return sent;
+    };
+    let reaches = match addresses.standing_of(id, session) {
+        SessionStands::AtAnAddress | SessionStands::NotKnown => return sent,
+        SessionStands::WithoutAddress => Reaches::SessionWithoutAddress(session.clone()),
+        SessionStands::Ended => Reaches::SessionEnded(session.clone()),
+    };
+    Sent { reaches, ..sent }
 }
 
 /// What is answered about `message` when nobody knows whether its recipient is still there.

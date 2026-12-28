@@ -188,9 +188,11 @@ impl SessionsContext for DevSessions {
         })
     }
 
-    async fn addresses(&self) -> Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError> {
+    async fn addresses(
+        &self,
+    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
         let addresses = self.seeded.iter();
-        let addresses = addresses.filter_map(|it| Some((address_of(it)?, it.id.clone())));
+        let addresses = addresses.map(|it| (it.id.clone(), address_of(it)));
         Ok(addresses.collect())
     }
 

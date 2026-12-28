@@ -133,6 +133,8 @@ pub enum Reaches {
     Session(SessionAddress),
     /// The session that it is for ended, so I alone can read it.
     SessionEnded(SessionAddress),
+    /// The session that it is for has no address now, and reads its mail once it has one again.
+    SessionWithoutAddress(SessionAddress),
     /// It is for a workspace, in which no session gets its mail.
     NobodyYet,
 }

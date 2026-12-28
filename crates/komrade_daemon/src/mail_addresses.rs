@@ -1,6 +1,6 @@
 //! Which addresses there are: what the fleet, the workspaces and the sessions know, as the mail asks for it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use komrade_control_server::FeatureServer;
@@ -41,7 +41,7 @@ impl Addresses for AddressesHere {
             None => None,
         };
         let tree = tree.ok_or_else(|| not_running("feature `workspaces`"))?;
-        let mut known = known_workspaces(&tree.state, sessions);
+        let (mut known, without_address) = known_workspaces(&tree.state, sessions);
         let projects = hub_projects(&directory).into_iter().map(|project| {
             let workspaces = known.remove(&project.name);
             KnownProject {
@@ -54,6 +54,7 @@ impl Addresses for AddressesHere {
         Ok(AddressBook {
             me: directory.me().clone(),
             projects: projects.collect(),
+            without_address,
         })
     }
 }
@@ -64,15 +65,21 @@ fn being_read() -> KnownWorkspaces {
     }
 }
 
-/// The workspaces of each project of `tree`, each with those of `sessions` that are in it.
+/// The workspaces of each project of `tree`, each with those of `sessions` that are in it, and those that are nowhere now.
 fn known_workspaces(
     tree: &Tree,
-    sessions: BTreeMap<SessionAddress, SessionId>,
-) -> BTreeMap<ProjectName, KnownWorkspaces> {
+    sessions: BTreeMap<SessionId, Option<SessionAddress>>,
+) -> (BTreeMap<ProjectName, KnownWorkspaces>, BTreeSet<SessionId>) {
     let mut within = BTreeMap::<_, BTreeMap<_, _>>::new();
-    for (address, id) in sessions {
-        let names = within.entry(address.workspace).or_default();
-        names.insert(address.session, id);
+    let mut without_address = BTreeSet::new();
+    for (id, address) in sessions {
+        match address {
+            Some(address) => {
+                let names = within.entry(address.workspace).or_default();
+                names.insert(address.session, id);
+            }
+            None => drop(without_address.insert(id)),
+        }
     }
     let known = |project: &ProjectTree| match &project.status {
         ProjectStatus::Ready => {
@@ -87,7 +94,14 @@ fn known_workspaces(
     };
     let mut known = known;
     let projects = tree.projects.iter();
-    projects.map(|it| (it.name.clone(), known(it))).collect()
+    let known: BTreeMap<_, _> = projects.map(|it| (it.name.clone(), known(it))).collect();
+    // The sessions hear of a new workspace before the tree has it. Of one that was not read, nothing is said here.
+    for (workspace, sessions) in within {
+        if let Some(KnownWorkspaces::Read(_)) = known.get(&workspace.project) {
+            without_address.extend(sessions.into_values());
+        }
+    }
+    (known, without_address)
 }
 
 fn list(
@@ -165,10 +179,23 @@ mod tests {
             "outside": [],
         }))
         .unwrap();
-        let sessions = ["claude@kp/0.19/api", "shell@kp/0.19/api", "claude@kp/torn"];
+        let sessions = [
+            "claude@kp/0.19/api",
+            "shell@kp/0.19/api",
+            "claude@kp/torn",
+            "claude@kp/not-listed-yet",
+            "claude@gmq/being-read",
+        ];
 
-        let sessions = sessions.map(|it| (it.parse().unwrap(), format!("the ID of {it}").into()));
-        let known = known_workspaces(&tree, sessions.into());
+        let id = |of: &str| SessionId::from(format!("the ID of {of}"));
+        let sessions = sessions.map(|it| (id(it), Some(it.parse().unwrap())));
+        let mut sessions = BTreeMap::from(sessions);
+        sessions.insert(id("a free one"), None);
+
+        let (known, without_address) = known_workspaces(&tree, sessions);
+
+        let nowhere = ["a free one", "claude@kp/not-listed-yet"];
+        assert_eq!(without_address, nowhere.map(id).into());
 
         let is_not_read = |project: &str| {
             matches!(

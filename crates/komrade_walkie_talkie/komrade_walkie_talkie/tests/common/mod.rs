@@ -73,6 +73,7 @@ pub fn book() -> AddressBook {
                 ]),
             ),
         ],
+        without_address: BTreeSet::new(),
     }
 }
 

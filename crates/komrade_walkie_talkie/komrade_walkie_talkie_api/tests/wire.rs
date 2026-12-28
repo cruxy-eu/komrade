@@ -226,6 +226,21 @@ fn an_answer_has_the_whole_address_and_who_reads_it() {
         &sent("kp/api", Reaches::NobodyYet),
         json("kp/api", json!({ "state": "nobody-yet" })),
     );
+    travels(
+        &sent(
+            "claude@kp/api",
+            Reaches::SessionWithoutAddress {
+                session: "claude@kp/api".parse().unwrap(),
+            },
+        ),
+        json(
+            "claude@kp/api",
+            json!({ "state": "session-without-address", "session": "claude@kp/api" }),
+        ),
+    );
+    let later = json("kp/api", json!({ "state": "a-crowd", "of": 7 }));
+    let read: Sent = serde_json::from_value(later).expect("it says that it was sent");
+    assert_eq!(read, sent("kp/api", Reaches::Unknown));
     let ended = Reaches::SessionEnded {
         session: "claude@kp/api".parse().unwrap(),
     };
