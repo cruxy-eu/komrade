@@ -176,13 +176,14 @@ A question is open until it has an answer.
 - **An answer to a session that ended closes the question too.**
   It stays kept, for me alone to read, and whoever answered is told so.
   A session ended when its record is gone.
-  One that is there and has no address at the moment is said to have none, and finds the answer once it has one again.
+  One that is there and has no address at the moment, as while its project is not declared, is said to have none, and finds the answer once it has one again.
   When the workspace of the asker ended, the answer is refused.
 - **A question waits for as long as the session that asked is there.**
   Once that session ended, or its workspace did, the question is in no list of what waits.
   Whoever has it can still read it.
   A session whose record cannot be read did not end, so its question goes on waiting, until its workspace ended.
   When its project was removed, the question of a session that goes on waits, and that of one that ended does not.
+  With a damaged record and a removed project it waits too, because the session may run.
 - **An escalation waits until I read it**, also when whoever sent it ended: it wants me to act, and not to answer.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
