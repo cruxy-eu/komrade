@@ -346,20 +346,22 @@ async fn write(
 ) -> Over {
     let mut next = first.map(Asked::View);
     loop {
-        let asked = match next.take() {
-            Some(first) => first,
+        let now = match next.take() {
+            Some(now) => now,
             None => match asked.recv().await {
-                Some(asked) => asked,
+                Some(now) => now,
                 None => {
                     writer.close().await;
                     return Over::LetGo;
                 }
             },
         };
-        let written = match asked {
+        let written = match now {
             Asked::View(view) => {
-                *latest = view;
-                writer.change_view(&view).await
+                let (last, after) = last_of(view, asked);
+                *latest = last;
+                next = after;
+                writer.change_view(&last).await
             }
             Asked::Write(bytes) => writer.write(&bytes).await,
         };
@@ -367,6 +369,21 @@ async fn write(
             return std::future::pending().await;
         }
     }
+}
+
+/// The last of `view` and those that wait right after it, and what the window asks next when that waits too. Each move of
+/// a line between two panes asks for one, and a daemon that is slow would draw them all one after the other.
+fn last_of(
+    mut view: TerminalView,
+    asked: &mut from_the_window::UnboundedReceiver<Asked>,
+) -> (TerminalView, Option<Asked>) {
+    while let Ok(next) = asked.try_recv() {
+        match next {
+            Asked::View(later) => view = later,
+            Asked::Write(_) => return (view, Some(next)),
+        }
+    }
+    (view, None)
 }
 
 /// Waits until the window lets go, and keeps the `latest` view that it asked for meanwhile. What I type is dropped.
@@ -435,6 +452,33 @@ fn ended(end: TerminalEnd) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_the_sizes_that_wait_after_each_other_the_last_one_counts_and_what_i_typed_keeps_its_place()
+     {
+        let (asks, mut asked) = from_the_window::unbounded_channel();
+        let of = |columns| {
+            let size = Size::new(columns, 24).expect("a size");
+            view(size, SizeWeight::Decides)
+        };
+        let typed = || Asked::Write(b"x".to_vec());
+        for next in [
+            Asked::View(of(81)),
+            Asked::View(of(82)),
+            typed(),
+            Asked::View(of(83)),
+        ] {
+            asks.send(next).expect("it is heard");
+        }
+
+        let (view, next) = last_of(of(80), &mut asked);
+        assert_eq!(view, of(82));
+        assert!(matches!(next, Some(Asked::Write(_))));
+
+        let (view, next) = last_of(view, &mut asked);
+        assert_eq!(view, of(83));
+        assert!(next.is_none());
+    }
 
     #[test]
     fn a_stream_that_breaks_off_again_and_again_is_opened_ever_later_until_one_stays_open() {

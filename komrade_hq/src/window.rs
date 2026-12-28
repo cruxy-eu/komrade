@@ -582,6 +582,8 @@ impl HqWindow {
         if keystroke.key == "escape" && self.hand.let_go() {
             let let_go = Command::Shell(ShellCommand::Drag(DragCommand::LetGo));
             self.command(let_go, window, cx);
+            // While I hold it on, the session does not hear of it.
+            self.pressed_in = Focus::Commands;
             return true;
         }
         if !(self.is_held)() {
@@ -813,8 +815,9 @@ impl Render for HqWindow {
                 });
             });
         let sides = self.sides(window);
-        self.hand.forget_the_tabs();
         let view = self.hq.view();
+        let row = view.tabs.open.map(|open| &open.row);
+        self.hand.draws_the_tabs_of(row);
         let around = Around {
             connection: view.connection,
             as_of: view.as_of,
@@ -2041,22 +2044,6 @@ mod tests {
             cx.update(|_, cx| hq.read(cx).hq.view().tabs.dragged.is_some())
         };
 
-        // A press that hardly moves is a click.
-        cx.simulate_mouse_down(codex, left, no_keys);
-        cx.simulate_mouse_move(codex + point(px(3.), px(3.)), left, no_keys);
-        assert!(!is_dragged(&mut cx));
-        cx.simulate_mouse_up(codex, left, no_keys);
-
-        let at_the_right = point(px(1100.), px(450.));
-        cx.simulate_mouse_down(codex, left, no_keys);
-        cx.simulate_mouse_move(at_the_right, left, no_keys);
-        assert!(is_dragged(&mut cx));
-        cx.simulate_keystrokes("escape");
-        assert!(!is_dragged(&mut cx));
-        cx.simulate_mouse_up(at_the_right, left, no_keys);
-        assert_eq!(tabs_by_pane(&hq, &mut cx), before);
-
-        // Back where it was, it stays, and that is no click on it either.
         let front = |cx: &mut VisualTestContext| {
             cx.run_until_parked();
             cx.update(|_, cx| {
@@ -2065,6 +2052,38 @@ mod tests {
                 tabs.find(|it| it.in_front).map(|it| it.name.to_owned())
             })
         };
+
+        // A press that hardly moves is a click.
+        assert_ne!(front(&mut cx).as_deref(), Some("codex"));
+        cx.simulate_mouse_down(codex, left, no_keys);
+        cx.simulate_mouse_move(codex + point(px(3.), px(3.)), left, no_keys);
+        assert!(!is_dragged(&mut cx));
+        cx.simulate_mouse_up(codex, left, no_keys);
+        assert_eq!(front(&mut cx).as_deref(), Some("codex"));
+
+        let at_the_right = point(px(1100.), px(450.));
+        cx.simulate_mouse_down(codex, left, no_keys);
+        cx.simulate_mouse_move(at_the_right, left, no_keys);
+        assert!(is_dragged(&mut cx));
+        // I typed in the session last, and it does not hear of the esc that I still hold.
+        cx.simulate_input("y");
+        cx.simulate_keystrokes("escape");
+        assert!(!is_dragged(&mut cx));
+        let text = "\u{1b}".to_owned();
+        let typed = TerminalInput::Typed { text };
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, _| {
+                assert_eq!(hq.hq.focus(), Focus::Session);
+                hq.is_held = || true;
+                assert!(hq.is_left_over(&typed));
+                hq.is_held = || false;
+                assert!(!hq.is_left_over(&typed), "I pressed it again");
+            });
+        });
+        cx.simulate_mouse_up(at_the_right, left, no_keys);
+        assert_eq!(tabs_by_pane(&hq, &mut cx), before);
+
+        // Back where it was, it stays, and that is no click on it either.
         let first = bounds(&before[0][0], &mut cx).center();
         click(&mut cx, first, 1);
         let in_front = front(&mut cx);
@@ -2077,7 +2096,8 @@ mod tests {
 
         cx.simulate_mouse_down(codex, left, no_keys);
         cx.simulate_mouse_move(at_the_right, left, no_keys);
-        cx.simulate_mouse_up(at_the_right, left, no_keys);
+        // As it comes up with ⌃ down.
+        cx.simulate_mouse_up(at_the_right, MouseButton::Right, no_keys);
         assert!(!is_dragged(&mut cx));
         let after = tabs_by_pane(&hq, &mut cx);
         assert_eq!(after.len(), 2);

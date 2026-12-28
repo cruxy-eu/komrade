@@ -399,7 +399,7 @@ The main area is one pane, until I split it.
 A pane has tabs of its own, and shows one of them.
 
 - **Tabs can be dragged**: to another place in the row, to another pane, or to an edge of a pane, where they make a new pane.
-  While I drag, the place where the tab would land is drawn.
+  While I drag, the place where the tab would land is drawn, unless everything would stand as it stands.
   At the left, right or bottom edge of the whole main area it makes a pane beside all the others.
   In the middle of another pane it comes after the tabs that are there.
   The tab that I let go of is in front, and has the keys.

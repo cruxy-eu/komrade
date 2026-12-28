@@ -7,12 +7,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    Bounds, CursorStyle, DispatchPhase, Div, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Stateful, canvas, div, point, prelude::*, px,
+    Bounds, BoxShadow, CursorStyle, DispatchPhase, Div, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Stateful, black, canvas, div, point, prelude::*, px,
 };
 use komrade_hq_shell::{
-    Direction, DragCommand, DraggedTab, LandsAt, LineView, PanePlace, Pointer, ShellCommand, Tab,
-    TabPlace,
+    Direction, DragCommand, DraggedTab, LandsAt, LineView, PanePlace, Pointer, RowId, ShellCommand,
+    Tab, TabPlace,
 };
 use komrade_hq_theme::{Icon, Theme};
 
@@ -34,6 +34,8 @@ pub(crate) struct Hand {
     /// Whether the last press became a drag. Letting go of it over the same tab is no click.
     dragged: Cell<bool>,
     tabs: RefCell<Vec<(Tab, Bounds<Pixels>)>>,
+    /// The workspace that those are of.
+    row: RefCell<Option<RowId>>,
 }
 
 struct Held {
@@ -44,13 +46,19 @@ struct Held {
 
 #[derive(Clone)]
 enum Grip {
-    Tab(Tab),
+    /// A tab of the workspace at `row`: another one may have the same.
+    Tab {
+        row: RowId,
+        tab: Tab,
+    },
     Line(LineView),
 }
 
 impl Hand {
     pub(super) fn grab_the_tab(&self, tab: Tab, from: Point<Pixels>) {
-        self.grab(Grip::Tab(tab), from);
+        if let Some(row) = self.row.borrow().clone() {
+            self.grab(Grip::Tab { row, tab }, from);
+        }
     }
 
     fn grab(&self, what: Grip, from: Point<Pixels>) {
@@ -74,9 +82,10 @@ impl Hand {
             .is_some_and(|held| matches!(&held.what, Grip::Line(it) if it.id == line.id))
     }
 
-    /// The window is drawn anew, and each tab says where.
-    pub(crate) fn forget_the_tabs(&self) {
+    /// The window is drawn anew, with the tabs of the workspace at `row`, and each tab says where.
+    pub(crate) fn draws_the_tabs_of(&self, row: Option<&RowId>) {
         self.tabs.borrow_mut().clear();
+        *self.row.borrow_mut() = row.cloned();
     }
 
     pub(super) fn tab_is_at(&self, tab: Tab, bounds: Bounds<Pixels>) {
@@ -97,7 +106,7 @@ impl Hand {
     fn moves(&self, to: Point<Pixels>, left: Pixels) -> Option<DragCommand> {
         let mut held = self.held.borrow_mut();
         let held = held.as_mut()?;
-        let is_a_tab = matches!(held.what, Grip::Tab(_));
+        let is_a_tab = matches!(held.what, Grip::Tab { .. });
         if is_a_tab && !held.drags && (to - held.from).magnitude() < DRAGS_FROM {
             return None;
         }
@@ -110,7 +119,7 @@ impl Hand {
         };
         Some(match &held.what {
             Grip::Line(line) => DragCommand::Line { line: line.id, at },
-            Grip::Tab(tab) => {
+            Grip::Tab { row, tab } => {
                 let tabs = self.tabs.borrow();
                 let tabs = tabs.iter().map(|(tab, bounds)| TabPlace {
                     tab: tab.clone(),
@@ -118,6 +127,7 @@ impl Hand {
                     width: f32::from(bounds.size.width) as u32,
                 });
                 DragCommand::Tab {
+                    row: row.clone(),
                     tab: tab.clone(),
                     at,
                     tabs: tabs.collect(),
@@ -143,7 +153,7 @@ pub(crate) fn follow_the_mouse(
                 .as_ref()
                 .and_then(|held| match &held.what {
                     Grip::Line(line) => Some(cursor_of(line)),
-                    Grip::Tab(_) => None,
+                    Grip::Tab { .. } => None,
                 });
             if let Some(cursor) = cursor {
                 window.set_window_cursor_style(cursor);
@@ -167,10 +177,9 @@ pub(crate) fn follow_the_mouse(
                 }
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture
-                    && event.button == MouseButton::Left
-                    && hand.let_go()
-                {
+                // With ⌃ down the left button comes up as the right one.
+                let is_it = matches!(event.button, MouseButton::Left | MouseButton::Right);
+                if phase == DispatchPhase::Capture && is_it && hand.let_go() {
                     run(ShellCommand::Drag(DragCommand::Drop), window, cx);
                 }
             });
@@ -255,10 +264,24 @@ pub(crate) fn dragged(tab: &DraggedTab<'_>, theme: &Theme) -> Div {
         ),
     });
     let next_to_the_mouse = point(px(tab.at.x as f32 + 10.), px(tab.at.y as f32 + 8.));
+    // The icon of an agent is a little smaller, in a box of its own, as it is in the list.
     let icon = match tab.tab {
-        Tab::Session(_) => Icon::Session,
-        Tab::Changes => Icon::File,
+        Tab::Session(_) => div()
+            .size(px(18.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::Session.in_colour(theme.muted).size(px(14.)))
+            .into_any_element(),
+        Tab::Changes => Icon::File
+            .in_colour(theme.text)
+            .size(px(16.))
+            .into_any_element(),
     };
+    // Its border is around it, and takes nothing of its height. A blur is half as wide here as CSS writes it.
+    let border = BoxShadow::new(px(0.), px(0.), theme.line_2).spread_radius(px(1.));
+    let shadow = BoxShadow::new(px(0.), px(10.), black().opacity(0.55)).blur_radius(px(13.));
     let ghost = div()
         .absolute()
         .left(next_to_the_mouse.x)
@@ -270,11 +293,9 @@ pub(crate) fn dragged(tab: &DraggedTab<'_>, theme: &Theme) -> Div {
         .px(px(12.))
         .rounded(px(7.))
         .bg(theme.select)
-        .border_1()
-        .border_color(theme.line_2)
-        .shadow_lg()
+        .shadow(vec![shadow, border])
         .whitespace_nowrap()
-        .child(icon.in_colour(theme.text).size(px(14.)))
+        .child(icon)
         .child(tab.name.to_owned());
     div().absolute().size_0().children(lands).child(ghost)
 }

@@ -309,6 +309,29 @@ impl Node {
         }
     }
 
+    /// The tabs of all its panes, as the one row that folded panes have.
+    fn tabs(&self) -> Vec<&Tab> {
+        self.panes()
+            .into_iter()
+            .flat_map(|pane| &pane.tabs)
+            .collect()
+    }
+
+    /// How its panes stand, whatever room each of them has.
+    fn arranged(&self) -> Arranged<'_> {
+        let split = match self {
+            Self::Pane(pane) => return Arranged::Pane(&pane.tabs),
+            Self::Split(split) => split,
+        };
+        let sides = [&split.first, &split.second].into_iter();
+        let sides = sides.flat_map(|side| match side.arranged() {
+            // Three next to each other look the same, whichever two of them were split first.
+            Arranged::Split(direction, sides) if direction == split.direction => sides,
+            other => vec![other],
+        });
+        Arranged::Split(split.direction, sides.collect())
+    }
+
     fn has(&self, id: PaneId) -> bool {
         self.panes().iter().any(|pane| pane.id == id)
     }
@@ -434,6 +457,13 @@ impl Node {
             }
         }
     }
+}
+
+/// How panes stand next to each other and over each other.
+#[derive(Debug, PartialEq, Eq)]
+enum Arranged<'a> {
+    Pane(&'a [Tab]),
+    Split(Direction, Vec<Arranged<'a>>),
 }
 
 /// Where each pane is drawn, and each line between two.
@@ -587,10 +617,7 @@ impl Panes {
     /// The tabs in the row of this pane: those of all of them while they are folded.
     pub fn row_of(&self, id: PaneId, room: Room) -> Vec<&Tab> {
         match self.is_folded(room) {
-            true => {
-                let panes = self.root.panes().into_iter();
-                panes.flat_map(|pane| &pane.tabs).collect()
-            }
+            true => self.root.tabs(),
             false => {
                 let pane = self.pane(id).into_iter();
                 pane.flat_map(|pane| &pane.tabs).collect()
@@ -789,7 +816,7 @@ impl Panes {
             let beside_all = self.beside_all(at, room);
             beside_all.or_else(|| self.in_the_pane(pane, place, at, room))?
         };
-        self.may_land(tab, &landing.0).then_some(landing)
+        self.may_land(tab, &landing.0, room).then_some(landing)
     }
 
     fn in_the_row(
@@ -881,25 +908,27 @@ impl Panes {
         })
     }
 
-    /// Whether the panes are others once `tab` landed there.
-    fn may_land(&self, tab: &Tab, landing: &Landing) -> bool {
-        let holder = self.holder_of(tab).and_then(|id| self.pane(id));
-        let Some(from) = holder else {
+    /// Whether I see the tabs in another order, or in other panes, once `tab` landed there.
+    fn may_land(&self, tab: &Tab, landing: &Landing, room: Room) -> bool {
+        let Some(from) = self.holder_of(tab).and_then(|id| self.pane(id)) else {
             return false;
         };
         let is_alone = from.tabs.len() == 1;
-        match landing {
-            Landing::InTheRow { pane, before } => {
-                let is = from.place_of(tab);
-                let before = match before {
-                    Some(before) => from.place_of(before),
-                    None => Some(from.tabs.len()),
-                };
-                *pane != from.id || (before != is && before != is.map(|is| is + 1))
-            }
-            Landing::InThePane(pane) => *pane != from.id,
-            Landing::Beside { pane, .. } => !is_alone || *pane != from.id,
-            Landing::BesideAll(_) => !is_alone || matches!(self.root, Node::Split(_)),
+        let stays = match landing {
+            Landing::InTheRow { before, .. } => before.as_ref() == Some(tab),
+            Landing::InThePane(pane) => *pane == from.id,
+            Landing::Beside { pane, .. } => is_alone && *pane == from.id,
+            Landing::BesideAll(_) => false,
+        };
+        if stays {
+            return false;
+        }
+        let mut after = self.clone();
+        after.put(tab.clone(), landing.clone(), PaneId::default());
+        // One row has the tabs of all panes while they are folded, and does not say whose they are.
+        match self.is_folded(room) {
+            true => after.root.tabs() != self.root.tabs(),
+            false => after.root.arranged() != self.root.arranged(),
         }
     }
 
@@ -924,22 +953,29 @@ impl Panes {
         room: Room,
         new: PaneId,
     ) -> bool {
-        let Some((landing, _)) = self.landing(&tab, at, tabs, room) else {
-            return false;
-        };
+        let landing = self.landing(&tab, at, tabs, room);
+        let lands = landing.is_some();
+        if let Some((landing, _)) = landing {
+            self.put(tab, landing, new);
+        }
+        lands
+    }
+
+    /// Takes `tab` from where it is to where it lands, and goes there.
+    fn put(&mut self, tab: Tab, landing: Landing, new: PaneId) {
         self.remove(&tab);
         let (pane, before) = match landing {
             Landing::InTheRow { pane, before } => (pane, before),
             Landing::InThePane(pane) => (pane, None),
             Landing::Beside { pane, way } => {
                 self.put_in_a_pane(tab, new, |root, it| root.with_a_pane(it, pane, way));
-                return true;
+                return;
             }
             Landing::BesideAll(way) => {
                 let beside =
                     |root, it| Node::Split(Box::new(Split::with(Node::Pane(it), root, way)));
                 self.put_in_a_pane(tab, new, beside);
-                return true;
+                return;
             }
         };
         self.at = pane;
@@ -949,7 +985,6 @@ impl Panes {
                 .insert(before.unwrap_or(pane.tabs.len()), tab.clone());
             pane.front = Some(tab);
         }
-        true
     }
 
     /// Draws the line `line` at `at`, or as near to it as the panes on both sides allow.

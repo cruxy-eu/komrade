@@ -111,8 +111,10 @@ pub enum TabCommand {
 /// What I do with the mouse held down on a tab, or on the line between two panes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DragCommand {
-    /// Hold this tab at `at`, over the tabs that are drawn at `tabs`.
+    /// Hold this tab of the workspace at `row` at `at`, over the tabs that are drawn at `tabs`. It does nothing once
+    /// another workspace is open.
     Tab {
+        row: RowId,
         tab: Tab,
         at: Pointer,
         tabs: Vec<TabPlace>,
@@ -673,7 +675,11 @@ impl AllTabs {
         let nothing = (Vec::new(), KeysGo::Nowhere);
         let room = self.room;
         match command {
-            DragCommand::Tab { tab, at, tabs } => self.dragged = Some(Dragged { tab, at, tabs }),
+            DragCommand::Tab { row, tab, at, tabs } => {
+                if self.open.as_ref().is_some_and(|open| open.row == row) {
+                    self.dragged = Some(Dragged { tab, at, tabs });
+                }
+            }
             DragCommand::LetGo => self.dragged = None,
             DragCommand::Line { line, at } => {
                 if let Some((_, panes)) = self.shown_mut() {
