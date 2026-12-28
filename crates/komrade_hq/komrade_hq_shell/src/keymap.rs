@@ -6,8 +6,12 @@
 /// Where the keys go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// The window: a key is a command.
+    /// The list, where they start: a key is a command.
     Commands,
+    /// The main area, on Changes or with no tab: a key is a command too.
+    Tab,
+    /// The main area, on a session: every key without `⌘` is typed into it.
+    Session,
     /// A text field: a key is text, but for the ones that leave the field.
     Text,
     /// What is open over the window, the palette, a dialog or the list of every key: it has them until it closes.

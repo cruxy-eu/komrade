@@ -23,6 +23,9 @@ use crate::window::{Feed, HqWindow, KeptIn};
 /// for the change of the row that the keys selected.
 const SETTLES_IN: Duration = Duration::from_secs(2);
 
+/// Longer than a tile is selected before its terminal is attached to.
+const ATTACHES_IN: Duration = Duration::from_secs(1);
+
 /// Why the window was not drawn into an image.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DrawError {
@@ -87,6 +90,7 @@ pub fn draw(
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .map_err(not_drawn)?;
     cx.run_until_parked();
+    attach(&mut cx, follows_a_daemon);
 
     for command in commands {
         cx.update_window(window, |_, window, cx| {
@@ -111,6 +115,7 @@ pub fn draw(
         std::thread::sleep(SETTLES_IN);
         cx.run_until_parked();
     }
+    attach(&mut cx, follows_a_daemon);
     for command in then {
         cx.update_window(window, |_, window, cx| {
             hq.update(cx, |hq, cx| hq.command(command, window, cx));
@@ -125,6 +130,16 @@ pub fn draw(
         .or_raise(|| DrawError::NotWritten { into: into.clone() })?;
     tracing::info!("the window is drawn into {}", into.display());
     Ok(())
+}
+
+/// Lets the time pass after which the window attaches to the terminal in front, and has that drawn.
+fn attach(cx: &mut HeadlessAppContext, follows_a_daemon: bool) {
+    cx.advance_clock(ATTACHES_IN);
+    cx.run_until_parked();
+    if follows_a_daemon {
+        std::thread::sleep(SETTLES_IN);
+        cx.run_until_parked();
+    }
 }
 
 /// What gpui says went wrong is no error that can be carried along, so it is logged where it happened.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use komrade_hq_shell::{ChangeRef, RowId, Timestamp};
+use komrade_hq_shell::{ChangeRef, OpenWorkspace, RowId, SessionName, Timestamp, WorkspaceKind};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, Group, Inbox, ReadState, Row, Source, SourceStatus,
@@ -22,8 +22,11 @@ use crate::words;
 /// The list as the window shows it, and what it says of the selected row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
-    /// The session of the selected row, which `T` opens.
-    pub session: Option<SessionView>,
+    /// What the main area is about: the selected tile, with its sessions. One that left the inbox by itself is so for
+    /// a moment more, because it may be on its way back.
+    pub main: Option<OpenWorkspace>,
+    /// The row that each session is at, also of the ones that are not listed.
+    pub sessions_at: BTreeMap<SessionId, RowId>,
     /// How many repositories the selected tile has to go through. One that is the row of the one it has counts none.
     pub repositories: usize,
     pub filter: Filter,
@@ -281,14 +284,6 @@ pub enum ChecksMark {
     NoChecks,
 }
 
-/// A session of a row, which a click or `T` opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionView {
-    pub id: SessionId,
-    /// The name of its tmux session, or its ID when its source said none.
-    pub name: String,
-}
-
 /// What the window shows of `inbox`, and its selected row as the rest of the app knows it.
 pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let words = inbox.words();
@@ -331,7 +326,8 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let open = selected.as_ref().map(|it| &it.tile);
     let open = open.filter(|tile| !tiles::has_no_workspace(tile.row));
     let view = InboxView {
-        session: selected.as_ref().and_then(session),
+        main: selected.as_ref().map(|it| main(&it.tile, listing.sessions)),
+        sessions_at: BTreeMap::new(),
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
         need_me: arranged.need_me,
@@ -782,14 +778,21 @@ pub(crate) fn mark(checks: Checks) -> ChecksMark {
     }
 }
 
-/// The session of the selected row, or the one of its tile.
-fn session(selected: &Selected<'_>) -> Option<SessionView> {
-    let session = selected.row.session();
-    let (id, name) = session.or_else(|| selected.tile.row.session())?;
-    Some(SessionView {
-        id: id.clone(),
-        name: name.map_or_else(|| id.to_string(), str::to_owned),
-    })
+/// `tile` as the main area is about it, with its sessions by the names that `said` has for them.
+fn main(tile: &Tile<'_>, said: &Sessions) -> OpenWorkspace {
+    let sessions = tile_sessions(tile.row, said).into_iter();
+    OpenWorkspace {
+        row: RowId::new(&tile.row.id),
+        name: tiles::called(tile.row),
+        kind: match tiles::has_no_workspace(tile.row) {
+            true => WorkspaceKind::PullRequestAlone,
+            false => WorkspaceKind::Workspace,
+        },
+        sessions: sessions
+            .map(|TileSession { id, name, .. }| SessionName { id, name })
+            .collect(),
+        has_changes: tile.opens().iter().any(|row| row.change_ref().is_some()),
+    }
 }
 
 /// The row of the open tile, the one of a repository, that names `change`.

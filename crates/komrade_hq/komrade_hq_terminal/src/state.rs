@@ -106,6 +106,15 @@ pub enum TerminalCommand {
     ShowAgain,
 }
 
+/// What an attach does about a session whose terminal does not run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhenDown {
+    /// It says that the session ended: looking at one starts nothing.
+    SaysSo,
+    /// It starts the terminal again first, because I asked to see it again.
+    StartsIt,
+}
+
 /// What the app does for the terminals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvent {
@@ -115,6 +124,7 @@ pub enum TerminalEvent {
         session: SessionId,
         size: Size,
         weight: SizeWeight,
+        when_down: WhenDown,
     },
     /// The terminal of `attach` has another size, or its size counts for another weight.
     Resize {
@@ -314,6 +324,8 @@ pub struct TerminalState {
     attaches: u64,
     /// The session in front is attached to at this moment, when it is still there then.
     attach_at: Option<Timestamp>,
+    /// What that attach does when the terminal does not run.
+    when_down: WhenDown,
     /// How many cells there is room for, once the window said so.
     room: Option<Size>,
     attention: Attention,
@@ -346,6 +358,7 @@ impl TerminalState {
             terminals: BTreeMap::new(),
             attaches: 0,
             attach_at: None,
+            when_down: WhenDown::SaysSo,
             room: None,
             attention: Attention::default(),
             keys: KeysAt::default(),
@@ -353,6 +366,11 @@ impl TerminalState {
             told_mouse: None,
             view: TerminalView::default(),
         }
+    }
+
+    /// How large the text of every terminal is, for the settings.
+    pub fn zoom(&self) -> Zoom {
+        self.zoom
     }
 
     /// What the window shows, as of the last input.
@@ -477,6 +495,7 @@ impl TerminalState {
             self.terminals.insert(session, terminal);
             let at = now + self.config.attach_after;
             self.attach_at = Some(at);
+            self.when_down = WhenDown::SaysSo;
             events.push(TerminalEvent::WakeAt(at));
         }
         events
@@ -508,6 +527,7 @@ impl TerminalState {
         self.attach_at.filter(|at| *at <= now)?;
         let size = self.room?;
         let weight = self.weight();
+        let when_down = self.when_down;
         let session = self.shown.clone()?;
         self.attach_at = None;
         self.attaches += 1;
@@ -520,6 +540,7 @@ impl TerminalState {
             session,
             size,
             weight,
+            when_down,
         })
     }
 
@@ -559,6 +580,12 @@ impl TerminalState {
             .map(|attach| TerminalEvent::Detach { attach })
             .into_iter()
             .collect()
+    }
+
+    /// Whether `attach` is the one of the terminal in front.
+    pub fn shows(&self, attach: AttachId) -> bool {
+        self.in_front()
+            .is_some_and(|terminal| terminal.attach == Some(attach))
     }
 
     fn hear(&mut self, attach: AttachId, said: StreamSaid, now: Timestamp) -> Vec<TerminalEvent> {
@@ -749,6 +776,7 @@ impl TerminalState {
                 {
                     terminal.stand = Stand::Connecting;
                     self.attach_at = Some(now);
+                    self.when_down = WhenDown::StartsIt;
                 }
                 Vec::new()
             }

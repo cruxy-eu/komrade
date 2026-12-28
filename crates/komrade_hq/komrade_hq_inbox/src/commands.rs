@@ -61,13 +61,15 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     .with_keys("⌘[", &["cmd-["])
     .repeating(),
     Named::new(
-        "Fold the heading, or list what is left out",
+        "Open the workspace, or fold the heading",
         Group::GoTo,
         Kind::Moves,
         InboxCommand::OpenSelected,
         |inbox: &InboxState| {
             let left_out = inbox.view().left_out;
-            is_at_a_heading(inbox) || left_out.is_some_and(|line| line.selected)
+            is_at_a_heading(inbox)
+                || inbox.view().main.is_some()
+                || left_out.is_some_and(|line| line.selected)
         },
     )
     .with_keys("↵", &["enter"]),
@@ -96,15 +98,6 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     )
     .with_symbol(Symbol::Filter)
     .with_keys("G I", &["g i"]),
-    Named::new(
-        "Open in my terminal",
-        Group::GoTo,
-        Kind::Often,
-        InboxCommand::OpenSession,
-        |inbox: &InboxState| inbox.view().session.is_some(),
-    )
-    .with_symbol(Symbol::Session)
-    .with_keys("T", &["t"]),
     Named::new(
         "New workspace",
         Group::Workspace,

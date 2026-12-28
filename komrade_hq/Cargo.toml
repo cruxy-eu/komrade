@@ -30,13 +30,14 @@ komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_shell.workspace = true
 komrade_hq_start.workspace = true
+komrade_hq_terminal.workspace = true
 komrade_kernel.workspace = true
 komrade_review_client.workspace = true
 komrade_sessions_client.workspace = true
 komrade_workspaces_client.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 toml.workspace = true
 tracing.workspace = true
 

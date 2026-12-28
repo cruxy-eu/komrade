@@ -339,11 +339,12 @@ The main area is the open workspace, as tabs.
 | **Tasks**, with [step D4](../plan.md#d4-the-board-in-hq) | The [tasks](orchestration.md) whose dispatches run in it, or in its child workspaces. |
 
 - **Changes is a tab like the others**, opened when I want it, also next to a session.
+  A command does it, or a file or a pull request that I choose.
 - **The "+" after the tabs, or `⌘T`, opens a menu** that I search by typing, in this order: the sessions that run without a tab, a new session with an agent or with a plain shell, Changes, and "Add <repo>" for each repository of the project that the workspace does not have.
 - **"Add widgets" [adds that repository](workspaces.md#adding-a-repository) to the workspace**, on the branch of the workspace.
   The card then has a line for it, and the files at the side a folder.
   While it is made the line says so, and when it cannot be made a [toast](#toasts) says why, in the words of the daemon.
-  It is a command of the palette too, and until [A7](../plan.md#a7-the-terminal-in-hq), when the tabs come, only there.
+  It is a command of the palette too, and until the "+" is there, only there.
 - *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself, that is archived, or whose worktrees are not all made.
   The daemon says [which can join](../architecture/control-plane.md#the-live-state-of-workspaces).
 - *Assumed*: **closing a tab leaves its session running.**
@@ -356,7 +357,17 @@ The main area is the open workspace, as tabs.
   A tab whose session is gone is dropped when the workspace is opened.
   No daemon knows of them, so two HQs may show one workspace in two ways.
 - **A workspace that is opened for the first time has a tab for each of its sessions.**
+  Changes has none until I ask for it.
   A pull request with no workspace has Changes alone, and no session can start there.
+- **A session has a tab unless I closed it.**
+  One that starts later gets its tab after the others, and takes neither the front nor the keys.
+  One that goes to another workspace has its tab there, and HQ stays attached to it.
+- *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
+  A daemon that starts again says its rows one source after the other, so nothing is gone while it has not said them, nor in the first five seconds of its run.
+  A session that ended is gone at once.
+- **When the tab in front goes, the one that comes to its place is in front**, or the last one.
+  When I closed it, that one has the keys too.
+  When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
 
 ### Ending a session
 
@@ -416,7 +427,8 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   With it off, a drag selects in HQ.
 - **What I type while a terminal is connecting is dropped**, and never typed later.
 - **A terminal that ended stays ended**, and its tab says why, until I run "Show the terminal again".
-  A stream that was lost is followed again by itself.
+  A stream that was lost is followed again by itself, ever later while it breaks off soon after it opened.
+- **A session that writes faster than HQ draws waits**, and what I type does not wait behind what it writes.
 
 ## Changes
 
@@ -433,9 +445,8 @@ Quietly behind the title it says who opened the pull request when I did not, and
   Its line on the card is marked as I scroll into it, or choose a file of it.
 - **It reads commits.**
   An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
-- *Assumed*: **a change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
+- **A change is marked read once Changes is in sight**: when I open its workspace with that tab in front, or open the tab, and the [setting](#settings) says so.
   Working in a session of the workspace reads nothing.
-  Until [A7](../plan.md#a7-the-terminal-in-hq) Changes is always in sight, so selecting a card reads its change.
   Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
   A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.
   Only a window that is in front reads: what arrived while it was behind another one stays unread, and is read when the window is in front again and I am at it, or see the whole of it.
@@ -721,14 +732,13 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 
 A card has a line for each session of its workspace.
 
-- **Today `T` opens the session of the selected card in my terminal.**
+- **A session runs in HQ.**
+  `T` goes to its [tab](#the-tabs-of-a-workspace).
+- **"Open in my terminal" shows it there**, from the palette and from the menu of a session.
   The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
   A session whose tmux session is gone is started again in its worktree first.
 - **A card without a session opens nothing.**
 - **Opening is not undone**: it changes nothing that the app holds.
-- **From [step A7](../plan.md#a7-the-terminal-in-hq), a session runs in HQ.**
-  `T` goes to its [tab](#the-tabs-of-a-workspace).
-  "Open in my terminal" does what `T` does today, from the palette and from the menu of a session.
 
 ## Panels
 
@@ -771,7 +781,6 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 - **`↑` and `↓` stop at its ends**, and a search starts at the first line again.
 - **Choosing a workspace, a session or a pull request goes there**: its heading is expanded, its card is selected, and its tab is in front.
   What keeps its card out of the list gives way, as little as it takes: a search ends, the list goes back to `Workspaces`, and "Show" to everything.
-  Until [step A7](../plan.md#a7-the-terminal-in-hq) there are no tabs, and a session goes to the card of its workspace.
 - **Every command shows its key**, so the palette teaches the keymap.
   A command without a key, such as [Display options](#display-options), is there too.
 - **A command that cannot be done now is not offered.**
@@ -811,6 +820,7 @@ The bindings are fixed in the first version.
   `esc` and then the key is, in a program that waits for a key after `esc`.
 - **`⌘L` leaves a session**, and gives the keys to the list.
   `T`, `⏎` or a click goes into one.
+- **A key that brought me into a session types nothing there while I still hold it.**
 - **Nothing takes the keys by itself.**
   A session that starts to wait for me is seen in the list, and the keys stay where they are.
 - **A heading is selected only while the list has the keys.**
@@ -867,12 +877,13 @@ The bindings are fixed in the first version.
   `↵` never does, wherever the keys are.
   Any other command runs once, and the key does nothing more until I press it again.
 - *Assumed*: **`G` waits a little more than a second for the `I` after it.**
-- **`T` does not open my terminal any more**, from [step A7](../plan.md#a7-the-terminal-in-hq) on.
-  "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key then.
-  Until A7 it has `T`.
+- **`T` does not open my terminal.**
+  "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key.
 - **"Show the terminal again" is a command of the palette without a key**, for a [terminal that ended](#terminal-panes).
 - **A key comes with what it is about.**
-  Until there are tabs and panes, their keys do nothing.
+  Until there are panes, their keys do nothing.
+- **`⌘C`, `⌘A`, `⌘+`, `⌘−` and `⌘0` are about the tab in front**, the code or the terminal.
+  The keys of the code alone, such as `X`, do nothing while a session is in front.
   `?` and the palette list only what the app can do.
 
 These come with what they are about, and are not on the main screen yet:

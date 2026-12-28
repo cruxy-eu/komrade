@@ -10,13 +10,13 @@ use gpui::{
     AnyElement, Div, FontWeight, IntoElement, MouseButton, ScrollHandle, SharedString, Stateful,
     Svg, div, point, prelude::*, px,
 };
-use komrade_hq_shell::{RowId, Timestamp};
+use komrade_hq_shell::{Area, RowId, Timestamp};
 use komrade_hq_theme::bits::{kbd, letter_mark};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_sessions_api::TerminalState;
 
-use super::Run;
 use super::list::{ROW_HEIGHT, checks_icon, last_line, row_icon};
+use super::{Around, Run};
 use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{
@@ -410,7 +410,7 @@ fn passed(id: &RowId, before: &[RowId], place_of: &HashMap<&RowId, usize>) -> Op
 pub(super) fn tiles(
     scroll: &ScrollHandle,
     inbox: &InboxView,
-    now: Timestamp,
+    around: Around<'_>,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -421,19 +421,15 @@ pub(super) fn tiles(
     let from = (-f32::from(scroll.offset().y)).min((height - room).max(0.));
     let to = from + room.max(DRAWN_AT_LEAST);
     let in_sight = in_sight(&slots, from, to);
-    let keys = if inbox
-        .groups
-        .iter()
-        .flat_map(|group| group.headings())
-        .any(|heading| heading.selected)
-    {
-        Keys::AtAHeading
-    } else {
-        Keys::AtTheTile
+    let mut headings = inbox.groups.iter().flat_map(|group| group.headings());
+    let keys = match around.keys {
+        Area::Main => Keys::InTheMainArea,
+        Area::List if headings.any(|heading| heading.selected) => Keys::AtAHeading,
+        Area::List => Keys::AtTheTile,
     };
     let drawing = Drawing {
         keys,
-        now,
+        now: around.now,
         theme,
         run,
     };
@@ -466,6 +462,8 @@ enum Keys {
     AtTheTile,
     /// The tile stays selected, and the heading has the accent.
     AtAHeading,
+    /// It stays selected, and nothing in the list has the accent.
+    InTheMainArea,
 }
 
 /// What every line is drawn with.
@@ -483,7 +481,7 @@ fn drawn(slot: &Slot<'_>, drawing: Drawing<'_>) -> AnyElement {
     match slot.what {
         What::Heading(heading) => whole
             .px(px(ROOM - AROUND_A_HEADING))
-            .child(self::heading(heading, theme, run))
+            .child(self::heading(heading, drawing.keys, theme, run))
             .into_any_element(),
         What::LeftOut(left_out) => whole
             .child(last_line(left_out, theme, run))
@@ -544,11 +542,14 @@ const AROUND_A_HEADING: f32 = 4.;
 
 /// A heading: its path with the last name bright, and a chevron that collapses it or expands it. While it is collapsed
 /// it says how many workspaces are under it, with a dot when one of them needs me. A click on it selects it.
-fn heading(heading: &HeadingView, theme: &Theme, run: &Run) -> Stateful<Div> {
+fn heading(heading: &HeadingView, keys: Keys, theme: &Theme, run: &Run) -> Stateful<Div> {
     let id = heading.id.clone();
     let name = format!("{}:{}", id.group, id.path.join("/"));
     let is_collapsed = heading.folding == Some(Folding::Collapsed);
-    let ring = theme.accent.opacity(0.6);
+    let ring = match keys {
+        Keys::InTheMainArea => theme.line_2,
+        Keys::AtAHeading | Keys::AtTheTile => theme.accent.opacity(0.6),
+    };
     div()
         .id(SharedString::from(format!("heading:{name}")))
         .h(px(HEADING_HEIGHT))
@@ -808,7 +809,7 @@ fn tile(tile: &TileView, drawing: Drawing<'_>) -> Stateful<Div> {
         .map(|this| match (tile.selected, is_here) {
             (true, _) => this.bg(theme.select).border_color(match keys {
                 Keys::AtTheTile => theme.accent,
-                Keys::AtAHeading => theme.line_2,
+                Keys::AtAHeading | Keys::InTheMainArea => theme.line_2,
             }),
             (false, true) => this.bg(theme.panel_2).border_color(theme.line_2),
             (false, false) => this.border_color(theme.line_2),

@@ -404,7 +404,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [H4](#h4-the-dialog) | Start a workspace from a name or a branch, in a folder. | H1 |
 | [P1 to P7](#projects-in-factories) | Show projects in their factories, start a workspace in a project, switch between factories, and say which directory stays. | H4 |
 | [H5](#h5-the-smart-input) | Start one from a number or a link, and later from words of a title. | P1 to P6 |
-| [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, next to Changes. | H1, H3 |
+| [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, with Changes on demand. | H1, H3 |
 | [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
 | [H7](#h7-every-file-at-the-side) | List every file of a workspace. | H3 |
 | [H8](#projects-leaves) | Know the projects of the fleet alone: `[projects]` leaves. | P2, and my projects |
@@ -412,8 +412,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [B1](#b1-hooks-and-status) | Start an agent with a brief, show every status, and keep in `Inbox` what waits for me. | H4, A7 |
 
 H1 to H5 need no terminal in HQ.
-Until A7, `T` and a click on a session open it in my terminal, as today, and the main area is Changes alone, with no row of tabs.
-The tabs, the panes, the menu of a session and "a new session" wait for A7, and agents wait for B1.
+The panes wait for H6, the menu of a session and "a new session" for the rest of A7, and agents wait for B1.
 
 #### H1. The list
 
@@ -449,7 +448,6 @@ Delivers:
 - The worktrees that nobody adopted open in it, in place of the menu at their line.
 - `⌘[`, `⌘]`, `\`, `G` `I` and the rest of [the keys](domains/hq.md#the-keys) that are about what is there.
 - The line of hints goes, and so do the buttons of refresh and Display options.
-- `T` stays "Open in my terminal" until [A7](#a7-the-terminal-in-hq).
 
 Needs of the daemon: nothing.
 Depends on: H1.
@@ -460,7 +458,7 @@ Delivers:
 
 - The [files that changed](domains/hq.md#the-files-at-the-side), at the right side of the window, which `⌥F` hides and shows.
 - [Changes](domains/hq.md#changes) in the whole main area, with a head for each repository, and no strip.
-- Opening a workspace marks its change read only while Changes is in sight, which it always is until A7.
+- Opening a workspace marks its change read only while Changes is in sight.
 
 Needs of the daemon: nothing.
 Depends on: H1.
@@ -687,12 +685,17 @@ Delivers:
   It is what this step needs of the daemon.
   It is built: the feature serves [the terminal of a session](domains/sessions.md#the-terminal), which `komrade_machine` attaches to over tmux.
 - `komrade_hq_terminal`: a terminal emulator for each session whose tab I looked at, for as long as that tab is open.
-- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).
+  It is built, and follows its session over the daemon.
+- [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane, with their keys: a tab for each session, and Changes once I ask for it.
+  They are built.
   Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
+- The "+" after the tabs, with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).
+  It is not built yet, and neither are the next two.
 - The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
   Ending is `end-session`, which is there.
 - In the dialog of a new workspace, a plain shell no longer says "opens in your terminal".
 - `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).
+  It is built.
 
 Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs, and P4 for "Add <repo>".
 Its daemon part and the emulator wait for A5 alone, so they can be built next to H1 to H5.

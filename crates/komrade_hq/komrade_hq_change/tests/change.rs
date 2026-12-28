@@ -622,10 +622,13 @@ fn coming_to_a_file_is_said_once_with_its_row() {
     let select = |path: &str| ChangeCommand::SelectFile {
         path: FilePath::new(path),
     };
-    assert_eq!(command(&mut change, select(README)), []);
+    assert_eq!(
+        command(&mut change, select(README)),
+        [ChangeEvent::FileChosen]
+    );
     assert_eq!(
         command(&mut change, select(GREETING)),
-        [opened(GREETING_ROW, GREETING)]
+        [ChangeEvent::FileChosen, opened(GREETING_ROW, GREETING)]
     );
     assert_eq!(
         show(&mut change, naming_a_change(FAREWELL_ROW)),
@@ -1892,6 +1895,48 @@ fn the_head_has_the_code_of_the_repository_and_says_whose_it_is_and_where_it_goe
 
 fn window_is(change: &mut ChangeState, attention: Attention) -> Vec<ChangeEvent> {
     change.handle(ChangeInput::Window(attention))
+}
+
+/// The tab of Changes of the workspace of [`workspace_of`] is in front, or behind another one.
+fn tab_is(change: &mut ChangeState, tab: Attention, by: SelectedBy) -> Vec<ChangeEvent> {
+    let subject = workspace_of(&["gizmos"], None);
+    let row = subject.row().cloned().expect("a row");
+    change.handle(ChangeInput::Tab { row, tab, by })
+}
+
+#[test]
+fn a_change_behind_another_tab_is_read_when_i_go_to_its_tab() {
+    let mut change = ChangeState::new();
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    tab_is(&mut change, Attention::Behind, SelectedBy::Itself);
+
+    let shown = show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    assert_eq!(read_in(&shown), [], "a session is in front");
+    assert_eq!(change.command_for("x", Focus::Commands), None);
+    let hide = change.command_for("alt-f", Focus::Commands);
+    assert_eq!(hide, Some(ChangeCommand::ToggleFileTree));
+
+    let went = tab_is(&mut change, Attention::InFront, SelectedBy::Me);
+    assert_eq!(read_in(&went), [change_in("gizmos")]);
+}
+
+#[test]
+fn a_tab_that_comes_in_front_by_itself_reads_what_i_selected_and_nothing_of_the_workspace_before() {
+    let mut change = ChangeState::new();
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    tab_is(&mut change, Attention::Behind, SelectedBy::Itself);
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+
+    // The tabs are those of another row before the change hears that this one is selected.
+    let tabs_of_another = change.handle(ChangeInput::Tab {
+        row: RowId::new("another"),
+        tab: Attention::InFront,
+        by: SelectedBy::Itself,
+    });
+    assert_eq!(read_in(&tabs_of_another), []);
+
+    let back = tab_is(&mut change, Attention::InFront, SelectedBy::Itself);
+    assert_eq!(read_in(&back), [change_in("gizmos")]);
 }
 
 fn whole_in_sight(changes: &[&str]) -> ChangeCommand {

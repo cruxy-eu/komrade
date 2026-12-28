@@ -10,16 +10,20 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    Keystroke, OperatingSystem, Pixels, Render, Subscription, Task, Window, div, font, prelude::*,
-    px, relative,
+    Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, Subscription, Task, Window, div,
+    font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
-use komrade_hq_change::ui::{ChangePane, Shown, Streams, WithoutTheList};
+use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
-use komrade_hq_shell::{Focus, Panel, ShellCommand, ShownToast, ToastCommand, ToastTone};
+use komrade_hq_shell::{
+    Focus, Panel, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
+};
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
+use komrade_hq_terminal::ui::TerminalPane;
+use komrade_hq_terminal::{TerminalInput, TerminalView};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
@@ -27,11 +31,10 @@ use komrade_review_client::Timestamp;
 use crate::follow::{Arrived, Effects};
 use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures, repeats_when_held};
 use crate::native_key;
-use crate::parts::{self, PalettePane};
+use crate::parts::{self, Beside, PalettePane};
 use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
 use crate::sides::Sides;
-use crate::terminal::{FixtureTerminal, TerminalScene};
 use crate::typed::{Held, TypedKey};
 
 /// What the view of a feature runs its commands `C` through.
@@ -55,8 +58,8 @@ pub(crate) enum Feed {
     FixturesAdopting(fixtures::Adopting),
     /// The inbox that the state holds itself, with this as what comes of creating a workspace.
     FixturesCreating(fixtures::Creating),
-    /// The inbox that the state holds itself, with this terminal in the place of Changes.
-    FixturesTerminal(TerminalScene),
+    /// The inbox that the state holds itself, with this as what each session shows.
+    FixturesTerminal(fixtures::TerminalScene),
 }
 
 /// Where the window keeps its settings, and the workspaces that I opened last.
@@ -162,13 +165,14 @@ pub struct HqWindow {
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
     change: ChangePane,
-    /// What the main area has in the place of Changes, over a fixture of it.
-    terminal: Option<FixtureTerminal>,
+    terminal: TerminalPane,
     palette: PalettePane,
     start: StartPane,
     focus: FocusHandle,
     /// Whether the key whose press the window handles comes again because I hold it down.
     is_held: fn() -> bool,
+    /// Where the key that I pressed last went down.
+    pressed_in: Focus,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
     /// How wide one column of the font of the code is, at the zoom I chose.
@@ -190,10 +194,8 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let scene = match feed {
-            Feed::FixturesTerminal(scene) => Some(scene),
-            _ => None,
-        };
+        komrade_hq_terminal::ui::init(cx);
+        let focus = cx.focus_handle();
         // What I do over fixtures is made up too: it is kept nowhere.
         let kept = match feed {
             Feed::Review { .. } => kept,
@@ -219,6 +221,12 @@ impl HqWindow {
                 this.arrive(input, Utc::now(), window, cx);
             }),
             cx.observe_window_bounds(window, Self::measure),
+            // A press on what takes no keys gives them to the window, and a session that has them keeps them.
+            cx.on_focus(&focus, window, |this, window, cx| {
+                if this.hq.focus() == Focus::Session {
+                    this.place_the_keys(window, cx);
+                }
+            }),
             cx.intercept_keystrokes(move |event, window, cx| {
                 if holds_back(&event.keystroke, window, cx) {
                     cx.stop_propagation();
@@ -229,7 +237,9 @@ impl HqWindow {
             subscriptions.push(cx.subscribe_in(field, window, Self::start_changed));
         }
         let mut this = Self {
-            hq: Hq::with_settings(kept.settings()).after(kept.recently_opened()),
+            hq: Hq::with_settings(kept.settings())
+                .coloured(komrade_hq_terminal::ui::palette(Theme::of(cx)))
+                .after(kept.recently_opened()),
             kept,
             socket: None,
             effects: None,
@@ -242,6 +252,10 @@ impl HqWindow {
                     creating,
                     ..Default::default()
                 },
+                Feed::FixturesTerminal(terminal) => fixtures::MadeUp {
+                    terminal,
+                    ..Default::default()
+                },
                 Feed::FixturesWithoutProject => fixtures::MadeUp {
                     projects: fixtures::Projects::None,
                     ..Default::default()
@@ -250,11 +264,12 @@ impl HqWindow {
             },
             inbox,
             change: ChangePane::new(),
-            terminal: None,
+            terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
             start,
-            focus: cx.focus_handle(),
+            focus,
             is_held: native_key::is_held,
+            pressed_in: Focus::Commands,
             columns: None,
             pressed: Default::default(),
             column: px(0.),
@@ -304,10 +319,12 @@ impl HqWindow {
                 this.socket = Some(socket);
                 this.effects = Some(effects);
                 this._inputs = Some(cx.spawn_in(window, async move |this, cx| {
-                    while let Some((input, at)) = inputs.next().await {
+                    while let Some(Arrived { input, at, batch }) = inputs.next().await {
                         let taken = this.update_in(cx, |this, window, cx| {
                             this.arrive(input, at, window, cx);
                         });
+                        // The next batch of that terminal may come.
+                        drop(batch);
                         if taken.is_err() {
                             return;
                         }
@@ -318,8 +335,6 @@ impl HqWindow {
         }
         this.measure(window, cx);
         window.focus(&this.focus, cx);
-        let zoom = this.hq.settings().terminal_zoom;
-        this.terminal = scene.map(|scene| FixtureTerminal::new(scene, zoom, window, cx));
         this
     }
 
@@ -366,6 +381,7 @@ impl HqWindow {
         let focus = self.hq.focus();
         let in_sight = self.inbox.in_sight(self.hq.view().inbox);
         let row = self.hq.view().palette.map(parts::selected_row);
+        let is_in_sight = self.hq.is_in_sight(&input);
         let effects = self.hq.handle(input, at);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
         // The lines above the one I am at came or went.
@@ -375,6 +391,9 @@ impl HqWindow {
             self.palette.show_the_selected(palette);
         }
         self.run_effects(effects, at, cx);
+        if is_in_sight {
+            cx.notify();
+        }
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
         if self.hq.focus() != focus || self.hq.view().start.is_some() {
             self.show(window, cx);
@@ -408,19 +427,33 @@ impl HqWindow {
                 Effect::Keep(settings) => self.kept.keep(settings),
                 Effect::KeepRecentlyOpened(recently) => self.kept.keep_recently_opened(&recently),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Effect::Paste => {
+                    let text = cx.read_from_clipboard().and_then(|it| it.text());
+                    if let Some(text) = text {
+                        self.take_in(Input::Terminal(TerminalInput::Paste { text }), at, cx);
+                    }
+                }
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
                     None => {
-                        if let Some(answer) = self.made_up.answer(effect) {
-                            let effects = self.hq.handle(answer, at);
-                            self.run_effects(effects, at, cx);
+                        for answer in self.made_up.answers(effect) {
+                            self.take_in(answer, at, cx);
                         }
                     }
                 },
             }
         }
-        cx.notify();
+    }
+
+    /// Hands the state what came of one of its effects.
+    fn take_in(&mut self, answer: Input, at: Timestamp, cx: &mut Context<Self>) {
+        let is_in_sight = self.hq.is_in_sight(&answer);
+        let effects = self.hq.handle(answer, at);
+        self.run_effects(effects, at, cx);
+        if is_in_sight {
+            cx.notify();
+        }
     }
 
     /// Runs a command, and puts the keys, the search field, the list and the files where the state has them.
@@ -435,6 +468,7 @@ impl HqWindow {
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
         self.run_effects(effects, now, cx);
+        cx.notify();
         // The code is as wide as the window is, less the list and the file tree when they are shown, in its font at
         // its zoom.
         self.measure(window, cx);
@@ -477,10 +511,13 @@ impl HqWindow {
                     self.palette.take_the_keys(window, cx);
                 }
             }
-            Focus::Menu | Focus::Commands if !self.focus.is_focused(window) => {
+            Focus::Session if !self.terminal.has_the_keys(window) => {
+                self.terminal.take_the_keys(window, cx);
+            }
+            Focus::Menu | Focus::Commands | Focus::Tab if !self.focus.is_focused(window) => {
                 window.focus(&self.focus, cx);
             }
-            Focus::Text | Focus::Menu | Focus::Commands => {}
+            Focus::Text | Focus::Menu | Focus::Commands | Focus::Tab | Focus::Session => {}
         }
     }
 
@@ -510,6 +547,13 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !(self.is_held)() {
+            self.pressed_in = self.hq.focus();
+        }
+        // A session has every key as I press it.
+        if self.hq.focus() == Focus::Session {
+            return false;
+        }
         if matches!(keystroke.key.as_str(), "enter" | "escape") && (self.is_held)() {
             return true;
         }
@@ -542,21 +586,23 @@ impl HqWindow {
         keystroke.key == "tab"
     }
 
-    /// Tells the state the size that I chose for the text of the terminal, when I did.
-    fn terminal_zoomed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let terminal = self.terminal.as_mut();
-        if let Some(zoom) = terminal.and_then(FixtureTerminal::zoomed) {
-            self.arrive(Input::TerminalZoomed(zoom), Utc::now(), window, cx);
+    /// Whether what the terminal makes of a key is not for its session: I still hold the key that brought the keys there.
+    fn is_left_over(&mut self, input: &TerminalInput) -> bool {
+        if !matches!(input, TerminalInput::Key(_) | TerminalInput::Typed { .. }) {
+            return false;
         }
+        let is_held = (self.is_held)();
+        if !is_held {
+            // An input method has a key before the window hears of it.
+            self.pressed_in = Focus::Session;
+        }
+        is_held && self.pressed_in != Focus::Session
     }
 
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(terminal) = &mut self.terminal
-            && terminal.takes(event, window, cx)
-        {
-            self.terminal_zoomed(window, cx);
-            cx.notify();
+        // It types a character in the terminal, which the system makes the text of.
+        if self.terminal.has_the_keys(window) && !event.keystroke.modifiers.platform {
             return;
         }
         let now = Utc::now();
@@ -711,17 +757,11 @@ impl Render for HqWindow {
             Rc::new(move |input, window, cx| {
                 // A window that is gone has no terminal.
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(terminal) = &mut this.terminal {
-                        terminal.handle(input, cx);
-                        this.terminal_zoomed(window, cx);
-                        cx.notify();
+                    if !this.is_left_over(&input) {
+                        this.arrive(Input::Terminal(input), Utc::now(), window, cx);
                     }
                 });
             });
-        let terminal = self
-            .terminal
-            .as_mut()
-            .map(|it| it.draw(&run_in_the_terminal, &theme, window, cx));
         let sides = self.sides(window);
         let view = self.hq.view();
         let around = Around {
@@ -731,13 +771,48 @@ impl Render for HqWindow {
             sessions_as_of: view.sessions_as_of,
             socket: self.socket.as_deref(),
             focus: view.focus,
+            keys: view.keys_in,
             now: Utc::now(),
             zone: zone(),
         };
-        let without_the_list = matches!(view.list, Panel::Hidden).then(|| WithoutTheList {
-            before: parts::top::without_the_list(&theme, &run_in_the_shell),
-            notice: komrade_hq_inbox::ui::notice(around, &theme),
-        });
+        let is_without = view.list == Panel::Hidden;
+        let beside = Beside {
+            before: is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
+            after: (view.files == FileTree::Hidden).then(|| {
+                let run = &run_in_the_change;
+                komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
+            }),
+        };
+        let tabs = parts::tabs(&view.tabs, view.keys_in, beside, &theme, &run_in_the_shell);
+        let notice = is_without.then(|| komrade_hq_inbox::ui::notice(around, &theme));
+        let in_front = match (view.tabs.front(), view.terminal) {
+            (Some(Tab::Changes), _) => self
+                .change
+                .change(
+                    Shown {
+                        view: view.change,
+                        head: view.change_head.as_ref(),
+                        streams: &Streams::new(view.streams),
+                    },
+                    self.column,
+                    &theme,
+                    &run_in_the_change,
+                )
+                .into_any_element(),
+            (Some(Tab::Session(_)), TerminalView::Terminal(shown)) => self
+                .terminal
+                .terminal(shown, &theme, &run_in_the_terminal)
+                .into_any_element(),
+            (Some(Tab::Session(_)) | None, _) => {
+                parts::no_tab(view.tabs.open, &theme, &run_in_the_shell).into_any_element()
+            }
+        };
+        let pressed_in = |command: TabCommand| {
+            let run = Rc::clone(&run_in_the_shell);
+            move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                run(ShellCommand::Tabs(command.clone()), window, cx);
+            }
+        };
         let asking = self.hq.asking(around.now);
         div()
             .id("hq")
@@ -763,33 +838,41 @@ impl Render for HqWindow {
                             parts::switch(it, &theme, &run_in_the_shell).into_any_element()
                         });
                         let top = parts::top::of_the_list(switch, &theme, &run_in_the_shell);
-                        self.inbox.list(
+                        let list = self.inbox.list(
                             top,
                             view.inbox,
                             around,
                             sides.list,
                             &theme,
                             &run_in_the_inbox,
-                        )
+                        );
+                        let has_the_keys = matches!(view.focus, Focus::Session | Focus::Tab);
+                        div()
+                            .flex()
+                            .flex_none()
+                            .h_full()
+                            .when(has_the_keys, |it| {
+                                it.capture_any_mouse_down(pressed_in(TabCommand::GoToTheList))
+                            })
+                            .child(list)
                     }))
-                    .child(match terminal {
-                        Some(terminal) => terminal.into_any_element(),
-                        None => self
-                            .change
-                            .change(
-                                without_the_list,
-                                Shown {
-                                    view: view.change,
-                                    head: view.change_head.as_ref(),
-                                    streams: &Streams::new(view.streams),
-                                    files: view.files,
-                                },
-                                self.column,
-                                &theme,
-                                &run_in_the_change,
-                            )
-                            .into_any_element(),
-                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(tabs)
+                            .children(notice.flatten())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .capture_any_mouse_down(pressed_in(TabCommand::Enter))
+                                    .child(in_front),
+                            ),
+                    )
                     .children(matches!(view.files, FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
                         self.change.files(view.change, sides.files, &theme, run)
@@ -859,7 +942,6 @@ mod tests {
     use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::StartView;
-    use komrade_hq_terminal::fixtures::Fixture;
     use komrade_hq_theme::theme;
 
     use super::*;
@@ -1120,7 +1202,6 @@ mod tests {
     ) {
         let (hq, mut cx) = window(cx);
         cx.simulate_resize(size(px(1200.), px(400.)));
-        cx.simulate_keystrokes("alt-a");
         let changes = cx.update(|window, cx| {
             hq.update(cx, |hq, cx| {
                 let inbox = hq.hq.view().inbox.clone();
@@ -1130,6 +1211,8 @@ mod tests {
                     .id
                     .clone();
                 hq.command(Command::Inbox(InboxCommand::SelectRow { row }), window, cx);
+                let changes = ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes));
+                hq.command(Command::Shell(changes), window, cx);
                 let streams = hq.hq.view().streams;
                 streams
                     .into_iter()
@@ -1137,6 +1220,8 @@ mod tests {
                     .collect::<Vec<_>>()
             })
         });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-a");
         cx.run_until_parked();
         let at = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
@@ -1188,7 +1273,7 @@ mod tests {
         let (hq, mut cx) = window_over(Feed::Fixtures, kept, cx);
         cx.simulate_keystrokes("cmd-k");
         cx.simulate_input("links");
-        cx.simulate_keystrokes("enter alt-a");
+        cx.simulate_keystrokes("enter cmd-shift-d alt-a");
         let scope = cx.update(|_, cx| hq.read(cx).hq.settings().change.scope);
         assert_eq!(scope, komrade_hq_change::DiffScope::AllFiles);
         let written = std::fs::read_dir(directory.path()).expect("it is read");
@@ -1253,8 +1338,9 @@ mod tests {
         });
 
         let wait = WARNING_SHOWN_FOR.to_std().expect("a duration");
-        // The window wakes for the workspace that counts as opened first, and waits for the warning again after that.
-        for _ in 0..2 {
+        // The window wakes for one thing at a time: for the terminal of the session, and for the workspace that counts
+        // as opened, before the warning.
+        for _ in 0..5 {
             cx.executor().advance_clock(wait);
             cx.run_until_parked();
         }
@@ -1430,34 +1516,102 @@ mod tests {
         });
     }
 
+    /// Longer than a session is in front before it is attached to.
+    const ATTACHES_IN: Duration = Duration::from_secs(1);
+
+    /// The row that the cursor of the terminal in front is in, as text.
+    fn row_of_the_cursor(hq: &Entity<HqWindow>, cx: &mut VisualTestContext) -> String {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let TerminalView::Terminal(shown) = hq.read(cx).hq.view().terminal else {
+                panic!("a session is in front");
+            };
+            let row = shown.screen.cursor_at.row;
+            shown.screen.rows[row].text()
+        })
+    }
+
     #[gpui::test]
-    fn what_i_type_goes_into_the_terminal_that_has_the_keys(cx: &mut TestAppContext) {
-        let scene = TerminalScene::Session(Fixture::Agent);
-        let (hq, mut cx) = window_over(Feed::FixturesTerminal(scene), KeptIn::Nowhere, cx);
+    fn what_i_type_goes_into_the_session_that_has_the_keys(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        cx.executor().advance_clock(ATTACHES_IN);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("t");
         let inbox =
             |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().inbox.clone());
         let before = inbox(&mut cx);
-        let line = |cx: &mut VisualTestContext| {
-            cx.run_until_parked();
-            cx.update(|_, cx| {
-                let terminal = hq.read(cx).terminal.as_ref().expect("there is one");
-                terminal.row_of_the_cursor()
-            })
-        };
 
         // They are commands of the list elsewhere, and a tab would take the keys away.
         cx.simulate_input("j/");
         cx.simulate_keystrokes("tab");
         cx.simulate_input("x");
-        assert_eq!(line(&mut cx), "> j/    x");
+        assert_eq!(row_of_the_cursor(&hq, &mut cx), "> j/    x");
         assert_eq!(inbox(&mut cx), before);
 
         cx.simulate_keystrokes("enter");
         cx.simulate_input("y");
-        assert_eq!(line(&mut cx), "y");
+        assert_eq!(row_of_the_cursor(&hq, &mut cx), "y");
 
         cx.simulate_keystrokes("cmd-=");
         let zoom = cx.update(|_, cx| hq.read(cx).hq.settings().terminal_zoom);
         assert_eq!(zoom.percent(), 110);
+
+        cx.simulate_keystrokes("cmd-l j");
+        assert_ne!(inbox(&mut cx), before, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn the_key_that_brings_me_into_a_session_types_nothing_there_while_i_hold_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.executor().advance_clock(ATTACHES_IN);
+        cx.run_until_parked();
+
+        hold(&hq, "enter", &mut cx);
+        cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::Session));
+        cx.simulate_input("y");
+        assert_eq!(row_of_the_cursor(&hq, &mut cx), "> y");
+
+        cx.simulate_keystrokes("cmd-l t");
+        let text = "t".to_owned();
+        let typed = TerminalInput::Typed { text };
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, _| {
+                hq.is_held = || true;
+                assert!(hq.is_left_over(&typed), "I still hold the key");
+                hq.is_held = || false;
+                assert!(!hq.is_left_over(&typed), "I pressed it again");
+                hq.is_held = || true;
+                assert!(!hq.is_left_over(&typed), "it went down in the session");
+                hq.is_held = || false;
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn a_click_in_the_terminal_gives_it_the_keys_and_one_beside_it_leaves_them_there(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        let keys = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let hq = hq.read(cx);
+                (hq.hq.focus(), hq.terminal.has_the_keys(window))
+            })
+        };
+        let width = cx.update(|window, _| f32::from(window.viewport_size().width));
+        let (in_the_terminal, in_the_files) = (point(px(500.), px(300.)), width - 20.);
+        let click = |at, cx: &mut VisualTestContext| {
+            cx.simulate_click(at, gpui::Modifiers::default());
+        };
+        assert_eq!(keys(&mut cx), (Focus::Commands, false));
+        click(in_the_terminal, &mut cx);
+        assert_eq!(keys(&mut cx), (Focus::Session, true));
+        click(point(px(in_the_files), px(20.)), &mut cx);
+        assert_eq!(keys(&mut cx), (Focus::Session, true));
+        cx.simulate_keystrokes("cmd-l");
+        assert_eq!(keys(&mut cx), (Focus::Commands, false));
     }
 }
