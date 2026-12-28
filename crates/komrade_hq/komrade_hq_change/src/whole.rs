@@ -46,6 +46,21 @@ pub struct WholeDiff {
 /// How many rows the head of a file takes.
 pub const HEAD_ROWS: usize = 2;
 
+/// The head of a file that stays at the top while I scroll through its lines.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StuckHead {
+    /// The listed file.
+    pub file: usize,
+    /// How far it is under the start of the code.
+    pub top: f32,
+}
+
+/// The row at the top while the code, of lines that are `line` high, is scrolled down by `scrolled`.
+fn row_at(scrolled: f32, line: f32) -> usize {
+    // One above the start is at the start.
+    (scrolled / line).floor() as usize
+}
+
 /// Where I can be in the whole diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -256,9 +271,47 @@ impl WholeDiff {
     }
 
     /// Every row of the listed file `file`.
-    pub fn rows_of(&self, file: usize) -> Option<Range<usize>> {
+    fn rows_of(&self, file: usize) -> Option<Range<usize>> {
         let block = *self.of_files.get(file)?;
         Some(self.starts[block]..self.starts[block + 1])
+    }
+
+    /// The head that stays at the top while the code, of lines that are `line` high, is scrolled down by `scrolled`: that
+    /// of the file whose rows are there.
+    pub fn stuck_head(&self, scrolled: f32, line: f32) -> Option<StuckHead> {
+        let file = self.row(row_at(scrolled, line))?.file()?;
+        let rows = self.rows_of(file)?;
+        // The head of the next file pushes it out.
+        let lowest = line * (rows.end - HEAD_ROWS) as f32;
+        Some(StuckHead {
+            file,
+            top: scrolled.min(lowest).max(line * rows.start as f32),
+        })
+    }
+
+    /// The first row that I see while the code is scrolled down by `scrolled`: the head that stays at the top hides the
+    /// ones it lies over.
+    fn first_in_sight(&self, scrolled: f32, line: f32) -> usize {
+        let top = row_at(scrolled, line);
+        let file = self.row(top).and_then(WholeRow::file);
+        let first = match file.and_then(|file| self.rows_of(file)) {
+            // The head is where it belongs, and hides nothing.
+            Some(rows) if scrolled <= line * rows.start as f32 => top,
+            Some(rows) => (top + HEAD_ROWS).min(rows.end),
+            None => top,
+        };
+        first.min(self.rows().saturating_sub(1))
+    }
+
+    /// How far the code has to be scrolled down now to show what I saw first in `before`, scrolled down by `scrolled`, at
+    /// the same height. When the file of that is gone, what comes for it goes to the top.
+    pub fn scrolled_from(&self, before: &Self, scrolled: f32, line: f32) -> f32 {
+        let first = before.first_in_sight(scrolled, line);
+        let now = line * self.row_from(before, first, Side::New) as f32;
+        if !self.has_the_file_of(before, first) {
+            return now;
+        }
+        (now + scrolled - line * first as f32).max(0.)
     }
 
     /// The file and the part of it at `row`. It costs a search over where the files start, and nothing else.

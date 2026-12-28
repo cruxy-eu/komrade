@@ -18,7 +18,7 @@ use komrade_hq_theme::bits::nothing;
 use komrade_review_diff::{Layout, LineKind};
 
 use super::code::{Painted, PaintedCell, PaintedLine};
-use super::files::lines;
+use super::files::lines_of_both_sides;
 use super::{Run, Streams, head};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::state::ChangeCommand;
@@ -377,7 +377,11 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
                 .truncate()
                 .child(head.path_in_repository.to_string()),
         )
-        .child(lines(head.added, head.removed, theme).text_size(zoomed(12.5)))
+        // A file that is no text has no lines to count.
+        .children((!head.binary).then(|| {
+            let counts = lines_of_both_sides(head.added, head.removed, theme);
+            counts.text_size(zoomed(12.5))
+        }))
         .children(words::file_status(&head.status).map(quiet))
         .children(words::remarks(head).into_iter().map(quiet))
 }
@@ -509,10 +513,8 @@ impl Sight {
             return Some(ScrollTo::Row(jump.row));
         }
         self.settled = None;
-        let top = (-offset / line).floor().max(0.);
-        let within = -offset - line * top;
-        let now = whole.row_from(&before, top as usize, Side::New);
-        Some(ScrollTo::Offset(-(line * now as f32 + within)))
+        let scrolled = whole.scrolled_from(&before, f32::from(-offset), f32::from(line));
+        Some(ScrollTo::Offset(px(-scrolled)))
     }
 
     /// Lets go of every file, as the code shows another thing.
@@ -609,20 +611,19 @@ impl UniformListDecoration for Sticky {
             let run = Rc::clone(&self.run);
             window.defer(cx, move |window, cx| run(command, window, cx));
         }
-        let stuck = self.whole.row(top).and_then(WholeRow::file);
-        let stuck = stuck.and_then(|file| {
-            let (rows, head) = (self.whole.rows_of(file)?, self.whole.head(file)?);
-            // The head of the next file pushes it out.
-            let at_most = line * (rows.end - HEAD_ROWS) as f32;
-            let y = (-scroll_offset.y)
-                .min(at_most)
-                .max(line * rows.start as f32);
-            let stand = stand_with(&self.whole, file);
-            // It lies over the head in the rows, or over a note: a click is for this one alone.
+        let scrolled = f32::from(-scroll_offset.y);
+        let stuck = self.whole.stuck_head(scrolled, f32::from(line));
+        let stuck = stuck.and_then(|stuck| {
+            let head = self.whole.head(stuck.file)?;
+            let stand = stand_with(&self.whole, stuck.file);
+            // It lies over the head in the rows, or over a note: a click is for this one alone. What is around the code
+            // does not hear of the mouse then, so this ends a drag of the selection too.
             let head = file_head(&head, stand, &self.drawing, &self.run)
+                .debug_selector(|| "stuck".to_owned())
                 .block_mouse_except_scroll()
-                .on_mouse_move(dragged(top, Vec::new(), &self.drawing, &self.run));
-            Some((y, div().id("stuck").w_full().child(head)))
+                .on_mouse_move(dragged(top, Vec::new(), &self.drawing, &self.run))
+                .on_mouse_up(MouseButton::Left, release(&self.drawing, &self.run));
+            Some((px(stuck.top), div().id("stuck").w_full().child(head)))
         });
         // A decoration is placed where the rows are, as they are scrolled: the head is put back at the top of
         // what is in sight.

@@ -1609,6 +1609,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_head_that_stays_at_the_top_ends_a_selection_and_a_click_folds_its_file_once(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{ChangeView, FilesView, Fold, Gesture};
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d alt-a");
+        cx.run_until_parked();
+        // Within the first row of the code, so that the head lies over the one in the rows.
+        cx.simulate_event(ScrollEvent {
+            position: point(px(600.), px(500.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        let files = |cx: &mut VisualTestContext| -> FilesView {
+            cx.run_until_parked();
+            cx.update(|_, cx| match hq.read(cx).hq.view().change {
+                ChangeView::Files(files) => (**files).clone(),
+                other => panic!("the files of a change, and not {other:?}"),
+            })
+        };
+        let head = cx.debug_bounds("stuck").expect("it is drawn");
+        let (left, no_keys) = (MouseButton::Left, gpui::Modifiers::default());
+
+        let in_the_code = point(px(420.), head.bottom() + px(65.));
+        cx.simulate_mouse_down(in_the_code, left, no_keys);
+        cx.run_until_parked();
+        cx.simulate_mouse_move(head.center(), left, no_keys);
+        let gesture = |cx: &mut VisualTestContext| files(cx).selection.map(|it| it.gesture());
+        assert_eq!(gesture(&mut cx), Some(Gesture::Dragging));
+        cx.simulate_mouse_up(head.center(), left, no_keys);
+        assert_eq!(gesture(&mut cx), Some(Gesture::Done));
+
+        let fold = |cx: &mut VisualTestContext| {
+            let files = files(cx);
+            let whole = files.code.whole().expect("every file");
+            whole.head(0).expect("the first file").fold
+        };
+        assert_eq!(fold(&mut cx), Fold::Expanded);
+        click(&mut cx, head.center(), 1);
+        assert_eq!(fold(&mut cx), Fold::Collapsed);
+    }
+
+    #[gpui::test]
     fn a_key_is_found_by_what_it_types_on_another_keyboard(cx: &mut TestAppContext) {
         let (hq, mut cx) = window(cx);
         let list = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().list);

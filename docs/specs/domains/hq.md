@@ -756,7 +756,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 - **A file that shows no lines says why** in one line under its head: it is collapsed, it is no text, or no line of it changed.
   A lockfile or a generated file starts collapsed here too, and `X` or a click shows its lines.
 - **The code stays where I read it when a change moves on**, mine or that of another repository.
-  The line at the top stays at the top, or the nearest one when its file is another one now; when the file is gone, the next file of its change comes there.
+  The first line that I see under the head at the top stays where it is, or the nearest one when its file is another one now; when the file is gone, the next file of its change comes there.
   The files at the head before stay until the commits of the new one are there.
 - **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll, or the last file once I am at the end.
   `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.

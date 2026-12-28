@@ -7,7 +7,7 @@ use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
     Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, HEAD_ROWS, Layout, Part,
-    Subject, WholeDiff, WholeRow, fixtures,
+    StuckHead, Subject, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom, ZoomError};
 
@@ -189,6 +189,63 @@ fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_sh
     );
     assert_eq!(whole.count(), 3);
     assert_eq!(whole.head(1).expect("the lockfile").fold, Fold::Collapsed);
+}
+
+/// How high a line is here.
+const LINE: f32 = 20.;
+
+#[test]
+fn the_head_of_the_file_at_the_top_stays_there_until_the_next_one_pushes_it_out() {
+    let whole = whole(&showing_every_file(small()));
+    // The readme has rows 0 to 4, the lockfile 5 to 7, and the greeting 8 to 18.
+    for (scrolled, file, top) in [
+        (0., 0, 0.),
+        (30., 0, 30.),
+        (60., 0, 60.),
+        (70., 0, 60.),
+        (99., 0, 60.),
+        (100., 1, 100.),
+        (130., 1, 120.),
+        (160., 2, 160.),
+        (300., 2, 300.),
+        (350., 2, 340.),
+    ] {
+        let stuck = whole.stuck_head(scrolled, LINE);
+        assert_eq!(stuck, Some(StuckHead { file, top }), "at {scrolled}");
+    }
+    assert_eq!(whole.stuck_head(380., LINE), None, "past the end");
+}
+
+#[test]
+fn the_first_line_that_i_see_under_the_head_at_the_top_stays_where_it_is() {
+    let before = whole(&showing_every_file(small()));
+    let longer = PATCH.replace(
+        "@@ -4,3 +4,4 @@ fn greeting() -> String {\n     let name = \"world\";\n",
+        "@@ -4,3 +4,6 @@ fn greeting() -> String {\n     let name = \"world\";\n+    // One.\n+    // Two.\n",
+    );
+    assert_ne!(longer, PATCH);
+    let after = whole(&showing_every_file(with_patch(&longer)));
+
+    // The head hides `let name` and the line under it, and the two new lines come between those and what I see.
+    assert_eq!(before.row(11).and_then(WholeRow::part), Some(Part::Line(1)));
+    assert_eq!(after.scrolled_from(&before, 220., LINE), 260.);
+    assert_eq!(after.scrolled_from(&before, 225., LINE), 265.);
+    // Nothing is hidden while the head is where it belongs.
+    assert_eq!(after.scrolled_from(&before, 160., LINE), 160.);
+}
+
+#[test]
+fn what_comes_for_a_file_that_is_gone_goes_to_the_top() {
+    let before = whole(&showing_every_file(small()));
+    let from = PATCH.find("diff --git a/Cargo.lock").expect("the lockfile");
+    let to = PATCH.find("diff --git a/src").expect("the greeting");
+    let without = format!("{}{}", &PATCH[..from], &PATCH[to..]);
+    let after = whole(&showing_every_file(with_patch(&without)));
+
+    let greeting = LINE * after.first_row(1).expect("the greeting") as f32;
+    assert_eq!(after.scrolled_from(&before, 110., LINE), greeting);
+    // The head of the greeting was in sight already, 30 points under the top.
+    assert_eq!(after.scrolled_from(&before, 130., LINE), greeting - 30.);
 }
 
 #[test]
