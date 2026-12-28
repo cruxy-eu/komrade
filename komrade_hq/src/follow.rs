@@ -22,7 +22,9 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{ChangeMessage, FilesMessage};
-use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd};
+use komrade_hq_inbox::{
+    AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
+};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
@@ -710,10 +712,7 @@ async fn end_workspace(
             EndOutcome::Holds(to_give_up)
         }
         Ok(Err(EndWorkspaceError::IsClone { path, .. })) => EndOutcome::Failed(Failure::NotDone {
-            reason: format!(
-                "It is the clone {} itself, and every branch would go with it.",
-                path.display()
-            ),
+            reason: words::is_the_clone(&path),
         }),
         Ok(Err(refused)) => EndOutcome::Failed(refused_with(&refused)),
         Err(error) => EndOutcome::Failed(failure(&error, socket, "archive or remove a workspace")),

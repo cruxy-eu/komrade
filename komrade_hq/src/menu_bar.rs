@@ -4,7 +4,7 @@
 //! show what a menu does, and take none from the window or from a session.
 
 use gpui::{Action, App, KeyBinding, Menu, MenuItem, SystemMenuType, actions};
-use komrade_hq_shell::ShellCommand;
+use komrade_hq_shell::{COMMANDS, ShellCommand};
 
 actions!(
     komrade_hq,
@@ -53,8 +53,15 @@ pub(crate) fn install(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, Some(MENUS)),
         KeyBinding::new("cmd-h", Hide, Some(MENUS)),
         KeyBinding::new("alt-cmd-h", HideOthers, Some(MENUS)),
-        KeyBinding::new("cmd-r", Refresh, Some(MENUS)),
     ]);
+    let refresh = COMMANDS
+        .iter()
+        .find(|it| it.command == ShellCommand::Refresh);
+    let keys = refresh.map_or(&[][..], |it| it.keys);
+    cx.bind_keys(
+        keys.iter()
+            .map(|key| KeyBinding::new(key, Refresh, Some(MENUS))),
+    );
     cx.set_menus(menus());
 }
 

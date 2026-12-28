@@ -11,6 +11,7 @@ use super::tiles::colour_of;
 use crate::ending::{Answer, AnswerView, Held, QuestionCommand, QuestionView};
 use crate::state::InboxCommand;
 use crate::view::TileSession;
+use crate::words;
 
 /// How wide it is in a window that has the room.
 pub const WIDTH: f32 = 560.;
@@ -26,10 +27,7 @@ pub fn question(view: &QuestionView, width: Pixels, theme: &Theme, run: &Run) ->
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(caption(
-                "These sessions end, and what runs in them stops",
-                theme,
-            ))
+            .child(caption(words::SESSIONS_END, theme))
             .children(view.sessions.iter().map(|it| session(it, theme)))
     });
     let holds = (!view.holds.is_empty()).then(|| {

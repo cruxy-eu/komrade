@@ -287,6 +287,18 @@ pub(crate) fn becomes(
     says
 }
 
+/// What the question says over the sessions of the workspace.
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub(crate) const SESSIONS_END: &str = "These sessions end, and what runs in them stops";
+
+/// Why a workspace does not end that is the clone at `path` itself.
+pub fn is_the_clone(path: &Path) -> String {
+    format!(
+        "It is the clone {} itself, and every branch would go with it.",
+        path.display()
+    )
+}
+
 pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd) -> &'static str {
     match (answer, stage, end) {
         (Answer::Close, Stage::Runs, _) => "Close",

@@ -39,11 +39,22 @@ impl Sign {
         }
     }
 
-    fn needs_me(self) -> bool {
+    /// The state that it is the sign of.
+    fn state(self) -> AgentState {
         match self {
-            Self::Blocked | Self::Waits | Self::Failed => true,
-            Self::Done | Self::Works => false,
+            Self::Blocked => AgentState::Blocked { on: None },
+            Self::Waits => AgentState::Blocked {
+                on: Some(BlockedOn::Question),
+            },
+            Self::Failed => AgentState::Error,
+            Self::Done => AgentState::Done,
+            Self::Works => AgentState::Working,
         }
+    }
+
+    /// Whether an agent with this sign needs me, which [`AgentState::needs_me`] decides.
+    fn needs_me(self) -> bool {
+        self.state().needs_me()
     }
 }
 
@@ -76,10 +87,10 @@ pub(crate) enum RollUp {
 impl RollUp {
     fn of(sign: Option<Sign>) -> Self {
         match sign {
-            Some(Sign::Blocked | Sign::Waits | Sign::Failed) => Self::NeedsMe,
+            Some(sign) if sign.needs_me() => Self::NeedsMe,
             Some(Sign::Done) => Self::Done,
             Some(Sign::Works) => Self::Working,
-            None => Self::Quiet,
+            Some(Sign::Blocked | Sign::Waits | Sign::Failed) | None => Self::Quiet,
         }
     }
 }
@@ -111,5 +122,38 @@ impl RollUps {
             (item.id.clone(), if stays { before } else { now })
         });
         self.0 = places.collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_needs_me_by_its_sign_and_its_place_as_the_sessions_say_of_its_state() {
+        let blocked = [
+            None,
+            Some(BlockedOn::Permission),
+            Some(BlockedOn::Question),
+            Some(BlockedOn::Auth),
+        ];
+        let others = [
+            AgentState::Idle,
+            AgentState::Working,
+            AgentState::Done,
+            AgentState::Error,
+        ];
+        let blocked = blocked.map(|on| AgentState::Blocked { on });
+        for state in blocked.into_iter().chain(others) {
+            let sign = Sign::of(state);
+            let by_its_sign = sign.is_some_and(Sign::needs_me);
+            let by_its_place = RollUp::of(sign) == RollUp::NeedsMe;
+            let expected = state.needs_me();
+            assert_eq!(
+                (by_its_sign, by_its_place),
+                (expected, expected),
+                "{state:?}"
+            );
+        }
     }
 }
