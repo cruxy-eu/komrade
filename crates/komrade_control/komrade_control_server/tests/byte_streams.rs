@@ -862,3 +862,30 @@ async fn a_frame_that_is_too_large_is_not_read() {
     assert_eq!(close_code(&mut stream).await, 1002);
     far_end.wait_until_let_go().await;
 }
+
+#[tokio::test]
+async fn a_client_that_never_closes_loses_its_connection_after_the_reason() {
+    let running = start(ControlServerConfiguration {
+        ping_interval: PingInterval::new(Duration::from_millis(500)).expect("an interval"),
+        ..ControlServerConfiguration::default()
+    });
+    let mut stream = open_by_hand(&running).await;
+    soon(stream.send(Message::Binary(b"ls".as_slice().into())))
+        .await
+        .expect("the stream is open");
+    assert_eq!(close_code(&mut stream).await, 1002);
+
+    // The client read the reason, and answers nothing: only the connection under its stream is looked at from here.
+    let connection = stream.get_ref();
+    let closed = async {
+        loop {
+            connection.readable().await.expect("a connection");
+            match connection.try_read(&mut [0; 64]) {
+                Ok(0) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                other => panic!("the end of the connection, and not {other:?}"),
+            }
+        }
+    };
+    soon(closed).await;
+}

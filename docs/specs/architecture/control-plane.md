@@ -363,7 +363,8 @@ The names in the example are not final.
 - **The server closes** with `1000` after an end, `4404` for a subject that the feature does not know, `1002` when it cannot read what the client sent, `1011` when the attach failed, and `1001` when the daemon stops.
 - **The client closes the connection, once it read why the stream ended**, so nothing that it still sends breaks the connection before that.
   The attach is gone by then.
-  A daemon that stops waits one second for it.
+  The server waits as long as between two pings, 15 seconds, and a daemon that stops waits one second.
+  Then it closes the connection itself.
 - **A subject that has no bytes any more when a client attaches** gets the same end, with no bytes before it.
 
 ### An older daemon

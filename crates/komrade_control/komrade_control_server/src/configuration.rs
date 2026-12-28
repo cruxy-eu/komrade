@@ -35,6 +35,7 @@ pub struct ControlServerConfiguration {
     /// How often the server pings every follower, to learn whether it is still there.
     /// A follower that answered no ping since the one before, or that takes no message for as long, has gone silent:
     /// the server ends its stream, and it no longer counts.
+    /// A follower of bytes that was told why its stream ended has as long to close the connection.
     pub ping_interval: PingInterval,
     /// Default: 15 seconds.
     ///

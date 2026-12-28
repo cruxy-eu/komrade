@@ -64,14 +64,14 @@ pub(crate) async fn serve<S: ByteSubjectServer>(
         return;
     }
     // A connection that closes while the follower still sends, or still has a ping to answer, can break before the
-    // follower read why. So the follower closes it, and what it still sends goes by. Nothing is attached any more.
+    // follower read why. So the follower closes it, within an interval of the pings, and what it still sends goes by.
     let gone = async { while let Some(Ok(_)) = receiver.next().await {} };
     if stops {
         let _ = tokio::time::timeout(FAREWELL, gone).await;
     } else {
         tokio::select! {
             () = stopped(&mut stopping) => {}
-            () = gone => {}
+            _ = tokio::time::timeout(within, gone) => {}
         }
     }
 }
