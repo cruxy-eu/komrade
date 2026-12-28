@@ -237,10 +237,14 @@ fn a_click_in_the_tree_jumps_to_the_head_of_a_file_and_lay_nothing_out() {
     );
     assert_eq!(
         events,
-        [ChangeEvent::FileOpened {
-            row: RowId::new(ROW),
-            path: FilePath::new(LOCKFILE),
-        }]
+        [
+            ChangeEvent::FileChosen,
+            ChangeEvent::FileOpened {
+                row: RowId::new(ROW),
+                path: FilePath::new(LOCKFILE),
+            }
+        ],
+        "a click brings the diff in front, and scrolling does not"
     );
 
     command(
