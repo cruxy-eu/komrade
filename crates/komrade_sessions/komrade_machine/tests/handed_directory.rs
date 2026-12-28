@@ -276,6 +276,28 @@ async fn adopted(client: &Client<TestContext>) -> Session {
 }
 
 #[tokio::test]
+async fn every_kept_session_is_among_the_addresses_also_one_without() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let free = started(&client, notes(&repo)).await;
+    let opts = StartInDirectoryOpts {
+        directory: repo.worktrees_dir.clone(),
+        place: at_login(),
+        name: Some(name("claude")),
+        prompt: None,
+    };
+    let at_an_address = started(&client, opts).await;
+
+    let kept = client.addresses_kept().await.unwrap();
+
+    let address = "claude@kp/login".parse().unwrap();
+    assert_eq!(
+        kept,
+        BTreeMap::from([(free.id, None), (at_an_address.id, Some(address))])
+    );
+}
+
+#[tokio::test]
 async fn removing_the_session_of_an_adopted_worktree_leaves_the_worktree_also_for_another_process()
 {
     let repo = TempRepo::new();
