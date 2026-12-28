@@ -246,6 +246,8 @@ impl WalkieTalkie {
         let is_left = |id: &MessageId| !ids.contains(id) && !unread.contains(id);
         let left = mailboxes.unread().into_iter().filter(|it| is_left(it));
         let left = left.count();
+        let first = mailboxes.unread().into_iter().filter(|it| ids.contains(it));
+        let first = first.cloned().collect();
         let ids: Vec<_> = messages.iter().map(|it| it.message.id.clone()).collect();
         let named = self.config.unreadable_named;
         let more_unreadable = unreadable.len().saturating_sub(named);
@@ -269,7 +271,11 @@ impl WalkieTalkie {
             mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids),
         };
         Step::Save(
-            Box::new(Stage::KeepRead { checking, checked }),
+            Box::new(Stage::KeepRead {
+                checking,
+                checked,
+                first,
+            }),
             Box::new(changes),
         )
     }

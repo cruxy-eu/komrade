@@ -94,12 +94,14 @@ async fn an_answer_that_was_read_meanwhile_is_still_there_for_whoever_waits_for_
         .await
         .unwrap();
     mail.check(agent(API), checking("a")).await.unwrap();
+    let events = mail.events.len();
 
     let looked = mail.look_for(agent(API), answers_to(1)).await;
     let checked = mail.check(agent(API), for_answers("b", 1)).await.unwrap();
 
     assert_eq!(looked, Ok(Arrived::Yes));
     assert_eq!((numbers(&checked), checked.left), (vec![2], 0));
+    assert_eq!(mail.events.len(), events, "it was handed over before");
 }
 
 #[tokio::test]

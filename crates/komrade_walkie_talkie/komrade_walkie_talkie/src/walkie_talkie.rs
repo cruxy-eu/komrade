@@ -5,7 +5,7 @@ mod listing;
 mod my_mail;
 mod sending;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId, SessionId};
@@ -249,6 +249,8 @@ enum Stage {
     KeepRead {
         checking: Checking,
         checked: CheckedMail,
+        /// Those that were unread: an answer may have been read before.
+        first: BTreeSet<MessageId>,
     },
     ToList(Listing),
     List {
@@ -533,12 +535,20 @@ impl WalkieTalkie {
                 }
                 Step::Done(Answer::Sent(Ok(sent)), said)
             }
-            (Stage::KeepRead { checking, checked }, Ok(())) => {
+            (
+                Stage::KeepRead {
+                    checking,
+                    checked,
+                    first,
+                },
+                Ok(()),
+            ) => {
                 let session = match &checking.by {
                     Writer::Me => None,
                     Writer::Session { id } => Some(id),
                 };
                 let events = checked.messages.iter();
+                let events = events.filter(|handed| first.contains(&handed.message.id));
                 let events = events.map(|handed| {
                     Output::Event(WalkieTalkieEvent::MessageHandedOver {
                         message: handed.message.id.clone(),
