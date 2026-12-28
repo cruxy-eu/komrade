@@ -261,7 +261,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         problem,
         half_way: match &dialog.stage {
             Stage::HalfWay(outcome) => half_way(outcome),
-            Stage::Filling | Stage::Making { .. } => None,
+            Stage::Filling | Stage::Making(_) => None,
         },
         button: button(dialog),
         field: dialog.field,
@@ -537,7 +537,10 @@ fn half_way(outcome: &Outcome) -> Option<HalfWayView> {
 
 fn button(dialog: &Dialog) -> ButtonView {
     match &dialog.stage {
-        Stage::Making { .. } => ButtonView::Running(words::CREATING),
+        Stage::Making(making) => ButtonView::Running(match making.item_that_is_read() {
+            Some(item) => words::reading(item),
+            None => words::CREATING,
+        }),
         Stage::HalfWay(outcome) if can_start_again(outcome) => ButtonView::On(words::START_AGAIN),
         Stage::HalfWay(_) => ButtonView::On(words::OPEN),
         Stage::Filling => match dialog.chosen() {

@@ -1,12 +1,13 @@
 //! The list of who starts first: the sessions at its left, and at its right what the one that I am at starts with.
 
-use komrade_agents::{AgentCli, first_message};
+use komrade_agents::{AgentCli, TextTold, first_message, with_text};
 use komrade_kernel::ItemReference;
+use komrade_review_api::ItemText;
 use komrade_sessions_api::{
     AgentCli as AgentOnTheWire, AgentToStart, CommandLine, CommandLineError, FirstMessage,
     FirstMessageError, ModelName,
 };
-use komrade_workspaces_api::ForgeItem;
+use komrade_workspaces_api::{ForgeItem, ItemKind};
 
 use crate::preferences::{FirstSession, SessionRuns, Setting, Told};
 use crate::state::Form;
@@ -90,6 +91,25 @@ fn message(input: &str, item: Option<&ForgeItem>) -> Option<String> {
         title: item.title.clone(),
     });
     first_message(input, item)
+}
+
+/// `message`, which names `item`, with the text of that.
+pub(crate) fn told(
+    message: &FirstMessage,
+    item: &ForgeItem,
+    text: &ItemText,
+) -> Result<(FirstMessage, TextTold), FirstMessageError> {
+    let text = komrade_agents::ItemText {
+        kind: match item.kind {
+            ItemKind::Issue { .. } => komrade_agents::ItemKind::Issue,
+            ItemKind::PullRequest { .. } => komrade_agents::ItemKind::PullRequest,
+        },
+        host: item.repository.host(),
+        text: text.as_str(),
+    };
+    let named = message.as_str().to_owned();
+    let (message, how_much) = with_text(named, text, FirstMessage::LONGEST);
+    Ok((FirstMessage::new(message)?, how_much))
 }
 
 /// The line that says who starts, while the list is closed.

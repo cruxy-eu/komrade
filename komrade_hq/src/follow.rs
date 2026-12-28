@@ -176,17 +176,19 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
         request_timeout: MAKING_TIMEOUT,
         ..ControlClientConfiguration::new(&configuration.socket)
     })?;
+    let review = ReviewClient::new(control.clone());
     let sessions = SessionsClient::new(control.clone());
     let workspaces = WorkspacesClient::new(patient);
     Ok(Clients {
         starting: Starting {
             fleet: FleetClient::new(control.clone()),
             sessions: sessions.clone(),
-            asking: WorkspacesClient::new(control.clone()),
+            asking: WorkspacesClient::new(control),
             making: workspaces.clone(),
+            review: review.clone(),
             socket: configuration.socket.clone(),
         },
-        review: ReviewClient::new(control),
+        review,
         sessions,
         workspaces,
     })
@@ -411,6 +413,16 @@ async fn serve(
                     }
                     .boxed(),
                 ));
+            }
+            Effect::ReadItemText { question, read } => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        let answer = starting.item_text(read).await;
+                        Input::ItemText { question, answer }
+                    }
+                    .boxed(),
+                );
             }
             Effect::StartWorkspace {
                 question,

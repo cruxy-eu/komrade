@@ -12,6 +12,7 @@ use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
 use komrade_hq_shell::{Failure, NewSession, StartAnswer};
 use komrade_hq_start::{NoAnswer, Outcome, Places, SessionRuns};
+use komrade_review_client::{ItemText, ReadItemText, ReviewClient};
 use komrade_sessions_client::{
     AgentCli, AgentToStart, Place, Session, SessionsClient, StartSession, StartSessionError,
     StartSessionWithAgent,
@@ -37,6 +38,7 @@ pub(crate) struct Starting {
     pub(crate) asking: WorkspacesClient,
     /// What makes one, which takes as long as cloning a repository does.
     pub(crate) making: WorkspacesClient,
+    pub(crate) review: ReviewClient,
     pub(crate) socket: PathBuf,
 }
 
@@ -114,6 +116,23 @@ impl Starting {
             Unasked::NotSent(error) => NoAnswer::NotNow {
                 reason: not_answered(error, &self.socket, "start a workspace"),
             },
+        }
+    }
+
+    /// What a pull request or an issue says now, or why that cannot be read.
+    pub(crate) async fn item_text(&self, read: ReadItemText) -> Result<ItemText, String> {
+        match self.review.read_item_text(read).await {
+            Ok(read) => read.map_err(|error| error.to_string()),
+            Err(error) => Err(match &*error {
+                // What the others say is about something that is done.
+                SendError::Unanswered { .. } => "the daemon gave no answer".to_owned(),
+                SendError::Unavailable { .. } => error.to_string(),
+                error => not_answered(
+                    error,
+                    &self.socket,
+                    "read the text of a pull request or an issue",
+                ),
+            }),
         }
     }
 

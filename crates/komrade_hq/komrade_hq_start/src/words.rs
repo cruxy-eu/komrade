@@ -28,6 +28,14 @@ pub(crate) const FROM_THE_INPUT: &str = "from the input";
 
 pub(crate) const CREATE: &str = "Create";
 pub(crate) const CREATING: &str = "Creating…";
+/// While the text of what the workspace starts from is read, before anything is made.
+pub(crate) fn reading(item: &ForgeItem) -> &'static str {
+    match item.kind {
+        ItemKind::PullRequest { .. } => "Reading the pull request…",
+        ItemKind::Issue { .. } => "Reading the issue…",
+    }
+}
+
 pub(crate) const OPEN: &str = "Open workspace";
 pub(crate) const START_AGAIN: &str = "Start the session again";
 
@@ -109,8 +117,8 @@ pub(crate) fn told(told: Told, from: StartsFrom<'_>) -> &'static str {
     match (told, from) {
         (Told::Nothing, _) => "Nothing",
         (Told::WhatItStartsFrom, StartsFrom::Item(item)) => match item.kind {
-            ItemKind::PullRequest { .. } => "Title of the pull request",
-            ItemKind::Issue { .. } => "Title of the issue",
+            ItemKind::PullRequest { .. } => "Text of the pull request",
+            ItemKind::Issue { .. } => "Text of the issue",
         },
         (Told::WhatItStartsFrom, _) => "What it starts from",
     }
@@ -120,8 +128,8 @@ pub(crate) fn told(told: Told, from: StartsFrom<'_>) -> &'static str {
 pub(crate) fn gets(from: StartsFrom<'_>) -> Option<&'static str> {
     match from {
         StartsFrom::Item(item) => Some(match item.kind {
-            ItemKind::PullRequest { .. } => "gets the title of the pull request",
-            ItemKind::Issue { .. } => "gets the title of the issue",
+            ItemKind::PullRequest { .. } => "gets the pull request",
+            ItemKind::Issue { .. } => "gets the issue",
         }),
         StartsFrom::Words => Some("gets your words"),
         StartsFrom::Name | StartsFrom::Nothing => None,
@@ -224,7 +232,12 @@ fn named(item: &ForgeItem) -> String {
         ItemKind::Issue { .. } => "Issue",
         ItemKind::PullRequest { .. } => "Pull request",
     };
-    format!("{kind} {}#{}", item.repository.name(), item.number)
+    format!("{kind} {}", in_short(item))
+}
+
+/// `widgets#34`.
+fn in_short(item: &ForgeItem) -> String {
+    format!("{}#{}", item.repository.name(), item.number)
 }
 
 /// What `item` is, how it stands, and whose it is.
@@ -500,6 +513,43 @@ pub(crate) fn toast(workspace: &WorkspaceAddress, outcome: &Outcome) -> Option<T
         reason,
         button: None,
     })
+}
+
+/// Claude started in `workspace` and was not told the text of `item`.
+pub(crate) fn without_the_text(
+    workspace: &WorkspaceAddress,
+    item: &ForgeItem,
+    reason: &str,
+) -> Toast {
+    let title = format!("Claude started without the text of {}", in_short(item));
+    let reason = format!(
+        "{} It was told the number and the title alone.",
+        sentence(reason)
+    );
+    about_the_text(workspace, title, reason)
+}
+
+/// Claude started in `workspace` with the beginning of the text of `item` at most.
+pub(crate) fn with_the_beginning(workspace: &WorkspaceAddress, item: &ForgeItem) -> Toast {
+    let title = format!(
+        "Claude started without the whole text of {}",
+        in_short(item)
+    );
+    let reason = format!(
+        "It is too long, or a comment in it is never closed. Claude was told to read the rest on {}.",
+        item.repository.host()
+    );
+    about_the_text(workspace, title, reason)
+}
+
+fn about_the_text(workspace: &WorkspaceAddress, title: String, reason: String) -> Toast {
+    Toast {
+        about: ToastSubject::new(format!("text:{workspace}")),
+        tone: ToastTone::Warning,
+        title,
+        reason,
+        button: None,
+    }
 }
 
 pub(crate) fn not_answered(reason: &str) -> String {

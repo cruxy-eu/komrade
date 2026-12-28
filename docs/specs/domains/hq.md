@@ -682,7 +682,15 @@ The cases in which it is something else:
 - *Assumed*: **the largest and the fastest model are the names that the agent CLI itself has for them**, so they do not go stale: `opus` and `haiku` for Claude.
   Its default is no name at all: the agent CLI takes what I configured there.
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
-  *Partly built*: it gets the repository, the number and the title, as `acme/widgets#34: fix(client): retry after a timeout`, and the dialog says that it is the title.
+  The repository, the number and the title come before it, as `acme/widgets#34: fix(client): retry after a timeout`.
+- **The text is read when I create, before anything is made**, with [`read-item-text`](../architecture/control-plane.md#the-operations-of-review), so it is what the forge has at that moment.
+  That takes up to five seconds, in which the button says "Reading the pull request…" or "Reading the issue…", and then "Creating…".
+  `esc` closes the dialog meanwhile, and the work goes on as it does later.
+  For a plain shell, for no session and for "Nothing" it is not read.
+- **An agent starts without the text when it cannot be read**, as when its forge is switched off or the daemon is older.
+  It gets the line with the title alone, and once it started a [toast](#toasts) says why.
+  A toast also says when the agent got [the beginning of the text at most](../architecture/agents.md#starting-an-agent), and where the rest is.
+- **The app keeps the text nowhere**: not in a file, and not in its log.
 - *Assumed*: **when I start from my own words, those are the first message.**
   A name or a branch of one word says nothing to do, so the agent gets nothing and waits for my prompt, and the list says "only a name".
   `komrade workspace start --agent` does the same.
@@ -707,7 +715,7 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
 - **It shows the state it is asked for.**
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
   `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
-  `--creating unanswered` and `--creating session-not-started`, with `--fixtures`, say what comes of creating a workspace in the dialog.
+  `--creating unanswered`, `--creating text-unanswered` and `--creating session-not-started`, with `--fixtures`, say what comes of creating a workspace in the dialog.
   `--factories` opens the list of the factories.
   Over a daemon, it waits two seconds for the inbox first.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.

@@ -4,6 +4,7 @@ use komrade_kernel::{
     BranchName, FactoryName, ItemNumber, ItemReference, ProjectName, Repository, SessionId,
     WorkspaceAddress, WorkspaceName,
 };
+use komrade_review_api::{ItemText, ReadItemText};
 use komrade_workspaces_api::{
     AskForge, BranchIn, BranchesToStartFrom, ForgeItem, IssueState, ItemKind, ListBranches,
     Proposal, ProposeWorkspace, PullRequestState, RepositoryBranches, Standing, StartWorkspace,
@@ -22,6 +23,8 @@ pub enum Creating {
     OnlyShown,
     /// Nothing yet, as while a repository is cloned.
     Unanswered,
+    /// Nothing yet, as while the text of a pull request or an issue is read.
+    TextUnanswered,
     /// The workspace is there, and its session did not start.
     SessionNotStarted,
     /// The workspace is there with its session, and Claude did not start in it.
@@ -29,6 +32,12 @@ pub enum Creating {
 }
 
 impl Creating {
+    /// What a pull request or an issue says, or none while that is not answered.
+    pub fn item_text(self, read: &ReadItemText) -> Option<Result<ItemText, String>> {
+        let text = format!("What #{} of the fixtures says.", read.number);
+        (self != Self::TextUnanswered).then(|| Ok(ItemText::new(text)))
+    }
+
     /// What is answered, or none while nothing is.
     pub fn outcome(self, start: &StartWorkspace, session: Option<&SessionRuns>) -> Option<Outcome> {
         let nothing = Outcome::NotMade {
@@ -40,7 +49,7 @@ impl Creating {
             name,
         });
         match (self, session, workspace) {
-            (Self::Unanswered, _, _) => None,
+            (Self::Unanswered | Self::TextUnanswered, _, _) => None,
             (Self::SessionNotStarted, Some(_), Some(workspace)) => {
                 Some(Outcome::SessionNotStarted {
                     directory: Some(format!("/work/{workspace}").into()),
