@@ -28,6 +28,7 @@ fn workspace(sessions: &[&str]) -> OpenWorkspace {
     };
     OpenWorkspace {
         row: RowId::new("one"),
+        address: None,
         name: "one".to_owned(),
         kind: WorkspaceKind::Workspace,
         sessions: sessions.iter().map(named).collect(),
@@ -628,7 +629,7 @@ fn a_shell_beside_me_comes_in_a_pane_of_its_own_whichever_says_so_first() {
     let mut shell = with(&["a"]);
     let start = ask_beside(&mut shell);
     open(&mut shell, &["a", "c"]);
-    assert_eq!(panes(&shell), "*[a] c");
+    assert_eq!(panes(&shell), "*[a]", "it may be the one I wait for");
     started(&mut shell, start, "c");
     assert_eq!(panes(&shell), "[a] | *[c]");
 }

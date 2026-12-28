@@ -6,11 +6,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_kernel::SessionId;
+use komrade_control_api::StreamMessage;
+use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_workspaces_api::LaidOut;
 
+use crate::layout::{ComesTo, Edit, InFront, Kept, Laid, LayoutMessage, LayoutRequest, Starting};
 use crate::names::RowId;
 use crate::panes::{
-    LandsAt, LineId, LineView, PaneId, PanePlace, Panes, Pointer, Room, TabPlace, Way,
+    LandsAt, LineId, LineView, Names, PaneId, PanePlace, Panes, Place, Pointer, Room, Share,
+    TabPlace, Way,
 };
 use crate::shell::SelectedBy;
 
@@ -28,6 +32,9 @@ pub enum Tab {
 pub struct OpenWorkspace {
     /// The row that names it.
     pub row: RowId,
+    /// Under which the daemon keeps how its tabs are laid out. A pull request alone and a session in no workspace have
+    /// none.
+    pub address: Option<WorkspaceAddress>,
     pub name: String,
     pub kind: WorkspaceKind,
     /// Its sessions, in the order of its card.
@@ -142,11 +149,11 @@ pub enum DragCommand {
         at: Pointer,
         tabs: Vec<TabPlace>,
     },
-    /// Let the tab that I hold land where it is.
+    /// Let the tab or the line that I hold land where it is.
     Drop,
     /// Let go of it, and leave it where it was.
     LetGo,
-    /// Draw this line at `at`.
+    /// Hold this line at `at`.
     Line { line: LineId, at: Pointer },
     /// Make two halves of what is on both sides of this line.
     Halve(LineId),
@@ -176,6 +183,8 @@ pub enum TabsEvent {
     StartAsked(SessionStart),
     /// I want this session to end, and what runs in it to stop.
     EndAsked(SessionName),
+    /// I changed how the tabs of a workspace are laid out. No other change of it is asked before this one is answered.
+    LayoutAsked(LayoutRequest),
 }
 
 /// The panes with their tabs as the window shows them.
@@ -193,6 +202,18 @@ pub struct TabsView<'a> {
     pub without_a_tab: Vec<&'a SessionName>,
     /// Whether a session can start in the workspace now: not while one that I asked for there is not answered.
     pub can_start_a_session: bool,
+    pub loading: Loading,
+}
+
+/// Whether the main area waits for the daemon to say how the tabs of the workspace are laid out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Loading {
+    #[default]
+    Done,
+    /// It does, and says nothing of it yet: it is mostly over before anybody could read it.
+    Quietly,
+    /// It says so.
+    Aloud,
 }
 
 impl<'a> TabsView<'a> {
@@ -209,11 +230,12 @@ impl<'a> TabsView<'a> {
     /// Whether the main area is about a workspace, and not about a pull request alone.
     pub fn is_of_a_workspace(&self) -> bool {
         let open = self.open;
-        open.is_some_and(|open| open.kind == WorkspaceKind::Workspace)
+        self.loading == Loading::Done
+            && open.is_some_and(|open| open.kind == WorkspaceKind::Workspace)
     }
 
     pub fn has_changes(&self) -> bool {
-        self.open.is_some_and(|open| open.has_changes)
+        self.loading == Loading::Done && self.open.is_some_and(|open| open.has_changes)
     }
 }
 
@@ -268,24 +290,10 @@ pub(crate) enum KeysGo {
 
 /// The session that I started and that comes to the front with the keys once its workspace has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Coming {
-    session: Awaited,
-    to: ComesTo,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Awaited {
+enum Coming {
     /// The daemon did not answer yet.
     Asked(StartId),
     Started(SessionId),
-}
-
-/// Where that session comes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ComesTo {
-    ThePaneIAmIn,
-    /// Into a new pane at the right of this one. When that is gone or has no room any more, it comes to the one I am in.
-    RightOf(PaneId),
 }
 
 /// What is in sight: the row of the open workspace, the tab that each pane shows, and the one I am at.
@@ -295,22 +303,20 @@ type InSight = (Option<RowId>, Vec<Tab>, Option<Tab>);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AllTabs {
     open: Option<OpenWorkspace>,
-    of: BTreeMap<RowId, Panes>,
-    last_pane: PaneId,
+    of: BTreeMap<RowId, Laid>,
+    kept: Kept,
+    names: Names,
+    /// What was in front in the workspaces that I did not open yet in this window.
+    remembered: BTreeMap<WorkspaceAddress, InFront>,
     /// How large the main area is.
     room: Room,
     /// The row that each session is at.
     sessions_at: BTreeMap<SessionId, RowId>,
-    /// The sessions whose tab I closed, wherever they are. Any other one has a tab. One that ended stays here: no other
-    /// session has its ID, and one that is only missing for a moment is still closed when it is back.
-    closed: BTreeSet<SessionId>,
-    /// The sessions that I chose to end. One that ended stays here, as a closed one does.
+    /// The sessions that I chose to end, which have no tab. One that ended stays here: no other session has its ID.
     ending: BTreeSet<SessionId>,
     /// None once I did something else: what I went to stays in front.
     coming: Option<Coming>,
     last_start: StartId,
-    /// The sessions that I asked for and that are not answered yet, by the row of their workspace.
-    starting: BTreeMap<RowId, Starting>,
     dragged: Option<Dragged>,
 }
 
@@ -327,28 +333,26 @@ impl Default for AllTabs {
         Self {
             open: None,
             of: BTreeMap::new(),
-            last_pane: PaneId::default(),
+            kept: Kept::default(),
+            names: Names::default(),
+            remembered: BTreeMap::new(),
             room: Room::UNTIL_TOLD,
             sessions_at: BTreeMap::new(),
-            closed: BTreeSet::new(),
             ending: BTreeSet::new(),
             coming: None,
             last_start: StartId::default(),
-            starting: BTreeMap::new(),
             dragged: None,
         }
     }
 }
 
-/// A session that I asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Starting {
-    id: StartId,
-    /// The sessions that its workspace had then.
-    beside: BTreeSet<SessionId>,
-}
-
 impl AllTabs {
+    /// `fronts` are as they were when the window was closed.
+    pub fn remember(&mut self, fronts: Vec<InFront>) {
+        let fronts = fronts.into_iter();
+        self.remembered = fronts.map(|it| (it.workspace.clone(), it)).collect();
+    }
+
     /// The main area is about `open` from now on, or about nothing, and each session is at the row that `sessions_at`
     /// says. The tabs of every workspace go by that, also of the ones that are not open.
     pub fn open(
@@ -359,6 +363,9 @@ impl AllTabs {
         let before = self.in_sight();
         if open.as_ref().map(|it| &it.row) != before.0.as_ref() {
             self.dragged = None;
+            if let Some(laid) = self.shown_mut() {
+                laid.let_go_of_the_line();
+            }
         }
         self.open = open;
         let were_at = std::mem::replace(&mut self.sessions_at, sessions_at);
@@ -366,17 +373,24 @@ impl AllTabs {
             .into_keys()
             .filter(|id| !self.sessions_at.contains_key(id));
         let mut events: Vec<TabsEvent> = left.map(TabsEvent::SessionLeft).collect();
+        // A worktree that I adopt is a workspace from then on, whose layout the daemon keeps.
+        let is_opened = |open: &OpenWorkspace| {
+            let laid = self.of.get(&open.row);
+            laid.is_some_and(|laid| laid.address() == open.address.as_ref())
+        };
         if let Some(open) = &self.open
-            && !self.of.contains_key(&open.row)
+            && !is_opened(open)
         {
             let has_changes_alone =
                 open.kind == WorkspaceKind::PullRequestAlone && open.has_changes;
             let tabs = has_changes_alone.then_some(Tab::Changes).into_iter();
-            self.last_pane = self.last_pane.next();
-            let panes = Panes::of(self.last_pane, tabs.collect());
-            self.of.insert(open.row.clone(), panes);
+            let address = open.address.clone();
+            let remembered = address.as_ref().and_then(|it| self.remembered.remove(it));
+            let laid = Laid::new(address, tabs.collect(), remembered, &mut self.names);
+            self.of.insert(open.row.clone(), laid);
         }
         self.follow_the_sessions();
+        self.draw_every_one(&mut events);
         let keys = self.show_what_comes(before, &mut events);
         (events, keys)
     }
@@ -391,19 +405,138 @@ impl AllTabs {
         (events, KeysGo::Nowhere)
     }
 
+    /// The daemon says how the tabs of the workspaces are laid out.
+    pub fn hear(&mut self, message: LayoutMessage) -> (Vec<TabsEvent>, KeysGo) {
+        match message {
+            StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                self.of.values_mut().for_each(Laid::heard_anew);
+                self.kept = Kept::Daemon {
+                    list: snapshot.state,
+                    run: snapshot.run,
+                    revision: snapshot.revision,
+                };
+            }
+            StreamMessage::Change(change) => {
+                let Kept::Daemon { list, revision, .. } = &mut self.kept else {
+                    return (Vec::new(), KeysGo::Nowhere);
+                };
+                if change.revision <= *revision {
+                    return (Vec::new(), KeysGo::Nowhere);
+                }
+                *revision = change.revision;
+                for laid in self.of.values_mut() {
+                    laid.heard(change.revision);
+                }
+                list.apply(change.change);
+            }
+        }
+        self.draw_what_changed()
+    }
+
+    /// The daemon keeps no layouts: every window has its own.
+    pub fn has_its_own(&mut self) -> (Vec<TabsEvent>, KeysGo) {
+        if self.kept != Kept::Loading {
+            return (Vec::new(), KeysGo::Nowhere);
+        }
+        self.kept = Kept::Nowhere;
+        self.draw_what_changed()
+    }
+
+    /// What I changed last in the layout of `workspace` made it `answer`, or was not done.
+    pub fn layout_answered(
+        &mut self,
+        workspace: &WorkspaceAddress,
+        answer: Option<LaidOut>,
+    ) -> (Vec<TabsEvent>, KeysGo) {
+        let mut asked = Vec::new();
+        for laid in self
+            .of
+            .values_mut()
+            .filter(|it| it.address() == Some(workspace))
+        {
+            let next = laid.answered(answer.clone(), &self.kept, &mut self.names);
+            asked.extend(next.map(TabsEvent::LayoutAsked));
+        }
+        let (mut events, keys) = self.draw_what_changed();
+        events.extend(asked);
+        (events, keys)
+    }
+
+    fn draw_what_changed(&mut self) -> (Vec<TabsEvent>, KeysGo) {
+        let before = self.in_sight();
+        let mut events = Vec::new();
+        self.draw_every_one(&mut events);
+        let keys = self.show_what_comes(before, &mut events);
+        (events, keys)
+    }
+
     /// Goes by the sessions that each workspace has now.
     fn follow_the_sessions(&mut self) {
-        for (row, panes) in &mut self.of {
+        for (row, laid) in &mut self.of {
             // The open one has its sessions in the order of its card.
             let open = self.open.as_ref().filter(|open| open.row == *row);
-            let sessions: Vec<&SessionId> = match open {
-                Some(open) => open.sessions.iter().map(|it| &it.id).collect(),
+            let sessions: Vec<SessionId> = match open {
+                Some(open) => open.sessions.iter().map(|it| it.id.clone()).collect(),
                 None => {
                     let at = self.sessions_at.iter().filter(|(_, at)| *at == row);
-                    at.map(|(id, _)| id).collect()
+                    at.map(|(id, _)| id.clone()).collect()
                 }
             };
-            panes.follow(&sessions, &self.closed);
+            laid.has_sessions(&sessions);
+        }
+    }
+
+    /// Draws the panes of every workspace as they are now, and says which sessions have no tab any more.
+    fn draw_every_one(&mut self, events: &mut Vec<TabsEvent>) {
+        for (row, laid) in &mut self.of {
+            let gone = laid.draw(&self.kept, &self.ending, &mut self.names);
+            // One that went to another workspace has its tab there.
+            let gone = gone
+                .into_iter()
+                .filter(|id| self.sessions_at.get(id) == Some(row));
+            events.extend(gone.map(TabsEvent::SessionLeft));
+        }
+    }
+
+    /// Changes the layout of the workspace at `row`, which is drawn so at once.
+    fn edit(&mut self, row: &RowId, edit: Edit, events: &mut Vec<TabsEvent>) {
+        let Some(laid) = self.of.get_mut(row) else {
+            return;
+        };
+        let asked = laid.edit(edit, &self.kept);
+        self.draw_every_one(events);
+        events.extend(asked.map(TabsEvent::LayoutAsked));
+    }
+
+    /// The same of the open workspace.
+    fn edit_the_open(&mut self, edit: Edit, events: &mut Vec<TabsEvent>) {
+        if let Some(row) = self.open.as_ref().map(|open| open.row.clone()) {
+            self.edit(&row, edit, events);
+        }
+    }
+
+    /// Puts `tab` of the open workspace at `at`, and goes to it.
+    fn place(&mut self, tab: Tab, at: Place, events: &mut Vec<TabsEvent>) {
+        let edit = Edit::Place {
+            tab: tab.clone(),
+            at,
+            new: self.names.new_pane(),
+        };
+        self.edit_the_open(edit, events);
+        if let Some(laid) = self.shown_mut() {
+            laid.go_to(&tab);
+        }
+    }
+
+    /// Goes to `tab`, which the open workspace has. One without a tab gets one in the pane I am in.
+    fn go_to(&mut self, tab: Tab, events: &mut Vec<TabsEvent>) {
+        let Some(laid) = self.shown_mut() else {
+            return;
+        };
+        let pane = laid.panes().at();
+        match laid.panes().holder_of(&tab) {
+            Some(_) => laid.go_to(&tab),
+            None => self.place(tab, Place::In { pane, before: None }, events),
         }
     }
 
@@ -411,17 +544,12 @@ impl AllTabs {
     /// something else than `before`.
     fn show_what_comes(&mut self, before: InSight, events: &mut Vec<TabsEvent>) -> KeysGo {
         let came = match &self.coming {
-            Some(Coming {
-                session: Awaited::Started(session),
-                to,
-            }) => Some((session.clone(), *to)),
-            Some(_) | None => None,
+            Some(Coming::Started(session)) => Some(Tab::Session(session.clone())),
+            Some(Coming::Asked(_)) | None => None,
         };
-        let is_there =
-            |(session, _): &(SessionId, ComesTo)| self.is_there(&Tab::Session(session.clone()));
-        if let Some((session, to)) = came.filter(is_there) {
+        if let Some(tab) = came.filter(|tab| self.is_there(tab)) {
             self.coming = None;
-            self.bring(session, to);
+            self.go_to(tab, events);
             self.say_what_is_in_sight(before, SelectedBy::Me, events);
             return KeysGo::ToTheTab;
         }
@@ -438,24 +566,6 @@ impl AllTabs {
         }
     }
 
-    /// Brings the session that I started to the front, which the open workspace has.
-    fn bring(&mut self, session: SessionId, to: ComesTo) {
-        self.closed.remove(&session);
-        let (room, new) = (self.room, self.last_pane.next());
-        let Some((_, panes)) = self.shown_mut() else {
-            return;
-        };
-        let tab = Tab::Session(session);
-        let is_beside = match to {
-            ComesTo::RightOf(pane) => panes.split_off(tab.clone(), pane, Way::Right, room, new),
-            ComesTo::ThePaneIAmIn => false,
-        };
-        match is_beside {
-            true => self.last_pane = new,
-            false => panes.go_to(tab),
-        }
-    }
-
     /// I went somewhere else, or typed in the session in front: a session that I started before has a tab, and stays behind.
     pub fn stay_here(&mut self) {
         self.coming = None;
@@ -463,62 +573,88 @@ impl AllTabs {
 
     /// `session` started because I asked for it, and comes to the front once the open workspace has it.
     pub fn comes(&mut self, session: SessionId) -> (Vec<TabsEvent>, KeysGo) {
-        self.comes_to(session, ComesTo::ThePaneIAmIn)
-    }
-
-    fn comes_to(&mut self, session: SessionId, to: ComesTo) -> (Vec<TabsEvent>, KeysGo) {
         let before = self.in_sight();
-        let session = Awaited::Started(session);
-        self.coming = Some(Coming { session, to });
+        self.coming = Some(Coming::Started(session));
         let mut events = Vec::new();
         let keys = self.show_what_comes(before, &mut events);
         (events, keys)
     }
 
-    /// What I asked for with `start` is `session`, or did not start.
+    /// What I asked for with `start` is `session`, or did not start. It has its tab where I asked for it, also when I
+    /// went elsewhere meanwhile.
     pub fn start_answered(
         &mut self,
         start: StartId,
         session: Option<SessionId>,
     ) -> (Vec<TabsEvent>, KeysGo) {
-        self.starting.retain(|_, it| it.id != start);
-        let is_this_one = |it: &mut Coming| it.session == Awaited::Asked(start);
-        let coming = self.coming.take_if(is_this_one);
-        match (coming, session) {
-            (Some(coming), Some(session)) => self.comes_to(session, coming.to),
-            (Some(_), None) | (None, _) => (Vec::new(), KeysGo::Nowhere),
-        }
-    }
-
-    /// Closes the tab of `session`, and asks to end it.
-    pub fn end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
-        let Some(named) = self.named(session) else {
-            return (Vec::new(), KeysGo::Nowhere);
-        };
-        let (mut events, keys) = self.run(TabCommand::Close(Tab::Session(session.clone())));
-        self.ending.insert(session.clone());
-        self.closed.insert(session.clone());
-        events.push(TabsEvent::EndAsked(named));
-        (events, keys)
-    }
-
-    /// `session` did not end: it has its tab again, behind the one in front.
-    pub fn did_not_end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
         let before = self.in_sight();
-        self.ending.remove(session);
-        self.closed.remove(session);
-        self.follow_the_sessions();
         let mut events = Vec::new();
+        let is_it = |laid: &&mut Laid| laid.starting.as_ref().is_some_and(|it| it.id == start);
+        let to = self
+            .of
+            .values_mut()
+            .find(is_it)
+            .and_then(|laid| laid.starting.take());
+        let is_coming = self
+            .coming
+            .take_if(|it| *it == Coming::Asked(start))
+            .is_some();
+        if let (Some(Starting { row, to, .. }), Some(session)) = (to, &session)
+            && let Some(laid) = self.of.get(&row)
+        {
+            let tab = Tab::Session(session.clone());
+            let edit = Edit::Place {
+                at: place_of(laid.panes(), &tab, to, self.room),
+                tab,
+                new: self.names.new_pane(),
+            };
+            self.edit(&row, edit, &mut events);
+        } else {
+            self.draw_every_one(&mut events);
+        }
+        self.coming = match (is_coming, session) {
+            (true, Some(session)) => Some(Coming::Started(session)),
+            _ => self.coming.take(),
+        };
         let keys = self.show_what_comes(before, &mut events);
         (events, keys)
     }
 
+    /// Takes the tab of `session` away, and asks to end it. It keeps its place until it ended.
+    pub fn end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
+        let Some(named) = self.named(session) else {
+            return (Vec::new(), KeysGo::Nowhere);
+        };
+        self.stay_here();
+        let before = self.in_sight();
+        let mut events = Vec::new();
+        self.ending.insert(session.clone());
+        self.draw_every_one(&mut events);
+        self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
+        events.push(TabsEvent::EndAsked(named));
+        (events, self.to_what_is_left())
+    }
+
+    /// Where the keys go once I took a tab away.
+    fn to_what_is_left(&self) -> KeysGo {
+        match self.front() {
+            Some(_) => KeysGo::ToTheTab,
+            None => KeysGo::ToTheList,
+        }
+    }
+
+    /// `session` did not end: it has its tab again, where it was.
+    pub fn did_not_end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
+        self.ending.remove(session);
+        self.draw_what_changed()
+    }
+
     /// Whether the workspace of `start`, which is not answered, has a session that it had not when I asked for that.
     pub fn has_another_session_since(&self, start: StartId) -> bool {
-        let mut starting = self.starting.iter();
+        let mut starting = self.of.values().filter_map(|laid| laid.starting.as_ref());
         starting
-            .find(|(_, it)| it.id == start)
-            .is_some_and(|(row, it)| !self.sessions_of(row).is_subset(&it.beside))
+            .find(|it| it.id == start)
+            .is_some_and(|it| !self.sessions_of(&it.row).is_subset(&it.beside))
     }
 
     pub fn has_session(&self, id: &SessionId) -> bool {
@@ -532,15 +668,23 @@ impl AllTabs {
 
     fn can_start_a_session(&self) -> bool {
         self.open.as_ref().is_some_and(|open| {
-            open.kind == WorkspaceKind::Workspace
-                && open.directory.is_some()
-                && !self.starting.contains_key(&open.row)
-        })
+            open.kind == WorkspaceKind::Workspace && open.directory.is_some() && !self.is_loading()
+        }) && self.shown().is_some_and(|laid| laid.starting.is_none())
+    }
+
+    /// Whether the open workspace waits for the daemon to say how its tabs are laid out.
+    pub fn is_loading(&self) -> bool {
+        self.shown().is_some_and(|laid| laid.is_loading(&self.kept))
+    }
+
+    /// What is in front in the open workspace, once I went to a tab of it.
+    pub fn is_in_front(&self) -> Option<InFront> {
+        self.shown()?.in_front()
     }
 
     /// Whether a pane does not fit at the right of the one I am in, which has a tab.
     pub fn lacks_room_beside(&self) -> bool {
-        self.shown().is_some_and(|(_, panes)| {
+        self.panes().is_some_and(|panes| {
             panes.front().is_some() && !panes.has_room_in(panes.at(), Way::Right, self.room)
         })
     }
@@ -556,10 +700,14 @@ impl AllTabs {
         };
         let row = open.row.clone();
         let beside = self.sessions_of(&row);
-        self.starting.insert(row, Starting { id, beside });
+        self.shown_mut()?.starting = Some(Starting {
+            id,
+            row,
+            beside,
+            to,
+        });
         self.last_start = id;
-        let session = Awaited::Asked(id);
-        self.coming = Some(Coming { session, to });
+        self.coming = Some(Coming::Asked(id));
         Some(TabsEvent::StartAsked(start))
     }
 
@@ -578,17 +726,15 @@ impl AllTabs {
         })
     }
 
-    /// Puts `tab` in front, which the open workspace has.
-    fn go_to(&mut self, tab: Tab) {
-        if let Tab::Session(id) = &tab {
-            self.closed.remove(id);
-        }
-        if let Some((_, panes)) = self.shown_mut() {
-            panes.go_to(tab);
-        }
-    }
-
     pub fn run(&mut self, command: TabCommand) -> (Vec<TabsEvent>, KeysGo) {
+        let nothing = (Vec::new(), KeysGo::Nowhere);
+        let needs_no_tab = matches!(
+            command,
+            TabCommand::GoToTheList | TabCommand::OpenInMyTerminal
+        );
+        if self.is_loading() && !needs_no_tab {
+            return nothing;
+        }
         let starts = match command {
             TabCommand::Start(runs) => Some(runs),
             TabCommand::StartShellBeside => Some(NewSession::Shell),
@@ -596,63 +742,52 @@ impl AllTabs {
         };
         // The one that I wait for still comes to the front.
         if starts.is_some() && !self.can_start_a_session() {
-            return (Vec::new(), KeysGo::Nowhere);
+            return nothing;
         }
-        let has_no_pane_there = self.shown().is_some_and(|(_, panes)| match command {
-            TabCommand::Go(way) => panes.neighbour(way, self.room).is_none(),
-            TabCommand::Move(way) => !panes.can_move(way, self.room),
+        let room = self.room;
+        let has_no_pane_there = self.panes().is_some_and(|panes| match command {
+            TabCommand::Go(way) => panes.neighbour(way, room).is_none(),
+            TabCommand::Move(way) => panes.goes(way, room).is_none(),
             _ => false,
         });
         if has_no_pane_there {
-            return (Vec::new(), KeysGo::Nowhere);
+            return nothing;
         }
         self.stay_here();
         let before = self.in_sight();
         let mut events = Vec::new();
         let first_session = self.session();
-        let is_there = match &command {
-            TabCommand::GoTo(tab) => self.is_there(tab),
-            _ => false,
+        let Some(panes) = self.panes() else {
+            // The list is there also when nothing is open.
+            let keys = match command {
+                TabCommand::GoToTheList => KeysGo::ToTheList,
+                _ => KeysGo::Nowhere,
+            };
+            return (events, keys);
         };
-        if let Some(runs) = starts {
-            let beside = self.shown().filter(|(_, panes)| {
-                command == TabCommand::StartShellBeside && panes.front().is_some()
-            });
-            let to = beside.map_or(ComesTo::ThePaneIAmIn, |(_, panes)| {
-                ComesTo::RightOf(panes.at())
-            });
-            events.extend(self.start(runs, to));
-            return (events, KeysGo::Nowhere);
-        }
-        let (room, new) = (self.room, self.last_pane.next());
-        let Some((_, tabs)) = self.shown_mut() else {
-            return (events, KeysGo::Nowhere);
-        };
+        let at = panes.at();
         let goes_to = match command {
-            TabCommand::GoTo(tab) => is_there.then_some(tab),
+            TabCommand::GoTo(tab) => self.is_there(&tab).then_some(tab),
             TabCommand::GoToPlace(place) => {
-                let at = place.checked_sub(1);
-                let row = tabs.row_of(tabs.at(), room);
-                at.and_then(|at| row.get(at)).map(|tab| (*tab).clone())
+                let place = place.checked_sub(1);
+                let row = panes.row_of(at, room);
+                place
+                    .and_then(|place| row.get(place))
+                    .map(|tab| (*tab).clone())
             }
-            TabCommand::Next => tabs.beside(1, room),
-            TabCommand::Previous => tabs.beside(-1, room),
-            TabCommand::Enter => tabs.front().cloned(),
+            TabCommand::Next => panes.beside(1, room),
+            TabCommand::Previous => panes.beside(-1, room),
+            TabCommand::Enter => panes.front().cloned(),
             TabCommand::Go(way) => {
-                let Some(pane) = tabs.neighbour(way, room) else {
-                    return (events, KeysGo::Nowhere);
-                };
-                tabs.enter(pane);
-                tabs.front().cloned()
+                let neighbour = panes.neighbour(way, room);
+                neighbour.and_then(|pane| self.enter(pane))
             }
-            TabCommand::EnterPane(pane) => {
-                tabs.enter(pane);
-                tabs.front().cloned()
-            }
+            TabCommand::EnterPane(pane) => self.enter(pane),
             // The keys stay where they are, which is that tab when they were in the main area.
             TabCommand::Move(way) => {
-                tabs.move_the_front(way, room, new);
-                self.last_pane = new;
+                if let (Some(tab), Some(place)) = (panes.front().cloned(), panes.goes(way, room)) {
+                    self.place(tab, place, &mut events);
+                }
                 // I am at the tab that I moved, and did not go to the one that was behind it.
                 self.say_what_is_in_sight(before, SelectedBy::Itself, &mut events);
                 return (events, KeysGo::Nowhere);
@@ -661,22 +796,14 @@ impl AllTabs {
             TabCommand::Close(_) | TabCommand::CloseFront => {
                 let tab = match command {
                     TabCommand::Close(tab) => Some(tab),
-                    _ => tabs.front().cloned(),
+                    _ => panes.front().cloned(),
                 };
-                let Some(tab) = tab.filter(|tab| tabs.holder_of(tab).is_some()) else {
+                let Some(tab) = tab.filter(|tab| panes.holder_of(tab).is_some()) else {
                     return (events, KeysGo::Nowhere);
                 };
-                tabs.remove(&tab);
-                let keys = match tabs.front() {
-                    Some(_) => KeysGo::ToTheTab,
-                    None => KeysGo::ToTheList,
-                };
-                if let Tab::Session(id) = tab {
-                    self.closed.insert(id.clone());
-                    events.push(TabsEvent::SessionLeft(id));
-                }
+                self.edit_the_open(Edit::Close(tab), &mut events);
                 self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
-                return (events, keys);
+                return (events, self.to_what_is_left());
             }
             TabCommand::OpenInMyTerminal => {
                 let session = first_session.and_then(|id| self.named(&id));
@@ -684,56 +811,85 @@ impl AllTabs {
                 return (events, KeysGo::Nowhere);
             }
             TabCommand::GoToTheList => return (events, KeysGo::ToTheList),
-            TabCommand::Start(_) | TabCommand::StartShellBeside => {
+            TabCommand::Start(runs) => {
+                events.extend(self.start(runs, ComesTo::Into(at)));
+                return (events, KeysGo::Nowhere);
+            }
+            TabCommand::StartShellBeside => {
+                let to = match panes.front() {
+                    Some(_) => ComesTo::RightOf(at),
+                    None => ComesTo::Into(at),
+                };
+                events.extend(self.start(NewSession::Shell, to));
                 return (events, KeysGo::Nowhere);
             }
         };
         let Some(tab) = goes_to else {
             return (events, KeysGo::Nowhere);
         };
-        self.go_to(tab);
+        self.go_to(tab, &mut events);
         self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
         (events, KeysGo::ToTheTab)
     }
 
+    /// Goes to `pane`, and says which tab it shows.
+    fn enter(&mut self, pane: PaneId) -> Option<Tab> {
+        let laid = self.shown_mut()?;
+        laid.enter(pane);
+        laid.panes().front().cloned()
+    }
+
     pub fn drag(&mut self, command: DragCommand) -> (Vec<TabsEvent>, KeysGo) {
-        let nothing = (Vec::new(), KeysGo::Nowhere);
         let room = self.room;
+        let mut events = Vec::new();
         match command {
             DragCommand::Tab { row, tab, at, tabs } => {
                 if self.open.as_ref().is_some_and(|open| open.row == row) {
                     self.dragged = Some(Dragged { tab, at, tabs });
                 }
             }
-            DragCommand::LetGo => self.dragged = None,
+            DragCommand::LetGo => {
+                self.dragged = None;
+                if let Some(laid) = self.shown_mut() {
+                    laid.let_go_of_the_line();
+                }
+                self.draw_every_one(&mut events);
+            }
             DragCommand::Line { line, at } => {
-                if let Some((_, panes)) = self.shown_mut() {
-                    panes.drag_the_line(line, at, room);
+                let share = self
+                    .panes()
+                    .and_then(|panes| panes.share_at(line, at, room));
+                if let (Some(share), Some(laid)) = (share, self.shown_mut()) {
+                    laid.hold_the_line(line, share);
                 }
             }
             DragCommand::Halve(line) => {
-                if let Some((_, panes)) = self.shown_mut() {
-                    panes.halve(line, room);
+                if let Some(laid) = self.shown_mut() {
+                    laid.let_go_of_the_line();
                 }
+                let share = Share::HALF;
+                self.edit_the_open(Edit::Share { line, share }, &mut events);
             }
             DragCommand::Drop => {
-                let before = self.in_sight();
-                let new = self.last_pane.next();
-                let Some(Dragged { tab, at, tabs }) = self.dragged.take() else {
-                    return nothing;
-                };
-                let panes = self.shown_mut().map(|(_, panes)| panes);
-                if !panes.is_some_and(|panes| panes.land(tab, at, &tabs, room, new)) {
-                    return nothing;
+                let line = self.shown_mut().and_then(Laid::let_go_of_the_line);
+                if let Some((line, share)) = line {
+                    self.edit_the_open(Edit::Share { line, share }, &mut events);
                 }
-                self.last_pane = new;
-                self.stay_here();
-                let mut events = Vec::new();
-                self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
-                return (events, KeysGo::ToTheTab);
+                let before = self.in_sight();
+                let lands = self.dragged.take().and_then(|held| {
+                    let panes = self.panes()?;
+                    let place = panes.lands(&held.tab, held.at, &held.tabs, room)?;
+                    Some((held.tab, place))
+                });
+                if let Some((tab, place)) = lands {
+                    self.stay_here();
+                    self.place(tab, place, &mut events);
+                    self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
+                    return (events, KeysGo::ToTheTab);
+                }
             }
         }
-        nothing
+        (events, KeysGo::Nowhere)
     }
 
     /// Says what is in sight when that is something else than `before`, and which of it `by` opened.
@@ -763,29 +919,32 @@ impl AllTabs {
     fn in_sight(&self) -> InSight {
         let row = self.open.as_ref().map(|open| open.row.clone());
         let tabs = self
-            .shown()
-            .map_or_else(Vec::new, |(_, panes)| panes.in_sight(self.room));
+            .panes()
+            .map_or_else(Vec::new, |panes| panes.in_sight(self.room));
         (row, tabs, self.front().cloned())
     }
 
     /// The tab in front of the open workspace, in the pane I am in.
     pub fn front(&self) -> Option<&Tab> {
-        self.shown()?.1.front()
+        self.panes()?.front()
     }
 
-    fn shown(&self) -> Option<(&OpenWorkspace, &Panes)> {
-        let open = self.open.as_ref()?;
-        Some((open, self.of.get(&open.row)?))
+    fn shown(&self) -> Option<&Laid> {
+        self.of.get(&self.open.as_ref()?.row)
     }
 
-    fn shown_mut(&mut self) -> Option<(&OpenWorkspace, &mut Panes)> {
-        let open = self.open.as_ref()?;
-        Some((open, self.of.get_mut(&open.row)?))
+    fn shown_mut(&mut self) -> Option<&mut Laid> {
+        self.of.get_mut(&self.open.as_ref()?.row)
+    }
+
+    /// The panes of the open workspace.
+    fn panes(&self) -> Option<&Panes> {
+        self.shown().map(Laid::panes)
     }
 
     /// The session in front, or one in another pane, or the first one of the open workspace.
     pub fn session(&self) -> Option<SessionId> {
-        let (open, panes) = self.shown()?;
+        let (open, panes) = (self.open.as_ref()?, self.panes()?);
         let in_front = panes.front().cloned();
         let in_sight = in_front.into_iter().chain(panes.in_sight(self.room));
         let mut in_sight = in_sight.filter_map(|tab| match tab {
@@ -803,34 +962,35 @@ impl AllTabs {
     }
 
     pub fn has_changes(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.has_changes)
+        self.open.as_ref().is_some_and(|open| open.has_changes) && !self.is_loading()
     }
 
     /// Whether the pane I am in has several tabs.
     pub fn has_several(&self) -> bool {
-        self.shown()
-            .is_some_and(|(_, panes)| panes.row_of(panes.at(), self.room).len() > 1)
+        self.panes()
+            .is_some_and(|panes| panes.row_of(panes.at(), self.room).len() > 1)
     }
 
     /// Whether the tab in front can go that way.
     pub fn can_move(&self, way: Way) -> bool {
-        self.shown()
-            .is_some_and(|(_, panes)| panes.can_move(way, self.room))
+        self.panes()
+            .is_some_and(|panes| panes.goes(way, self.room).is_some())
     }
 
     /// Whether there is a pane that way from the one I am in.
     pub fn can_go(&self, way: Way) -> bool {
-        self.shown()
-            .is_some_and(|(_, panes)| panes.neighbour(way, self.room).is_some())
+        self.panes()
+            .is_some_and(|panes| panes.neighbour(way, self.room).is_some())
     }
 
     /// The pane that I am in.
     pub fn pane(&self) -> Option<PaneId> {
-        self.shown().map(|(_, panes)| panes.at())
+        self.panes().map(Panes::at)
     }
 
+    /// What is drawn. One that is loading says nothing of it.
     pub fn view(&self) -> TabsView<'_> {
-        let Some((open, panes)) = self.shown() else {
+        let (Some(open), Some(laid)) = (&self.open, self.shown()) else {
             let nothing = PaneView {
                 id: PaneId::default(),
                 tabs: Vec::new(),
@@ -844,9 +1004,15 @@ impl AllTabs {
                 dragged: None,
                 without_a_tab: Vec::new(),
                 can_start_a_session: false,
+                loading: Loading::Done,
             };
         };
-        let laid = panes.laid_out(self.room);
+        let panes = laid.panes();
+        let loading = match self.is_loading() {
+            true => Loading::Quietly,
+            false => Loading::Done,
+        };
+        let drawn = panes.laid_out(self.room);
         let pane = |(id, place): (PaneId, PanePlace)| {
             let front = panes.front_of(id);
             let tabs = panes.row_of(id, self.room).into_iter();
@@ -864,12 +1030,14 @@ impl AllTabs {
         };
         let has_no_tab = |session: &&SessionName| {
             let tab = Tab::Session(session.id.clone());
-            panes.holder_of(&tab).is_none() && !self.ending.contains(&session.id)
+            let is_expected =
+                self.ending.contains(&session.id) || laid.may_be_the_started(&session.id);
+            loading == Loading::Done && !is_expected && panes.holder_of(&tab).is_none()
         };
         TabsView {
             open: Some(open),
-            panes: laid.panes.into_iter().map(pane).collect(),
-            lines: laid.lines,
+            panes: drawn.panes.into_iter().map(pane).collect(),
+            lines: drawn.lines,
             dragged: self
                 .dragged
                 .as_ref()
@@ -882,6 +1050,7 @@ impl AllTabs {
                 }),
             without_a_tab: open.sessions.iter().filter(has_no_tab).collect(),
             can_start_a_session: self.can_start_a_session(),
+            loading,
         }
     }
 }
@@ -895,5 +1064,20 @@ fn name_of<'a>(open: &'a OpenWorkspace, tab: &'a Tab) -> &'a str {
                 .map_or(id.as_str(), |it| it.name.as_str())
         }
         Tab::Changes => CHANGES,
+    }
+}
+
+/// Where `tab` goes that is to come `to` there, as far as that is still possible.
+fn place_of(panes: &Panes, tab: &Tab, to: ComesTo, room: Room) -> Place {
+    match to {
+        ComesTo::RightOf(pane) if panes.may_split(tab, pane, Way::Right, room) => Place::Beside {
+            pane,
+            way: Way::Right,
+        },
+        ComesTo::Into(pane) if panes.has(pane) => Place::In { pane, before: None },
+        ComesTo::RightOf(_) | ComesTo::Into(_) => Place::In {
+            pane: panes.at(),
+            before: None,
+        },
     }
 }

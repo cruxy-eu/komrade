@@ -3,9 +3,7 @@
 //! A pane stands where the tree says, in the room that the main area has. When that is too little for all of them they
 //! are folded: one pane with all the tabs is shown, and the tree waits for more room.
 
-use std::collections::BTreeSet;
-
-use komrade_kernel::SessionId;
+use std::collections::BTreeMap;
 
 use crate::tabs::Tab;
 
@@ -21,15 +19,57 @@ const LINE: u32 = 1;
 pub struct PaneId(u64);
 
 impl PaneId {
-    /// The one that is made after this one.
-    pub(crate) fn next(self) -> Self {
-        Self(self.0 + 1)
-    }
-
     /// Its number, to tell what is drawn of it from what is drawn of the others.
     pub fn as_u64(self) -> u64 {
         self.0
     }
+}
+
+/// What names a line between two panes, for as long as the window is open. No two lines of the window have one name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LineId(u64);
+
+impl LineId {
+    /// Its number, to tell what is drawn of it from what is drawn of the others.
+    pub fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
+/// Gives each pane and each line of the window its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Names {
+    last: u64,
+}
+
+impl Names {
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    pub fn pane(&mut self) -> PaneId {
+        PaneId(self.next())
+    }
+
+    pub fn line(&mut self) -> LineId {
+        LineId(self.next())
+    }
+
+    /// Those of a pane that a tab may get for itself.
+    pub fn new_pane(&mut self) -> NewPane {
+        NewPane {
+            pane: self.pane(),
+            line: self.line(),
+        }
+    }
+}
+
+/// What a pane is called that a tab gets for itself, with the line between it and what it stands beside.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NewPane {
+    pub pane: PaneId,
+    pub line: LineId,
 }
 
 /// Where I go from a pane, or where a tab goes.
@@ -147,12 +187,11 @@ impl PanePlace {
     }
 }
 
-/// A pane of the tree: its tabs, and the one of them that it shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A pane of the tree, with its tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pane {
-    id: PaneId,
-    tabs: Vec<Tab>,
-    front: Option<Tab>,
+    pub id: PaneId,
+    pub tabs: Vec<Tab>,
 }
 
 impl Pane {
@@ -160,23 +199,8 @@ impl Pane {
         self.tabs.iter().position(|it| it == tab)
     }
 
-    /// Takes `tab` out. When it was in front, the one that comes to its place is, or the last one.
-    fn remove(&mut self, tab: &Tab) {
-        let Some(at) = self.place_of(tab) else {
-            return;
-        };
-        self.tabs.remove(at);
-        if self.front.as_ref() == Some(tab) {
-            self.front = self.tabs.get(at).or(self.tabs.last()).cloned();
-        }
-    }
-
-    /// Puts `tab` in front, after the others when it was not there.
-    fn go_to(&mut self, tab: Tab) {
-        if self.place_of(&tab).is_none() {
-            self.tabs.push(tab.clone());
-        }
-        self.front = Some(tab);
+    fn has_another_than(&self, tab: &Tab) -> bool {
+        self.tabs.iter().any(|it| it != tab)
     }
 }
 
@@ -189,19 +213,27 @@ pub enum Direction {
     Down,
 }
 
-/// How much of the room of a split its first side has, in parts of a million.
+/// How much of the room of a split its first side has, in parts of a million: more than none, and less than all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Share(u32);
+pub(crate) struct Share(u32);
 
 impl Share {
     const WHOLE: u32 = 1_000_000;
-    const HALF: Self = Self(Self::WHOLE / 2);
+    pub const HALF: Self = Self(Self::WHOLE / 2);
+
+    pub fn of_millionths(millionths: u32) -> Self {
+        Self(millionths.clamp(1, Self::WHOLE - 1))
+    }
+
+    pub fn millionths(self) -> u32 {
+        self.0
+    }
 
     /// The least one that gives `points` of `all`.
     fn that_gives(points: u32, all: u32) -> Self {
         let parts = u64::from(points) * u64::from(Self::WHOLE);
         let parts = parts.div_ceil(u64::from(all.max(1)));
-        Self(u32::try_from(parts).unwrap_or(Self::WHOLE).min(Self::WHOLE))
+        Self::of_millionths(u32::try_from(parts).unwrap_or(Self::WHOLE))
     }
 
     fn of(self, all: u32) -> u32 {
@@ -211,38 +243,33 @@ impl Share {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Split {
-    direction: Direction,
+pub(crate) struct Split {
+    /// The line between its two sides.
+    pub line: LineId,
+    pub direction: Direction,
     /// How much of the room `first` has, as far as no pane gets too small.
-    share: Share,
+    pub share: Share,
     /// The left side, or the upper one.
-    first: Node,
-    second: Node,
+    pub first: Node,
+    pub second: Node,
 }
 
 impl Split {
-    /// Two halves.
-    fn even(direction: Direction, first: Node, second: Node) -> Self {
+    /// Two halves, with `new` on that side of `node`.
+    fn with(new: Node, node: Node, way: Way, line: LineId) -> Self {
+        let (direction, first, second) = match way {
+            Way::Left => (Direction::Across, new, node),
+            Way::Right => (Direction::Across, node, new),
+            Way::Up => (Direction::Down, new, node),
+            Way::Down => (Direction::Down, node, new),
+        };
         Self {
+            line,
             direction,
             share: Share::HALF,
             first,
             second,
         }
-    }
-
-    /// `new` on that side of `node`.
-    fn with(new: Node, node: Node, way: Way) -> Self {
-        match way {
-            Way::Left => Self::even(Direction::Across, new, node),
-            Way::Right => Self::even(Direction::Across, node, new),
-            Way::Up => Self::even(Direction::Down, new, node),
-            Way::Down => Self::even(Direction::Down, node, new),
-        }
-    }
-
-    fn line(&self) -> LineId {
-        LineId(self.second.first_pane())
     }
 
     /// The room that the two sides share when it is drawn at `place`, and the least that each of them needs.
@@ -280,14 +307,14 @@ impl Split {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Node {
+pub(crate) enum Node {
     Pane(Pane),
     Split(Box<Split>),
 }
 
 impl Node {
     /// The panes, from the top left on.
-    fn panes(&self) -> Vec<&Pane> {
+    pub fn panes(&self) -> Vec<&Pane> {
         match self {
             Self::Pane(pane) => vec![pane],
             Self::Split(split) => {
@@ -332,7 +359,22 @@ impl Node {
         Arranged::Split(split.direction, sides.collect())
     }
 
-    fn has(&self, id: PaneId) -> bool {
+    /// The pane that has `tab`.
+    pub fn holder_of(&self, tab: &Tab) -> Option<PaneId> {
+        let panes = self.panes();
+        let mut with_it = panes.iter().filter(|pane| pane.place_of(tab).is_some());
+        with_it.next().map(|pane| pane.id)
+    }
+
+    pub fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.panes().into_iter().find(|pane| pane.id == id)
+    }
+
+    fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.panes_mut().into_iter().find(|pane| pane.id == id)
+    }
+
+    pub fn has(&self, id: PaneId) -> bool {
         self.panes().iter().any(|pane| pane.id == id)
     }
 
@@ -366,7 +408,7 @@ impl Node {
         let (first, line, second) = split.sides(place);
         split.first.lay_out(first, laid);
         laid.lines.push(LineView {
-            id: split.line(),
+            id: split.line,
             direction: split.direction,
             place: line,
         });
@@ -374,7 +416,7 @@ impl Node {
     }
 
     /// The pane at its top left.
-    fn first_pane(&self) -> PaneId {
+    pub fn first_pane(&self) -> PaneId {
         match self {
             Self::Pane(pane) => pane.id,
             Self::Split(split) => split.first.first_pane(),
@@ -382,35 +424,42 @@ impl Node {
     }
 
     /// Finds the split that `line` is drawn in, and where that is when this is drawn at `place`.
-    fn split_at(&mut self, line: LineId, place: PanePlace) -> Option<(&mut Split, PanePlace)> {
+    fn split_at(&self, line: LineId, place: PanePlace) -> Option<(&Split, PanePlace)> {
         let Self::Split(split) = self else {
             return None;
         };
-        if split.line() == line {
-            return Some((split.as_mut(), place));
+        if split.line == line {
+            return Some((split, place));
         }
         let (first, _, second) = split.sides(place);
-        match split.first.has(line.0) {
-            true => split.first.split_at(line, first),
-            false => split.second.split_at(line, second),
+        let in_the_first = split.first.split_at(line, first);
+        in_the_first.or_else(|| split.second.split_at(line, second))
+    }
+
+    /// Gives the first side of the line `line` this share, when it is there.
+    pub fn share(&mut self, line: LineId, share: Share) {
+        if let Self::Split(split) = self {
+            if split.line == line {
+                split.share = share;
+            }
+            split.first.share(line, share);
+            split.second.share(line, share);
         }
     }
 
-    /// The pane that takes the room of `gone`, one of its own: the first one with a tab on the other side of the split
-    /// that is closest to it.
-    fn heir(&self, gone: PaneId) -> Option<PaneId> {
+    /// The panes that may take the room of `gone`, one of its own: those on the other side of the split that is closest
+    /// to it first.
+    fn heirs(&self, gone: PaneId) -> Vec<PaneId> {
         let Self::Split(split) = self else {
-            return None;
+            return Vec::new();
         };
         let (its_side, other) = match split.first.has(gone) {
             true => (&split.first, &split.second),
             false => (&split.second, &split.first),
         };
-        its_side.heir(gone).or_else(|| {
-            let panes = other.panes();
-            let mut with_a_tab = panes.iter().filter(|pane| !pane.tabs.is_empty());
-            with_a_tab.next().map(|pane| pane.id)
-        })
+        let mut heirs = its_side.heirs(gone);
+        heirs.extend(other.panes().iter().map(|pane| pane.id));
+        heirs
     }
 
     /// The same without the panes that have no tab, or none when no pane has one.
@@ -419,6 +468,7 @@ impl Node {
             Self::Pane(pane) => (!pane.tabs.is_empty()).then_some(Self::Pane(pane)),
             Self::Split(split) => {
                 let Split {
+                    line,
                     direction,
                     share,
                     first,
@@ -426,6 +476,7 @@ impl Node {
                 } = *split;
                 match (first.without_the_empty(), second.without_the_empty()) {
                     (Some(first), Some(second)) => Some(Self::Split(Box::new(Split {
+                        line,
                         direction,
                         share,
                         first,
@@ -437,23 +488,86 @@ impl Node {
         }
     }
 
-    /// The same with `new` next to the pane `beside`, on that side of it.
-    fn with_a_pane(self, new: Pane, beside: PaneId, way: Way) -> Self {
-        match self {
-            Self::Pane(pane) if pane.id == beside => Self::Split(Box::new(Split::with(
-                Self::Pane(new),
-                Self::Pane(pane),
-                way,
-            ))),
-            Self::Pane(pane) => Self::Pane(pane),
-            Self::Split(split) => {
-                let mut split = *split;
-                if split.first.has(beside) {
-                    split.first = split.first.with_a_pane(new, beside, way);
-                } else {
-                    split.second = split.second.with_a_pane(new, beside, way);
+    /// Takes `tab` out of the pane that has it.
+    fn take_out(&mut self, tab: &Tab) {
+        for pane in self.panes_mut() {
+            pane.tabs.retain(|it| it != tab);
+        }
+    }
+
+    /// Lets go of the panes without a tab, but for the first one when none has any.
+    fn drop_the_empty(&mut self) {
+        let nothing = Self::Pane(Pane {
+            id: self.first_pane(),
+            tabs: Vec::new(),
+        });
+        let root = std::mem::replace(self, nothing);
+        if let Some(root) = root.without_the_empty() {
+            *self = root;
+        }
+    }
+
+    /// Closes `tab`, and its pane too when that has no other one.
+    pub fn close(&mut self, tab: &Tab) {
+        self.take_out(tab);
+        self.drop_the_empty();
+    }
+
+    /// Puts `tab`, wherever it is, at `place`. A pane that is made for it is `new`. It stays when the pane that `place`
+    /// names is gone.
+    pub fn put(&mut self, tab: &Tab, place: &Place, new: NewPane) {
+        match place {
+            Place::In { pane, before } if self.has(*pane) => {
+                self.put_in(tab, *pane, before.as_ref());
+            }
+            Place::Beside { pane, way } if let Some(beside) = self.pane(*pane) => {
+                if !beside.has_another_than(tab) {
+                    return self.put_in(tab, *pane, None);
                 }
-                Self::Split(Box::new(split))
+                self.close(tab);
+                if let Some(node) = self.node_mut(*pane) {
+                    node.split_for(tab, *way, new);
+                }
+            }
+            Place::BesideAll { way } => {
+                if !self.panes().iter().any(|pane| pane.has_another_than(tab)) {
+                    return self.put_in(tab, self.first_pane(), None);
+                }
+                self.close(tab);
+                self.split_for(tab, *way, new);
+            }
+            Place::In { .. } | Place::Beside { .. } => {}
+        }
+    }
+
+    /// Puts `tab`, which no pane has, alone in the pane `new` on that side of this.
+    fn split_for(&mut self, tab: &Tab, way: Way, new: NewPane) {
+        let pane = |tabs| Self::Pane(Pane { id: new.pane, tabs });
+        let before = std::mem::replace(self, pane(Vec::new()));
+        let split = Split::with(pane(vec![tab.clone()]), before, way, new.line);
+        *self = Self::Split(Box::new(split));
+    }
+
+    fn put_in(&mut self, tab: &Tab, pane: PaneId, before: Option<&Tab>) {
+        self.take_out(tab);
+        if let Some(pane) = self.pane_mut(pane) {
+            let before = before.and_then(|before| pane.place_of(before));
+            let at = before.unwrap_or(pane.tabs.len());
+            pane.tabs.insert(at, tab.clone());
+        }
+        self.drop_the_empty();
+    }
+
+    /// The part of it that is the pane `id`.
+    fn node_mut(&mut self, id: PaneId) -> Option<&mut Self> {
+        if matches!(self, Self::Pane(pane) if pane.id == id) {
+            return Some(self);
+        }
+        match self {
+            Self::Pane(_) => None,
+            Self::Split(split) => {
+                let Split { first, second, .. } = &mut **split;
+                first.node_mut(id).or_else(|| second.node_mut(id))
             }
         }
     }
@@ -471,18 +585,6 @@ enum Arranged<'a> {
 pub(crate) struct LaidOut {
     pub panes: Vec<(PaneId, PanePlace)>,
     pub lines: Vec<LineView>,
-}
-
-/// What names a line between two panes: the pane at the top left of what is right of it or under it. No two lines have
-/// the same one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LineId(PaneId);
-
-impl LineId {
-    /// Its number, to tell what is drawn of it from what is drawn of the others.
-    pub fn as_u64(self) -> u64 {
-        self.0.as_u64()
-    }
 }
 
 /// A line between two sides of a split, which can be dragged.
@@ -508,17 +610,15 @@ pub struct TabPlace {
     pub width: u32,
 }
 
-/// Where a tab that I drag lands when I let go of it.
+/// Where a tab goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Landing {
-    /// In the row of this pane, before this tab or after the last one.
-    InTheRow { pane: PaneId, before: Option<Tab> },
-    /// In this pane, after its tabs.
-    InThePane(PaneId),
-    /// In a new pane, on that side of this one.
+pub(crate) enum Place {
+    /// Into this pane, before this tab or after the last one.
+    In { pane: PaneId, before: Option<Tab> },
+    /// Into a new pane, on that side of this one.
     Beside { pane: PaneId, way: Way },
-    /// In a new pane on that side of all of them.
-    BesideAll(Way),
+    /// Into a new pane on that side of all of them.
+    BesideAll { way: Way },
 }
 
 /// What is drawn where a tab lands.
@@ -539,41 +639,79 @@ const EDGE: u32 = 22;
 /// How far from an edge of a pane a tab lands beside that one, in parts of a thousand of its size.
 const NEAR_AN_EDGE: u32 = 300;
 
-/// Where the tab in front goes when I move it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Goes {
-    To(PaneId),
-    IntoANewPane,
-}
-
-/// The panes of one workspace. A pane has a tab, but for the one of a workspace with none, and a tab is in one pane.
+/// The panes of one workspace as they are drawn. A pane has a tab, but for the one of a workspace with none, and a tab is
+/// in one pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Panes {
     root: Node,
     /// The pane that I am in.
     at: PaneId,
+    /// The tab that each pane shows.
+    fronts: BTreeMap<PaneId, Tab>,
 }
 
 impl Panes {
-    /// One pane with these tabs.
-    pub fn of(id: PaneId, tabs: Vec<Tab>) -> Self {
-        let front = tabs.first().cloned();
+    /// One pane without a tab.
+    pub fn empty(id: PaneId) -> Self {
         Self {
-            root: Node::Pane(Pane { id, tabs, front }),
+            root: Node::Pane(Pane {
+                id,
+                tabs: Vec::new(),
+            }),
             at: id,
+            fronts: BTreeMap::new(),
         }
+    }
+
+    /// Draws `root` from now on, with the tabs that `is_there` says alone. Each pane shows the tab that it showed, or the
+    /// one that took its place, and I stay at my tab when it went to another pane. When my pane is gone I am in the one
+    /// that takes its room.
+    pub fn draw(&mut self, root: Node, is_there: impl Fn(&Tab) -> bool) {
+        let mine = match root.has(self.at) {
+            true => self.at,
+            false => root.first_pane(),
+        };
+        let mut drawn = root;
+        for pane in drawn.panes_mut() {
+            pane.tabs.retain(&is_there);
+        }
+        let nothing = Self::empty(mine).root;
+        let before = std::mem::replace(self, Self::empty(mine));
+        self.root = drawn.without_the_empty().unwrap_or(nothing);
+        let fronts = self.root.panes().into_iter().filter_map(|pane| {
+            let front = before.front_in(pane)?;
+            Some((pane.id, front.clone()))
+        });
+        self.fronts = fronts.collect();
+        let my_tab = before.front().cloned();
+        let went_to = my_tab.and_then(|tab| Some((self.root.holder_of(&tab)?, tab)));
+        if let Some((pane, tab)) = went_to {
+            self.at = pane;
+            self.fronts.insert(pane, tab);
+        } else if self.root.has(before.at) {
+            self.at = before.at;
+        } else {
+            let mut heirs = before.root.heirs(before.at).into_iter();
+            let heir = heirs.find(|heir| self.root.has(*heir));
+            self.at = heir.unwrap_or(self.root.first_pane());
+        }
+    }
+
+    /// The tab that `pane` shows after this one: the one that it showed, or else the one that comes to its place.
+    fn front_in<'a>(&self, pane: &'a Pane) -> Option<&'a Tab> {
+        let still_there = |tab: &Tab| pane.tabs.iter().find(|it| *it == tab);
+        let showed = self.fronts.get(&pane.id).and_then(|front| {
+            let before = &self.root.pane(pane.id)?.tabs;
+            let at = before.iter().position(|it| it == front)?;
+            let (left_of_it, from_it) = before.split_at(at);
+            let mut closest = from_it.iter().chain(left_of_it.iter().rev());
+            closest.find_map(still_there)
+        });
+        showed.or(pane.tabs.first())
     }
 
     pub fn at(&self) -> PaneId {
         self.at
-    }
-
-    fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.root.panes().into_iter().find(|pane| pane.id == id)
-    }
-
-    fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
-        self.root.panes_mut().into_iter().find(|pane| pane.id == id)
     }
 
     /// The tab that the pane I am in shows.
@@ -583,14 +721,28 @@ impl Panes {
 
     /// The tab that this pane shows.
     pub fn front_of(&self, id: PaneId) -> Option<&Tab> {
-        self.pane(id)?.front.as_ref()
+        self.fronts.get(&id)
+    }
+
+    /// The tab that each pane shows, from the top left on, whether they are folded or not.
+    pub fn fronts(&self) -> Vec<Tab> {
+        let panes = self.root.panes().into_iter();
+        panes
+            .filter_map(|pane| self.front_of(pane.id).cloned())
+            .collect()
+    }
+
+    pub fn tabs(&self) -> Vec<&Tab> {
+        self.root.tabs()
     }
 
     /// The pane that has `tab`.
     pub fn holder_of(&self, tab: &Tab) -> Option<PaneId> {
-        let panes = self.root.panes();
-        let mut with_it = panes.iter().filter(|pane| pane.place_of(tab).is_some());
-        with_it.next().map(|pane| pane.id)
+        self.root.holder_of(tab)
+    }
+
+    pub fn has(&self, id: PaneId) -> bool {
+        self.root.has(id)
     }
 
     /// Whether `room` is too little for the panes, so that one is shown with all the tabs.
@@ -619,7 +771,7 @@ impl Panes {
         match self.is_folded(room) {
             true => self.root.tabs(),
             false => {
-                let pane = self.pane(id).into_iter();
+                let pane = self.root.pane(id).into_iter();
                 pane.flat_map(|pane| &pane.tabs).collect()
             }
         }
@@ -640,63 +792,18 @@ impl Panes {
         }
     }
 
-    /// Goes to `tab` in the pane that has it. One that no pane has comes to the pane I am in.
-    pub fn go_to(&mut self, tab: Tab) {
-        self.at = self.holder_of(&tab).unwrap_or(self.at);
-        if let Some(pane) = self.pane_mut(self.at) {
-            pane.go_to(tab);
+    /// Goes to `tab` in the pane that has it, when one has.
+    pub fn go_to(&mut self, tab: &Tab) {
+        if let Some(pane) = self.holder_of(tab) {
+            self.at = pane;
+            self.fronts.insert(pane, tab.clone());
         }
     }
 
-    /// Takes `tab` out, and its pane too when that has no other one.
-    pub fn remove(&mut self, tab: &Tab) {
-        for pane in self.root.panes_mut() {
-            pane.remove(tab);
-        }
-        self.drop_the_empty();
-    }
-
-    /// Drops the panes without a tab. When I was in one of them, I am in the one that takes its room.
-    fn drop_the_empty(&mut self) {
-        let is_empty = |pane: &Pane| pane.tabs.is_empty();
-        if self.pane(self.at).is_some_and(is_empty)
-            && let Some(heir) = self.root.heir(self.at)
-        {
-            self.at = heir;
-        }
-        // The one I am in stays when none has a tab.
-        let empty = Node::Pane(Pane {
-            id: self.at,
-            ..Pane::default()
-        });
-        let root = std::mem::replace(&mut self.root, empty);
-        if let Some(root) = root.without_the_empty() {
-            self.root = root;
-        }
-    }
-
-    /// Goes by the sessions that the workspace has: one that is new has a tab in the pane I am in unless I `closed` it,
-    /// and one that is not there any more has none.
-    pub fn follow(&mut self, sessions: &[&SessionId], closed: &BTreeSet<SessionId>) {
-        for pane in self.root.panes_mut() {
-            let is_gone = |tab: &&Tab| match tab {
-                Tab::Session(id) => !sessions.contains(&id),
-                Tab::Changes => false,
-            };
-            let gone: Vec<Tab> = pane.tabs.iter().filter(is_gone).cloned().collect();
-            for tab in &gone {
-                pane.remove(tab);
-            }
-        }
-        let new = sessions.iter().filter(|id| !closed.contains(**id));
-        let new = new.map(|id| Tab::Session((*id).clone()));
-        let new: Vec<Tab> = new.filter(|tab| self.holder_of(tab).is_none()).collect();
-        self.drop_the_empty();
-        if let Some(pane) = self.pane_mut(self.at) {
-            pane.tabs.extend(new);
-            if pane.front.is_none() {
-                pane.front = pane.tabs.first().cloned();
-            }
+    /// The pane that has `tab` shows it. I stay where I am.
+    pub fn show(&mut self, tab: &Tab) {
+        if let Some(pane) = self.holder_of(tab) {
+            self.fronts.insert(pane, tab.clone());
         }
     }
 
@@ -733,67 +840,23 @@ impl Panes {
         })
     }
 
-    fn goes(&self, way: Way, room: Room) -> Option<Goes> {
-        let pane = self.pane(self.at)?;
-        pane.front.as_ref()?;
-        if let Some(neighbour) = self.neighbour(way, room) {
-            return Some(Goes::To(neighbour));
+    /// Where the tab in front goes when I move it that way: to the pane there, or into a new one when there is none and
+    /// one fits.
+    pub fn goes(&self, way: Way, room: Room) -> Option<Place> {
+        let (at, front) = (self.at, self.front()?);
+        if let Some(pane) = self.neighbour(way, room) {
+            return Some(Place::In { pane, before: None });
         }
         // A pane with one tab would only be made again.
-        let can_split = pane.tabs.len() > 1 && self.has_room_in(self.at, way, room);
-        can_split.then_some(Goes::IntoANewPane)
+        self.may_split(front, at, way, room)
+            .then_some(Place::Beside { pane: at, way })
     }
 
-    pub fn can_move(&self, way: Way, room: Room) -> bool {
-        self.goes(way, room).is_some()
-    }
-
-    /// Moves the tab in front that way, and me with it: to the pane there, or into the pane `new` when there is none.
-    pub fn move_the_front(&mut self, way: Way, room: Room, new: PaneId) {
-        let (Some(goes), Some(tab)) = (self.goes(way, room), self.front().cloned()) else {
-            return;
-        };
-        match goes {
-            Goes::IntoANewPane => {
-                self.split_off(tab, self.at, way, room, new);
-            }
-            Goes::To(pane) => {
-                self.remove(&tab);
-                self.at = pane;
-                self.go_to(tab);
-            }
-        }
-    }
-
-    /// Puts `tab`, wherever it is, alone in the pane `new` on that side of `beside`, and goes there. Returns whether it
-    /// did: not when there is no room, and not when `beside` has nothing else.
-    pub fn split_off(
-        &mut self,
-        tab: Tab,
-        beside: PaneId,
-        way: Way,
-        room: Room,
-        new: PaneId,
-    ) -> bool {
-        let has_another = |pane: &Pane| pane.tabs.iter().any(|it| *it != tab);
-        if !self.pane(beside).is_some_and(has_another) || !self.has_room_in(beside, way, room) {
-            return false;
-        }
-        self.remove(&tab);
-        self.put_in_a_pane(tab, new, |root, pane| root.with_a_pane(pane, beside, way));
-        true
-    }
-
-    /// Puts `tab`, which no pane has, alone in the pane `new`, which `join` puts among the others, and goes there.
-    fn put_in_a_pane(&mut self, tab: Tab, new: PaneId, join: impl FnOnce(Node, Pane) -> Node) {
-        let pane = Pane {
-            id: new,
-            front: Some(tab.clone()),
-            tabs: vec![tab],
-        };
-        let one = Node::Pane(Pane::default());
-        self.root = join(std::mem::replace(&mut self.root, one), pane);
-        self.at = new;
+    /// Whether `tab` can have a new pane on that side of `beside`: not when there is no room, and not when `beside` has
+    /// nothing else.
+    pub fn may_split(&self, tab: &Tab, beside: PaneId, way: Way, room: Room) -> bool {
+        let pane = self.root.pane(beside);
+        pane.is_some_and(|pane| pane.has_another_than(tab)) && self.has_room_in(beside, way, room)
     }
 
     /// Where `tab` lands when I let go of it at `at`, with the tabs drawn at `tabs`, and what is drawn there. It lands
@@ -804,7 +867,7 @@ impl Panes {
         at: Pointer,
         tabs: &[TabPlace],
         room: Room,
-    ) -> Option<(Landing, LandsAt)> {
+    ) -> Option<(Place, LandsAt)> {
         let panes = self.laid_out(room).panes;
         let mut under = panes.iter().filter(|(_, place)| place.within(at).is_some());
         let (pane, place) = *under.next()?;
@@ -814,7 +877,7 @@ impl Panes {
             return None;
         } else {
             let beside_all = self.beside_all(at, room);
-            beside_all.or_else(|| self.in_the_pane(pane, place, at, room))?
+            beside_all.or_else(|| self.in_the_pane(tab, pane, place, at, room))?
         };
         self.may_land(tab, &landing.0, room).then_some(landing)
     }
@@ -826,7 +889,7 @@ impl Panes {
         at: Pointer,
         tabs: &[TabPlace],
         room: Room,
-    ) -> (Landing, LandsAt) {
+    ) -> (Place, LandsAt) {
         let row = self.row_of(pane, room);
         let in_it = || tabs.iter().filter(|it| row.contains(&&it.tab));
         let x = u32::try_from(at.x).unwrap_or_default();
@@ -849,11 +912,11 @@ impl Panes {
             width: 2,
             height: 28,
         };
-        (Landing::InTheRow { pane, before }, LandsAt::Line(line))
+        (Place::In { pane, before }, LandsAt::Line(line))
     }
 
     /// Beside all the panes, near an edge of the main area: not at its top, where a row of tabs is.
-    fn beside_all(&self, at: Pointer, room: Room) -> Option<(Landing, LandsAt)> {
+    fn beside_all(&self, at: Pointer, room: Room) -> Option<(Place, LandsAt)> {
         if !matches!(self.root, Node::Split(_)) {
             return None;
         }
@@ -873,17 +936,18 @@ impl Panes {
             Way::Up | Way::Down => needs.height + LINE + LOWEST <= room.height,
         };
         let drawn = LandsAt::Room(room.place().half(way));
-        fits.then_some((Landing::BesideAll(way), drawn))
+        fits.then_some((Place::BesideAll { way }, drawn))
     }
 
     /// Beside the pane when that is near an edge of it where another one fits, and in it otherwise.
     fn in_the_pane(
         &self,
+        tab: &Tab,
         pane: PaneId,
         place: PanePlace,
         at: Pointer,
         room: Room,
-    ) -> Option<(Landing, LandsAt)> {
+    ) -> Option<(Place, LandsAt)> {
         let body = place.under_the_tabs();
         let (x, y) = body.within(at)?;
         let near = |way: &Way| {
@@ -902,33 +966,27 @@ impl Panes {
         Some(match way {
             Some(way) => {
                 let drawn = LandsAt::Room(place.half(way));
-                (Landing::Beside { pane, way }, drawn)
+                (Place::Beside { pane, way }, drawn)
             }
-            None => (Landing::InThePane(pane), LandsAt::Room(body)),
+            // It is in it already, and would only go behind the others.
+            None if self.holder_of(tab) == Some(pane) => return None,
+            None => (Place::In { pane, before: None }, LandsAt::Room(body)),
         })
     }
 
-    /// Whether I see the tabs in another order, or in other panes, once `tab` landed there.
-    fn may_land(&self, tab: &Tab, landing: &Landing, room: Room) -> bool {
-        let Some(from) = self.holder_of(tab).and_then(|id| self.pane(id)) else {
-            return false;
-        };
-        let is_alone = from.tabs.len() == 1;
-        let stays = match landing {
-            Landing::InTheRow { before, .. } => before.as_ref() == Some(tab),
-            Landing::InThePane(pane) => *pane == from.id,
-            Landing::Beside { pane, .. } => is_alone && *pane == from.id,
-            Landing::BesideAll(_) => false,
-        };
-        if stays {
+    /// Whether I see the tabs in another order, or in other panes, once `tab` is at `place`.
+    fn may_land(&self, tab: &Tab, place: &Place, room: Room) -> bool {
+        let is_before_itself =
+            matches!(place, Place::In { before, .. } if before.as_ref() == Some(tab));
+        if self.holder_of(tab).is_none() || is_before_itself {
             return false;
         }
-        let mut after = self.clone();
-        after.put(tab.clone(), landing.clone(), PaneId::default());
+        let mut after = self.root.clone();
+        after.put(tab, place, NewPane::default());
         // One row has the tabs of all panes while they are folded, and does not say whose they are.
         match self.is_folded(room) {
-            true => after.root.tabs() != self.root.tabs(),
-            false => after.root.arranged() != self.root.arranged(),
+            true => after.tabs() != self.root.tabs(),
+            false => after.arranged() != self.root.arranged(),
         }
     }
 
@@ -943,58 +1001,17 @@ impl Panes {
         self.landing(tab, at, tabs, room).map(|(_, drawn)| drawn)
     }
 
-    /// Lets `tab` land where I let go of it, and goes there. A pane that is made for it is `new`. Returns whether it
-    /// landed.
-    pub fn land(
-        &mut self,
-        tab: Tab,
-        at: Pointer,
-        tabs: &[TabPlace],
-        room: Room,
-        new: PaneId,
-    ) -> bool {
-        let landing = self.landing(&tab, at, tabs, room);
-        let lands = landing.is_some();
-        if let Some((landing, _)) = landing {
-            self.put(tab, landing, new);
-        }
-        lands
+    /// Where `tab` goes when I let go of it at `at`.
+    pub fn lands(&self, tab: &Tab, at: Pointer, tabs: &[TabPlace], room: Room) -> Option<Place> {
+        self.landing(tab, at, tabs, room).map(|(place, _)| place)
     }
 
-    /// Takes `tab` from where it is to where it lands, and goes there.
-    fn put(&mut self, tab: Tab, landing: Landing, new: PaneId) {
-        self.remove(&tab);
-        let (pane, before) = match landing {
-            Landing::InTheRow { pane, before } => (pane, before),
-            Landing::InThePane(pane) => (pane, None),
-            Landing::Beside { pane, way } => {
-                self.put_in_a_pane(tab, new, |root, it| root.with_a_pane(it, pane, way));
-                return;
-            }
-            Landing::BesideAll(way) => {
-                let beside =
-                    |root, it| Node::Split(Box::new(Split::with(Node::Pane(it), root, way)));
-                self.put_in_a_pane(tab, new, beside);
-                return;
-            }
-        };
-        self.at = pane;
-        if let Some(pane) = self.pane_mut(pane) {
-            let before = before.and_then(|before| pane.place_of(&before));
-            pane.tabs
-                .insert(before.unwrap_or(pane.tabs.len()), tab.clone());
-            pane.front = Some(tab);
-        }
-    }
-
-    /// Draws the line `line` at `at`, or as near to it as the panes on both sides allow.
-    pub fn drag_the_line(&mut self, line: LineId, at: Pointer, room: Room) {
+    /// The share that the line `line` gives when it is at `at`, or as near to it as the panes on both sides allow.
+    pub fn share_at(&self, line: LineId, at: Pointer, room: Room) -> Option<Share> {
         if self.is_folded(room) {
-            return;
+            return None;
         }
-        let Some((split, place)) = self.root.split_at(line, room.place()) else {
-            return;
-        };
+        let (split, place) = self.root.split_at(line, room.place())?;
         let (all, first, second) = split.shares(place);
         let (at, from) = match split.direction {
             Direction::Across => (at.x, place.left),
@@ -1002,13 +1019,11 @@ impl Panes {
         };
         let points = u32::try_from(at).unwrap_or_default().saturating_sub(from);
         let points = points.max(first).min(all.saturating_sub(second));
-        split.share = Share::that_gives(points, all);
+        Some(Share::that_gives(points, all))
     }
 
-    /// Gives both sides of the line `line` a half.
-    pub fn halve(&mut self, line: LineId, room: Room) {
-        if let Some((split, _)) = self.root.split_at(line, room.place()) {
-            split.share = Share::HALF;
-        }
+    /// Draws the line `line` where it gives this share.
+    pub fn draw_the_line(&mut self, line: LineId, share: Share) {
+        self.root.share(line, share);
     }
 }

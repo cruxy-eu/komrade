@@ -19,12 +19,12 @@ use komrade_hq_inbox::{
     InboxState, InboxView, SessionsMessage,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, Failure, Focus, KeyLine, Offer, Over, PALETTE_KEYS,
-    PANES_BY_ARROW, Page, PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId,
-    SelectedBy, SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect,
-    ShellInput, ShownToast, StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent,
-    TabsView, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered,
-    repeats,
+    Area, ChangeRef, Connection, Failure, Focus, KeyLine, LayoutAnswer, LayoutMessage,
+    LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand, PaletteView,
+    Panel, Refreshing, Refusal, Room, RowId, SelectedBy, SessionMenuView, SessionName,
+    SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast, StartAnswer, Stream,
+    TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to,
+    command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -43,6 +43,7 @@ use komrade_workspaces_client::{
 use crate::factories::{
     Factories, FactoriesCommand, FactoriesEvent, FactoriesInput, FleetMessage, SwitchView,
 };
+use crate::fronts::{Fronts, LeftInFront};
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
 
@@ -75,6 +76,17 @@ pub enum Input {
     FleetRefused(Refusal),
     /// The stream of the fleet ended after it was open.
     FleetEnded,
+    /// The stream of how the tabs of the workspaces are laid out brought a message.
+    Layouts(LayoutMessage),
+    /// That stream did not open. The tasks try again, and say so each time.
+    LayoutsRefused(Refusal),
+    /// That stream ended after it was open.
+    LayoutsEnded,
+    /// What came of [`Effect::ChangeLayout`] in `workspace`.
+    LayoutAnswered {
+        workspace: WorkspaceAddress,
+        answer: LayoutAnswer,
+    },
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
     Change {
@@ -215,6 +227,12 @@ pub enum Effect {
     /// Open the stream of the fleet, in the place of the one that is followed, and try until it opens. Each try that
     /// fails comes back as [`Input::FleetRefused`], and each message as [`Input::Fleet`].
     FollowFleet,
+    /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
+    /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
+    /// [`Input::Layouts`].
+    FollowLayouts,
+    /// Change how the tabs of a workspace are laid out. What comes of it comes back as [`Input::LayoutAnswered`].
+    ChangeLayout(LayoutRequest),
     /// Ask review to ask its forges now.
     Refresh,
     /// Follow the stream of each of these changes, with the head `unread`, and of no other. One that is open with that
@@ -235,6 +253,8 @@ pub enum Effect {
     Keep(Settings),
     /// Keep the workspaces that I opened last, in the place of the ones that are kept.
     KeepRecentlyOpened(RecentlyOpened),
+    /// Keep what is in front in each workspace, in the place of what is kept.
+    KeepInFront(LeftInFront),
     /// Put `text` on the clipboard, in the place of what is there.
     Copy { text: String },
     /// Hand the state the text that is on the clipboard, as [`TerminalInput::Paste`].
@@ -453,6 +473,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Tabs(TabsEvent::StartAsked(start)) => {
             vec![Routed::Task(Effect::StartInTabs(start))]
         }
+        Event::Tabs(TabsEvent::LayoutAsked(request)) => {
+            vec![Routed::Task(Effect::ChangeLayout(request))]
+        }
         Event::Tabs(TabsEvent::EndAsked(session)) => {
             vec![Routed::Task(Effect::EndSession { session })]
         }
@@ -646,6 +669,8 @@ pub struct Hq {
     told_keys: Option<KeysAt>,
     /// The workspaces that I opened last.
     opening: Opening,
+    /// What I left in front in each workspace.
+    fronts: Fronts,
     /// What the window shows of the palette, while it is open.
     palette: Option<PaletteView<Command>>,
     last_key: LastKey,
@@ -675,6 +700,7 @@ impl Hq {
             terminal_wakes_at: None,
             told_keys: None,
             opening: Opening::default(),
+            fronts: Fronts::default(),
             palette: None,
             last_key: LastKey::default(),
         }
@@ -700,6 +726,20 @@ impl Hq {
         }
     }
 
+    /// The same window, with what I left in front in each workspace before it.
+    pub fn with_in_front(self, left: LeftInFront) -> Self {
+        Self {
+            shell: self.shell.remembering(left.all()),
+            fronts: Fronts::after(left),
+            ..self
+        }
+    }
+
+    /// What to keep of what is in front when the window closes, when that is not kept yet.
+    pub fn closes(&mut self) -> Option<LeftInFront> {
+        self.fronts.closes()
+    }
+
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
         let time_passed = input == Input::TimePassed;
@@ -718,6 +758,10 @@ impl Hq {
         self.opening.shows(self.inbox.view().open.as_ref(), now);
         if time_passed && let Some(recently) = self.opening.time_passed(now) {
             effects.push(Effect::KeepRecentlyOpened(recently));
+        }
+        self.fronts.shows(self.shell.in_front(), now);
+        if time_passed && let Some(left) = self.fronts.time_passed(now) {
+            effects.push(Effect::KeepInFront(left));
         }
         self.show_the_palette();
         effects
@@ -820,6 +864,18 @@ impl Hq {
                 refusal,
             })],
             Input::FleetEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Fleet))],
+            Input::Layouts(message) => vec![Routed::Shell(ShellInput::Layouts(message))],
+            Input::LayoutsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
+                stream: Stream::Layouts,
+                refusal,
+            })],
+            Input::LayoutsEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Layouts))],
+            Input::LayoutAnswered { workspace, answer } => {
+                vec![Routed::Shell(ShellInput::LayoutAnswered {
+                    workspace,
+                    answer,
+                })]
+            }
             // The change holds what every change said. The shell knows which streams the window follows: a message of one
             // that it followed before says nothing of those.
             Input::Change { change, message } => vec![
@@ -1011,6 +1067,7 @@ impl Hq {
                         ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
                         ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
                         ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
+                        ShellEffect::Follow(Stream::Layouts) => Effect::FollowLayouts,
                         ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
                             changes: self.shell.looking().cloned().collect(),
                             unread,
@@ -1231,6 +1288,7 @@ impl Hq {
         let wakes = [
             self.shell.wakes_at(),
             self.opening.wakes_at(),
+            self.fronts.wakes_at(),
             self.terminal_wakes_at,
             self.inbox.wakes_at(),
         ];

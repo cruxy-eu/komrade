@@ -21,6 +21,7 @@ fn workspace(row: &str, sessions: &[&str]) -> OpenWorkspace {
     };
     OpenWorkspace {
         row: RowId::new(row),
+        address: None,
         name: row.to_owned(),
         kind: WorkspaceKind::Workspace,
         sessions: sessions.iter().map(named).collect(),

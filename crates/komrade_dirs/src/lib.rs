@@ -126,6 +126,11 @@ impl KomradeDirs {
         self.data.join("hq-recently-opened.toml")
     }
 
+    /// What I left in front in each workspace in komrade HQ, for its own window alone.
+    pub fn hq_in_front(&self) -> PathBuf {
+        self.data.join("hq-in-front.toml")
+    }
+
     /// The archive of the daemon: the database in which komrade keeps what it must not lose.
     pub fn archive_database(&self) -> PathBuf {
         self.data.join("archive.db")
@@ -226,6 +231,7 @@ mod tests {
             dirs.hq_recently_opened(),
             Path::new("/k/data/hq-recently-opened.toml")
         );
+        assert_eq!(dirs.hq_in_front(), Path::new("/k/data/hq-in-front.toml"));
     }
 
     #[test]

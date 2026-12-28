@@ -9,8 +9,8 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::{
-    Area, MenuAt, NewSession, PaneView, ShellCommand, TABS_HEIGHT, Tab, TabCommand, TabView,
-    TabsView,
+    Area, Loading, MenuAt, NewSession, PaneView, ShellCommand, TABS_HEIGHT, Tab, TabCommand,
+    TabView, TabsView,
 };
 use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
@@ -311,6 +311,8 @@ fn tab(
 /// What the main area says while no tab is open, with a button for each thing that can be opened in the workspace.
 pub(crate) fn no_tab(view: &TabsView<'_>, theme: &Theme, run: &OnShell) -> Div {
     let (line, under) = match view.open {
+        Some(_) if view.loading == Loading::Quietly => return div().flex_1(),
+        Some(_) if view.loading == Loading::Aloud => ("Loading the tabs…".to_owned(), None),
         None => ("No workspace is selected".to_owned(), None),
         Some(open) => {
             let under = match view.without_a_tab.is_empty() {

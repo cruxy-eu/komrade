@@ -352,6 +352,7 @@ mod mac {
         let kept = KeptIn::Files {
             settings: dirs.hq_settings(),
             recently_opened: dirs.hq_recently_opened(),
+            in_front: dirs.hq_in_front(),
         };
         match komrade_hq::run(source, kept) {
             Ok(()) => ExitCode::SUCCESS,

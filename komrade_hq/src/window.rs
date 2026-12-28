@@ -18,8 +18,8 @@ use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{
-    DragCommand, Focus, Page, PaneView, Panel, Room, ShellCommand, ShownToast, Tab, TabCommand,
-    ToastCommand, ToastTone,
+    DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, ShellCommand, ShownToast, Tab,
+    TabCommand, ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -30,6 +30,7 @@ use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
+use crate::fronts::LeftInFront;
 use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures, repeats_when_held};
 use crate::native_key;
 use crate::parts::{self, Beside, PalettePane, RowOfTabs};
@@ -65,7 +66,7 @@ pub(crate) enum Feed {
     FixturesOfThreeSessions,
 }
 
-/// Where the window keeps its settings, and the workspaces that I opened last.
+/// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeptIn {
     /// In these files: read when the window opens, and written when what they hold changes.
@@ -74,6 +75,8 @@ pub enum KeptIn {
         settings: PathBuf,
         /// The workspaces that I opened last, in the data directory.
         recently_opened: PathBuf,
+        /// What I left in front in each workspace, in the data directory.
+        in_front: PathBuf,
     },
     /// Nowhere: the window starts on the defaults, and forgets what changes, as a window that is drawn into an
     /// image does.
@@ -100,6 +103,22 @@ impl KeptIn {
         };
         let read = |text: String| RecentlyOpened::read(&text).map_err(|error| error.to_string());
         read_from(recently_opened, read)
+    }
+
+    /// What I left in front in each workspace: nothing when nothing is kept, or when it cannot be read.
+    fn in_front(&self) -> LeftInFront {
+        let KeptIn::Files { in_front, .. } = self else {
+            return LeftInFront::default();
+        };
+        let read = |text: String| LeftInFront::read(&text).map_err(|error| error.to_string());
+        read_from(in_front, read)
+    }
+
+    /// Keeps `left`, in the place of what was kept.
+    fn keep_in_front(&self, left: &LeftInFront) {
+        if let KeptIn::Files { in_front, .. } = self {
+            write_to(in_front, left.write().map_err(|error| error.to_string()));
+        }
     }
 
     /// Keeps `settings`, in the place of the ones that were kept.
@@ -158,7 +177,7 @@ const MINUTE: Duration = Duration::from_mins(1);
 /// The one window of the app.
 pub struct HqWindow {
     hq: Hq,
-    /// Where its settings and the workspaces that I opened last are kept.
+    /// Where its settings, the workspaces that I opened last and what I left in front in each are kept.
     kept: KeptIn,
     /// The socket of the daemon whose review the window follows, or none over fixtures.
     socket: Option<PathBuf>,
@@ -240,13 +259,20 @@ impl HqWindow {
                 }
             }),
         ];
+        // The app quits with its window there, or because that closed.
+        subscriptions.push(cx.on_app_quit(|this, _| {
+            this.closes();
+            std::future::ready(())
+        }));
+        subscriptions.push(cx.on_release(|this, _| this.closes()));
         for field in start.fields() {
             subscriptions.push(cx.subscribe_in(field, window, Self::start_changed));
         }
         let mut this = Self {
             hq: Hq::with_settings(kept.settings())
                 .coloured(komrade_hq_terminal::ui::palette(Theme::of(cx)))
-                .after(kept.recently_opened()),
+                .after(kept.recently_opened())
+                .with_in_front(kept.in_front()),
             kept,
             socket: None,
             effects: None,
@@ -303,6 +329,9 @@ impl HqWindow {
             | Feed::FixturesTerminal(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
+                // Nobody keeps how the tabs are laid out: the window does so itself.
+                let layouts = Input::LayoutsRefused(Refusal::NotServed);
+                this.arrive(layouts, now, window, cx);
                 let inbox = match feed {
                     Feed::FixturesWithoutProject => fixtures::snapshot_without_project_at(now),
                     Feed::FixturesOfThreeSessions => fixtures::snapshot_of_three_sessions_at(now),
@@ -351,6 +380,13 @@ impl HqWindow {
         this.measure(window, cx);
         window.focus(&this.focus, cx);
         this
+    }
+
+    /// Keeps what is in front, which it does not wait for any more.
+    fn closes(&mut self) {
+        if let Some(left) = self.hq.closes() {
+            self.kept.keep_in_front(&left);
+        }
     }
 
     /// Tells the state how large the main area is and how many columns of its font the code has room for in its pane,
@@ -458,6 +494,7 @@ impl HqWindow {
             match effect {
                 Effect::Keep(settings) => self.kept.keep(settings),
                 Effect::KeepRecentlyOpened(recently) => self.kept.keep_recently_opened(&recently),
+                Effect::KeepInFront(left) => self.kept.keep_in_front(&left),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 Effect::Paste => {
                     let text = cx.read_from_clipboard().and_then(|it| it.text());
@@ -1709,6 +1746,7 @@ mod tests {
         let kept = KeptIn::Files {
             settings: directory.path().join("hq.toml"),
             recently_opened: directory.path().join("recently.toml"),
+            in_front: directory.path().join("in-front.toml"),
         };
         let (hq, mut cx) = window_over(Feed::Fixtures, kept, cx);
         cx.simulate_keystrokes("cmd-k");
@@ -1737,11 +1775,18 @@ mod tests {
         let kept = KeptIn::Files {
             settings: directory.path().join("config/hq.toml"),
             recently_opened: directory.path().join("data/recently.toml"),
+            in_front: directory.path().join("data/in-front.toml"),
         };
         assert_eq!(kept.recently_opened(), RecentlyOpened::default());
         let recently = RecentlyOpened::read("workspaces = [\"main\"]").expect("it reads");
         kept.keep_recently_opened(&recently);
         assert_eq!(kept.recently_opened(), recently);
+
+        assert_eq!(kept.in_front(), LeftInFront::default());
+        let text = "[[workspaces]]\nworkspace = \"platform/main\"\nat = \"changes\"\nshown = []";
+        let left = LeftInFront::read(text).expect("it reads");
+        kept.keep_in_front(&left);
+        assert_eq!(kept.in_front(), left);
 
         let mut settings = Settings::default();
         settings.change.file_tree = FileTree::Hidden;

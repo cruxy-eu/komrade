@@ -15,6 +15,7 @@
 //! | `attached` | One of those tasks for each terminal that the window is attached to. |
 //! | `starting` | What those tasks ask of the daemon for the dialog that starts work. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
+//! | [`fronts`] | What I left in front in each workspace, as the app keeps it. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
 //! | [`typed`] | The names of a key on a keyboard that has the characters elsewhere. |
 //! | `window`, `parts` | The window, its title bar, its tabs, the command palette and the list of every key, on macOS. |
@@ -24,7 +25,7 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`factories`], [`hq`], [`recent`], [`settings`] and
+//! of its own thread. [`factories`], [`fronts`], [`hq`], [`recent`], [`settings`] and
 //! [`typed`] are sans-IO.
 
 mod attached;
@@ -32,6 +33,7 @@ mod attached;
 mod draw;
 pub mod factories;
 pub mod follow;
+pub mod fronts;
 pub mod hq;
 pub mod recent;
 pub mod settings;
