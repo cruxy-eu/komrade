@@ -8,7 +8,7 @@ pub struct MockBackend {
     pub stdout_response: Mutex<String>,
     responses: Mutex<VecDeque<String>>,
     /// What runs in place of a tmux client, as a line for `sh`.
-    client: String,
+    client: Option<String>,
 }
 
 impl Default for MockBackend {
@@ -17,7 +17,7 @@ impl Default for MockBackend {
             captured_args: Mutex::new(Vec::new()),
             stdout_response: Mutex::new(String::new()),
             responses: Mutex::new(VecDeque::new()),
-            client: "true".to_string(),
+            client: None,
         }
     }
 }
@@ -36,9 +36,9 @@ impl MockBackend {
         self
     }
 
-    /// Have the shell line `client` run where a tmux client would.
+    /// Have the shell line `client` run where a tmux client would. It is none, so the clients cannot be listed then.
     pub fn with_client(mut self, client: &str) -> Self {
-        self.client = client.to_string();
+        self.client = Some(client.to_string());
         self
     }
 
@@ -66,12 +66,21 @@ impl Backend for MockBackend {
     fn command<A: Args>(&self, args: &A) -> Command {
         self.capture(args);
         let mut command = Command::new("sh");
-        command.arg("-c").arg(&self.client);
+        command.arg("-c");
+        command.arg(self.client.as_deref().unwrap_or("true"));
         command
     }
 
     fn call<A: Args>(&self, args: &A) -> Result<CmdProcess, TmuxError> {
         self.capture(args);
+        if self.client.is_some()
+            && self
+                .last_args()
+                .first()
+                .is_some_and(|a| a == "list-clients")
+        {
+            return Err(TmuxError::CommandFailed);
+        }
 
         let response = {
             let mut queue = self.responses.lock().unwrap();

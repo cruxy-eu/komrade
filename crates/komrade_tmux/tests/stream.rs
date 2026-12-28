@@ -1,6 +1,7 @@
 //! Streams of sessions on a tmux server of the test itself, which reads no configuration and ends with the test.
 //! tmux gets no environment but the way to its program, as from a daemon that the system starts.
 
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -40,6 +41,15 @@ struct Tmux {
     config: TmuxConfig,
 }
 
+impl Tmux {
+    fn on(socket: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            backend: WithoutEnvironment(RawBackend::on_socket(socket)),
+            config: TmuxConfig::default(),
+        })
+    }
+}
+
 impl Context for Tmux {
     type Backend = WithoutEnvironment;
 
@@ -72,10 +82,7 @@ impl Server {
     /// A server with a session for each of `names`, in which `cat` runs.
     fn with(names: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let tmux = Arc::new(Tmux {
-            backend: WithoutEnvironment(RawBackend::on_socket(dir.path().join("tmux"))),
-            config: TmuxConfig::default(),
-        });
+        let tmux = Tmux::on(&dir.path().join("tmux"));
         let server = Self { tmux, dir };
         for name in names {
             server
@@ -450,4 +457,51 @@ fn a_stream_that_is_detached_with_its_parent_does_not_stop_the_daemon() {
     server.run(&["detach-client", "-P", "-s", "=fix:"]);
 
     assert_eq!(drawn.end(), StreamEnd::Detached);
+}
+
+#[test]
+fn a_stream_whose_client_is_suspended_ends() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    // C-b C-z.
+    stream.write(b"\x02\x1a").unwrap();
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
+    assert!(server.session("fix").is_alive().unwrap());
+}
+
+/// The socket of the server that [`stands_for_a_daemon`] opens a stream on.
+const DAEMON_SOCKET: &str = "KOMRADE_TEST_DAEMON_SOCKET";
+
+/// No test of its own: the next one runs it in a process that it kills. It does nothing in any other.
+#[test]
+fn stands_for_a_daemon() {
+    let Some(socket) = std::env::var_os(DAEMON_SOCKET) else {
+        return;
+    };
+    let sessions = TmuxPtyBackend::new(Tmux::on(Path::new(&socket)));
+    let session = sessions.connect(&PtyName::new("fix")).unwrap();
+    let stream = session.stream(SIZE, Sizing::Fits).unwrap();
+    while let Streamed::Bytes(_) = stream.next() {}
+}
+
+#[test]
+fn a_client_goes_when_the_daemon_is_killed() {
+    let server = Server::with(&["fix"]);
+    let mut daemon = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "stands_for_a_daemon"])
+        .env(DAEMON_SOCKET, server.dir.path().join("tmux"))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    until("it is attached", || !server.clients_of("fix").is_empty());
+
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+
+    until("the client is gone", || server.clients_of("fix").is_empty());
+    assert!(server.session("fix").is_alive().unwrap());
 }

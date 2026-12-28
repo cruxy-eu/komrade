@@ -254,6 +254,7 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
   Any komrade on the machine can tell it from my windows, because tmux holds which of its clients are such.
 - **It shows its own session, and no other.**
   When something sends its client to another session, `C-b s` or a script of mine, or tmux when a session ends, the attach ends within a second.
+  It does so too when `C-b C-z` suspends its client.
   It says why it ended: the session ended, the session goes on without it, or it failed.
 - **A follower who is slow holds the terminal back**, and no byte that tmux wrote is lost.
   Meanwhile tmux may skip what changed on the screen, and then draws it as it is.
