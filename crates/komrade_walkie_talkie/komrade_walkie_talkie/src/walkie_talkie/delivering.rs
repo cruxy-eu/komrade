@@ -13,6 +13,7 @@ use crate::delivery::{
     Delivery, DeliveryError, DeliveryPrinted, Given, Moment, Rest, Speaks, TakeDelivery, ToGive,
 };
 use crate::events::WalkieTalkieEvent;
+use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, Writer};
 use crate::requests::{Actor, Answer, HandedMessage};
 use crate::text::Body;
@@ -48,6 +49,7 @@ pub(super) fn begin_delivery(
     actor: Actor,
     addresses: Result<AddressBook, AddressesError>,
     take: TakeDelivery,
+    speaks: Speaks,
     as_of: AddressesAsOf,
 ) -> Step {
     let looks = match looks(&actor, addresses) {
@@ -64,29 +66,22 @@ pub(super) fn begin_delivery(
     let Writer::Session { id: session } = by else {
         return refused(DeliveryError::NotASession);
     };
-    let agent = take.agent.clone();
+    match speaks {
+        Speaks::ForTheAgent => {}
+        Speaks::ForAnother => return refused(DeliveryError::NotItsAgent),
+        Speaks::NotKnown { reason } => return refused(DeliveryError::AgentNotKnown { reason }),
+    }
+    let of = MailOf::Holders(holders.clone());
     let delivering = Delivering {
         take,
         addresses: as_of,
-        session: session.clone(),
+        session,
         address,
         holders,
         workspace_not_known,
     };
-    Step::AskAgent(Box::new(Stage::ToProveAgent(delivering)), session, agent)
-}
-
-/// Goes on once it is known whether it is the agent who asks.
-pub(super) fn proven(delivering: Delivering, speaks: Speaks) -> Step {
-    match speaks {
-        Speaks::ForTheAgent => {
-            let of = MailOf::Holders(delivering.holders.clone());
-            let stage = Stage::ToDeliver(delivering);
-            Step::Load(Box::new(stage), Wanted::Mailboxes { of })
-        }
-        Speaks::ForAnother => refused(DeliveryError::NotItsAgent),
-        Speaks::NotKnown { reason } => refused(DeliveryError::AgentNotKnown { reason }),
-    }
+    let stage = Stage::ToDeliver(delivering);
+    Step::Load(Box::new(stage), Wanted::Mailboxes { of })
 }
 
 impl WalkieTalkie {
@@ -100,10 +95,18 @@ impl WalkieTalkie {
         }
     }
 
-    /// Whoever reads the mail of `holder` has some now.
-    pub(super) fn arrived_for(&mut self, holder: &Holder) {
-        self.nothing_for
-            .retain(|_, holders| !holders.contains(holder));
+    /// Something is unread for whoever reads one of these `mailboxes` that holds an unread message.
+    pub(super) fn forget_nothing_for(&mut self, mailboxes: &[Mailbox]) {
+        for mailbox in mailboxes.iter().filter(|it| it.unread().next().is_some()) {
+            self.nothing_for
+                .retain(|_, holders| !holders.contains(mailbox.holder()));
+        }
+    }
+
+    /// Who reads the mail of whom may be another one.
+    pub(super) fn other_addresses(&mut self) {
+        self.addresses.0 += 1;
+        self.nothing_for.clear();
     }
 
     pub(super) fn printed(&mut self, actor: &Actor, printed: &DeliveryPrinted) -> Step {

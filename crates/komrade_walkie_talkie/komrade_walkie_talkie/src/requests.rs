@@ -11,7 +11,7 @@ use komrade_kernel::{
 
 use crate::addresses::FindAddressError;
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
-use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, TakeDelivery};
+use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
 use crate::message::{Message, MessageSummary, Says};
 use crate::scope::Scope;
 use crate::text::{Body, Options, Question, ReplyBody, RequestId, Subject};
@@ -40,6 +40,8 @@ pub enum Request {
     /// The mail of an agent that works, which counts as read once it is seen to go on.
     Take {
         take: TakeDelivery,
+        /// What [`Agents`](crate::Agents) said of who asks.
+        speaks: Speaks,
         /// What [`mail_of`](crate::WalkieTalkie::mail_of) said before the addresses were asked for.
         addresses: AddressesAsOf,
     },

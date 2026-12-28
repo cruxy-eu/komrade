@@ -16,9 +16,7 @@ use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
     Among, InList, ListFilter, MailBook, MailChanges, MailOf, MailStoreError, ScopePage, Since,
 };
-use crate::delivery::{
-    AgentProcess, Delivery, DeliveryError, DeliveryLimits, Given, Speaks, ToGive,
-};
+use crate::delivery::{Delivery, DeliveryError, DeliveryLimits, Given, ToGive};
 use crate::events::{Moved, WalkieTalkieEvent};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
@@ -30,7 +28,7 @@ use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_answers};
 pub use delivering::{AddressesAsOf, KnownMail};
-use delivering::{Delivering, Leaves, begin_delivery, proven};
+use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
 use listing::{Left, Listing, begin_read, list, listed, read};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
@@ -108,20 +106,14 @@ pub enum Input {
         ticket: Ticket,
         saved: Result<(), MailStoreError>,
     },
-    /// What [`Output::AskAgent`] asked.
-    AgentTold { ticket: Ticket, speaks: Speaks },
     /// Who reads the mail of whom may be another one.
     AddressesChanged,
+    /// Its record is gone. What is only remembered of it goes, and the addresses changed.
+    SessionEnded { session: SessionId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
-    /// Ask [`Agents`](crate::Agents) whether this is the agent of the session. [`Input::AgentTold`] brings it.
-    AskAgent {
-        ticket: Ticket,
-        session: SessionId,
-        agent: AgentProcess,
-    },
     /// Read this. [`Input::Loaded`] brings it.
     Load {
         ticket: Ticket,
@@ -302,7 +294,6 @@ enum Stage {
         /// Those that were unread: an answer may have been read before.
         first: BTreeSet<MessageId>,
     },
-    ToProveAgent(Delivering),
     ToDeliver(Delivering),
     ToDeliverMessages {
         delivering: Delivering,
@@ -356,7 +347,6 @@ enum Mine {
 enum Step {
     Load(Box<Stage>, Wanted),
     Save(Box<Stage>, Box<MailChanges>),
-    AskAgent(Box<Stage>, SessionId, AgentProcess),
     /// With what is said before the answer.
     Done(Answer, Vec<Output>),
 }
@@ -417,22 +407,12 @@ impl WalkieTalkie {
                     self.take(ticket, step, &mut outputs);
                 }
             }
-            Input::AgentTold { ticket, speaks } => match self.stage_of(ticket) {
-                Some(Stage::ToProveAgent(delivering)) => {
-                    self.take(ticket, proven(delivering, speaks), &mut outputs);
-                }
-                Some(stage) => {
-                    let error = MailStoreError::Unavailable {
-                        reason: "an agent was named that nobody asked about".to_owned(),
-                    };
-                    self.take(ticket, Step::done(stage.failed(&error)), &mut outputs);
-                }
-                None => {}
-            },
-            Input::AddressesChanged => {
-                self.addresses.0 += 1;
-                self.nothing_for.clear();
+            Input::SessionEnded { session } => {
+                self.given.remove(&session);
+                self.sends.remove(&session);
+                self.other_addresses();
             }
+            Input::AddressesChanged => self.other_addresses(),
         }
         while self.doing.is_none()
             && let Some(asked) = self.waiting.pop_front()
@@ -457,16 +437,10 @@ impl WalkieTalkie {
                 outputs.push(Output::Load { ticket, wanted });
             }
             Step::Save(stage, changes) => {
+                // Before it is known how that goes: what is said to have failed may be kept all the same.
+                self.forget_nothing_for(&changes.mailboxes);
                 self.doing = Some((ticket, stage));
                 outputs.push(Output::Save { ticket, changes });
-            }
-            Step::AskAgent(stage, session, agent) => {
-                self.doing = Some((ticket, stage));
-                outputs.push(Output::AskAgent {
-                    ticket,
-                    session,
-                    agent,
-                });
             }
             Step::Done(answer, said) => {
                 outputs.extend(said);
@@ -505,8 +479,9 @@ impl WalkieTalkie {
             Request::LookFor(sought) => begin_look(actor, addresses, sought),
             Request::Take {
                 take,
+                speaks,
                 addresses: as_of,
-            } => begin_delivery(actor, addresses, take, as_of),
+            } => begin_delivery(actor, addresses, take, speaks, as_of),
             Request::Printed(printed) => self.printed(&actor, &printed),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
@@ -644,7 +619,6 @@ impl WalkieTalkie {
                 if let Writer::Session { id } = by {
                     self.sends.entry(id).or_default().push_back(now);
                 }
-                self.arrived_for(&filed.ends[1]);
                 let mut said = vec![
                     Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
                     Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
@@ -750,12 +724,11 @@ impl Stage {
             | Self::ToHandOverAnswers { .. }
             | Self::ToHandOver { .. }
             | Self::KeepRead { .. } => Answer::Checked(Err(not_checked(reason))),
-            Self::ToProveAgent(_)
-            | Self::ToDeliver(_)
-            | Self::ToDeliverMessages { .. }
-            | Self::KeepDelivered { .. } => Answer::Delivered(Err(DeliveryError::Mail {
-                error: not_checked(reason),
-            })),
+            Self::ToDeliver(_) | Self::ToDeliverMessages { .. } | Self::KeepDelivered { .. } => {
+                Answer::Delivered(Err(DeliveryError::Mail {
+                    error: not_checked(reason),
+                }))
+            }
             Self::ToLook { .. } | Self::ToLookForAnswers { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }

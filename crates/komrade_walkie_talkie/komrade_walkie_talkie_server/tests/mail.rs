@@ -29,7 +29,7 @@ use komrade_walkie_talkie_server::{
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::JoinHandle;
 
 const API: &str = "claude@kp/api";
@@ -66,6 +66,8 @@ struct Told {
     held: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
     /// How often they were asked for.
     asked: Arc<watch::Sender<usize>>,
+    /// Somebody asked for an agent that nobody ever says anything of.
+    stuck: Arc<Notify>,
 }
 
 impl Addresses for Told {
@@ -79,11 +81,15 @@ impl Addresses for Told {
     }
 }
 
-/// The process 1 is the agent of each session.
+/// The process 1 is the agent of each session, and nobody ever says of the process 3.
 impl Agents for Told {
     async fn speaks(&self, _: &komrade_kernel::SessionId, agent: &AgentProcess) -> Speaks {
         match agent.process {
             1 => Speaks::ForTheAgent,
+            3 => {
+                self.stuck.notify_one();
+                std::future::pending().await
+            }
             _ => Speaks::ForAnother,
         }
     }
@@ -153,6 +159,7 @@ impl Served {
             book: Arc::new(Mutex::new(Ok(book()))),
             held: Arc::default(),
             asked: Arc::default(),
+            stuck: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
             InMemory(store.clone(), within),
@@ -846,6 +853,26 @@ async fn an_agent_without_mail_is_answered_from_memory_until_some_arrives() {
     assert_eq!(from_memory, once, "it asks nobody");
     assert_eq!(after_a_change, once + 1);
     assert_eq!(arrived.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn while_nobody_can_say_who_the_agent_is_the_mail_of_others_goes_on() {
+    let served = Served::start();
+    let me = served.me();
+
+    let note = message("1", API, SendKind::Note);
+    let stuck = served.taken(3, 1);
+    let goes_on = async {
+        served.addresses.stuck.notified().await;
+        tokio::time::timeout(Duration::from_secs(2), me.send(&note)).await
+    };
+    let sent = tokio::select! {
+        taken = stuck => panic!("nobody said who it is: {taken:?}"),
+        sent = goes_on => sent,
+    };
+
+    let sent = sent.expect("it does not wait for the agent");
+    sent.unwrap().unwrap();
 }
 
 #[tokio::test]

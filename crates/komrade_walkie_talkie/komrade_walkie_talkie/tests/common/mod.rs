@@ -180,6 +180,8 @@ pub struct Mail {
     pub mine_changed: usize,
     /// Fails to read what this says.
     pub unreadable: fn(&Wanted) -> bool,
+    /// What the store says of a save that went so.
+    pub says_of_a_save: fn(Result<(), MailStoreError>) -> Result<(), MailStoreError>,
     /// Whether it is the agent of its session who takes its mail.
     pub speaks: Speaks,
     tickets: u64,
@@ -200,6 +202,7 @@ impl Mail {
             filed: Vec::new(),
             mine_changed: 0,
             unreadable: |_| false,
+            says_of_a_save: |saved| saved,
             speaks: Speaks::ForTheAgent,
             tickets: 0,
         }
@@ -233,10 +236,6 @@ impl Mail {
                         reason: "the disk is gone".to_owned(),
                     }),
                 },
-                Output::AskAgent { ticket, .. } => Input::AgentTold {
-                    ticket,
-                    speaks: self.speaks.clone(),
-                },
                 Output::MyMailChanged => {
                     self.mine_changed += 1;
                     continue;
@@ -247,7 +246,7 @@ impl Mail {
                 },
                 Output::Save { ticket, changes } => Input::Saved {
                     ticket,
-                    saved: self.store.save(&changes).await,
+                    saved: (self.says_of_a_save)(self.store.save(&changes).await),
                 },
                 Output::Event(event) => {
                     self.events.push(event);
@@ -330,7 +329,12 @@ impl Mail {
             },
             Actor::Me => Default::default(),
         };
-        match self.ask(actor, Request::Take { take, addresses }).await {
+        let request = Request::Take {
+            take,
+            speaks: self.speaks.clone(),
+            addresses,
+        };
+        match self.ask(actor, request).await {
             Answer::Delivered(delivered) => delivered,
             other => panic!("another answer: {other:?}"),
         }

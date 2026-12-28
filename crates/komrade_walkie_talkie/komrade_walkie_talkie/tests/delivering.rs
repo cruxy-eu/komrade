@@ -5,8 +5,9 @@ mod common;
 use chrono::TimeDelta;
 use common::{API, MAIN, Mail, REVIEWER, agent, at, checking, message_id, note, numbers};
 use komrade_walkie_talkie::{
-    Actor, Arrived, Body, Delivery, DeliveryError, DeliveryLimits, Holder, KnownMail, MailConfig,
-    Moment, Request, Rest, SendMessage, Sought, Speaks, TakeDelivery, Turn, WalkieTalkieEvent,
+    Actor, Arrived, Body, Delivery, DeliveryError, DeliveryLimits, Holder, Input, KnownMail,
+    MailConfig, MailStoreError, Moment, Request, Rest, SendError, SendMessage, Sought, Speaks,
+    TakeDelivery, Turn, WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -384,20 +385,79 @@ async fn an_agent_with_no_mail_is_known_to_have_none_until_some_arrives() {
 }
 
 #[tokio::test]
+async fn a_message_that_was_kept_although_its_save_failed_is_handed_over() {
+    let mut mail = Mail::new();
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let message = || note("1", MAIN, "Something");
+
+    mail.says_of_a_save = |_| {
+        Err(MailStoreError::Unavailable {
+            reason: "it did not say in time".to_owned(),
+        })
+    };
+    let failed = mail.send(agent(API), message()).await;
+    mail.says_of_a_save = |saved| saved;
+    let again = mail.send(agent(API), message()).await;
+    let known = what_is_known(&mail);
+    let next = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert!(matches!(failed, Err(SendError::NotKept { .. })));
+    assert_eq!(again.unwrap().id, message_id(1), "it was kept");
+    assert_ne!(known, KnownMail::Nothing);
+    assert_eq!(given(&next), [1]);
+}
+
+#[tokio::test]
+async fn nothing_is_remembered_of_a_session_that_ended() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    for order in [10, 20] {
+        take(&mut mail, Moment::ToolBoundary, "p", order).await;
+        mail.wait(1);
+    }
+    let as_often_as_one_is = take(&mut mail, Moment::ToolBoundary, "p", 30).await;
+
+    let ended = Input::SessionEnded {
+        session: MAIN.into(),
+    };
+    mail.walkie_talkie.handle(ended, mail.now);
+    let as_new = take(&mut mail, Moment::ToolBoundary, "p", 5).await;
+
+    assert_eq!(given(&as_often_as_one_is), []);
+    assert_eq!(given(&as_new), [1], "neither how often, nor how late");
+}
+
+#[tokio::test]
+async fn when_a_session_ends_another_one_may_read_the_mail_of_its_workspace() {
+    let mut mail = Mail::new();
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    let before = what_is_known(&mail);
+
+    let ended = Input::SessionEnded {
+        session: REVIEWER.into(),
+    };
+    mail.walkie_talkie.handle(ended, mail.now);
+
+    assert_eq!(before, KnownMail::Nothing);
+    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+}
+
+#[tokio::test]
 async fn that_there_is_no_mail_is_known_only_for_the_addresses_of_now() {
     let mut mail = Mail::new();
     take(&mut mail, Moment::ToolBoundary, "p", 10).await;
 
     let now = mail.now;
-    let changed = komrade_walkie_talkie::Input::AddressesChanged;
+    let changed = Input::AddressesChanged;
     mail.walkie_talkie.handle(changed, now);
     let KnownMail::NotKnown { addresses } = what_is_known(&mail) else {
         panic!("it may read the mail of another workspace by now");
     };
-    let changed = komrade_walkie_talkie::Input::AddressesChanged;
+    let changed = Input::AddressesChanged;
     mail.walkie_talkie.handle(changed, now);
     let request = Request::Take {
         take: at(Moment::ToolBoundary, "p", 20),
+        speaks: Speaks::ForTheAgent,
         addresses,
     };
     let (_, outputs) = mail.asked(agent(MAIN), request);
