@@ -8,6 +8,8 @@ rust-version.workspace = true
 description = "The komrade daemon: adapters and serving"
 
 [dependencies]
+# The store of the sessions, by its type: the binary opens it.
+komrade_archive_sqlite.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
 komrade_machine.workspace = true
@@ -76,8 +78,6 @@ komrade_review_memory.workspace = true
 komrade_sessions_client.workspace = true
 # The records of sessions in files, for opening one.
 komrade_session_files.workspace = true
-# The archive in a database, for the daemon that starts again over what it kept.
-komrade_archive_sqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 # Requests to the router of the socket, without a socket.

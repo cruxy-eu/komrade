@@ -10,8 +10,8 @@ use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, Se
 use komrade_factory::{Command, Dispatcher};
 use komrade_issue::{DeleteOptions, IssueRepository};
 use komrade_machine::{
-    Caller, Client, DefaultContext, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts,
-    SessionEntry, SessionOnMachine,
+    Caller, Client, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts, SessionEntry,
+    SessionOnMachine,
 };
 use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
@@ -19,6 +19,7 @@ use komrade_workflow::Workflow;
 use komrade_workspaces::Checkouts;
 use tokio::sync::broadcast;
 
+use crate::MachineContext;
 use crate::agents::AgentDirs;
 use crate::checkouts::{CheckoutReporter, sessions_of};
 use crate::convert::{self, issue_summary};
@@ -47,7 +48,7 @@ impl CoreServer {
     /// and the [`CheckoutReporter`], which review follows for the checkouts and sessions of this machine. What it polls
     /// is kept in the file at `polling`.
     pub fn new(
-        client: Client<DefaultContext>,
+        client: Client<MachineContext>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: PathBuf,
@@ -89,9 +90,9 @@ impl CoreServer {
     /// with a client that `client_in` makes, and removed over `checkouts`.
     pub fn sessions<K: Checkouts>(
         &self,
-        client_in: ClientIn<DefaultContext>,
+        client_in: ClientIn<MachineContext>,
         checkouts: K,
-    ) -> MachineSessions<DefaultContext, K> {
+    ) -> MachineSessions<MachineContext, K> {
         MachineSessions::new(Arc::clone(&self.sessions.client), client_in, checkouts)
     }
 
@@ -154,7 +155,7 @@ impl ServerOps for CoreServer {
 
 /// Session operations backed by `komrade_machine`.
 pub struct CoreSessions {
-    client: Arc<Client<DefaultContext>>,
+    client: Arc<Client<MachineContext>>,
     events: EventBus,
 }
 

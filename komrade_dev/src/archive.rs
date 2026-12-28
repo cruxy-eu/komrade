@@ -6,6 +6,7 @@ use komrade_archive::ArchiveContext;
 use komrade_fleet::{FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
+use komrade_session::{MemorySessionStore, SessionStores};
 use komrade_workspaces::{MemoryWorkspaceStore, MemoryWorkspaceStores, Workspace, WorkspaceStores};
 
 /// What `komrade-dev` keeps: a store in memory for everything a komrade keeps, gone when it stops.
@@ -17,6 +18,7 @@ pub struct DevArchive {
     review: Arc<MemoryStores>,
     fleet: Arc<MemoryFleetStores>,
     workspaces: Arc<MemoryWorkspaceStores>,
+    sessions: Arc<MemorySessionStore>,
 }
 
 impl DevArchive {
@@ -63,6 +65,14 @@ impl WorkspaceStores for DevArchive {
 
     fn workspaces(&self) -> &MemoryWorkspaceStore {
         self.workspaces.workspaces()
+    }
+}
+
+impl SessionStores for DevArchive {
+    type SessionStore = MemorySessionStore;
+
+    fn sessions(&self) -> &MemorySessionStore {
+        &self.sessions
     }
 }
 

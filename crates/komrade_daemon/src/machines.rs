@@ -4,26 +4,27 @@ use std::sync::Arc;
 
 use komrade_machine::prelude::*;
 use komrade_machine::{
-    Caller, Client, Context, DefaultContext, RemoveSessionError, RemoveSessionOpts,
-    StartSessionOpts,
+    Caller, Client, Context, RemoveSessionError, RemoveSessionOpts, StartSessionOpts,
 };
 use komrade_orchestrator::{MachineError, Machines, Removal, Window};
+
+use crate::MachineContext;
 
 /// This machine, reached in-process. Session operations shell out to git and
 /// tmux, so each runs off the async runtime.
 #[derive(Clone)]
 pub struct LocalMachine {
-    client: Arc<Client<DefaultContext>>,
+    client: Arc<Client<MachineContext>>,
 }
 
 impl LocalMachine {
-    pub fn new(client: Arc<Client<DefaultContext>>) -> Self {
+    pub fn new(client: Arc<Client<MachineContext>>) -> Self {
         Self { client }
     }
 
     async fn blocking<T: Send + 'static>(
         &self,
-        f: impl FnOnce(&Client<DefaultContext>) -> Result<T, MachineError> + Send + 'static,
+        f: impl FnOnce(&Client<MachineContext>) -> Result<T, MachineError> + Send + 'static,
     ) -> Result<T, MachineError> {
         let client = Arc::clone(&self.client);
         tokio::task::spawn_blocking(move || f(&client))
@@ -34,7 +35,7 @@ impl LocalMachine {
 
 /// `owner`'s live session, if it has one.
 fn session_of(
-    client: &Client<DefaultContext>,
+    client: &Client<MachineContext>,
     owner: &str,
 ) -> Result<Option<Session>, MachineError> {
     block_on(client.find_session_by_owner(&owner.into())).or_raise(|| MachineError)

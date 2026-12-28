@@ -214,7 +214,7 @@ No feature sends another an operation, and none names another's crates.
 | A tracker, later | `komrade_orchestration_linear`, `komrade_orchestration_github` | Issues as tasks |
 | iroh | `komrade_mesh` | The mesh |
 | SQLite | `komrade_archive_sqlite` | The stores |
-| Files | `komrade_session_files`, `komrade_journal_files` | The records of sessions, and the journal |
+| Files | `komrade_session_files`, `komrade_journal_files` | The records of sessions of before the archive, and the journal |
 
 No type of a core district names what is behind an adapter.
 

@@ -42,6 +42,13 @@ pub struct SessionStoreError {
     pub reason: String,
 }
 
+/// Every store of the sessions, as one trait: what the feature keeps in a daemon's archive.
+pub trait SessionStores: Send + Sync {
+    type SessionStore: SessionStore;
+
+    fn sessions(&self) -> &Self::SessionStore;
+}
+
 /// The terminals of this machine: tmux sessions on its default server.
 pub trait Terminals: Send + Sync {
     type Attached: AttachedTerminal;

@@ -4,8 +4,8 @@
 //! ([`Output`]), and carries none of it out.
 //! What opening a session means, matching a loose query to a session ([`SessionMatch`]) and the names of the
 //! terminals it hands out ([`TerminalName`]) are decided here.
-//! [`SessionStore`] and [`Terminals`] are its contracts, which the edge calls: `komrade_session_files` keeps the
-//! records, and `komrade_machine` runs the terminals. Behind the feature `memory`, both live in memory.
+//! [`SessionStore`] and [`Terminals`] are its contracts, which the edge calls: `komrade_archive_sqlite` keeps
+//! the records, and `komrade_machine` runs the terminals. Behind the feature `memory`, both live in memory.
 //!
 //! It reads no file, starts no process, asks no clock and names no tmux.
 
@@ -23,9 +23,9 @@ mod terminal;
 pub use contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
     FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
-    ResizeTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, SetSizingError,
-    Show, ShowTerminalError, Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalSize,
-    TerminalWindow, Terminals, TypeBytesError,
+    ResizeTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, SessionStores,
+    SetSizingError, Show, ShowTerminalError, Sizing, StartTerminal, StartTerminalError, StartedBy,
+    TerminalSize, TerminalWindow, Terminals, TypeBytesError,
 };
 pub use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 pub use lobby::{Bulletin, Lobby, Shift};

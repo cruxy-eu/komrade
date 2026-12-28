@@ -264,7 +264,7 @@ Every piece of state has one writer, and lives on its writer's machine.
 | A Komrade: its home, its agent CLI and model, its triggers | Definition | The fleet directory, for where it lives. The rest on its home machine. |
 | Forges, review's settings, the settings of the app | Definition | The configuration of each machine. |
 | Workspaces: their names, their placement, what each should be, what their first session is started with | Kept | The archive of the hub of their factory, written by the hub alone. |
-| Sessions: their places, their names, what each was started with | Kept | The machine that runs them, in `SessionStore`, which `komrade_session_files` fills with one file for each session. |
+| Sessions: their places, their names, what each was started with | Kept | The machine that runs them, in `SessionStore`, which its archive fills. |
 | Missions, tasks, dispatches, gates | Kept | The archive of the hub of their factory. |
 | The mailboxes of a factory's sessions and workspaces, and its safehouses | Kept | The archive of the hub of the factory. |
 | A Komrade's mailbox and its memory | Kept | Its home machine. komrade never reads its memory. |

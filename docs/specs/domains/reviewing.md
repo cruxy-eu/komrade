@@ -342,6 +342,11 @@ When I do not know which database it belongs to, it stays aside.
 `archive.db` says which version its tables have, in the `user_version` of SQLite.
 An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-releases) wrote, or a build before versions.
 
+| Version | What it brought |
+|---|---|
+| 1 | The tables of review, the fleet and the workspaces. |
+| 2 | [The sessions](sessions.md#where-the-records-are), taken over from their files. |
+
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
   A step never changes once a release has it.

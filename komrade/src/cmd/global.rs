@@ -1,9 +1,11 @@
 //! Global CLI arguments shared across all commands.
 
 use clap::Args;
+use komrade_archive_sqlite::SqliteSessionStore;
+use komrade_daemon::MachineContext;
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::ConfigResolver;
-use komrade_machine::client::{Client, ClientError, DefaultContext};
+use komrade_machine::client::{Client, ClientError};
 use komrade_machine::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -31,17 +33,16 @@ pub struct GlobalArgs {
 }
 
 impl GlobalArgs {
-    pub fn client(&self) -> Result<Client<DefaultContext>, ClientError> {
-        let dirs = KomradeDirs::from_env().or_raise(|| ClientError::ConfigFailed)?;
-        let config = self.config(&dirs, &current_repo())?;
-        Client::from_config(config, &dirs)
-    }
-
-    /// A client for the repository containing `worktree`, wherever komrade runs from.
-    pub fn client_in(&self, worktree: &Path) -> Result<Client<DefaultContext>, ClientError> {
+    /// The client of a daemon for the repository containing `worktree`, wherever komrade runs from, over the `sessions` of
+    /// that daemon.
+    pub fn client_in(
+        &self,
+        sessions: SqliteSessionStore,
+        worktree: &Path,
+    ) -> Result<Client<MachineContext>, ClientError> {
         let dirs = KomradeDirs::from_env().or_raise(|| ClientError::ConfigFailed)?;
         let config = self.config(&dirs, &RepoDir::new(worktree))?;
-        Client::from_config_in(config, &dirs, worktree)
+        Ok(Client::from_config_in(config, sessions, worktree))
     }
 
     /// The configuration of the repository komrade runs in, with what was set on the command line.
@@ -62,20 +63,4 @@ impl GlobalArgs {
 /// The repository komrade runs in: the current directory.
 pub fn current_repo() -> RepoDir {
     RepoDir::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
-}
-
-/// Trait for command args that contain global arguments.
-pub trait HasGlobalArgs {
-    fn global(&self) -> &GlobalArgs;
-}
-
-/// Trait to create a Client from command args.
-pub trait ToClient {
-    fn client(&self) -> Result<Client<DefaultContext>, ClientError>;
-}
-
-impl<T: HasGlobalArgs> ToClient for T {
-    fn client(&self) -> Result<Client<DefaultContext>, ClientError> {
-        self.global().client()
-    }
 }

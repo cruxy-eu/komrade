@@ -1,5 +1,5 @@
-//! What every [`SessionStore`] does, as one check: the store in memory and `komrade_session_files` both pass it,
-//! so a test over memory says something about a machine.
+//! What every [`SessionStore`] does, as one check: the store in memory, the one in the archive and the files of
+//! before it pass it, so a test over memory says something about a machine.
 //!
 //! ```ignore
 //! komrade_session_conformance::check::<MyStoreUnderTest>().await;
@@ -13,7 +13,7 @@ pub trait StoreUnderTest {
     type Store: SessionStore;
 
     /// A new, empty store, with whatever it needs to live.
-    fn new() -> Self;
+    fn new() -> impl Future<Output = Self>;
 
     fn store(&self) -> &Self::Store;
 }
@@ -44,7 +44,7 @@ fn session(id: &str, day: u32) -> Session {
 }
 
 async fn an_empty_store_holds_no_session<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
 
     let loaded = under_test
         .store()
@@ -56,7 +56,7 @@ async fn an_empty_store_holds_no_session<T: StoreUnderTest>() {
 }
 
 async fn a_saved_session_is_loaded_whole<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
     let store = under_test.store();
     let session = Session {
         source_path: Some("/work/main".into()),
@@ -80,7 +80,7 @@ async fn a_saved_session_is_loaded_whole<T: StoreUnderTest>() {
 }
 
 async fn saving_a_session_again_replaces_it<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
     let store = under_test.store();
     let first = session("fix", 10);
     let again = Session {
@@ -99,7 +99,7 @@ async fn saving_a_session_again_replaces_it<T: StoreUnderTest>() {
 }
 
 async fn sessions_are_loaded_the_newest_first<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
     let store = under_test.store();
     let old = session("old", 9);
     let new = session("new", 11);
@@ -117,7 +117,7 @@ async fn sessions_are_loaded_the_newest_first<T: StoreUnderTest>() {
 }
 
 async fn a_removed_session_is_not_loaded<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
     let store = under_test.store();
     let kept = session("kept", 10);
     let removed = session("removed", 11);
@@ -137,7 +137,7 @@ async fn a_removed_session_is_not_loaded<T: StoreUnderTest>() {
 }
 
 async fn a_place_is_kept_in_the_record_as_it_is_now_and_brings_none_back<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
     let store = under_test.store();
     let place = Place::Workspace {
         workspace: "komrade/fix-inbox".parse().expect("a workspace"),
@@ -160,7 +160,7 @@ async fn a_place_is_kept_in_the_record_as_it_is_now_and_brings_none_back<T: Stor
 }
 
 async fn removing_a_session_that_is_not_kept_changes_nothing<T: StoreUnderTest>() {
-    let under_test = T::new();
+    let under_test = T::new().await;
     let store = under_test.store();
     let kept = session("kept", 10);
     store.save(&kept).await.expect("a session is saved");
@@ -187,7 +187,7 @@ mod tests {
     impl StoreUnderTest for Memory {
         type Store = MemorySessionStore;
 
-        fn new() -> Self {
+        async fn new() -> Self {
             Memory(MemorySessionStore::new())
         }
 

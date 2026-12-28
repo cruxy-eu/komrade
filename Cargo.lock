@@ -6006,6 +6006,7 @@ dependencies = [
  "komrade_review_github",
  "komrade_review_server",
  "komrade_session",
+ "komrade_session_files",
  "komrade_sessions_api",
  "komrade_sessions_client",
  "komrade_tmux",
@@ -6184,6 +6185,7 @@ version = "0.1.0"
 dependencies = [
  "komrade_fleet",
  "komrade_review",
+ "komrade_session",
  "komrade_workspaces",
 ]
 
@@ -6198,6 +6200,9 @@ dependencies = [
  "komrade_fleet_conformance",
  "komrade_kernel",
  "komrade_review",
+ "komrade_session",
+ "komrade_session_conformance",
+ "komrade_session_files",
  "komrade_workspaces",
  "komrade_workspaces_conformance",
  "rustix 1.1.6",
@@ -6352,6 +6357,7 @@ dependencies = [
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
+ "komrade_session",
  "komrade_sessions_api",
  "komrade_sessions_server",
  "komrade_workspaces",
@@ -6610,7 +6616,6 @@ dependencies = [
  "komrade_kernel",
  "komrade_pty",
  "komrade_session",
- "komrade_session_files",
  "komrade_tmux",
  "komrade_workspaces",
  "nanoid",
