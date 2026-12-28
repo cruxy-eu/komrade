@@ -41,7 +41,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
-use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
+use komrade_control_server::{
+    FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult,
+};
 use komrade_fleet::{
     Answer, DaemonHealth, DirectoryStore, Fleet, FleetDirectory, FleetEvent, FleetStores,
     FoundClone, Input, MeshState, Output, Pairing, ProjectDir, ProjectDirs, ProjectWorkspaces,
@@ -194,6 +196,10 @@ impl FeatureServer for FleetServer {
     /// Pairing and the polling need no directory. What does is answered as unavailable, because its task is gone.
     async fn carry_out_closed(&self, actor: Actor, operation: FleetOperation) -> Reply {
         self.carry_out(actor, operation).await
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> SnapshotResult<Directory> {

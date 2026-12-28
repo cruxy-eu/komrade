@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
 use crate::bytes;
-use crate::exchange::{self, JSON, NOT_PROVEN, NOT_SERVED, StreamEnd};
+use crate::exchange::{self, JSON, NOT_ALLOWED, NOT_PROVEN, NOT_SERVED, StreamEnd};
 use crate::{
     ByteReader, ByteWriter, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
     StreamError, SubjectStream, SubjectStreamError,
@@ -110,6 +110,7 @@ impl ControlClient {
     /// [`StreamError::Unanswered`] when it did not take the stream within the
     /// [request timeout](ControlClientConfiguration::request_timeout),
     /// [`StreamError::NotServed`] when it does not mount the feature,
+    /// [`StreamError::NotAllowed`] when its live state is not for whoever the client asks as,
     /// and [`StreamError::Unreadable`] when something else than a control plane answered.
     pub async fn follow<F: Feature>(&self) -> exn::Result<LiveStream<F>, StreamError> {
         let not_served = StreamError::NotServed { feature: F::NAME };
@@ -232,6 +233,9 @@ fn refused<E: StreamEnd>(error: tungstenite::Error, not_served: E) -> Exn<E> {
         }
         tungstenite::Error::Http(response) if response.status().as_u16() == NOT_PROVEN => {
             E::not_proven()
+        }
+        tungstenite::Error::Http(response) if response.status().as_u16() == NOT_ALLOWED => {
+            E::not_allowed()
         }
         tungstenite::Error::Http(_) => E::unreadable(),
         _ => E::unanswered(),

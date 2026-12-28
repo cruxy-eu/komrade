@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use komrade_control_api::{Actor, Feature, OperationRequest, Revision, RunId, Snapshot, Token};
 use komrade_control_server::{
-    ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, NotProven,
-    Proofs, Publisher, Reply, SnapshotError,
+    ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
+    NotProven, Proofs, Publisher, Reply, SnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_kernel::SessionAddress;
@@ -253,6 +253,10 @@ impl FeatureServer for ScriptedSessions {
         }
     }
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self) -> exn::Result<Snapshot<SessionList>, SnapshotError> {
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
@@ -329,6 +333,10 @@ impl FeatureServer for ScriptedWorkspaces {
         }
     }
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self) -> exn::Result<Snapshot<Tree>, SnapshotError> {
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
@@ -352,6 +360,10 @@ impl FeatureServer for ScriptedFleet {
 
     async fn carry_out(&self, _: Actor, operation: <Fleet as Feature>::Operation) -> Reply {
         panic!("the script has no answer to {operation:?}")
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Directory>, SnapshotError> {
@@ -385,6 +397,10 @@ impl FeatureServer for ScriptedReview {
             }
             other => panic!("the script has no answer to {other:?}"),
         }
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Inbox>, SnapshotError> {

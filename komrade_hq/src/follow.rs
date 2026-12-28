@@ -998,6 +998,7 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
         SubjectStreamError::NotKnown => Refusal::NotKnown,
         SubjectStreamError::NotServed { .. }
         | SubjectStreamError::NotProven
+        | SubjectStreamError::NotAllowed
         | SubjectStreamError::Closed { .. }
         | SubjectStreamError::Unreadable => Refusal::NotServed,
     }
@@ -1115,6 +1116,7 @@ fn state_refusal(error: &StreamError) -> Refusal {
         }
         StreamError::NotServed { .. }
         | StreamError::NotProven
+        | StreamError::NotAllowed
         | StreamError::Closed { .. }
         | StreamError::Unreadable => Refusal::NotServed,
     }

@@ -108,9 +108,15 @@ impl CommandBuilder {
     /// A tmux command that answers in UTF-8 whatever the locale (`-u`).
     /// Without a UTF-8 locale, as under launchd or systemd, tmux replaces
     /// the tabs separating the fields of its output with underscores.
-    pub(crate) fn new(bin: &str) -> Self {
+    ///
+    /// It drops the variables `dropped`: the first command starts the server,
+    /// which hands its own environment to every shell from then on.
+    pub(crate) fn new(bin: &str, dropped: &[&str]) -> Self {
         let mut command = Command::new(bin);
         command.arg("-u");
+        for name in dropped {
+            command.env_remove(name);
+        }
         Self { command }
     }
 
@@ -146,7 +152,7 @@ mod tests {
 
     #[test]
     fn every_tmux_command_asks_for_utf8_before_its_own_arguments() {
-        let mut builder = CommandBuilder::new("tmux");
+        let mut builder = CommandBuilder::new("tmux", &[]);
         builder.arg("list-windows").arg("-a");
 
         let command = builder.build();

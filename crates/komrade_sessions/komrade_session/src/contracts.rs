@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, SessionName};
 
 use crate::place::Place;
 use crate::session::Session;
@@ -22,12 +22,13 @@ pub trait SessionStore: Send + Sync {
     fn save(&self, session: &Session)
     -> impl Future<Output = Result<(), SessionStoreError>> + Send;
 
-    /// Keeps `place` in the record of `id` as that is now, and nothing else of it. When it is not kept any more, it
-    /// stays gone.
+    /// Keeps `place` in the record of `id` as that is now, and the name it is `renamed` to when it is, and nothing else
+    /// of it. When it is not kept any more, it stays gone.
     fn save_place(
         &self,
         id: &SessionId,
         place: &Place,
+        renamed: Option<&SessionName>,
     ) -> impl Future<Output = Result<(), SessionStoreError>> + Send;
 
     /// Removes the record of `id`. Removing one that is not kept changes nothing.

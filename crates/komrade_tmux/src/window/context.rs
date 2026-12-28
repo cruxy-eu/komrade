@@ -14,9 +14,10 @@ pub struct TmuxContext {
 }
 
 impl TmuxContext {
-    pub fn new(config: TmuxConfig) -> Self {
+    /// The default tmux server. Its commands drop the variables `dropped` from their environment.
+    pub fn new(config: TmuxConfig, dropped: &'static [&'static str]) -> Self {
         Self {
-            backend: RawBackend::new(),
+            backend: RawBackend::new(dropped),
             config,
         }
     }

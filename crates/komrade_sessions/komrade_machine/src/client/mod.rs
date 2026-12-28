@@ -115,7 +115,10 @@ impl<S: SessionStore> DefaultContext<S> {
     }
 
     fn with_git(config: Config, sessions: S, git: Option<GitoxideBackend>) -> Self {
-        let tmux = Arc::new(TmuxContext::new(config.tmux.clone()));
+        let tmux = Arc::new(TmuxContext::new(
+            config.tmux.clone(),
+            &komrade_agents::environment::OF_AN_AGENT,
+        ));
         let pty = Some(TmuxPtyBackend::new(tmux));
 
         DefaultContext {
@@ -615,5 +618,18 @@ mod tests {
         assert_sync::<InMemory>();
         assert_send::<Client<InMemory>>();
         assert_sync::<Client<InMemory>>();
+    }
+
+    #[test]
+    fn a_tmux_server_that_the_daemon_starts_gets_nothing_of_an_agent() {
+        let context = InMemory::in_worktree(
+            Config::default(),
+            komrade_session::MemorySessionStore::default(),
+            std::path::Path::new("/nowhere"),
+        );
+
+        let dropped = context.pty().expect("it has terminals").dropped();
+
+        assert_eq!(dropped, komrade_agents::environment::OF_AN_AGENT);
     }
 }

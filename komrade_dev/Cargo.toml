@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 chrono.workspace = true
+komrade_control_api.workspace = true
 komrade_control_server.workspace = true
 komrade_daemon.workspace = true
 komrade_events.workspace = true

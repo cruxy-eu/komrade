@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use clap::{Args, ValueEnum};
 use komrade_agents::AgentCli;
+use komrade_agents::environment::{RUN, SESSION};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_machine::prelude::Result;
@@ -13,7 +14,7 @@ use komrade_session::{AgentReport, AgentRun, Moment};
 use komrade_sessions_client::{AgentToStart, FirstMessage, ModelName, SessionId};
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::{RUN, SESSION, refuse_a_command};
+use crate::cmd::agent::refuse_a_command;
 use crate::cmd::agent_report::{Reports, cli_as_told};
 use crate::cmd::local_daemon::daemon_socket;
 

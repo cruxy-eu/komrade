@@ -236,11 +236,13 @@ pub enum Caller {
 pub enum Output {
     /// Keep this record. [`Input::Saved`] says how it went.
     Save { ticket: Ticket, session: Session },
-    /// Keep `place` in the record of `id`, when it still has one. [`Input::Saved`] says how it went.
+    /// Keep `place` in the record of `id`, when it still has one, and the name it is `renamed` to when another session
+    /// there has its own. [`Input::Saved`] says how it went.
     SavePlace {
         ticket: Ticket,
         id: SessionId,
         place: Place,
+        renamed: Option<SessionName>,
     },
     /// Remove the record of `id`. [`Input::Removed`] says how it went.
     Remove { ticket: Ticket, id: SessionId },
@@ -703,8 +705,11 @@ enum About {
 #[derive(Debug, Clone)]
 enum Step {
     Save(Session),
-    /// Keep the place of the session, and change nothing else of its record.
-    SavePlace(Session),
+    /// Keep the place of the session, and its name when it is `renamed`, and change nothing else of its record.
+    SavePlace {
+        session: Session,
+        renamed: Option<SessionName>,
+    },
     Remove(Session),
     Start(StartTerminal),
     Show(TerminalName, Show),
@@ -868,18 +873,27 @@ impl Sessions {
         )
     }
 
-    /// The address of `session` as it is now, by the name it is listed under. One that is in no workspace has none, and
-    /// neither has one that was given no name while its terminal has one that no address can hold, or that another
-    /// session there was given.
+    /// The address of `session` as it is now, by the name it is listed under, which no other session has. One that is in
+    /// no workspace has none, and neither has one that was given no name while its terminal has one that no address can
+    /// hold. When another session there was given the name, one that was given none has no address, and one that comes
+    /// into the workspace has none until its place is kept, with a name of its own.
     pub fn address_of(&self, session: &Session) -> Option<SessionAddress> {
         let place = self.place_of(session);
-        let name = self.own_name_of(session).or_else(|| {
-            let called = SessionName::new(session.terminal().as_str()).ok()?;
-            let is_given = self.records.iter().any(|other| {
-                self.own_name_of(other).as_ref() == Some(&called) && self.place_of(other) == place
-            });
-            (!is_given).then_some(called)
-        })?;
+        let is_anothers = |name: &SessionName| {
+            self.records.iter().any(|other| {
+                other.id != session.id
+                    && self.own_name_of(other).as_ref() == Some(name)
+                    && self.place_of(other) == place
+            })
+        };
+        let name = match self.own_name_of(session) {
+            Some(name) if session.place == place => name,
+            Some(name) => (!is_anothers(&name)).then_some(name)?,
+            None => {
+                let called = SessionName::new(session.terminal().as_str()).ok()?;
+                (!is_anothers(&called)).then_some(called)?
+            }
+        };
         let Place::Workspace { workspace } = place else {
             return None;
         };
@@ -1480,15 +1494,36 @@ impl Sessions {
     }
 
     fn keep_places(&self) -> Plan {
-        let moved = self.records.iter().filter_map(|session| {
-            let place = self.place_of(session);
-            (place != session.place).then(|| {
-                Step::SavePlace(Session {
-                    place,
-                    ..session.clone()
-                })
-            })
-        });
+        let (there, coming): (Vec<_>, Vec<_>) = self
+            .records
+            .iter()
+            .map(|session| (session, self.place_of(session)))
+            .partition(|(session, place)| session.place == *place);
+        let mut names: BTreeSet<(Place, String)> = there
+            .into_iter()
+            .map(|(session, place)| (place, self.name_of(session)))
+            .collect();
+        let mut moved = Vec::new();
+        for (session, place) in coming {
+            let is_anothers =
+                |name: &SessionName| names.contains(&(place.clone(), name.as_str().to_owned()));
+            let renamed = session.name.as_ref().filter(|name| is_anothers(name));
+            let renamed = renamed.map(|name| {
+                (2_u32..)
+                    .map(|number| numbered(name, number))
+                    .find(|name| {
+                        !is_anothers(name) && !self.is_taken(&place, name, Some(&session.id))
+                    })
+                    .expect("finitely many sessions leave a number free")
+            });
+            let session = Session {
+                place: place.clone(),
+                name: renamed.clone().or_else(|| session.name.clone()),
+                ..session.clone()
+            };
+            names.insert((place, self.name_of(&session)));
+            moved.push(Step::SavePlace { session, renamed });
+        }
         let about = About::KeepPlaces {
             not_kept: Vec::new(),
         };
@@ -1583,7 +1618,7 @@ impl Sessions {
                 }
                 self.advance(ticket)
             }
-            Err(reason) if let Step::SavePlace(session) = &step => {
+            Err(reason) if let Step::SavePlace { session, .. } = &step => {
                 if let About::KeepPlaces { not_kept } = &mut pending.about {
                     let session = session.clone();
                     not_kept.push(PlaceNotKept { session, reason });
@@ -1606,7 +1641,7 @@ impl Sessions {
     /// What a step that went well changes in what the sessions hold.
     fn apply(&mut self, step: &Step) {
         match step {
-            Step::Save(session) | Step::SavePlace(session) => {
+            Step::Save(session) | Step::SavePlace { session, .. } => {
                 self.records.retain(|kept| kept.id != session.id);
                 self.records.push(session.clone());
                 self.records
@@ -1719,10 +1754,11 @@ impl Step {
                 ticket,
                 session: session.clone(),
             },
-            Step::SavePlace(session) => Output::SavePlace {
+            Step::SavePlace { session, renamed } => Output::SavePlace {
                 ticket,
                 id: session.id.clone(),
                 place: session.place.clone(),
+                renamed: renamed.clone(),
             },
             Step::Remove(session) => Output::Remove {
                 ticket,
@@ -1753,7 +1789,7 @@ impl Step {
     fn is(&self, done: Done) -> bool {
         matches!(
             (self, done),
-            (Step::Save(_) | Step::SavePlace(_), Done::Saved)
+            (Step::Save(_) | Step::SavePlace { .. }, Done::Saved)
                 | (Step::Remove(_), Done::Removed)
                 | (Step::Start(_), Done::Started)
                 | (Step::Show(..), Done::Shown)
@@ -2000,7 +2036,7 @@ fn ended(sessions: &[Session]) -> Vec<Output> {
 impl Step {
     fn session_id(&self) -> Option<SessionId> {
         match self {
-            Step::Save(session) | Step::SavePlace(session) | Step::Remove(session) => {
+            Step::Save(session) | Step::SavePlace { session, .. } | Step::Remove(session) => {
                 Some(session.id.clone())
             }
             _ => None,

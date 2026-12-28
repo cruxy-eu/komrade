@@ -1,20 +1,14 @@
-//! `komrade whoami`: whom the daemon takes me for, and what a command asks as.
-//!
-//! Nobody states their own address. A session shows its token, and whoever shows none is the user of the machine. So a
-//! command that an agent runs without a token is caught here: it would speak in my name.
-
-use std::ffi::OsString;
+//! `komrade whoami`: whom the daemon takes me for.
 
 use clap::Args;
-use komrade_agents::AgentCli;
 use komrade_fleet_client::Directory;
 use komrade_kernel::{Address, FactoryName, KomradeName, ProjectName, WorkspaceAddress};
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{Actor, SessionId, Token};
+use komrade_sessions_client::Actor;
 use serde::Serialize;
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::{SESSION, TOKEN};
+use crate::cmd::asking::{Asks, as_who_asks};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::output::OutputFormat;
 
@@ -44,76 +38,6 @@ pub async fn whoami(args: WhoamiArgs) -> Result<(), CmdError> {
     };
     println!("{printed}");
     Ok(())
-}
-
-/// As whom a command asks, by the environment that it runs in.
-#[derive(Debug, PartialEq, Eq)]
-enum Asks {
-    /// As the session whose token this is.
-    WithToken(Token),
-    /// As this session, whose token the daemon gives: its agent started without one, or keeps from its commands what
-    /// looks like a secret.
-    AsSession(SessionId),
-    /// As the user of the machine.
-    Me,
-}
-
-impl Asks {
-    fn from_env() -> Result<Self, CmdError> {
-        Self::among(|name| std::env::var_os(name))
-    }
-
-    /// By the `variable`s, each by its name.
-    fn among(variable: impl Fn(&str) -> Option<OsString>) -> Result<Self, CmdError> {
-        // One that cannot be read is no missing one: that would be me.
-        if let Some(token) = variable(TOKEN) {
-            let token = token.into_string().ok().and_then(|it| Token::new(it).ok());
-            return token.map(Self::WithToken).ok_or_raise(|| {
-                CmdError::failed(format!(
-                    "`{TOKEN}` holds no token, so komrade does not know who asks"
-                ))
-            });
-        }
-        if let Some(session) = variable(SESSION) {
-            let session = session.into_string().ok();
-            return session
-                .map(|it| Self::AsSession(it.as_str().into()))
-                .ok_or_raise(|| {
-                    CmdError::failed(format!(
-                        "`{SESSION}` holds no session, so komrade does not know who asks"
-                    ))
-                });
-        }
-        let cli = AgentCli::Claude;
-        if variable(cli.shell_variable()).is_some() {
-            let name = cli.name();
-            bail!(CmdError::failed(format!(
-                "An agent runs this command, and komrade does not know its session, so it has no address. Start the \
-                 agent in a workspace with `komrade agent {name}`; `komrade agent {name} -- --resume` goes on with a \
-                 conversation."
-            )));
-        }
-        Ok(Self::Me)
-    }
-}
-
-/// The daemon, asked as `asks`.
-async fn as_who_asks(args: SocketArgs, asks: Asks) -> Result<ControlPlane, CmdError> {
-    let token = match asks {
-        Asks::Me => return ControlPlane::at(args),
-        Asks::WithToken(token) => token,
-        Asks::AsSession(session) => {
-            let daemon = ControlPlane::at(args.clone())?;
-            let taken = daemon.sessions().take_session_token(session).await;
-            taken
-                .map_err(|error| daemon.unread_answer(&error))?
-                .map_err(|refused| {
-                    CmdError::failed(format!("komrade does not know who asks: {refused}"))
-                })?
-                .token
-        }
-    };
-    ControlPlane::showing(args, token)
 }
 
 /// Who asks, as `komrade whoami -o json` prints it.
@@ -199,7 +123,7 @@ impl Who {
 #[cfg(test)]
 mod tests {
     use komrade_fleet_client::Project;
-    use komrade_sessions_client::Place;
+    use komrade_sessions_client::{Place, Token};
     use serde_json::json;
 
     use super::*;
@@ -236,36 +160,6 @@ mod tests {
     fn in_workspace() -> Place {
         Place::Workspace {
             workspace: WORKSPACE.parse().unwrap(),
-        }
-    }
-
-    fn among(variables: &[(&str, &str)]) -> Result<Asks, CmdError> {
-        Asks::among(|name| {
-            let found = variables.iter().find(|(named, _)| *named == name);
-            found.map(|(_, value)| value.into())
-        })
-    }
-
-    #[test]
-    fn a_command_asks_as_the_session_that_its_environment_names_and_else_as_me() {
-        let token = || Token::new("a1b2c3d4.5f0c").unwrap();
-
-        let both = among(&[(TOKEN, "a1b2c3d4.5f0c"), (SESSION, "a1b2c3d4")]);
-        assert_eq!(both.unwrap(), Asks::WithToken(token()));
-        let without = among(&[(SESSION, "a1b2c3d4"), ("CLAUDECODE", "1")]);
-        assert_eq!(without.unwrap(), Asks::AsSession("a1b2c3d4".into()));
-        assert_eq!(among(&[]).unwrap(), Asks::Me);
-    }
-
-    #[test]
-    fn an_agent_that_komrade_did_not_start_and_a_token_that_is_none_are_not_me() {
-        let by_hand = among(&[("CLAUDECODE", "1")]).unwrap_err().to_string();
-        assert!(by_hand.contains("komrade agent claude"), "{by_hand}");
-
-        for token in ["", "two words"] {
-            let refused = among(&[(TOKEN, token), (SESSION, "a1b2c3d4")]);
-            let said = refused.unwrap_err().to_string();
-            assert!(said.contains("does not know who asks"), "{said}");
         }
     }
 

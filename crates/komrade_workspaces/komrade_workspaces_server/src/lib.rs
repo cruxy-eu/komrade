@@ -55,7 +55,7 @@ use chrono::Utc;
 use kibernetika_controller_runtime::{Controller, Nudge, run};
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
+    FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
 use komrade_kernel::{
@@ -583,6 +583,10 @@ impl FeatureServer for WorkspacesServer {
             return Reply::unavailable();
         }
         answered.await.unwrap_or_else(|_| Reply::unavailable())
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> SnapshotResult<Tree> {

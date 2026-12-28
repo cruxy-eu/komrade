@@ -91,13 +91,18 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   A request with no such header is mine, and one with another kind of proof, or with several, is refused.
   The daemon fills the contract `Proofs`, which says whose a token is, over [the sessions](../domains/sessions.md); a control server without one refuses every token.
 - *Built today*: a feature is handed me or a session, free or not, with every operation, and only `who-am-i` uses it.
-  A Komrade and a machine come with [C2](../plan.md#c2-who-asks), and so does handing a feature the actor of a stream: the proof of one is checked already.
+  A Komrade and a machine come with [C2](../plan.md#c2-who-asks).
+- *Built today*: a request with no token is mine because only I reach the Unix socket.
+  The check is the same for every router, so before the control plane is served [over the mesh](#over-the-mesh), the listener has to say who a request without a proof is: there it is the machine at the other end, and never me.
+  The actor then also says [by way of which machine](fleet.md#one-protocol-two-transports) it came.
 - **An actor acts as itself.**
   A session sends mail as its own address and reports on its own dispatch.
   It never acts as another address: what it may not do is an error of the operation, in the words of its feature.
 - **A machine that passes a request on says who asked it.**
   A hub believes it, because it trusts the machine: the actor stays me or the session, and the machine is what carried it.
-- **A stream has an actor too**, proven the same way, so a feature knows who follows it.
+- **A stream has an actor too**, proven the same way, and the feature says whether its live state is for them.
+  Every feature answers that itself, `may_follow`, and there is no default, so none forgets it; a stream that is not for the actor is refused with a `403` before the upgrade.
+  The stream of a subject is not asked about yet: that comes with the first subject that is not for everyone, the messages of one mailbox.
 - **The actor is what the [journal](../domains/journal.md) names** as who did something.
   How a session gets its token, and what it may do with it, is in [agents](agents.md#who-asks).
 
@@ -296,6 +301,7 @@ The status of the response says what its body is.
 | `422 Unprocessable Content` | The error of the operation, in the form of its `Error`. Its `error` key names the variant. |
 | `400 Bad Request` | A `RequestError::Unreadable`: the body is too large, or it is no operation that the feature knows the shape of. |
 | `401 Unauthorized` | A `RequestError::NotProven`: the request came with a [proof](#who-asks) that does not hold. Its `reason` says why, and never repeats the token. |
+| `403 Forbidden` | A `RequestError::NotAllowed`: it is known who asks, and the live state of the feature is not for them. Only a stream is answered so: what an actor may not do is an error of the operation. |
 | `501 Not Implemented` | A `RequestError::NotServed`: the daemon does not mount the feature, or the feature does not serve the operation. |
 | `503 Service Unavailable` | A `RequestError::Unavailable`: the daemon mounts the feature, and the feature is not running, so it cannot answer. The operation may not have been done. |
 
@@ -422,11 +428,12 @@ What is still to build is in phase F of [the plan](../plan.md).
 
 ## Mounting a feature
 
-A feature mounts itself by giving the control server three things, and more for its subjects:
+A feature mounts itself by giving the control server four things, and more for its subjects:
 
 | The feature gives | The control server does with it |
 |---|---|
 | A way to carry out one of its operations | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
+| Whether an actor may follow its live state | It asks before it opens a stream, and refuses one with a `403`. |
 | A way to follow its live state: a publisher, on which it publishes every change under its revision, and the state now with its revision | It follows the publisher before it takes the state, so no change falls between the two, and drops the changes that the state holds already. It sends the snapshot and the changes to each client, keeps the backlogs, and sends a resync when one overflows. |
 | A way to hear how many followers it has | It counts the streams and says so. |
 | For each kind of subject it serves: the state of a subject now, one publisher for the kind, on which it publishes every change of a subject under the name of that subject and its next revision, and a way to hear how many follow each subject | The same as for the feature's own state, for each subject by itself: it reads the name from the query, follows the publisher for that one subject, counts its followers, and keeps a backlog for each. A change of a subject that nobody follows goes nowhere. |
@@ -1034,7 +1041,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, the projects, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `declare-project`, `change-project`, `remove-project`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. `layouts`: [how the tabs are laid out](#the-live-state-of-the-layouts) in every workspace. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree`, `place-tab`, `close-tab`, `share-split` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
-| `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
+| `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | My mailbox: what I did not read, and the questions that wait for me. It is for me alone, and a session that follows it is refused. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
 | `journal` | `komrade_journal` | Every daemon | The tail of its journal. | None. | `read`, from a number |

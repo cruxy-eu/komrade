@@ -407,6 +407,7 @@ fn is_tried_again(error: &SubjectStreamError) -> bool {
         | SubjectStreamError::Closed { .. } => true,
         SubjectStreamError::NotKnown
         | SubjectStreamError::NotProven
+        | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotServed { .. }
         | SubjectStreamError::Unreadable => false,
     }

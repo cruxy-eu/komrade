@@ -1,5 +1,6 @@
 mod agent;
 mod agent_report;
+mod asking;
 mod config;
 mod daemon;
 mod end_session;

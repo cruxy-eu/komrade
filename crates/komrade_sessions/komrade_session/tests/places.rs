@@ -901,6 +901,7 @@ fn the_place_of_an_adopted_session_is_kept_and_its_worktree_stays_with_the_works
             ticket: TICKET,
             id: kept.id.clone(),
             place: kept.place.clone(),
+            renamed: None,
         }]
     );
     assert_eq!(answer, Answer::PlacesKept(Ok(())));
@@ -963,6 +964,7 @@ fn a_place_that_is_not_kept_keeps_no_other_from_it_and_is_tried_again() {
         ticket: TICKET,
         id: session.id.clone(),
         place: workspace("komrade/fix-inbox"),
+        renamed: None,
     };
 
     let first = ask(&mut sessions, Request::KeepPlaces);
@@ -1120,6 +1122,70 @@ fn a_session_whose_terminal_has_a_name_that_no_address_can_hold_has_none_until_i
 
     named.name = Some(name("claude"));
     let address = sessions_of(&named);
+    assert_eq!(address.as_deref(), Some("claude@komrade/fix-inbox"));
+}
+
+#[test]
+fn a_session_that_comes_into_a_workspace_gets_a_free_name_when_its_own_is_taken_there() {
+    let claude = |id: &str, place: Place, terminal: &str| Session {
+        name: Some(name("claude")),
+        place,
+        ..session(id, terminal)
+    };
+    let place = workspace("komrade/fix-inbox");
+    let there = claude("there", place.clone(), "komrade/fix-inbox/claude");
+    // Two were started while the daemon had no places: free sessions, each with that name.
+    let one = claude("one", Place::Free, "claude");
+    let two = claude("two", Place::Free, "claude-2");
+    let mut sessions = sessions(&[there, one, two], &[("claude", WORKTREE)]);
+    adopt(&mut sessions);
+    let addresses = |sessions: &Sessions| {
+        ["there", "one", "two"].map(|id| address_of(sessions, id).unwrap_or_default())
+    };
+    assert_eq!(addresses(&sessions), ["claude@komrade/fix-inbox", "", ""]);
+
+    let outputs = ask(&mut sessions, Request::KeepPlaces);
+    let first = outputs.clone();
+    let answer = answered(&mut sessions, outputs);
+
+    assert_eq!(
+        first,
+        [Output::SavePlace {
+            ticket: TICKET,
+            id: "one".into(),
+            place,
+            renamed: Some(name("claude-2")),
+        }]
+    );
+    assert_eq!(answer, Answer::PlacesKept(Ok(())));
+    assert_eq!(
+        addresses(&sessions),
+        [
+            "claude@komrade/fix-inbox",
+            "claude-2@komrade/fix-inbox",
+            "claude-3@komrade/fix-inbox"
+        ]
+    );
+    let again = ask(&mut sessions, Request::KeepPlaces);
+    assert!(
+        matches!(again.as_slice(), [Output::Answer { .. }]),
+        "nothing is renamed twice: {again:?}"
+    );
+}
+
+#[test]
+fn a_session_that_comes_into_a_workspace_keeps_a_name_that_is_free_there() {
+    let coming = Session {
+        name: Some(name("claude")),
+        ..session(ID, "claude")
+    };
+    let mut sessions = sessions(&[coming], &[("claude", WORKTREE)]);
+    adopt(&mut sessions);
+
+    let outputs = ask(&mut sessions, Request::KeepPlaces);
+    answered(&mut sessions, outputs);
+
+    let address = address_of(&sessions, ID);
     assert_eq!(address.as_deref(), Some("claude@komrade/fix-inbox"));
 }
 

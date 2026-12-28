@@ -12,7 +12,7 @@ use komrade_control_api::{
 use serde::de::DeserializeOwned;
 
 use crate::byte_stream;
-use crate::feature::{Outcome, Reply};
+use crate::feature::{MayFollow, Outcome, Reply};
 use crate::proof::{AnyProofs, NoProofs, Proofs};
 use crate::stream::{self, FeatureStream, StreamContext, SubjectStream};
 use crate::{
@@ -177,6 +177,9 @@ pub(crate) trait Mounted: Send + Sync {
     /// Reads the body of a request of `actor` as an operation of the feature, and carries it out.
     fn answer(&self, actor: Actor, body: Bytes) -> Boxed<'_, Answer>;
 
+    /// Refuses an `actor` whom the live state of the feature is not for.
+    fn admit(&self, actor: &Actor) -> Result<(), RequestError>;
+
     /// Serves the live stream of one follower over `socket`, until one side ends it.
     fn follow(self: Arc<Self>, socket: WebSocket, context: StreamContext) -> Boxed<'static, ()>;
 }
@@ -258,6 +261,15 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                 reply => Answer::Reply(reply),
             }
         })
+    }
+
+    fn admit(&self, actor: &Actor) -> Result<(), RequestError> {
+        match self.feature.may_follow(actor) {
+            MayFollow::Yes => Ok(()),
+            MayFollow::No => Err(RequestError::NotAllowed {
+                feature: <F::Feature as Feature>::NAME.to_owned(),
+            }),
+        }
     }
 
     fn follow(self: Arc<Self>, socket: WebSocket, context: StreamContext) -> Boxed<'static, ()> {

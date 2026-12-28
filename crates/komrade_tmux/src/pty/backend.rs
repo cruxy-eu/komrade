@@ -6,7 +6,7 @@ use komrade_pty::{AlivePty, AliveWindow, ConnectError, PtyBackend, PtyName, Spaw
 
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
-use crate::{Context, TmuxError};
+use crate::{Context, TmuxContext, TmuxError};
 
 use super::{TmuxPty, TmuxSession};
 
@@ -14,6 +14,13 @@ use super::{TmuxPty, TmuxSession};
 /// server, so it shows up next to the user's own sessions.
 pub struct TmuxPtyBackend<C: Context> {
     pub(super) ctx: Arc<C>,
+}
+
+impl TmuxPtyBackend<TmuxContext> {
+    /// The variables that its commands drop from their environment.
+    pub fn dropped(&self) -> &'static [&'static str] {
+        self.ctx.backend().dropped()
+    }
 }
 
 impl<C: Context> TmuxPtyBackend<C> {

@@ -221,7 +221,7 @@ pub(crate) mod tests {
     use komrade_control_api::{Actor, AnyOperation, Feature, Revision, RunId, Snapshot};
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer,
-        Publisher, Reply, SnapshotError,
+        MayFollow, Publisher, Reply, SnapshotError,
     };
     use serde::{Deserialize, Serialize};
     use tokio::net::UnixListener;
@@ -274,6 +274,10 @@ pub(crate) mod tests {
         async fn carry_out(&self, _: Actor, operation: OperationOfBefore) -> Reply {
             self.asked.lock().unwrap().push(format!("{operation:?}"));
             panic!("an older daemon was asked {operation:?}")
+        }
+
+        fn may_follow(&self, _: &Actor) -> MayFollow {
+            MayFollow::Yes
         }
 
         async fn snapshot(&self) -> exn::Result<Snapshot<Nothing>, SnapshotError> {

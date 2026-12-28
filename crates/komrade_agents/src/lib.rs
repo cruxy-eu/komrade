@@ -9,6 +9,7 @@
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
+//! | [`environment`] | The variables that komrade gives an agent, and those by which a command knows that an agent runs it. |
 //!
 //! It starts no process and writes no file.
 //!
@@ -28,6 +29,7 @@
 
 mod claude;
 mod conversation;
+pub mod environment;
 mod first_message;
 mod harmless;
 

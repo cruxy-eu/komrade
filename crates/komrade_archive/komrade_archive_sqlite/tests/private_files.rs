@@ -78,10 +78,12 @@ async fn an_archive_that_others_could_read_is_tightened_with_its_copies_and_noth
     left_at(&database).await;
     fs::create_dir(&backups).unwrap();
     fs::set_permissions(&backups, Permissions::from_mode(0o755)).unwrap();
+    let theirs = data.path().join("theirs");
+    std::os::unix::fs::symlink(&theirs, backups.join("archive-schema-3.db")).unwrap();
     let (earlier, mine) = (backups.join("archive-schema-4.db"), backups.join("notes"));
     let aside = data.path().join("archive.db-wal.without-database");
     let config = data.path().join("hq.toml");
-    for file in [&earlier, &mine, &aside, &config] {
+    for file in [&earlier, &mine, &aside, &config, &theirs] {
         fs::write(file, "text").unwrap();
         give_to_others(file);
     }
@@ -89,8 +91,12 @@ async fn an_archive_that_others_could_read_is_tightened_with_its_copies_and_noth
     let archive = SqliteArchive::open(&database).await.unwrap();
     keep_a_key(&archive).await;
 
-    assert_eq!(open_to_others(data.path()), ["hq.toml"]);
-    assert_eq!(open_to_others(&backups), ["notes"]);
+    let mut left = open_to_others(data.path());
+    left.sort();
+    assert_eq!(left, ["hq.toml", "theirs"]);
+    let mut left = open_to_others(&backups);
+    left.sort();
+    assert_eq!(left, ["archive-schema-3.db", "notes"]);
     assert_eq!(mode(&backups.join("archive-schema-0.db")), 0o600);
     assert_eq!(mode(&backups), 0o755);
 }

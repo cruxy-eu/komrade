@@ -4,34 +4,43 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use komrade_control_server::AttachError;
-use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_control_api::{Actor, Token};
+use komrade_control_server::{AttachError, NotProven};
+use komrade_kernel::{SessionAddress, SessionId, WorkspaceAddress};
+use komrade_session::{TokenKey, proven_by};
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
-    Session, StartSession, StartSessionError, StartShellError, StartTerminalError, StartedBy,
-    StartedShell, StartedTerminal, Terminal, TerminalEnd, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
+    Session, SessionToken, StartSession, StartSessionError, StartShellError, StartTerminalError,
+    StartedBy, StartedShell, StartedTerminal, TakeSessionTokenError, Terminal, TerminalEnd,
+    TerminalName, TerminalOf, TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
-    EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace, SessionsContext,
+    AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace, SessionsContext,
     SessionsSeen, TerminalsSeen, WhileWorking,
 };
 
+use crate::fleet::ROOT;
 use crate::terminal::DevTerminal;
 
 /// Why nothing but opening is done with a seeded session.
 const RUNS_NOTHING: &str = "komrade-dev runs no sessions";
 
-/// The seeded sessions, each free and live, next to a tmux session that I would have started by hand. Opening one is
-/// written to the log, and none is started, renamed or ended.
+/// Why no session has a token.
+const NO_KEY: &str = "komrade-dev could not make the key of the tokens";
+
+/// The seeded sessions, each live, next to a tmux session that I would have started by hand. Three are free, and two
+/// are in a workspace, so they have an address. Opening one is written to the log, and none is started, renamed or
+/// ended. Each has a token, as a real one does.
 pub struct DevSessions {
+    token_key: Option<TokenKey>,
     seeded: Vec<Session>,
     by_hand: Terminal,
 }
 
 impl DevSessions {
-    pub fn seeded() -> Self {
+    /// The tokens are signed with `token_key`, and there are none without it.
+    pub fn seeded(token_key: Option<TokenKey>) -> Self {
         let seeded = vec![
             seed(
                 "0099aabb",
@@ -51,6 +60,8 @@ impl DevSessions {
                 "fix the api timeout",
                 "2026-06-26T09:10:00Z",
             ),
+            seed_in("widgets/main", "b7c8d9e0", "main"),
+            seed_in("widgets/auth", "c3d4e5f6", "feat/auth"),
         ];
         let by_hand = Terminal {
             name: "notes".to_owned(),
@@ -65,7 +76,11 @@ impl DevSessions {
                 active: true,
             }],
         };
-        Self { seeded, by_hand }
+        Self {
+            token_key,
+            seeded,
+            by_hand,
+        }
     }
 
     fn find(&self, id: &SessionId) -> Option<&Session> {
@@ -74,6 +89,12 @@ impl DevSessions {
 
     fn holds(&self, id: &SessionId) -> bool {
         self.find(id).is_some()
+    }
+
+    fn in_workspace(&self, address: &WorkspaceAddress) -> impl Iterator<Item = &Session> {
+        self.seeded.iter().filter(move |session| {
+            matches!(&session.place, Place::Workspace { workspace } if workspace == address)
+        })
     }
 
     fn runs(&self, terminal: &str) -> bool {
@@ -98,8 +119,67 @@ fn seed(id: &str, branch: &str, prompt: &str, started_at: &str) -> Session {
     }
 }
 
+/// The session `claude` of a seeded workspace.
+fn seed_in(workspace: &str, id: &str, branch: &str) -> Session {
+    let place = Place::Workspace {
+        workspace: workspace.parse().expect("an address"),
+    };
+    Session {
+        place,
+        name: "claude".to_owned(),
+        terminal: format!("{workspace}/claude"),
+        directory: format!("{ROOT}/{workspace}").into(),
+        ..seed(id, branch, "", "2026-06-26T10:00:00Z")
+    }
+}
+
+/// The address of `session`, when it is in a workspace.
+fn address_of(session: &Session) -> Option<SessionAddress> {
+    let Place::Workspace { workspace } = &session.place else {
+        return None;
+    };
+    Some(SessionAddress {
+        session: session.name.parse().ok()?,
+        workspace: workspace.clone(),
+    })
+}
+
 impl SessionsContext for DevSessions {
     type Attached = DevTerminal;
+
+    async fn take_token(&self, id: SessionId) -> Result<SessionToken, TakeSessionTokenError> {
+        let not_given = |reason: String| TakeSessionTokenError::NotGiven { reason };
+        let session = self
+            .find(&id)
+            .ok_or(TakeSessionTokenError::UnknownSession)?;
+        let key = self.token_key.as_ref();
+        let key = key.ok_or_else(|| not_given(NO_KEY.to_owned()))?;
+        Ok(SessionToken {
+            token: Token::new(key.token_of(&id)).map_err(|error| not_given(error.to_string()))?,
+            address: address_of(session),
+        })
+    }
+
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        let not_proven = |reason: String| NotProven { reason };
+        let key = self.token_key.as_ref();
+        let key = key.ok_or_else(|| not_proven(NO_KEY.to_owned()))?;
+        let session = key.session_of(token.reveal()).and_then(|id| self.find(&id));
+        let record = session.map(|session| {
+            komrade_session::Session::builder()
+                .id(session.id.clone())
+                .path(&session.directory)
+                .branch(session.branch.clone().unwrap_or_default())
+                .created_at(session.started_at)
+                .build()
+        });
+        let id = proven_by(key, token.reveal(), record.as_ref())
+            .map_err(|refused| not_proven(refused.to_string()))?;
+        Ok(Actor::Session {
+            id,
+            address: session.and_then(address_of),
+        })
+    }
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         Ok(SessionsSeen {
@@ -203,23 +283,91 @@ impl SessionsContext for DevSessions {
         Ok(())
     }
 
-    /// None of the seeded sessions is in a workspace, so each is vacant.
+    /// No agent was ever in a seeded session, so none works.
     async fn sessions_of(
         &self,
-        _: &WorkspaceAddress,
+        workspace: &WorkspaceAddress,
         _: BTreeMap<PathBuf, Place>,
     ) -> Result<Vec<SessionOfWorkspace>, ListSessionsError> {
-        Ok(Vec::new())
+        let of_it = self
+            .in_workspace(workspace)
+            .map(|session| SessionOfWorkspace {
+                id: session.id.clone(),
+                terminal: session.terminal.clone(),
+                agent: AgentIs::NotWorking,
+            });
+        Ok(of_it.collect())
     }
 
     async fn end_all_of(
         &self,
-        _: WorkspaceAddress,
+        workspace: WorkspaceAddress,
         _: BTreeMap<PathBuf, Place>,
         _: Vec<PathBuf>,
         _: WhileWorking,
         _: Option<Caller>,
     ) -> Result<(), EndAllError> {
+        if self.in_workspace(&workspace).next().is_some() {
+            return Err(EndAllError::NothingEnded {
+                reason: RUNS_NOTHING.to_owned(),
+            });
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: TokenKey = TokenKey::from_bytes([7; TokenKey::LENGTH]);
+
+    #[tokio::test]
+    async fn a_seeded_session_proves_itself_with_its_token_and_has_its_address() {
+        let sessions = DevSessions::seeded(Some(KEY));
+
+        for (id, address) in [
+            ("b7c8d9e0", Some("claude@widgets/main")),
+            ("a1b2c3d4", None),
+        ] {
+            let taken = sessions.take_token(id.into()).await.unwrap();
+            let Ok(Actor::Session {
+                id: of,
+                address: its,
+            }) = sessions.prove(taken.token).await
+            else {
+                panic!("the token of `{id}` proves no session")
+            };
+            assert_eq!(of, id.into());
+            assert_eq!(its, taken.address);
+            assert_eq!(its.map(|it| it.to_string()).as_deref(), address);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_workspace_has_its_seeded_session_in_which_no_agent_works() {
+        let sessions = DevSessions::seeded(None);
+        let there = async |workspace: &str| {
+            let workspace = workspace.parse().unwrap();
+            sessions.sessions_of(&workspace, BTreeMap::new()).await
+        };
+
+        let seeded = SessionOfWorkspace {
+            id: "b7c8d9e0".into(),
+            terminal: "widgets/main/claude".to_owned(),
+            agent: AgentIs::NotWorking,
+        };
+        assert_eq!(there("widgets/main").await, Ok(vec![seeded]));
+        assert_eq!(there("widgets/none").await, Ok(vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_token_of_no_seeded_session_and_one_that_is_changed_prove_nothing() {
+        let sessions = DevSessions::seeded(Some(KEY));
+
+        for token in [KEY.token_of(&"ffffffff".into()), "b7c8d9e0.77".to_owned()] {
+            let refused = sessions.prove(Token::new(token).unwrap()).await;
+            assert!(refused.is_err(), "{refused:?}");
+        }
     }
 }

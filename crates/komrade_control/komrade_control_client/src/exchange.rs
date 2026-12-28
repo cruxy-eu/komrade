@@ -62,6 +62,8 @@ const REFUSED: u16 = 422;
 const NOT_READ: u16 = 400;
 /// The status of a request whose token does not hold, whose body is a [`RequestError`].
 pub(crate) const NOT_PROVEN: u16 = 401;
+/// The status of a stream that is not for who asks.
+pub(crate) const NOT_ALLOWED: u16 = 403;
 /// The status of an operation or a feature that the daemon does not serve.
 pub(crate) const NOT_SERVED: u16 = 501;
 /// The status of a feature that is mounted and is not running.
@@ -120,6 +122,8 @@ pub(crate) trait StreamEnd: std::error::Error + Clone + Send + Sync + 'static {
     fn unreadable() -> Self;
     /// The token of the client does not hold.
     fn not_proven() -> Self;
+    /// What the stream carries is not for who asks.
+    fn not_allowed() -> Self;
     /// The daemon closed the stream with `code`, and said why in `reason`.
     fn closed(code: u16, reason: &str) -> Self;
 }
@@ -144,6 +148,10 @@ impl StreamEnd for StreamError {
 
     fn not_proven() -> Self {
         Self::NotProven
+    }
+
+    fn not_allowed() -> Self {
+        Self::NotAllowed
     }
 
     fn closed(code: u16, reason: &str) -> Self {
@@ -171,6 +179,10 @@ impl StreamEnd for SubjectStreamError {
 
     fn not_proven() -> Self {
         Self::NotProven
+    }
+
+    fn not_allowed() -> Self {
+        Self::NotAllowed
     }
 
     fn closed(code: u16, reason: &str) -> Self {
