@@ -879,6 +879,37 @@ fn words_that_are_no_name_are_looked_for_and_nothing_is_started_that_i_did_not_c
 }
 
 #[test]
+fn the_item_of_a_number_stays_for_words_only_when_i_went_to_it() {
+    for goes_to_it in [false, true] {
+        let mut start = without_proposals();
+        let waits = typed(&mut start, "#34");
+        answer_from_the_fixtures(&mut start, &waits);
+        assert_eq!(
+            titles(form(&start)),
+            ["> fix(client): retry after a timeout"]
+        );
+        if goes_to_it {
+            start.handle(StartInput::Command(StartCommand::Next));
+        }
+
+        let at_once = typed(&mut start, "after a");
+        answer_from_the_fixtures(&mut start, &at_once);
+
+        let lines = match goes_to_it {
+            true => [
+                "New workspace “after-a”",
+                "> fix(client): retry after a timeout",
+            ],
+            false => [
+                "> New workspace “after-a”",
+                "fix(client): retry after a timeout",
+            ],
+        };
+        assert_eq!(titles(form(&start)), lines);
+    }
+}
+
+#[test]
 fn the_first_line_stays_too_when_i_went_to_it_and_it_is_an_item() {
     let found = items_under("after a");
     let goes_to_it = |start: &mut StartState| {

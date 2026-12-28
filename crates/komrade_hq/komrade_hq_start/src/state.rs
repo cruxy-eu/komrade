@@ -416,6 +416,15 @@ fn first_ask(input: &str) -> AskForge {
     }
 }
 
+/// Who chose the line that I am at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChosenBy {
+    /// I went to it.
+    Me,
+    /// Nobody: it is the first one.
+    Default,
+}
+
 /// What the daemon proposed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Proposed {
@@ -423,6 +432,7 @@ pub(crate) struct Proposed {
     pub(crate) answer: Result<Vec<Proposal>, NoAnswer>,
     /// Which one I am at. None until I choose, while several repositories have the number that I typed, or none has it.
     pub(crate) at: Option<usize>,
+    chosen_by: ChosenBy,
     /// Which forges it was asked of: [`first_ask`] for words, until the forges were asked too.
     asked: AskForge,
 }
@@ -447,10 +457,14 @@ impl Proposed {
         matches!(self.answer, Ok(_) | Err(NoAnswer::Refused { .. }))
     }
 
-    /// The line that I went to, or that is mine to choose: not the first one, which I am at by itself.
+    /// The line that I went to.
     fn mine(&self) -> Option<&Proposal> {
-        let one = self.one()?;
-        (self.at != Some(0) || one.item().is_some()).then_some(one)
+        self.one().filter(|_| self.chosen_by == ChosenBy::Me)
+    }
+
+    fn go_to(&mut self, at: Option<usize>) {
+        self.at = at;
+        self.chosen_by = ChosenBy::Me;
     }
 
     /// The question to the forges which titles have the words that I typed, when they were not asked yet.
@@ -476,28 +490,36 @@ fn none_found(proposals: &[Proposal]) -> Option<&StartWorkspaceError> {
     }
 }
 
-/// The one of `proposals` to be at: where I was `before`, for as long as that is proposed. Otherwise the first, unless
+/// The one of `proposals` to be at, and who chose it: where I was `before`, for as long as that is proposed, and for
+/// words only when I went there. Otherwise the first, unless
 /// they are what several repositories have under one number, or none has it, or that is an item which I named no number
 /// of.
 fn at_first(
     of: &ProposeWorkspace,
     proposals: &[Proposal],
     before: Option<&Proposed>,
-) -> Option<usize> {
+) -> (Option<usize>, ChosenBy) {
     if none_found(proposals).is_some() {
         // Another name or base makes the same line another one.
         let i_took_it = before.filter(|it| it.none_found().is_some() && it.of.input == of.input);
         let at = i_took_it.and_then(|it| it.at);
-        return at.filter(|at| *at < proposals.len());
+        return (at.filter(|at| *at < proposals.len()), ChosenBy::Me);
     }
-    let before = before.and_then(Proposed::one);
-    let is_the_same = |it: &Proposal| before.is_some_and(|before| is_same(it, before));
-    let is_mine_to_choose = match of.input.parse::<ItemReference>() {
-        Ok(_) => proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some()),
-        Err(_) => proposals.first().is_some_and(|it| it.item().is_some()),
+    let names_an_item = of.input.parse::<ItemReference>().is_ok();
+    let stays = before.and_then(|before| {
+        let one = match names_an_item {
+            true => before.one(),
+            false => before.mine(),
+        }?;
+        let at = proposals.iter().position(|it| is_same(it, one))?;
+        Some((Some(at), before.chosen_by))
+    });
+    let is_mine_to_choose = match names_an_item {
+        true => proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some()),
+        false => proposals.first().is_some_and(|it| it.item().is_some()),
     };
     let first = (!is_mine_to_choose).then_some(0);
-    proposals.iter().position(is_the_same).or(first)
+    stays.unwrap_or((first, ChosenBy::Default))
 }
 
 /// Whether both are the same line to me: a pull request or an issue is, whatever is known of it.
@@ -945,14 +967,15 @@ impl StartState {
             }
         }
         let before = dialog.proposed.take();
-        let at = match &answer {
+        let (at, chosen_by) = match &answer {
             Ok(proposals) => at_first(&of, proposals, before.as_ref()),
-            Err(_) => None,
+            Err(_) => (None, ChosenBy::Default),
         };
         dialog.proposed = Some(Proposed {
             of,
             answer,
             at,
+            chosen_by,
             asked: asks,
         });
     }
@@ -1241,7 +1264,7 @@ impl StartState {
                 if let Some(proposed) = &mut dialog.proposed
                     && (proposed.first()..proposed.count()).contains(&at)
                 {
-                    proposed.at = Some(at);
+                    proposed.go_to(Some(at));
                 }
             }
             StartCommand::Type { field, text } => {
@@ -1370,11 +1393,11 @@ impl StartState {
             _ => {
                 if let Some(proposed) = &mut dialog.proposed {
                     let (first, count) = (proposed.first(), proposed.count());
-                    proposed.at = match proposed.at {
+                    proposed.go_to(match proposed.at {
                         _ if first >= count => None,
                         None => Some(first),
                         Some(at) => Some(to(at, count).max(first)),
-                    };
+                    });
                 }
             }
         }
