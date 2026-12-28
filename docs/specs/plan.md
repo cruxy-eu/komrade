@@ -760,7 +760,7 @@ Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
   Built, for mail to a session, to a workspace and to me.
-- [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list and show.
+- [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list, show and listen.
   Built.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 

@@ -302,6 +302,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `ask` | Sends a question. Its first line is the subject, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
+| `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |
 | `mark` | Marks a message or a safehouse read or unread. | Me. |
 
 ### Waiting for mail
@@ -321,6 +322,36 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for the answer to
 - **A read that failed is never said to be no mail.**
   A command says that it is not known whether mail came.
 - **What a wait does not hear of is said before it**: that the mail of the workspace is not known now, or waits for a main session.
+
+### Listening
+
+I can follow every message as it is sent, with [`komrade radio listen`](../cli.md#the-walkie-talkie), and HQ can by the same stream.
+
+- **A scope says which messages.**
+
+| Scope | Holds |
+|---|---|
+| `everything` | Every message that this daemon keeps. |
+| `mine` | What I sent and received. |
+| `session` | What a session sent and received, whatever it was called then. Mail to its workspace is not in it. |
+| `workspace` | What was sent to a workspace, and what its sessions sent and received while they were in it. |
+| `address` | What was sent from an address that nobody has any more, and to it. |
+| `safehouse` | One safehouse. |
+
+- **An address is looked up once.**
+  The answer says which scope it means, and whoever listens names that from then on.
+  So a session that is renamed is listened to on, and the next one with its name is not.
+  A workspace is named by its address: what an earlier workspace there wrote is in it too.
+- **The stream says where the newest message is, and `messages` has what comes after a position.**
+  The [subject](../architecture/control-plane.md#subject-streams) `messages` carries a position and nothing of what was written.
+  Whoever listens asks for everything after the last message that they have, whenever the newest is a later one.
+- **So there is one way to miss nothing**, whatever happened: a message that came before the stream opened, a stream that fell behind, a daemon that started again.
+  A position is the number in the ID of a message, and messages are never taken away.
+- **An archive of before is seen by its newest message**, which is before the last one that was shown.
+  One that was put back, and got as many new messages before it was listened to again, is not told from the one it replaced.
+- **It is for me alone.**
+  An agent reads what was sent to it, and nothing of what others say: the operation answers a session `not-yours`, and the stream is refused.
+- **Listening marks nothing and closes nothing.**
 
 ### The text around a message
 
@@ -460,7 +491,7 @@ Invariants:
 
 ## What is built
 
-Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
+Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list`, `show` and `listen`.
 [Step B2](../plan.md#b2-mail) says what comes next.
 
 | Part | Today |
@@ -475,6 +506,7 @@ Mail between the sessions and the workspaces of one daemon and me: the feature `
 | `reply` | Whole. |
 | `ask` | Whole. |
 | `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
+| `messages`, and its stream | Whole, as `komrade radio listen`. No window shows it yet. |
 | `mark` | Not there. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |
