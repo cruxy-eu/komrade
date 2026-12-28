@@ -292,7 +292,7 @@ async fn every_kept_session_is_among_the_addresses_also_one_without() {
 
     let address = "claude@kp/login".parse().unwrap();
     assert_eq!(
-        kept,
+        kept.of,
         BTreeMap::from([(free.id, None), (at_an_address.id, Some(address))])
     );
 }

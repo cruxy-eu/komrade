@@ -136,10 +136,7 @@ pub(in crate::client) async fn session_kept<C: Context>(
 pub(in crate::client) async fn addresses_kept<C: Context>(
     ctx: &C,
     places: Places,
-) -> Result<
-    BTreeMap<komrade_session::SessionId, Option<komrade_kernel::SessionAddress>>,
-    SessionStoreError,
-> {
+) -> Result<komrade_session::SessionAddresses, SessionStoreError> {
     run::addresses_kept(ctx, places).await
 }
 

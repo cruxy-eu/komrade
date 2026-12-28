@@ -41,7 +41,7 @@ impl Addresses for AddressesHere {
             None => None,
         };
         let tree = tree.ok_or_else(|| not_running("feature `workspaces`"))?;
-        let (mut known, without_address) = known_workspaces(&tree.state, sessions);
+        let (mut known, without_address) = known_workspaces(&tree.state, sessions.of);
         let projects = hub_projects(&directory).into_iter().map(|project| {
             let workspaces = known.remove(&project.name);
             KnownProject {

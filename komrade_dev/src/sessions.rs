@@ -16,8 +16,8 @@ use komrade_sessions_api::{
     TerminalName, TerminalOf, TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
-    AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace, SessionsContext,
-    SessionsSeen, TerminalsSeen, WhileWorking,
+    AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses, SessionOfWorkspace,
+    SessionsContext, SessionsSeen, TerminalsSeen, WhileWorking,
 };
 
 use crate::fleet::ROOT;
@@ -188,12 +188,12 @@ impl SessionsContext for DevSessions {
         })
     }
 
-    async fn addresses(
-        &self,
-    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
-        let addresses = self.seeded.iter();
-        let addresses = addresses.map(|it| (it.id.clone(), address_of(it)));
-        Ok(addresses.collect())
+    async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
+        let of = self.seeded.iter().map(|it| (it.id.clone(), address_of(it)));
+        Ok(SessionAddresses {
+            of: of.collect(),
+            mains: BTreeMap::new(),
+        })
     }
 
     async fn start(&self, _: StartSession) -> Result<Session, StartSessionError> {

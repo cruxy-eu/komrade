@@ -744,11 +744,9 @@ impl SessionsContext for Opening {
 
     async fn addresses(
         &self,
-    ) -> Result<
-        BTreeMap<SessionId, Option<komrade_kernel::SessionAddress>>,
-        komrade_sessions_server::ListSessionsError,
-    > {
-        Ok(BTreeMap::new())
+    ) -> Result<komrade_sessions_server::SessionAddresses, komrade_sessions_server::ListSessionsError>
+    {
+        Ok(komrade_sessions_server::SessionAddresses::default())
     }
 
     async fn start(

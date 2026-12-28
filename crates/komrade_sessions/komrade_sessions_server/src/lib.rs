@@ -109,6 +109,15 @@ const MAKES_NO_WORKTREE: &str = "no worktree is made for a session here";
 /// Why a context without tokens has none.
 const GIVES_NO_TOKENS: &str = "this daemon gives out no tokens";
 
+/// What the sessions of the machine are called.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionAddresses {
+    /// Each session that is kept, with the address that it has now, when it has one.
+    pub of: BTreeMap<SessionId, Option<SessionAddress>>,
+    /// The main session of each workspace that has one: the first that an agent ran in.
+    pub mains: BTreeMap<WorkspaceAddress, SessionId>,
+}
+
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
     /// What one follower of a terminal is attached to.
@@ -117,15 +126,13 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
 
-    /// Each session that is kept, by its ID, with the address that it has now, when it has one, by what is kept of the sessions: whether a terminal runs is not asked.
+    /// What the sessions are called now, by what is kept of them: whether a terminal runs is not asked.
     ///
     /// # Errors
     ///
     /// [`ListSessionsError`] when the sessions that are kept cannot be read.
-    fn addresses(
-        &self,
-    ) -> impl Future<Output = Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError>>
-    + Send;
+    fn addresses(&self)
+    -> impl Future<Output = Result<SessionAddresses, ListSessionsError>> + Send;
 
     /// Starts a session in a directory that is there. Nothing shows it.
     ///
@@ -532,14 +539,12 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
         SessionsHandle::over(Arc::clone(&self.shared))
     }
 
-    /// Each session that is kept, by its ID, with the address that it has now, when it has one, for the host itself.
+    /// What the sessions are called now, for the host itself.
     ///
     /// # Errors
     ///
     /// [`ListSessionsError`] when the sessions that are kept cannot be read.
-    pub async fn addresses(
-        &self,
-    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
+    pub async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
         self.shared.context.addresses().await
     }
 

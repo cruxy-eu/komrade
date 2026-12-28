@@ -23,6 +23,15 @@ use crate::place::Place;
 use crate::session::Session;
 use crate::terminal::TerminalName;
 
+/// What the sessions of one machine are called.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionAddresses {
+    /// Each session that is kept, with the address that it has now, when it has one.
+    pub of: BTreeMap<SessionId, Option<SessionAddress>>,
+    /// The main session of each workspace that has one.
+    pub mains: BTreeMap<WorkspaceAddress, SessionId>,
+}
+
 /// The sessions of this machine: their records, and what the machine last said of their terminals.
 #[derive(Debug, Default)]
 pub struct Sessions {
@@ -871,6 +880,27 @@ impl Sessions {
             || session.terminal().as_str().to_owned(),
             |name| name.as_str().to_owned(),
         )
+    }
+
+    /// What every session is called now, and which one is the main one of each workspace: the first that an agent ran in,
+    /// among those that have an address there.
+    pub fn addresses(&self) -> SessionAddresses {
+        let mut addresses = SessionAddresses::default();
+        let mut in_order: Vec<_> = self.records.iter().collect();
+        in_order.sort_by_key(|it| (it.created_at, &it.id));
+        for session in in_order {
+            let address = self.address_of(session);
+            if let Some(address) = &address
+                && session.conversation.is_some()
+            {
+                let mains = &mut addresses.mains;
+                mains
+                    .entry(address.workspace.clone())
+                    .or_insert_with(|| session.id.clone());
+            }
+            addresses.of.insert(session.id.clone(), address);
+        }
+        addresses
     }
 
     /// The address of `session` as it is now, by the name it is listed under, which no other session has. One that is in
