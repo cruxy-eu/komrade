@@ -530,6 +530,18 @@ async fn carry_out(cli: Cli) -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use komrade_machine::prelude::Exn;
+
+    #[test]
+    fn a_wait_that_ended_with_nothing_has_an_exit_code_of_its_own() {
+        // An exit code can be compared as it is printed alone.
+        let code = |result| format!("{:?}", run_waiting(result));
+        let is = |code: u8| format!("{:?}", ExitCode::from(code));
+
+        assert_eq!(code(Ok(cmd::Heard::Done)), is(0));
+        assert_eq!(code(Err(Exn::from(CmdError::failed("no daemon")))), is(1));
+        assert_eq!(code(Ok(cmd::Heard::NothingInTime)), is(3));
+    }
 
     #[test]
     fn stop_is_listed_and_its_popup_question_is_not() {

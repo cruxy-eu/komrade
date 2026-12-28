@@ -550,15 +550,26 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
     let for_answer = WaitForMail {
         answer_to: answer_to.clone(),
     };
-    let answer = served.waiting(&api, for_answer).await;
     let anything = served.waiting(&api, ANYTHING).await;
-
     soon(me.send(&message("1", API, SendKind::Note)))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(soon(anything).await.unwrap(), ARRIVED);
-    assert!(!answer.is_finished(), "a note is no answer");
+
+    let answer = served.waiting(&api, for_answer).await;
+    // Each note asks for the addresses once, and so does whoever waits as they look again. Nobody would look after the
+    // second note if the first one had ended the wait.
+    for request in ["2", "3"] {
+        let mut asked = served.addresses.asked.subscribe();
+        let before = *asked.borrow_and_update();
+        soon(me.send(&message(request, API, SendKind::Note)))
+            .await
+            .unwrap()
+            .unwrap();
+        let looked_again = asked.wait_for(|asked| *asked >= before + 2);
+        soon(looked_again).await.expect("a note is no answer");
+    }
     let reply = Reply {
         request: "request-2".to_owned(),
         message: MessageReference::Id(asked.id),
@@ -574,7 +585,7 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
     let checked = soon(api.check(&the_answer)).await.unwrap().unwrap();
     assert_eq!(checked.messages.len(), 1);
     assert_eq!(checked.messages[0].body.as_str(), "main");
-    assert_eq!(checked.left, 1);
+    assert_eq!(checked.left, 3);
 }
 
 #[tokio::test]
