@@ -117,14 +117,15 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
 
-    /// The address of each session that has one, with its ID, by what is kept of the sessions: whether a terminal runs is not asked.
+    /// Each session that is kept, by its ID, with the address that it has now, when it has one, by what is kept of the sessions: whether a terminal runs is not asked.
     ///
     /// # Errors
     ///
     /// [`ListSessionsError`] when the sessions that are kept cannot be read.
     fn addresses(
         &self,
-    ) -> impl Future<Output = Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError>> + Send;
+    ) -> impl Future<Output = Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError>>
+    + Send;
 
     /// Starts a session in a directory that is there. Nothing shows it.
     ///
@@ -531,14 +532,14 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
         SessionsHandle::over(Arc::clone(&self.shared))
     }
 
-    /// The address of each session that has one, with its ID, for the host itself.
+    /// Each session that is kept, by its ID, with the address that it has now, when it has one, for the host itself.
     ///
     /// # Errors
     ///
     /// [`ListSessionsError`] when the sessions that are kept cannot be read.
     pub async fn addresses(
         &self,
-    ) -> Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError> {
+    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
         self.shared.context.addresses().await
     }
 

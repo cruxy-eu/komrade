@@ -761,26 +761,13 @@ Delivers:
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
   Built, for mail to a session and to me. Mail to a workspace is not.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list and show.
-  Built: send, check, list and show.
+  Built, without `--wait`.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
 - **Mail follows a session that is renamed.**
   Built: a mailbox and a message name their holder by the ID of the session, so the next session with that name has nothing of it.
 - **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
   Built: `--wait` builds on it.
-
-What is left to build starts with these:
-
-- **`reply` comes early**, because nothing else closes a question.
-  Until then my mailbox only grows: each message to me writes the whole document again, and `list --unread` compares every entry with every other one.
-- **Messages that cannot be read do not block those after them.**
-  Today 61 of them in front of a mailbox keep every later one from being handed over.
-- **A message that is damaged for good is said to be so.**
-  Today a `send` that finds one under its request advises the same request again, which fails each time.
-- **`MyMailChange` reads a change that it does not know as `Unknown`**, before HQ follows it.
-- **The characters that a text loses are looked at once more.**
-  U+00AD, U+034F, U+115F, U+1160, U+3164, U+206A to U+206F and U+FFF9 to U+FFFB still hide text, and a subject of such characters alone does not count as empty.
-  The flags of England, Scotland and Wales and the variants of Japanese names (U+E0100 to U+E01EF) are damaged, and should not be.
 
 Depends on: A5.
 

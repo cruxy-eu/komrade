@@ -21,6 +21,12 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
         WalkieTalkieOperation::Send(send) => message(send)
             .map(|message| Request::Send(Box::new(message)))
             .map_err(|refused| Reply::of::<wire::Send>(Err(refused))),
+        WalkieTalkieOperation::Ask(ask) => question(ask)
+            .map(|question| Request::Ask(Box::new(question)))
+            .map_err(|refused| Reply::of::<wire::Ask>(Err(refused))),
+        WalkieTalkieOperation::Reply(reply) => reply_to(reply)
+            .map(|reply| Request::Reply(Box::new(reply)))
+            .map_err(|refused| Reply::of::<wire::Reply>(Err(refused))),
         WalkieTalkieOperation::Check(check) => {
             let request = mail::RequestId::new(&check.request).map_err(|error| {
                 Reply::of::<wire::Check>(Err(wire::CheckError::NotValid {
@@ -62,16 +68,38 @@ fn only(only: wire::Only) -> mail::Only {
     }
 }
 
+fn options(options: &[MailText]) -> Result<Option<mail::Options>, wire::SendError> {
+    if options.is_empty() {
+        return Ok(None);
+    }
+    let options: Vec<_> = options.iter().map(MailText::as_str).collect();
+    let options = mail::Options::new(&options);
+    options.map(Some).map_err(not_valid(wire::Field::Options))
+}
+
+fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
+    Ok(mail::AskQuestion {
+        request: mail::RequestId::new(&ask.request).map_err(not_valid(wire::Field::Request))?,
+        to: ask.to,
+        question: mail::Question::new(ask.question.as_str())
+            .map_err(not_valid(wire::Field::Question))?,
+        options: options(&ask.options)?,
+    })
+}
+
+fn reply_to(reply: wire::Reply) -> Result<mail::ReplyToMessage, wire::SendError> {
+    Ok(mail::ReplyToMessage {
+        request: mail::RequestId::new(&reply.request).map_err(not_valid(wire::Field::Request))?,
+        message: match reply.message {
+            wire::MessageReference::Id(id) => mail::MessageReference::Id(id),
+            wire::MessageReference::Number(number) => mail::MessageReference::Number(number),
+        },
+        body: mail::ReplyBody::new(reply.body.as_str()).map_err(not_valid(wire::Field::Body))?,
+    })
+}
+
 fn message(send: wire::Send) -> Result<mail::SendMessage, wire::SendError> {
-    let options = match send.options.as_slice() {
-        [] => None,
-        options => {
-            let options: Vec<_> = options.iter().map(MailText::as_str).collect();
-            let options = mail::Options::new(&options);
-            Some(options.map_err(not_valid(wire::Field::Options))?)
-        }
-    };
-    let says = match (send.kind, options) {
+    let says = match (send.kind, options(&send.options)?) {
         (wire::SendKind::Question, options) => mail::Says::Question { options },
         (_, Some(_)) => {
             return Err(not_valid(wire::Field::Options)(
@@ -100,7 +128,8 @@ fn not_valid<E: ToString>(field: wire::Field) -> impl FnOnce(E) -> wire::SendErr
     }
 }
 
-/// The reply that `answer` is, in the words of its operation. None for my own mail, which is no operation.
+/// The reply that `answer` is, in the words of its operation: everything that sends is answered as [`wire::Send`] is. None
+/// for my own mail, which is no operation.
 pub(crate) fn answered(answer: Answer) -> Option<Reply> {
     Some(match answer {
         Answer::Sent(sent) => Reply::of::<wire::Send>(sent.map(sent_to).map_err(send_error)),
@@ -120,9 +149,14 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
         id: sent.id,
         safehouse: sent.safehouse,
         to: sent.to,
+        closes: sent.closes,
         reaches: match sent.reaches {
             mail::Reaches::Me => wire::Reaches::Me,
             mail::Reaches::Session(session) => wire::Reaches::Session { session },
+            mail::Reaches::SessionEnded(session) => wire::Reaches::SessionEnded { session },
+            mail::Reaches::SessionWithoutAddress(session) => {
+                wire::Reaches::SessionWithoutAddress { session }
+            }
             mail::Reaches::NobodyYet => wire::Reaches::NobodyYet,
         },
     }
@@ -139,6 +173,7 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
             })
             .collect(),
         unreadable: checked.unreadable,
+        more_unreadable: checked.more_unreadable,
         left: checked.left,
         not_marked: checked.not_marked.map(|reason| wire::NotMarked { reason }),
     }
@@ -155,22 +190,31 @@ fn message_to(message: mail::Message) -> wire::Message {
         | mail::Kind::Escalation => Vec::new(),
     };
     wire::Message {
+        asked_by: message.asked_by().cloned(),
         kind: kind_to(&message.kind),
         id: message.id,
         safehouse: message.safehouse,
         from: message.from,
-        written_by: match message.by {
-            mail::Writer::Me => wire::Writer::User,
-            mail::Writer::Session { .. } => wire::Writer::Agent,
-        },
+        written_by: writer_to(&message.by),
         to: message.to,
         in_reply_to: message.in_reply_to,
-        subject: MailText::new(message.subject.as_str()),
+        subject: message.subject.map(subject_to),
         body: MailText::new(message.body.as_str()),
         options,
         sent_at: message.sent_at,
         cut: None,
     }
+}
+
+fn writer_to(by: &mail::Writer) -> wire::Writer {
+    match by {
+        mail::Writer::Me => wire::Writer::User,
+        mail::Writer::Session { .. } => wire::Writer::Agent,
+    }
+}
+
+fn subject_to(subject: mail::Subject) -> MailText {
+    MailText::new(subject.as_str())
 }
 
 fn kind_to(kind: &mail::Kind) -> wire::Kind {
@@ -195,13 +239,19 @@ fn safehouse_to(listed: mail::ListedSafehouse) -> wire::ListedSafehouse {
     let mail::KeptSafehouse {
         id,
         subject,
+        opened_by,
+        opened_from,
         with,
         messages,
         last_at,
     } = listed.safehouse;
     wire::ListedSafehouse {
         id,
-        subject: MailText::new(subject.as_str()),
+        subject: subject_to(subject),
+        opened_by: wire::Opener {
+            from: opened_from,
+            written_by: writer_to(&opened_by),
+        },
         with: with.into_iter().collect(),
         messages,
         unread: listed.unread,
@@ -224,7 +274,7 @@ pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
         message: message.id,
         safehouse: message.safehouse,
         from: message.from,
-        subject: MailText::new(message.subject.as_str()),
+        subject: message.subject.map(subject_to),
         sent_at: message.sent_at,
     });
     let mut safehouses: Vec<_> = mine.safehouses.into_iter().map(safehouse_to).collect();
@@ -248,6 +298,13 @@ fn ended_to(how: mail::Ended) -> wire::Ended {
 fn send_error(error: mail::SendError) -> wire::SendError {
     match error {
         mail::SendError::NoAddress => wire::SendError::NoAddress,
+        mail::SendError::NotASession => wire::SendError::NotASession,
+        mail::SendError::NoSuchMessage { message } => wire::SendError::NoSuchMessage {
+            message: match message {
+                mail::MessageReference::Id(id) => wire::MessageReference::Id(id),
+                mail::MessageReference::Number(number) => wire::MessageReference::Number(number),
+            },
+        },
         mail::SendError::Address { error } => match error {
             FindAddressError::Unknown { address, nearest } => {
                 wire::SendError::UnknownAddress { address, nearest }
@@ -280,6 +337,11 @@ fn send_error(error: mail::SendError) -> wire::SendError {
             request: request.to_string(),
             reason,
         },
+        mail::SendError::EarlierDamaged { request, reason } => wire::SendError::EarlierDamaged {
+            request: request.to_string(),
+            reason,
+        },
+        mail::SendError::NotRead { reason } => wire::SendError::NotRead { reason },
         mail::SendError::EarlierNotRead { request, reason } => wire::SendError::EarlierNotRead {
             request: request.to_string(),
             reason,

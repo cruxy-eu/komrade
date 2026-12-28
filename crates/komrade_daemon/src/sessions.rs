@@ -534,7 +534,9 @@ where
         Ok(seen)
     }
 
-    async fn addresses(&self) -> Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError> {
+    async fn addresses(
+        &self,
+    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
         let kept = self.carry_out(|client| async move { client.addresses_kept().await });
         let kept = kept.await.map_err(|reason| ListSessionsError { reason })?;
         kept.map_err(|error| ListSessionsError {

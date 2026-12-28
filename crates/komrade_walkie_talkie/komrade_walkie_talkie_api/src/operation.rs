@@ -5,21 +5,29 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
-use crate::{MailReference, MailText, Timestamp, WalkieTalkie};
+use crate::{MailReference, MailText, MessageReference, Timestamp, WalkieTalkie};
 
 /// Every operation of the Walkie Talkie, as one value: what a server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "operation", rename_all = "kebab-case")]
 pub enum WalkieTalkieOperation {
     Send(Send),
+    Ask(Ask),
+    Reply(Reply),
     Check(Check),
     Safehouses(ListSafehouses),
     Read(Read),
 }
 
 impl AnyOperation for WalkieTalkieOperation {
-    const NAMES: &'static [&'static str] =
-        &[Send::NAME, Check::NAME, ListSafehouses::NAME, Read::NAME];
+    const NAMES: &'static [&'static str] = &[
+        Send::NAME,
+        Ask::NAME,
+        Reply::NAME,
+        Check::NAME,
+        ListSafehouses::NAME,
+        Read::NAME,
+    ];
 }
 
 /// `send`: sends a message.
@@ -63,6 +71,49 @@ pub enum SendKind {
     Escalation,
 }
 
+/// `ask`: sends a question, which opens a safehouse. Only a session asks: I send a question.
+///
+/// `{ "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "…", "options": ["yes", "no"] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// As in [`Send`].
+    pub request: String,
+    /// The address as it was typed, a short form too.
+    pub to: String,
+    /// Its first line is the subject, and all of it is the body when it says more than that.
+    pub question: MailText,
+    /// The answers to choose from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<MailText>,
+}
+
+impl Operation for Ask {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "ask";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
+/// `reply`: replies to a message, which goes to whoever wrote it, or to whom one's own message went. The reply to a question
+/// of somebody else is its answer, and the first one closes it.
+///
+/// `{ "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "…" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    /// As in [`Send`].
+    pub request: String,
+    /// One that whoever replies sent or received. I reply to any.
+    pub message: MessageReference,
+    pub body: MailText,
+}
+
+impl Operation for Reply {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "reply";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
 /// What a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -96,6 +147,9 @@ pub struct Sent {
     /// In full.
     pub to: Address,
     pub reaches: Reaches,
+    /// The question that it closes, as the first answer to it. Missing when it closes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closes: Option<MessageId>,
 }
 
 /// Who reads a message that was sent.
@@ -108,8 +162,19 @@ pub enum Reaches {
     Session {
         session: SessionAddress,
     },
+    /// The session that it is for ended, so the user alone can read it.
+    SessionEnded {
+        session: SessionAddress,
+    },
+    /// The session that it is for has no address now, and reads its mail once it has one again.
+    SessionWithoutAddress {
+        session: SessionAddress,
+    },
     /// It is for a workspace in which no session gets its mail yet, so it waits.
     NobodyYet,
+    /// Somebody that a later version tells of. The message was sent all the same.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why nothing was sent now.
@@ -120,6 +185,8 @@ pub enum Reaches {
 pub enum SendError {
     #[error("this session is in no workspace, so it has no address and sends no mail")]
     NoAddress,
+    #[error("only an agent asks. The user sends a question: `komrade radio send --type question`")]
+    NotASession,
     #[error("{}", not_known(address, nearest))]
     UnknownAddress {
         address: String,
@@ -139,6 +206,9 @@ pub enum SendError {
     },
     #[error("that is your own address")]
     ToYourself,
+    /// Also when the sender neither sent nor received it, so nobody learns what is there.
+    #[error("you have no message `{message}`")]
+    NoSuchMessage { message: MessageReference },
     /// Also when the sender is not in it.
     #[error("you are in no safehouse `{safehouse}`")]
     NoSuchSafehouse { safehouse: SafehouseId },
@@ -166,6 +236,12 @@ pub enum SendError {
     /// An earlier try with the same request may have sent it.
     #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
     EarlierNotRead { request: String, reason: String },
+    /// An earlier try with the same request sent something that cannot be read any more. The same request never finds out.
+    #[error("a message was sent with the request `{request}` before, and is damaged: {reason}")]
+    EarlierDamaged { request: String, reason: String },
+    /// Nothing was sent, and nothing will be the next time.
+    #[error("mail that this one goes by is damaged: {reason}")]
+    NotRead { reason: String },
 }
 
 /// What of a message cannot be as it is.
@@ -174,6 +250,7 @@ pub enum SendError {
 pub enum Field {
     Request,
     Subject,
+    Question,
     Body,
     Options,
 }
@@ -183,6 +260,7 @@ impl fmt::Display for Field {
         f.write_str(match self {
             Self::Request => "ID of the request",
             Self::Subject => "subject",
+            Self::Question => "question",
             Self::Body => "body",
             Self::Options => "answers to choose from",
         })
@@ -229,14 +307,21 @@ pub struct Checked {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<Message>,
-    /// Those that are there and that the daemon cannot read. They stay unread. Missing when there is none.
+    /// The first ones that are there and that the daemon cannot read. They stay unread. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable: Vec<MessageId>,
+    /// How many more of those there are than are named. Missing when there is none.
+    #[serde(default, skip_serializing_if = "is_none_more")]
+    pub more_unreadable: usize,
     /// How many more are unread.
     pub left: usize,
     /// Missing when the messages count as read, or were to stay unread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_marked: Option<NotMarked>,
+}
+
+fn is_none_more(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Why messages that were handed over stay unread, and come again.
@@ -258,7 +343,13 @@ pub struct Message {
     pub to: Address,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<MessageId>,
-    pub subject: MailText,
+    /// Who asked the question that this answers. Missing when it is no answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Address>,
+    /// In the words of whoever wrote it. Missing in a reply: `safehouses` says what its safehouse is about, and who said
+    /// that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<MailText>,
     pub body: MailText,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<MailText>,
@@ -266,6 +357,14 @@ pub struct Message {
     /// Missing when the body is whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<Cut>,
+}
+
+/// Who opened a safehouse, and so wrote its subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opener {
+    /// What they were called then.
+    pub from: Address,
+    pub written_by: Writer,
 }
 
 /// That only the beginning of a body is there.
@@ -349,7 +448,9 @@ pub struct ListedSafehouses {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedSafehouse {
     pub id: SafehouseId,
+    /// In the words of whoever opened it.
     pub subject: MailText,
+    pub opened_by: Opener,
     /// Everybody who sent or received a message in it.
     pub with: Vec<Address>,
     pub messages: usize,

@@ -8,6 +8,8 @@
 //! |---|---|
 //! | [`WalkieTalkie`] | The feature, as the types that travel for it. |
 //! | [`Send`] | Sends a message, answered with [`Sent`]. |
+//! | [`Ask`] | Sends a question as an agent asks it, answered as [`Send`] is. |
+//! | [`Reply`] | Replies to a message, answered as [`Send`] is. |
 //! | [`Check`] | Hands over the unread mail of whoever asks, answered with [`Checked`]. |
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
@@ -23,11 +25,13 @@ use komrade_control_api::Feature;
 pub use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
-    Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Reaches, Read, ReadError,
-    ReadSafehouse, Send, SendError, SendKind, Sent, Then, WalkieTalkieOperation, Writer,
+    Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
+    ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Opener, Reaches, Read, ReadError,
+    ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then, WalkieTalkieOperation, Writer,
 };
-pub use text::{MailReference, MailReferenceError, MailText};
+pub use text::{
+    MailReference, MailReferenceError, MailText, MessageReference, MessageReferenceError,
+};
 
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 

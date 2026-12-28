@@ -120,12 +120,16 @@ Its identity is a `SafehouseId`, handed out with its first message.
 - **A message that answers none opens a safehouse.**
   A reply joins the safehouse of the message it replies to.
 - **Who is in it is who sent or received a message in it.**
-  A reply goes to the sender of the message it answers, unless it names another recipient, who then joins.
+  A reply goes to the sender of the message it answers, and names nobody else.
 - **Every side keeps the safehouse as far as it took part.**
   The side of the sender keeps a message as sent, and the side of the recipient keeps it as received.
   A message never changes, so the two copies never differ, and nothing is merged.
 - **Its `SafehouseId` has the number of that first message**: `msg-7f3a9c-813` opens `sh-7f3a9c-813`.
-- **It has a subject: the subject of its first message.**
+- **It has a subject: the subject of its first message**, in the words of whoever opened it.
+  Whoever shows it says who that was.
+- **A reply has no subject.**
+  It names its safehouse and the message it answers by their IDs, and an answer names who asked.
+  A subject stands next to whoever wrote it alone, so what an agent wrote is never printed as mine.
 - **It has no state of its own.**
   It is never closed: a safehouse that nobody writes to any more is simply quiet.
 
@@ -149,8 +153,13 @@ A question is open until it has an answer.
   The question wakes the recipient, and the answer wakes the asker.
   An agent that asks never polls for the answer.
 - **An answer names the question in `in reply to`.**
-  The first answer closes the question.
+  The first answer closes the question, whoever gives it, and is kept together with that.
   A later answer is still delivered, and wakes the asker again.
+- **An answer to a session that ended closes the question too.**
+  It stays kept, for me alone to read, and whoever answered is told so.
+  A session ended when its record is gone.
+  One that is there and has no address at the moment is said to have none, and finds the answer once it has one again.
+  When the workspace of the asker ended, nobody waits there, and the answer is refused.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
   Answering from HQ sends an `answer` from `tom`, as any reply is sent.
@@ -249,6 +258,8 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
 | One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
+- **The first answer to a question passes the limits of the safehouse and of the mailbox.**
+  Whoever took a question can close it, also when it is the last message that fitted.
 - **I am held by the sizes, and by none of the counts.**
   My mailbox takes every message, because an agent that cannot reach me stands still.
 - **A clock that is set back holds nobody.**
@@ -263,9 +274,9 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | Operation | Does | Asked by |
 |---|---|---|
 | `send` | Sends a new message, which opens a safehouse. | Any address, as itself. |
-| `reply` | Sends a message in reply to one, in its safehouse. | Any address that received the message, or sent it. |
+| `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
-| `ask` | Sends a question, and says that the caller waits for its answer. | A session or a Komrade. The caller then ends its turn. |
+| `ask` | Sends a question. Its first line is the subject, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `mark` | Marks a message or a safehouse read or unread. | Me. |
@@ -281,12 +292,31 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
   The parts of an emoji count one by one, because a terminal may draw each of them.
 - **A list has the subject on the line of its safehouse, with `> ` before it, cut to the room that is left.**
   So a long subject never reaches a line of its own, where it would look like one of komrade.
-  An agent that lists is told that these are the words of the sender.
+  The line says who opened the safehouse, whose words these are, and an agent that lists is told so.
 - **A `check` says its request ID, before it asks and with the messages.**
   The messages count as read once they are handed over, and with that ID they are handed over again when the output is lost.
 - **It says who wrote it as the daemon knows it**: an agent, or the user.
 - **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
 - **It states facts and gives no orders.**
+- **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
+  That is every character that Unicode has shown as nothing.
+  The flags of England, Scotland and Wales stay, and one variation selector after an ideograph, which says how a name is written.
+  So does a joiner between two characters that it joins, and one selector after an emoji, and never a run of them.
+  A subject or an answer to choose from in which there is nothing to see is refused as empty.
+
+### Mail that cannot be read
+
+A message may be damaged where it is kept, or written in a way that this komrade does not know.
+
+- **It is named, and never left out in silence.**
+  A `check` names the first ten and counts the others that it came to, and each stays unread.
+- **It holds up none of the messages after it.**
+- **Nothing is sent that would go by it**: a message into its safehouse, or a reply there, is refused.
+- **Only who has a message in its safehouse hears of it.**
+  Whoever sent or received something there is told that the safehouse holds a damaged message, by its ID.
+  To anybody else it is not there, as mail of others never is.
+- **When it was sent with a request that comes again, the answer is that it was sent, and is damaged.**
+  The same request would never find out more, so it is not advised.
 
 ### The live state
 
@@ -386,7 +416,7 @@ Invariants:
 
 ## What is built
 
-Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `check`, `list` and `show`.
+Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
 [Step B2](../plan.md#b2-mail) says what comes next.
 
 | Part | Today |
@@ -398,7 +428,9 @@ Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
 | Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
-| `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |
+| `reply` | Whole. |
+| `ask` | It sends the question. Waiting for the answer is not there. |
+| `mark` | Not there. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |
 

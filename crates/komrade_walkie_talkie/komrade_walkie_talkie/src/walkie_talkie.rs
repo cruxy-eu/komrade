@@ -8,18 +8,22 @@ use komrade_kernel::{
     Address, MailMark, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
 };
 
-use crate::addresses::{AddressBook, AddressesError, FindAddressError};
+use crate::addresses::{AddressBook, AddressesError, FindAddressError, SessionStands};
 use crate::contracts::{
     Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStoreError,
     NewMessage,
 };
 use crate::events::{Moved, MovedKind, WalkieTalkieEvent};
 use crate::mailbox::{Entry, Mailbox, Read, Wants};
-use crate::message::{Draft, Holder, Kind, Message, MessageSummary, Safehouse, Writer};
+use crate::message::{
+    Comes, Draft, Holder, Kind, Message, MessageSummary, Reader, Safehouse, Says, Writer,
+    is_question_to,
+};
 use crate::requests::{
-    Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
-    ReadSafehouse, Reference, Request, SendError, SendMessage, Sent, Then, Whose,
+    Actor, Answer, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage, ListError,
+    ListSafehouses, ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches,
+    ReadError, ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage, Sent,
+    Then, Whose,
 };
 use crate::text::{RequestId, printed};
 
@@ -28,6 +32,8 @@ use crate::text::{RequestId, printed};
 pub struct MailConfig {
     /// The characters of one check at most, with those of komrade around each message.
     pub check_characters: usize,
+    /// How many of the messages that cannot be read one check names. It counts the others.
+    pub unreadable_named: usize,
     /// The characters of a body in a check, as it is printed, of which only the beginning is there when it has more.
     pub body_characters: usize,
     pub messages_in_a_safehouse: usize,
@@ -47,6 +53,7 @@ impl Default for MailConfig {
         Self {
             // An agent CLI keeps about 30,000 characters of what a command prints.
             check_characters: 24_000,
+            unreadable_named: 10,
             body_characters: 8_000,
             messages_in_a_safehouse: 200,
             entries_in_a_mailbox: 500,
@@ -119,7 +126,11 @@ pub enum Wanted {
     ToSend {
         /// Whose mailbox.
         to: Holder,
+        /// Whose mailbox holds the question that this may close.
+        asked: Option<Holder>,
         within: Option<SafehouseId>,
+        /// The one who sends.
+        reader: Reader,
     },
     /// Answered with [`Loaded::Mailbox`].
     Mailbox { holder: Holder },
@@ -131,8 +142,9 @@ pub enum Wanted {
     Summaries { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Safehouses`].
     Safehouses { filter: ListFilter },
-    /// Answered with [`Loaded::Safehouse`].
-    Safehouse { named: Reference },
+    /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
+    /// it cannot be read. Answered with [`Loaded::Safehouse`].
+    Safehouse { named: Reference, reader: Reader },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +164,7 @@ pub struct ToSend {
     pub book: Option<MailBook>,
     /// The one of whoever it goes to.
     pub mailbox: Mailbox,
+    pub asked: Option<Mailbox>,
     pub within: Option<Safehouse>,
 }
 
@@ -166,7 +179,7 @@ pub enum LoadedMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadedSummary {
-    Read(MessageSummary),
+    Read(Box<MessageSummary>),
     /// It is not there, or it is nothing that this build reads.
     Unreadable {
         id: MessageId,
@@ -201,6 +214,8 @@ struct Asked {
 enum Stage {
     /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
     BeforeSending(Unsent),
+    /// Which safehouse the message is in that is replied to.
+    ToReply(Replying),
     ToSend(Sending),
     KeepSent {
         request: RequestId,
@@ -213,7 +228,7 @@ enum Stage {
     ToHandOver {
         checking: Checking,
         mailbox: Mailbox,
-        again: Again,
+        handing: Handing,
     },
     KeepRead {
         checking: Checking,
@@ -280,14 +295,60 @@ struct LeftIn {
 
 #[derive(Debug)]
 struct Unsent {
-    message: SendMessage,
+    writes: Writes,
     actor: Actor,
     addresses: Result<AddressBook, AddressesError>,
 }
 
+/// What somebody wants to send.
+#[derive(Debug)]
+enum Writes {
+    Message(SendMessage),
+    Reply(ReplyToMessage),
+}
+
+impl Writes {
+    fn request(&self) -> &RequestId {
+        match self {
+            Self::Message(message) => &message.request,
+            Self::Reply(reply) => &reply.request,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Replying {
+    reply: ReplyToMessage,
+    from: Address,
+    by: Writer,
+    addresses: AddressBook,
+}
+
+/// What is sent, once it is known what it goes on from.
+#[derive(Debug)]
+enum Written {
+    Message(SendMessage),
+    Reply {
+        reply: ReplyToMessage,
+        to: MessageId,
+        safehouse: Box<Safehouse>,
+        /// Who was asked, when it answers a question.
+        asked: Option<Holder>,
+    },
+}
+
+impl Written {
+    fn request(&self) -> &RequestId {
+        match self {
+            Self::Message(message) => &message.request,
+            Self::Reply { reply, .. } => &reply.request,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Sending {
-    message: SendMessage,
+    written: Written,
     from: Address,
     by: Writer,
     to: Recipient,
@@ -309,6 +370,18 @@ struct Checking {
     holder: Holder,
 }
 
+/// What one check hands over, as far as it was read.
+#[derive(Debug)]
+struct Handing {
+    again: Again,
+    /// The characters of the messages.
+    taken: usize,
+    messages: Vec<HandedMessage>,
+    unreadable: Vec<MessageId>,
+    /// Those after them, which are read while there is room.
+    next: Vec<MessageId>,
+}
+
 /// Whether a request was handed these messages before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Again {
@@ -325,13 +398,6 @@ struct Listing {
     most: usize,
     /// Why nobody has the address now. It may have mail all the same.
     missing: Option<FindAddressError>,
-}
-
-#[derive(Debug)]
-enum Reader {
-    /// I read everything that this daemon keeps.
-    Everything,
-    One(Holder),
 }
 
 /// How a request goes on.
@@ -438,7 +504,20 @@ impl WalkieTalkie {
         } = asked;
         match request {
             Request::Send(message) => begin_send(Unsent {
-                message: *message,
+                writes: Writes::Message(*message),
+                actor,
+                addresses,
+            }),
+            Request::Ask(question) => match actor {
+                Actor::Me => Step::done(Answer::Sent(Err(SendError::NotASession))),
+                Actor::Session { .. } => begin_send(Unsent {
+                    writes: Writes::Message(as_message(*question)),
+                    actor,
+                    addresses,
+                }),
+            },
+            Request::Reply(reply) => begin_send(Unsent {
+                writes: Writes::Reply(*reply),
                 actor,
                 addresses,
             }),
@@ -452,14 +531,15 @@ impl WalkieTalkie {
     fn loaded(&mut self, stage: Stage, loaded: Loaded, now: DateTime<Utc>) -> Step {
         match (stage, loaded) {
             (Stage::BeforeSending(unsent), Loaded::SentBefore(before)) => match before {
-                Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent.message))),
-                None => send_new(unsent),
+                Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent))),
+                None => send_new(unsent).unwrap_or_else(refused),
             },
+            (Stage::ToReply(replying), Loaded::Safehouse(safehouse)) => {
+                reply_in(replying, safehouse).unwrap_or_else(refused)
+            }
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
-                match self.send(sending, *found, now) {
-                    Ok(step) => step,
-                    Err(error) => Step::done(Answer::Sent(Err(error))),
-                }
+                let step = self.send(sending, *found, now);
+                step.unwrap_or_else(refused)
             }
             (Stage::ToCheck(checking), Loaded::Mailbox(mailbox)) => {
                 self.hand_over(checking, mailbox)
@@ -468,10 +548,10 @@ impl WalkieTalkie {
                 Stage::ToHandOver {
                     checking,
                     mailbox,
-                    again,
+                    handing,
                 },
                 Loaded::Messages(messages),
-            ) => self.handed_over(checking, mailbox, again, messages),
+            ) => self.handed_over(checking, mailbox, handing, messages),
             (Stage::ToList(listing), Loaded::Mailboxes(mailboxes)) => list(listing, &mailboxes),
             (
                 Stage::List {
@@ -575,7 +655,7 @@ impl WalkieTalkie {
         now: DateTime<Utc>,
     ) -> Result<Step, SendError> {
         let Sending {
-            message,
+            written,
             from,
             by,
             to,
@@ -587,40 +667,39 @@ impl WalkieTalkie {
                 address: to.address,
             });
         }
-        let goes_on = match &message.within {
-            None => None,
-            Some(id) => {
-                let last = found.within.as_ref().and_then(|safehouse| {
-                    let mut messages = safehouse.messages().rev();
-                    let last = messages.find(|it| by == Writer::Me || it.concerns(&sender))?;
-                    Some((safehouse, last.id.clone()))
-                });
-                Some(last.ok_or_else(|| SendError::NoSuchSafehouse {
-                    safehouse: id.clone(),
-                })?)
+        let (writes, goes_on) = match written {
+            Written::Message(message) => {
+                let goes_on = match &message.within {
+                    None => None,
+                    Some(id) => {
+                        let last = found.within.and_then(|safehouse| {
+                            let last = safehouse
+                                .messages()
+                                .rev()
+                                .find(|it| Reader::from(&by).sees(it));
+                            let last = last?.id.clone();
+                            Some((safehouse, last))
+                        });
+                        Some(last.ok_or_else(|| SendError::NoSuchSafehouse {
+                            safehouse: id.clone(),
+                        })?)
+                    }
+                };
+                (Writes::Message(message), goes_on)
             }
+            Written::Reply {
+                reply,
+                to,
+                safehouse,
+                ..
+            } => (Writes::Reply(reply), Some((*safehouse, to))),
         };
+        let within = goes_on.as_ref().map(|(safehouse, _)| safehouse);
         let mut mailbox = found.mailbox;
-        if let Writer::Session { id } = &by {
-            let most = self.config.messages_in_a_safehouse;
-            if (found.within.as_ref()).is_some_and(|safehouse| safehouse.count() >= most) {
-                return Err(SendError::SafehouseFull { most });
-            }
-            self.check_sends(id, now)?;
-            let most = self.config.entries_in_a_mailbox;
-            if mailbox.entries().len() >= most {
-                mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
-            }
-            if to.holder != Holder::Me && mailbox.entries().len() >= most {
-                return Err(SendError::MailboxFull {
-                    address: to.address,
-                    most,
-                });
-            }
-        }
+        let before = within.map_or(0, Safehouse::count);
         let is_mine = sender == Holder::Me
             || to.holder == Holder::Me
-            || (found.within.as_ref())
+            || within
                 .is_some_and(|safehouse| safehouse.messages().any(|it| it.concerns(&Holder::Me)));
         let book = match found.book {
             Some(book) => book.next(),
@@ -629,25 +708,65 @@ impl WalkieTalkie {
                 last: NonZeroU64::MIN,
             },
         };
-        let draft = Draft {
+        let draft = |request, typed_to, body| Draft {
             id: MessageId::new(book.mark.clone(), book.last),
             from,
             by: by.clone(),
             to: to.address,
             holder: to.holder,
-            typed_to: Some(message.to),
-            body: message.body,
-            request: message.request,
+            typed_to,
+            body,
+            request,
             sent_at: now,
         };
-        let message = match goes_on {
-            None => Safehouse::open(draft, message.says, message.subject),
-            Some((safehouse, last)) => safehouse
-                .go_on(&last, draft, message.says, message.subject)
-                .map_err(|error| SendError::NoSuchSafehouse {
-                    safehouse: error.safehouse,
+        let message = match (writes, goes_on) {
+            (Writes::Message(message), goes_on) => {
+                let draft = draft(message.request, Some(message.to), message.body);
+                match goes_on {
+                    None => Safehouse::open(draft, message.says, message.subject),
+                    Some((safehouse, last)) => safehouse
+                        .go_on(&last, draft, message.says, message.subject)
+                        .map_err(|error| SendError::NoSuchSafehouse {
+                            safehouse: error.safehouse,
+                        })?,
+                }
+            }
+            (Writes::Reply(reply), Some((safehouse, to))) => safehouse
+                .answer(&to, draft(reply.request, None, reply.body.into()))
+                .map_err(|_| SendError::NoSuchMessage {
+                    message: reply.message,
                 })?,
+            (Writes::Reply(reply), None) => {
+                return Err(SendError::NoSuchMessage {
+                    message: reply.message,
+                });
+            }
         };
+        if let Writer::Session { id } = &by {
+            // Whoever took a question gets its answer: without it, the question would stay open for ever.
+            let closes = matches!(
+                message.kind,
+                Kind::Answer {
+                    comes: Comes::First
+                }
+            );
+            let most = self.config.messages_in_a_safehouse;
+            if before >= most && !closes {
+                return Err(SendError::SafehouseFull { most });
+            }
+            self.check_sends(id, now)?;
+            let most = self.config.entries_in_a_mailbox;
+            if mailbox.entries().len() >= most {
+                mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
+            }
+            let is_full = mailbox.entries().len() >= most;
+            if is_full && message.holder != Holder::Me && !closes {
+                return Err(SendError::MailboxFull {
+                    address: message.to,
+                    most,
+                });
+            }
+        }
         mailbox.receive(Entry {
             message: message.id.clone(),
             safehouse: message.safehouse.clone(),
@@ -656,9 +775,15 @@ impl WalkieTalkie {
             read: Read::Unread,
             wants: wants(&message.kind),
         });
+        let mut mailboxes = vec![mailbox];
+        let sent = sent(&message, &addresses);
+        if let (Some(question), Some(mut asked)) = (&sent.closes, found.asked) {
+            asked.close(question);
+            mailboxes.push(asked);
+        }
         let stage = Stage::KeepSent {
             request: message.request.clone(),
-            sent: sent(&message),
+            sent,
             moved: moved(&message),
             by,
             mine: if is_mine {
@@ -669,7 +794,7 @@ impl WalkieTalkie {
         };
         let changes = MailChanges {
             sent: Some(NewMessage { book, message }),
-            mailboxes: vec![mailbox],
+            mailboxes,
         };
         Ok(Step::Save(Box::new(stage), Box::new(changes)))
     }
@@ -696,25 +821,38 @@ impl WalkieTalkie {
         let (ids, again) = match mailbox.handed_to(&checking.check.request) {
             Some(handed) => (handed.messages.clone(), Again::Before),
             None => {
-                // More than these are never handed over, however short they are.
-                let most = self.characters(&checking.check) / AROUND_A_MESSAGE + 1;
-                let unread = mailbox.unread().take(most);
-                (unread.map(|it| it.message.clone()).collect(), Again::New)
+                let unread = mailbox.unread().map(|it| it.message.clone());
+                (unread.collect(), Again::New)
             }
         };
-        if ids.is_empty() {
-            return Step::done(Answer::Checked(Ok(CheckedMail {
-                address: checking.address,
-                messages: Vec::new(),
-                unreadable: Vec::new(),
-                left: mailbox.unread().count(),
-                not_marked: None,
-            })));
+        let handing = Handing {
+            again,
+            taken: 0,
+            messages: Vec::new(),
+            unreadable: Vec::new(),
+            next: ids,
+        };
+        self.hand_over_next(checking, mailbox, handing)
+    }
+
+    /// Reads the next messages, or answers when there are none.
+    fn hand_over_next(&self, checking: Checking, mailbox: Mailbox, mut handing: Handing) -> Step {
+        if handing.next.is_empty() {
+            return self.handed_all(checking, mailbox, handing);
         }
+        let ids = match handing.again {
+            Again::Before => std::mem::take(&mut handing.next),
+            Again::New => {
+                // More than these are never handed over, however short they are.
+                let most = self.characters(&checking.check) / AROUND_A_MESSAGE + 1;
+                let after = handing.next.split_off(most.min(handing.next.len()));
+                std::mem::replace(&mut handing.next, after)
+            }
+        };
         let stage = Stage::ToHandOver {
             checking,
             mailbox,
-            again,
+            handing,
         };
         Step::Load(Box::new(stage), Wanted::Messages { ids })
     }
@@ -726,37 +864,52 @@ impl WalkieTalkie {
     fn handed_over(
         &self,
         checking: Checking,
-        mut mailbox: Mailbox,
-        again: Again,
+        mailbox: Mailbox,
+        mut handing: Handing,
         loaded: Vec<LoadedMessage>,
     ) -> Step {
         let room = self.characters(&checking.check);
-        let mut taken = 0;
-        let mut messages = Vec::new();
-        let mut unreadable = Vec::new();
         for loaded in loaded {
             let message = match loaded {
                 LoadedMessage::Read(message) => *message,
                 LoadedMessage::Unreadable { id } => {
-                    unreadable.push(id);
+                    handing.unreadable.push(id);
                     continue;
                 }
             };
             let handed = self.shortened(message);
-            taken += characters_of(&handed);
-            if again == Again::New && taken > room && !messages.is_empty() {
-                break;
+            handing.taken += characters_of(&handed);
+            let is_full = handing.taken > room && !handing.messages.is_empty();
+            if handing.again == Again::New && is_full {
+                return self.handed_all(checking, mailbox, handing);
             }
-            messages.push(handed);
+            handing.messages.push(handed);
         }
+        // Those that cannot be read stay in front, and never keep the ones after them from coming.
+        self.hand_over_next(checking, mailbox, handing)
+    }
+
+    /// Answers a check with what there is to hand over, once it was kept that it was.
+    fn handed_all(&self, checking: Checking, mut mailbox: Mailbox, handing: Handing) -> Step {
+        let Handing {
+            again,
+            messages,
+            mut unreadable,
+            ..
+        } = handing;
         let ids: BTreeSet<_> = messages.iter().map(|it| &it.message.id).collect();
-        let is_left = |id: &MessageId| !ids.contains(id) && !unreadable.contains(id);
+        let unread: BTreeSet<_> = unreadable.iter().collect();
+        let is_left = |id: &MessageId| !ids.contains(id) && !unread.contains(id);
         let left = mailbox.unread().filter(|it| is_left(&it.message)).count();
         let ids: Vec<_> = messages.iter().map(|it| it.message.id.clone()).collect();
+        let named = self.config.unreadable_named;
+        let more_unreadable = unreadable.len().saturating_sub(named);
+        unreadable.truncate(named);
         let checked = CheckedMail {
             address: checking.address.clone(),
             messages,
             unreadable,
+            more_unreadable,
             left,
             not_marked: None,
         };
@@ -867,18 +1020,30 @@ impl Stage {
     /// What is answered when the mail cannot be read or kept.
     fn failed(self, error: &MailStoreError) -> Answer {
         let reason = error.to_string();
+        let not_read = |request, reason| match error {
+            // It is read before anything is kept, and is as damaged the next time.
+            MailStoreError::Unreadable { .. } => SendError::NotRead { reason },
+            MailStoreError::Unavailable { .. } => SendError::NotKept { request, reason },
+        };
         match self {
-            Self::BeforeSending(Unsent { message, .. }) => {
-                Answer::Sent(Err(SendError::EarlierNotRead {
-                    request: message.request,
-                    reason,
+            Self::BeforeSending(Unsent { writes, .. }) => {
+                let request = writes.request().clone();
+                Answer::Sent(Err(match error {
+                    MailStoreError::Unreadable { .. } => {
+                        SendError::EarlierDamaged { request, reason }
+                    }
+                    MailStoreError::Unavailable { .. } => {
+                        SendError::EarlierNotRead { request, reason }
+                    }
                 }))
             }
-            Self::ToSend(Sending {
-                message: SendMessage { request, .. },
-                ..
-            })
-            | Self::KeepSent { request, .. } => {
+            Self::ToReply(Replying { reply, .. }) => {
+                Answer::Sent(Err(not_read(reply.request, reason)))
+            }
+            Self::ToSend(Sending { written, .. }) => {
+                Answer::Sent(Err(not_read(written.request().clone(), reason)))
+            }
+            Self::KeepSent { request, .. } => {
                 Answer::Sent(Err(SendError::NotKept { request, reason }))
             }
             Self::ToCheck(_) | Self::ToHandOver { .. } | Self::KeepRead { .. } => {
@@ -929,10 +1094,29 @@ fn workspace_of(address: &Address) -> Option<WorkspaceAddress> {
     }
 }
 
+fn refused(error: SendError) -> Step {
+    Step::done(Answer::Sent(Err(error)))
+}
+
+/// The message that `question` is.
+fn as_message(question: AskQuestion) -> SendMessage {
+    SendMessage {
+        request: question.request,
+        to: question.to,
+        near: None,
+        says: Says::Question {
+            options: question.options,
+        },
+        subject: question.question.subject,
+        body: question.question.body,
+        within: None,
+    }
+}
+
 fn begin_send(unsent: Unsent) -> Step {
     let wanted = Wanted::SentBefore {
         by: writer(&unsent.actor),
-        request: unsent.message.request.clone(),
+        request: unsent.writes.request().clone(),
     };
     Step::Load(Box::new(Stage::BeforeSending(unsent)), wanted)
 }
@@ -945,51 +1129,114 @@ fn writer(actor: &Actor) -> Writer {
 }
 
 /// The first answer to a request that comes again, whatever became of the sender, the recipient and the limits since.
-fn sent_before(before: &Message, message: &SendMessage) -> Result<Sent, SendError> {
-    if is_the_same(before, message) {
-        Ok(sent(before))
-    } else {
-        Err(SendError::RequestUsed {
-            request: message.request.clone(),
-        })
+fn sent_before(before: &Message, unsent: &Unsent) -> Result<Sent, SendError> {
+    let is_the_same = match &unsent.writes {
+        Writes::Message(message) => is_the_same(before, message),
+        Writes::Reply(reply) => is_the_same_reply(before, reply),
+    };
+    if !is_the_same {
+        return Err(SendError::RequestUsed {
+            request: unsent.writes.request().clone(),
+        });
     }
+    Ok(match &unsent.addresses {
+        Ok(addresses) => sent(before, addresses),
+        Err(_) => sent_to_whoever_was_there(before),
+    })
 }
 
-fn send_new(unsent: Unsent) -> Step {
+fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     let Unsent {
-        message,
+        writes,
         actor,
         addresses,
     } = unsent;
-    let refused = |error| Step::done(Answer::Sent(Err(error)));
-    let from = match address_of(&actor, &addresses) {
-        Ok(from) => from,
-        Err(NoSender::NoAddress) => return refused(SendError::NoAddress),
-        Err(NoSender::AddressesNotKnown { reason }) => {
-            return refused(SendError::AddressesNotKnown { reason });
+    let from = address_of(&actor, &addresses).map_err(|no| match no {
+        NoSender::NoAddress => SendError::NoAddress,
+        NoSender::AddressesNotKnown { reason } => SendError::AddressesNotKnown { reason },
+    })?;
+    let addresses = addresses.map_err(|error| SendError::AddressesNotKnown {
+        reason: error.reason,
+    })?;
+    let by = writer(&actor);
+    let message = match writes {
+        Writes::Message(message) => message,
+        Writes::Reply(reply) => {
+            let wanted = Wanted::Safehouse {
+                named: reply.message.clone().into(),
+                reader: Reader::from(&by),
+            };
+            let replying = Replying {
+                reply,
+                from,
+                by,
+                addresses,
+            };
+            return Ok(Step::Load(Box::new(Stage::ToReply(replying)), wanted));
         }
     };
-    let addresses = match addresses {
-        Ok(addresses) => addresses,
-        Err(AddressesError { reason }) => return refused(SendError::AddressesNotKnown { reason }),
-    };
     let near = workspace_of(&from).or_else(|| message.near.clone());
-    match recipient(&addresses, &message.to, near.as_ref()) {
-        Ok(to) => load_to_send(Sending {
-            message,
-            from,
-            by: writer(&actor),
-            to,
-            addresses,
-        }),
-        Err(error) => refused(SendError::Address { error }),
-    }
+    let to = recipient(&addresses, &message.to, near.as_ref())
+        .map_err(|error| SendError::Address { error })?;
+    Ok(load_to_send(Sending {
+        written: Written::Message(message),
+        from,
+        by,
+        to,
+        addresses,
+    }))
+}
+
+/// Sends a reply to a message of `safehouse`, to whoever wrote that, or to whom the replier wrote it themselves.
+fn reply_in(replying: Replying, safehouse: Option<Box<Safehouse>>) -> Result<Step, SendError> {
+    let Replying {
+        reply,
+        from,
+        by,
+        addresses,
+    } = replying;
+    let no_such_message = || SendError::NoSuchMessage {
+        message: reply.message.clone(),
+    };
+    let safehouse = safehouse.ok_or_else(no_such_message)?;
+    let reader = Reader::from(&by);
+    let message = (safehouse.messages())
+        .find(|it| reply.message.names(&it.id) && reader.sees(it))
+        .ok_or_else(no_such_message)?;
+    let (holder, last) = if message.by == by {
+        (message.holder.clone(), &message.to)
+    } else {
+        (Holder::from(&message.by), &message.from)
+    };
+    let address = addresses
+        .last_of(&holder, last)
+        .map_err(|error| SendError::Address { error })?;
+    let asked = is_question_to(message, &by).then(|| message.holder.clone());
+    let written = Written::Reply {
+        to: message.id.clone(),
+        asked,
+        reply,
+        safehouse,
+    };
+    Ok(load_to_send(Sending {
+        written,
+        from,
+        by,
+        to: Recipient { holder, address },
+        addresses,
+    }))
 }
 
 fn load_to_send(sending: Sending) -> Step {
+    let (asked, within) = match &sending.written {
+        Written::Message(message) => (None, message.within.clone()),
+        Written::Reply { asked, .. } => (asked.clone(), None),
+    };
     let wanted = Wanted::ToSend {
         to: sending.to.holder.clone(),
-        within: sending.message.within.clone(),
+        asked,
+        within,
+        reader: Reader::from(&sending.by),
     };
     Step::Load(Box::new(Stage::ToSend(sending)), wanted)
 }
@@ -1016,18 +1263,51 @@ fn recipient(
 ///
 /// The recipient is not looked up again: a short form can mean somebody else by now, or nobody.
 fn is_the_same(before: &Message, message: &SendMessage) -> bool {
-    let is_to_the_same = before.typed_to.as_ref() == Some(&message.to)
-        || message.to.parse().is_ok_and(|to: Address| before.to == to);
+    let Some(typed_to) = &before.typed_to else {
+        // It was a reply.
+        return false;
+    };
+    let is_to_the_same =
+        *typed_to == message.to || message.to.parse().is_ok_and(|to: Address| before.to == to);
     let opened = SafehouseId::opened_by(&before.id);
-    before.subject == message.subject
+    before.subject.as_ref() == Some(&message.subject)
         && before.body == message.body
         && before.kind == Kind::from(message.says.clone())
         && before.safehouse == *message.within.as_ref().unwrap_or(&opened)
         && is_to_the_same
 }
 
-fn sent(message: &Message) -> Sent {
+fn is_the_same_reply(before: &Message, reply: &ReplyToMessage) -> bool {
+    let replied_to = before.in_reply_to.as_ref();
+    before.typed_to.is_none()
+        && replied_to.is_some_and(|it| reply.message.names(it))
+        && before.body == *reply.body.as_body()
+}
+
+/// What is answered about `message`, by the `addresses` of now.
+fn sent(message: &Message, addresses: &AddressBook) -> Sent {
+    let sent = sent_to_whoever_was_there(message);
+    let (Reaches::Session(session), Holder::Session { id }) = (&sent.reaches, &message.holder)
+    else {
+        return sent;
+    };
+    let reaches = match addresses.standing_of(id, session) {
+        SessionStands::AtAnAddress | SessionStands::NotKnown => return sent,
+        SessionStands::WithoutAddress => Reaches::SessionWithoutAddress(session.clone()),
+        SessionStands::Ended => Reaches::SessionEnded(session.clone()),
+    };
+    Sent { reaches, ..sent }
+}
+
+/// What is answered about `message` when nobody knows whether its recipient is still there.
+fn sent_to_whoever_was_there(message: &Message) -> Sent {
     Sent {
+        closes: match message.kind {
+            Kind::Answer {
+                comes: Comes::First,
+            } => message.in_reply_to.clone(),
+            _ => None,
+        },
         id: message.id.clone(),
         safehouse: message.safehouse.clone(),
         to: message.to.clone(),
@@ -1101,10 +1381,12 @@ fn characters_of(handed: &HandedMessage) -> usize {
         Kind::Question { options: None } | Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();
-    let names = message.from.to_string().len() + message.to.to_string().len();
+    let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());
+    let names = message.from.to_string().len() + message.to.to_string().len() + asked_by;
+    let subject = (message.subject.as_ref()).map_or(0, |it| printed(it.as_str()));
     // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
     let around = AROUND_A_MESSAGE + names + 4 * id;
-    around + printed(message.subject.as_str()) + printed(message.body.as_str()) + options
+    around + subject + printed(message.body.as_str()) + options
 }
 
 /// What is left to do in the safehouses of `mailboxes`.
@@ -1245,7 +1527,7 @@ fn mine_to_do(mine: MyMailbox, summaries: Vec<LoadedSummary>) -> Step {
     };
     for summary in summaries {
         match summary {
-            LoadedSummary::Read(summary) => waits.messages.push(summary),
+            LoadedSummary::Read(summary) => waits.messages.push(*summary),
             LoadedSummary::Unreadable { id } => {
                 let mut entries = mine.mailbox.entries().iter();
                 let entry = entries.find(|it| it.message == id);
@@ -1314,9 +1596,9 @@ fn begin_read(
     };
     let stage = Stage::ToRead {
         named: named.clone(),
-        reader,
+        reader: reader.clone(),
     };
-    Step::Load(Box::new(stage), Wanted::Safehouse { named })
+    Step::Load(Box::new(stage), Wanted::Safehouse { named, reader })
 }
 
 /// The messages of `safehouse` that `reader` sees, and nothing when the message that was `named` is none of them.
@@ -1329,11 +1611,8 @@ fn read(
         named: named.to_string(),
     };
     let safehouse = safehouse.ok_or_else(not_found)?;
-    let sees = |message: &&Message| match reader {
-        Reader::Everything => true,
-        Reader::One(holder) => message.concerns(holder),
-    };
-    let messages: Vec<_> = safehouse.messages().filter(sees).cloned().collect();
+    let messages = safehouse.messages().filter(|it| reader.sees(it));
+    let messages: Vec<_> = messages.cloned().collect();
     let is_there = match named {
         Reference::Safehouse(_) => !messages.is_empty(),
         Reference::Message(id) => messages.iter().any(|it| it.id == *id),

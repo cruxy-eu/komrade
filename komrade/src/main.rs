@@ -142,6 +142,16 @@ enum RadioCommands {
         #[command(flatten)]
         args: cmd::RadioSendArgs,
     },
+    /// Ask a session or the user something, and go on: `check` has the answer once it is there
+    Ask {
+        #[command(flatten)]
+        args: cmd::RadioAskArgs,
+    },
+    /// Reply to a message. The first answer to a question closes it
+    Reply {
+        #[command(flatten)]
+        args: cmd::RadioReplyArgs,
+    },
     /// Print your unread mail, and mark it read
     Check {
         #[command(flatten)]
@@ -450,6 +460,8 @@ async fn carry_out(cli: Cli) -> ExitCode {
         Commands::Whoami { args } => run(cmd::whoami(args).await),
         Commands::Radio { command } => match command {
             RadioCommands::Send { args } => run(cmd::radio_send(args).await),
+            RadioCommands::Ask { args } => run(cmd::radio_ask(args).await),
+            RadioCommands::Reply { args } => run(cmd::radio_reply(args).await),
             RadioCommands::Check { args } => run(cmd::radio_check(args).await),
             RadioCommands::List { args } => run(cmd::radio_list(args).await),
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),

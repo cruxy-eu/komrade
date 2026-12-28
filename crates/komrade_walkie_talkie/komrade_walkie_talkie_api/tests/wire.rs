@@ -5,10 +5,10 @@ use std::fmt::Debug;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
-    Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
+    Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
-    Reaches, Read, ReadError, ReadSafehouse, Send, SendError, SendKind, Sent, Then, Timestamp,
-    Waiting, WalkieTalkieOperation, Writer,
+    Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
+    Timestamp, Waiting, WalkieTalkieOperation, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -46,7 +46,8 @@ fn message() -> Message {
         written_by: Writer::Agent,
         to: "tom".parse().unwrap(),
         in_reply_to: Some("msg-7f3a9c-813".parse().unwrap()),
-        subject: text("Which base?"),
+        asked_by: None,
+        subject: Some(text("Which base?")),
         body: text("Release"),
         options: vec![text("release/0.19"), text("main")],
         sent_at: Timestamp::UNIX_EPOCH,
@@ -67,6 +68,10 @@ fn safehouse(number: u64, messages: usize) -> ListedSafehouse {
     ListedSafehouse {
         id: format!("sh-7f3a9c-{number}").parse().unwrap(),
         subject: text("Which base?"),
+        opened_by: Opener {
+            from: "claude@kp/0.19/api".parse().unwrap(),
+            written_by: Writer::Agent,
+        },
         with: vec![
             "claude@kp/0.19/api".parse().unwrap(),
             "tom".parse().unwrap(),
@@ -80,7 +85,8 @@ fn safehouse(number: u64, messages: usize) -> ListedSafehouse {
 
 fn safehouse_json() -> Value {
     json!({
-        "id": "sh-7f3a9c-813", "subject": "Which base?", "with": ["claude@kp/0.19/api", "tom"],
+        "id": "sh-7f3a9c-813", "subject": "Which base?",
+        "opened_by": { "from": "claude@kp/0.19/api", "written_by": "agent" }, "with": ["claude@kp/0.19/api", "tom"],
         "messages": 2, "unread": 1, "open_question": "msg-7f3a9c-815", "last_at": "1970-01-01T00:00:00Z",
     })
 }
@@ -88,6 +94,8 @@ fn safehouse_json() -> Value {
 fn name(operation: &WalkieTalkieOperation) -> &'static str {
     match operation {
         WalkieTalkieOperation::Send(_) => Send::NAME,
+        WalkieTalkieOperation::Ask(_) => Ask::NAME,
+        WalkieTalkieOperation::Reply(_) => Reply::NAME,
         WalkieTalkieOperation::Check(_) => Check::NAME,
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
@@ -112,6 +120,28 @@ fn every_operation_is_its_name_and_its_keys() {
                 "operation": "send", "request": "r-8f2k1q9z", "to": "claude@api", "type": "question",
                 "subject": "Which base?", "body": "Release or main?", "options": ["release/0.19", "main"],
                 "near": "kp/0.19/main", "in": "sh-7f3a9c-813",
+            }),
+        ),
+        (
+            request(&Ask {
+                request: "r-1c77x0ab".to_owned(),
+                to: "tom".to_owned(),
+                question: text("Which base?"),
+                options: vec![text("release/0.19"), text("main")],
+            }),
+            json!({
+                "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "Which base?",
+                "options": ["release/0.19", "main"],
+            }),
+        ),
+        (
+            request(&Reply {
+                request: "r-55e0aa21".to_owned(),
+                message: "msg-7f3a9c-813".parse().unwrap(),
+                body: text("On main."),
+            }),
+            json!({
+                "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "On main.",
             }),
         ),
         (
@@ -174,6 +204,7 @@ fn an_answer_has_the_whole_address_and_who_reads_it() {
         safehouse: "sh-7f3a9c-813".parse().unwrap(),
         to: to.parse().unwrap(),
         reaches,
+        closes: None,
     };
     let json = |to: &str, reaches: Value| json!({ "id": "msg-7f3a9c-813", "safehouse": "sh-7f3a9c-813", "to": to, "reaches": reaches });
     let session = Reaches::Session {
@@ -195,6 +226,36 @@ fn an_answer_has_the_whole_address_and_who_reads_it() {
         &sent("kp/api", Reaches::NobodyYet),
         json("kp/api", json!({ "state": "nobody-yet" })),
     );
+    travels(
+        &sent(
+            "claude@kp/api",
+            Reaches::SessionWithoutAddress {
+                session: "claude@kp/api".parse().unwrap(),
+            },
+        ),
+        json(
+            "claude@kp/api",
+            json!({ "state": "session-without-address", "session": "claude@kp/api" }),
+        ),
+    );
+    let later = json("kp/api", json!({ "state": "a-crowd", "of": 7 }));
+    let read: Sent = serde_json::from_value(later).expect("it says that it was sent");
+    assert_eq!(read, sent("kp/api", Reaches::Unknown));
+    let ended = Reaches::SessionEnded {
+        session: "claude@kp/api".parse().unwrap(),
+    };
+    let mut closing = json(
+        "claude@kp/api",
+        json!({ "state": "session-ended", "session": "claude@kp/api" }),
+    );
+    closing["closes"] = json!("msg-7f3a9c-809");
+    travels(
+        &Sent {
+            closes: Some("msg-7f3a9c-809".parse().unwrap()),
+            ..sent("claude@kp/api", ended)
+        },
+        closing,
+    );
 }
 
 #[test]
@@ -203,6 +264,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
         address: "tom".parse().unwrap(),
         messages: vec![message()],
         unreadable: vec!["msg-7f3a9c-814".parse().unwrap()],
+        more_unreadable: 2,
         left: 3,
         not_marked: Some(NotMarked {
             reason: "the disk is full".to_owned(),
@@ -211,6 +273,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     let none = Checked {
         messages: vec![],
         unreadable: vec![],
+        more_unreadable: 0,
         left: 0,
         not_marked: None,
         ..checked.clone()
@@ -219,13 +282,39 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     travels(
         &checked,
         json!({
-            "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"], "left": 3,
+            "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"],
+            "more_unreadable": 2, "left": 3,
             "not_marked": { "reason": "the disk is full" },
         }),
     );
     travels(
         &none,
         json!({ "address": "tom", "messages": [], "left": 0 }),
+    );
+}
+
+#[test]
+fn an_answer_says_whose_question_it_answers_and_no_subject() {
+    let answer = Message {
+        kind: Kind::Answer,
+        from: "tom".parse().unwrap(),
+        written_by: Writer::User,
+        to: "claude@kp/0.19/api".parse().unwrap(),
+        asked_by: Some("claude@kp/0.19/api".parse().unwrap()),
+        subject: None,
+        body: text("Yes."),
+        options: vec![],
+        cut: None,
+        ..message()
+    };
+
+    travels(
+        &answer,
+        json!({
+            "id": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "answer", "from": "tom",
+            "written_by": "user", "to": "claude@kp/0.19/api", "in_reply_to": "msg-7f3a9c-813",
+            "asked_by": "claude@kp/0.19/api", "body": "Yes.", "sent_at": "1970-01-01T00:00:00Z",
+        }),
     );
 }
 
@@ -311,6 +400,13 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         },
         json!({ "error": "workspace-gone", "workspace": "kp/old", "how": "archived" }),
     );
+    travels(&SendError::NotASession, json!({ "error": "not-a-session" }));
+    travels(
+        &SendError::NoSuchMessage {
+            message: "813".parse().unwrap(),
+        },
+        json!({ "error": "no-such-message", "message": "813" }),
+    );
     travels(&SendError::ToYourself, json!({ "error": "to-yourself" }));
     travels(
         &SendError::NoSuchSafehouse {
@@ -361,6 +457,17 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         json!({ "error": "earlier-not-read", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
     );
     travels(
+        &SendError::EarlierDamaged {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "earlier-damaged", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
+    );
+    travels(
+        &SendError::NotRead { reason: reason() },
+        json!({ "error": "not-read", "reason": "the disk is full" }),
+    );
+    travels(
         &CheckError::NotRead { reason: reason() },
         json!({ "error": "not-read", "reason": "the disk is full" }),
     );
@@ -383,7 +490,7 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         safehouse: "sh-7f3a9c-813".parse().unwrap(),
         kind: Kind::Question,
         from: "claude@kp/0.19/api".parse().unwrap(),
-        subject: text("Which base?"),
+        subject: Some(text("Which base?")),
         sent_at: Timestamp::UNIX_EPOCH,
     };
     let before = MyMail {
@@ -430,7 +537,7 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
     );
     travels(
         &MyMailChange::SafehouseChanged {
-            safehouse: safehouse(813, 2),
+            safehouse: Box::new(safehouse(813, 2)),
         },
         json!({ "change": "safehouse-changed", "safehouse": safehouse_json() }),
     );
@@ -442,6 +549,25 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         &changes[4],
         json!({ "change": "unreadable-changed", "unreadable": ["sh-7f3a9c-810"] }),
     );
+}
+
+#[test]
+fn a_change_of_a_later_version_is_read_and_changes_nothing() {
+    let later = json!({ "change": "muted", "until": "1970-01-01T00:00:00Z" });
+    let mut mine = MyMail {
+        me: "tom".parse().unwrap(),
+        unread: 1,
+        waits: vec![],
+        safehouses: vec![safehouse(813, 2)],
+        unreadable: vec![],
+    };
+    let before = mine.clone();
+
+    let change: MyMailChange = serde_json::from_value(later).expect("read");
+    mine.apply(change.clone());
+
+    assert_eq!(change, MyMailChange::Unknown);
+    assert_eq!(mine, before);
 }
 
 #[test]

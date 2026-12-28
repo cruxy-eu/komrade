@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Actor, AddressBook, AddressesError, Answer, Body, CheckError, CheckMail, CheckedMail, Ended,
-    Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses,
-    ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf,
-    MailStore, MailStoreError, MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError,
-    ReadSafehouse, Reference, Request, RequestId, Says, SendError, SendMessage, Sent, Stands,
-    Subject, Then, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    Actor, AddressBook, AddressesError, Answer, AskQuestion, Body, CheckError, CheckMail,
+    CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
+    ListSafehouses, ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig,
+    MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference, MyMail, MyMailError,
+    Only, Output, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
+    RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
+    WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -72,6 +73,7 @@ pub fn book() -> AddressBook {
                 ]),
             ),
         ],
+        without_address: BTreeSet::new(),
     }
 }
 
@@ -102,6 +104,14 @@ pub fn note(request: &str, to: &str, subject: &str) -> SendMessage {
         subject: Subject::new(subject).unwrap(),
         body: Body::default(),
         within: None,
+    }
+}
+
+pub fn replying(request: &str, to: u64, body: &str) -> ReplyToMessage {
+    ReplyToMessage {
+        request: request_id(request),
+        message: MessageReference::Id(message_id(to)),
+        body: ReplyBody::new(body).unwrap(),
     }
 }
 
@@ -226,6 +236,24 @@ impl Mail {
         }
     }
 
+    pub async fn ask_question(
+        &mut self,
+        actor: Actor,
+        question: AskQuestion,
+    ) -> Result<Sent, SendError> {
+        match self.ask(actor, Request::Ask(Box::new(question))).await {
+            Answer::Sent(sent) => sent,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn reply(&mut self, actor: Actor, reply: ReplyToMessage) -> Result<Sent, SendError> {
+        match self.ask(actor, Request::Reply(Box::new(reply))).await {
+            Answer::Sent(sent) => sent,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
     pub async fn check(
         &mut self,
         actor: Actor,
@@ -281,11 +309,20 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend {
+            to,
+            asked,
+            within,
+            reader,
+        } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
+            asked: match asked {
+                Some(asked) => Some(store.mailbox(&asked).await?),
+                None => None,
+            },
             within: match within {
-                Some(id) => store.safehouse(&id).await?,
+                Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,
             },
         })),
@@ -308,9 +345,9 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::Messages { ids } => {
             let mut messages = Vec::new();
             for id in ids {
-                messages.push(match store.message(&id).await? {
-                    Some(message) => LoadedMessage::Read(Box::new(message)),
-                    None => LoadedMessage::Unreadable { id },
+                messages.push(match store.message(&id).await {
+                    Ok(Some(message)) => LoadedMessage::Read(Box::new(message)),
+                    _ => LoadedMessage::Unreadable { id },
                 });
             }
             Loaded::Messages(messages)
@@ -319,27 +356,31 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
             let mut summaries = Vec::new();
             for id in ids {
                 summaries.push(match store.summary(&id).await {
-                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    Ok(Some(summary)) => LoadedSummary::Read(Box::new(summary)),
                     _ => LoadedSummary::Unreadable { id },
                 });
             }
             Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
-        Wanted::Safehouse { named } => {
-            let id = match named {
-                Reference::Safehouse(id) => Some(id),
-                Reference::Message(id) => store.message(&id).await?.map(|it| it.safehouse),
-                Reference::Number(number) => match store.book().await? {
-                    Some(MailBook { mark, .. }) => {
-                        let id = MessageId::new(mark, number);
-                        store.message(&id).await?.map(|it| it.safehouse)
-                    }
-                    None => None,
-                },
+        Wanted::Safehouse { named, reader } => {
+            let message = match named {
+                Reference::Safehouse(id) => {
+                    let safehouse = store.safehouse(&id, &reader).await?;
+                    return Ok(Loaded::Safehouse(safehouse.map(Box::new)));
+                }
+                Reference::Message(id) => Some(id),
+                Reference::Number(number) => {
+                    let book = store.book().await?;
+                    book.map(|MailBook { mark, .. }| komrade_kernel::MessageId::new(mark, number))
+                }
             };
-            let safehouse = match id {
-                Some(id) => store.safehouse(&id).await?,
+            let safehouse = match message {
+                Some(id) => store.safehouse_of(&id, &reader).await?,
+                None => None,
+            };
+            let safehouse = match safehouse {
+                Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,
             };
             Loaded::Safehouse(safehouse.map(Box::new))

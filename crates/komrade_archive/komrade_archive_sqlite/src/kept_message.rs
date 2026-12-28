@@ -25,8 +25,6 @@ pub(crate) enum KeptMessageError {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct MessageRow {
     pub(crate) summary: SummaryRow,
-    /// `me`, or `session:` and its ID.
-    pub(crate) writer: String,
     pub(crate) recipient: String,
     /// Whose mailbox it went to, as `writer` has it.
     pub(crate) holder: String,
@@ -42,6 +40,8 @@ pub(crate) struct SummaryRow {
     pub(crate) sender: String,
     /// The document.
     pub(crate) message: String,
+    /// `me`, or `session:` and its ID.
+    pub(crate) writer: String,
 }
 
 impl fmt::Debug for MessageRow {
@@ -62,7 +62,8 @@ struct KeptMessage {
     /// The answers that a question gives to choose from, when it gives any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<Vec<String>>,
-    subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     typed_to: Option<String>,
     in_reply_to: Option<MessageId>,
@@ -124,7 +125,7 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
     let document = KeptMessage {
         kind,
         options: options.map(|options| options.iter().map(str::to_owned).collect()),
-        subject: message.subject.as_str().to_owned(),
+        subject: (message.subject.as_ref()).map(|it| it.as_str().to_owned()),
         typed_to: message.typed_to.clone(),
         in_reply_to: message.in_reply_to.clone(),
         sent_at: message.sent_at,
@@ -135,12 +136,12 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
             id: message.id.to_string(),
             safehouse: message.safehouse.to_string(),
             sender: message.from.to_string(),
+            writer: write_holder(&Holder::from(&message.by)),
             message: document.map_err(|error| KeptMessageError::NotWritten {
                 id: message.id.clone(),
                 reason: place_of(&error),
             })?,
         },
-        writer: write_holder(&Holder::from(&message.by)),
         recipient: message.to.to_string(),
         holder: write_holder(&message.holder),
         request: message.request.to_string(),
@@ -157,7 +158,7 @@ pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
         id: summary.id,
         safehouse: summary.safehouse,
         from: summary.from,
-        by: read_writer(&row.writer)?,
+        by: summary.by,
         to: row.recipient.parse::<Address>().map_err(not_a_message)?,
         holder: read_holder(&row.holder)
             .ok_or_else(|| not_a_message("nobody that this build knows holds it"))?,
@@ -190,6 +191,7 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
             .parse::<SafehouseId>()
             .map_err(not_a_message)?,
         from: row.sender.parse::<Address>().map_err(not_a_message)?,
+        by: read_writer(&row.writer)?,
         kind: match document.kind {
             KeptKind::Note => Kind::Note,
             KeptKind::Question => Kind::Question { options },
@@ -201,7 +203,10 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
             },
             KeptKind::Escalation => Kind::Escalation,
         },
-        subject: Subject::new(&document.subject).map_err(not_a_message)?,
+        subject: match document.subject {
+            Some(subject) => Some(Subject::new(&subject).map_err(not_a_message)?),
+            None => None,
+        },
         sent_at: document.sent_at,
     })
 }
@@ -241,7 +246,7 @@ mod tests {
             kind: Kind::Question {
                 options: Some(Options::new(&["release/0.19", "main"]).unwrap()),
             },
-            subject: Subject::new("Which base?").unwrap(),
+            subject: Some(Subject::new("Which base?").unwrap()),
             body: Body::new("Release\nor main?").unwrap(),
             in_reply_to: Some("msg-7f3a9c-813".parse().unwrap()),
             request: RequestId::new("r-8f2k1q9z").unwrap(),
@@ -260,6 +265,7 @@ mod tests {
                     id: "msg-7f3a9c-815".to_owned(),
                     safehouse: "sh-7f3a9c-813".to_owned(),
                     sender: "claude@kp/0.19/api".to_owned(),
+                    writer: "session:a1b2c3d4".to_owned(),
                     message: concat!(
                         r#"{"kind":"question","options":["release/0.19","main"],"#,
                         r#""subject":"Which base?","typed_to":"tom","#,
@@ -267,7 +273,6 @@ mod tests {
                     )
                     .to_owned(),
                 },
-                writer: "session:a1b2c3d4".to_owned(),
                 recipient: "tom".to_owned(),
                 holder: "me".to_owned(),
                 request: "r-8f2k1q9z".to_owned(),
@@ -294,8 +299,27 @@ mod tests {
             row.summary.message,
             r#"{"kind":"note","subject":"Which base?","typed_to":"tom","in_reply_to":null,"sent_at":"1970-01-01T00:00:00Z"}"#
         );
-        assert_eq!(row.writer, "me");
+        assert_eq!(row.summary.writer, "me");
         assert_eq!(read(&row), Ok(note));
+    }
+
+    #[test]
+    fn a_reply_is_kept_without_a_subject() {
+        let reply = Message {
+            kind: Kind::Answer {
+                comes: Comes::First,
+            },
+            subject: None,
+            typed_to: None,
+            ..question()
+        };
+        let row = write(&reply).unwrap();
+
+        assert_eq!(
+            row.summary.message,
+            r#"{"kind":"answer","in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}"#
+        );
+        assert_eq!(read(&row), Ok(reply));
     }
 
     #[test]
@@ -323,14 +347,18 @@ mod tests {
             assert!(!refused.to_string().contains("secret"), "{refused}");
         }
         for writer in ["secret", "session:"] {
-            let row = MessageRow {
+            let written_by = |writer: &str| SummaryRow {
                 writer: writer.to_owned(),
+                ..row.summary.clone()
+            };
+            let row = MessageRow {
+                summary: written_by(writer),
                 ..row.clone()
             };
             let refused = read(&row).expect_err("nobody wrote it");
             assert!(!refused.to_string().contains("secret"), "{refused}");
             let row = MessageRow {
-                writer: "me".to_owned(),
+                summary: written_by("me"),
                 holder: writer.to_owned(),
                 ..row
             };

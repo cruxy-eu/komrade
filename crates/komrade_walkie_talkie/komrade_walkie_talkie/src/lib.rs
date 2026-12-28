@@ -28,16 +28,18 @@ pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, Safehouse, SafehouseError,
-    Says, Writer,
+    Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, Reader, Safehouse,
+    SafehouseError, Says, Writer,
 };
 pub use requests::{
-    Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
-    ReadSafehouse, Reference, Request, SendError, SendMessage, Sent, Then, Whose,
+    Actor, Answer, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage, ListError,
+    ListSafehouses, ListedSafehouse, ListedSafehouses, MessageReference, MyMail, MyMailError, Only,
+    Reaches, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage,
+    Sent, Then, Whose,
 };
 pub use text::{
-    Body, BodyError, Options, OptionsError, RequestId, RequestIdError, Subject, SubjectError,
+    Body, BodyError, Options, OptionsError, Question, QuestionError, ReplyBody, ReplyBodyError,
+    RequestId, RequestIdError, Subject, SubjectError,
 };
 pub use walkie_talkie::{
     Input, Loaded, LoadedMessage, LoadedSummary, MailConfig, Output, Ticket, ToSend, WalkieTalkie,

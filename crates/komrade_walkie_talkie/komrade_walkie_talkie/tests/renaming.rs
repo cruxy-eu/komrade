@@ -6,7 +6,7 @@ mod common;
 use common::{API, MAIN, Mail, agent, checking, message_id, note, numbers, safehouse_id};
 use komrade_kernel::SessionId;
 use komrade_walkie_talkie::{
-    Actor, FindAddressError, KnownWorkspace, KnownWorkspaces, ListError, MailStore, Only,
+    Actor, FindAddressError, KnownWorkspace, KnownWorkspaces, ListError, MailStore, Only, Reaches,
     ReadError, Reference, Says, SendError, SendMessage,
 };
 
@@ -194,7 +194,12 @@ async fn mail_to_a_name_that_nobody_has_now_reaches_nobody() {
             ),
             "{before}: {refused:?}"
         );
-        assert_eq!(mail.send(agent(API), first).await, sent, "{before}");
+        // The first answer, with what became of its recipient since.
+        let mut again = sent.unwrap();
+        if before == "ended" {
+            again.reaches = Reaches::SessionEnded(MAIN.parse().unwrap());
+        }
+        assert_eq!(mail.send(agent(API), first).await, Ok(again), "{before}");
         let book = mail.store.book().await.unwrap().unwrap();
         assert_eq!(book.last.get(), 1, "{before}: nothing more was sent");
         if before != "ended" {

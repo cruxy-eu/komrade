@@ -235,7 +235,9 @@ impl SessionsContext for Told {
         Ok(terminal)
     }
 
-    async fn addresses(&self) -> Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError> {
+    async fn addresses(
+        &self,
+    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
         Ok(BTreeMap::new())
     }
 

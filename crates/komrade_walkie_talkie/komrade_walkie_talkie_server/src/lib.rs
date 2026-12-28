@@ -423,11 +423,20 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend {
+            to,
+            asked,
+            within,
+            reader,
+        } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
+            asked: match asked {
+                Some(asked) => Some(store.mailbox(&asked).await?),
+                None => None,
+            },
             within: match within {
-                Some(id) => store.safehouse(&id).await?,
+                Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,
             },
         })),
@@ -469,7 +478,7 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
             let mut summaries = Vec::with_capacity(ids.len());
             for id in ids {
                 summaries.push(match store.summary(&id).await {
-                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    Ok(Some(summary)) => LoadedSummary::Read(Box::new(summary)),
                     Ok(None) => {
                         tracing::warn!(message = %id, "a message in a mailbox is not there");
                         LoadedSummary::Unreadable { id }
@@ -484,10 +493,10 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
             Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
-        Wanted::Safehouse { named } => {
+        Wanted::Safehouse { named, reader } => {
             let message = match named {
                 Reference::Safehouse(id) => {
-                    let safehouse = store.safehouse(&id).await?;
+                    let safehouse = store.safehouse(&id, &reader).await?;
                     return Ok(Loaded::Safehouse(safehouse.map(Box::new)));
                 }
                 Reference::Message(id) => Some(id),
@@ -496,12 +505,12 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
                     book.map(|MailBook { mark, .. }| komrade_kernel::MessageId::new(mark, number))
                 }
             };
-            let message = match message {
-                Some(id) => store.message(&id).await?,
+            let safehouse = match message {
+                Some(id) => store.safehouse_of(&id, &reader).await?,
                 None => None,
             };
-            let safehouse = match message {
-                Some(message) => store.safehouse(&message.safehouse).await?,
+            let safehouse = match safehouse {
+                Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,
             };
             Loaded::Safehouse(safehouse.map(Box::new))

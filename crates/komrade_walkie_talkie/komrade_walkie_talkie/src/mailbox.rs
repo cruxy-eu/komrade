@@ -154,6 +154,16 @@ impl Mailbox {
             .retain(|entry| entry.read == Read::Unread || !is_gone(&entry.from));
     }
 
+    /// Nobody waits for an answer to `question` any more. It is still read once.
+    pub(crate) fn close(&mut self, question: &MessageId) {
+        for entry in &mut self.entries {
+            if entry.message == *question && entry.wants == Wants::AnAnswer {
+                entry.wants = Wants::Nothing;
+            }
+        }
+        self.entries.retain(Entry::is_left);
+    }
+
     /// Marks `messages` read, which `request` was handed.
     pub(crate) fn hand_over(&mut self, request: RequestId, messages: Vec<MessageId>) {
         let handed: BTreeSet<_> = messages.iter().collect();
@@ -211,6 +221,29 @@ mod tests {
             ]
         );
         assert_eq!(mailbox.handed_to(&request).unwrap().messages, messages);
+    }
+
+    #[test]
+    fn a_question_that_is_closed_leaves_once_it_was_read() {
+        let entries = vec![
+            entry(1, Read::Read, Wants::AnAnswer),
+            entry(2, Read::Unread, Wants::AnAnswer),
+            entry(3, Read::Unread, Wants::Action),
+        ];
+        let ids: Vec<_> = entries.iter().map(|it| it.message.clone()).collect();
+        let mut mailbox = Mailbox::kept(Holder::Me, entries, Vec::new()).unwrap();
+
+        for id in &ids {
+            mailbox.close(id);
+        }
+
+        assert_eq!(
+            mailbox.entries(),
+            [
+                entry(2, Read::Unread, Wants::Nothing),
+                entry(3, Read::Unread, Wants::Action)
+            ]
+        );
     }
 
     #[test]

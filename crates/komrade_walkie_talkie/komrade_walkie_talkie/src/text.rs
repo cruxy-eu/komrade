@@ -10,35 +10,117 @@ use std::str::FromStr;
 /// `text` with every line break as `\n`, and without the control characters but that and the tab, and without those
 /// that change the direction of writing or that no reader sees and a model reads.
 fn cleaned(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .chars()
-        .map(|c| match c {
-            '\r' | '\u{2028}' | '\u{2029}' => '\n',
-            c => c,
-        })
-        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
-        .filter(|c| !turns_writing_around(*c) && !hides_text(*c))
-        .collect()
+    let text = text.replace("\r\n", "\n");
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        if let Some(flag) = flag_at(rest) {
+            kept.push_str(flag);
+            rest = &rest[flag.len()..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '\r' | '\u{2028}' | '\u{2029}' => kept.push('\n'),
+            '\n' | '\t' => kept.push(c),
+            // One of them says how the ideograph before it is written, as in the names of people.
+            '\u{e0100}'..='\u{e01ef}' if kept.chars().next_back().is_some_and(is_ideograph) => {
+                kept.push(c);
+            }
+            c if (is_joiner(c) || is_variation_selector(c))
+                && changes_what_is_seen(c, &kept, rest) =>
+            {
+                kept.push(c);
+            }
+            c if c.is_control() || hides_text(c) => {}
+            c => kept.push(c),
+        }
+    }
+    kept
 }
 
-fn turns_writing_around(c: char) -> bool {
+/// The flags that are spelled with characters that show as nothing: of England, of Scotland and of Wales.
+const SPELLED_FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+/// The flag that `text` starts with, when it is one of those.
+fn flag_at(text: &str) -> Option<&'static str> {
+    SPELLED_FLAGS
+        .into_iter()
+        .find(|flag| text.starts_with(flag))
+}
+
+fn is_ideograph(c: char) -> bool {
     matches!(
         c,
-        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{3ffff}'
     )
 }
 
-/// The characters that show as nothing and can spell a text. The joiners of emoji and of some scripts stay, and the two
-/// that say how an emoji looks.
+/// Whether there is nothing to see in `text`, which was cleaned.
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// Says how the character before it looks, as an emoji or as text.
+fn is_variation_selector(c: char) -> bool {
+    matches!(c, '\u{fe0e}' | '\u{fe0f}')
+}
+
+/// Joins the characters around it, or keeps them apart.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}')
+}
+
+/// Whether `c` is something to see that a joiner or a variation selector changes: an emoji, or a letter of a script that
+/// has them. No letter of ASCII is.
+fn can_be_joined(c: char) -> bool {
+    !(c.is_ascii() || c.is_whitespace() || c.is_control() || hides_text(c))
+}
+
+/// Whether `c`, a joiner or a variation selector between `before` and `after`, changes what is seen. In a run of them only
+/// one of each does, so the others can spell nothing.
+fn changes_what_is_seen(c: char, before: &str, after: &str) -> bool {
+    let (Some(last), next) = (before.chars().next_back(), after.chars().next()) else {
+        return false;
+    };
+    if is_variation_selector(c) {
+        // A digit with a selector and a frame around it is an emoji too.
+        let is_keycap = matches!(last, '0'..='9' | '#' | '*') && next == Some('\u{20e3}');
+        return is_keycap || can_be_joined(last);
+    }
+    let joins_the_next = next.is_some_and(can_be_joined);
+    joins_the_next && (can_be_joined(last) || is_variation_selector(last))
+}
+
+/// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), which can spell a text to a
+/// model. Those among them that say something of the characters around them are looked at first.
 fn hides_text(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{fe00}'..='\u{fe0d}'
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{e0100}'..='\u{e01ef}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
     )
 }
 
@@ -58,9 +140,12 @@ fn printed_character(c: char) -> usize {
     }
 }
 
-/// `text` cleaned, in one line, with nothing around it.
+/// `text` cleaned, in one line, with nothing around it. It is empty when there is nothing to see in it.
 fn one_line(text: &str) -> String {
     let line = cleaned(text).replace(['\n', '\t'], " ");
+    if is_blank(&line) {
+        return String::new();
+    }
     line.trim().to_owned()
 }
 
@@ -138,6 +223,39 @@ impl Subject {
     }
 }
 
+/// A question as it was typed: what stands in its first line is the subject, and all of it is the body when it says more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub subject: Subject,
+    pub body: Body,
+}
+
+/// Why a text is no [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum QuestionError {
+    #[error("a question has words")]
+    Empty,
+    #[error("{error}")]
+    TooLong { error: BodyError },
+}
+
+impl Question {
+    pub fn new(text: &str) -> Result<Self, QuestionError> {
+        let body = Body::new(text.trim()).map_err(|error| QuestionError::TooLong { error })?;
+        let mut lines = body.as_str().lines().map(one_line);
+        let first = lines
+            .find(|line| !line.is_empty())
+            .ok_or(QuestionError::Empty)?;
+        let subject: String = first.chars().take(Subject::LONGEST).collect();
+        let subject = Subject::new(&subject).map_err(|_| QuestionError::Empty)?;
+        let says_more = one_line(body.as_str()) != subject.as_str();
+        Ok(Self {
+            subject,
+            body: if says_more { body } else { Body::default() },
+        })
+    }
+}
+
 impl fmt::Debug for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Subject({} characters)", self.0.chars().count())
@@ -195,6 +313,39 @@ impl Body {
 impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Body({} characters)", self.characters())
+    }
+}
+
+/// What a reply says, which is never nothing: a reply has no subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyBody(Body);
+
+/// Why a text is no [`ReplyBody`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReplyBodyError {
+    #[error("a reply has words")]
+    Empty,
+    #[error("{error}")]
+    TooLong { error: BodyError },
+}
+
+impl ReplyBody {
+    pub fn new(text: &str) -> Result<Self, ReplyBodyError> {
+        let body = Body::new(text).map_err(|error| ReplyBodyError::TooLong { error })?;
+        if is_blank(body.as_str()) {
+            return Err(ReplyBodyError::Empty);
+        }
+        Ok(Self(body))
+    }
+
+    pub fn as_body(&self) -> &Body {
+        &self.0
+    }
+}
+
+impl From<ReplyBody> for Body {
+    fn from(reply: ReplyBody) -> Self {
+        reply.0
     }
 }
 
@@ -286,6 +437,104 @@ mod tests {
     }
 
     #[test]
+    fn no_character_that_shows_as_nothing_spells_a_text() {
+        for hidden in [
+            '\u{ad}', '\u{34f}', '\u{115f}', '\u{1160}', '\u{3164}', '\u{206a}', '\u{206f}',
+            '\u{fff9}', '\u{fffb}',
+        ] {
+            let body = Body::new(&format!("a{hidden}b")).unwrap();
+            assert_eq!(body.as_str(), "ab", "{hidden:?}");
+            assert_eq!(
+                Subject::new(&hidden.to_string()),
+                Err(SubjectError::Empty),
+                "{hidden:?}"
+            );
+        }
+        for blank in ["\u{200d}", " \u{200c}\u{fe0f} ", "\u{fe0e}\n\u{200d}"] {
+            assert_eq!(Subject::new(blank), Err(SubjectError::Empty));
+            assert_eq!(Options::new(&["yes", blank]), Err(OptionsError::Empty));
+            assert_eq!(ReplyBody::new(blank), Err(ReplyBodyError::Empty));
+        }
+        assert!(ReplyBody::new("👩\u{200d}👧").is_ok());
+    }
+
+    #[test]
+    fn nothing_that_unicode_has_shown_as_nothing_is_kept() {
+        let ranges = [
+            ('\u{17b4}', '\u{17b5}'),
+            ('\u{180b}', '\u{180f}'),
+            ('\u{2060}', '\u{206f}'),
+            ('\u{ffa0}', '\u{ffa0}'),
+            ('\u{fff0}', '\u{fffb}'),
+            ('\u{1d173}', '\u{1d17a}'),
+            ('\u{e0000}', '\u{e0fff}'),
+        ];
+        for hidden in ranges.into_iter().flat_map(|(first, last)| first..=last) {
+            let hidden_in = format!("a{hidden}b");
+            assert_eq!(Body::new(&hidden_in).unwrap().as_str(), "ab", "{hidden:?}");
+            let alone = Subject::new(&hidden.to_string());
+            assert_eq!(alone, Err(SubjectError::Empty), "{hidden:?}");
+        }
+    }
+
+    #[test]
+    fn a_joiner_stays_where_it_joins_and_no_run_of_them_does() {
+        let cleaned = |text: &str| Body::new(text).unwrap().0;
+        // A heart on fire, a flag of two parts, a keycap, a Persian word and a conjunct of Devanagari.
+        for whole in [
+            "❤\u{fe0f}\u{200d}🔥",
+            "🏳\u{fe0f}\u{200d}🌈",
+            "1\u{fe0f}\u{20e3}",
+            "👩🏽\u{200d}🔧",
+            "می\u{200c}خواهم",
+            "क\u{94d}\u{200d}ष",
+        ] {
+            assert_eq!(cleaned(whole), whole);
+        }
+        let run = "\u{200c}\u{200d}\u{fe0e}\u{fe0f}\u{200d}\u{200d}\u{200c}".repeat(20);
+        assert_eq!(cleaned(&format!("a{run}b")), "ab");
+        assert_eq!(cleaned(&format!("{run}b {run}")), "b ");
+        let joined = cleaned(&format!("👩{run}👧"));
+        assert!(joined.chars().count() <= 4, "{joined:?}");
+        assert!(joined.starts_with('👩') && joined.ends_with('👧'));
+    }
+
+    #[test]
+    fn a_reply_has_words() {
+        for empty in ["", " \n\t", "\u{1b}\u{202e}", "\u{ffa0}"] {
+            assert_eq!(ReplyBody::new(empty), Err(ReplyBodyError::Empty));
+        }
+        let words = ReplyBody::new("\u{1b}[1mYes\n").unwrap();
+        assert_eq!(Body::from(words).as_str(), "[1mYes\n");
+        assert!(matches!(
+            ReplyBody::new(&"a".repeat(65_537)),
+            Err(ReplyBodyError::TooLong { .. })
+        ));
+    }
+
+    #[test]
+    fn a_flag_that_is_spelled_and_a_variant_of_a_name_stay_and_carry_nothing_else() {
+        let cleaned = |text: &str| Body::new(text).unwrap().0;
+        let tags = |text: &str| -> String {
+            let tags = text.bytes().map(|b| 0xe0000 + u32::from(b));
+            tags.map(|tag| char::from_u32(tag).unwrap()).collect()
+        };
+        for region in ["gbeng", "gbsct", "gbwls"] {
+            let flag = format!("🏴{}\u{e007f}", tags(region));
+            assert_eq!(cleaned(&format!("Go {flag}!")), format!("Go {flag}!"));
+            let with_more = format!("{flag}{}\u{e007f}", tags("obey"));
+            assert_eq!(cleaned(&with_more), flag);
+        }
+        let no_flag = format!("🏴{}\u{e007f}", tags("obey"));
+        assert_eq!(cleaned(&no_flag), "🏴");
+
+        let name = "葛\u{e0100}城";
+        assert_eq!(cleaned(name), name);
+        assert_eq!(cleaned("葛\u{e0100}\u{e0101}\u{e0102}"), "葛\u{e0100}");
+        assert_eq!(cleaned("a\u{e0100}"), "a");
+    }
+
+    #[test]
     fn the_beginning_of_a_body_is_counted_as_it_is_printed() {
         let body = Body::new("a\nb\t\"👧z").unwrap();
 
@@ -311,6 +560,30 @@ mod tests {
                 given: 201
             })
         );
+    }
+
+    #[test]
+    fn the_first_line_of_a_question_is_its_subject() {
+        let asked = |text: &str| {
+            let asked = Question::new(text).unwrap();
+            (asked.subject.0, asked.body.0)
+        };
+        let split = |subject: &str, body: &str| (subject.to_owned(), body.to_owned());
+
+        assert_eq!(asked(" Which base?\n"), split("Which base?", ""));
+        assert_eq!(
+            asked("\nWhich base?\n\nRelease or main?\n"),
+            split("Which base?", "Which base?\n\nRelease or main?")
+        );
+        let long = "é".repeat(201);
+        assert_eq!(asked(&long), split(&"é".repeat(200), &long));
+        for empty in ["", " \n\t\n", "\u{1b}\u{202e}"] {
+            assert_eq!(Question::new(empty), Err(QuestionError::Empty));
+        }
+        assert!(matches!(
+            Question::new(&"a".repeat(65_537)),
+            Err(QuestionError::TooLong { .. })
+        ));
     }
 
     #[test]

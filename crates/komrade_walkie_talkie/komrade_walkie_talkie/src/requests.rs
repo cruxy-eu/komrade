@@ -12,7 +12,7 @@ use komrade_kernel::{
 use crate::addresses::FindAddressError;
 use crate::contracts::KeptSafehouse;
 use crate::message::{Message, MessageSummary, Says};
-use crate::text::{Body, RequestId, Subject};
+use crate::text::{Body, Options, Question, ReplyBody, RequestId, Subject};
 
 /// Who asks, as it was proven.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,9 @@ pub enum Actor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Send(Box<SendMessage>),
+    /// Sends a question as an agent asks it.
+    Ask(Box<AskQuestion>),
+    Reply(Box<ReplyToMessage>),
     Check(CheckMail),
     List(ListSafehouses),
     Read(Reference),
@@ -59,6 +62,58 @@ pub struct SendMessage {
     pub within: Option<SafehouseId>,
 }
 
+/// Asks somebody something, in a safehouse of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskQuestion {
+    pub request: RequestId,
+    pub to: String,
+    pub question: Question,
+    pub options: Option<Options>,
+}
+
+/// Replies to a message, which goes to whoever is at the other end of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyToMessage {
+    pub request: RequestId,
+    pub message: MessageReference,
+    pub body: ReplyBody,
+}
+
+/// What names a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessageReference {
+    Id(MessageId),
+    /// The number of a message of this daemon.
+    Number(NonZeroU64),
+}
+
+impl MessageReference {
+    pub(crate) fn names(&self, id: &MessageId) -> bool {
+        match self {
+            Self::Id(named) => named == id,
+            Self::Number(number) => *number == id.number(),
+        }
+    }
+}
+
+impl From<MessageReference> for Reference {
+    fn from(message: MessageReference) -> Self {
+        match message {
+            MessageReference::Id(id) => Self::Message(id),
+            MessageReference::Number(number) => Self::Number(number),
+        }
+    }
+}
+
+impl fmt::Display for MessageReference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Id(id) => id.fmt(f),
+            Self::Number(number) => number.fmt(f),
+        }
+    }
+}
+
 /// A message that was kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
@@ -67,6 +122,8 @@ pub struct Sent {
     /// Whom it is for, in full.
     pub to: Address,
     pub reaches: Reaches,
+    /// The question that it closes, as the first answer to it.
+    pub closes: Option<MessageId>,
 }
 
 /// Who reads a message that was sent.
@@ -74,6 +131,10 @@ pub struct Sent {
 pub enum Reaches {
     Me,
     Session(SessionAddress),
+    /// The session that it is for ended, so I alone can read it.
+    SessionEnded(SessionAddress),
+    /// The session that it is for has no address now, and reads its mail once it has one again.
+    SessionWithoutAddress(SessionAddress),
     /// It is for a workspace, in which no session gets its mail.
     NobodyYet,
 }
@@ -83,10 +144,16 @@ pub enum Reaches {
 pub enum SendError {
     #[error("this session is in no workspace, so it has no address and sends no mail")]
     NoAddress,
+    /// A question of mine is sent as any other message.
+    #[error("only an agent asks: the user sends a question")]
+    NotASession,
     #[error("{error}")]
     Address { error: FindAddressError },
     #[error("which addresses there are is not known now: {reason}")]
     AddressesNotKnown { reason: String },
+    /// Also when the sender did not send or receive it.
+    #[error("you have no message `{message}`")]
+    NoSuchMessage { message: MessageReference },
     #[error("`{address}` is your own address")]
     ToYourself { address: Address },
     /// Also when the sender is not in it.
@@ -118,6 +185,12 @@ pub enum SendError {
     /// It may have been sent by an earlier try.
     #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
     EarlierNotRead { request: RequestId, reason: String },
+    /// An earlier try sent something, and what that was cannot be read any more. The same request never finds out.
+    #[error("a message was sent with the request `{request}` before, and is damaged: {reason}")]
+    EarlierDamaged { request: RequestId, reason: String },
+    /// Something that it goes by is damaged, so nothing was sent, and nothing will be the next time.
+    #[error("mail that this one goes by is damaged: {reason}")]
+    NotRead { reason: String },
 }
 
 /// Hands over the unread mail of whoever asks.
@@ -141,8 +214,10 @@ pub struct CheckedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<HandedMessage>,
-    /// Those that are there and that this build cannot read. They stay unread.
+    /// The first ones that are there and that this build cannot read. They stay unread.
     pub unreadable: Vec<MessageId>,
+    /// How many more of those there were among the mail that this check came to.
+    pub more_unreadable: usize,
     /// How many more are unread.
     pub left: usize,
     /// Why the messages stay unread, when that could not be kept. They come again.

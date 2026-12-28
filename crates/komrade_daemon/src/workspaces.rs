@@ -253,10 +253,10 @@ pub(crate) trait ServedSessions: Send + Sync {
         places: BTreeMap<PathBuf, Place>,
     ) -> Answered<'a, Result<Vec<SessionOfWorkspace>, ListSessionsError>>;
 
-    /// The address of each session that has one, with its ID.
+    /// Each session that is kept, by its ID, with the address that it has now, when it has one.
     fn addresses(
         &self,
-    ) -> Answered<'_, Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError>>;
+    ) -> Answered<'_, Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError>>;
 
     /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
@@ -277,7 +277,7 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
 
     fn addresses(
         &self,
-    ) -> Answered<'_, Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError>> {
+    ) -> Answered<'_, Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError>> {
         Box::pin(self.addresses())
     }
 

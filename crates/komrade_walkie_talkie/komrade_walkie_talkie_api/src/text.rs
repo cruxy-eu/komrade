@@ -91,3 +91,53 @@ impl fmt::Display for MailReference {
         }
     }
 }
+
+/// What names a message: `msg-7f3a9c-815`, or its number at the daemon that is asked, `815`. With `serde` it is that text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum MessageReference {
+    Id(MessageId),
+    Number(NonZeroU64),
+}
+
+/// Why a text names no message.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{text}` names no message: one is named as `msg-7f3a9c-815`, or by its number, as `815`")]
+pub struct MessageReferenceError {
+    pub text: String,
+}
+
+impl FromStr for MessageReference {
+    type Err = MessageReferenceError;
+
+    fn from_str(text: &str) -> Result<Self, MessageReferenceError> {
+        let id = text.parse().ok().map(Self::Id);
+        let number = || text.parse().ok().map(Self::Number);
+        id.or_else(number).ok_or_else(|| MessageReferenceError {
+            text: text.to_owned(),
+        })
+    }
+}
+
+impl TryFrom<String> for MessageReference {
+    type Error = MessageReferenceError;
+
+    fn try_from(text: String) -> Result<Self, MessageReferenceError> {
+        text.parse()
+    }
+}
+
+impl From<MessageReference> for String {
+    fn from(reference: MessageReference) -> Self {
+        reference.to_string()
+    }
+}
+
+impl fmt::Display for MessageReference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Id(id) => id.fmt(f),
+            Self::Number(number) => number.fmt(f),
+        }
+    }
+}

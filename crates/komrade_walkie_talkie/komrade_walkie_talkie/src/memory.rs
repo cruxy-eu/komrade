@@ -10,7 +10,7 @@ use crate::contracts::{
     MailStoreError,
 };
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Message, MessageSummary, Safehouse, Writer};
+use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::text::RequestId;
 
 /// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
@@ -104,15 +104,31 @@ impl MailStore for MemoryMailStore {
         Ok(message.as_ref().map(MessageSummary::from))
     }
 
-    async fn safehouse(&self, id: &SafehouseId) -> Result<Option<Safehouse>, MailStoreError> {
+    async fn safehouse_of(
+        &self,
+        id: &MessageId,
+        reader: &Reader,
+    ) -> Result<Option<SafehouseId>, MailStoreError> {
+        let mail = self.mail();
+        let message = mail.messages.iter().find(|it| it.id == *id);
+        let seen = message.filter(|it| reader.sees(it));
+        Ok(seen.map(|it| it.safehouse.clone()))
+    }
+
+    async fn safehouse(
+        &self,
+        id: &SafehouseId,
+        reader: &Reader,
+    ) -> Result<Option<Safehouse>, MailStoreError> {
         let messages = {
             let mail = self.mail();
-            let messages = mail.safehouse(id).into_iter().map(|it| mail.read(it));
+            let messages = mail.safehouse(id);
+            if !messages.iter().any(|it| reader.sees(it)) {
+                return Ok(None);
+            }
+            let messages = messages.into_iter().map(|it| mail.read(it));
             messages.collect::<Result<Vec<_>, _>>()?
         };
-        if messages.is_empty() {
-            return Ok(None);
-        }
         let safehouse = Safehouse::new(messages);
         safehouse
             .map(Some)
@@ -166,15 +182,17 @@ impl MailStore for MemoryMailStore {
             .filter(|(_, messages)| messages.iter().any(|it| is_of(it, &filter.of)))
             .map(|(newest, messages)| {
                 let id = newest.safehouse.clone();
-                if [&newest.id, &messages[0].id]
-                    .iter()
-                    .any(|it| mail.unreadable.contains(it))
-                {
+                let first = messages[0];
+                let is_damaged = |it: &Message| mail.unreadable.contains(&it.id);
+                let subject = first.subject.clone().filter(|_| !is_damaged(first));
+                let Some(subject) = subject.filter(|_| !is_damaged(newest)) else {
                     return InList::Unreadable { id };
-                }
+                };
                 InList::Safehouse(KeptSafehouse {
                     id,
-                    subject: messages[0].subject.clone(),
+                    subject,
+                    opened_by: first.by.clone(),
+                    opened_from: first.from.clone(),
                     with: messages
                         .iter()
                         .flat_map(|it| [it.from.clone(), it.to.clone()])

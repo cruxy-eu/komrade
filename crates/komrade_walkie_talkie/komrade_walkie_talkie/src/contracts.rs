@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Message, MessageSummary, Safehouse, Writer};
+use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::text::{RequestId, Subject};
 
 /// What the IDs of the messages of a daemon are made from.
@@ -77,7 +77,12 @@ pub enum Among {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptSafehouse {
     pub id: SafehouseId,
+    /// That of its first message.
     pub subject: Subject,
+    /// Who wrote that message, and so the subject.
+    pub opened_by: Writer,
+    /// What they were called then.
+    pub opened_from: Address,
     /// Everybody who sent or received a message in it.
     pub with: BTreeSet<Address>,
     pub messages: usize,
@@ -111,10 +116,23 @@ pub trait MailStore: Send + Sync {
         id: &MessageId,
     ) -> impl Future<Output = Result<Option<MessageSummary>, MailStoreError>> + Send;
 
-    /// The safehouse with every message in it. One of which a message cannot be read is an error.
+    /// The safehouse of the message `id`, when `reader` sees that message. Whose a message is, is known also of one that
+    /// cannot be read, so whoever does not see it never learns that it is there.
+    fn safehouse_of(
+        &self,
+        id: &MessageId,
+        reader: &Reader,
+    ) -> impl Future<Output = Result<Option<SafehouseId>, MailStoreError>> + Send;
+
+    /// The safehouse with every message in it, when `reader` sees one of them, also one that cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// [`MailStoreError::Unreadable`] when a message in it cannot be read.
     fn safehouse(
         &self,
         id: &SafehouseId,
+        reader: &Reader,
     ) -> impl Future<Output = Result<Option<Safehouse>, MailStoreError>> + Send;
 
     /// What `by` sent with `request`, when they did, whatever their address was.
