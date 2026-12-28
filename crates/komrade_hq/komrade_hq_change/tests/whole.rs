@@ -6,8 +6,8 @@ use std::sync::Arc;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, Layout, Part, Subject,
-    WholeDiff, WholeRow, fixtures,
+    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, HEAD_ROWS, Layout, Part,
+    StuckHead, Subject, WholeDiff, WholeRow, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom, ZoomError};
 
@@ -46,15 +46,15 @@ diff --git a/src/greeting.rs b/src/greeting.rs
 +    goodbye()
 ";
 
-/// How many rows a file of the large change takes: its head, five hunks each under its header, and the gap after
-/// it. A hunk keeps 3 lines on each side, and removes 8 lines and adds 12, in one column one row each, and in two
+/// How many rows a file of the large change takes: its head, and five hunks each under its header.
+/// A hunk keeps 3 lines on each side, and removes 8 lines and adds 12, in one column one row each, and in two
 /// side by side.
-const LARGE_FILE_UNIFIED: usize = 1 + 5 * (1 + 3 + 8 + 12 + 3) + 1;
-const LARGE_FILE_SPLIT: usize = 1 + 5 * (1 + 3 + 12 + 3) + 1;
+const LARGE_FILE_UNIFIED: usize = HEAD_ROWS + 5 * (1 + 3 + 8 + 12 + 3);
+const LARGE_FILE_SPLIT: usize = HEAD_ROWS + 5 * (1 + 3 + 12 + 3);
 
-/// How many files of the large change are lockfiles, which start collapsed: a head, a note and a gap.
+/// How many files of the large change are lockfiles, which start collapsed: a head and a note.
 const LARGE_LOCKFILES: usize = fixtures::LARGE_FILES / 50;
-const COLLAPSED_FILE: usize = 3;
+const COLLAPSED_FILE: usize = HEAD_ROWS + 1;
 
 /// How many rows of code a window shows at most: a tall window of rows of 20 points.
 const ROWS_IN_SIGHT: usize = 60;
@@ -166,14 +166,15 @@ fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_sh
         rows(&whole),
         [
             row(README, Part::Head),
+            row(README, Part::Head),
             // The header of its hunk, its removed line and its added one.
             row(README, Part::Line(0)),
             row(README, Part::Line(1)),
             row(README, Part::Line(2)),
-            row(README, Part::Gap),
+            row(LOCKFILE, Part::Head),
             row(LOCKFILE, Part::Head),
             row(LOCKFILE, Part::Note),
-            row(LOCKFILE, Part::Gap),
+            row(GREETING, Part::Head),
             row(GREETING, Part::Head),
             row(GREETING, Part::Line(0)),
             row(GREETING, Part::Line(1)),
@@ -184,11 +185,67 @@ fn every_file_follows_the_one_before_each_under_its_head_and_a_collapsed_file_sh
             row(GREETING, Part::Line(6)),
             row(GREETING, Part::Line(7)),
             row(GREETING, Part::Line(8)),
-            row(GREETING, Part::Gap),
         ]
     );
     assert_eq!(whole.count(), 3);
     assert_eq!(whole.head(1).expect("the lockfile").fold, Fold::Collapsed);
+}
+
+/// How high a line is here.
+const LINE: f32 = 20.;
+
+#[test]
+fn the_head_of_the_file_at_the_top_stays_there_until_the_next_one_pushes_it_out() {
+    let whole = whole(&showing_every_file(small()));
+    // The readme has rows 0 to 4, the lockfile 5 to 7, and the greeting 8 to 18.
+    for (scrolled, file, top) in [
+        (0., 0, 0.),
+        (30., 0, 30.),
+        (60., 0, 60.),
+        (70., 0, 60.),
+        (99., 0, 60.),
+        (100., 1, 100.),
+        (130., 1, 120.),
+        (160., 2, 160.),
+        (300., 2, 300.),
+        (350., 2, 340.),
+    ] {
+        let stuck = whole.stuck_head(scrolled, LINE);
+        assert_eq!(stuck, Some(StuckHead { file, top }), "at {scrolled}");
+    }
+    assert_eq!(whole.stuck_head(380., LINE), None, "past the end");
+}
+
+#[test]
+fn the_first_line_that_i_see_under_the_head_at_the_top_stays_where_it_is() {
+    let before = whole(&showing_every_file(small()));
+    let longer = PATCH.replace(
+        "@@ -4,3 +4,4 @@ fn greeting() -> String {\n     let name = \"world\";\n",
+        "@@ -4,3 +4,6 @@ fn greeting() -> String {\n     let name = \"world\";\n+    // One.\n+    // Two.\n",
+    );
+    assert_ne!(longer, PATCH);
+    let after = whole(&showing_every_file(with_patch(&longer)));
+
+    // The head hides `let name` and the line under it, and the two new lines come between those and what I see.
+    assert_eq!(before.row(11).and_then(WholeRow::part), Some(Part::Line(1)));
+    assert_eq!(after.scrolled_from(&before, 220., LINE), 260.);
+    assert_eq!(after.scrolled_from(&before, 225., LINE), 265.);
+    // Nothing is hidden while the head is where it belongs.
+    assert_eq!(after.scrolled_from(&before, 160., LINE), 160.);
+}
+
+#[test]
+fn what_comes_for_a_file_that_is_gone_goes_to_the_top() {
+    let before = whole(&showing_every_file(small()));
+    let from = PATCH.find("diff --git a/Cargo.lock").expect("the lockfile");
+    let to = PATCH.find("diff --git a/src").expect("the greeting");
+    let without = format!("{}{}", &PATCH[..from], &PATCH[to..]);
+    let after = whole(&showing_every_file(with_patch(&without)));
+
+    let greeting = LINE * after.first_row(1).expect("the greeting") as f32;
+    assert_eq!(after.scrolled_from(&before, 110., LINE), greeting);
+    // The head of the greeting was in sight already, 30 points under the top.
+    assert_eq!(after.scrolled_from(&before, 130., LINE), greeting - 30.);
 }
 
 #[test]
@@ -345,7 +402,7 @@ fn a_click_on_the_head_of_a_file_below_folds_it_and_the_code_stays_and_x_folds_t
         opened.jump().row,
         opened.first_row(1).expect("the lockfile")
     );
-    assert_eq!(rows(&opened)[6], (LOCKFILE.to_owned(), Part::Line(0)));
+    assert_eq!(rows(&opened)[7], (LOCKFILE.to_owned(), Part::Line(0)));
 }
 
 #[test]

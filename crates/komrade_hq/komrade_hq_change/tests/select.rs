@@ -6,8 +6,8 @@ use std::time::Instant;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, CodePoint, DiffScope, DiffStyle, FilesView, Gesture, Part, Press, Side, Subject,
-    fixtures,
+    Code, CodePoint, DiffScope, DiffStyle, FilesView, Gesture, HEAD_ROWS, Part, Press, Side,
+    Subject, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom};
 
@@ -370,8 +370,8 @@ fn among_every_file_a_selection_runs_over_the_heads_of_files_and_a_collapsed_fil
     let Code::Whole(whole) = &files(&change).code else {
         panic!("every file");
     };
-    let readme_removed = whole.first_row(0).expect("the readme") + 2;
-    let name = whole.first_row(2).expect("the greeting") + 2;
+    let readme_removed = whole.first_row(0).expect("the readme") + HEAD_ROWS + 1;
+    let name = whole.first_row(2).expect("the greeting") + HEAD_ROWS + 1;
     assert_eq!(
         whole.row(name).and_then(|row| row.part()),
         Some(Part::Line(1)),

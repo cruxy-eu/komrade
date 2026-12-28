@@ -149,14 +149,24 @@ enum Selection {
 
 /// The lines a file or a change gains and loses: `+86 −12`. A side with no line is left out.
 pub(super) fn lines(added: u32, removed: u32, theme: &Theme) -> Div {
+    let some = |lines: u32| (lines > 0).then_some(lines);
+    counts(some(added), some(removed), theme)
+}
+
+/// The same with both sides, also one with no line: `+5 −0`.
+pub(super) fn lines_of_both_sides(added: u32, removed: u32, theme: &Theme) -> Div {
+    counts(Some(added), Some(removed), theme)
+}
+
+fn counts(added: Option<u32>, removed: Option<u32>, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_none()
         .gap(px(6.))
         .font_family(theme.mono.clone())
         .text_size(px(11.))
-        .children((added > 0).then(|| div().text_color(theme.green).child(words::added(added))))
-        .children((removed > 0).then(|| div().text_color(theme.red).child(words::removed(removed))))
+        .children(added.map(|lines| div().text_color(theme.green).child(words::added(lines))))
+        .children(removed.map(|lines| div().text_color(theme.red).child(words::removed(lines))))
 }
 
 /// A row that stands in `behind` from the start of a folder that is as deep as it is.
