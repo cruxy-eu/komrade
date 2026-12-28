@@ -67,8 +67,14 @@ fn message(patch: &str, head: &str) -> ChangeMessage {
     fixture.message
 }
 
-/// A window that shows `scope` in `style`, at `notes.txt`.
+/// A window that shows `scope` in `style`, at `notes.txt` of [`PATCH`].
 fn showing(scope: DiffScope, style: DiffStyle) -> ChangeState {
+    showing_what_does(PATCH, scope, style)
+}
+
+/// A window that shows `scope` in `style`, at `notes.txt` of a change that does `patch`. Other files at the same head are
+/// not taken in, so a test of another patch starts here.
+fn showing_what_does(patch: &str, scope: DiffScope, style: DiffStyle) -> ChangeState {
     let mut change = ChangeState::with_options(ChangeOptions {
         scope,
         ..ChangeOptions::default()
@@ -77,7 +83,7 @@ fn showing(scope: DiffScope, style: DiffStyle) -> ChangeState {
         subject: Subject::one(RowId::new("worktree:/work/notes"), change_of()),
         by: SelectedBy::Me,
     });
-    says(&mut change, message(PATCH, "1111"));
+    says(&mut change, message(patch, "1111"));
     command(&mut change, ChangeCommand::LayOut { style });
     go_to(&mut change, NOTES);
     change
@@ -458,8 +464,7 @@ fn a_file_that_the_change_made_or_deleted_says_that_its_diff_is_all_there_is() {
 fn what_i_see_stays_when_two_files_open_before_one_frame() {
     let of_notes = &PATCH[..PATCH.find("diff --git a/made").expect("another file")];
     let two = [of_notes, &of_notes.replace(NOTES, OTHER)].concat();
-    let mut change = showing(DiffScope::AllFiles, DiffStyle::Unified);
-    says(&mut change, message(&two, "1111"));
+    let mut change = showing_what_does(&two, DiffScope::AllFiles, DiffStyle::Unified);
     let diff = drawn(&change);
     let start = row_in(&diff, OTHER, 30) as f32 * LINE;
 
@@ -546,8 +551,7 @@ diff --git a/notes.txt b/notes.txt
 index 1111111..2222222 100644
 Binary files a/notes.txt and b/notes.txt differ
 ";
-    let mut change = one_file();
-    says(&mut change, message(binary, "1111"));
+    let mut change = showing_what_does(binary, DiffScope::OneFile, DiffStyle::Unified);
     command(&mut change, ChangeCommand::ToggleWhole);
 
     let said = toast(answers(&mut change, "1111", Ok(text())));
@@ -629,8 +633,7 @@ fn a_replaced_line_at_the_top_stays_there_in_two_columns() {
         "@@ -30,3 +30,2 @@ section\n line 30\n-line gone\n",
     );
     assert_ne!(patch, PATCH);
-    let mut change = one_file();
-    says(&mut change, message(&patch, "1111"));
+    let mut change = showing_what_does(&patch, DiffScope::OneFile, DiffStyle::Unified);
     let diff = drawn(&change);
     // The removed line stands above the one that replaced it.
     let start = (row_of(&diff, 10) - 1) as f32 * LINE;

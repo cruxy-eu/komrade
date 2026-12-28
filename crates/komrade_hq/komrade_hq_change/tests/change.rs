@@ -532,7 +532,7 @@ fn caps(change: &ChangeState) -> Vec<String> {
 }
 
 /// What can be done with a file at the root whose code is at its size and has nothing selected.
-const AT_THE_ROOT: [&str; 7] = ["⌥F", "X", "⌥A", "", "⌘+", "⌘−", "⌘A"];
+const AT_THE_ROOT: [&str; 8] = ["⌥F", "X", "W", "⌥A", "", "⌘+", "⌘−", "⌘A"];
 
 #[test]
 fn the_commands_are_offered_while_the_shown_row_has_files() {
