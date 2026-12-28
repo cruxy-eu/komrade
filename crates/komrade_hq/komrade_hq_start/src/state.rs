@@ -1271,6 +1271,7 @@ impl StartState {
             }
             StartCommand::Type { field, text } => {
                 if let Some(form) = &mut dialog.form {
+                    let was_empty = form.input.trim().is_empty();
                     let typed = match field {
                         Field::Name => &mut form.name,
                         Field::Branch => &mut form.branch,
@@ -1281,7 +1282,7 @@ impl StartState {
                         dialog.problem = None;
                     }
                     // An emptied field is a fresh start: what I went to was about other words.
-                    if form.input.trim().is_empty() {
+                    if !was_empty && form.input.trim().is_empty() {
                         dialog.proposed = None;
                     }
                 }

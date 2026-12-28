@@ -991,6 +991,31 @@ fn an_item_that_i_went_to_is_forgotten_once_i_empty_the_field() {
 }
 
 #[test]
+fn with_a_name_alone_the_line_that_i_went_to_stays_and_no_line_goes_while_i_type() {
+    let mut start = without_proposals();
+    let waits = named(&mut start, "scratch");
+    answer_from_the_fixtures(&mut start, &waits);
+    start.handle(StartInput::Command(StartCommand::Next));
+    let lines = titles(form(&start));
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].starts_with("> "), "{lines:?}");
+
+    assert_eq!(named(&mut start, "scratch "), []);
+    assert_eq!(typed(&mut start, " "), [], "it was empty before");
+    assert_eq!(titles(form(&start)), lines);
+    let makes = form(&start).makes.as_ref().expect("still the one I chose");
+    assert_eq!(makes.workspace, "platform/scratch-2");
+
+    named(&mut start, "scratchy");
+    assert_eq!(titles(form(&start)), lines, "nothing flickers");
+    start.handle(StartInput::Command(StartCommand::Type {
+        field: Field::Branch,
+        text: "fix/scratch".to_owned(),
+    }));
+    assert_eq!(titles(form(&start)), lines, "nothing flickers");
+}
+
+#[test]
 fn the_first_line_stays_too_when_i_went_to_it_and_it_is_an_item() {
     let found = items_under("after a");
     let goes_to_it = |start: &mut StartState| {
