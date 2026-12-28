@@ -2,6 +2,7 @@
 //! the directory I am in. With `--name`, a session of that name in a workspace, and no worktree is made.
 
 use crate::cmd::CmdError;
+use crate::cmd::agent::not_started;
 use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{here, short_id};
@@ -54,7 +55,7 @@ pub struct SessionStartArgs {
 #[tracing::instrument(skip_all)]
 pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
-    let agent = args.agent.told(args.brief);
+    let agent = args.agent.told(args.brief)?;
     if agent.is_some() && args.branch.is_some() {
         bail!(CmdError::failed(
             "An agent starts in a workspace or in the directory you are in, and no branch is made for it: leave out \
@@ -121,7 +122,7 @@ async fn start_named(
         .map_err(|error| daemon.unsent(&error))?;
     match started {
         Ok(session) => Ok(session),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+        Err(refused) => bail!(not_started(&refused)),
     }
 }
 
@@ -249,7 +250,7 @@ mod tests {
             tree: tree_of(vec![workspace("kp/login")]),
             ..Scripted::default()
         });
-        let args = |branch: Option<&str>| SessionStartArgs {
+        let args = |branch: Option<&str>, brief: &str| SessionStartArgs {
             description: vec!["kp/login".to_owned()],
             branch: branch.map(str::to_owned),
             name: None,
@@ -257,14 +258,21 @@ mod tests {
                 agent: Some(AgentCliArg::Claude),
                 model: None,
             },
-            brief: Some("--bg is slow\nfind out why".parse().unwrap()),
+            brief: Some(brief.parse().unwrap()),
             switch: false,
             daemon: daemon.socket(),
         };
 
-        let refused = soon(session_start(args(Some("login")))).await;
-        assert!(refused.unwrap_err().to_string().contains("--branch"));
-        soon(session_start(args(None))).await.unwrap();
+        let brief = "--bg is slow\nfind out why";
+        for (branch, brief, why) in [
+            (Some("login"), brief, "--branch"),
+            (None, "update", "more than one word"),
+        ] {
+            let refused = soon(session_start(args(branch, brief))).await;
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.contains(why), "{refused}");
+        }
+        soon(session_start(args(None, brief))).await.unwrap();
 
         let asked = daemon.asked();
         let [start] = &asked[..] else {

@@ -35,10 +35,10 @@ pub use komrade_sessions_api::{
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,
     Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
-    TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName, TerminalNameError,
-    TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView,
-    Timestamp, Window, WorkToLose, WorkspaceAddress,
+    StartShellError, StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell,
+    StartedTerminal, TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName,
+    TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState,
+    TerminalView, Timestamp, Window, WorkToLose, WorkspaceAddress,
 };
 
 /// What the terminal of a session draws, and why it ended.

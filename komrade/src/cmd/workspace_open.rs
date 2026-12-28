@@ -8,6 +8,7 @@ use komrade_sessions_client::{
 use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 
 use crate::cmd::CmdError;
+use crate::cmd::agent::not_started;
 use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::open::show;
 use crate::cmd::workspace::{WorkspaceArg, named_in};
@@ -72,7 +73,7 @@ pub async fn started_in(
         .map_err(|error| daemon.unsent(&error))?;
     match started {
         Ok(session) => Ok(session),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+        Err(refused) => bail!(not_started(&refused)),
     }
 }
 

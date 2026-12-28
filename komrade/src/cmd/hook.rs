@@ -8,10 +8,12 @@ use clap::{Args, ValueEnum};
 use komrade_agents::AgentCli;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
+use komrade_machine::prelude::Result;
 use komrade_session::{AgentReport, AgentRun, Moment};
 use komrade_sessions_client::{AgentToStart, FirstMessage, ModelName, SessionId};
 
-use crate::cmd::agent::{RUN, SESSION};
+use crate::cmd::CmdError;
+use crate::cmd::agent::{RUN, SESSION, refuse_a_command};
 use crate::cmd::agent_report::{Reports, cli_as_told};
 use crate::cmd::local_daemon::daemon_socket;
 
@@ -46,13 +48,21 @@ pub struct AgentArgs {
 }
 
 impl AgentArgs {
-    /// The agent that is asked for, which is told `message` first.
-    pub fn told(self, message: Option<FirstMessage>) -> Option<AgentToStart> {
-        Some(AgentToStart {
-            cli: cli_as_told(self.agent?.into()),
+    /// The agent that is asked for, which is told `message` first. One that it would not take for a prompt is refused,
+    /// before anything is made for it.
+    pub fn told(self, message: Option<FirstMessage>) -> Result<Option<AgentToStart>, CmdError> {
+        let Some(agent) = self.agent else {
+            return Ok(None);
+        };
+        let cli = agent.into();
+        if let Some(message) = &message {
+            refuse_a_command(cli, message.as_str())?;
+        }
+        Ok(Some(AgentToStart {
+            cli: cli_as_told(cli),
             model: self.model,
             message,
-        })
+        }))
     }
 }
 

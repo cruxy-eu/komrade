@@ -157,13 +157,30 @@ impl From<FirstMessage> for String {
     }
 }
 
+/// What the daemon types behind the command that becomes an agent, and nobody else is told. Whoever says it read the
+/// terminal of the new session. It is good for one start, so it is no secret once that is over.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StartTicket(String);
+
+impl StartTicket {
+    pub fn new(ticket: impl Into<String>) -> Self {
+        Self(ticket.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// `take-agent-start`: the command that becomes the agent of the new session `session` is ready, or cannot start it.
 /// Answered with what the agent is started with. The daemon forgets that with the answer, so it is taken once.
 ///
-/// `{ "operation": "take-agent-start", "session": "a1b2c3d4", "cli": "claude" }`
+/// `{ "operation": "take-agent-start", "session": "a1b2c3d4", "ticket": "5f0c", "cli": "claude" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeAgentStart {
     pub session: SessionId,
+    pub ticket: StartTicket,
     pub cli: AgentCli,
     /// Why it cannot start the agent, for whoever started the session. The answer then holds no agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +198,8 @@ pub struct AgentStartTaken {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum TakeAgentStartError {
-    /// No such agent waits to be started in that session: it was taken before, or came too late.
+    /// No such agent waits to be started in that session: it was taken before, this came too late, or the ticket is
+    /// another one.
     #[error("no agent waits to be started in this session")]
     NothingAsked,
 }

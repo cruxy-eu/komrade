@@ -21,7 +21,8 @@ use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
 use komrade_session::{AgentReport, AgentRun};
 use komrade_sessions_client::{
-    AgentToStart, FirstMessage, ModelName, Session, SessionId, SessionList, TakeAgentStart,
+    AgentToStart, FirstMessage, ModelName, Session, SessionId, SessionList, StartSessionError,
+    StartTicket, TakeAgentStart,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
@@ -59,9 +60,10 @@ pub struct AgentClaudeArgs {
     #[arg(last = true)]
     pub arguments: Vec<OsString>,
 
-    /// Start with what the daemon was asked to start this session with. It types this into a new session
-    #[arg(long, hide = true, conflicts_with_all = ["brief", "model", "arguments"])]
-    pub asked: bool,
+    /// Start with what the daemon was asked to start this session with. It types this into a new session, with a ticket
+    /// that is good for that start alone
+    #[arg(long, value_name = "TICKET", hide = true, conflicts_with_all = ["brief", "model", "arguments"])]
+    pub asked: Option<String>,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -103,9 +105,9 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     let reports = Reports::to(&dirs, socket.clone());
     // Whoever asked for it hears what is in the way, so all that can be is looked at first.
     let prepared = prepare(cli, &dirs, &reports.files, &session.id).await;
-    let arguments = if args.asked {
+    let arguments = if let Some(ticket) = &args.asked {
         let in_the_way = prepared.as_ref().err().map(ToString::to_string);
-        match asked_for(&daemon, &session.id, cli, in_the_way).await? {
+        match asked_for(&daemon, &session.id, ticket, cli, in_the_way).await? {
             Some(asked) => asked_arguments(cli, &dirs.agent_plugin(cli.name()), &asked),
             None => Vec::new(),
         }
@@ -209,22 +211,42 @@ fn is_on(path: Option<&OsStr>, program: &str) -> bool {
 async fn asked_for(
     daemon: &ControlPlane,
     session: &SessionId,
+    ticket: &str,
     cli: AgentCli,
     in_the_way: Option<String>,
 ) -> Result<Option<AgentToStart>, CmdError> {
     let take = TakeAgentStart {
         session: session.clone(),
+        ticket: StartTicket::new(ticket),
         cli: cli_as_told(cli),
         refused: in_the_way,
     };
     let taken = daemon.sessions().take_agent_start(take).await;
     match taken.map_err(|error| daemon.unsent(&error))? {
         Ok(taken) => Ok(taken.agent),
+        // It does not start without what it was to be told: I would take it for one that works on that.
         Err(refused) => bail!(CmdError::failed(format!(
-            "{refused}. Start one with `komrade agent {}`.",
-            cli.name()
+            "{refused}: it was started before, or this shell was not ready in time, and then what it was to be told is \
+             gone. {}",
+            by_hand(cli)
         ))),
     }
+}
+
+/// How an agent gets into a terminal that is there without one.
+fn by_hand(cli: AgentCli) -> String {
+    let cli = cli.name();
+    format!("Start it with `komrade agent {cli} \"<what it is to do>\"` in its terminal.")
+}
+
+/// Why no session started, or why one is there without its agent, and what I do then.
+pub fn not_started(refused: &StartSessionError) -> CmdError {
+    CmdError::failed(match refused {
+        StartSessionError::AgentNotStarted { .. } => {
+            format!("{refused}. {}", by_hand(AgentCli::Claude))
+        }
+        _ => refused.to_string(),
+    })
 }
 
 /// Whether `brief` is a prompt without a doubt.
@@ -235,7 +257,13 @@ fn check_brief(cli: AgentCli, brief: &str) -> Result<(), CmdError> {
             "`{brief}` is no option of komrade. What is for `{program}` comes after two dashes: `-- {brief}`."
         )));
     }
+    refuse_a_command(cli, brief)
+}
+
+/// Refuses a `brief` that `cli` may take for a command of its own.
+pub fn refuse_a_command(cli: AgentCli, brief: &str) -> Result<(), CmdError> {
     if cli.may_be_a_command(brief) {
+        let program = cli.program();
         bail!(CmdError::failed(format!(
             "`{program}` may take `{brief}` for a command of its own. Say it in more than one word."
         )));
@@ -301,7 +329,7 @@ fn arguments(cli: AgentCli, plugin: &Path, args: AgentClaudeArgs) -> Vec<OsStrin
     arguments_of(cli, plugin, model.as_deref(), arguments, brief.as_deref())
 }
 
-/// The same for an agent that a session starts with. What it is told is nobody's typing mistake, so all of it is taken.
+/// The same for an agent that a session starts with.
 fn asked_arguments(cli: AgentCli, plugin: &Path, asked: &AgentToStart) -> Vec<OsString> {
     let model = asked.model.as_ref().map(ModelName::as_str);
     let message = asked.message.as_ref().map(FirstMessage::as_str);
@@ -393,7 +421,7 @@ mod tests {
             brief: Some("--bg: fix it".to_owned()),
             model: Some("opus".to_owned()),
             arguments: vec!["--allowedTools".into(), "Bash".into()],
-            asked: false,
+            asked: None,
             daemon: SocketArgs::default(),
         };
 
@@ -451,13 +479,15 @@ mod tests {
         let asked = asked_for(
             &daemon.plane,
             &session,
+            "5f0c",
             AgentCli::Claude,
             Some("no claude".to_owned()),
         );
 
         let refused = soon(asked).await.unwrap_err().to_string();
         assert!(refused.contains("no agent waits"), "{refused}");
-        let told = r#"{"session":"a1b2c3d4","cli":"claude","refused":"no claude"}"#;
+        assert!(refused.contains("`komrade agent claude \""), "{refused}");
+        let told = r#"{"session":"a1b2c3d4","ticket":"5f0c","cli":"claude","refused":"no claude"}"#;
         assert_eq!(daemon.asked(), [told]);
     }
 

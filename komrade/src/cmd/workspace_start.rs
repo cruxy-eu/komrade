@@ -16,6 +16,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
+use crate::cmd::agent::not_started;
 use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::quoted;
@@ -128,9 +129,9 @@ async fn start_from(
         Some(message) if args.agent.agent.is_some() => {
             let message = FirstMessage::new(message);
             let message = message.map_err(|error| CmdError::failed(error.to_string()))?;
-            args.agent.told(Some(message))
+            args.agent.told(Some(message))?
         }
-        _ => args.agent.told(None),
+        _ => args.agent.told(None)?,
     };
     for line in chosen.lines(parent, args.base.as_ref()) {
         println!("{line}");
@@ -181,10 +182,13 @@ async fn start_from(
         .map_err(|error| without_terminal(&workspace.address, daemon, &error))?;
     match session {
         Ok(session) => println!("tmux session: {}", session.terminal),
-        Err(StartSessionError::AgentNotStarted { reason, .. }) => bail!(CmdError::failed(format!(
-            "The workspace `{}` is there, with a terminal, and its agent did not start: {reason}",
-            workspace.address
-        ))),
+        Err(refused @ StartSessionError::AgentNotStarted { .. }) => {
+            let CmdError::Failed(why) = not_started(&refused);
+            bail!(CmdError::failed(format!(
+                "The workspace `{}` is there, with a terminal: {why}",
+                workspace.address
+            )))
+        }
         Err(refused) => bail!(CmdError::failed(format!(
             "The workspace `{}` is there, without a terminal: {refused}",
             workspace.address
@@ -728,10 +732,12 @@ mod tests {
         let (_, done) = started_of(proposed, Terminals::WithoutAgent, args).await;
 
         let said = done.unwrap_err().to_string();
-        assert!(
-            said.ends_with("is there, with a terminal, and its agent did not start: no claude"),
-            "{said}"
-        );
+        for part in [
+            "is there, with a terminal: ",
+            "its agent did not start: no claude. Start it with `komrade agent claude ",
+        ] {
+            assert!(said.contains(part), "{said}");
+        }
     }
 
     #[tokio::test]

@@ -12,9 +12,10 @@ use komrade_sessions_api::{
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionList,
     SessionListChange, SessionTerminal, SessionTerminalName, SessionsOperation, Sizing, Speaker,
     StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, TakeAgentStart,
-    TakeAgentStartError, Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome,
-    TerminalSize, TerminalSizeError, TerminalState, TerminalView, Window, WorkToLose,
+    StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
+    TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView, Window,
+    WorkToLose,
 };
 use serde_json::json;
 
@@ -129,6 +130,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             TakeAgentStart::NAME,
             serde_json::to_string(&OperationRequest::new(&TakeAgentStart {
                 session: id(),
+                ticket: StartTicket::new("5f0c"),
                 cli: AgentCli::Claude,
                 refused: None,
             })),
@@ -304,10 +306,11 @@ fn an_agent_to_start_has_a_model_and_a_first_message_when_i_say_them() {
     is_written_as(
         TakeAgentStart {
             session: SessionId::from(SESSION),
+            ticket: StartTicket::new("5f0c"),
             cli: AgentCli::Claude,
             refused: Some("not here".to_owned()),
         },
-        json!({ "session": SESSION, "cli": "claude", "refused": "not here" }),
+        json!({ "session": SESSION, "ticket": "5f0c", "cli": "claude", "refused": "not here" }),
     );
     is_written_as(
         TakeAgentStartError::NothingAsked,

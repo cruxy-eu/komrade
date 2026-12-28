@@ -86,14 +86,23 @@ impl Here {
     }
 }
 
-/// `path` as one word of a POSIX shell, which tmux runs a command in.
+/// `path` as one word of a shell: the one that tmux runs a command in, or mine.
 pub fn quoted(path: &Path) -> String {
     quoted_text(&path.to_string_lossy())
 }
 
-/// `text` as one word of a POSIX shell.
+/// `text` as one word of a POSIX shell, and of fish, which reads a backslash between quotes too: so each is outside them.
 pub fn quoted_text(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+    let mut word = String::from("'");
+    for c in text.chars() {
+        match c {
+            '\'' => word.push_str(r"'\''"),
+            '\\' => word.push_str(r"'\\'"),
+            c => word.push(c),
+        }
+    }
+    word.push('\'');
+    word
 }
 
 #[cfg(test)]
@@ -110,5 +119,22 @@ mod tests {
             quoted(Path::new("/opt/it's here/komrade")),
             r"'/opt/it'\''s here/komrade'"
         );
+        assert_eq!(quoted(Path::new(r"/a\")), r"'/a'\\''");
+    }
+
+    /// The shells that are not on this machine are left out.
+    #[test]
+    fn every_shell_reads_the_same_word() {
+        let path = r"/it's a/$HOME \\ `x` !! *;#/komrade\";
+        let line = format!("printf %s {}", quoted(Path::new(path)));
+        for shell in ["sh", "bash", "zsh", "fish"] {
+            let said = std::process::Command::new(shell)
+                .args(["-c", &line])
+                .output();
+            match said {
+                Ok(said) => assert_eq!(String::from_utf8_lossy(&said.stdout), path, "{shell}"),
+                Err(error) => assert!(shell != "sh", "{error}"),
+            }
+        }
     }
 }

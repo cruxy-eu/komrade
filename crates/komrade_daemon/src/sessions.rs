@@ -271,11 +271,20 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
 }
 
 impl<C: Context, K> MachineSessions<C, K> {
-    /// The line that my shell runs to become `cli`. It says nothing of what the agent is told: the command asks for that.
-    fn becomes(&self, cli: api::AgentCli) -> Result<String, String> {
+    /// The line that my shell runs to become `agent`, before its ticket. It says nothing of what the agent is told: the
+    /// command asks for that.
+    fn becomes(&self, agent: &api::AgentToStart) -> Result<String, String> {
         let komrade = self.komrade.as_ref();
         let komrade = komrade.ok_or("this daemon starts no agents")?;
-        let cli = cli_from(cli).ok_or("the daemon does not know this agent CLI")?;
+        let cli = cli_from(agent.cli).ok_or("the daemon does not know this agent CLI")?;
+        if let Some(message) = &agent.message
+            && cli.may_be_a_command(message.as_str())
+        {
+            return Err(format!(
+                "`{}` may take a first message of one word for a command of its own, so say it in more words",
+                cli.program()
+            ));
+        }
         Ok(format!("{komrade} agent {} --asked", cli.name()))
     }
 }
@@ -336,7 +345,7 @@ where
                 return Err(not_started(reason.to_owned()));
             }
             (command, None) => command.as_ref().map(ToString::to_string),
-            (None, Some(agent)) => Some(self.becomes(agent.cli).map_err(not_started)?),
+            (None, Some(agent)) => Some(self.becomes(agent).map_err(not_started)?),
         };
         let (agent, starting) = (start.agent, Arc::clone(&self.starting));
         let going = self.going.clone();
@@ -364,6 +373,12 @@ where
                 // The shell may take seconds to start, and other sessions change meanwhile.
                 let id = || started.session.id.clone();
                 let expected = agent.map(|agent| starting.expect(id(), agent));
+                let command = match (command, &expected) {
+                    (Some(command), Some(it)) => {
+                        Some(format!("{command} {}", it.ticket().as_str()))
+                    }
+                    (command, _) => command,
+                };
                 if let Some(command) = command {
                     let terminal = started.session.terminal();
                     let typed = client.type_line(&terminal, &command).await;
@@ -1720,6 +1735,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// The lines that were typed in the terminals.
+    fn typed(sessions: &Machine) -> Vec<String> {
+        let calls = sessions.client.pty().unwrap().calls();
+        let typed = calls.into_iter().filter_map(|call| match call {
+            MockPtyCall::TypeLine { line, .. } => Some(line),
+            _ => None,
+        });
+        typed.collect()
+    }
+
     /// What the command in the terminal of the session `claude` gets, once it was typed there.
     async fn asked_in(
         sessions: &Machine,
@@ -1727,9 +1752,12 @@ pub(crate) mod tests {
     ) -> (SessionId, api::AgentStartTaken) {
         loop {
             let list = sessions.list().await.unwrap().sessions;
-            if let Some(session) = list.into_iter().find(|it| it.name == "claude") {
+            let session = list.into_iter().find(|it| it.name == "claude");
+            if let (Some(session), Some(line)) = (session, typed(sessions).pop()) {
+                let (_, ticket) = line.rsplit_once(' ').unwrap();
                 let taken = sessions.take_agent_start(api::TakeAgentStart {
                     session: session.id.clone(),
+                    ticket: api::StartTicket::new(ticket),
                     cli: api::AgentCli::Claude,
                     refused: refused.map(str::to_owned),
                 });
@@ -1754,13 +1782,17 @@ pub(crate) mod tests {
         assert_eq!((started.id, started.name.as_str()), (id, "claude"));
         let message = taken.agent.unwrap().message.unwrap();
         assert_eq!(message.as_str(), "- say \"hi\"\n$(rm x)");
+        let typed = typed(&sessions);
+        let [line] = &typed[..] else {
+            panic!("{typed:?}")
+        };
+        let ticket = line.strip_prefix("'/bin/komrade' agent claude --asked ");
+        let is_plain = |it: &str| it.chars().all(|c| c.is_ascii_hexdigit());
+        assert!(
+            ticket.is_some_and(|it| it.len() == 32 && is_plain(it)),
+            "{line}"
+        );
         let calls = sessions.client.pty().unwrap().calls();
-        let typed = calls.iter().filter_map(|call| match call {
-            MockPtyCall::TypeLine { line, .. } => Some(line.as_str()),
-            _ => None,
-        });
-        let typed: Vec<_> = typed.collect();
-        assert_eq!(typed, ["'/bin/komrade' agent claude --asked"]);
         assert!(!format!("{calls:?}").contains("rm x"));
         assert_eq!(started.prompt, None);
     }
@@ -1785,6 +1817,12 @@ pub(crate) mod tests {
             refused,
             Err(api::StartSessionError::NotStarted { .. })
         ));
+        let one_word = with_an_agent(dir.path().join("one"), "update");
+        let refused = sessions.start(one_word).await;
+        let Err(api::StartSessionError::NotStarted { reason }) = refused else {
+            panic!("{refused:?}")
+        };
+        assert!(reason.contains("in more words"), "{reason}");
         assert_eq!(sessions.list().await.unwrap().sessions.len(), 1);
 
         let (refused, (id, _)) = tokio::join!(
