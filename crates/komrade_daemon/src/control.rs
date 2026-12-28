@@ -1577,8 +1577,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The project `widgets` in `dir`, with a clone and a worktree that a session was started for before, which is
-    /// alive in the terminal `by-hand`. I started the terminal `Mine` in that worktree myself.
     #[derive(Default)]
     struct MailInMemory(komrade_walkie_talkie::MemoryMailStore);
 
@@ -1598,6 +1596,8 @@ pub(crate) mod tests {
         }
     }
 
+    /// The project `widgets` in `dir`, with a clone and a worktree that a session was started for before, which is
+    /// alive in the terminal `by-hand`. I started the terminal `Mine` in that worktree myself.
     struct WithSessions {
         socket: PathBuf,
         root: PathBuf,

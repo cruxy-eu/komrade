@@ -116,7 +116,7 @@ pub struct SessionAddresses {
     pub of: BTreeMap<SessionId, Option<SessionAddress>>,
     /// Those whose record cannot be read, which did not end.
     pub not_read: BTreeSet<SessionId>,
-    /// The main session of each workspace that has one: the first that an agent ran in.
+    /// The main session of each workspace that has one: the one that was started first, of those that an agent ran in.
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
 }
 
