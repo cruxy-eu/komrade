@@ -10,15 +10,15 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, Subscription, Task, Window, div,
-    font, prelude::*, px, relative,
+    Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, SharedString, Subscription, Task,
+    Window, div, font, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{
-    Focus, Panel, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
+    Focus, Page, Panel, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -782,6 +782,20 @@ impl Render for HqWindow {
                 let run = &run_in_the_change;
                 komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
             }),
+            ..Beside::default()
+        };
+        // The menu of the "+" drops from there, and the palette is over the window.
+        let (menu, palette) = match view.palette {
+            Some(menu) if menu.page == Page::NEW_TAB => (Some(menu), None),
+            palette => (None, palette),
+        };
+        let beside = Beside {
+            new_tab: menu.map(|it| self.palette.menu(it, window, &theme, &run_in_the_palette)),
+            session_menu: view
+                .session_menu
+                .as_ref()
+                .map(|it| parts::session_menu(it, window, &theme, &run_in_the_shell)),
+            ..beside
         };
         let tabs = parts::tabs(&view.tabs, view.keys_in, beside, &theme, &run_in_the_shell);
         let notice = is_without.then(|| komrade_hq_inbox::ui::notice(around, &theme));
@@ -804,7 +818,7 @@ impl Render for HqWindow {
                 .terminal(shown, &theme, &run_in_the_terminal)
                 .into_any_element(),
             (Some(Tab::Session(_)) | None, _) => {
-                parts::no_tab(view.tabs.open, &theme, &run_in_the_shell).into_any_element()
+                parts::no_tab(&view.tabs, &theme, &run_in_the_shell).into_any_element()
             }
         };
         let pressed_in = |command: TabCommand| {
@@ -813,7 +827,14 @@ impl Render for HqWindow {
                 run(ShellCommand::Tabs(command.clone()), window, cx);
             }
         };
-        let asking = self.hq.asking(around.now);
+        let asking = self.hq.asking(around.now).map(SharedString::from);
+        let told = || {
+            self.hq
+                .told(around.now)
+                .map(str::to_owned)
+                .map(SharedString::from)
+        };
+        let says = asking.or_else(told);
         div()
             .id("hq")
             .relative()
@@ -890,7 +911,7 @@ impl Render for HqWindow {
                         parts::factories(switch, &theme, &run_in_the_switch, close as _)
                     }),
             )
-            .children(view.palette.map(|palette| {
+            .children(palette.map(|palette| {
                 self.palette
                     .draw(palette, window, &theme, &run_in_the_palette)
             }))
@@ -923,7 +944,7 @@ impl Render for HqWindow {
                 });
                 parts::keys(&keys, window, &theme, &(close as _))
             }))
-            .children(asking.map(|says| parts::message(says, &theme)))
+            .children(says.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
                 &theme,
@@ -1122,6 +1143,67 @@ mod tests {
             assert_eq!(hq.hq.view().inbox.search, None);
             let palette = hq.hq.view().palette.expect("it is open");
             assert_eq!(palette.query, "el");
+        });
+    }
+
+    #[gpui::test]
+    fn the_menu_of_the_plus_takes_what_i_type_and_a_click_beside_it_closes_it_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("t cmd-t");
+        cx.simulate_input("changes");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert!(hq.palette.has_the_keys(window, cx));
+            let menu = hq.hq.view().palette.expect("it is open");
+            assert_eq!((menu.page.clone(), menu.lines.len()), (Page::NEW_TAB, 1));
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.tabs.front(), Some(&Tab::Changes));
+            assert_eq!(view.focus, Focus::Tab);
+        });
+
+        cx.simulate_keystrokes("cmd-t");
+        cx.run_until_parked();
+        let in_the_list = point(px(100.), px(300.));
+        let before = cx.update(|_, cx| hq.read(cx).hq.view().inbox.clone());
+        cx.simulate_click(in_the_list, gpui::Modifiers::default());
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.palette, None);
+            assert_eq!(*view.inbox, before, "the click only closed it");
+            assert_eq!(view.focus, Focus::Tab);
+        });
+    }
+
+    #[gpui::test]
+    fn the_menu_of_a_session_has_the_keys_and_gives_them_back_to_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let session = fixtures::first_session();
+        let at = komrade_hq_shell::MenuAt::Button;
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let open = ShellCommand::OpenSessionMenu { session, at };
+                hq.command(Command::Shell(open), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab j up enter");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert!(hq.focus.is_focused(window));
+            let menu = hq.hq.view().session_menu.expect("it is open");
+            assert!(menu.asks.is_some(), "it asks first");
+        });
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            let hq = hq.read(cx);
+            assert_eq!(hq.hq.view().session_menu, None);
+            assert!(hq.terminal.has_the_keys(window));
         });
     }
 

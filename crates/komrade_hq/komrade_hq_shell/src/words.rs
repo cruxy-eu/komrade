@@ -5,6 +5,8 @@
 use chrono::{DateTime, FixedOffset};
 
 use crate::shell::{Connection, Timestamp};
+use crate::tabs::{SessionName, ShellStart};
+use crate::toasts::{Toast, ToastSubject, ToastTone};
 
 /// What the window says above an inbox that is not live, or nothing while it is.
 ///
@@ -39,6 +41,39 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
     } else {
         at.format("%-d %b %H:%M").to_string()
     }
+}
+
+pub(crate) fn no_shell(start: &ShellStart, reason: String) -> Toast {
+    let workspace = &start.workspace;
+    failed(
+        format!("shell:{workspace}"),
+        format!("A shell did not start in {workspace}"),
+        reason,
+    )
+}
+
+pub(crate) fn did_not_end(session: &SessionName, reason: String) -> Toast {
+    let title = format!("{} did not end", session.name);
+    failed(format!("end:{}", session.id), title, reason)
+}
+
+pub(crate) fn not_in_my_terminal(session: &SessionName, reason: String) -> Toast {
+    let title = format!("{} did not open in your terminal", session.name);
+    failed(format!("terminal:{}", session.id), title, reason)
+}
+
+fn failed(about: String, title: String, reason: String) -> Toast {
+    Toast {
+        about: ToastSubject::new(about),
+        tone: ToastTone::Failed,
+        title,
+        reason,
+        button: None,
+    }
+}
+
+pub(crate) fn opened_in_my_terminal(session: &SessionName) -> String {
+    format!("Opened {} in your terminal", session.name)
 }
 
 #[cfg(test)]

@@ -409,6 +409,7 @@ fn platform() -> Group {
             ),
             workspace("0.19/spike", spike),
         ],
+        can_join: vec![WIDGETS.parse().expect("a repository")],
         ..fetch.in_session("fail-fetch", "e5f6a7b8", two(1))
     };
     let links = Row {

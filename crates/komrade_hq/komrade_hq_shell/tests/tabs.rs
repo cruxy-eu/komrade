@@ -25,6 +25,7 @@ fn workspace(row: &str, sessions: &[&str]) -> OpenWorkspace {
         kind: WorkspaceKind::Workspace,
         sessions: sessions.iter().map(named).collect(),
         has_changes: true,
+        directory: Some(format!("/work/{row}")),
     }
 }
 

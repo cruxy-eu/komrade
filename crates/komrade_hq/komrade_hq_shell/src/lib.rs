@@ -10,10 +10,12 @@
 //! | [`Shell`] | The state of one window that no feature owns: which screen is in front, where the keys are, and how each stream stands. |
 //! | [`ShellInput`], [`ShellEffect`] | What reaches that state, and what the app does for it. |
 //! | [`ShellCommand`], [`COMMANDS`] | What I do that no feature runs, such as a refresh, with its names and its keys. |
-//! | [`Over`], [`Panel`] | What is open over the window, the palette, the list of every key or the one of the factories, and whether a part of the window is drawn. |
+//! | [`Over`], [`Panel`] | What is open over the window, the palette, the menu of a session, the list of every key or the one of the factories, and whether a part of the window is drawn. |
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`], [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] | Whether a refresh that I asked for waits for the sources, and how long it shows so at most, also when it asks no forge. |
 //! | [`Tab`], [`TabCommand`], [`TabsEvent`], [`TabsView`] | A tab of the main area, what I do with the tabs, what that tells the features, and the row of them as it is drawn. |
 //! | [`OpenWorkspace`] | What the main area is about, with the sessions that have a tab there. |
+//! | [`SessionMenu`], [`MenuCommand`], [`SessionMenuView`] | The menu of the session in front, which asks before it ends it, what I do in it, and how it is drawn. |
+//! | [`ShellStart`] | A plain shell that I asked for, until it is answered. |
 //! | [`Area`] | The part of the window that the keys are in. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
@@ -44,7 +46,9 @@
 
 mod commands;
 mod keymap;
+mod menu;
 mod names;
+mod new_tab;
 mod order;
 mod palette;
 mod shell;
@@ -57,7 +61,9 @@ pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
 };
 pub use keymap::{Binding, Focus, bound_to};
+pub use menu::{MenuAt, MenuCommand, MenuLine, MenuLineView, SessionMenu, SessionMenuView};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
+pub use new_tab::THIS_WORKSPACE;
 pub use order::{by_number, by_path};
 pub use palette::{
     Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
@@ -65,10 +71,11 @@ pub use palette::{
 pub use shell::{
     Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR,
     REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, Timestamp, UnreadCounts,
+    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts,
 };
 pub use tabs::{
-    OpenWorkspace, SessionName, Tab, TabCommand, TabView, TabsEvent, TabsView, WorkspaceKind,
+    OpenWorkspace, SessionName, ShellStart, StartId, Tab, TabCommand, TabView, TabsEvent, TabsView,
+    WorkspaceKind,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,

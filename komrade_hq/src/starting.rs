@@ -1,8 +1,8 @@
 //! What the dialog that starts work asks of the daemon: which projects and branches there are, what would be made of
 //! my words, and making it.
 //!
-//! A workspace, its first session and showing that one are three operations, one after the other, so that a failure in
-//! one says what the ones before it left there.
+//! A workspace and its first session are two operations, one after the other, so that a failure in the second says
+//! what the first one left there.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,9 +11,8 @@ use backon::{ExponentialBuilder, Retryable};
 use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
 use komrade_hq_start::{NoAnswer, Outcome, Places, SessionRuns};
-use komrade_sessions_client::{
-    OpenTerminal, Place, SessionsClient, StartSession, StartSessionError, TerminalOf,
-};
+use komrade_kernel::SessionId;
+use komrade_sessions_client::{Place, SessionsClient, StartSession, StartSessionError};
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
     StartWorkspaceError, WorkspaceAddress, WorkspacesClient,
@@ -115,7 +114,7 @@ impl Starting {
         }
     }
 
-    /// Makes the workspace, starts a session in it that runs `session`, or none, and shows that one in my terminal.
+    /// Makes the workspace, and starts a session in it that runs `session`, or none.
     pub(crate) async fn workspace(
         &self,
         start: StartWorkspace,
@@ -142,6 +141,7 @@ impl Starting {
         match (session, workspace.directory) {
             (None, _) => Outcome::Made {
                 workspace: workspace.address,
+                session: None,
             },
             (Some(runs), Some(directory)) => self.session(workspace.address, directory, runs).await,
             (Some(_), None) => Outcome::SessionNotStarted {
@@ -152,7 +152,7 @@ impl Starting {
         }
     }
 
-    /// Starts a session in `workspace`, which is at `directory`, and shows it in my terminal.
+    /// Starts a session in `workspace`, which is at `directory`.
     pub(crate) async fn session(
         &self,
         workspace: WorkspaceAddress,
@@ -171,42 +171,50 @@ impl Starting {
                 SessionRuns::Command { command } => Some(command),
             },
         };
-        let (id, not_typed) = match self.sessions.start_session(start).await {
-            Ok(Ok(session)) => (session.id, None),
-            Ok(Err(StartSessionError::CommandNotStarted { id, reason })) => (id, Some(reason)),
-            Ok(Err(refused)) => {
-                return Outcome::SessionNotStarted {
+        match self.sessions.start_session(start).await {
+            Ok(Ok(session)) => Outcome::Made {
+                workspace,
+                session: Some(session.id),
+            },
+            Ok(Err(StartSessionError::CommandNotStarted { id, reason })) => {
+                Outcome::CommandNotStarted {
                     workspace,
-                    directory: Some(directory),
-                    reason: refused.to_string(),
-                };
+                    session: id,
+                    reason,
+                }
             }
+            Ok(Err(refused)) => Outcome::SessionNotStarted {
+                workspace,
+                directory: Some(directory),
+                reason: refused.to_string(),
+            },
             Err(error) => {
                 let reason = not_answered(&error, &self.socket, "start a session");
-                return match may_be_done(&error) {
+                match may_be_done(&error) {
                     true => Outcome::SessionNotAnswered { workspace, reason },
                     false => Outcome::SessionNotStarted {
                         workspace,
                         directory: Some(directory),
                         reason,
                     },
-                };
+                }
             }
+        }
+    }
+
+    /// Starts a plain shell in `directory`, in the place that the directory is of.
+    pub(crate) async fn shell(&self, directory: PathBuf) -> Result<SessionId, String> {
+        let start = StartSession {
+            directory,
+            place: None,
+            name: None,
+            prompt: None,
+            command: None,
         };
-        let open = OpenTerminal {
-            of: TerminalOf::Session { id },
-            client: None,
-        };
-        let not_shown = match self.sessions.open_terminal(open).await {
-            Ok(Ok(_)) => None,
-            Ok(Err(refused)) => Some(refused.to_string()),
-            Err(error) => Some(not_answered(&error, &self.socket, "open a session")),
-        };
-        // What to do about a command that was not started opens the session too.
-        match (not_typed, not_shown) {
-            (Some(reason), _) => Outcome::CommandNotStarted { workspace, reason },
-            (None, Some(reason)) => Outcome::SessionNotShown { workspace, reason },
-            (None, None) => Outcome::Made { workspace },
+        match self.sessions.start_session(start).await {
+            Ok(Ok(session)) => Ok(session.id),
+            Ok(Err(refused)) => Err(refused.to_string()),
+            Err(error) => Err(not_answered(&error, &self.socket, "start a session")),
         }
     }
 }

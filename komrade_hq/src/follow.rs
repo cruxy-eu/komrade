@@ -1,7 +1,7 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
 //! the fleet, the stream of each change that the window looks at and the [terminals](crate::attached) that it is
-//! attached to, send the operations of review, ask the sessions to open one, and ask the workspaces to adopt a
-//! worktree or to add a repository.
+//! attached to, send the operations of review, ask the sessions to start, open and end one, and ask the workspaces to
+//! adopt a worktree or to add a repository.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -28,7 +28,9 @@ use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
 };
-use komrade_sessions_client::{OpenTerminal, SessionsClient, TerminalOf};
+use komrade_sessions_client::{
+    EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
+};
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, WorkspacesClient,
 };
@@ -471,26 +473,65 @@ async fn serve(
                 });
             }
             Effect::OpenSession { session } => {
-                let sessions = sessions.clone();
-                tokio::spawn(async move {
-                    match sessions
-                        .open_terminal(OpenTerminal {
-                            of: TerminalOf::Session {
-                                id: session.clone(),
-                            },
-                            client: None,
-                        })
-                        .await
-                    {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(refused)) => {
-                            tracing::warn!(%session, "the session was not opened: {refused}")
+                let (sessions, socket) = (sessions.clone(), configuration.socket.clone());
+                let open = OpenTerminal {
+                    of: TerminalOf::Session {
+                        id: session.id.clone(),
+                    },
+                    client: None,
+                };
+                answer(
+                    async move {
+                        let answer = match sessions.open_terminal(open).await {
+                            Ok(Ok(_)) => Ok(()),
+                            Ok(Err(refused)) => Err(refused.to_string()),
+                            Err(error) => Err(not_answered(&error, &socket, "open a session")),
+                        };
+                        if let Err(reason) = &answer {
+                            tracing::warn!(session = %session.id, "opening a session: {reason}");
                         }
-                        Err(error) => {
-                            tracing::warn!(%session, "the daemon was not asked to open a session: {error:?}")
-                        }
+                        Input::TerminalAnswered { session, answer }
                     }
-                });
+                    .boxed(),
+                );
+            }
+            Effect::StartShell(start) => {
+                let starting = starting.clone();
+                answer(
+                    async move {
+                        let answer = starting.shell(start.directory.clone().into()).await;
+                        if let Err(reason) = &answer {
+                            tracing::warn!(
+                                directory = start.directory,
+                                "starting a shell: {reason}"
+                            );
+                        }
+                        Input::ShellAnswered { start, answer }
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::EndSession { session } => {
+                let (sessions, socket) = (sessions.clone(), configuration.socket.clone());
+                let end = EndSession {
+                    id: session.id.clone(),
+                    caller: None,
+                };
+                answer(
+                    async move {
+                        let answer = match sessions.end_session(end).await {
+                            // Whoever ended it before me did what I want.
+                            Ok(Ok(_)) | Ok(Err(EndSessionError::UnknownSession)) => Ok(()),
+                            Ok(Err(refused)) => Err(refused.to_string()),
+                            Err(error) => Err(not_answered(&error, &socket, "end a session")),
+                        };
+                        if let Err(reason) = &answer {
+                            tracing::warn!(session = %session.id, "ending a session: {reason}");
+                        }
+                        Input::EndAnswered { session, answer }
+                    }
+                    .boxed(),
+                );
             }
             Effect::Refresh => {
                 let review = review.clone();

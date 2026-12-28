@@ -20,9 +20,10 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
-    PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, Shell, ShellCommand, ShellEffect,
-    ShellInput, ShownToast, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp,
-    UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered, repeats,
+    PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, SessionMenuView, SessionName,
+    Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, ShownToast, Stream, TABS_BY_PLACE,
+    Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to, command_for,
+    is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -119,6 +120,21 @@ pub enum Input {
         question: Question,
         outcome: Outcome,
     },
+    /// What came of [`Effect::StartShell`]: the session that it is, or why it did not start.
+    ShellAnswered {
+        start: ShellStart,
+        answer: Result<SessionId, String>,
+    },
+    /// What came of [`Effect::EndSession`]: it ended, or why it did not.
+    EndAnswered {
+        session: SessionName,
+        answer: Result<(), String>,
+    },
+    /// What came of [`Effect::OpenSession`]: my terminal shows it, or why it does not.
+    TerminalAnswered {
+        session: SessionName,
+        answer: Result<(), String>,
+    },
     /// The moment came that [`Hq::wakes_at`] named.
     TimePassed,
     /// The code has room for `columns` columns of its font.
@@ -202,8 +218,13 @@ pub enum Effect {
     Copy { text: String },
     /// Hand the state the text that is on the clipboard, as [`TerminalInput::Paste`].
     Paste,
-    /// Show `session` in my terminal, and bring the terminal to the front.
-    OpenSession { session: SessionId },
+    /// Show `session` in my terminal, and bring the terminal to the front. What comes of it comes back as
+    /// [`Input::TerminalAnswered`].
+    OpenSession { session: SessionName },
+    /// Start a plain shell in a workspace. What comes of it comes back as [`Input::ShellAnswered`].
+    StartShell(ShellStart),
+    /// End `session`, and what runs in it. What comes of it comes back as [`Input::EndAnswered`].
+    EndSession { session: SessionName },
     /// Follow the terminal of `session` until [`Effect::Detach`], and open its stream again when it breaks off. What it
     /// says comes back as [`TerminalInput::Stream`] of `attach`.
     Attach {
@@ -246,15 +267,15 @@ pub enum Effect {
         propose: ProposeWorkspace,
         after: Duration,
     },
-    /// Make this workspace, start a session in it that runs `session`, or none, and show that one in my terminal. What
-    /// comes of it all comes back as one [`Input::WorkStarted`].
+    /// Make this workspace, and start a session in it that runs `session`, or none. What comes of it all comes back as
+    /// one [`Input::WorkStarted`].
     StartWorkspace {
         question: Question,
         start: Box<StartWorkspace>,
         session: Option<SessionRuns>,
     },
-    /// Start a session in `workspace`, which is at `directory`, and show it in my terminal. What comes of it comes
-    /// back as [`Input::WorkStarted`].
+    /// Start a session in `workspace`, which is at `directory`. What comes of it comes back as
+    /// [`Input::WorkStarted`].
     StartSession {
         question: Question,
         workspace: WorkspaceAddress,
@@ -379,6 +400,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Tabs(TabsEvent::TerminalAsked(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
         }
+        Event::Tabs(TabsEvent::ShellAsked(start)) => vec![Routed::Task(Effect::StartShell(start))],
+        Event::Tabs(TabsEvent::EndAsked(session)) => {
+            vec![Routed::Task(Effect::EndSession { session })]
+        }
         Event::Terminal(event) => vec![match event {
             TerminalEvent::Attach {
                 attach,
@@ -476,9 +501,11 @@ pub fn route(event: Event) -> Vec<Routed> {
             directory,
             runs,
         })],
-        // The list has its card when review says so, which may be later.
-        Event::Start(StartEvent::WorkspaceChosen { workspace }) => {
-            vec![Routed::Inbox(InboxInput::WorkspaceMade { workspace })]
+        // The list has its card, and that its session, when review says so, which may be later.
+        Event::Start(StartEvent::WorkspaceChosen { workspace, session }) => {
+            let made = Routed::Inbox(InboxInput::WorkspaceMade { workspace });
+            let session = session.map(|it| Routed::Shell(ShellInput::SessionComes(it)));
+            [made].into_iter().chain(session).collect()
         }
         Event::Start(StartEvent::PreferencesChanged) => vec![Routed::Keep],
         Event::Start(StartEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
@@ -537,6 +564,8 @@ pub struct View<'a> {
     pub factories: Panel,
     /// The command palette, while it is open.
     pub palette: Option<&'a PaletteView<Command>>,
+    /// The menu of the session in front, while it is open.
+    pub session_menu: Option<SessionMenuView>,
     /// The dialog that starts work, while it is open.
     pub start: Option<&'a StartView>,
     /// Every key of the app, while their list is open: the ones of one group are together.
@@ -753,6 +782,18 @@ impl Hq {
             Input::WorkStarted { question, outcome } => {
                 vec![Routed::Start(StartInput::Ended { question, outcome })]
             }
+            Input::ShellAnswered { start, answer } => {
+                vec![Routed::Shell(ShellInput::ShellAnswered { start, answer })]
+            }
+            Input::EndAnswered { session, answer } => {
+                vec![Routed::Shell(ShellInput::EndAnswered { session, answer })]
+            }
+            Input::TerminalAnswered { session, answer } => {
+                vec![Routed::Shell(ShellInput::TerminalAnswered {
+                    session,
+                    answer,
+                })]
+            }
             Input::TimePassed => {
                 let shell = Routed::Shell(ShellInput::TimePassed);
                 let terminals = self.terminal_wakes_at.take_if(|at| now >= *at);
@@ -771,7 +812,7 @@ impl Hq {
     fn show_the_palette(&mut self) {
         let offers = match self.shell.over() {
             Over::Palette(palette) => self.offers(palette.page(), palette.query()),
-            Over::Nothing | Over::Keys | Over::Factories | Over::Dialog => {
+            Over::Nothing | Over::SessionMenu(_) | Over::Keys | Over::Factories | Over::Dialog => {
                 self.palette = None;
                 return;
             }
@@ -788,6 +829,11 @@ impl Hq {
             .map(|offer| offer.map(Command::Inbox))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .collect();
+        if *page == Page::NEW_TAB {
+            let of_the_shell = self.of_another_tab().into_iter();
+            let of_the_shell = of_the_shell.map(|offer| offer.map(Command::Shell));
+            return of_the_shell.chain(places).collect();
+        }
         if *page != Page::EVERYTHING {
             return places;
         }
@@ -810,6 +856,25 @@ impl Hq {
         };
         offers.extend(commands);
         offers.extend(places);
+        offers
+    }
+
+    /// What the shell offers of the "+", with how each thing stands, as the feature that knows it says.
+    fn of_another_tab(&self) -> Vec<Offer<ShellCommand>> {
+        let files = match self.change.view() {
+            ChangeView::Files(files) => komrade_hq_change::words::files(files.count),
+            _ => String::new(),
+        };
+        let mut offers = self.shell.new_tab_offers();
+        for offer in &mut offers {
+            offer.right = match &offer.command {
+                ShellCommand::Tabs(TabCommand::GoTo(Tab::Session(session))) => {
+                    self.inbox.stands(session).unwrap_or_default().to_owned()
+                }
+                ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes)) => files.clone(),
+                _ => continue,
+            };
+        }
         offers
     }
 
@@ -980,6 +1045,7 @@ impl Hq {
                 _ => Panel::Hidden,
             },
             palette: self.palette.as_ref(),
+            session_menu: self.shell.session_menu(),
             start: self.start.view(),
             keys: matches!(self.shell.over(), Over::Keys).then(every_key),
         }
@@ -991,7 +1057,12 @@ impl Hq {
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
         if self.palette.is_some() {
-            return bound_to(&PALETTE_KEYS, key, focus).map(Command::Palette);
+            // The shell has keys of its own in the menu of the "+".
+            return self
+                .shell
+                .command_for(key)
+                .map(Command::Shell)
+                .or_else(|| bound_to(&PALETTE_KEYS, key, focus).map(Command::Palette));
         }
         if matches!(self.shell.over(), Over::Dialog) {
             return self.start.command_for(key).map(Command::Start);
@@ -1085,6 +1156,11 @@ impl Hq {
         }
     }
 
+    /// What the window tells at `now` of something that is done and happened outside it.
+    pub fn told(&self, now: Timestamp) -> Option<&str> {
+        self.shell.told(now)
+    }
+
     /// The settings as the shell and the features hold them now.
     pub fn settings(&self) -> Settings {
         Settings {
@@ -1104,6 +1180,7 @@ impl Hq {
 /// Whether `command` goes on while I hold its key.
 pub(crate) fn repeats_when_held(command: &Command) -> bool {
     match command {
+        Command::Shell(ShellCommand::Menu(command)) => command.repeats(),
         Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
@@ -1147,6 +1224,8 @@ pub mod fixtures {
         End, Half, Modifiers, MouseButton, MouseDid, MouseInput, Place, Pointed, Size, StreamSaid,
         TerminalInput, WhenDown,
     };
+
+    use komrade_kernel::SessionId;
 
     use super::{Effect, FleetMessage, Input};
 
@@ -1289,6 +1368,18 @@ pub mod fixtures {
                     let echo = String::from_utf8_lossy(&bytes).replace('\r', "\r\n");
                     vec![says(attach, StreamSaid::Bytes(echo.into_bytes()))]
                 }
+                Effect::OpenSession { session } => {
+                    let answer = Err(nothing("no terminal shows it"));
+                    vec![Input::TerminalAnswered { session, answer }]
+                }
+                Effect::StartShell(start) => {
+                    let answer = Err(nothing("nothing starts"));
+                    vec![Input::ShellAnswered { start, answer }]
+                }
+                Effect::EndSession { session } => {
+                    let answer = Err(nothing("nothing ends"));
+                    vec![Input::EndAnswered { session, answer }]
+                }
                 effect => self.answer(effect).into_iter().collect(),
             }
         }
@@ -1330,6 +1421,11 @@ pub mod fixtures {
         }
     }
 
+    /// Why there is nothing behind what is shown.
+    fn nothing(happens: &str) -> String {
+        format!("these are fixtures: no daemon is followed, and {happens}")
+    }
+
     /// The fleet as the first message of a stream: the factories and the projects that the dialog has.
     pub fn fleet() -> FleetMessage {
         let places = komrade_hq_start::fixtures::places();
@@ -1359,6 +1455,11 @@ pub mod fixtures {
                 mesh: Mesh::Local,
             },
         })
+    }
+
+    /// The session of the workspace that is selected first.
+    pub fn first_session() -> SessionId {
+        SessionId::from("a1b2c3d4")
     }
 
     /// The inbox as the first message of a stream.

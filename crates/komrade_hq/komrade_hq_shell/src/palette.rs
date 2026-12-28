@@ -29,6 +29,12 @@ impl Page {
         name: Cow::Borrowed("display-options"),
         asks: Cow::Borrowed("Display options"),
     };
+
+    /// What the open workspace can have another tab of, which drops from the "+" after its tabs.
+    pub const NEW_TAB: Self = Self {
+        name: Cow::Borrowed("new-tab"),
+        asks: Cow::Borrowed("Search"),
+    };
 }
 
 /// What a line of the palette is, as its icon says it.
@@ -54,6 +60,8 @@ pub enum Symbol {
     Columns,
     /// Make a new one.
     New,
+    /// End what runs.
+    Stop,
 }
 
 /// What stands at the end of a line, after its words.
@@ -205,8 +213,7 @@ pub struct Palette {
 /// What the window shows of the palette.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaletteView<C> {
-    /// What stands in its field while nothing is typed.
-    pub asks: Cow<'static, str>,
+    pub page: Page,
     /// What I typed.
     pub query: String,
     /// The lines that the search leaves.
@@ -266,7 +273,7 @@ impl Palette {
             At::Line(mine) => offers.iter().position(|offer| offer.id == *mine),
         };
         PaletteView {
-            asks: self.page.asks.clone(),
+            page: self.page.clone(),
             query: self.query.clone(),
             lines: offers,
             at,
@@ -309,14 +316,19 @@ impl Palette {
         })
     }
 
-    /// Goes `by` lines on, and stops at the ends. From no line, it goes to the first.
+    /// Goes `by` lines on, and stops at the ends, but for the short menu of the "+", which goes around them. From no
+    /// line, it goes to the first.
     fn step<C>(&mut self, by: isize, shown: &PaletteView<C>) {
         let Some(last) = shown.lines.len().checked_sub(1) else {
             return;
         };
-        let to = shown
-            .at
-            .map_or(0, |at| at.saturating_add_signed(by).min(last));
+        let goes_around = self.page == Page::NEW_TAB;
+        let to = shown.at.map_or(0, |at| match at.checked_add_signed(by) {
+            Some(to) if to <= last => to,
+            Some(_) if goes_around => 0,
+            None if goes_around => last,
+            _ => at,
+        });
         self.at = At::Line(shown.lines[to].id.clone());
     }
 }

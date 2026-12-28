@@ -30,6 +30,8 @@ pub struct OpenWorkspace {
     pub sessions: Vec<SessionName>,
     /// Whether it names a branch, so that Changes has something to say.
     pub has_changes: bool,
+    /// The directory that a session of it starts in, when this machine has one.
+    pub directory: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,19 @@ pub enum WorkspaceKind {
 pub struct SessionName {
     pub id: SessionId,
     pub name: String,
+}
+
+/// What names one shell that I asked for, until it is answered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StartId(u64);
+
+/// A plain shell to start in a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellStart {
+    pub id: StartId,
+    /// What the workspace is called.
+    pub workspace: String,
+    pub directory: String,
 }
 
 /// Something I did with the tabs of the open workspace.
@@ -68,6 +83,8 @@ pub enum TabCommand {
     GoToTheList,
     /// Open the session in front in my terminal, or the first one of the workspace.
     OpenInMyTerminal,
+    /// Start a plain shell in the workspace. It comes to the front with the keys, unless I went elsewhere meanwhile.
+    StartShell,
 }
 
 /// What happened to the tabs that the features they show care about.
@@ -85,7 +102,11 @@ pub enum TabsEvent {
     /// The keys went from the list to the main area.
     KeysTaken,
     /// I want this session in my terminal.
-    TerminalAsked(SessionId),
+    TerminalAsked(SessionName),
+    /// I want this shell.
+    ShellAsked(ShellStart),
+    /// I want this session to end, and what runs in it to stop.
+    EndAsked(SessionName),
 }
 
 /// The row of tabs as the window shows it.
@@ -94,12 +115,28 @@ pub struct TabsView<'a> {
     /// What the main area is about, or none while nothing is selected.
     pub open: Option<&'a OpenWorkspace>,
     pub tabs: Vec<TabView<'a>>,
+    /// The sessions of the workspace that have none, in the order of its card, but for those that I am ending.
+    pub without_a_tab: Vec<&'a SessionName>,
 }
 
 impl TabsView<'_> {
     pub fn front(&self) -> Option<&Tab> {
         let mut tabs = self.tabs.iter();
         tabs.find(|it| it.in_front).map(|it| it.tab)
+    }
+
+    /// Whether the main area is about a workspace, and not about a pull request alone.
+    pub fn is_of_a_workspace(&self) -> bool {
+        let open = self.open;
+        open.is_some_and(|open| open.kind == WorkspaceKind::Workspace)
+    }
+
+    pub fn can_start_a_shell(&self) -> bool {
+        self.open.is_some_and(starts_a_shell)
+    }
+
+    pub fn has_changes(&self) -> bool {
+        self.open.is_some_and(|open| open.has_changes)
     }
 }
 
@@ -194,6 +231,14 @@ impl Tabs {
     }
 }
 
+/// The session that I started and that comes to the front with the keys once its workspace has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Coming {
+    /// The daemon did not answer yet.
+    Asked(StartId),
+    Started(SessionId),
+}
+
 /// The tabs of every workspace that I opened in this window. They are kept for as long as it is open.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AllTabs {
@@ -204,6 +249,11 @@ pub(crate) struct AllTabs {
     /// The sessions whose tab I closed, wherever they are. Any other one has a tab. One that ended stays here: no other
     /// session has its ID, and one that is only missing for a moment is still closed when it is back.
     closed: BTreeSet<SessionId>,
+    /// The sessions that I chose to end. One that ended stays here, as a closed one does.
+    ending: BTreeSet<SessionId>,
+    /// None once I did something else: what I went to stays in front.
+    coming: Option<Coming>,
+    last_start: StartId,
 }
 
 impl AllTabs {
@@ -225,6 +275,13 @@ impl AllTabs {
             let tabs = self.of.entry(open.row.clone());
             tabs.or_insert_with(|| Tabs::of(open));
         }
+        self.follow_the_sessions();
+        let keys = self.show_what_comes(before, &mut events);
+        (events, keys)
+    }
+
+    /// Goes by the sessions that each workspace has now.
+    fn follow_the_sessions(&mut self) {
         for (row, tabs) in &mut self.of {
             // The open one has its sessions in the order of its card.
             let open = self.open.as_ref().filter(|open| open.row == *row);
@@ -237,23 +294,141 @@ impl AllTabs {
             };
             tabs.follow(&sessions, &self.closed);
         }
+    }
+
+    /// Brings the session that comes to the front when the open workspace has it. Says what is in front when that is
+    /// another tab than `before`.
+    fn show_what_comes(
+        &mut self,
+        before: (Option<RowId>, Option<Tab>),
+        events: &mut Vec<TabsEvent>,
+    ) -> KeysGo {
+        let came = match &self.coming {
+            Some(Coming::Started(session)) => Some(Tab::Session(session.clone())),
+            Some(Coming::Asked(_)) | None => None,
+        };
+        if let Some(tab) = came.filter(|tab| self.is_there(tab)) {
+            self.coming = None;
+            self.go_to(tab);
+            self.say_what_is_in_front(before, SelectedBy::Me, events);
+            return KeysGo::ToTheTab;
+        }
         // What I type is never meant for a tab that came there by itself.
-        let keys = match self.say_what_is_in_front(before, SelectedBy::Itself, &mut events) {
+        match self.say_what_is_in_front(before, SelectedBy::Itself, events) {
             true => KeysGo::ToTheList,
             false => KeysGo::Nowhere,
-        };
+        }
+    }
+
+    /// I went somewhere else: a session that I started before has a tab, and stays behind.
+    pub fn stay_here(&mut self) {
+        self.coming = None;
+    }
+
+    /// `session` started because I asked for it, and comes to the front once the open workspace has it.
+    pub fn comes(&mut self, session: SessionId) -> (Vec<TabsEvent>, KeysGo) {
+        let before = self.in_front();
+        self.coming = Some(Coming::Started(session));
+        let mut events = Vec::new();
+        let keys = self.show_what_comes(before, &mut events);
         (events, keys)
     }
 
+    /// The shell of `start` is `session`, or did not start.
+    pub fn shell_answered(
+        &mut self,
+        start: StartId,
+        session: Option<SessionId>,
+    ) -> (Vec<TabsEvent>, KeysGo) {
+        if self.coming != Some(Coming::Asked(start)) {
+            return (Vec::new(), KeysGo::Nowhere);
+        }
+        self.coming = None;
+        match session {
+            Some(session) => self.comes(session),
+            None => (Vec::new(), KeysGo::Nowhere),
+        }
+    }
+
+    /// Closes the tab of `session`, and asks to end it.
+    pub fn end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
+        let Some(named) = self.named(session) else {
+            return (Vec::new(), KeysGo::Nowhere);
+        };
+        let (mut events, keys) = self.run(TabCommand::Close(Tab::Session(session.clone())));
+        self.ending.insert(session.clone());
+        self.closed.insert(session.clone());
+        events.push(TabsEvent::EndAsked(named));
+        (events, keys)
+    }
+
+    /// `session` did not end: it has its tab again, behind the one in front.
+    pub fn did_not_end(&mut self, session: &SessionId) -> (Vec<TabsEvent>, KeysGo) {
+        let before = self.in_front();
+        self.ending.remove(session);
+        self.closed.remove(session);
+        self.follow_the_sessions();
+        let mut events = Vec::new();
+        let keys = self.show_what_comes(before, &mut events);
+        (events, keys)
+    }
+
+    fn start_a_shell(&mut self) -> Option<TabsEvent> {
+        let open = self.open.as_ref().filter(|open| starts_a_shell(open))?;
+        let id = StartId(self.last_start.0 + 1);
+        let start = ShellStart {
+            id,
+            workspace: open.name.clone(),
+            directory: open.directory.clone()?,
+        };
+        self.last_start = id;
+        self.coming = Some(Coming::Asked(id));
+        Some(TabsEvent::ShellAsked(start))
+    }
+
+    /// The session `id` of the open workspace, with its name.
+    pub fn named(&self, id: &SessionId) -> Option<SessionName> {
+        let mut sessions = self.open.as_ref()?.sessions.iter();
+        sessions.find(|it| it.id == *id).cloned()
+    }
+
+    fn is_there(&self, tab: &Tab) -> bool {
+        self.open.as_ref().is_some_and(|open| match tab {
+            Tab::Session(id) => {
+                !self.ending.contains(id) && open.sessions.iter().any(|it| it.id == *id)
+            }
+            Tab::Changes => open.has_changes,
+        })
+    }
+
+    /// Puts `tab` in front, which the open workspace has.
+    fn go_to(&mut self, tab: Tab) {
+        if let Tab::Session(id) = &tab {
+            self.closed.remove(id);
+        }
+        if let Some((_, tabs)) = self.shown_mut() {
+            tabs.go_to(tab);
+        }
+    }
+
     pub fn run(&mut self, command: TabCommand) -> (Vec<TabsEvent>, KeysGo) {
+        self.stay_here();
         let before = self.in_front();
         let mut events = Vec::new();
         let first_session = self.session();
-        let Some((open, tabs)) = self.shown_mut() else {
+        let is_there = match &command {
+            TabCommand::GoTo(tab) => self.is_there(tab),
+            _ => false,
+        };
+        if command == TabCommand::StartShell {
+            events.extend(self.start_a_shell());
+            return (events, KeysGo::Nowhere);
+        }
+        let Some((_, tabs)) = self.shown_mut() else {
             return (events, KeysGo::Nowhere);
         };
         let goes_to = match command {
-            TabCommand::GoTo(tab) => is_there(open, &tab).then_some(tab),
+            TabCommand::GoTo(tab) => is_there.then_some(tab),
             TabCommand::GoToPlace(place) => {
                 let at = place.checked_sub(1);
                 at.and_then(|at| tabs.tabs.get(at)).cloned()
@@ -283,18 +458,17 @@ impl AllTabs {
                 return (events, keys);
             }
             TabCommand::OpenInMyTerminal => {
-                events.extend(first_session.map(TabsEvent::TerminalAsked));
+                let session = first_session.and_then(|id| self.named(&id));
+                events.extend(session.map(TabsEvent::TerminalAsked));
                 return (events, KeysGo::Nowhere);
             }
             TabCommand::GoToTheList => return (events, KeysGo::ToTheList),
+            TabCommand::StartShell => return (events, KeysGo::Nowhere),
         };
         let Some(tab) = goes_to else {
             return (events, KeysGo::Nowhere);
         };
-        tabs.go_to(tab.clone());
-        if let Tab::Session(id) = &tab {
-            self.closed.remove(id);
-        }
+        self.go_to(tab);
         self.say_what_is_in_front(before, SelectedBy::Me, &mut events);
         (events, KeysGo::ToTheTab)
     }
@@ -340,7 +514,10 @@ impl AllTabs {
         let (open, tabs) = self.shown()?;
         match &tabs.front {
             Some(Tab::Session(id)) => Some(id.clone()),
-            Some(Tab::Changes) | None => open.sessions.first().map(|it| it.id.clone()),
+            Some(Tab::Changes) | None => {
+                let mut sessions = open.sessions.iter().map(|it| &it.id);
+                sessions.find(|id| !self.ending.contains(id)).cloned()
+            }
         }
     }
 
@@ -361,6 +538,7 @@ impl AllTabs {
             return TabsView {
                 open: None,
                 tabs: Vec::new(),
+                without_a_tab: Vec::new(),
             };
         };
         let view = |tab| TabView {
@@ -368,18 +546,20 @@ impl AllTabs {
             name: name_of(open, tab),
             in_front: tabs.front.as_ref() == Some(tab),
         };
+        let has_no_tab = |session: &&SessionName| {
+            let tab = Tab::Session(session.id.clone());
+            tabs.place_of(&tab).is_none() && !self.ending.contains(&session.id)
+        };
         TabsView {
             open: Some(open),
             tabs: tabs.tabs.iter().map(view).collect(),
+            without_a_tab: open.sessions.iter().filter(has_no_tab).collect(),
         }
     }
 }
 
-fn is_there(open: &OpenWorkspace, tab: &Tab) -> bool {
-    match tab {
-        Tab::Session(id) => open.sessions.iter().any(|it| it.id == *id),
-        Tab::Changes => open.has_changes,
-    }
+fn starts_a_shell(open: &OpenWorkspace) -> bool {
+    open.kind == WorkspaceKind::Workspace && open.directory.is_some()
 }
 
 fn name_of<'a>(open: &'a OpenWorkspace, tab: &'a Tab) -> &'a str {

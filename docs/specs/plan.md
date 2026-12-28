@@ -412,7 +412,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [B1](#b1-hooks-and-status) | Start an agent with a brief, show every status, and keep in `Inbox` what waits for me. | H4, A7 |
 
 H1 to H5 need no terminal in HQ.
-The panes wait for H6, the menu of a session and "a new session" for the rest of A7, and agents wait for B1.
+The panes wait for H6, and agents wait for B1.
 
 #### H1. The list
 
@@ -470,7 +470,7 @@ Built.
 It delivers:
 
 - `komrade_hq_start`: [the dialog](domains/hq.md#starting-a-workspace-and-a-session), with factory, folder, repositories, base branch, and a name or a branch to start from, a plain shell, a command in it or no session, and what it will make.
-- The first session starts, and opens in my terminal until [A7](#a7-the-terminal-in-hq), as opening one does today.
+- The first session starts, and since [A7](#a7-the-terminal-in-hq) it opens in HQ.
 - The "+" of every heading and the one above the list, `N` and `⌘N`, all of them new with this step.
 - A factory with no workspace has its heading: the daemon states the group of every factory, also while it has no row.
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
@@ -560,7 +560,7 @@ It delivers:
 - `can_join`, on a workspace in its live state and on its row in the inbox: the repositories that can join it now, which is what a client offers.
 - `komrade workspace add-repo`, for me and for an agent in its own workspace.
 - In HQ, "Add <repo>" as a command of the palette, a line for the repository on the [card](domains/hq.md#cards), also while nothing in it changed, and its folder in the files at the side.
-  The "+" of the tabs has it with [A7](#a7-the-terminal-in-hq).
+  The "+" of the tabs has it since [A7](#a7-the-terminal-in-hq).
 
 Depends on: P3.
 
@@ -679,23 +679,24 @@ Depends on: P6, whose switch is in the head of the list.
 
 ### A7. The terminal in HQ
 
-Delivers:
+Built.
+
+It delivers:
 
 - The terminal of a session as a [byte stream](architecture/control-plane.md#byte-streams) of the feature `sessions`: bytes out, keys and the size in.
-  It is what this step needs of the daemon.
-  It is built: the feature serves [the terminal of a session](domains/sessions.md#the-terminal), which `komrade_machine` attaches to over tmux.
+  It is all that this step needed of the daemon: the feature serves [the terminal of a session](domains/sessions.md#the-terminal), which `komrade_machine` attaches to over tmux.
 - `komrade_hq_terminal`: a terminal emulator for each session whose tab I looked at, for as long as that tab is open.
-  It is built, and follows its session over the daemon.
+  It follows its session over the daemon.
 - [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane, with their keys: a tab for each session, and Changes once I ask for it.
-  They are built.
   Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
 - The "+" after the tabs, with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).
-  It is not built yet, and neither are the next two.
+  An agent in it comes with [B1](#b1-hooks-and-status).
+- A workspace with no tab offers a plain shell, and Changes when it has any.
 - The menu of a session: open it in my terminal, close its tab, and [end it](domains/hq.md#ending-a-session), which asks first and has no key.
-  Ending is `end-session`, which is there.
-- In the dialog of a new workspace, a plain shell no longer says "opens in your terminal".
+  Moving its tab comes with [H6](#h6-panes).
+- A session that I start comes to the front with the keys, also the first one of a new workspace.
+  In the dialog, a plain shell no longer says "opens in your terminal".
 - `T` goes to a tab, and a session has [every key without `⌘`](domains/hq.md#who-gets-the-keys).
-  It is built.
 
 Depends on: A5 and [H3](#h3-the-files-at-the-side), after which the main area is free for tabs, and P4 for "Add <repo>".
 Its daemon part and the emulator wait for A5 alone, so they can be built next to H1 to H5.

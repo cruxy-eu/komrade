@@ -45,9 +45,10 @@ pub const HEAD_HEIGHT: f32 = 46.;
 pub fn icon_button(
     id: &'static str,
     icon: Icon,
-    says: &'static str,
+    says: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
+    let says = says.into();
     let raised = theme.raised;
     div()
         .id(id)
@@ -60,7 +61,7 @@ pub fn icon_button(
         .rounded(px(7.))
         .cursor_pointer()
         .hover(move |it| it.bg(raised))
-        .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(says.clone()).build(window, cx))
         .child(icon.in_colour(theme.muted))
 }
 

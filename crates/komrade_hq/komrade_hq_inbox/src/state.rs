@@ -496,6 +496,12 @@ impl InboxState {
         offers::offers(self, page)
     }
 
+    /// How the session `id` stands, in a word, when the sessions of the machine say it.
+    pub fn stands(&self, id: &SessionId) -> Option<&'static str> {
+        let session = self.said_sessions()?.get(id)?;
+        Some(crate::words::terminal(session.state))
+    }
+
     pub(crate) fn inbox(&self) -> &Inbox {
         &self.inbox
     }

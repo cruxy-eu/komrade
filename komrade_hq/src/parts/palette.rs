@@ -1,19 +1,20 @@
 //! The command palette as it is drawn: a search field that has the keys, and under it the lines that the search
-//! leaves, under their captions.
+//! leaves, under their captions. The menu of the "+" is a page of it that drops from there.
 //!
 //! It draws a [`PaletteView`] and decides nothing: a key and a click run a command of the palette.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, Div, Entity, Focusable, Hsla, IntoElement, ScrollStrategy,
-    SharedString, Svg, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, App, AppContext, Div, Entity, Focusable, Hsla, IntoElement, ScrollHandle,
+    ScrollStrategy, SharedString, Svg, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use komrade_hq_shell::{Mark, Offer, PaletteCommand, PaletteView, Symbol};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::over::{fitting, over};
+use super::over::{DropsFrom, dropped, fitting, heading, line_of_a_menu, over};
 
 const WIDTH: f32 = 620.;
 const FIELD_HEIGHT: f32 = 42.;
@@ -29,6 +30,12 @@ const FREE_ABOVE: f32 = 0.12;
 /// The room around the lines.
 const AROUND: f32 = 5.;
 
+/// How wide the menu of the "+" is, and how high its lines are together at most.
+const MENU_WIDTH: f32 = 300.;
+const MENU_LINES_HEIGHT: f32 = 420.;
+
+const NOTHING_FOUND: &str = "Nothing has these words.";
+
 /// What a command of the palette is run through.
 type Run = Rc<dyn Fn(PaletteCommand, &mut Window, &mut App)>;
 
@@ -36,6 +43,8 @@ type Run = Rc<dyn Fn(PaletteCommand, &mut Window, &mut App)>;
 pub(crate) struct PalettePane {
     field: Entity<InputState>,
     rows: UniformListScrollHandle,
+    /// How far the lines of the menu of the "+" are scrolled.
+    lines: ScrollHandle,
 }
 
 /// One row of the list. They are all of one height, so that only the ones in sight are drawn.
@@ -63,6 +72,7 @@ impl PalettePane {
         Self {
             field: cx.new(|cx| InputState::new(window, cx)),
             rows: UniformListScrollHandle::new(),
+            lines: ScrollHandle::new(),
         }
     }
 
@@ -95,7 +105,7 @@ impl PalettePane {
 
     /// Puts what `view` says in the field, and the line that I am at in sight.
     pub(crate) fn show<C>(&self, view: &PaletteView<C>, window: &mut Window, cx: &mut App) {
-        let (asks, query) = (view.asks.clone(), view.query.clone());
+        let (asks, query) = (view.page.asks.clone(), view.query.clone());
         self.field.update(cx, |field, cx| {
             field.set_placeholder(SharedString::from(asks), window, cx);
             if field.value().as_ref() != query {
@@ -109,6 +119,9 @@ impl PalettePane {
     pub(crate) fn show_the_selected<C>(&self, view: &PaletteView<C>) {
         self.rows
             .scroll_to_item(selected_row(view), ScrollStrategy::Nearest);
+        if let Some(at) = view.at {
+            self.lines.scroll_to_item(at);
+        }
     }
 
     /// Whether the line that I am at is drawn whole.
@@ -127,15 +140,6 @@ impl PalettePane {
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<C> {
-        let runs = |command: PaletteCommand| {
-            let run = Rc::clone(run);
-            move |window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                run(command.clone(), window, cx);
-            }
-        };
-        let (next, previous) = (runs(PaletteCommand::Next), runs(PaletteCommand::Previous));
-        let (choose, escape) = (runs(PaletteCommand::Choose), runs(PaletteCommand::Close));
         let field = div()
             .h(px(FIELD_HEIGHT))
             .flex_none()
@@ -156,15 +160,11 @@ impl PalettePane {
         let rows = rows(view);
         let most = window.viewport_size().height * LINES_OF_THE_WINDOW;
         let height = px((rows.len().max(1) as f32 * LINE_HEIGHT).min(LINES_HEIGHT)).min(most);
-        let panel = div()
+        let panel = with_the_keys(div(), run)
             .w(fitting(WIDTH, window))
             .flex()
             .flex_col()
             .text_color(theme.text_2)
-            .capture_action(move |_: &MoveDown, window, cx| next(window, cx))
-            .capture_action(move |_: &MoveUp, window, cx| previous(window, cx))
-            .capture_action(move |_: &Enter, window, cx| choose(window, cx))
-            .capture_action(move |_: &Escape, window, cx| escape(window, cx))
             .child(field)
             .child(
                 div()
@@ -177,13 +177,75 @@ impl PalettePane {
             FREE_ABOVE,
             window,
             theme,
-            Rc::new(runs(PaletteCommand::Close)),
+            Rc::new(does(PaletteCommand::Close, run)),
         )
+    }
+
+    /// The same as the menu that drops from the "+", which holds it.
+    pub(crate) fn menu<C>(
+        &self,
+        view: &PaletteView<C>,
+        window: &Window,
+        theme: &Theme,
+        run: &Run,
+    ) -> AnyElement {
+        let search = div()
+            .h(px(36.))
+            .mb(px(4.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(9.))
+            .child(Icon::Search.in_colour(theme.faint))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.field)
+                        .appearance(false)
+                        .bordered(false)
+                        .px_0(),
+                ),
+            );
+        let lines = view.lines.iter().enumerate().map(|(at, offer)| {
+            let caption = starts_a_caption(&view.lines, at).then(|| heading(offer.under, theme));
+            let id = SharedString::from(offer.id.clone());
+            let choose = does(
+                PaletteCommand::ChooseLine {
+                    id: offer.id.clone(),
+                },
+                run,
+            );
+            let line = line_of_a_menu(
+                id,
+                offer.symbol.map(icon),
+                &offer.title,
+                &offer.right,
+                view.at == Some(at),
+                theme,
+            );
+            div()
+                .flex_none()
+                .children(caption)
+                .child(line.on_click(move |_, window, cx| choose(window, cx)))
+        });
+        let has_none = view.lines.is_empty();
+        let list = div()
+            .id("menu-lines")
+            .max_h(px(MENU_LINES_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(&self.lines)
+            .children(lines)
+            .children(has_none.then(|| heading(NOTHING_FOUND, theme)));
+        let menu = with_the_keys(div(), run)
+            .w(px(MENU_WIDTH))
+            .child(search)
+            .child(list);
+        let close = Rc::new(does(PaletteCommand::Close, run));
+        dropped(menu, DropsFrom::ItsLeft, window, theme, close)
     }
 
     fn lines(&self, rows: Vec<Row>, theme: &Theme, run: &Run) -> AnyElement {
         if rows.is_empty() {
-            return caption("Nothing has these words.".into(), theme).into_any_element();
+            return caption(NOTHING_FOUND.into(), theme).into_any_element();
         }
         let (theme, run) = (theme.clone(), Rc::clone(run));
         uniform_list("lines", rows.len(), move |range, _, _| {
@@ -199,6 +261,31 @@ impl PalettePane {
         .size_full()
         .into_any_element()
     }
+}
+
+/// What runs `command` of the palette, which has the key or the click for itself.
+fn does(command: PaletteCommand, run: &Run) -> impl Fn(&mut Window, &mut App) + use<> {
+    let run = Rc::clone(run);
+    move |window: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        run(command.clone(), window, cx);
+    }
+}
+
+/// `panel`, around the search field, with the keys that go through its lines: the field has them for itself otherwise.
+fn with_the_keys(panel: Div, run: &Run) -> Div {
+    let [next, previous, choose, close] = [
+        PaletteCommand::Next,
+        PaletteCommand::Previous,
+        PaletteCommand::Choose,
+        PaletteCommand::Close,
+    ]
+    .map(|command| does(command, run));
+    panel
+        .capture_action(move |_: &MoveDown, window, cx| next(window, cx))
+        .capture_action(move |_: &MoveUp, window, cx| previous(window, cx))
+        .capture_action(move |_: &Enter, window, cx| choose(window, cx))
+        .capture_action(move |_: &Escape, window, cx| close(window, cx))
 }
 
 /// Whether the line at `at` is the first one under its caption, and has one.
@@ -325,6 +412,7 @@ fn icon(symbol: Symbol) -> Icon {
         Symbol::Files => Icon::Files,
         Symbol::Columns => Icon::Columns,
         Symbol::New => Icon::Plus,
+        Symbol::Stop => Icon::Alert,
     }
 }
 

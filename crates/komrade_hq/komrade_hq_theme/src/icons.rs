@@ -40,6 +40,8 @@ pub enum Icon {
     Cross,
     /// Make a new one.
     Plus,
+    /// The menu of what stands next to it.
+    More,
     /// It is the one that is chosen.
     Tick,
     /// A name that I typed.
@@ -47,7 +49,7 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 26] = [
+const ICONS: [(Icon, &str, &[u8]); 27] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -167,6 +169,11 @@ const ICONS: [(Icon, &str, &[u8]); 26] = [
         Icon::Plus,
         "icons/plus.svg",
         include_bytes!("../assets/icons/plus.svg"),
+    ),
+    (
+        Icon::More,
+        "icons/more.svg",
+        include_bytes!("../assets/icons/more.svg"),
     ),
     (
         Icon::Tick,
