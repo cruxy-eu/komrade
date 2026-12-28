@@ -51,8 +51,9 @@ A brief of one word is refused, because `claude update` is a command, and Claude
 - **`komrade agent` becomes the agent.**
   It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.
 - **A small process of komrade's stays next to it, and the agent does not need it.**
-  It is a child of the agent, in a process group of its own, so no key reaches it.
-  It holds a lock on a file while the agent runs, sees within a fifth of a second that the agent exited, however it did, and reports that.
+  It is no child of the agent, so the agent never waits for it and it leaves no zombie there: `komrade agent` starts it through a process that exits before `claude` is there.
+  It is in no terminal, so no key reaches it, and closing the pane or the session neither waits for it nor ends it before it reported.
+  It holds a lock on a file while the agent runs, sees within a fifth of a second that the agent exited, however it did, reports that, and exits itself, some two seconds later at most, also when the daemon hangs.
   When this process dies, the agent goes on, and its session has no status until the next agent starts there.
 - **The system lets go of the lock however that process ends**, so the daemon sees that an agent is gone, also when nobody lived to say so.
 - **The plugin is written before each start**, into `agent-plugins/claude` of komrade's data directory.

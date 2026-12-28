@@ -3,6 +3,7 @@
 //! This process becomes the agent, so my shell, my keys, the size of the terminal and every signal reach the agent as
 //! if komrade were not there, and so does its exit code my shell. What stays of komrade is [`agent_watch`], a process
 //! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
+//! It is no child of the agent and in no terminal, so neither has to wait for it.
 
 use std::ffi::OsString;
 use std::io::{ErrorKind, Write as _};
@@ -19,7 +20,8 @@ use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
 use komrade_session::{AgentReport, AgentRun};
 use komrade_sessions_client::{Session, SessionId, SessionList};
-use rustix::process::getppid;
+use rustix::io::Errno;
+use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
 use crate::cmd::CmdError;
 use crate::cmd::agent_report::Reports;
@@ -69,7 +71,7 @@ pub struct AgentWatchArgs {
     #[arg(long)]
     pub run: String,
 
-    /// The process ID of the agent, which started this one
+    /// The process ID of the agent
     #[arg(long)]
     pub process: u32,
 
@@ -134,8 +136,10 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         .stderr(Stdio::null())
         // A key that interrupts or suspends the agent is not for it.
         .process_group(0)
-        .spawn();
-    watch.or_raise(not_watched)?;
+        .status();
+    if !watch.or_raise(not_watched)?.success() {
+        return Err(not_watched().into());
+    }
     let error = Command::new(cli.program())
         .args(arguments(cli, &plugin, args))
         .env(SESSION, session.id.as_str())
@@ -156,9 +160,21 @@ fn not_watched() -> CmdError {
     CmdError::failed("Nothing would say when the agent exits, so it was not started")
 }
 
-/// Waits until the agent that started this process exited, and says so. Its standard input is the lock that says that
-/// the agent runs, which it holds for as long as it is there.
+/// Waits until the agent exited, and says so. Its standard input is the lock that says that the agent runs, which it
+/// holds for as long as it is there.
+///
+/// As a child of the agent it only starts itself again and leaves. The second one is a child of the system, which clears
+/// it away when it exits: the agent would not, since it does not know that it has a child.
 pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
+    if parent() == Some(args.process) {
+        let komrade = std::env::current_exe().or_raise(not_watched)?;
+        let mut again = Command::new(komrade);
+        again.args(std::env::args_os().skip(1));
+        again.spawn().or_raise(not_watched)?;
+        return Ok(());
+    }
+    // It leaves the terminal, so closing that is neither held up by it nor its end.
+    let _ = setsid();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let reports = Reports::to(&dirs, daemon_socket(args.daemon.socket)?);
     exit_of(args.process).await;
@@ -170,16 +186,19 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
         event: AgentEvent::Ended,
     };
     reports.send(SessionId::from(args.session), ended).await;
-    Ok(())
+    // The end of `main` would wait for a disk that does not answer.
+    std::process::exit(0)
 }
 
-/// Returns once `parent` is the parent of this process no more: a process whose parent exits is handed to another one.
-async fn exit_of(parent: u32) {
-    let is_there = || {
-        let now = getppid().map(|it| it.as_raw_nonzero().get().unsigned_abs());
-        now == Some(parent)
-    };
-    while is_there() {
+fn parent() -> Option<u32> {
+    getppid().map(|it| it.as_raw_nonzero().get().unsigned_abs())
+}
+
+/// Returns once there is no process `process`.
+async fn exit_of(process: u32) {
+    let process = i32::try_from(process).ok().and_then(Pid::from_raw);
+    let is_there = |process| test_kill_process(process) != Err(Errno::SRCH);
+    while process.is_some_and(is_there) {
         tokio::time::sleep(LOOKED_FOR_EVERY).await;
     }
 }
@@ -310,13 +329,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_agent_is_waited_for_while_it_is_the_parent() {
+    async fn an_agent_is_waited_for_until_it_exits() {
         let moment = Duration::from_millis(50);
-        let parent = getppid().unwrap().as_raw_nonzero().get().unsigned_abs();
+        let mut agent = Command::new("sleep").arg("600").spawn().unwrap();
+        let waited = tokio::time::timeout(moment, exit_of(agent.id())).await;
+        agent.kill().unwrap();
+        agent.wait().unwrap();
 
-        assert!(tokio::time::timeout(moment, exit_of(parent)).await.is_err());
+        assert!(waited.is_err());
         let limit = Duration::from_secs(10);
-        let gone = tokio::time::timeout(limit, exit_of(std::process::id())).await;
+        let gone = tokio::time::timeout(limit, exit_of(agent.id())).await;
         assert!(gone.is_ok());
     }
 }
