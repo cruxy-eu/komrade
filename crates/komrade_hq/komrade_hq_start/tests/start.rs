@@ -1055,16 +1055,21 @@ fn a_dialog_that_i_close_asks_nothing_any_more() {
 fn a_field_that_i_empty_asks_nothing_any_more_and_the_same_words_are_asked_about_again() {
     for text in ["#12", "login"] {
         let mut start = without_proposals();
-        let mut waits = typed(&mut start, text);
-        if text == "login" {
-            waits = answer_from_the_fixtures(&mut start, &waits);
-        }
-        let (_, propose) = asked(&waits);
-        assert_eq!(propose.ask, AskForge::IfOn);
+        let questions = |start: &mut StartState| {
+            let at_once = typed(start, text);
+            let (_, first) = asked(&at_once);
+            if text != "login" {
+                return (first.clone(), first);
+            }
+            let then = answer_from_the_fixtures(start, &at_once);
+            (first, asked(&then).1)
+        };
+        let (first, last) = questions(&mut start);
+        assert_eq!(last.ask, AskForge::IfOn);
 
         assert_eq!(typed(&mut start, ""), [StartEvent::ProposalsDropped]);
         assert_eq!(typed(&mut start, " "), [], "it is dropped once");
-        assert_eq!(asked(&typed(&mut start, text)).1, propose);
+        assert_eq!(questions(&mut start), (first, last), "from the start again");
     }
 }
 
