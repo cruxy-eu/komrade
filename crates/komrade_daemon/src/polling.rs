@@ -1,41 +1,23 @@
-//! Whether the daemon works, and whether it asks GitHub, as it was last told. Kept in a file, so a daemon that starts
-//! again does the same.
+//! Whether the daemon works, and whether it asks GitHub, as it was last told. Kept in the archive, so a daemon that
+//! starts again does the same.
 //!
 //! [`upkeep`](crate::upkeep) has the features do as it says.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use komrade_fleet::{PollingChoice, PollingStore};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::activity::{Activity, Attention};
 
-/// What the file keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Kept {
-    /// Told to stop, and not to start since, and nobody began to look.
-    #[serde(default)]
-    stopped: bool,
-    #[serde(default = "Kept::default_github")]
-    github: bool,
-}
-
-impl Kept {
-    fn default_github() -> bool {
-        true
-    }
-}
-
-impl Default for Kept {
-    fn default() -> Self {
-        Self {
-            stopped: false,
-            github: Self::default_github(),
-        }
-    }
+/// What the task that keeps the choices is handed, in this order.
+enum ToKeep {
+    Choice(PollingChoice),
+    /// Answer once every choice before this one was kept, or could not be.
+    Answer(oneshot::Sender<()>),
 }
 
 pub(crate) struct Polling {
@@ -44,22 +26,28 @@ pub(crate) struct Polling {
     /// Told when it is active for another reason or idle, otherwise than by
     /// the time that passed, and when GitHub is polled or no longer is.
     changed: Notify,
-    file: PathBuf,
+    /// Locked while a choice is read and handed over, so the last one that is kept is how it is now.
+    to_keep: Mutex<mpsc::UnboundedSender<ToKeep>>,
 }
 
 impl Polling {
-    /// Polling as `file` says it was last told, or everything when there is
-    /// no such file. Idle once `idle_after` has passed since it started.
-    pub(crate) fn restore(idle_after: Duration, file: PathBuf) -> Self {
-        let kept = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| toml::from_str::<Kept>(&text).ok())
-            .unwrap_or_default();
+    /// Polling as `store` says it was last told, or everything when it keeps no choice or cannot be read. Idle once
+    /// `idle_after` has passed since it started. What it is told from now on is kept in `store`, on a task of its own.
+    pub(crate) async fn restore(idle_after: Duration, store: impl PollingStore + 'static) -> Self {
+        let choice = match store.load().await {
+            Ok(choice) => choice.unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, "the daemon polls everything until it is told otherwise");
+                PollingChoice::default()
+            }
+        };
+        let (to_keep, choices) = mpsc::unbounded_channel();
+        tokio::spawn(keep_each(choices, store));
         Self {
-            activity: Activity::new(idle_after, kept.stopped),
-            github: AtomicBool::new(kept.github),
+            activity: Activity::new(idle_after, choice.stopped),
+            github: AtomicBool::new(choice.github),
             changed: Notify::new(),
-            file,
+            to_keep: Mutex::new(to_keep),
         }
     }
 
@@ -140,55 +128,103 @@ impl Polling {
     }
 
     fn keep(&self) {
-        let kept = Kept {
+        let to_keep = self.to_keep.lock().unwrap_or_else(PoisonError::into_inner);
+        let choice = PollingChoice {
             stopped: self.attention() == Attention::Stopped,
             github: self.github(),
         };
-        let written = toml::to_string(&kept)
-            .map_err(|err| err.to_string())
-            .and_then(|text| {
-                if let Some(dir) = self.file.parent() {
-                    std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+        if to_keep.send(ToKeep::Choice(choice)).is_err() {
+            tracing::warn!("what the daemon was told to poll is forgotten with this daemon");
+        }
+    }
+
+    /// Waits until everything it was told so far was kept, or could not be.
+    pub(crate) async fn kept(&self) {
+        let (answer, answered) = oneshot::channel();
+        let asked = self
+            .to_keep
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(ToKeep::Answer(answer));
+        if asked.is_ok() {
+            // Nothing is kept any more when nobody answers.
+            let _ = answered.await;
+        }
+    }
+}
+
+/// Keeps each choice in `store`, until the polling is gone and nothing is left to keep.
+async fn keep_each(mut choices: mpsc::UnboundedReceiver<ToKeep>, store: impl PollingStore) {
+    while let Some(next) = choices.recv().await {
+        match next {
+            ToKeep::Choice(choice) => {
+                if let Err(error) = store.save(choice).await {
+                    tracing::warn!(%error, "what the daemon was told to poll is forgotten with this daemon");
                 }
-                std::fs::write(&self.file, text).map_err(|err| err.to_string())
-            });
-        if let Err(err) = written {
-            tracing::warn!("failed to keep the polling in {:?}: {err}", self.file);
+            }
+            ToKeep::Answer(answer) => {
+                // Whoever asked may have stopped waiting.
+                let _ = answer.send(());
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use komrade_fleet::MemoryPollingStore;
+
     use super::*;
 
     const IDLE_AFTER: Duration = Duration::from_secs(60);
 
     #[tokio::test(start_paused = true)]
-    async fn polls_everything_until_told_otherwise() {
-        let dir = tempfile::tempdir().unwrap();
-        let polling = Polling::restore(IDLE_AFTER, dir.path().join("polling.toml"));
+    async fn polls_everything_until_told_otherwise_also_when_the_store_fails() {
+        for store in [
+            MemoryPollingStore::default(),
+            MemoryPollingStore::unavailable(),
+        ] {
+            let polling = Polling::restore(IDLE_AFTER, store).await;
+            assert!(!polling.is_idle());
+            assert!(polling.github());
 
-        assert!(!polling.is_idle());
-        assert!(polling.github());
+            polling.stop();
+            polling.kept().await;
+            assert!(polling.is_idle());
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn what_it_was_told_survives_a_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("data/polling.toml");
-        let polling = Polling::restore(IDLE_AFTER, file.clone());
+        let store = MemoryPollingStore::default();
+        let polling = Polling::restore(IDLE_AFTER, store.clone()).await;
         polling.stop();
         polling.set_github(false);
+        polling.kept().await;
 
-        let restarted = Polling::restore(IDLE_AFTER, file.clone());
+        let restarted = Polling::restore(IDLE_AFTER, store.clone()).await;
         assert!(restarted.is_idle());
         assert!(!restarted.github());
 
         restarted.start();
         restarted.set_github(true);
-        let restarted = Polling::restore(IDLE_AFTER, file);
+        restarted.kept().await;
+        let restarted = Polling::restore(IDLE_AFTER, store).await;
         assert!(!restarted.is_idle());
         assert!(restarted.github());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_look_that_ends_a_stop_is_kept_and_another_look_keeps_nothing() {
+        let store = MemoryPollingStore::default();
+        let polling = Polling::restore(IDLE_AFTER, store.clone()).await;
+        polling.looked_at();
+        polling.kept().await;
+        assert_eq!(store.kept(), None);
+
+        polling.stop();
+        polling.looked_at();
+        polling.kept().await;
+        assert_eq!(store.kept(), Some(PollingChoice::default()));
     }
 }

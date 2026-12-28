@@ -1,5 +1,5 @@
-//! What the fleet needs from outside: a store for its directory, the directories of the projects on this machine,
-//! and what is left in a project that is to go.
+//! What the fleet needs from outside: a store for its directory and one for what the daemon polls, the directories
+//! of the projects on this machine, and what is left in a project that is to go.
 //!
 //! The core calls none of it: it says what to do in its outputs, and the edge does it.
 
@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use komrade_kernel::{ProjectName, Repository, WorkspaceAddress};
 
 use crate::directory::FleetDirectory;
+use crate::health::PollingChoice;
 use crate::project_dir::ProjectDir;
 
 /// A clone, or a worktree of one, that the edge found in the directory of a project.
@@ -46,11 +47,38 @@ pub struct DirectoryStoreError {
     pub reason: String,
 }
 
+/// Where a daemon keeps what it was last told to poll.
+pub trait PollingStore: Send + Sync {
+    /// The choice that was kept, or `None` when none ever was.
+    ///
+    /// # Errors
+    ///
+    /// [`PollingStoreError`] when what was kept cannot be read, also when it is no choice that this build reads.
+    fn load(&self)
+    -> impl Future<Output = Result<Option<PollingChoice>, PollingStoreError>> + Send;
+
+    /// Keeps `choice`, in place of the one that was kept.
+    fn save(
+        &self,
+        choice: PollingChoice,
+    ) -> impl Future<Output = Result<(), PollingStoreError>> + Send;
+}
+
+/// Why what the daemon was told to poll was not read or written where it is kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("what the daemon polls could not be read or written where it is kept: {reason}")]
+pub struct PollingStoreError {
+    pub reason: String,
+}
+
 /// Every store of the fleet, as one trait: what the fleet keeps in a daemon's archive.
 pub trait FleetStores: Send + Sync {
     type DirectoryStore: DirectoryStore;
+    type PollingStore: PollingStore;
 
     fn directory(&self) -> &Self::DirectoryStore;
+
+    fn polling(&self) -> &Self::PollingStore;
 }
 
 /// The directories of the projects on this machine, on its disk.

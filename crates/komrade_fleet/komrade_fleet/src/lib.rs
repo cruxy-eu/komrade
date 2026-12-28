@@ -17,6 +17,7 @@
 //! | [`Pairing`], [`MeshState`] | The machines that this one is paired with, over the mesh: the contract that pairs, and how this one stands. |
 //! | [`DaemonHealth`], [`Health`] | How the daemon of this machine is doing: the contract that says so, and changes what it polls. |
 //! | [`DirectoryStore`], [`FleetStores`] | Where the directory is kept: the contract, and every store of the fleet as one trait. |
+//! | [`PollingStore`], [`PollingChoice`] | Where the daemon keeps what it was last told to poll. |
 //!
 //! ```
 //! use std::collections::{BTreeMap, BTreeSet};
@@ -82,8 +83,8 @@ mod pairing;
 mod project_dir;
 
 pub use contracts::{
-    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, ProjectDirs, ProjectDirsError,
-    ProjectWorkspaces, ProjectWorkspacesError,
+    DirectoryStore, DirectoryStoreError, FleetStores, FoundClone, PollingStore, PollingStoreError,
+    ProjectDirs, ProjectDirsError, ProjectWorkspaces, ProjectWorkspacesError,
 };
 pub use directory::{
     ChangeProjectError, DeclareProjectError, FleetDirectory, FleetDirectoryError, Machine, Project,
@@ -94,11 +95,11 @@ pub use factory::{
     RemoveFactoryError,
 };
 pub use fleet::{Answer, Fleet, FleetEvent, Input, Output, Request, RequestId};
-pub use health::{Activity, DaemonHealth, Health, PollingChange};
+pub use health::{Activity, DaemonHealth, Health, PollingChange, PollingChoice};
 #[cfg(feature = "memory")]
 pub use memory::{
-    MemoryDaemonHealth, MemoryDirectoryStore, MemoryFleetStores, MemoryPairing, MemoryProjectDirs,
-    MemoryProjectWorkspaces,
+    MemoryDaemonHealth, MemoryDirectoryStore, MemoryFleetStores, MemoryPairing, MemoryPollingStore,
+    MemoryProjectDirs, MemoryProjectWorkspaces,
 };
 pub use named_repositories::NamedRepositories;
 pub use pairing::{

@@ -98,6 +98,23 @@ The menu bar item follows the health, and its menu starts and stops the polling 
 The daemon carries that to review, whose rows and forges then work or rest: neither feature names the other.
 In the target it also shows what needs me.
 
+#### Where that is kept
+
+Whether I told the daemon to stop, and whether GitHub is switched off, is in its [archive](../domains/reviewing.md#the-archive), `archive.db`, in one row.
+A choice is kept before the daemon answers it.
+When it cannot be kept, it holds until the daemon stops, and a warning in the log says that it is forgotten then.
+When the row cannot be read, the daemon starts and polls everything, a warning says why, and the row stays until I choose again.
+
+Until version 3 of the archive it was a file, `polling.toml` in komrade's data directory, which is what [`v0.1.0`](../plan.md#a0-releases) reads and writes.
+
+- **A daemon takes the file over once**, in [the step](../domains/reviewing.md#the-version-of-the-archive) that gives the archive its row, as it does [the sessions](../domains/sessions.md#where-the-records-are).
+- **When the file cannot be read, the daemon does not start.**
+  It names the file, the archive has the version it had, and the next start tries again.
+- **A file that is read and holds no choice is read once more after a moment**, because a daemon may have been writing it.
+  When it still holds none, the daemon polls everything, as `v0.1.0` does with such a file, and one warning in the log names it.
+- **The file stays as it is.**
+  Nothing writes or removes it, so a `v0.1.0` that I go back to finds my choice of the moment of the upgrade.
+
 ## tmux
 
 A session is a tmux session with my shell, in the directory of its [place](../domains/sessions.md#its-place), on the machine's default tmux server: a workspace, the home of a Komrade, or a plain directory for a free session.

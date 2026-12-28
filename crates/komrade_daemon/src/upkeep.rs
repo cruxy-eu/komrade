@@ -142,6 +142,7 @@ mod tests {
     use std::time::Duration;
 
     use komrade_control_server::{FeatureServer, SubjectServer};
+    use komrade_fleet::MemoryPollingStore;
     use komrade_review_memory::{MemoryFeed, MemoryRows};
 
     use super::*;
@@ -155,21 +156,21 @@ mod tests {
         rows: MemoryRows,
         github: MemoryFeed,
         mounted: Arc<Mounted>,
-        _dir: tempfile::TempDir,
     }
 
     impl Daemon {
         /// One that starts as `told` left the polling.
-        fn start(told: impl FnOnce(&Polling)) -> Self {
-            Self::idle_after(IDLE_AFTER, told)
+        async fn start(told: impl FnOnce(&Polling)) -> Self {
+            Self::idle_after(IDLE_AFTER, told).await
         }
 
         /// The same, which goes idle after `idle_after`.
-        fn idle_after(idle_after: Duration, told: impl FnOnce(&Polling)) -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let file = dir.path().join("polling.toml");
-            told(&Polling::restore(idle_after, file.clone()));
-            let polling = Arc::new(Polling::restore(idle_after, file));
+        async fn idle_after(idle_after: Duration, told: impl FnOnce(&Polling)) -> Self {
+            let store = MemoryPollingStore::default();
+            let before = Polling::restore(idle_after, store.clone()).await;
+            told(&before);
+            before.kept().await;
+            let polling = Arc::new(Polling::restore(idle_after, store).await);
             let host = ForgeHost::new(GITHUB).unwrap();
             let rows = MemoryRows::silent();
             let github = MemoryFeed::silent(host.clone());
@@ -184,7 +185,6 @@ mod tests {
                 rows,
                 github,
                 mounted,
-                _dir: dir,
             }
         }
 
@@ -214,7 +214,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_daemon_works_with_nothing_open_until_it_goes_idle_and_again_once_it_is_started() {
-        let daemon = Daemon::start(|_| {});
+        let daemon = Daemon::start(|_| {}).await;
         assert!(daemon.works().await && daemon.github.is_working());
 
         tokio::time::sleep(IDLE_AFTER).await;
@@ -226,7 +226,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn it_works_for_as_long_as_somebody_looks_and_goes_idle_a_while_after() {
-        let daemon = Daemon::start(|_| {});
+        let daemon = Daemon::start(|_| {}).await;
         daemon.opened_by(1);
         tokio::time::sleep(IDLE_AFTER * 4).await;
         assert!(daemon.works().await);
@@ -243,7 +243,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_daemon_that_was_stopped_rests_over_a_restart_until_somebody_opens_a_client() {
-        let daemon = Daemon::start(Polling::stop);
+        let daemon = Daemon::start(Polling::stop).await;
         assert!(!daemon.works().await);
         assert_eq!(daemon.github.rounds(), 0);
 
@@ -258,7 +258,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_daemon_that_was_stopped_is_active_again_once_another_change_is_opened() {
-        let daemon = Daemon::start(|_| {});
+        let daemon = Daemon::start(|_| {}).await;
         daemon.opened_by(1);
         daemon.change_opened_by("feature/one", 1);
         assert!(daemon.works().await);
@@ -275,7 +275,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn github_that_is_switched_off_is_not_asked_also_after_a_restart_and_at_once_when_on() {
-        let daemon = Daemon::start(|polling| polling.set_github(false));
+        let daemon = Daemon::start(|polling| polling.set_github(false)).await;
         daemon.opened_by(1);
         assert!(daemon.works().await, "the worktrees are looked at");
         assert!(!daemon.github.is_working());
@@ -294,8 +294,9 @@ mod tests {
         let stopped = Daemon::start(|polling| {
             polling.set_github(false);
             polling.stop();
-        });
-        let idle = Daemon::start(|polling| polling.set_github(false));
+        })
+        .await;
+        let idle = Daemon::start(|polling| polling.set_github(false)).await;
         tokio::time::sleep(IDLE_AFTER).await;
 
         for daemon in [stopped, idle] {
@@ -313,7 +314,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn each_start_asks_the_forges_once_at_once_also_when_it_goes_idle_before_the_clock() {
-        let daemon = Daemon::idle_after(ASK_FORGES_EVERY / 2, |_| {});
+        let daemon = Daemon::idle_after(ASK_FORGES_EVERY / 2, |_| {}).await;
         let after = async |time| {
             tokio::time::sleep(time).await;
             daemon.github.rounds()
@@ -338,7 +339,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_forges_are_asked_by_the_clock_only_after_it_was_started_and_while_nobody_looks() {
-        let daemon = Daemon::start(|_| {});
+        let daemon = Daemon::start(|_| {}).await;
         let after = async |time| {
             tokio::time::sleep(time).await;
             daemon.github.rounds()

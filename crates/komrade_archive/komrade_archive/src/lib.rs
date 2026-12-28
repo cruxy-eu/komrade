@@ -30,22 +30,24 @@ use komrade_workspaces::WorkspaceStores;
 ///
 /// ```
 /// use komrade_archive::ArchiveContext;
-/// use komrade_fleet::{DirectoryStore, FleetStores};
+/// use komrade_fleet::{DirectoryStore, FleetStores, PollingStore};
 /// use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 /// use komrade_session::{SessionStore, SessionStores};
 /// use komrade_workspaces::{WorkspaceStore, WorkspaceStores};
 ///
 /// /// The context of a daemon: the stores it was started with.
-/// struct Started<K, M, D, W, S> {
+/// struct Started<K, M, D, P, W, S> {
 ///     known_pull_requests: K,
 ///     change_marks: M,
 ///     directory: D,
+///     polling: P,
 ///     workspaces: W,
 ///     sessions: S,
 /// }
 ///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: Send + Sync, W: Send + Sync, S: Send + Sync> ReviewStores
-///     for Started<K, M, D, W, S>
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: Send + Sync,
+///     P: Send + Sync, W: Send + Sync, S: Send + Sync> ReviewStores
+///     for Started<K, M, D, P, W, S>
 /// {
 ///     type KnownPullRequestsStore = K;
 ///     type ChangeMarksStore = M;
@@ -59,18 +61,25 @@ use komrade_workspaces::WorkspaceStores;
 ///     }
 /// }
 ///
-/// impl<K: Send + Sync, M: Send + Sync, D: DirectoryStore, W: Send + Sync, S: Send + Sync> FleetStores
-///     for Started<K, M, D, W, S>
+/// impl<K: Send + Sync, M: Send + Sync, D: DirectoryStore,
+///     P: PollingStore, W: Send + Sync, S: Send + Sync> FleetStores
+///     for Started<K, M, D, P, W, S>
 /// {
 ///     type DirectoryStore = D;
+///     type PollingStore = P;
 ///
 ///     fn directory(&self) -> &D {
 ///         &self.directory
 ///     }
+///
+///     fn polling(&self) -> &P {
+///         &self.polling
+///     }
 /// }
 ///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync, W: WorkspaceStore, S: Send + Sync> WorkspaceStores
-///     for Started<K, M, D, W, S>
+/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
+///     P: Send + Sync, W: WorkspaceStore, S: Send + Sync> WorkspaceStores
+///     for Started<K, M, D, P, W, S>
 /// {
 ///     type WorkspaceStore = W;
 ///
@@ -79,8 +88,9 @@ use komrade_workspaces::WorkspaceStores;
 ///     }
 /// }
 ///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync, W: Send + Sync, S: SessionStore> SessionStores
-///     for Started<K, M, D, W, S>
+/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
+///     P: Send + Sync, W: Send + Sync, S: SessionStore> SessionStores
+///     for Started<K, M, D, P, W, S>
 /// {
 ///     type SessionStore = S;
 ///
@@ -89,8 +99,9 @@ use komrade_workspaces::WorkspaceStores;
 ///     }
 /// }
 ///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: DirectoryStore, W: WorkspaceStore, S: SessionStore>
-///     ArchiveContext for Started<K, M, D, W, S>
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: DirectoryStore,
+///     P: PollingStore, W: WorkspaceStore, S: SessionStore>
+///     ArchiveContext for Started<K, M, D, P, W, S>
 /// {
 /// }
 /// ```

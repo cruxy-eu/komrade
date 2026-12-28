@@ -961,6 +961,7 @@ A feature of its own would hold two fields.
 - **`change-polling` changes one thing of what is polled**, and answers the health after that.
   Its `change` is `start`, `stop`, `enable-github` or `disable-github`: `{ "operation": "change-polling", "change": "stop" }`.
   `start` and `stop` make the daemon [active or idle](fleet.md#active-and-idle), and the other two switch GitHub [on or off](../domains/changes.md#a-forge-that-is-switched-off).
+  The daemon [keeps](fleet.md#where-that-is-kept) the change before it answers.
 
 ## The features
 

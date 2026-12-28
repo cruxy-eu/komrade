@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{TimeDelta, TimeZone};
-use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
+use komrade_archive_sqlite::{NoFormerFiles, OpenArchiveError, SqliteArchive};
 use komrade_review::{
     BranchName, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
     KnownPullRequests, KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores,
@@ -261,12 +261,14 @@ async fn the_database_of_before_the_archive_is_moved_to_it_once() {
             .expect("the root is saved");
     }
 
-    let moved =
-        SqliteArchive::open_moving(&database, &former, directory.path().join("backups"), || {
-            Ok(Vec::new())
-        })
-        .await
-        .expect("the archive opens");
+    let moved = SqliteArchive::open_moving(
+        &database,
+        &former,
+        directory.path().join("backups"),
+        NoFormerFiles,
+    )
+    .await
+    .expect("the archive opens");
 
     assert_eq!(kept(&moved).await, [said]);
     assert!(!former.exists());
@@ -288,12 +290,14 @@ async fn an_archive_that_is_there_is_not_replaced_by_the_database_of_before_it()
             .expect("the root is saved");
     }
 
-    let opened =
-        SqliteArchive::open_moving(&database, &former, directory.path().join("backups"), || {
-            Ok(Vec::new())
-        })
-        .await
-        .expect("the archive opens");
+    let opened = SqliteArchive::open_moving(
+        &database,
+        &former,
+        directory.path().join("backups"),
+        NoFormerFiles,
+    )
+    .await
+    .expect("the archive opens");
 
     assert_eq!(kept(&opened).await, [said]);
     assert!(former.exists());
@@ -331,12 +335,14 @@ async fn what_the_log_of_the_database_of_before_held_is_moved_with_it() {
     let former = former_with_its_log_holding(directory.path(), &said).await;
     let database = directory.path().join("archive.db");
 
-    let moved =
-        SqliteArchive::open_moving(&database, &former, directory.path().join("backups"), || {
-            Ok(Vec::new())
-        })
-        .await
-        .expect("the archive opens");
+    let moved = SqliteArchive::open_moving(
+        &database,
+        &former,
+        directory.path().join("backups"),
+        NoFormerFiles,
+    )
+    .await
+    .expect("the archive opens");
 
     assert_eq!(kept(&moved).await, [said]);
     assert!(!former.exists());

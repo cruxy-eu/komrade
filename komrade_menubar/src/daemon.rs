@@ -318,7 +318,7 @@ mod tests {
     struct Running {
         health: MemoryDaemonHealth,
         _server: ControlServer,
-        _runtime: tokio::runtime::Runtime,
+        runtime: tokio::runtime::Runtime,
     }
 
     fn daemon(socket: &Path) -> Running {
@@ -341,7 +341,7 @@ mod tests {
         Running {
             health,
             _server: server,
-            _runtime: runtime,
+            runtime,
         }
     }
 
@@ -380,9 +380,8 @@ mod tests {
         let mut probe = DaemonProbe::new(socket).unwrap();
         once(&mut probe, status(DaemonState::Active, true));
 
-        daemon
-            .health
-            .change_polling(komrade_fleet::PollingChange::Stop);
+        let stop = komrade_fleet::PollingChange::Stop;
+        daemon.runtime.block_on(daemon.health.change_polling(stop));
 
         once(&mut probe, status(DaemonState::Idle, true));
     }

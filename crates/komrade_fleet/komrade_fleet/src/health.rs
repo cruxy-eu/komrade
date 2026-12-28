@@ -1,4 +1,5 @@
-//! How the daemon of this machine is doing, and the contract that says so and changes what it polls.
+//! How the daemon of this machine is doing, what it was last told to poll, and the contract
+//! that says the one and changes the other.
 
 /// How the daemon is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,24 @@ pub enum PollingChange {
     DisableGithub,
 }
 
+/// What the daemon was last told to poll, for one that starts again to do the same. Without one it polls everything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PollingChoice {
+    /// Told to stop, and not to start since, and nobody began to look.
+    pub stopped: bool,
+    /// Whether it asks GitHub anything.
+    pub github: bool,
+}
+
+impl Default for PollingChoice {
+    fn default() -> Self {
+        Self {
+            stopped: false,
+            github: true,
+        }
+    }
+}
+
 /// The daemon of this machine, asked how it is doing. No question counts as activity.
 pub trait DaemonHealth: Send + Sync {
     fn health(&self) -> Health;
@@ -35,6 +54,6 @@ pub trait DaemonHealth: Send + Sync {
     /// The health once it is another one than `seen`, which may be at once.
     fn health_after(&self, seen: Health) -> impl Future<Output = Health> + Send;
 
-    /// Changes the polling, and returns the health after that.
-    fn change_polling(&self, change: PollingChange) -> Health;
+    /// Changes the polling, and returns the health after that, once the change was kept or could not be.
+    fn change_polling(&self, change: PollingChange) -> impl Future<Output = Health> + Send;
 }
