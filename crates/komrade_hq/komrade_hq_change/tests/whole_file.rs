@@ -627,10 +627,10 @@ fn a_file_that_i_opened_long_ago_is_read_again_when_i_come_back() {
 
 #[test]
 fn a_replaced_line_at_the_top_stays_there_in_two_columns() {
-    // The other hunk removes a line that nothing replaces.
+    // Two columns have one row less above it, as they show the hunk before in one row less.
     let patch = PATCH.replace(
-        "@@ -30,2 +30,3 @@ section\n line 30\n+line 31\n",
-        "@@ -30,3 +30,2 @@ section\n line 30\n-line gone\n",
+        "@@ -9,3 +9,3 @@\n",
+        "@@ -3,2 +3,2 @@\n line 3\n-line four\n+line 4\n@@ -9,3 +9,3 @@\n",
     );
     assert_ne!(patch, PATCH);
     let mut change = showing_what_does(&patch, DiffScope::OneFile, DiffStyle::Unified);
@@ -642,6 +642,7 @@ fn a_replaced_line_at_the_top_stays_there_in_two_columns() {
     command(&mut change, ChangeCommand::LayOut { style });
 
     let now = scrolled(&change, &diff, start);
+    assert_eq!(now, start - LINE);
     assert_eq!(height_of(&change, 10, now), 0.);
 }
 
