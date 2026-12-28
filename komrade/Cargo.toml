@@ -43,6 +43,7 @@ komrade_picker = { workspace = true, features = ["ui"] }
 komrade_pty.workspace = true
 komrade_logging.workspace = true
 ratatui.workspace = true
+rustix.workspace = true
 komrade-store-sqlite.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 clap.workspace = true
