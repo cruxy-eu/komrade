@@ -525,11 +525,13 @@ The hub also keeps how the tabs of a workspace are laid out in [panes](hq.md#ter
   A change says which sessions its client knows of, and any other keeps its place.
 - **The tab of a session goes when komrade lets go of that session.**
   One whose terminal is only down, or that is missing because something could not be read, keeps its place, and is not shown while it is not there.
+  One that ended without the daemon hearing of it goes as the daemon starts: a session without a record is let go of, but only when the IDs of all records are known, those that cannot be read among them.
 - **The layout goes with the record of its workspace**, in the same transaction, and with nothing else.
   A disk or a search that fails takes nothing, and an archived workspace keeps its layout.
 - **A layout that cannot be read is logged, and counts as none**: one pane.
   It is not written over until I change the layout of that workspace.
-  When none can be read at all, none can be changed.
+  A tab of a kind that this komrade does not know is logged and left out alone, with its pane when that has nothing else, and it is lost once the layout of that workspace is changed.
+  When none can be read at all, every client is told so, none is changed, and the next change that I make has them read again first.
 - **A change is told and answered at once, and saved right after**, one save at a time for each workspace, where the newest waits.
   A daemon that is killed may forget the last one.
   While I drag a line, my own HQ alone shows it: it tells the daemon once, when I let go.
