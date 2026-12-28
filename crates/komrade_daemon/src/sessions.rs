@@ -4,21 +4,25 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 
+use komrade_control_server::{AttachError, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
     OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError, ShowIn,
     StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
-    ClientName, EndSessionError as EndRefusal, ForgetSessionsError, OpenSessionError as Refusal,
+    AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
+    EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
-    ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, StartedBy,
-    TerminalName, TerminalState,
+    ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
+    TerminalName, TerminalSize, TerminalState,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
+    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionsContext,
+    SessionsSeen, TerminalsSeen,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::Mutex;
@@ -211,6 +215,8 @@ where
     C: Context + Send + Sync + 'static,
     K: Checkouts + 'static,
 {
+    type Attached = MachineTerminal;
+
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         let now = self
             .carry_out(|client| async move { client.sessions_now().await })
@@ -557,6 +563,33 @@ where
             })
     }
 
+    /// It waits for no other request, and holds none up: it changes no session. Attaching asks tmux a few things, so it
+    /// is done where it may wait, and goes on when whoever asked stops waiting: what it attached is dropped then.
+    async fn attach(
+        &self,
+        id: SessionId,
+        view: api::TerminalView,
+    ) -> Result<MachineTerminal, AttachError<api::TerminalEnd>> {
+        self.carry_out(move |client| async move {
+            let now = client.sessions_now().await;
+            let now = now.map_err(|error| not_attached(error.reason))?;
+            let session = now.records().iter().find(|session| session.id == id);
+            let terminal = session.ok_or(AttachError::NotKnown)?.terminal();
+            client
+                .attach_terminal(&terminal, terminal_size(view.size), sizing(view.sizing))
+                .await
+                .map(MachineTerminal)
+                .map_err(|error| match error {
+                    AttachTerminalError::NotThere { .. } => AttachError::Ended {
+                        end: api::TerminalEnd::SessionEnded,
+                    },
+                    AttachTerminalError::NotAttached { reason, .. } => not_attached(reason),
+                })
+        })
+        .await
+        .map_err(not_attached)?
+    }
+
     async fn state_places(
         &self,
         places: BTreeMap<PathBuf, api::Place>,
@@ -798,6 +831,62 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
     }
 }
 
+/// The terminal of a session, attached for one follower. The threads of its own do what waits for tmux.
+pub struct MachineTerminal(AttachedPty);
+
+impl AttachedTerminal for MachineTerminal {
+    async fn next(&self) -> Output<api::TerminalEnd> {
+        match self.0.next().await {
+            FromTerminal::Bytes(bytes) => Output::Bytes(bytes),
+            FromTerminal::Ended(AttachEnd::TerminalEnded) => {
+                Output::Ended(api::TerminalEnd::SessionEnded)
+            }
+            FromTerminal::Ended(AttachEnd::Detached) => Output::Ended(api::TerminalEnd::Detached),
+            FromTerminal::Ended(AttachEnd::Failed { reason }) => {
+                Output::Ended(api::TerminalEnd::NotShown { reason })
+            }
+        }
+    }
+
+    async fn type_bytes(&self, bytes: Vec<u8>) {
+        // It fails only once the terminal ended, and what comes next says why.
+        let _ = self.0.type_bytes(bytes).await;
+    }
+
+    async fn resize(&self, size: api::TerminalSize) {
+        if let Err(error) = self.0.resize(terminal_size(size)).await {
+            tracing::warn!(%error, "an attached terminal keeps the size that it had");
+        }
+    }
+
+    async fn set_sizing(&self, to: api::Sizing) {
+        if let Err(error) = self.0.set_sizing(sizing(to)).await {
+            tracing::warn!(%error, "an attached terminal counts for its size as before");
+        }
+    }
+}
+
+fn terminal_size(size: api::TerminalSize) -> TerminalSize {
+    TerminalSize {
+        columns: size.columns(),
+        rows: size.rows(),
+    }
+}
+
+fn sizing(sizing: api::Sizing) -> Sizing {
+    match sizing {
+        api::Sizing::Fits => Sizing::Fits,
+        api::Sizing::GivesWay => Sizing::GivesWay,
+    }
+}
+
+/// The terminal of a session cannot be shown, and its follower hears why.
+fn not_attached(reason: String) -> AttachError<api::TerminalEnd> {
+    AttachError::Ended {
+        end: api::TerminalEnd::NotShown { reason },
+    }
+}
+
 /// Why my shell in a directory was not shown, as the wire says it.
 fn shell_not_shown(error: OpenShellError) -> api::OpenTerminalError {
     match error {
@@ -1013,6 +1102,133 @@ pub(crate) mod tests {
             from_it,
             Err(api::StartSessionError::DirectoryUnusable { .. })
         ));
+    }
+
+    fn view(columns: u16, rows: u16, sizing: api::Sizing) -> api::TerminalView {
+        api::TerminalView {
+            size: api::TerminalSize::new(columns, rows).unwrap(),
+            sizing,
+        }
+    }
+
+    /// Waits until nobody is attached to [`TMUX`] any more.
+    async fn all_let_go(pty: &MockPtyBackend) {
+        let let_go = async {
+            while pty.open_streams(&PtyName::from(TMUX)) > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let in_time = tokio::time::timeout(std::time::Duration::from_secs(10), let_go).await;
+        assert!(in_time.is_ok(), "it stays attached");
+    }
+
+    #[tokio::test]
+    async fn a_follower_of_a_terminal_is_a_client_of_its_own_with_its_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let pty = sessions.client.pty().unwrap();
+        let name = PtyName::from(TMUX);
+        let behind = view(80, 24, api::Sizing::GivesWay);
+
+        let attached = sessions.attach(SessionId::from(SESSION), behind).await;
+        let terminal = attached.ok().unwrap();
+        pty.print(&name, b"$ ");
+        let drawn = terminal.next().await;
+        terminal.type_bytes(b"ls\r".to_vec()).await;
+        let larger = api::TerminalSize::new(120, 40).unwrap();
+        terminal.resize(larger).await;
+        terminal.set_sizing(api::Sizing::Fits).await;
+
+        assert_eq!(drawn, Output::Bytes(b"$ ".to_vec()));
+        let calls = pty.calls();
+        for call in [
+            MockPtyCall::Stream {
+                name: name.clone(),
+                size: komrade_pty::PtySize {
+                    columns: 80,
+                    rows: 24,
+                },
+                sizing: komrade_pty::Sizing::GivesWay,
+            },
+            MockPtyCall::WriteStream {
+                name: name.clone(),
+                bytes: b"ls\r".to_vec(),
+            },
+            MockPtyCall::ResizeStream {
+                name: name.clone(),
+                size: komrade_pty::PtySize {
+                    columns: 120,
+                    rows: 40,
+                },
+            },
+            MockPtyCall::SetSizing {
+                name: name.clone(),
+                sizing: komrade_pty::Sizing::Fits,
+            },
+        ] {
+            assert!(calls.contains(&call), "{call:?} is not in {calls:?}");
+        }
+        drop(terminal);
+        all_let_go(pty).await;
+    }
+
+    #[tokio::test]
+    async fn a_follower_hears_why_a_terminal_ended_or_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let pty = sessions.client.pty().unwrap();
+        let name = PtyName::from(TMUX);
+        let front = view(80, 24, api::Sizing::Fits);
+        let attach = |id: &str| sessions.attach(SessionId::from(id), front);
+
+        let detached = attach(SESSION).await.ok().unwrap();
+        pty.end_streams(&name, komrade_pty::StreamEnd::Detached);
+        let detached = detached.next().await;
+        let ended = attach(SESSION).await.ok().unwrap();
+        pty.mark_dead(&name);
+        let ended = ended.next().await;
+        let down = attach(SESSION).await.err();
+        let unknown = attach("e5f6a7b8").await.err();
+
+        assert_eq!(detached, Output::Ended(api::TerminalEnd::Detached));
+        assert_eq!(ended, Output::Ended(api::TerminalEnd::SessionEnded));
+        assert!(matches!(
+            down,
+            Some(AttachError::Ended {
+                end: api::TerminalEnd::SessionEnded
+            })
+        ));
+        assert!(matches!(unknown, Some(AttachError::NotKnown)));
+        assert!(pty.spawns().is_empty(), "following starts no terminal");
+    }
+
+    #[test]
+    fn a_terminal_that_nobody_waits_for_any_more_is_let_go_of_once_it_is_attached() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+            let pty = sessions.client.pty().unwrap();
+            let front = view(80, 24, api::Sizing::Fits);
+            // As a tmux that hangs: the one thread that may wait is taken.
+            let (recovers, hangs) = std::sync::mpsc::channel::<()>();
+            let hanging = tokio::task::spawn_blocking(move || hangs.recv());
+
+            let attaching = sessions.attach(SessionId::from(SESSION), front);
+            let attached = tokio::time::timeout(std::time::Duration::from_millis(50), attaching);
+            let attached = attached.await;
+            recovers.send(()).unwrap();
+            hanging.await.unwrap().unwrap();
+            // It waits for that thread too, so what was asked before is done.
+            sessions.list().await.unwrap();
+
+            assert!(attached.is_err());
+            all_let_go(pty).await;
+        });
     }
 
     #[tokio::test]

@@ -5,6 +5,12 @@
 //! `komrade_machine`, as the CLI does, and `komrade-dev`'s has seeded sessions that run nowhere.
 //! It holds no logic of sessions: it says what the list of its context is, and what of it is another one.
 //!
+//! # The terminal of a session
+//!
+//! It is the `ByteSubjectServer` of the terminals too, which the control plane mounts next to the feature. Each follower
+//! gets an [attach](SessionsContext::attach) of its own, which is dropped with its stream, also while it waits. No
+//! follower of a terminal counts as one of the live state, and none makes the server look.
+//!
 //! # What it is told of the workspaces
 //!
 //! The sessions live in workspaces, which another feature owns. The daemon tells them through a [`SessionsHandle`]:
@@ -28,6 +34,7 @@
 //!
 //! What a context does is its own: this crate awaits it, and runs the task that looks, on Tokio.
 
+mod attached;
 mod handle;
 
 use std::collections::BTreeMap;
@@ -36,7 +43,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use komrade_control_api::{Revision, RunId, Snapshot};
-use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError};
+use komrade_control_server::{AttachError, FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, OpenTerminalError,
@@ -44,10 +51,11 @@ use komrade_sessions_api::{
     RenameSession, RenameSessionError, Screen, Session, SessionList, SessionListChange, Sessions,
     SessionsOperation, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
     StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, Terminal,
-    TerminalName, WorkspaceAddress,
+    TerminalEnd, TerminalName, TerminalView, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
+pub use attached::{AttachedTerminal, TerminalInput, TerminalOutput};
 pub use handle::SessionsHandle;
 
 /// How long the sessions are not looked at while someone follows them.
@@ -91,6 +99,9 @@ const MAKES_NO_WORKTREE: &str = "no worktree is made for a session here";
 
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
+    /// What one follower of a terminal is attached to.
+    type Attached: AttachedTerminal;
+
     /// The sessions as they are now.
     fn list(&self) -> impl Future<Output = Result<SessionsSeen, ListSessionsError>> + Send;
 
@@ -215,6 +226,21 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         terminal: TerminalName,
     ) -> impl Future<Output = Result<Screen, ReadTerminalError>> + Send;
+
+    /// Attaches one follower to the terminal of the session `id`, which looks at it as `view` says. It is not started when
+    /// it does not run.
+    ///
+    /// The future may be dropped while it attaches: what is attached by then detaches again.
+    ///
+    /// # Errors
+    ///
+    /// [`AttachError::NotKnown`] when there is no such session, and [`AttachError::Ended`] when its terminal does not run
+    /// or cannot be shown, with why.
+    fn attach(
+        &self,
+        id: SessionId,
+        view: TerminalView,
+    ) -> impl Future<Output = Result<Self::Attached, AttachError<TerminalEnd>>> + Send;
 
     /// Takes whose each directory is, whole, in place of what was stated before: that of a workspace, or free, for a
     /// worktree in one that is not its own. A session that is in a workspace by its directory alone keeps that place.

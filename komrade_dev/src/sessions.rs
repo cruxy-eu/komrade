@@ -1,20 +1,24 @@
-//! The sessions of `komrade-dev`, which run nowhere: they are listed, and opening one shows nothing.
+//! The sessions of `komrade-dev`, which run nowhere: they are listed, opening one shows nothing, and the terminal of
+//! each is made up.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use komrade_api_spec::SessionSummary;
+use komrade_control_server::AttachError;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
     Session, StartSession, StartSessionError, StartShellError, StartTerminalError, StartedBy,
-    StartedShell, StartedTerminal, Terminal, TerminalName, TerminalOf, TerminalOutcome,
-    TerminalState, Timestamp, Window,
+    StartedShell, StartedTerminal, Terminal, TerminalEnd, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
     EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
 };
+
+use crate::terminal::DevTerminal;
 
 /// Why nothing but opening is done with a seeded session.
 const RUNS_NOTHING: &str = "komrade-dev runs no sessions";
@@ -73,6 +77,8 @@ impl DevSessions {
 }
 
 impl SessionsContext for DevSessions {
+    type Attached = DevTerminal;
+
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         Ok(SessionsSeen {
             sessions: self.seeded.clone(),
@@ -152,6 +158,15 @@ impl SessionsContext for DevSessions {
         Ok(Screen {
             text: format!("$ # the screen of {}\n", terminal.as_str()),
         })
+    }
+
+    async fn attach(
+        &self,
+        id: SessionId,
+        view: TerminalView,
+    ) -> Result<DevTerminal, AttachError<TerminalEnd>> {
+        let session = self.find(&id).ok_or(AttachError::NotKnown)?;
+        Ok(DevTerminal::of(&session.terminal, view))
     }
 
     async fn state_places(&self, _: BTreeMap<PathBuf, Place>) -> Result<(), KeepPlacesError> {

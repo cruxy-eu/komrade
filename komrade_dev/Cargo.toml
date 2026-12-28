@@ -33,6 +33,6 @@ komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
 komrade_logging.workspace = true
 komrade-store-sqlite.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }
 clap.workspace = true
 tracing.workspace = true

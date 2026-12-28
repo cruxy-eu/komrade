@@ -205,6 +205,7 @@ mod tests {
             ("GET /api/review/stream", ""),
             ("POST /api/workspaces/operations", "{}"),
             ("GET /api/workspaces/stream", ""),
+            ("GET /api/sessions/subjects/terminal/bytes?id=a1b2c3d4", ""),
             ("GET /api/machines", ""),
             ("POST /api/machines", "{}"),
             ("DELETE /api/machines/devbox", ""),

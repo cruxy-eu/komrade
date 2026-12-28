@@ -8,23 +8,26 @@ use std::time::Duration;
 
 use komrade_control_api::{Revision, RunId};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
-use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+use komrade_control_server::{
+    AttachError, ControlPlane, ControlServer, ControlServerConfiguration, Output,
+};
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
     Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
     Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList, SessionListChange,
-    SessionName, SessionsClient, StartSession, StartSessionError, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, StreamMessage,
-    Terminal, TerminalName, TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window,
+    Received, RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList,
+    SessionListChange, SessionName, SessionsClient, Sizing, StartSession, StartSessionError,
+    StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell,
+    StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName,
+    TerminalOf, TerminalOutcome, TerminalSize, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
-    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsHandle, SessionsSeen,
-    SessionsServer, TerminalsSeen, Ticks,
+    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionsContext,
+    SessionsHandle, SessionsSeen, SessionsServer, TerminalsSeen, Ticks,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 const SESSION: &str = "a1b2c3d4";
 const OTHER: &str = "e5f6a7b8";
@@ -69,6 +72,96 @@ struct Told {
     caller: Arc<Mutex<Option<Caller>>>,
     /// Whoever holds it holds up whatever it is told of the workspaces.
     hanging: Arc<tokio::sync::Mutex<()>>,
+    /// The terminals that followers are attached to.
+    attaches: Arc<Attaches>,
+}
+
+/// What happened to the terminals that followers were attached to.
+#[derive(Default)]
+struct Attaches {
+    /// What they were told, in order.
+    told: Mutex<Vec<String>>,
+    /// Draws on the terminal that was attached last.
+    draws: Mutex<Option<mpsc::UnboundedSender<Output<TerminalEnd>>>>,
+    /// How many are attached.
+    open: watch::Sender<usize>,
+}
+
+impl Attaches {
+    fn draw(&self, output: Output<TerminalEnd>) {
+        let draws = self.draws.lock().unwrap();
+        draws.as_ref().unwrap().send(output).unwrap();
+    }
+
+    fn told(&self) -> Vec<String> {
+        self.told.lock().unwrap().clone()
+    }
+
+    /// Waits until the terminals were told `count` things.
+    async fn told_all(&self, count: usize) {
+        let told = async {
+            while self.told().len() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        soon(told).await;
+    }
+
+    /// Waits until nobody is attached any more.
+    async fn all_let_go(&self) {
+        let mut open = self.open.subscribe();
+        soon(open.wait_for(|open| *open == 0)).await.unwrap();
+    }
+}
+
+/// A terminal that draws what the test says, and takes everything but `hang`, which it waits with for ever.
+struct TestTerminal {
+    draws: tokio::sync::Mutex<mpsc::UnboundedReceiver<Output<TerminalEnd>>>,
+    attaches: Arc<Attaches>,
+}
+
+impl TestTerminal {
+    fn tell(&self, told: String) {
+        self.attaches.told.lock().unwrap().push(told);
+    }
+}
+
+impl Drop for TestTerminal {
+    fn drop(&mut self) {
+        self.attaches.open.send_modify(|open| *open -= 1);
+    }
+}
+
+impl AttachedTerminal for TestTerminal {
+    async fn next(&self) -> Output<TerminalEnd> {
+        match self.draws.lock().await.recv().await {
+            Some(output) => output,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn type_bytes(&self, bytes: Vec<u8>) {
+        let typed = String::from_utf8(bytes).unwrap();
+        self.tell(format!("type {typed}"));
+        if typed == "hang" {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    async fn resize(&self, size: TerminalSize) {
+        self.tell(format!("resize {}x{}", size.columns(), size.rows()));
+    }
+
+    async fn set_sizing(&self, sizing: Sizing) {
+        self.tell(format!("{sizing:?}"));
+    }
+}
+
+/// What `work` comes to, which must not take long.
+async fn soon<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(10), work)
+        .await
+        .expect("it takes too long")
 }
 
 /// What of a look fails.
@@ -107,6 +200,36 @@ impl Told {
 }
 
 impl SessionsContext for Told {
+    type Attached = TestTerminal;
+
+    async fn attach(
+        &self,
+        id: SessionId,
+        view: TerminalView,
+    ) -> Result<TestTerminal, AttachError<TerminalEnd>> {
+        let session = self.find(&id).ok_or(AttachError::NotKnown)?;
+        let ended = |end| Err(AttachError::Ended { end });
+        match session.state {
+            TerminalState::Live => {}
+            TerminalState::Unknown => {
+                return ended(TerminalEnd::NotShown {
+                    reason: "tmux hangs".to_owned(),
+                });
+            }
+            _ => return ended(TerminalEnd::SessionEnded),
+        }
+        let (draws, drawn) = mpsc::unbounded_channel();
+        *self.attaches.draws.lock().unwrap() = Some(draws);
+        self.attaches.open.send_modify(|open| *open += 1);
+        let terminal = TestTerminal {
+            draws: tokio::sync::Mutex::new(drawn),
+            attaches: Arc::clone(&self.attaches),
+        };
+        let (columns, rows) = (view.size.columns(), view.size.rows());
+        terminal.tell(format!("attach {columns}x{rows} {:?}", view.sizing));
+        Ok(terminal)
+    }
+
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
         if self.looking.swap(true, Ordering::SeqCst) {
             self.overlapped.store(true, Ordering::SeqCst);
@@ -325,7 +448,8 @@ impl Served {
         let sessions =
             SessionsServer::with_ticks(context, RunId::from_random_bits(7), ticks.clone());
         let handle = sessions.handle();
-        plane.mount(sessions).unwrap();
+        plane.mount(sessions.clone()).unwrap();
+        plane.mount_byte_subject(sessions).unwrap();
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
         let control = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
         Self {
@@ -853,4 +977,131 @@ async fn a_place_that_was_not_kept_is_said_and_tried_again_until_it_is() {
         ["enroll kp/login at /git/kp/login", "keep", "keep"]
     );
     served.server.stop().await;
+}
+
+fn view(columns: u16, rows: u16, sizing: Sizing) -> TerminalView {
+    TerminalView {
+        size: TerminalSize::new(columns, rows).unwrap(),
+        sizing,
+    }
+}
+
+/// One session, which stands as `state` says.
+fn with_one(state: TerminalState) -> Told {
+    let told = Told::default();
+    let session = Session {
+        state,
+        ..session(SESSION, "one")
+    };
+    told.change(SessionListChange::SessionChanged {
+        session: Box::new(session),
+    });
+    told
+}
+
+#[tokio::test]
+async fn the_terminal_of_a_session_draws_takes_keys_and_changes_its_size_while_it_is_followed() {
+    let told = with_one(TerminalState::Live);
+    let served = Served::start(told.clone());
+    let attaches = &told.attaches;
+
+    let behind = view(80, 24, Sizing::GivesWay);
+    let following = served.client.follow_terminal(SESSION.into(), behind);
+    let (mut reader, mut writer) = soon(following).await.unwrap();
+    attaches.told_all(1).await;
+    attaches.draw(Output::Bytes(b"$ ".to_vec()));
+    let drawn = soon(reader.next()).await.unwrap();
+    soon(writer.write(b"ls\r")).await.unwrap();
+    for next in [
+        view(100, 30, Sizing::GivesWay),
+        view(120, 40, Sizing::Fits),
+        view(120, 40, Sizing::Fits),
+        view(90, 20, Sizing::Fits),
+        view(80, 24, Sizing::GivesWay),
+    ] {
+        soon(writer.change_view(&next)).await.unwrap();
+    }
+    attaches.told_all(9).await;
+    attaches.draw(Output::Ended(TerminalEnd::Detached));
+    let end = soon(reader.next()).await.unwrap();
+
+    assert_eq!(drawn, Received::Bytes(b"$ ".to_vec()));
+    assert_eq!(
+        attaches.told(),
+        [
+            "attach 80x24 GivesWay",
+            "type ls\r",
+            "resize 100x30",
+            "resize 120x40",
+            "Fits",
+            // The same view once more takes the size back.
+            "Fits",
+            "resize 90x20",
+            "GivesWay",
+            "resize 80x24",
+        ]
+    );
+    assert_eq!(end, Received::Ended(TerminalEnd::Detached));
+    attaches.all_let_go().await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_terminal_is_let_go_of_while_either_half_waits() {
+    let told = with_one(TerminalState::Live);
+    let served = Served::start(told.clone());
+    let attaches = &told.attaches;
+    let follow = || {
+        let front = view(80, 24, Sizing::Fits);
+        served.client.follow_terminal(SESSION.into(), front)
+    };
+
+    // Nothing is drawn, so what comes next is waited for when the follower leaves.
+    let halves = soon(follow()).await.unwrap();
+    attaches.told_all(1).await;
+    drop(halves);
+    attaches.all_let_go().await;
+
+    // What was typed is not taken when the session ends.
+    let (mut reader, mut writer) = soon(follow()).await.unwrap();
+    soon(writer.write(b"hang")).await.unwrap();
+    attaches.told_all(3).await;
+    attaches.draw(Output::Ended(TerminalEnd::SessionEnded));
+    let end = soon(reader.next()).await.unwrap();
+
+    assert_eq!(end, Received::Ended(TerminalEnd::SessionEnded));
+    attaches.all_let_go().await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_terminal_that_cannot_be_followed_says_why() {
+    let not_shown = TerminalEnd::NotShown {
+        reason: "tmux hangs".to_owned(),
+    };
+    for (state, why) in [
+        (TerminalState::Down, TerminalEnd::SessionEnded),
+        (TerminalState::Unknown, not_shown),
+    ] {
+        let served = Served::start(with_one(state));
+        let front = view(80, 24, Sizing::Fits);
+
+        let following = served.client.follow_terminal(SESSION.into(), front);
+        let (mut reader, _writer) = soon(following).await.unwrap();
+        let end = soon(reader.next()).await.unwrap();
+        // The stream is taken before the session is looked for, so either call may be the one that says it.
+        let unknown = async {
+            let following = served.client.follow_terminal(OTHER.into(), front);
+            let (mut reader, _writer) = following.await?;
+            reader.next().await
+        };
+        let unknown = soon(unknown).await.unwrap_err();
+
+        assert_eq!(end, Received::Ended(why));
+        assert!(
+            matches!(&*unknown, SubjectStreamError::NotKnown),
+            "{unknown:?}"
+        );
+        served.server.stop().await;
+    }
 }

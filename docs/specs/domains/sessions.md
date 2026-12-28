@@ -255,7 +255,9 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
 - **It shows its own session, and no other.**
   When something sends its client to another session, `C-b s` or a script of mine, or tmux when a session ends, the attach ends within a second.
   It does so too when `C-b C-z` suspends its client.
-  It says why it ended: the session ended, the session goes on without it, or it failed.
+  It says why it ended: the session ended, the session goes on without it, or it could not be shown and why.
+- **Following starts nothing.**
+  A session whose terminal is down says that it ended, and `start-terminal` starts it again.
 - **A follower who is slow holds the terminal back**, and no byte that tmux wrote is lost.
   Meanwhile tmux may skip what changed on the screen, and then draws it as it is.
 - **A session fits the window that I am in.**
@@ -292,7 +294,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | What is on the screen of a session, or of a tmux session that komrade did not start | `read-terminal` | Yes. |
 | The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status | Its live state, followed. | Yes, without the agent and the status. |
 | The tmux sessions of the machine that komrade did not start, each with its place, its directory, its windows and whether a client shows it | The same live state. | Yes. |
-| The terminal of one session | The subject `terminal`. | Not yet. |
+| The terminal of one session | The subject `terminal`. | Yes. |
 
 The names of the operations are not final.
 Those that are built are described in [the control plane](../architecture/control-plane.md#sessions).

@@ -2,16 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use komrade_control_api::{AnyOperation, Operation, OperationRequest};
+use komrade_control_api::{AnyOperation, ByteSubject, Feature, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
     Caller, ClientName, CommandLine, EndSession, EndSessionError, EndSessionWithWorktree, Lobby,
     NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
     PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
-    Screen, Session, SessionList, SessionListChange, SessionsOperation, StartSession,
-    StartSessionError, StartSessionInWorktree, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal, TerminalName,
-    TerminalOf, TerminalOutcome, TerminalState, Window, WorkToLose,
+    Screen, Session, SessionList, SessionListChange, SessionTerminal, SessionTerminalName,
+    SessionsOperation, Sizing, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
+    Terminal, TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize,
+    TerminalSizeError, TerminalState, TerminalView, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -844,4 +845,70 @@ fn why_a_worktree_is_not_made_or_does_not_go_is_said_by_its_case() {
             "reason": "somebody locked it",
         }),
     );
+}
+
+#[test]
+fn the_terminal_of_a_session_is_named_by_the_id_of_that() {
+    let name = SessionTerminalName {
+        id: SessionId::from(SESSION),
+    };
+
+    assert_eq!(<SessionTerminal as ByteSubject>::Feature::NAME, "sessions");
+    assert_eq!(SessionTerminal::KIND, "terminal");
+    assert_eq!(serde_urlencoded::to_string(&name).unwrap(), "id=a1b2c3d4");
+    assert_eq!(
+        serde_urlencoded::from_str::<SessionTerminalName>("id=a1b2c3d4").unwrap(),
+        name
+    );
+}
+
+#[test]
+fn a_view_of_a_terminal_is_its_cells_and_whether_they_count() {
+    let size = TerminalSize::new(120, 40).unwrap();
+    for (sizing, written) in [(Sizing::Fits, "fits"), (Sizing::GivesWay, "gives-way")] {
+        let view = TerminalView { size, sizing };
+        let json = json!({ "columns": 120, "rows": 40, "sizing": written });
+
+        assert_eq!(serde_json::to_value(view).unwrap(), json);
+        assert_eq!(serde_json::from_value::<TerminalView>(json).unwrap(), view);
+    }
+}
+
+#[test]
+fn a_terminal_without_a_column_or_a_row_is_none() {
+    let none = TerminalSizeError {
+        columns: 0,
+        rows: 40,
+    };
+
+    assert_eq!(TerminalSize::new(0, 40), Err(none));
+    assert!(TerminalSize::new(120, 0).is_err());
+    for refused in [
+        json!({ "columns": 0, "rows": 40, "sizing": "fits" }),
+        json!({ "columns": 120, "rows": 70000, "sizing": "fits" }),
+        json!({ "columns": 120, "rows": 40 }),
+    ] {
+        assert!(serde_json::from_value::<TerminalView>(refused).is_err());
+    }
+}
+
+#[test]
+fn a_terminal_says_why_it_ended() {
+    let not_shown = TerminalEnd::NotShown {
+        reason: "tmux is not there".to_owned(),
+    };
+    for (end, json) in [
+        (
+            TerminalEnd::SessionEnded,
+            json!({ "kind": "session-ended" }),
+        ),
+        (TerminalEnd::Detached, json!({ "kind": "detached" })),
+        (
+            not_shown,
+            json!({ "kind": "not-shown", "reason": "tmux is not there" }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&end).unwrap(), json);
+        assert_eq!(serde_json::from_value::<TerminalEnd>(json).unwrap(), end);
+    }
 }

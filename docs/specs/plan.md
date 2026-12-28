@@ -685,8 +685,7 @@ Delivers:
 
 - The terminal of a session as a [byte stream](architecture/control-plane.md#byte-streams) of the feature `sessions`: bytes out, keys and the size in.
   It is what this step needs of the daemon.
-  Built so far: [attaching to a terminal](domains/sessions.md#the-terminal) as a stream of bytes, in `Terminals` of `komrade_session` with `komrade_machine` over tmux.
-  No feature serves it yet.
+  It is built: the feature serves [the terminal of a session](domains/sessions.md#the-terminal), which `komrade_machine` attaches to over tmux.
 - `komrade_hq_terminal`: a terminal emulator for each session in sight.
 - [The tabs of a workspace](domains/hq.md#the-tabs-of-a-workspace) in one pane: a tab for each session, and Changes next to them, with their keys, and the "+" with a plain shell and "Add <repo>" of [P4](#p4-a-repository-joins-a-workspace).
   Nothing keeps which tabs I closed until [H6](#h6-panes): after a restart of HQ every session has its tab again.
