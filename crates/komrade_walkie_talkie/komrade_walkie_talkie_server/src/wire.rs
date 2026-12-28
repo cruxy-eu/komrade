@@ -89,7 +89,7 @@ fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
 
 fn reply_to(reply: wire::Reply) -> Result<mail::ReplyToMessage, wire::SendError> {
     let body = mail::Body::new(reply.body.as_str()).map_err(not_valid(wire::Field::Body))?;
-    if body.as_str().trim().is_empty() {
+    if body.is_blank() {
         return Err(not_valid(wire::Field::Body)("a reply has words"));
     }
     Ok(mail::ReplyToMessage {
@@ -174,6 +174,7 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
             })
             .collect(),
         unreadable: checked.unreadable,
+        more_unreadable: checked.more_unreadable,
         left: checked.left,
         not_marked: checked.not_marked.map(|reason| wire::NotMarked { reason }),
     }
@@ -322,6 +323,11 @@ fn send_error(error: mail::SendError) -> wire::SendError {
             request: request.to_string(),
             reason,
         },
+        mail::SendError::EarlierDamaged { request, reason } => wire::SendError::EarlierDamaged {
+            request: request.to_string(),
+            reason,
+        },
+        mail::SendError::NotRead { reason } => wire::SendError::NotRead { reason },
         mail::SendError::EarlierNotRead { request, reason } => wire::SendError::EarlierNotRead {
             request: request.to_string(),
             reason,

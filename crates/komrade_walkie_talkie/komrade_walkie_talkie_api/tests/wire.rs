@@ -243,6 +243,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
         address: "tom".parse().unwrap(),
         messages: vec![message()],
         unreadable: vec!["msg-7f3a9c-814".parse().unwrap()],
+        more_unreadable: 2,
         left: 3,
         not_marked: Some(NotMarked {
             reason: "the disk is full".to_owned(),
@@ -251,6 +252,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     let none = Checked {
         messages: vec![],
         unreadable: vec![],
+        more_unreadable: 0,
         left: 0,
         not_marked: None,
         ..checked.clone()
@@ -259,7 +261,8 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     travels(
         &checked,
         json!({
-            "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"], "left": 3,
+            "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"],
+            "more_unreadable": 2, "left": 3,
             "not_marked": { "reason": "the disk is full" },
         }),
     );
@@ -408,6 +411,17 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         json!({ "error": "earlier-not-read", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
     );
     travels(
+        &SendError::EarlierDamaged {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "earlier-damaged", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
+    );
+    travels(
+        &SendError::NotRead { reason: reason() },
+        json!({ "error": "not-read", "reason": "the disk is full" }),
+    );
+    travels(
         &CheckError::NotRead { reason: reason() },
         json!({ "error": "not-read", "reason": "the disk is full" }),
     );
@@ -489,6 +503,25 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         &changes[4],
         json!({ "change": "unreadable-changed", "unreadable": ["sh-7f3a9c-810"] }),
     );
+}
+
+#[test]
+fn a_change_of_a_later_version_is_read_and_changes_nothing() {
+    let later = json!({ "change": "muted", "until": "1970-01-01T00:00:00Z" });
+    let mut mine = MyMail {
+        me: "tom".parse().unwrap(),
+        unread: 1,
+        waits: vec![],
+        safehouses: vec![safehouse(813, 2)],
+        unreadable: vec![],
+    };
+    let before = mine.clone();
+
+    let change: MyMailChange = serde_json::from_value(later).expect("read");
+    mine.apply(change.clone());
+
+    assert_eq!(change, MyMailChange::Unknown);
+    assert_eq!(mine, before);
 }
 
 #[test]

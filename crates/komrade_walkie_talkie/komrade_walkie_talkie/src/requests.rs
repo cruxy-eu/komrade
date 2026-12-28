@@ -183,6 +183,12 @@ pub enum SendError {
     /// It may have been sent by an earlier try.
     #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
     EarlierNotRead { request: RequestId, reason: String },
+    /// An earlier try sent something, and what that was cannot be read any more. The same request never finds out.
+    #[error("a message was sent with the request `{request}` before, and is damaged: {reason}")]
+    EarlierDamaged { request: RequestId, reason: String },
+    /// Something that it goes by is damaged, so nothing was sent, and nothing will be the next time.
+    #[error("mail that this one goes by is damaged: {reason}")]
+    NotRead { reason: String },
 }
 
 /// Hands over the unread mail of whoever asks.
@@ -206,8 +212,10 @@ pub struct CheckedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<HandedMessage>,
-    /// Those that are there and that this build cannot read. They stay unread.
+    /// The first ones that are there and that this build cannot read. They stay unread.
     pub unreadable: Vec<MessageId>,
+    /// How many more of those there were among the mail that this check came to.
+    pub more_unreadable: usize,
     /// How many more are unread.
     pub left: usize,
     /// Why the messages stay unread, when that could not be kept. They come again.

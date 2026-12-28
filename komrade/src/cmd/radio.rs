@@ -311,6 +311,10 @@ impl Radio {
                     &format!("The daemon could not keep the message: {reason}."),
                     &request,
                 ),
+                SendError::EarlierDamaged { request, reason } => CmdError::failed(format!(
+                    "A message was sent with the request {request} before, and the daemon cannot read it any more: \
+                     {reason}. Nothing more was sent."
+                )),
                 refused => CmdError::failed(format!("Nothing was sent: {refused}.")),
             }
             .into()
@@ -653,8 +657,12 @@ fn checked_text(checked: &Checked, check: &Check, reader: Reader, width: LineWid
     let mut notes = Vec::new();
     if !checked.unreadable.is_empty() {
         let ids: Vec<_> = checked.unreadable.iter().map(ToString::to_string).collect();
+        let more = match checked.more_unreadable {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
         notes.push(format!(
-            "The daemon cannot read {}, which stay unread. Its log says why.",
+            "The daemon cannot read {}{more}, which stay unread. Its log says why.",
             ids.join(", ")
         ));
     }
@@ -841,6 +849,7 @@ mod tests {
             address: MAIN.parse().unwrap(),
             messages,
             unreadable: vec![],
+            more_unreadable: 0,
             left: 0,
             not_marked: None,
         }
@@ -993,6 +1002,10 @@ mod tests {
             unreadable: vec!["msg-7f3a9c-812".parse().unwrap()],
             ..checked(vec![])
         };
+        let much_torn = Checked {
+            more_unreadable: 61,
+            ..torn.clone()
+        };
         let more = Checked {
             left: 3,
             not_marked: Some(NotMarked {
@@ -1003,7 +1016,12 @@ mod tests {
 
         let torn = checked_text(&torn, &check(), Reader::Me, LineWidth::Any);
         assert!(!torn.contains("silence"), "{torn}");
-        assert!(torn.contains("cannot read msg-7f3a9c-812"), "{torn}");
+        assert!(torn.contains("cannot read msg-7f3a9c-812, which"), "{torn}");
+        let much_torn = checked_text(&much_torn, &check(), Reader::Agent, LineWidth::Any);
+        assert!(
+            much_torn.contains("cannot read msg-7f3a9c-812 and 61 more, which"),
+            "{much_torn}"
+        );
         let more = checked_text(&more, &check(), Reader::Agent, LineWidth::Any);
         assert!(
             more.starts_with(
@@ -1219,6 +1237,38 @@ mod tests {
 
             is_said_to_be_maybe_sent(&refused.unwrap_err(), "the disk is gone");
         }
+    }
+
+    /// The same request would be refused each time, and another one would send the message twice.
+    #[tokio::test]
+    async fn an_earlier_message_that_is_damaged_is_said_to_be_sent_and_no_request_is_advised() {
+        let refused = async |refusal| {
+            let torn = daemon(Mail {
+                sent: Err(refusal),
+                ..Mail::default()
+            });
+            let sent = soon(
+                tuned(&torn, as_session())
+                    .await
+                    .send(&note(), Tried::Before),
+            )
+            .await;
+            sent.unwrap_err().to_string()
+        };
+        let reason = || "its text is cut off".to_owned();
+
+        let earlier = refused(SendError::EarlierDamaged {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        });
+        let earlier = earlier.await;
+        let another = refused(SendError::NotRead { reason: reason() }).await;
+
+        assert!(earlier.starts_with("A message was sent"), "{earlier}");
+        assert!(earlier.contains(&reason()), "{earlier}");
+        assert!(!earlier.contains("--request"), "{earlier}");
+        assert!(another.starts_with("Nothing was sent: "), "{another}");
+        assert!(!another.contains("--request"), "{another}");
     }
 
     /// With `why`, and with the request that finds out.

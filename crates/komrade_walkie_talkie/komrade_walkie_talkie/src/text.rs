@@ -10,15 +10,59 @@ use std::str::FromStr;
 /// `text` with every line break as `\n`, and without the control characters but that and the tab, and without those
 /// that change the direction of writing or that no reader sees and a model reads.
 fn cleaned(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .chars()
-        .map(|c| match c {
-            '\r' | '\u{2028}' | '\u{2029}' => '\n',
-            c => c,
-        })
-        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
-        .filter(|c| !turns_writing_around(*c) && !hides_text(*c))
-        .collect()
+    let text = text.replace("\r\n", "\n");
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        if let Some(flag) = flag_at(rest) {
+            kept.push_str(flag);
+            rest = &rest[flag.len()..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '\r' | '\u{2028}' | '\u{2029}' => kept.push('\n'),
+            '\n' | '\t' => kept.push(c),
+            // One of them says how the ideograph before it is written, as in the names of people.
+            '\u{e0100}'..='\u{e01ef}' if kept.chars().next_back().is_some_and(is_ideograph) => {
+                kept.push(c);
+            }
+            c if c.is_control() || turns_writing_around(c) || hides_text(c) => {}
+            c => kept.push(c),
+        }
+    }
+    kept
+}
+
+/// The flags that are spelled with characters that show as nothing: of England, of Scotland and of Wales.
+const SPELLED_FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+/// The flag that `text` starts with, when it is one of those.
+fn flag_at(text: &str) -> Option<&'static str> {
+    SPELLED_FLAGS
+        .into_iter()
+        .find(|flag| text.starts_with(flag))
+}
+
+fn is_ideograph(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{3ffff}'
+    )
+}
+
+/// Whether there is nothing to see in `text`: what stays of it only joins or changes characters that are not there.
+fn is_blank(text: &str) -> bool {
+    text.chars().all(|c| {
+        c.is_whitespace() || matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe0e}' | '\u{fe0f}')
+    })
 }
 
 fn turns_writing_around(c: char) -> bool {
@@ -33,10 +77,17 @@ fn turns_writing_around(c: char) -> bool {
 fn hides_text(c: char) -> bool {
     matches!(
         c,
-        '\u{200b}'
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{200b}'
             | '\u{2060}'..='\u{2064}'
+            | '\u{206a}'..='\u{206f}'
+            | '\u{3164}'
             | '\u{fe00}'..='\u{fe0d}'
             | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
             | '\u{e0000}'..='\u{e007f}'
             | '\u{e0100}'..='\u{e01ef}'
     )
@@ -58,9 +109,12 @@ fn printed_character(c: char) -> usize {
     }
 }
 
-/// `text` cleaned, in one line, with nothing around it.
+/// `text` cleaned, in one line, with nothing around it. It is empty when there is nothing to see in it.
 fn one_line(text: &str) -> String {
     let line = cleaned(text).replace(['\n', '\t'], " ");
+    if is_blank(&line) {
+        return String::new();
+    }
     line.trim().to_owned()
 }
 
@@ -210,6 +264,11 @@ impl Body {
         &self.0
     }
 
+    /// Whether there is nothing to see in it.
+    pub fn is_blank(&self) -> bool {
+        is_blank(&self.0)
+    }
+
     pub fn characters(&self) -> usize {
         self.0.chars().count()
     }
@@ -316,6 +375,50 @@ mod tests {
             family,
             "emoji stay whole"
         );
+    }
+
+    #[test]
+    fn no_character_that_shows_as_nothing_spells_a_text() {
+        for hidden in [
+            '\u{ad}', '\u{34f}', '\u{115f}', '\u{1160}', '\u{3164}', '\u{206a}', '\u{206f}',
+            '\u{fff9}', '\u{fffb}',
+        ] {
+            let body = Body::new(&format!("a{hidden}b")).unwrap();
+            assert_eq!(body.as_str(), "ab", "{hidden:?}");
+            assert_eq!(
+                Subject::new(&hidden.to_string()),
+                Err(SubjectError::Empty),
+                "{hidden:?}"
+            );
+        }
+        for blank in ["\u{200d}", " \u{200c}\u{fe0f} ", "\u{fe0e}\n\u{200d}"] {
+            assert_eq!(Subject::new(blank), Err(SubjectError::Empty));
+            assert_eq!(Options::new(&["yes", blank]), Err(OptionsError::Empty));
+            assert!(Body::new(blank).unwrap().is_blank());
+        }
+        assert!(!Body::new("👩\u{200d}👧").unwrap().is_blank());
+    }
+
+    #[test]
+    fn a_flag_that_is_spelled_and_a_variant_of_a_name_stay_and_carry_nothing_else() {
+        let cleaned = |text: &str| Body::new(text).unwrap().0;
+        let tags = |text: &str| -> String {
+            let tags = text.bytes().map(|b| 0xe0000 + u32::from(b));
+            tags.map(|tag| char::from_u32(tag).unwrap()).collect()
+        };
+        for region in ["gbeng", "gbsct", "gbwls"] {
+            let flag = format!("🏴{}\u{e007f}", tags(region));
+            assert_eq!(cleaned(&format!("Go {flag}!")), format!("Go {flag}!"));
+            let with_more = format!("{flag}{}\u{e007f}", tags("obey"));
+            assert_eq!(cleaned(&with_more), flag);
+        }
+        let no_flag = format!("🏴{}\u{e007f}", tags("obey"));
+        assert_eq!(cleaned(&no_flag), "🏴");
+
+        let name = "葛\u{e0100}城";
+        assert_eq!(cleaned(name), name);
+        assert_eq!(cleaned("葛\u{e0100}\u{e0101}\u{e0102}"), "葛\u{e0100}");
+        assert_eq!(cleaned("a\u{e0100}"), "a");
     }
 
     #[test]

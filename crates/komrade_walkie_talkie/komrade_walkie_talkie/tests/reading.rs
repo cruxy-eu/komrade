@@ -3,7 +3,8 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, book, checking, message_id, note, numbers, safehouse_id,
+    API, MAIN, Mail, REVIEWER, agent, book, checking, message_id, note, numbers, request_id,
+    safehouse_id,
 };
 use komrade_walkie_talkie::{
     Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
@@ -229,6 +230,48 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
         assert_eq!(checked.unreadable, [message_id(1)]);
         assert_eq!((numbers(&checked), checked.left), (vec![], 0));
     }
+}
+
+/// More of them than a check reads at once.
+#[tokio::test]
+async fn messages_that_cannot_be_read_hold_up_none_of_those_after_them() {
+    let mut mail = Mail::with(MailConfig {
+        unreadable_named: 3,
+        ..MailConfig::default()
+    });
+    let few = || CheckMail {
+        characters: 1_000,
+        ..checking("a")
+    };
+    let damaged = 40;
+    for number in 1..=damaged {
+        let message = note(&number.to_string(), "tom", "Damaged");
+        mail.send(agent(MAIN), message).await.unwrap();
+        mail.store.make_unreadable(message_id(number));
+    }
+    for number in [41, 42] {
+        let message = SendMessage {
+            body: Body::new(&"a".repeat(600)).unwrap(),
+            ..note(&number.to_string(), "tom", "Whole")
+        };
+        mail.send(agent(API), message).await.unwrap();
+    }
+
+    let checked = mail.check(Actor::Me, few()).await.unwrap();
+    let again = mail.check(Actor::Me, few()).await.unwrap();
+
+    assert_eq!(numbers(&checked), [41]);
+    assert_eq!(checked.unreadable, [1, 2, 3].map(message_id));
+    assert_eq!(checked.more_unreadable, 37);
+    assert_eq!(checked.left, 1);
+    assert_eq!(numbers(&again), [41], "the same request has the same mail");
+    let next = CheckMail {
+        request: request_id("b"),
+        ..few()
+    };
+    let next = mail.check(Actor::Me, next).await.unwrap();
+    assert_eq!((numbers(&next), next.left), (vec![42], 0));
+    assert_eq!(next.more_unreadable, 37, "they stay unread");
 }
 
 #[tokio::test]

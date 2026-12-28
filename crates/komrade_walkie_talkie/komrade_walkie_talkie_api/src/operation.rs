@@ -229,6 +229,12 @@ pub enum SendError {
     /// An earlier try with the same request may have sent it.
     #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
     EarlierNotRead { request: String, reason: String },
+    /// An earlier try with the same request sent something that cannot be read any more. The same request never finds out.
+    #[error("a message was sent with the request `{request}` before, and is damaged: {reason}")]
+    EarlierDamaged { request: String, reason: String },
+    /// Nothing was sent, and nothing will be the next time.
+    #[error("mail that this one goes by is damaged: {reason}")]
+    NotRead { reason: String },
 }
 
 /// What of a message cannot be as it is.
@@ -294,14 +300,21 @@ pub struct Checked {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<Message>,
-    /// Those that are there and that the daemon cannot read. They stay unread. Missing when there is none.
+    /// The first ones that are there and that the daemon cannot read. They stay unread. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable: Vec<MessageId>,
+    /// How many more of those there are than are named. Missing when there is none.
+    #[serde(default, skip_serializing_if = "is_none_more")]
+    pub more_unreadable: usize,
     /// How many more are unread.
     pub left: usize,
     /// Missing when the messages count as read, or were to stay unread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_marked: Option<NotMarked>,
+}
+
+fn is_none_more(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Why messages that were handed over stay unread, and come again.

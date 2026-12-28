@@ -339,9 +339,9 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::Messages { ids } => {
             let mut messages = Vec::new();
             for id in ids {
-                messages.push(match store.message(&id).await? {
-                    Some(message) => LoadedMessage::Read(Box::new(message)),
-                    None => LoadedMessage::Unreadable { id },
+                messages.push(match store.message(&id).await {
+                    Ok(Some(message)) => LoadedMessage::Read(Box::new(message)),
+                    _ => LoadedMessage::Unreadable { id },
                 });
             }
             Loaded::Messages(messages)

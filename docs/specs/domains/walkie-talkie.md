@@ -290,6 +290,20 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 - **It says who wrote it as the daemon knows it**: an agent, or the user.
 - **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
 - **It states facts and gives no orders.**
+- **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
+  The flags of England, Scotland and Wales stay, and one variation selector after an ideograph, which says how a name is written.
+  A subject or an answer to choose from in which there is nothing to see is refused as empty.
+
+### Mail that cannot be read
+
+A message may be damaged where it is kept, or written in a way that this komrade does not know.
+
+- **It is named, and never left out in silence.**
+  A `check` names the first ten and counts the others that it came to, and each stays unread.
+- **It holds up none of the messages after it.**
+- **Nothing is sent that would go by it**: a message into its safehouse, or a reply there, is refused.
+- **When it was sent with a request that comes again, the answer is that it was sent, and is damaged.**
+  The same request would never find out more, so it is not advised.
 
 ### The live state
 

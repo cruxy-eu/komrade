@@ -3,7 +3,7 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, request_id,
+    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, request_id,
     safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
@@ -187,6 +187,36 @@ async fn a_request_that_comes_again_has_its_answer_when_nothing_else_can_be_read
         matches!(not_known, Err(SendError::EarlierNotRead { .. })),
         "{not_known:?}"
     );
+}
+
+#[tokio::test]
+async fn what_is_damaged_for_good_is_said_to_be_so() {
+    let mut mail = Mail::new();
+    mail.send(agent(MAIN), note("1", API, "The port"))
+        .await
+        .unwrap();
+    mail.store.make_unreadable(message_id(1));
+
+    let again = mail.send(agent(MAIN), note("1", API, "The port")).await;
+    let within = SendMessage {
+        within: Some(safehouse_id(1)),
+        ..note("2", API, "It is 7001")
+    };
+    let within = mail.send(agent(MAIN), within).await;
+    let reply = mail.reply(agent(API), replying("1", 1, "Thanks.")).await;
+
+    assert!(
+        matches!(&again, Err(SendError::EarlierDamaged { request, .. }) if *request == request_id("1")),
+        "{again:?}"
+    );
+    for refused in [within, reply] {
+        assert!(
+            matches!(refused, Err(SendError::NotRead { .. })),
+            "{refused:?}"
+        );
+    }
+    let book = mail.store.book().await.unwrap().unwrap();
+    assert_eq!(book.last.get(), 1, "nothing was sent");
 }
 
 #[tokio::test]

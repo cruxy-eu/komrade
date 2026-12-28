@@ -53,6 +53,10 @@ pub enum MyMailChange {
     UnreadableChanged {
         unreadable: Vec<SafehouseId>,
     },
+    /// A change of a later version. What it says is not known, so what a client has may not be current until it follows
+    /// again.
+    #[serde(other)]
+    Unknown,
 }
 
 impl MyMail {
@@ -81,6 +85,7 @@ impl MyMail {
         changes
     }
 
+    /// Takes in `change`, and nothing of one that is [`Unknown`](MyMailChange::Unknown).
     pub fn apply(&mut self, change: MyMailChange) {
         match change {
             MyMailChange::WaitsChanged { unread, waits } => {
@@ -98,6 +103,7 @@ impl MyMail {
             }
             MyMailChange::SafehouseLeft { id } => self.safehouses.retain(|it| it.id != id),
             MyMailChange::UnreadableChanged { unreadable } => self.unreadable = unreadable,
+            MyMailChange::Unknown => {}
         }
     }
 }

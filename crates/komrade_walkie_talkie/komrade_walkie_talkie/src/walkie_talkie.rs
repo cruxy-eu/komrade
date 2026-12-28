@@ -31,6 +31,8 @@ use crate::text::{RequestId, printed};
 pub struct MailConfig {
     /// The characters of one check at most, with those of komrade around each message.
     pub check_characters: usize,
+    /// How many of the messages that cannot be read one check names. It counts the others.
+    pub unreadable_named: usize,
     /// The characters of a body in a check, as it is printed, of which only the beginning is there when it has more.
     pub body_characters: usize,
     pub messages_in_a_safehouse: usize,
@@ -50,6 +52,7 @@ impl Default for MailConfig {
         Self {
             // An agent CLI keeps about 30,000 characters of what a command prints.
             check_characters: 24_000,
+            unreadable_named: 10,
             body_characters: 8_000,
             messages_in_a_safehouse: 200,
             entries_in_a_mailbox: 500,
@@ -221,7 +224,7 @@ enum Stage {
     ToHandOver {
         checking: Checking,
         mailbox: Mailbox,
-        again: Again,
+        handing: Handing,
     },
     KeepRead {
         checking: Checking,
@@ -361,6 +364,18 @@ struct Checking {
     check: CheckMail,
     address: Address,
     holder: Holder,
+}
+
+/// What one check hands over, as far as it was read.
+#[derive(Debug)]
+struct Handing {
+    again: Again,
+    /// The characters of the messages.
+    taken: usize,
+    messages: Vec<HandedMessage>,
+    unreadable: Vec<MessageId>,
+    /// Those after them, which are read while there is room.
+    next: Vec<MessageId>,
 }
 
 /// Whether a request was handed these messages before.
@@ -536,10 +551,10 @@ impl WalkieTalkie {
                 Stage::ToHandOver {
                     checking,
                     mailbox,
-                    again,
+                    handing,
                 },
                 Loaded::Messages(messages),
-            ) => self.handed_over(checking, mailbox, again, messages),
+            ) => self.handed_over(checking, mailbox, handing, messages),
             (Stage::ToList(listing), Loaded::Mailboxes(mailboxes)) => list(listing, &mailboxes),
             (
                 Stage::List {
@@ -797,25 +812,38 @@ impl WalkieTalkie {
         let (ids, again) = match mailbox.handed_to(&checking.check.request) {
             Some(handed) => (handed.messages.clone(), Again::Before),
             None => {
-                // More than these are never handed over, however short they are.
-                let most = self.characters(&checking.check) / AROUND_A_MESSAGE + 1;
-                let unread = mailbox.unread().take(most);
-                (unread.map(|it| it.message.clone()).collect(), Again::New)
+                let unread = mailbox.unread().map(|it| it.message.clone());
+                (unread.collect(), Again::New)
             }
         };
-        if ids.is_empty() {
-            return Step::done(Answer::Checked(Ok(CheckedMail {
-                address: checking.address,
-                messages: Vec::new(),
-                unreadable: Vec::new(),
-                left: mailbox.unread().count(),
-                not_marked: None,
-            })));
+        let handing = Handing {
+            again,
+            taken: 0,
+            messages: Vec::new(),
+            unreadable: Vec::new(),
+            next: ids,
+        };
+        self.hand_over_next(checking, mailbox, handing)
+    }
+
+    /// Reads the next messages, or answers when there are none.
+    fn hand_over_next(&self, checking: Checking, mailbox: Mailbox, mut handing: Handing) -> Step {
+        if handing.next.is_empty() {
+            return self.handed_all(checking, mailbox, handing);
         }
+        let ids = match handing.again {
+            Again::Before => std::mem::take(&mut handing.next),
+            Again::New => {
+                // More than these are never handed over, however short they are.
+                let most = self.characters(&checking.check) / AROUND_A_MESSAGE + 1;
+                let after = handing.next.split_off(most.min(handing.next.len()));
+                std::mem::replace(&mut handing.next, after)
+            }
+        };
         let stage = Stage::ToHandOver {
             checking,
             mailbox,
-            again,
+            handing,
         };
         Step::Load(Box::new(stage), Wanted::Messages { ids })
     }
@@ -827,37 +855,52 @@ impl WalkieTalkie {
     fn handed_over(
         &self,
         checking: Checking,
-        mut mailbox: Mailbox,
-        again: Again,
+        mailbox: Mailbox,
+        mut handing: Handing,
         loaded: Vec<LoadedMessage>,
     ) -> Step {
         let room = self.characters(&checking.check);
-        let mut taken = 0;
-        let mut messages = Vec::new();
-        let mut unreadable = Vec::new();
         for loaded in loaded {
             let message = match loaded {
                 LoadedMessage::Read(message) => *message,
                 LoadedMessage::Unreadable { id } => {
-                    unreadable.push(id);
+                    handing.unreadable.push(id);
                     continue;
                 }
             };
             let handed = self.shortened(message);
-            taken += characters_of(&handed);
-            if again == Again::New && taken > room && !messages.is_empty() {
-                break;
+            handing.taken += characters_of(&handed);
+            let is_full = handing.taken > room && !handing.messages.is_empty();
+            if handing.again == Again::New && is_full {
+                return self.handed_all(checking, mailbox, handing);
             }
-            messages.push(handed);
+            handing.messages.push(handed);
         }
+        // Those that cannot be read stay in front, and never keep the ones after them from coming.
+        self.hand_over_next(checking, mailbox, handing)
+    }
+
+    /// Answers a check with what there is to hand over, once it was kept that it was.
+    fn handed_all(&self, checking: Checking, mut mailbox: Mailbox, handing: Handing) -> Step {
+        let Handing {
+            again,
+            messages,
+            mut unreadable,
+            ..
+        } = handing;
         let ids: BTreeSet<_> = messages.iter().map(|it| &it.message.id).collect();
-        let is_left = |id: &MessageId| !ids.contains(id) && !unreadable.contains(id);
+        let unread: BTreeSet<_> = unreadable.iter().collect();
+        let is_left = |id: &MessageId| !ids.contains(id) && !unread.contains(id);
         let left = mailbox.unread().filter(|it| is_left(&it.message)).count();
         let ids: Vec<_> = messages.iter().map(|it| it.message.id.clone()).collect();
+        let named = self.config.unreadable_named;
+        let more_unreadable = unreadable.len().saturating_sub(named);
+        unreadable.truncate(named);
         let checked = CheckedMail {
             address: checking.address.clone(),
             messages,
             unreadable,
+            more_unreadable,
             left,
             not_marked: None,
         };
@@ -968,20 +1011,28 @@ impl Stage {
     /// What is answered when the mail cannot be read or kept.
     fn failed(self, error: &MailStoreError) -> Answer {
         let reason = error.to_string();
+        let not_read = |request, reason| match error {
+            // It is read before anything is kept, and is as damaged the next time.
+            MailStoreError::Unreadable { .. } => SendError::NotRead { reason },
+            MailStoreError::Unavailable { .. } => SendError::NotKept { request, reason },
+        };
         match self {
             Self::BeforeSending(Unsent { writes, .. }) => {
-                Answer::Sent(Err(SendError::EarlierNotRead {
-                    request: writes.request().clone(),
-                    reason,
+                let request = writes.request().clone();
+                Answer::Sent(Err(match error {
+                    MailStoreError::Unreadable { .. } => {
+                        SendError::EarlierDamaged { request, reason }
+                    }
+                    MailStoreError::Unavailable { .. } => {
+                        SendError::EarlierNotRead { request, reason }
+                    }
                 }))
             }
             Self::ToReply(Replying { reply, .. }) => {
-                let request = reply.request;
-                Answer::Sent(Err(SendError::NotKept { request, reason }))
+                Answer::Sent(Err(not_read(reply.request, reason)))
             }
             Self::ToSend(Sending { written, .. }) => {
-                let request = written.request().clone();
-                Answer::Sent(Err(SendError::NotKept { request, reason }))
+                Answer::Sent(Err(not_read(written.request().clone(), reason)))
             }
             Self::KeepSent { request, .. } => {
                 Answer::Sent(Err(SendError::NotKept { request, reason }))
