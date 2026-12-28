@@ -31,6 +31,8 @@ pub enum Request {
     Check(CheckMail),
     List(ListSafehouses),
     Read(Reference),
+    /// What of my mail is left to do, and what is new in it. It is the same whoever asks.
+    Mine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +41,7 @@ pub enum Answer {
     Checked(Result<CheckedMail, CheckError>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
+    Mine(Result<MyMail, MyMailError>),
 }
 
 /// Sends a message, which opens a safehouse, or goes on in one.
@@ -272,6 +275,27 @@ pub enum ReadError {
     /// Also when whoever asks is not in it, so nobody learns what is there.
     #[error("you have no safehouse and no message `{named}`")]
     NotFound { named: String },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+/// My mailbox as a window shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyMail {
+    pub me: Address,
+    /// How many messages to me I did not read.
+    pub unread: usize,
+    /// The messages that want an answer or an action of me, the oldest first. One from a workspace that ended is not among
+    /// them: nobody waits there.
+    pub waits: Vec<Message>,
+    /// Those with something unread or a question to me, and the newest of the others.
+    pub safehouses: Vec<ListedSafehouse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MyMailError {
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
 }

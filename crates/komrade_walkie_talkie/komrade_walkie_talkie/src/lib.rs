@@ -30,8 +30,8 @@ pub use memory::MemoryMailStore;
 pub use message::{Kind, Message, Safehouse, SafehouseError, Writer};
 pub use requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, Only, Reaches, ReadError, ReadSafehouse, Reference, Request,
-    Says, SendError, SendMessage, Sent, Then, Whose,
+    ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
+    ReadSafehouse, Reference, Request, Says, SendError, SendMessage, Sent, Then, Whose,
 };
 pub use text::{
     Body, BodyError, Options, OptionsError, RequestId, RequestIdError, Subject, SubjectError,

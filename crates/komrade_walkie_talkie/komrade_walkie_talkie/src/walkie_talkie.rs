@@ -17,8 +17,8 @@ use crate::mailbox::{Entry, Mailbox, Read, Wants};
 use crate::message::{Kind, Message, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, Only, Reaches, ReadError, ReadSafehouse, Reference, Request,
-    SendError, SendMessage, Sent, Then, Whose,
+    ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
+    ReadSafehouse, Reference, Request, SendError, SendMessage, Sent, Then, Whose,
 };
 use crate::text::RequestId;
 
@@ -36,6 +36,8 @@ pub struct MailConfig {
     pub sends_within: TimeDelta,
     /// How many safehouses one list has.
     pub listed: usize,
+    /// How many of my safehouses in which nothing is left to do are in my mail, the newest ones.
+    pub newest_of_mine: usize,
 }
 
 impl Default for MailConfig {
@@ -49,6 +51,7 @@ impl Default for MailConfig {
             sends: 60,
             sends_within: TimeDelta::minutes(10),
             listed: 200,
+            newest_of_mine: 50,
         }
     }
 }
@@ -200,6 +203,21 @@ enum Stage {
         named: Reference,
         reader: Reader,
     },
+    ToMine {
+        addresses: AddressBook,
+    },
+    MineThatWait {
+        mailbox: Mailbox,
+    },
+    MineToDo {
+        mailbox: Mailbox,
+        waits: Vec<Message>,
+    },
+    MineNewest {
+        mailbox: Mailbox,
+        waits: Vec<Message>,
+        to_do: Vec<KeptSafehouse>,
+    },
 }
 
 #[derive(Debug)]
@@ -349,6 +367,7 @@ impl WalkieTalkie {
             Request::Check(check) => begin_check(actor, addresses, check),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
+            Request::Mine => begin_mine(addresses),
         }
     }
 
@@ -384,6 +403,30 @@ impl WalkieTalkie {
             ))),
             (Stage::ToRead { named, reader }, Loaded::Safehouse(safehouse)) => {
                 Step::done(Answer::Read(read(&named, &reader, safehouse)))
+            }
+            (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
+                mine_that_wait(&addresses, mailbox)
+            }
+            (Stage::MineThatWait { mailbox }, Loaded::Messages(messages)) => {
+                let waits = messages.into_iter().filter_map(|loaded| match loaded {
+                    LoadedMessage::Read(message) => Some(*message),
+                    LoadedMessage::Unreadable { .. } => None,
+                });
+                mine_to_do(mailbox, waits.collect())
+            }
+            (Stage::MineToDo { mailbox, waits }, Loaded::Safehouses(to_do)) => {
+                self.mine_newest(mailbox, waits, to_do)
+            }
+            (
+                Stage::MineNewest {
+                    mailbox,
+                    waits,
+                    to_do,
+                },
+                Loaded::Safehouses(newest),
+            ) => {
+                let mine = my_mail(&mailbox, waits, to_do, newest, self.config.newest_of_mine);
+                Step::done(Answer::Mine(Ok(mine)))
             }
             (stage, _) => Step::done(stage.failed(&MailStoreError::Unavailable {
                 reason: "something else was read than what was asked for".to_owned(),
@@ -672,6 +715,26 @@ impl WalkieTalkie {
         }
     }
 
+    fn mine_newest(
+        &self,
+        mailbox: Mailbox,
+        waits: Vec<Message>,
+        to_do: Vec<KeptSafehouse>,
+    ) -> Step {
+        let filter = ListFilter {
+            of: mailbox.address().clone(),
+            among: Among::All,
+            // Those with something to do may be among the newest.
+            most: self.config.newest_of_mine.saturating_add(to_do.len()),
+        };
+        let stage = Stage::MineNewest {
+            mailbox,
+            waits,
+            to_do,
+        };
+        Step::Load(Box::new(stage), Wanted::Safehouses { filter })
+    }
+
     fn listing(
         &self,
         actor: Actor,
@@ -728,6 +791,10 @@ impl Stage {
                 Answer::Listed(Err(ListError::NotRead { reason }))
             }
             Self::ToRead { .. } => Answer::Read(Err(ReadError::NotRead { reason })),
+            Self::ToMine { .. }
+            | Self::MineThatWait { .. }
+            | Self::MineToDo { .. }
+            | Self::MineNewest { .. } => Answer::Mine(Err(MyMailError::NotRead { reason })),
         }
     }
 }
@@ -964,19 +1031,7 @@ fn listed(
             Among::All => true,
             Among::Only(ids) => ids.contains(&it.id),
         })
-        .map(|safehouse| {
-            let entries = || {
-                let entries = mailbox.entries().iter();
-                entries.filter(|it| it.safehouse == safehouse.id)
-            };
-            let unread = entries().filter(|it| it.read == Read::Unread).count();
-            let open = entries().find(|it| it.wants == Wants::AnAnswer);
-            ListedSafehouse {
-                unread,
-                open_question: open.map(|it| it.message.clone()),
-                safehouse,
-            }
-        })
+        .map(|safehouse| in_mailbox(mailbox, safehouse))
         .collect();
     let more = safehouses.len() > listing.most;
     safehouses.truncate(listing.most);
@@ -985,6 +1040,78 @@ fn listed(
         safehouses,
         more,
     })
+}
+
+/// `safehouse` as whoever has `mailbox` has it.
+fn in_mailbox(mailbox: &Mailbox, safehouse: KeptSafehouse) -> ListedSafehouse {
+    let entries = || {
+        let entries = mailbox.entries().iter();
+        entries.filter(|it| it.safehouse == safehouse.id)
+    };
+    let unread = entries().filter(|it| it.read == Read::Unread).count();
+    let open = entries().find(|it| it.wants == Wants::AnAnswer);
+    ListedSafehouse {
+        unread,
+        open_question: open.map(|it| it.message.clone()),
+        safehouse,
+    }
+}
+
+fn begin_mine(addresses: Result<AddressBook, AddressesError>) -> Step {
+    match addresses {
+        Ok(addresses) => {
+            let address = addresses.my_address();
+            Step::Load(
+                Box::new(Stage::ToMine { addresses }),
+                Wanted::Mailbox { address },
+            )
+        }
+        Err(AddressesError { reason }) => {
+            Step::done(Answer::Mine(Err(MyMailError::AddressesNotKnown { reason })))
+        }
+    }
+}
+
+fn mine_that_wait(addresses: &AddressBook, mailbox: Mailbox) -> Step {
+    let entries = mailbox.entries().iter();
+    let waits = entries.filter(|it| it.waits() && !addresses.is_gone(&it.from));
+    let ids = waits.map(|it| it.message.clone()).collect();
+    Step::Load(
+        Box::new(Stage::MineThatWait { mailbox }),
+        Wanted::Messages { ids },
+    )
+}
+
+fn mine_to_do(mailbox: Mailbox, waits: Vec<Message>) -> Step {
+    let entries = mailbox.entries().iter();
+    let ids: BTreeSet<_> = entries.map(|it| it.safehouse.clone()).collect();
+    let filter = ListFilter {
+        of: mailbox.address().clone(),
+        most: ids.len(),
+        among: Among::Only(ids),
+    };
+    Step::Load(
+        Box::new(Stage::MineToDo { mailbox, waits }),
+        Wanted::Safehouses { filter },
+    )
+}
+
+fn my_mail(
+    mailbox: &Mailbox,
+    waits: Vec<Message>,
+    to_do: Vec<KeptSafehouse>,
+    newest: Vec<KeptSafehouse>,
+    most: usize,
+) -> MyMail {
+    let ids: BTreeSet<_> = to_do.iter().map(|it| it.id.clone()).collect();
+    let others = newest.into_iter().filter(|it| !ids.contains(&it.id));
+    let safehouses = to_do.into_iter().chain(others.take(most));
+    MyMail {
+        me: mailbox.address().clone(),
+        unread: mailbox.unread().count(),
+        waits,
+        safehouses: safehouses.map(|it| in_mailbox(mailbox, it)).collect(),
+    }
 }
 
 fn begin_read(

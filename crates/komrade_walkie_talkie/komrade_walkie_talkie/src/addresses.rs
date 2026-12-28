@@ -246,7 +246,8 @@ impl AddressBook {
             return false;
         };
         let known = workspaces.iter().find(|it| it.address == *workspace);
-        known.is_some_and(|it| it.stands != Stands::Living)
+        // Whoever wrote was in a workspace once, so one that is not there any more was removed.
+        known.is_none_or(|it| it.stands != Stands::Living)
     }
 
     fn project(&self, called: &ProjectName) -> Option<&KnownProject> {

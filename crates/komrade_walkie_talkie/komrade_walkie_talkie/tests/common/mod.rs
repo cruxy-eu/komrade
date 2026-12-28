@@ -11,9 +11,9 @@ use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, Answer, Body, CheckError, CheckMail, CheckedMail, Ended,
     Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses,
     ListedSafehouses, Loaded, LoadedMessage, MailBook, MailConfig, MailStore, MailStoreError,
-    MemoryMailStore, Only, Output, ReadError, ReadSafehouse, Reference, Request, RequestId, Says,
-    SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, Whose,
+    MemoryMailStore, MyMail, MyMailError, Only, Output, ReadError, ReadSafehouse, Reference,
+    Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
+    WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -232,6 +232,13 @@ impl Mail {
         };
         match self.ask(actor, Request::List(list)).await {
             Answer::Listed(listed) => listed,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn mine(&mut self) -> Result<MyMail, MyMailError> {
+        match self.ask(Actor::Me, Request::Mine).await {
+            Answer::Mine(mine) => mine,
             other => panic!("another answer: {other:?}"),
         }
     }

@@ -2,11 +2,13 @@
 
 mod common;
 
-use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, safehouse_id};
+use common::{
+    API, MAIN, Mail, REVIEWER, agent, book, checking, message_id, note, numbers, safehouse_id,
+};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Answer, Body, CheckError, CheckMail, Entry, FindAddressError, ListError,
-    MailChanges, MailStore, Mailbox, Only, Read, ReadError, Reference, Request, Says, SendMessage,
-    Then, Wants,
+    Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
+    KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox, Only, Read, ReadError,
+    Reference, Request, Says, SendMessage, Stands, Then, Wants,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -340,4 +342,70 @@ async fn an_agent_reads_what_it_took_part_in_and_i_read_everything() {
         [1],
         "reading a safehouse marks nothing read"
     );
+}
+
+#[tokio::test]
+async fn my_mail_is_what_is_left_to_do_and_the_newest_of_the_rest() {
+    let mut mail = Mail::with(MailConfig {
+        newest_of_mine: 1,
+        ..MailConfig::default()
+    });
+    let question = |request, subject| SendMessage {
+        says: Says::Question { options: None },
+        ..note(request, "tom", subject)
+    };
+    mail.send(agent(API), question("1", "Which base?"))
+        .await
+        .unwrap();
+    mail.send(agent(API), note("2", "tom", "Done"))
+        .await
+        .unwrap();
+    mail.send(agent(API), note("3", "tom", "Done too"))
+        .await
+        .unwrap();
+    mail.check(Actor::Me, checking("c")).await.unwrap();
+    mail.send(agent(API), note("4", MAIN, "Not mine"))
+        .await
+        .unwrap();
+
+    let mine = mail.mine().await.unwrap();
+
+    assert_eq!(mine.me.to_string(), "tom");
+    assert_eq!(mine.unread, 0);
+    let waits: Vec<_> = mine.waits.iter().map(|it| it.id.number().get()).collect();
+    assert_eq!(waits, [1]);
+    let ids: Vec<_> = mine
+        .safehouses
+        .iter()
+        .map(|it| it.safehouse.id.clone())
+        .collect();
+    assert_eq!(ids, [safehouse_id(1), safehouse_id(3)]);
+}
+
+#[tokio::test]
+async fn nobody_waits_in_a_workspace_that_ended() {
+    for ended in [Some(Stands::Ended(Ended::Archived)), None] {
+        let mut mail = Mail::new();
+        let question = SendMessage {
+            says: Says::Question { options: None },
+            ..note("1", "tom", "Which base?")
+        };
+        mail.send(agent(API), question).await.unwrap();
+        assert_eq!(mail.mine().await.unwrap().waits.len(), 1);
+
+        let mut book = book();
+        let KnownWorkspaces::Read(workspaces) = &mut book.projects[0].workspaces else {
+            panic!("the project was read")
+        };
+        match ended {
+            Some(stands) => workspaces[0].stands = stands,
+            // One that was removed is listed no more.
+            None => drop(workspaces.remove(0)),
+        }
+        mail.addresses = Ok(book);
+
+        let mine = mail.mine().await.unwrap();
+        assert_eq!(mine.waits, []);
+        assert_eq!(mine.unread, 1, "it is still there to read");
+    }
 }
