@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use komrade_agents::environment::OF_AN_AGENT;
 use komrade_machine::prelude::*;
 use komrade_pty::PtyName;
 use komrade_sessions_client as sessions;
@@ -13,7 +14,10 @@ use crate::cmd::CmdError;
 
 /// The default tmux server.
 pub fn server() -> TmuxPtyBackend<TmuxContext> {
-    TmuxPtyBackend::new(Arc::new(TmuxContext::new(TmuxConfig::default())))
+    TmuxPtyBackend::new(Arc::new(TmuxContext::new(
+        TmuxConfig::default(),
+        &OF_AN_AGENT,
+    )))
 }
 
 /// The tmux pane that this command runs in, as `$TMUX_PANE` names it.

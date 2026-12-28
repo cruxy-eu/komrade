@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
 use clap::Args;
+use komrade_agents::environment::{ADDRESS, RUN, SESSION, TOKEN};
 use komrade_agents::{AgentCli, AgentEvent, ConversationId};
 use komrade_control_client::SendError;
 use komrade_dirs::KomradeDirs;
@@ -35,19 +36,6 @@ use crate::cmd::agent_report::{Reports, cli_as_told};
 use crate::cmd::hook::AgentCliArg;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 use crate::cmd::tmux;
-
-/// The ID of the session that an agent runs in, in its environment, where its hooks find it.
-pub const SESSION: &str = "KOMRADE_SESSION";
-
-/// The start of an agent, in its environment.
-pub const RUN: &str = "KOMRADE_AGENT_RUN";
-
-/// The address of the session that an agent runs in, in its environment, for it to read. It is that of its start: the
-/// daemon never looks at it.
-const ADDRESS: &str = "KOMRADE_ADDRESS";
-
-/// What proves that a command comes from the session of an agent, in its environment.
-pub const TOKEN: &str = "KOMRADE_TOKEN";
 
 /// How often the watcher looks whether the agent is still there.
 const LOOKED_FOR_EVERY: Duration = Duration::from_millis(200);

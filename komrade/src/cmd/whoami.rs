@@ -7,6 +7,7 @@ use std::ffi::OsString;
 
 use clap::Args;
 use komrade_agents::AgentCli;
+use komrade_agents::environment::{SESSION, TOKEN};
 use komrade_fleet_client::Directory;
 use komrade_kernel::{Address, FactoryName, KomradeName, ProjectName, WorkspaceAddress};
 use komrade_machine::prelude::*;
@@ -14,7 +15,6 @@ use komrade_sessions_client::{Actor, SessionId, Token};
 use serde::Serialize;
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::{SESSION, TOKEN};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::output::OutputFormat;
 

@@ -181,12 +181,6 @@ impl<B: Backend> Operations<B> for Client<B> {
     }
 }
 
-impl Client<RawBackend> {
-    pub fn raw() -> Self {
-        Self::with_backend(RawBackend::new())
-    }
-}
-
 impl<B: Backend> Backend for &B {
     fn command<A: Args>(&self, args: &A) -> Command {
         (*self).command(args)
