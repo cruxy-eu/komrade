@@ -3,7 +3,7 @@
 //! An archive says its version in the `user_version` of SQLite, which is 0 where nobody set it: that is what komrade
 //! v0.1.0 wrote, and what the builds after it wrote before an archive had a version.
 //!
-//! A step never changes once a release has it. What a table becomes is a new step at the end of [`STEPS`].
+//! A step never changes once it is on `main`. What a table becomes is a new step at the end of [`STEPS`].
 
 /// What brings an archive from the version before to `version`. It is taken whole or not at all.
 pub(crate) struct Step {
@@ -71,6 +71,12 @@ pub(crate) const STEPS: &[Step] = &[
             "CREATE INDEX mail_messages_by_recipient ON mail_messages (recipient)",
             MAILBOXES_OF_HOLDERS,
         ],
+    },
+    Step {
+        version: 8,
+        // The entries of a mailbox did not say when each message was sent, and an answer could have a subject: such a
+        // mailbox and such an answer would count as damaged for ever. So that mail is let go, as in the step before.
+        statements: &["DELETE FROM mail_messages", "DELETE FROM mailboxes"],
     },
 ];
 

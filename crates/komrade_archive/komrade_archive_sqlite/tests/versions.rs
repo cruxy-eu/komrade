@@ -10,7 +10,7 @@ use komrade_fleet::{FleetStores, PollingChoice, PollingStore};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 use komrade_session::{Session, SessionStore, SessionStores};
 use komrade_session_files::read_left_in;
-use komrade_walkie_talkie::{MailStore, MailStores};
+use komrade_walkie_talkie::{Holder, MailStore, MailStores, Mailbox};
 use komrade_workspaces::{LayoutStore, PaneLayout, WorkspaceStores};
 use tempfile::TempDir;
 use turso::{Builder, Connection};
@@ -790,4 +790,54 @@ async fn mail_that_does_not_say_whose_it_is_is_let_go_and_its_numbers_are_not_us
     let book = archive.mail().book().await.expect("the book is read");
     assert_eq!(book.map(|it| it.last.get()), Some(7));
     assert_eq!(data.copies(), [data.file("backups/archive-schema-6.db")]);
+}
+
+/// The entries of a mailbox did not say when each message was sent, so a mailbox of then would count as damaged for ever.
+/// The rows are what komrade wrote at version 7: a question to me, its answer, which repeated the subject in the first
+/// builds of that version, and a note.
+#[tokio::test]
+async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    let of_version_7 = [
+        "INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 3)",
+        r#"INSERT INTO mail_messages
+            (position, id, safehouse, writer, sender, holder, recipient, request, message, body)
+            VALUES
+            (1, 'msg-7f3a9c-1', 'sh-7f3a9c-1', 'session:a1b2c3d4', 'claude@kp/api', 'me', 'tom', 'r-00000001',
+             '{"kind":"question","subject":"Which base?","typed_to":"tom","in_reply_to":null,"sent_at":"2026-12-27T10:00:00Z"}', ''),
+            (2, 'msg-7f3a9c-2', 'sh-7f3a9c-1', 'me', 'tom', 'session:a1b2c3d4', 'claude@kp/api', 'r-00000002',
+             '{"kind":"answer","subject":"Which base?","in_reply_to":"msg-7f3a9c-1","sent_at":"2026-12-27T10:01:00Z"}', 'main'),
+            (3, 'msg-7f3a9c-3', 'sh-7f3a9c-3', 'session:a1b2c3d4', 'claude@kp/api', 'me', 'tom', 'r-00000003',
+             '{"kind":"note","subject":"Done","typed_to":"tom","in_reply_to":null,"sent_at":"2026-12-27T10:02:00Z"}', '')"#,
+        r#"INSERT INTO mailboxes (holder, mailbox) VALUES
+            ('me', '{"entries":[{"message":"msg-7f3a9c-3","safehouse":"sh-7f3a9c-3","from":"claude@kp/api","position":3,"read":"unread","wants":"nothing"}],"checks":[]}'),
+            ('session:a1b2c3d4', '{"entries":[{"message":"msg-7f3a9c-2","safehouse":"sh-7f3a9c-1","from":"tom","position":2,"read":"unread","wants":"nothing"}],"checks":[]}')"#,
+        "PRAGMA user_version = 7",
+    ];
+    write_to_the_file(&data.file("archive.db"), &of_version_7).await;
+
+    let archive = data.open().await.expect("the archive opens");
+
+    let agent = Holder::Session {
+        id: "a1b2c3d4".into(),
+    };
+    for holder in [Holder::Me, agent] {
+        let empty = Mailbox::empty(holder.clone());
+        assert_eq!(archive.mail().mailbox(&holder).await, Ok(empty));
+    }
+    for id in ["msg-7f3a9c-1", "msg-7f3a9c-2", "msg-7f3a9c-3"] {
+        let id = id.parse().expect("an ID");
+        assert_eq!(archive.mail().message(&id).await, Ok(None));
+    }
+    let book = archive.mail().book().await.expect("the book is read");
+    assert_eq!(
+        book.map(|it| it.last.get()),
+        Some(3),
+        "no number is used again"
+    );
+    drop(archive);
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-7.db")]);
+    let kept = number(&data.copies()[0], "SELECT COUNT(*) FROM mail_messages").await;
+    assert_eq!(kept, 3, "the copy has them");
 }
