@@ -85,17 +85,12 @@ async fn say(
             Some(MailOfHook::HandOver) => ANSWERED_WITHIN,
             Some(MailOfHook::Confirm) | None => DONE_WITHIN,
         };
-    let hook = process.zip(mail).and_then(|(process, may)| {
-        Some(Hook {
-            cli,
-            agent: AgentProcess {
-                run: run.as_str().to_owned(),
-                process,
-            },
-            at: cli.read_mail_moment(&told, may)?,
-            may,
-            order: moment.order,
-        })
+    let hook = process.and_then(|process| {
+        let agent = AgentProcess {
+            run: run.as_str().to_owned(),
+            process,
+        };
+        hook_of_mail(cli, mail, agent, &told, moment)
     });
     let event = cli.read_hook(&told);
     let report = async {
@@ -123,6 +118,25 @@ async fn say(
         let _ = tokio::time::timeout(ANSWERED_WITHIN, said).await;
     }
     Some(())
+}
+
+/// The hook that asks for the mail of `agent`. One that was not told what it `may` do with it asks for none: it is of an
+/// agent that an older komrade started, and what it prints is thrown away.
+fn hook_of_mail(
+    cli: AgentCli,
+    may: Option<MailOfHook>,
+    agent: AgentProcess,
+    told: &str,
+    moment: Moment,
+) -> Option<Hook> {
+    let may = may?;
+    Some(Hook {
+        cli,
+        agent,
+        at: cli.read_mail_moment(told, may)?,
+        may,
+        order: moment.order,
+    })
 }
 
 /// Neither waits for the other, or the agent would wait for both. The mail is given up at `mail_by` and comes with a later
@@ -161,6 +175,28 @@ mod tests {
     use tokio::sync::Barrier;
 
     use super::*;
+
+    #[test]
+    fn a_hook_of_an_agent_that_an_older_komrade_started_asks_for_no_mail() {
+        let asks = |may: Option<MailOfHook>, event: &str| {
+            let agent = AgentProcess {
+                run: "one".to_owned(),
+                process: 31,
+            };
+            let told = format!(
+                r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2", "prompt_id": "550e8400" }}"#
+            );
+            hook_of_mail(AgentCli::Claude, may, agent, &told, now()).is_some()
+        };
+        for (event, does) in [
+            ("UserPromptSubmit", MailOfHook::HandOver),
+            ("PostToolBatch", MailOfHook::HandOver),
+            ("Stop", MailOfHook::Confirm),
+        ] {
+            assert!(!asks(None, event), "{event}");
+            assert!(asks(Some(does), event), "{event}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn mail_that_does_not_come_is_given_up_and_the_report_is_not() {
