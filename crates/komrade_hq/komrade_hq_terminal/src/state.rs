@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Timestamp, Zoom};
 use komrade_kernel::SessionId;
 
 use crate::colour::Palette;
@@ -98,6 +98,10 @@ pub enum TerminalCommand {
     Paste,
     /// Select everything on the screen.
     SelectAll,
+    ZoomIn,
+    ZoomOut,
+    /// Go back to the size of the mockup.
+    ZoomReset,
     /// Show the session again, after its terminal ended.
     ShowAgain,
 }
@@ -309,6 +313,7 @@ pub struct TerminalState {
     room: Option<Size>,
     attention: Attention,
     keys: KeysAt,
+    zoom: Zoom,
     /// The buttons that are down, each with who has it.
     pressed: BTreeMap<MouseButton, Presser>,
     /// Where the program was last told that the mouse is.
@@ -338,6 +343,7 @@ impl TerminalState {
             room: None,
             attention: Attention::default(),
             keys: KeysAt::default(),
+            zoom: Zoom::default(),
             pressed: BTreeMap::new(),
             told_mouse: None,
             view: TerminalView::default(),
@@ -427,6 +433,11 @@ impl TerminalState {
 
     pub(crate) fn is_shown(&self) -> bool {
         self.shown.is_some()
+    }
+
+    /// Whether `next` is another size than the one its text has.
+    pub(crate) fn can_zoom(&self, next: fn(Zoom) -> Zoom) -> bool {
+        self.is_shown() && next(self.zoom) != self.zoom
     }
 
     /// The weight of the terminal in front. Any other one gives way.
@@ -723,6 +734,10 @@ impl TerminalState {
                 }
                 Vec::new()
             }
+            // The window says how many cells there is room for then.
+            TerminalCommand::ZoomIn => self.zoom_to(self.zoom.larger()),
+            TerminalCommand::ZoomOut => self.zoom_to(self.zoom.smaller()),
+            TerminalCommand::ZoomReset => self.zoom_to(Zoom::ACTUAL),
             TerminalCommand::ShowAgain => {
                 if self.has_ended()
                     && let Some(terminal) = self.in_front_mut()
@@ -733,6 +748,11 @@ impl TerminalState {
                 Vec::new()
             }
         }
+    }
+
+    fn zoom_to(&mut self, zoom: Zoom) -> Vec<TerminalEvent> {
+        self.zoom = zoom;
+        Vec::new()
     }
 
     fn look_again(&self) -> TerminalView {
@@ -747,6 +767,8 @@ impl TerminalState {
         TerminalView::Terminal(ShownTerminal {
             session: session.clone(),
             stand: terminal.stand.clone(),
+            zoom: self.zoom,
+            option_key: self.config.option_key,
             title: terminal.emulator.title().map(str::to_owned),
             screen: terminal.emulator.screen(keys),
         })

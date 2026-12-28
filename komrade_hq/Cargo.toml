@@ -62,6 +62,7 @@ gpui_platform.workspace = true
 komrade_hq_change = { workspace = true, features = ["ui"] }
 komrade_hq_inbox = { workspace = true, features = ["ui"] }
 komrade_hq_start = { workspace = true, features = ["ui"] }
+komrade_hq_terminal = { workspace = true, features = ["ui"] }
 komrade_hq_theme.workspace = true
 komrade_dirs.workspace = true
 komrade_logging.workspace = true

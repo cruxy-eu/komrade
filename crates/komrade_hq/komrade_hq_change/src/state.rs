@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Offer, Page, RowId, SelectedBy, UnreadCounts, offered,
+    ChangeRef, FilePath, Offer, Page, RowId, SelectedBy, UnreadCounts, Zoom, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
@@ -16,7 +16,7 @@ use komrade_review_diff::Layout;
 
 use crate::commands::{self, COMMANDS};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
-use crate::options::{ChangeOptions, CodeZoom, DiffScope, FileTree};
+use crate::options::{ChangeOptions, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
 use crate::tree::{FolderPath, TreeRow, TreeView};
 use crate::view::{
@@ -1038,7 +1038,7 @@ impl ChangeState {
             ChangeCommand::ZoomIn => return self.zoom(self.options.zoom.larger()),
             ChangeCommand::ZoomOut => return self.zoom(self.options.zoom.smaller()),
             ChangeCommand::ZoomRound => return self.zoom(self.options.zoom.next_round()),
-            ChangeCommand::ZoomReset => return self.zoom(CodeZoom::ACTUAL),
+            ChangeCommand::ZoomReset => return self.zoom(Zoom::ACTUAL),
             ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
             ChangeCommand::Press { at, press } => self.press(at, press),
             ChangeCommand::Drag { to } => self.select(|selection| match selection.gesture() {
@@ -1149,7 +1149,7 @@ impl ChangeState {
     }
 
     /// Draws the code at `zoom`. The app measures the code again in columns of that size.
-    fn zoom(&mut self, zoom: CodeZoom) -> Option<ChangeEvent> {
+    fn zoom(&mut self, zoom: Zoom) -> Option<ChangeEvent> {
         if zoom == self.options.zoom {
             return None;
         }

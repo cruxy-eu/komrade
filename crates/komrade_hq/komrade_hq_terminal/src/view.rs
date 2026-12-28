@@ -3,9 +3,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use komrade_hq_shell::Zoom;
 use komrade_kernel::SessionId;
 
 use crate::colour::Rgb;
+use crate::keys::OptionKey;
 use crate::size::Size;
 
 /// What the window shows of the terminals.
@@ -24,6 +26,10 @@ pub struct ShownTerminal {
     pub stand: Stand,
     /// What the session calls its window, when it says so. tmux does with `set-titles on`.
     pub title: Option<String>,
+    /// How large its text is drawn. It is one size for every terminal of the window.
+    pub zoom: Zoom,
+    /// What the option key does: whether a key with it is the state's, or macOS makes its text.
+    pub option_key: OptionKey,
     /// What was last on it. It stays while the stream is not live, so it may be old.
     pub screen: Screen,
 }

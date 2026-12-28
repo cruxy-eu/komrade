@@ -61,6 +61,9 @@ pub struct Theme {
     pub empty_line: Hsla,
     /// Behind the code I selected: the accent, see-through, so the tint of an added or removed line shows under it.
     pub selected_code: Hsla,
+    /// The colours that a program in a terminal names by a number: black, red, green, yellow, blue, magenta, cyan and
+    /// white, and then the bright one of each. What the mockup of the main screen draws in a session has its colour.
+    pub terminal: [Hsla; 16],
     pub syntax_keyword: Hsla,
     pub syntax_type: Hsla,
     pub syntax_string: Hsla,
@@ -126,6 +129,11 @@ impl Theme {
             removed_line: see_through(0xeb575717),
             empty_line: see_through(0xffffff05),
             selected_code: see_through(0x6e79d659),
+            terminal: [
+                0x2c2d33, 0xeb5757, 0x4cb782, 0xf2c94c, 0x6e79d6, 0xa26ef0, 0x56b6c2, 0xb4b5bb,
+                0x85878f, 0xff7b7b, 0x6fd3a0, 0xffdb70, 0x929bea, 0xc099f5, 0x7fd1dc, 0xe6e6e9,
+            ]
+            .map(solid),
             syntax_keyword: solid(0xc792ea),
             syntax_type: solid(0x82aaff),
             syntax_string: solid(0xc3e88d),

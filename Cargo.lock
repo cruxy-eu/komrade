@@ -6479,6 +6479,7 @@ dependencies = [
  "komrade_hq_inbox",
  "komrade_hq_shell",
  "komrade_hq_start",
+ "komrade_hq_terminal",
  "komrade_hq_theme",
  "komrade_kernel",
  "komrade_logging",
@@ -6514,7 +6515,6 @@ dependencies = [
  "komrade_kernel",
  "komrade_review_api",
  "komrade_review_diff",
- "thiserror 2.0.17",
 ]
 
 [[package]]
@@ -6538,6 +6538,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
+ "thiserror 2.0.17",
 ]
 
 [[package]]
@@ -6560,7 +6561,9 @@ name = "komrade_hq_terminal"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "gpui-pre",
  "komrade_hq_shell",
+ "komrade_hq_theme",
  "komrade_kernel",
  "thiserror 2.0.17",
 ]

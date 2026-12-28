@@ -1,8 +1,8 @@
 //! The commands of a change by their names, with their keys, and what the palette offers of them.
 
-use komrade_hq_shell::{Group, Kind, Named, Offer, Page, Symbol, Then};
+use komrade_hq_shell::{Group, Kind, Named, Offer, Page, Symbol, Then, Zoom};
 
-use crate::options::{CodeZoom, FileTree};
+use crate::options::FileTree;
 use crate::state::{ChangeCommand, ChangeState};
 use crate::tree::TreeRow;
 use crate::view::{ChangeView, Code, FilesView};
@@ -58,7 +58,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Window,
         Kind::Acts,
         ChangeCommand::ZoomIn,
-        |change: &ChangeState| can_zoom(change, CodeZoom::larger),
+        |change: &ChangeState| can_zoom(change, Zoom::larger),
     )
     .with_keys("⌘+", &["cmd-+", "cmd-=", "cmd-shift-="]),
     Named::new(
@@ -66,7 +66,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Window,
         Kind::Acts,
         ChangeCommand::ZoomOut,
-        |change: &ChangeState| can_zoom(change, CodeZoom::smaller),
+        |change: &ChangeState| can_zoom(change, Zoom::smaller),
     )
     .with_keys("⌘−", &["cmd--"]),
     Named::new(
@@ -74,7 +74,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Window,
         Kind::Acts,
         ChangeCommand::ZoomReset,
-        |change: &ChangeState| can_zoom(change, |_| CodeZoom::ACTUAL),
+        |change: &ChangeState| can_zoom(change, |_| Zoom::ACTUAL),
     )
     .with_keys("⌘0", &["cmd-0"]),
     Named::new(
@@ -125,7 +125,7 @@ fn is_in_a_folder(files: &FilesView) -> bool {
 }
 
 /// Whether the code is drawn, and `other` is another size of it than it has.
-fn can_zoom(change: &ChangeState, other: impl Fn(CodeZoom) -> CodeZoom) -> bool {
+fn can_zoom(change: &ChangeState, other: impl Fn(Zoom) -> Zoom) -> bool {
     let zoom = change.options().zoom;
     files(change).is_some() && other(zoom) != zoom
 }

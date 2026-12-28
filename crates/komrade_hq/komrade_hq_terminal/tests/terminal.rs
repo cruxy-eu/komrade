@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Focus, Timestamp, command_for};
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::{
     AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
@@ -910,4 +910,24 @@ fn a_wheel_says_nothing_of_shift() {
         window.mouse_with(up, (0, 0), held),
         window.wrote("\x1b[<80;1;1M")
     );
+}
+
+#[test]
+fn every_terminal_of_the_window_has_the_size_of_text_that_i_chose() {
+    let mut window = Window::live();
+    let named = |key| command_for(COMMANDS, key, Focus::Commands).expect("it runs a command");
+    let zoom = |window: &Window| window.shown().zoom.percent();
+    assert_eq!(zoom(&window), 100);
+
+    window.take(TerminalInput::Command(named("cmd-=")));
+    assert_eq!(zoom(&window), 110);
+    let session = Some(SessionId::from("another"));
+    window.take(TerminalInput::Show { session });
+    assert_eq!(zoom(&window), 110);
+
+    window.take(TerminalInput::Command(named("cmd--")));
+    window.take(TerminalInput::Command(named("cmd--")));
+    assert_eq!(zoom(&window), 90);
+    window.take(TerminalInput::Command(named("cmd-0")));
+    assert_eq!(zoom(&window), 100);
 }

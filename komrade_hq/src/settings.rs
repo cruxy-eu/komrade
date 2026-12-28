@@ -23,9 +23,9 @@
 //! wrote every line when I changed one, and in which "Changed in" started on the last week: that value was not chosen in it.
 
 use exn::ResultExt;
-use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
+use komrade_hq_change::{ChangeOptions, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
-use komrade_hq_shell::UnreadCounts;
+use komrade_hq_shell::{UnreadCounts, Zoom};
 use komrade_hq_start::{FirstSession, StartPreferences};
 use serde::{Deserialize, Serialize};
 
@@ -91,8 +91,7 @@ impl Settings {
                     KeptFiles::OneFile => DiffScope::OneFile,
                     KeptFiles::AllFiles => DiffScope::AllFiles,
                 },
-                zoom: CodeZoom::try_from(kept.change.zoom)
-                    .or_raise(|| SettingsError::Unreadable)?,
+                zoom: Zoom::try_from(kept.change.zoom).or_raise(|| SettingsError::Unreadable)?,
             },
             start: kept.start.into(),
         })
@@ -172,7 +171,7 @@ impl Default for KeptChange {
         Self {
             file_tree: KeptFileTree::default(),
             files: KeptFiles::default(),
-            zoom: CodeZoom::ACTUAL.percent(),
+            zoom: Zoom::ACTUAL.percent(),
         }
     }
 }
@@ -276,7 +275,7 @@ mod tests {
             change: ChangeOptions {
                 file_tree: FileTree::Hidden,
                 scope: DiffScope::AllFiles,
-                zoom: CodeZoom::try_from(ZOOMED).unwrap(),
+                zoom: Zoom::try_from(ZOOMED).unwrap(),
             },
             start: StartPreferences {
                 session: FirstSession::None,

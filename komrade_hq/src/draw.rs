@@ -83,6 +83,10 @@ pub fn draw(
         std::thread::sleep(SETTLES_IN);
     }
     cx.run_until_parked();
+    // The first frame says how much room there is, and what is shown may follow from it.
+    cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        .map_err(not_drawn)?;
+    cx.run_until_parked();
 
     for command in commands {
         cx.update_window(window, |_, window, cx| {

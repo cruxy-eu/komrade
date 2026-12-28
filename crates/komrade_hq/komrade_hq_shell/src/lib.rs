@@ -24,6 +24,7 @@
 //! | [`Palette`], [`Page`], [`Offer`], [`PaletteView`] | The command palette, what it is open on, one line that a feature offers, and what the window shows of it. |
 //! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
 //! | [`by_path`], [`by_number`] | The order of paths and of names, in which `0.9` comes before `0.19`. |
+//! | [`Zoom`] | How large the text of a tab is drawn. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
 //! ```
@@ -46,6 +47,7 @@ mod palette;
 mod shell;
 mod toasts;
 pub mod words;
+mod zoom;
 
 pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
@@ -65,3 +67,4 @@ pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,
     WARNING_SHOWN_FOR,
 };
+pub use zoom::{Zoom, ZoomError};

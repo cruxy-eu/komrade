@@ -18,6 +18,7 @@
 //! | [`TerminalCommand`], [`COMMANDS`] | What I do that is no key for the session, with its names and its keys. |
 //! | [`TerminalView`], [`ShownTerminal`], [`Stand`], [`End`] | What the window shows, and how the stream stands. |
 //! | [`Screen`], [`Row`], [`Cell`], [`Cursor`], [`Selected`] | The grid. |
+//! | `ui` | The view, drawn with gpui, behind the feature `ui` and on macOS alone. |
 //! | [`words`] | What the window says of a terminal that is not live. |
 //! | [`fixtures`] | Sessions to show without a daemon. |
 //!
@@ -47,7 +48,7 @@
 //!
 //! # IO
 //!
-//! This crate is sans-IO. The emulator that it is built on can run a process, and is only used for its grid and its
+//! This crate is sans-IO without its feature `ui`. The emulator that it is built on can run a process, and is only used for its grid and its
 //! parser: the clock that it would ask is [`TerminalEvent::WakeAt`] here.
 
 mod colour;
@@ -59,6 +60,8 @@ mod modes;
 mod mouse;
 mod size;
 mod state;
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub mod ui;
 mod view;
 pub mod words;
 

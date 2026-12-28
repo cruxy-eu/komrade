@@ -1,6 +1,6 @@
 //! The commands of a terminal by their names, with their keys. Every key of them has `⌘`: the others are the session's.
 
-use komrade_hq_shell::{Group, Kind, Named};
+use komrade_hq_shell::{Group, Kind, Named, Zoom};
 
 use crate::state::{TerminalCommand, TerminalState};
 
@@ -30,6 +30,31 @@ pub const COMMANDS: &[Named<TerminalCommand, TerminalState>] = &[
         TerminalState::is_shown,
     )
     .with_keys("⌘A", &["cmd-a"]),
+    // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
+    Named::new(
+        "Larger text in the terminal",
+        Group::Window,
+        Kind::Acts,
+        TerminalCommand::ZoomIn,
+        |terminal: &TerminalState| terminal.can_zoom(Zoom::larger),
+    )
+    .with_keys("⌘+", &["cmd-+", "cmd-=", "cmd-shift-="]),
+    Named::new(
+        "Smaller text in the terminal",
+        Group::Window,
+        Kind::Acts,
+        TerminalCommand::ZoomOut,
+        |terminal: &TerminalState| terminal.can_zoom(Zoom::smaller),
+    )
+    .with_keys("⌘−", &["cmd--"]),
+    Named::new(
+        "Actual size of the terminal",
+        Group::Window,
+        Kind::Acts,
+        TerminalCommand::ZoomReset,
+        |terminal: &TerminalState| terminal.can_zoom(|_| Zoom::ACTUAL),
+    )
+    .with_keys("⌘0", &["cmd-0"]),
     Named::new(
         "Show the terminal again",
         Group::Window,

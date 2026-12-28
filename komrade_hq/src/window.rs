@@ -31,6 +31,7 @@ use crate::parts::{self, PalettePane};
 use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
 use crate::sides::Sides;
+use crate::terminal::{FixtureTerminal, TerminalScene};
 use crate::typed::{Held, TypedKey};
 
 /// What the view of a feature runs its commands `C` through.
@@ -54,6 +55,8 @@ pub(crate) enum Feed {
     FixturesAdopting(fixtures::Adopting),
     /// The inbox that the state holds itself, with this as what comes of creating a workspace.
     FixturesCreating(fixtures::Creating),
+    /// The inbox that the state holds itself, with this terminal in the place of Changes.
+    FixturesTerminal(TerminalScene),
 }
 
 /// Where the window keeps its settings, and the workspaces that I opened last.
@@ -159,6 +162,8 @@ pub struct HqWindow {
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
     change: ChangePane,
+    /// What the main area has in the place of Changes, over a fixture of it.
+    terminal: Option<FixtureTerminal>,
     palette: PalettePane,
     start: StartPane,
     focus: FocusHandle,
@@ -185,6 +190,10 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let scene = match feed {
+            Feed::FixturesTerminal(scene) => Some(scene),
+            _ => None,
+        };
         // What I do over fixtures is made up too: it is kept nowhere.
         let kept = match feed {
             Feed::Review { .. } => kept,
@@ -241,6 +250,7 @@ impl HqWindow {
             },
             inbox,
             change: ChangePane::new(),
+            terminal: None,
             palette,
             start,
             focus: cx.focus_handle(),
@@ -265,7 +275,8 @@ impl HqWindow {
             | Feed::LargeFixtures
             | Feed::FixturesWithoutProject
             | Feed::FixturesAdopting(_)
-            | Feed::FixturesCreating(_) => {
+            | Feed::FixturesCreating(_)
+            | Feed::FixturesTerminal(_) => {
                 let now = Utc::now();
                 let inbox = match feed {
                     Feed::FixturesWithoutProject => fixtures::snapshot_without_project_at(now),
@@ -307,6 +318,7 @@ impl HqWindow {
         }
         this.measure(window, cx);
         window.focus(&this.focus, cx);
+        this.terminal = scene.map(|scene| FixtureTerminal::new(scene, window, cx));
         this
     }
 
@@ -531,6 +543,12 @@ impl HqWindow {
 
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(terminal) = &mut self.terminal
+            && terminal.takes(event, window, cx)
+        {
+            cx.notify();
+            return;
+        }
         let now = Utc::now();
         let mut pressed = Pressed::Nothing;
         let name = event.keystroke.unparse(OperatingSystem::Mac);
@@ -678,6 +696,20 @@ impl Render for HqWindow {
             // A window that is gone has no toasts.
             let _ = this.update(cx, |this, cx| this.on_toast(id, input, window, cx));
         });
+        let this = cx.weak_entity();
+        let run_in_the_terminal: komrade_hq_terminal::ui::Run = Rc::new(move |input, _, cx| {
+            // A window that is gone has no terminal.
+            let _ = this.update(cx, |this, cx| {
+                if let Some(terminal) = &mut this.terminal {
+                    terminal.handle(input, cx);
+                    cx.notify();
+                }
+            });
+        });
+        let terminal = self
+            .terminal
+            .as_mut()
+            .map(|it| it.draw(&run_in_the_terminal, &theme, window, cx));
         let sides = self.sides(window);
         let view = self.hq.view();
         let around = Around {
@@ -728,18 +760,24 @@ impl Render for HqWindow {
                             &run_in_the_inbox,
                         )
                     }))
-                    .child(self.change.change(
-                        without_the_list,
-                        Shown {
-                            view: view.change,
-                            head: view.change_head.as_ref(),
-                            streams: &Streams::new(view.streams),
-                            files: view.files,
-                        },
-                        self.column,
-                        &theme,
-                        &run_in_the_change,
-                    ))
+                    .child(match terminal {
+                        Some(terminal) => terminal.into_any_element(),
+                        None => self
+                            .change
+                            .change(
+                                without_the_list,
+                                Shown {
+                                    view: view.change,
+                                    head: view.change_head.as_ref(),
+                                    streams: &Streams::new(view.streams),
+                                    files: view.files,
+                                },
+                                self.column,
+                                &theme,
+                                &run_in_the_change,
+                            )
+                            .into_any_element(),
+                    })
                     .children(matches!(view.files, FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
                         self.change.files(view.change, sides.files, &theme, run)
@@ -809,17 +847,19 @@ mod tests {
     use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::StartView;
+    use komrade_hq_terminal::fixtures::Fixture;
     use komrade_hq_theme::theme;
 
     use super::*;
 
     /// A window over the fixtures, in memory.
     fn window(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
-        window_that_keeps(KeptIn::Nowhere, cx)
+        window_over(Feed::Fixtures, KeptIn::Nowhere, cx)
     }
 
-    /// The same, with `kept` as where it is told to keep things.
-    fn window_that_keeps(
+    /// A window over `feed`, with `kept` as where it is told to keep things.
+    fn window_over(
+        feed: Feed,
         kept: KeptIn,
         cx: &mut TestAppContext,
     ) -> (Entity<HqWindow>, VisualTestContext) {
@@ -829,7 +869,7 @@ mod tests {
         });
         let mut opened = None;
         let root = cx.add_window(|window, cx| {
-            let view = cx.new(|cx| HqWindow::new(Feed::Fixtures, kept, window, cx));
+            let view = cx.new(|cx| HqWindow::new(feed, kept, window, cx));
             opened = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -1133,7 +1173,7 @@ mod tests {
             settings: directory.path().join("hq.toml"),
             recently_opened: directory.path().join("recently.toml"),
         };
-        let (hq, mut cx) = window_that_keeps(kept, cx);
+        let (hq, mut cx) = window_over(Feed::Fixtures, kept, cx);
         cx.simulate_keystrokes("cmd-k");
         cx.simulate_input("links");
         cx.simulate_keystrokes("enter alt-a");
@@ -1376,5 +1416,32 @@ mod tests {
                 assert_ne!(in_sight(hq), before, "a tile that I select is in sight");
             });
         });
+    }
+
+    #[gpui::test]
+    fn what_i_type_goes_into_the_terminal_that_has_the_keys(cx: &mut TestAppContext) {
+        let scene = TerminalScene::Session(Fixture::Agent);
+        let (hq, mut cx) = window_over(Feed::FixturesTerminal(scene), KeptIn::Nowhere, cx);
+        let inbox =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().inbox.clone());
+        let before = inbox(&mut cx);
+        let line = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let terminal = hq.read(cx).terminal.as_ref().expect("there is one");
+                terminal.row_of_the_cursor()
+            })
+        };
+
+        // They are commands of the list elsewhere, and a tab would take the keys away.
+        cx.simulate_input("j/");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("x");
+        assert_eq!(line(&mut cx), "> j/    x");
+        assert_eq!(inbox(&mut cx), before);
+
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("y");
+        assert_eq!(line(&mut cx), "y");
     }
 }

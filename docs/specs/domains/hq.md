@@ -401,6 +401,10 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   Its clients detach, the sessions run on in tmux, and `tmux attach` from a shell still reaches each.
 - **A terminal is drawn by a terminal emulator**, `alacritty_terminal`, as a grid that gpui draws.
   See [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
+- **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
+- **No two characters are drawn as one**, so `->` stays two characters, and the cursor is on one of them.
+- **Why a terminal is not live is said in a line over its last rows**, which has "Show again" when it ended.
+  The terminal keeps its size meanwhile, and what was on it stays in sight.
 - **tmux's status line is shown in the tab** for now, as my configuration of tmux has it.
 - **HQ keeps no history of a terminal.**
   tmux has it, and the wheel goes to tmux, which scrolls when its `mouse` option is on.

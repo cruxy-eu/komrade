@@ -6,10 +6,10 @@ use std::time::Instant;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, CodePoint, CodeZoom, DiffScope, DiffStyle, FilesView, Gesture, Part, Press, Side,
-    Subject, fixtures,
+    Code, CodePoint, DiffScope, DiffStyle, FilesView, Gesture, Part, Press, Side, Subject,
+    fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy};
+use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom};
 
 const ROW: &str = "worktree:/work/acme/widgets/greeting";
 
@@ -333,7 +333,7 @@ fn scrolling_sideways_and_zooming_keep_the_selection_and_laying_the_code_out_ane
     change.handle(ChangeInput::CodeResized { columns: 40 });
     command(&mut change, ChangeCommand::Sideways { by: 5 });
     command(&mut change, ChangeCommand::ZoomIn);
-    assert_ne!(files(&change).options.zoom, CodeZoom::ACTUAL);
+    assert_ne!(files(&change).options.zoom, Zoom::ACTUAL);
     assert_eq!(files(&change).selection, selected);
 
     command(
