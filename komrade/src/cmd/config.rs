@@ -1,5 +1,5 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, ToClient, current_repo};
+use crate::cmd::global::{GlobalArgs, current_repo};
 use clap::Args;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
@@ -12,25 +12,19 @@ pub struct ConfigViewArgs {
     pub global: GlobalArgs,
 }
 
-impl HasGlobalArgs for ConfigViewArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
-}
-
 pub fn view(args: ConfigViewArgs) -> Result<(), CmdError> {
-    let client = args
-        .client()
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
-    let config = client.config();
+    let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
+    let config = args
+        .global
+        .config_here(&dirs)
+        .or_raise(|| CmdError::failed("Failed to load config"))?;
 
     // Show config file locations
     if let Some(path) = &args.global.config {
         println!("Config file: {}", path.display());
     } else {
         println!("Config files:");
-        let user = KomradeDirs::from_env().ok().map(|dirs| dirs.config_file());
-        print_config_path("  User", user);
+        print_config_path("  User", Some(dirs.config_file()));
         print_config_path("  Repo", Some(current_repo().config_file()));
     }
 

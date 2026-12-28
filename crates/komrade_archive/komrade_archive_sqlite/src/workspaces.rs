@@ -6,8 +6,9 @@ use komrade_kernel::{ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
     KeptWorkspaces, UnreadableWorkspace, Workspace, WorkspaceStore, WorkspaceStoreError,
 };
-use turso::{Database, Row};
+use turso::{Connection, Row};
 
+use crate::connection::SharedDatabase;
 use crate::kept_workspace;
 
 /// [`WorkspaceStore`] in the database of the archive: one row for each workspace.
@@ -20,48 +21,12 @@ use crate::kept_workspace;
 /// A clone is the same store.
 #[derive(Clone)]
 pub struct SqliteWorkspaceStore {
-    database: Database,
+    database: SharedDatabase,
 }
 
 impl SqliteWorkspaceStore {
-    pub(crate) fn new(database: Database) -> Self {
+    pub(crate) fn new(database: SharedDatabase) -> Self {
         Self { database }
-    }
-
-    /// Empties the row of `address`, whose name stays taken.
-    async fn retire(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, NULL) \
-                 ON CONFLICT(address) DO UPDATE SET root = NULL",
-                [address.to_string(), address.project.to_string()],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
-    }
-
-    /// Keeps that `address` may be used again for `directory`, once its own row is empty.
-    async fn keep_directory(
-        &self,
-        address: &WorkspaceAddress,
-        directory: &str,
-    ) -> Result<(), WorkspaceStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        connection
-            .execute(
-                "INSERT INTO workspaces_forgotten (address, project, directory) VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
-                [
-                    address.to_string(),
-                    address.project.to_string(),
-                    directory.to_owned(),
-                ],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
     }
 }
 
@@ -136,7 +101,7 @@ impl WorkspaceStore for SqliteWorkspaceStore {
 
     async fn save(&self, workspace: &Workspace) -> Result<(), WorkspaceStoreError> {
         let root = kept_workspace::write(workspace).map_err(failed)?;
-        let connection = self.database.connect().map_err(failed)?;
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
         connection
             .execute(
                 "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, ?3) \
@@ -153,7 +118,7 @@ impl WorkspaceStore for SqliteWorkspaceStore {
     }
 
     async fn remove(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
         // First, so that a removal that is cut off never leaves the name to a directory.
         connection
             .execute(
@@ -162,11 +127,11 @@ impl WorkspaceStore for SqliteWorkspaceStore {
             )
             .await
             .map_err(failed)?;
-        self.retire(address).await
+        retire(&connection, address).await
     }
 
     async fn withdraw(&self, address: &WorkspaceAddress) -> Result<(), WorkspaceStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
         connection
             .execute(
                 "DELETE FROM workspaces WHERE address = ?1",
@@ -185,10 +150,48 @@ impl WorkspaceStore for SqliteWorkspaceStore {
         let Some(directory) = directory.to_str() else {
             return self.remove(address).await;
         };
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
         // First, so that one that is cut off leaves the workspace as it was: this row counts for nothing until then.
-        self.keep_directory(address, directory).await?;
-        self.retire(address).await
+        keep_directory(&connection, address, directory).await?;
+        retire(&connection, address).await
     }
+}
+
+/// Empties the row of `address`, whose name stays taken.
+async fn retire(
+    connection: &Connection,
+    address: &WorkspaceAddress,
+) -> Result<(), WorkspaceStoreError> {
+    connection
+        .execute(
+            "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, NULL) \
+             ON CONFLICT(address) DO UPDATE SET root = NULL",
+            [address.to_string(), address.project.to_string()],
+        )
+        .await
+        .map_err(failed)?;
+    Ok(())
+}
+
+/// Keeps that `address` may be used again for `directory`, once its own row is empty.
+async fn keep_directory(
+    connection: &Connection,
+    address: &WorkspaceAddress,
+    directory: &str,
+) -> Result<(), WorkspaceStoreError> {
+    connection
+        .execute(
+            "INSERT INTO workspaces_forgotten (address, project, directory) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(address) DO UPDATE SET directory = excluded.directory",
+            [
+                address.to_string(),
+                address.project.to_string(),
+                directory.to_owned(),
+            ],
+        )
+        .await
+        .map_err(failed)?;
+    Ok(())
 }
 
 /// The text in the column `index` of `row`, or none where the column holds nothing.
@@ -323,8 +326,7 @@ mod tests {
             .await
             .expect("the row is written");
 
-        store
-            .keep_directory(&main, "/git/kp/main")
+        keep_directory(&connection, &main, "/git/kp/main")
             .await
             .expect("kept");
         let cut_off = store.load(&kp).await.expect("loaded");

@@ -107,9 +107,11 @@ fn bind_socket(path: &Path) -> io::Result<UnixListener> {
 mod tests {
     use std::time::Duration;
 
+    use komrade_archive_sqlite::SqliteArchive;
     use komrade_dirs::KomradeDirs;
     use komrade_events::MemoryBus;
     use komrade_machine::{Client, Config};
+    use komrade_session::SessionStores;
     use komrade_store_sqlite::SqliteStore;
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
     use tokio::net::{TcpStream, UnixStream};
@@ -166,7 +168,10 @@ mod tests {
     async fn over_tcp_there_is_health_and_nothing_of_the_control_plane() {
         let dir = tempfile::tempdir().unwrap();
         let dirs = KomradeDirs::at(dir.path());
-        let client = Client::from_config(Config::default(), &dirs).unwrap();
+        let archive = SqliteArchive::open(dir.path().join("archive.db"))
+            .await
+            .unwrap();
+        let client = Client::from_config(Config::default(), archive.sessions().clone());
         let store = SqliteStore::open(dir.path().join("komrade.db"))
             .await
             .unwrap();

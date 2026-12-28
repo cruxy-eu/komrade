@@ -401,7 +401,8 @@ Two pieces of work follow A6, in this order, and both come before [B1](#b1-hooks
 1. `archive.db` gets [a schema version](domains/reviewing.md#the-version-of-the-archive), and a daemon makes a backup of it before it migrates it.
    This is built.
 2. The sessions are kept in the archive, in SQLite, instead of in a file for each.
-   What the files hold is imported once.
+   What the files hold is [taken over once](domains/sessions.md#where-the-records-are), and the files stay.
+   This is built.
 
 **Only what a release wrote is kept readable.**
 What a build of `main` wrote in between may change its form, with no reader of the old one and no migration.

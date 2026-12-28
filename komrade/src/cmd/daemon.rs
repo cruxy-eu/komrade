@@ -3,16 +3,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Args;
-use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
+use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive, SqliteSessionStore};
 use komrade_daemon::{
-    AgentDirs, ClientIn, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts, Service,
-    ServiceKind,
+    AgentDirs, ClientIn, CoreServer, MachineContext, MeshPairing, MeshPlace, RepoCodesFile,
+    ServeOpts, Service, ServiceKind,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
 use komrade_machine::prelude::*;
-use komrade_machine::{Client, ConfigResolver, DefaultContext};
+use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
+use komrade_session::{Session, SessionStores};
+use komrade_session_files::{LeftSessions, read_left_in};
 use komrade_store_sqlite::{SqliteStore, StoreError};
 use komrade_workspaces_git::GitCheckouts;
 
@@ -157,20 +159,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let projects = config.projects.clone();
     let daemon_config = config.daemon.clone();
     let branch_config = config.branch.clone();
-    let client = Client::from_config(config, &dirs)
-        .or_raise(|| CmdError::failed("Failed to create client"))?;
     let store = open_store(&dirs.database()).await?;
-    // The repository's agents override the user's.
-    let mut agent_dirs = vec![dirs.agents()];
-    if let Ok(root) = client
-        .git()
-        .and_then(|git| git.repo_root().or_raise(|| GitUnavailable))
-    {
-        agent_dirs.push(RepoDir::new(root).agents());
-    }
     // Without a relay the daemon is local: it has no key, joins no mesh
     // and does not look at the machines it would trust.
-    let relay_url = client.config().daemon.relay_url.clone();
+    let relay_url = daemon_config.relay_url.clone();
     if let Some(relay_url) = &relay_url {
         if !Mesh::is_relay_url(relay_url) {
             bail!(CmdError::failed(format!(
@@ -185,13 +177,6 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         Some(_) => MeshPlace::joining(),
         None => MeshPlace::local(),
     };
-    let (server, reconciler, checkouts) =
-        CoreServer::new(client, store, AgentDirs::new(agent_dirs), dirs.polling());
-    let ops = Arc::new(server);
-    if args.orchestrator {
-        tokio::spawn(reconciler.run());
-    }
-
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
     let opts = ServeOpts {
         listen: args.listen,
@@ -208,8 +193,26 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         &dirs.archive_database(),
         &dirs.former_workspace_database(),
         &dirs.archive_backups(),
+        &dirs.sessions(),
     )
     .await?;
+    let client = Client::from_config(config, archive.sessions().clone());
+    // The repository's agents override the user's.
+    let mut agent_dirs = vec![dirs.agents()];
+    if let Ok(root) = client
+        .git()
+        .and_then(|git| git.repo_root().or_raise(|| GitUnavailable))
+    {
+        agent_dirs.push(RepoDir::new(root).agents());
+    }
+    let (server, reconciler, checkouts) =
+        CoreServer::new(client, store, AgentDirs::new(agent_dirs), dirs.polling());
+    let ops = Arc::new(server);
+    if args.orchestrator {
+        tokio::spawn(reconciler.run());
+    }
+
+    let sessions = archive.sessions().clone();
     let fleet = FleetParts::new(
         archive.clone(),
         MeshPairing::new(mesh.clone()),
@@ -237,7 +240,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
-    .with_machine_sessions(ops.sessions(client_in(), GitCheckouts))
+    .with_machine_sessions(ops.sessions(client_in(sessions), GitCheckouts))
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_workspaces(workspaces, bus)
     .await
@@ -272,11 +275,41 @@ async fn open_archive(
     database: &Path,
     former: &Path,
     backups: &Path,
+    session_files: &Path,
 ) -> Result<SqliteArchive, CmdError> {
-    match SqliteArchive::open_moving(database, former, backups).await {
+    let sessions = || sessions_left_in(session_files);
+    match SqliteArchive::open_moving(database, former, backups, sessions).await {
         Err(OpenArchiveError::FormerInUse { former, .. }) => bail!(another_daemon_has(&former)),
         opened => opened.or_raise(|| CmdError::failed("The archive cannot be opened")),
     }
+}
+
+/// The sessions that `v0.1.0` left in files, for the archive to take over. This is the only time they are read.
+fn sessions_left_in(directory: &Path) -> std::result::Result<Vec<Session>, String> {
+    let left = read_left_in(directory).map_err(|error| error.reason)?;
+    if let Some(warning) = not_taken_over(&left) {
+        tracing::warn!("{warning}");
+    }
+    Ok(left.sessions)
+}
+
+/// Names every file that is left out, with how many sessions are not.
+fn not_taken_over(left: &LeftSessions) -> Option<String> {
+    if left.unread.is_empty() {
+        return None;
+    }
+    let files: Vec<String> = left
+        .unread
+        .iter()
+        .map(|file| format!("`{}` ({})", file.path.display(), file.reason.trim()))
+        .collect();
+    Some(format!(
+        "the archive takes over {} sessions, and leaves out {} files that hold no session it can read, which are never tried again: \
+         {}",
+        left.sessions.len(),
+        files.len(),
+        files.join(", ")
+    ))
 }
 
 fn another_daemon_has(database: &Path) -> CmdError {
@@ -289,9 +322,9 @@ fn another_daemon_has(database: &Path) -> CmdError {
 }
 
 /// The client for a repository, with its own configuration over the user's.
-fn client_in() -> ClientIn<DefaultContext> {
-    Arc::new(|repository| {
-        let client = GlobalArgs::default().client_in(repository);
+fn client_in(sessions: SqliteSessionStore) -> ClientIn<MachineContext> {
+    Arc::new(move |repository| {
+        let client = GlobalArgs::default().client_in(sessions.clone(), repository);
         client.map_err(|error| error.to_string())
     })
 }
@@ -357,9 +390,14 @@ mod tests {
         let mut others = [holding(&file("komrade.db")), holding(&file("workspace.db"))];
 
         let store = open_store(&file("komrade.db")).await.err();
-        let archive = open_archive(&file("archive.db"), &file("workspace.db"), &file("backups"))
-            .await
-            .err();
+        let archive = open_archive(
+            &file("archive.db"),
+            &file("workspace.db"),
+            &file("backups"),
+            &file("sessions"),
+        )
+        .await
+        .err();
         for other in &mut others {
             drop(other.stdin.take());
             other.wait().unwrap();
@@ -373,6 +411,24 @@ mod tests {
             assert!(said.contains("with the options it had"), "{said}");
         }
         assert!(open_store(&file("komrade.db")).await.is_ok());
+    }
+
+    #[test]
+    fn one_warning_names_every_file_that_is_left_out() {
+        let data = tempfile::tempdir().unwrap();
+        for name in ["one.toml", "two.toml"] {
+            std::fs::write(data.path().join(name), "id = ").unwrap();
+        }
+
+        let said = not_taken_over(&read_left_in(data.path()).unwrap()).unwrap();
+
+        assert!(said.contains("takes over 0 sessions"), "{said}");
+        assert!(said.contains("leaves out 2 files"), "{said}");
+        for name in ["one.toml", "two.toml"] {
+            let path = data.path().join(name).display().to_string();
+            assert!(said.contains(&path), "{said}");
+        }
+        assert_eq!(not_taken_over(&LeftSessions::default()), None);
     }
 
     fn args() -> DaemonArgs {

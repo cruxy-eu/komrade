@@ -13,17 +13,27 @@ pub(crate) struct Step {
 }
 
 /// Every step, in order: the first brings an archive to version 1, and each next one a version further.
-pub(crate) const STEPS: &[Step] = &[Step {
-    version: 1,
-    // An archive with no version has some of these tables, or all.
-    statements: &[
-        KNOWN_PULL_REQUESTS,
-        CHANGE_MARKS,
-        FLEET_DIRECTORY,
-        WORKSPACES,
-        WORKSPACES_FORGOTTEN,
-    ],
-}];
+pub(crate) const STEPS: &[Step] = &[
+    Step {
+        version: 1,
+        // An archive with no version has some of these tables, or all.
+        statements: &[
+            KNOWN_PULL_REQUESTS,
+            CHANGE_MARKS,
+            FLEET_DIRECTORY,
+            WORKSPACES,
+            WORKSPACES_FORGOTTEN,
+        ],
+    },
+    Step {
+        version: SESSIONS_SINCE,
+        statements: &[SESSIONS],
+    },
+];
+
+/// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
+/// transaction, so an archive of this version has them, and never takes them over again.
+pub(crate) const SESSIONS_SINCE: i64 = 2;
 
 /// The version that `steps` bring an archive to.
 pub(crate) fn newest(steps: &[Step]) -> i64 {
@@ -63,6 +73,12 @@ pub(crate) const WORKSPACES_FORGOTTEN: &str = "CREATE TABLE IF NOT EXISTS worksp
     address TEXT PRIMARY KEY,
     project TEXT NOT NULL,
     directory TEXT NOT NULL
+)";
+
+/// The record of each session of this machine, under its ID.
+const SESSIONS: &str = "CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    root TEXT NOT NULL
 )";
 
 #[cfg(test)]

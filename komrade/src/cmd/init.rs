@@ -1,5 +1,5 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, HasGlobalArgs, current_repo};
+use crate::cmd::global::{GlobalArgs, current_repo};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_machine::{InitOpts, init_config};
@@ -13,12 +13,6 @@ pub struct InitArgs {
 
     #[command(flatten)]
     pub global: GlobalArgs,
-}
-
-impl HasGlobalArgs for InitArgs {
-    fn global(&self) -> &GlobalArgs {
-        &self.global
-    }
 }
 
 pub fn init(args: InitArgs) -> Result<(), CmdError> {

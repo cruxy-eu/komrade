@@ -7,6 +7,8 @@ use std::process::{Child, Command, Stdio};
 
 use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
+use komrade_session::{Session, SessionStore, SessionStores};
+use komrade_session_files::read_left_in;
 use tempfile::TempDir;
 use turso::{Builder, Connection};
 
@@ -30,6 +32,13 @@ const V0_1_0: [&str; 4] = [
     r#"INSERT INTO review_change_marks (repository, branch, root) VALUES ('example.com/acme/widgets', 'feature/login', '{"read":"1111111111111111111111111111111111111111","gone_since":null}')"#,
 ];
 
+/// The sessions in the files in `directory`, as the daemon reads them.
+fn read_left(directory: &Path) -> Result<Vec<Session>, String> {
+    read_left_in(directory)
+        .map(|left| left.sessions)
+        .map_err(|error| error.reason)
+}
+
 /// Where a daemon has its archive.
 struct Data {
     directory: TempDir,
@@ -52,6 +61,7 @@ impl Data {
             self.file("archive.db"),
             self.file("workspace.db"),
             self.file("backups"),
+            || read_left(&self.file("sessions")),
         )
         .await
     }
@@ -107,6 +117,17 @@ async fn write(connection: &Connection, statements: &[&str]) {
     for statement in statements {
         connection.execute(statement, ()).await.expect("written");
     }
+}
+
+/// Writes `statements` to `database`, and leaves nothing of them in its log.
+async fn write_to_the_file(database: &Path, statements: &[&str]) {
+    let connection = connect(database).await;
+    write(&connection, statements).await;
+    let mut rows = connection
+        .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+        .await
+        .expect("a checkpoint");
+    while rows.next().await.expect("a row").is_some() {}
 }
 
 async fn number(database: &Path, query: &str) -> i64 {
@@ -196,15 +217,7 @@ async fn an_archive_of_a_later_komrade_is_refused_and_not_touched() {
     let database = in_its_log_past_our_version.file("archive.db");
     write(&connect(&database).await, &[&later]).await;
     let in_its_file = Data::new();
-    {
-        let connection = connect(&in_its_file.file("archive.db")).await;
-        write(&connection, &[V0_1_0[0], &later]).await;
-        let mut rows = connection
-            .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
-            .await
-            .expect("a checkpoint");
-        while rows.next().await.expect("a row").is_some() {}
-    }
+    write_to_the_file(&in_its_file.file("archive.db"), &[V0_1_0[0], &later]).await;
 
     for data in [in_its_log, in_its_log_past_our_version, in_its_file] {
         let before = data.files();
@@ -293,6 +306,134 @@ async fn a_file_that_is_no_database_is_unusable_whatever_is_next_to_it() {
         assert_eq!(data.files(), before);
         assert_eq!(data.copies(), Vec::<PathBuf>::new());
     }
+}
+
+/// The files of two sessions as komrade v0.1.0 wrote them, and one that is no session.
+const SESSIONS_OF_V0_1_0: [(&str, &str); 3] = [
+    (
+        "a1b2c3d4.toml",
+        r#"id = "a1b2c3d4"
+path = "/widgets/login"
+branch = "feature/login"
+prompt = "add the login form"
+created_at = "2026-11-30T08:30:00Z"
+source_path = "/widgets/main"
+source_branch = "main"
+pty_name = "login-2"
+owner = "issue/42"
+"#,
+    ),
+    (
+        "b2c3d4e5.toml",
+        r#"id = "b2c3d4e5"
+path = "/notes/v0.13:fix"
+prompt = ""
+created_at = "2026-11-30T09:00:00Z"
+"#,
+    ),
+    ("broken.toml", "id = "),
+];
+
+impl Data {
+    fn left_sessions_of_v0_1_0(&self) {
+        std::fs::create_dir(self.file("sessions")).expect("made");
+        for (name, text) in SESSIONS_OF_V0_1_0 {
+            std::fs::write(self.file("sessions").join(name), text).expect("written");
+        }
+    }
+
+    /// The files of the sessions, with what is in them.
+    fn session_files(&self) -> BTreeMap<String, String> {
+        std::fs::read_dir(self.file("sessions"))
+            .expect("the directory")
+            .map(|entry| entry.expect("an entry"))
+            .map(|entry| {
+                let text = std::fs::read_to_string(entry.path()).expect("a file");
+                (entry.file_name().into_string().expect("a name"), text)
+            })
+            .collect()
+    }
+}
+
+/// The ID of each session and the name of its terminal, the newest first.
+async fn sessions_of(archive: &SqliteArchive) -> Vec<(String, String)> {
+    let sessions = archive.sessions().load().await.expect("loaded");
+    sessions
+        .iter()
+        .map(|session| (session.id.to_string(), session.terminal().to_string()))
+        .collect()
+}
+
+fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(id, terminal)| (id.to_string(), terminal.to_string()))
+        .collect()
+}
+
+const TAKEN_OVER: [(&str, &str); 2] = [("b2c3d4e5", "v0_13_fix"), ("a1b2c3d4", "login-2")];
+
+#[tokio::test]
+async fn the_sessions_of_v0_1_0_are_taken_over_whole_and_their_files_stay_as_they_are() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    data.left_sessions_of_v0_1_0();
+    let files = data.session_files();
+    let in_files = read_left(&data.file("sessions"));
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER));
+    assert_eq!(archive.sessions().load().await.ok(), in_files.ok());
+    assert_eq!(data.session_files(), files);
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+}
+
+#[tokio::test]
+async fn sessions_are_taken_over_once_whatever_becomes_of_them_and_of_their_files() {
+    let data = Data::new();
+    data.left_sessions_of_v0_1_0();
+    let archive = data.open().await.expect("the archive opens");
+    let ended = "a1b2c3d4".into();
+    archive.sessions().remove(&ended).await.expect("removed");
+    drop(archive);
+    let made_by_v0_1_0 = SESSIONS_OF_V0_1_0[0].1.replace("a1b2c3d4", "c3d4e5f6");
+    std::fs::write(data.file("sessions/c3d4e5f6.toml"), made_by_v0_1_0).expect("written");
+
+    let archive = data.open().await.expect("the archive opens again");
+
+    assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER[..1]));
+}
+
+#[tokio::test]
+async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    let without = ["DROP TABLE sessions", "PRAGMA user_version = 1"];
+    write_to_the_file(&data.file("archive.db"), &without).await;
+    data.left_sessions_of_v0_1_0();
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER));
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-1.db")]);
+}
+
+#[tokio::test]
+async fn sessions_that_cannot_be_listed_stop_the_start_and_are_taken_over_by_the_next() {
+    let data = Data::new();
+    std::fs::write(data.file("sessions"), "a file where the directory was").expect("written");
+
+    let refused = data.open().await.err().expect("it is not opened");
+    std::fs::remove_file(data.file("sessions")).expect("removed");
+    data.left_sessions_of_v0_1_0();
+    let archive = data.open().await.expect("the archive opens");
+
+    assert!(
+        matches!(&refused, OpenArchiveError::SessionsNotRead { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(sessions_of(&archive).await, pairs(&TAKEN_OVER));
 }
 
 /// The variable that tells [`another_daemon`] which database to hold.

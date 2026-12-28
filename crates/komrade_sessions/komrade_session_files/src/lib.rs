@@ -1,6 +1,8 @@
 //! The records of the sessions of a machine on disk: one TOML file for each session, `<id>.toml`, in the
 //! directory `sessions` of komrade's data directory.
 //!
+//! A daemon keeps its sessions in its archive now, and takes over what is here once: see [`read_left_in`].
+//!
 //! [`SessionFiles`] fills [`SessionStore`] of `komrade_session`. It reads the files of the registry that
 //! komrade kept before the sessions had a core, as they are, and writes them in the same form, so that no session
 //! is lost and an older komrade reads what this one wrote. What it writes is the module [`kept`].
@@ -16,7 +18,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use komrade_kernel::SessionId;
 use komrade_session::{Place, Session, SessionStore, SessionStoreError};
@@ -140,6 +142,114 @@ impl SessionFiles {
     }
 }
 
+/// What a komrade of before the archive left of its sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LeftSessions {
+    /// The newest first.
+    pub sessions: Vec<Session>,
+    pub unread: Vec<UnreadFile>,
+}
+
+/// A file that is no session that this build reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadFile {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+/// How long a file that is no session is left alone before it is read once more. `v0.1.0` writes a record straight into
+/// its file, so whoever reads it at that moment finds it empty or cut off.
+const READ_AGAIN_AFTER: Duration = Duration::from_millis(200);
+
+/// Reads the sessions in the files in `dir`, for the archive to take over. It writes nothing and makes nothing: where
+/// there is no such directory, there are no sessions.
+///
+/// Nothing keeps the commands of an older komrade from writing the files meanwhile. When some file is no session, it
+/// waits a moment, blocking, and reads that file once more.
+///
+/// # Errors
+///
+/// When the directory cannot be listed whole, or a file in it cannot be read: then nobody knows which sessions there
+/// are. The reason names it.
+pub fn read_left_in(dir: &Path) -> Result<LeftSessions, SessionStoreError> {
+    read_left_twice(dir, || std::thread::sleep(READ_AGAIN_AFTER))
+}
+
+fn read_left_twice(dir: &Path, wait: impl FnOnce()) -> Result<LeftSessions, SessionStoreError> {
+    let mut left = LeftSessions::default();
+    let unread = left.add(files_left_in(dir)?)?;
+    if !unread.is_empty() {
+        wait();
+        left.unread = left.add(unread.into_iter().map(|file| file.path).collect())?;
+    }
+    left.sessions
+        .sort_by_key(|session| std::cmp::Reverse(session.created_at));
+    left.unread.sort_by(|one, other| one.path.cmp(&other.path));
+    Ok(left)
+}
+
+impl LeftSessions {
+    /// Adds the session in each of `paths`, and hands back the files that are none.
+    fn add(&mut self, paths: Vec<PathBuf>) -> Result<Vec<UnreadFile>, SessionStoreError> {
+        let mut unread = Vec::new();
+        for path in paths {
+            let Some(bytes) = bytes_of(&path)? else {
+                continue;
+            };
+            let read = String::from_utf8(bytes)
+                .map_err(|error| error.to_string())
+                .and_then(|text| kept::read(&text).map_err(|error| error.to_string()));
+            match read {
+                Ok(session) => self.sessions.push(session),
+                Err(reason) => unread.push(UnreadFile { path, reason }),
+            }
+        }
+        Ok(unread)
+    }
+}
+
+fn not_read(path: &Path, error: &std::io::Error) -> SessionStoreError {
+    SessionStoreError {
+        reason: format!("`{}`: {error}", path.display()),
+    }
+}
+
+/// Whether there is nothing at `path`, not even a link that leads nowhere.
+fn is_nothing(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
+/// The path of each record in `dir`.
+fn files_left_in(dir: &Path) -> Result<Vec<PathBuf>, SessionStoreError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound && is_nothing(dir) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(not_read(dir, &error)),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|error| not_read(dir, &error))?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "toml")
+        {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
+/// What is in the file at `path`, or `None` when its session was ended since the directory was listed.
+fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, SessionStoreError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound && is_nothing(path) => Ok(None),
+        Err(error) => Err(not_read(path, &error)),
+    }
+}
+
 /// Writes `text` to a new file next to `path`, to be renamed over it: when it cannot be written whole, as on a full
 /// disk, what is at `path` stays. A file that is left behind is no `.toml`, so it is never read as a record.
 fn write_beside(path: &Path, text: &str) -> std::io::Result<PathBuf> {
@@ -251,7 +361,7 @@ mod tests {
     impl StoreUnderTest for Files {
         type Store = SessionFiles;
 
-        fn new() -> Self {
+        async fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             Files {
                 files: SessionFiles::open(dir.path().join("sessions")).unwrap(),
@@ -428,6 +538,70 @@ mod tests {
         write_beside(&path, &with_place).unwrap();
         let again = SessionFiles::open(dir.path().to_path_buf()).unwrap();
         assert_eq!(again.load().await.unwrap(), [session]);
+    }
+
+    #[test]
+    fn what_was_left_is_read_with_the_files_that_are_no_session() {
+        let dir = tempfile::tempdir().unwrap();
+        written(dir.path(), "one");
+        let broken = dir.path().join("broken.toml");
+        fs::write(&broken, "id = ").unwrap();
+        fs::write(dir.path().join("notes.txt"), "not a session").unwrap();
+
+        let left = read_left_in(dir.path()).unwrap();
+
+        let prompts: Vec<_> = left.sessions.iter().map(|it| it.prompt.as_str()).collect();
+        let unread: Vec<_> = left.unread.iter().map(|file| &file.path).collect();
+        assert_eq!(prompts, ["one"]);
+        assert_eq!(unread, [&broken]);
+    }
+
+    #[test]
+    fn a_file_that_is_being_written_is_read_once_more_and_one_that_is_removed_is_no_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cut_off, ended) = (
+            dir.path().join("abc123.toml"),
+            dir.path().join("ended.toml"),
+        );
+        fs::write(&cut_off, "").unwrap();
+        fs::write(&ended, "").unwrap();
+
+        let left = read_left_twice(dir.path(), || {
+            written(dir.path(), "one");
+            fs::remove_file(&ended).unwrap();
+        })
+        .unwrap();
+
+        assert_eq!(left.sessions.len(), 1);
+        assert_eq!(left.unread, []);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error_that_names_it() {
+        for make in [
+            |path: &Path| fs::create_dir(path).unwrap(),
+            |path: &Path| std::os::unix::fs::symlink("nowhere", path).unwrap(),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            written(dir.path(), "one");
+            let path = dir.path().join("broken.toml");
+            make(&path);
+
+            let error = read_left_in(dir.path()).unwrap_err();
+
+            assert!(error.reason.contains("broken.toml"), "{error}");
+        }
+    }
+
+    #[test]
+    fn no_directory_leaves_no_session_and_is_not_made_and_a_link_that_leads_nowhere_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (none, link) = (dir.path().join("sessions"), dir.path().join("link"));
+        std::os::unix::fs::symlink(&none, &link).unwrap();
+
+        assert_eq!(read_left_in(&none), Ok(LeftSessions::default()));
+        assert!(!none.exists());
+        assert!(read_left_in(&link).is_err());
     }
 
     #[test]

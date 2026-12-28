@@ -34,6 +34,7 @@ komrade_archive_sqlite.workspace = true
 komrade_dirs.workspace = true
 komrade_machine.workspace = true
 komrade_session.workspace = true
+komrade_session_files.workspace = true
 komrade_sessions_client.workspace = true
 komrade-net.workspace = true
 gethostname.workspace = true

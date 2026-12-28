@@ -2,11 +2,9 @@ use crate::attached::AttachedPty;
 use crate::config::Config;
 use crate::prelude::*;
 use crate::worktree::WorktreeManager;
-use komrade_dirs::KomradeDirs;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
 use komrade_session::SessionStore;
-use komrade_session_files::SessionFiles;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -55,8 +53,6 @@ pub enum ClientError {
     ConfigFailed,
     #[error("Failed to open git repository")]
     GitFailed,
-    #[error("Failed to initialize session store")]
-    SessionStoreFailed,
 }
 
 /// Core context providing access to config, git, sessions, and PTYs.
@@ -85,55 +81,45 @@ pub struct SessionsUnavailable;
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
 
-/// Default context: real git, the records of the sessions in files, and
-/// their terminals as tmux sessions on the default tmux server.
-pub struct DefaultContext {
+/// Default context: real git, the records of the sessions in the store it
+/// is handed, and their terminals as tmux sessions on the default tmux server.
+pub struct DefaultContext<S> {
     config: Config,
     git: Option<GitoxideBackend>,
-    sessions: SessionFiles,
+    sessions: S,
     pty: Option<TmuxPtyBackend<TmuxContext>>,
 }
 
-impl DefaultContext {
-    pub fn new(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
+impl<S: SessionStore> DefaultContext<S> {
+    pub fn new(config: Config, sessions: S) -> Self {
         let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
-        Self::with_git(config, dirs, git)
+        Self::with_git(config, sessions, git)
     }
 
     /// Like [`Self::new`], with git opened at `worktree` instead of discovered
     /// from the current directory.
-    pub fn in_worktree(
-        config: Config,
-        dirs: &KomradeDirs,
-        worktree: &std::path::Path,
-    ) -> Result<Self, ClientError> {
+    pub fn in_worktree(config: Config, sessions: S, worktree: &std::path::Path) -> Self {
         let git =
             GitoxideBackend::open(Some(&worktree.to_path_buf()), config.git.options.clone()).ok();
-        Self::with_git(config, dirs, git)
+        Self::with_git(config, sessions, git)
     }
 
-    fn with_git(
-        config: Config,
-        dirs: &KomradeDirs,
-        git: Option<GitoxideBackend>,
-    ) -> Result<Self, ClientError> {
-        let sessions =
-            SessionFiles::open(dirs.sessions()).or_raise(|| ClientError::SessionStoreFailed)?;
+    fn with_git(config: Config, sessions: S, git: Option<GitoxideBackend>) -> Self {
         let tmux = Arc::new(TmuxContext::new(config.tmux.clone()));
         let pty = Some(TmuxPtyBackend::new(tmux));
 
-        Ok(DefaultContext {
+        DefaultContext {
             config,
             git,
             sessions,
             pty,
-        })
+        }
     }
 }
 
-impl Context for DefaultContext {
+impl<S: SessionStore> Context for DefaultContext<S> {
     type Git = GitoxideBackend;
-    type Sessions = SessionFiles;
+    type Sessions = S;
     type Pty = TmuxPtyBackend<TmuxContext>;
 
     fn config(&self) -> &Config {
@@ -144,7 +130,7 @@ impl Context for DefaultContext {
         self.git.as_ref().ok_or(GitUnavailable.into())
     }
 
-    fn sessions(&self) -> &SessionFiles {
+    fn sessions(&self) -> &S {
         &self.sessions
     }
 
@@ -179,21 +165,15 @@ impl<C: Context> Client<C> {
     }
 }
 
-impl Client<DefaultContext> {
-    /// Create a client from config, keeping sessions in `dirs`.
-    pub fn from_config(config: Config, dirs: &KomradeDirs) -> Result<Self, ClientError> {
-        let context = DefaultContext::new(config, dirs)?;
-        Ok(Client::with_context(context))
+impl<S: SessionStore> Client<DefaultContext<S>> {
+    /// Create a client from config, keeping sessions in `sessions`.
+    pub fn from_config(config: Config, sessions: S) -> Self {
+        Client::with_context(DefaultContext::new(config, sessions))
     }
 
     /// Create a client for the repository containing `worktree`.
-    pub fn from_config_in(
-        config: Config,
-        dirs: &KomradeDirs,
-        worktree: &std::path::Path,
-    ) -> Result<Self, ClientError> {
-        let context = DefaultContext::in_worktree(config, dirs, worktree)?;
-        Ok(Client::with_context(context))
+    pub fn from_config_in(config: Config, sessions: S, worktree: &std::path::Path) -> Self {
+        Client::with_context(DefaultContext::in_worktree(config, sessions, worktree))
     }
 }
 
@@ -555,14 +535,16 @@ impl<C: Context> Client<C> {
 mod tests {
     use super::*;
 
+    type InMemory = DefaultContext<komrade_session::MemorySessionStore>;
+
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
 
     #[test]
     fn default_context_client_is_send_and_sync() {
-        assert_send::<DefaultContext>();
-        assert_sync::<DefaultContext>();
-        assert_send::<Client<DefaultContext>>();
-        assert_sync::<Client<DefaultContext>>();
+        assert_send::<InMemory>();
+        assert_sync::<InMemory>();
+        assert_send::<Client<InMemory>>();
+        assert_sync::<Client<InMemory>>();
     }
 }

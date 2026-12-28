@@ -10,6 +10,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use komrade_session::Session;
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use turso::transaction::TransactionBehavior;
@@ -17,6 +18,7 @@ use turso::{Builder, Connection, Database};
 
 use crate::OpenArchiveError;
 use crate::schema::{self, Step};
+use crate::sessions::take_over;
 
 /// What SQLite adds to the name of a database for its log: what was written and is not in the database file yet.
 pub(crate) const LOG: &str = "-wal";
@@ -229,14 +231,19 @@ impl<'a> Before<'a> {
     }
 
     /// Opens the archive, which locks it, and takes each step that it did not have yet.
+    /// The step that brings the sessions takes over what `former_sessions` reads. It is asked once the archive is locked,
+    /// before anything changes, and only when that step is to be taken.
     /// Only now is a copy kept, unless [`keep_copy`](Self::keep_copy) did: while the archive is locked.
     ///
     /// # Errors
     ///
     /// [`OpenArchiveError::Unusable`], also when another process has it open, [`OpenArchiveError::Newer`],
-    /// [`OpenArchiveError::NotCopied`] and [`OpenArchiveError::NotMigrated`]. The first three leave the archive and
-    /// an earlier copy as they are.
-    pub(crate) async fn open(mut self) -> Result<Database, OpenArchiveError> {
+    /// [`OpenArchiveError::NotCopied`], [`OpenArchiveError::SessionsNotRead`] and [`OpenArchiveError::NotMigrated`].
+    /// Only the last may have changed the archive, by the steps before the one that failed.
+    pub(crate) async fn open(
+        mut self,
+        former_sessions: impl FnOnce() -> Result<Vec<Session>, String>,
+    ) -> Result<Database, OpenArchiveError> {
         let database = self.database;
         let opened = open(database)
             .await
@@ -257,7 +264,24 @@ impl<'a> Before<'a> {
             return Err(self.not_copied("another process put an earlier one there".to_owned()));
         }
         self.keep_copy()?;
-        bring_up_to_date(&mut connection, self.steps, self.database, version).await?;
+        let takes_sessions_over = |step: &Step| step.version == schema::SESSIONS_SINCE;
+        let sessions =
+            if version < schema::SESSIONS_SINCE && self.steps.iter().any(takes_sessions_over) {
+                former_sessions().map_err(|reason| OpenArchiveError::SessionsNotRead {
+                    database: database.to_path_buf(),
+                    reason,
+                })?
+            } else {
+                Vec::new()
+            };
+        bring_up_to_date(
+            &mut connection,
+            self.steps,
+            self.database,
+            version,
+            &sessions,
+        )
+        .await?;
         Ok(opened)
     }
 
@@ -393,16 +417,17 @@ async fn bring_up_to_date(
     steps: &[Step],
     database: &Path,
     found: i64,
+    sessions: &[Session],
 ) -> Result<(), OpenArchiveError> {
     let mut version = found;
     for step in steps.iter().filter(|step| step.version > found) {
-        take(connection, step)
+        take(connection, step, sessions)
             .await
-            .map_err(|error| OpenArchiveError::NotMigrated {
+            .map_err(|reason| OpenArchiveError::NotMigrated {
                 database: database.to_path_buf(),
                 from: version,
                 to: step.version,
-                reason: error.to_string(),
+                reason,
             })?;
         version = step.version;
     }
@@ -414,28 +439,41 @@ async fn bring_up_to_date(
 }
 
 /// Takes one step: its statements and its version are written together, or none of them.
-async fn take(connection: &mut Connection, step: &Step) -> turso::Result<()> {
+async fn take(
+    connection: &mut Connection,
+    step: &Step,
+    sessions: &[Session],
+) -> Result<(), String> {
+    let failed = |error: turso::Error| error.to_string();
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .await?;
-    match write(&transaction, step).await {
-        Ok(()) => transaction.commit().await,
-        Err(error) => {
+        .await
+        .map_err(failed)?;
+    match write(&transaction, step, sessions).await {
+        Ok(()) => transaction.commit().await.map_err(failed),
+        Err(reason) => {
             if let Err(error) = transaction.rollback().await {
                 tracing::warn!(%error, "a step of the archive was not rolled back");
             }
-            Err(error)
+            Err(reason)
         }
     }
 }
 
-async fn write(connection: &Connection, step: &Step) -> turso::Result<()> {
+async fn write(connection: &Connection, step: &Step, sessions: &[Session]) -> Result<(), String> {
+    let failed = |error: turso::Error| error.to_string();
     for statement in step.statements {
-        connection.execute(statement, ()).await?;
+        connection.execute(statement, ()).await.map_err(failed)?;
+    }
+    if step.version == schema::SESSIONS_SINCE {
+        take_over(connection, sessions)
+            .await
+            .map_err(|error| error.reason)?;
     }
     connection
         .pragma_update("user_version", step.version)
-        .await?;
+        .await
+        .map_err(failed)?;
     Ok(())
 }
 
@@ -542,6 +580,11 @@ mod tests {
         ],
     };
 
+    /// No session was kept before.
+    fn none() -> Result<Vec<Session>, String> {
+        Ok(Vec::new())
+    }
+
     struct Data {
         _directory: TempDir,
         database: PathBuf,
@@ -561,7 +604,7 @@ mod tests {
     async fn migrate(data: &Data, steps: &[Step]) -> Result<(), OpenArchiveError> {
         Before::look(steps, &data.database, &data.backups)
             .await?
-            .open()
+            .open(none)
             .await?;
         Ok(())
     }
@@ -608,7 +651,7 @@ mod tests {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .await
                 .expect("a transaction");
-            write(&transaction, &TWO).await.expect("written");
+            write(&transaction, &TWO, &[]).await.expect("written");
             transaction.cacheflush().expect("in the log");
             for suffix in ["", LOG] {
                 fs::copy(next_to(&data.database, suffix), next_to(&killed, suffix))
@@ -618,6 +661,45 @@ mod tests {
 
         assert_eq!(state(&killed, "one").await, (1, Some(0)));
         assert_eq!(state(&killed, "two").await, (1, None));
+    }
+
+    #[tokio::test]
+    async fn no_session_is_taken_over_when_one_cannot_be_kept() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let data = data();
+        let session = |id: &str, path: PathBuf| {
+            Session::builder()
+                .id(id)
+                .path(path)
+                .branch("")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
+                .build()
+        };
+        let no_text = std::ffi::OsString::from_vec(vec![b'/', 0xff]);
+        let sessions = [
+            session("one", "/widgets".into()),
+            session("two", no_text.into()),
+        ];
+        let open = async |sessions: &[Session]| {
+            let before = Before::look(schema::STEPS, &data.database, &data.backups).await?;
+            before.open(|| Ok(sessions.to_vec())).await.map(drop)
+        };
+
+        let failed = open(&sessions).await;
+        let after = state(&data.database, "sessions").await;
+        let again = open(&sessions[..1]).await;
+
+        assert!(
+            matches!(
+                &failed,
+                Err(OpenArchiveError::NotMigrated { from: 1, to: 2, .. })
+            ),
+            "{failed:?}"
+        );
+        assert_eq!(after, (1, None));
+        assert_eq!(again, Ok(()));
+        assert_eq!(state(&data.database, "sessions").await, (2, Some(1)));
     }
 
     #[tokio::test]
@@ -690,7 +772,7 @@ mod tests {
             .expect("written");
         drop(connection);
 
-        let refused = before.open().await.err();
+        let refused = before.open(none).await.err();
 
         assert!(
             matches!(&refused, Some(OpenArchiveError::NotCopied { .. })),

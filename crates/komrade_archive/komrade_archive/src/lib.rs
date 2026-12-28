@@ -2,14 +2,15 @@
 //!
 //! The archive of a daemon is where komrade keeps what it must not lose.
 //! Each feature declares the stores it needs as one trait of its own, next to its logic: review's is
-//! [`ReviewStores`], the fleet's [`FleetStores`], and that of workspaces [`WorkspaceStores`]. [`ArchiveContext`] requires the stores trait of every feature,
-//! so a context that lacks a store does not compile.
+//! [`ReviewStores`], the fleet's [`FleetStores`], that of workspaces [`WorkspaceStores`], and that of the sessions
+//! [`SessionStores`]. [`ArchiveContext`] requires the stores trait of every feature, so a context that lacks a store does
+//! not compile.
 //!
 //! | Part | Where |
 //! |---|---|
-//! | A store contract, and the stores of one feature as one trait | The sans-IO crate of the feature: `komrade_review`, `komrade_fleet`, `komrade_workspaces`. |
+//! | A store contract, and the stores of one feature as one trait | The sans-IO crate of the feature: `komrade_review`, `komrade_fleet`, `komrade_workspaces`, `komrade_session`. |
 //! | The archive context | Here. |
-//! | An implementation | `komrade_archive_sqlite` for one database, `komrade_review_memory` and the feature `memory` of `komrade_fleet` and of `komrade_workspaces` for memory. |
+//! | An implementation | `komrade_archive_sqlite` for one database, `komrade_review_memory` and the feature `memory` of `komrade_fleet`, `komrade_workspaces` and `komrade_session` for memory. |
 //! | The choice | The binary, which writes the context once and names the concrete stores there. |
 //!
 //! A feature is handed the context as its own stores trait, so it sees its own stores, and no other feature's.
@@ -18,6 +19,7 @@
 
 use komrade_fleet::FleetStores;
 use komrade_review::ReviewStores;
+use komrade_session::SessionStores;
 use komrade_workspaces::WorkspaceStores;
 
 /// Everything a komrade keeps, as one type: the stores of every feature.
@@ -30,18 +32,20 @@ use komrade_workspaces::WorkspaceStores;
 /// use komrade_archive::ArchiveContext;
 /// use komrade_fleet::{DirectoryStore, FleetStores};
 /// use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
+/// use komrade_session::{SessionStore, SessionStores};
 /// use komrade_workspaces::{WorkspaceStore, WorkspaceStores};
 ///
 /// /// The context of a daemon: the stores it was started with.
-/// struct Started<K, M, D, W> {
+/// struct Started<K, M, D, W, S> {
 ///     known_pull_requests: K,
 ///     change_marks: M,
 ///     directory: D,
 ///     workspaces: W,
+///     sessions: S,
 /// }
 ///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: Send + Sync, W: Send + Sync> ReviewStores
-///     for Started<K, M, D, W>
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: Send + Sync, W: Send + Sync, S: Send + Sync> ReviewStores
+///     for Started<K, M, D, W, S>
 /// {
 ///     type KnownPullRequestsStore = K;
 ///     type ChangeMarksStore = M;
@@ -55,7 +59,9 @@ use komrade_workspaces::WorkspaceStores;
 ///     }
 /// }
 ///
-/// impl<K: Send + Sync, M: Send + Sync, D: DirectoryStore, W: Send + Sync> FleetStores for Started<K, M, D, W> {
+/// impl<K: Send + Sync, M: Send + Sync, D: DirectoryStore, W: Send + Sync, S: Send + Sync> FleetStores
+///     for Started<K, M, D, W, S>
+/// {
 ///     type DirectoryStore = D;
 ///
 ///     fn directory(&self) -> &D {
@@ -63,7 +69,9 @@ use komrade_workspaces::WorkspaceStores;
 ///     }
 /// }
 ///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync, W: WorkspaceStore> WorkspaceStores for Started<K, M, D, W> {
+/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync, W: WorkspaceStore, S: Send + Sync> WorkspaceStores
+///     for Started<K, M, D, W, S>
+/// {
 ///     type WorkspaceStore = W;
 ///
 ///     fn workspaces(&self) -> &W {
@@ -71,9 +79,19 @@ use komrade_workspaces::WorkspaceStores;
 ///     }
 /// }
 ///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: DirectoryStore, W: WorkspaceStore> ArchiveContext
-///     for Started<K, M, D, W>
+/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync, W: Send + Sync, S: SessionStore> SessionStores
+///     for Started<K, M, D, W, S>
+/// {
+///     type SessionStore = S;
+///
+///     fn sessions(&self) -> &S {
+///         &self.sessions
+///     }
+/// }
+///
+/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: DirectoryStore, W: WorkspaceStore, S: SessionStore>
+///     ArchiveContext for Started<K, M, D, W, S>
 /// {
 /// }
 /// ```
-pub trait ArchiveContext: ReviewStores + FleetStores + WorkspaceStores {}
+pub trait ArchiveContext: ReviewStores + FleetStores + WorkspaceStores + SessionStores {}

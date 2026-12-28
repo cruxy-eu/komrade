@@ -275,10 +275,37 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
 - *Assumed*: **an agent that starts for an issue or a pull request gets its text as its first message**, unless I switch that off.
   It is the brief of [`start-agent`](#what-the-feature-serves), and nothing is typed into a terminal for it.
 
+## Where the records are
+
+The record of each session is in the [archive](reviewing.md#the-archive) of the daemon, `archive.db`, one row for each.
+Only the daemon reads and writes it: every client asks the daemon.
+
+Until version 2 of the archive, each session was a file, `sessions/<id>.toml` in komrade's data directory, which is what [`v0.1.0`](../plan.md#a0-releases) reads and writes.
+
+- **A daemon takes the files over once, all or none.**
+  It happens in [the step](reviewing.md#the-version-of-the-archive) that gives the archive its sessions, in one transaction, so an archive of version 2 has them and never takes anything over again.
+  Each session keeps its ID and the name of its terminal, so the tmux sessions that run are found again.
+- **They are read once the archive is locked**, and only when that step is taken.
+  An older daemon no longer runs then, as it would have [`komrade.db`](reviewing.md#the-move-from-workspacedb) open.
+  That lock holds back daemons alone: the commands and the picker of `v0.1.0` write the files themselves, and take no lock.
+  A session that one of them starts or ends at that very moment is taken over or not.
+- **When the directory or a file in it cannot be read, the daemon does not start.**
+  It names what it could not read, the archive has the version it had, and the next start tries again.
+- **A file that is read and is no session is read once more after a moment**, because `v0.1.0` may be writing it.
+  When it still is none, it is left out, and is never tried again.
+  One warning in the log names all such files, with why, and how many sessions were taken over.
+- **The files stay as they are.**
+  Nothing writes or removes them, so a `v0.1.0` that I go back to finds the sessions of the moment of the upgrade.
+- **Nothing is carried between the two after that.**
+  A session that I start in the later komrade is not in the files, and one that I end there is still in them.
+  What I start or end after I went back to `v0.1.0` is in the files alone.
+  A tmux session that runs and has no record in the komrade I use is listed as one that komrade did not start, and a record whose tmux session ended is shown as down.
+  When I went back [as described](reviewing.md#the-version-of-the-archive), with `archive.db` moved away, the next upgrade takes over the files as they are then.
+
 ## What the feature serves
 
 The feature `sessions` is mounted on every machine, for the sessions that machine runs.
-Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, over `komrade_session`, the sans-IO core that decides, `komrade_session_files`, which keeps the records, and `komrade_machine`, the terminal runtime that carries out what the core asks: see [the crate layout](../architecture/crates.md#sessions).
+Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, over `komrade_session`, the sans-IO core that decides, `komrade_archive_sqlite`, which keeps the records, and `komrade_machine`, the terminal runtime that carries out what the core asks: see [the crate layout](../architecture/crates.md#sessions).
 
 | It serves | As | Built |
 |---|---|---|
@@ -399,7 +426,7 @@ Those that are built are described in [the control plane](../architecture/contro
 | **Identifier** | Its `SessionName` in its place: a workspace, by its `ProjectName`, its folders and its `WorkspaceName`, or a Komrade, by its `KomradeName`. A free session is identified by its `MachineName` and its `SessionName`. |
 | **Entities** | None. |
 | **Value objects** | Its place and its directory, what it was started with (an agent CLI, a model and a brief, or nothing), the agent CLI it last ran with the id of that agent's conversation, whether it is the main session of its workspace, and when it started. |
-| **Store** | `SessionStore`, a contract of `komrade_session`, on the machine of the session: load every root, save one, remove one. `komrade_session_files` fills it, one file for each session in the data directory, and reads today's registry as it is. |
+| **Store** | `SessionStore`, a contract of `komrade_session`, on the machine of the session: load every root, save one, remove one. The [archive](reviewing.md#the-archive) of the daemon fills it: see [where the records are](#where-the-records-are). |
 
 Invariants:
 
@@ -423,7 +450,7 @@ Decided:
 
 - A session is a terminal, and an agent is what may run in it.
 - `sessions` is a feature of its own, next to `workspaces`, and not a part of it.
-  Its three crates, which serve the sessions of a machine without agents today, grow, over a sans-IO core, `komrade_session`, a store on files, `komrade_session_files`, and the terminal runtime, `komrade_machine`.
+  Its three crates, which serve the sessions of a machine without agents today, grow, over a sans-IO core, `komrade_session`, a store in the archive, and the terminal runtime, `komrade_machine`.
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
 - Each session is a tmux session of its own, named after its address with the project first: `komrade/fix-inbox/claude`.

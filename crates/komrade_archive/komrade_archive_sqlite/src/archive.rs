@@ -5,20 +5,25 @@ use std::path::{Path, PathBuf};
 use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
 use komrade_review::ReviewStores;
+use komrade_session::{Session, SessionStores};
 use komrade_workspaces::WorkspaceStores;
+use turso::Database;
 
 use crate::change_marks::SqliteChangeMarksStore;
+use crate::connection::SharedDatabase;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::migration::Before;
 use crate::schema;
+use crate::sessions::SqliteSessionStore;
 use crate::workspaces::SqliteWorkspaceStore;
 
 /// The archive of a daemon in one SQLite database: the stores of every feature, over one file.
 ///
 /// It is an [`ArchiveContext`], so it has a store for everything a komrade keeps, and a feature takes it as
-/// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`].
+/// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`], and the
+/// sessions as [`SessionStores`].
 /// The tables of one feature know nothing of another's: each store has its own, named after its feature.
 ///
 /// One process has the file open at a time. A clone is the same archive.
@@ -28,6 +33,7 @@ pub struct SqliteArchive {
     change_marks: SqliteChangeMarksStore,
     directory: SqliteDirectoryStore,
     workspaces: SqliteWorkspaceStore,
+    sessions: SqliteSessionStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -78,6 +84,13 @@ pub enum OpenArchiveError {
         backups: PathBuf,
         reason: String,
     },
+    /// The archive has no sessions yet, and those that were kept elsewhere before could not be read, so it was not
+    /// changed.
+    #[error(
+        "the archive `{}` is left as it is, because the sessions that it is to take over could not be read: {reason}",
+        database.display()
+    )]
+    SessionsNotRead { database: PathBuf, reason: String },
     /// The archive could not be brought from one version to the next. It still has the version `from`, whole.
     #[error("the archive `{}` could not be brought from version {from} to {to}: {reason}", database.display())]
     NotMigrated {
@@ -111,12 +124,17 @@ impl SqliteArchive {
         make_directory(database)?;
         former::set_aside_log_without_database(database)?;
         let backups = database.with_file_name("backups");
-        Self::open_looked_at(Before::look(schema::STEPS, database, &backups).await?).await
+        let before = Before::look(schema::STEPS, database, &backups).await?;
+        Ok(Self::over(before.open(|| Ok(Vec::new())).await?))
     }
 
     /// Opens the archive at `database` as [`open`](Self::open) does, with its copies in `backups`, after moving the
     /// database that a daemon kept at `former` before the archive had its name, `workspace.db`, to `database`, with
-    /// the files next to it.
+    /// the files next to it, and takes over the sessions that `former_sessions` reads, which were kept elsewhere
+    /// before the archive had them.
+    ///
+    /// The sessions are taken over once, whole or not at all: with the step that gives the archive its sessions.
+    /// `former_sessions` is asked only then, once the archive is locked. The reason it fails with is that of the error.
     ///
     /// It moves the database once: when `former` is there and `database` is not.
     /// It is copied to `backups` first, so where no copy can be made, nothing is moved.
@@ -126,11 +144,13 @@ impl SqliteArchive {
     /// # Errors
     ///
     /// [`OpenArchiveError::FormerInUse`] when another process has `former` open, [`OpenArchiveError::NotMoved`] when a
-    /// file could not be moved, and the errors of [`open`](Self::open).
+    /// file could not be moved, [`OpenArchiveError::SessionsNotRead`] when `former_sessions` fails, and the errors
+    /// of [`open`](Self::open).
     pub async fn open_moving(
         database: impl AsRef<Path>,
         former: impl AsRef<Path>,
         backups: impl AsRef<Path>,
+        former_sessions: impl FnOnce() -> Result<Vec<Session>, String>,
     ) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
@@ -140,17 +160,18 @@ impl SqliteArchive {
         } else {
             Before::look(schema::STEPS, database, backups).await?
         };
-        Self::open_looked_at(before).await
+        Ok(Self::over(before.open(former_sessions).await?))
     }
 
-    async fn open_looked_at(before: Before<'_>) -> Result<Self, OpenArchiveError> {
-        let opened = before.open().await?;
-        Ok(Self {
+    fn over(opened: Database) -> Self {
+        let opened = SharedDatabase::new(opened);
+        Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
             directory: SqliteDirectoryStore::new(opened.clone()),
-            workspaces: SqliteWorkspaceStore::new(opened),
-        })
+            workspaces: SqliteWorkspaceStore::new(opened.clone()),
+            sessions: SqliteSessionStore::new(opened),
+        }
     }
 }
 
@@ -190,6 +211,14 @@ impl WorkspaceStores for SqliteArchive {
 
     fn workspaces(&self) -> &SqliteWorkspaceStore {
         &self.workspaces
+    }
+}
+
+impl SessionStores for SqliteArchive {
+    type SessionStore = SqliteSessionStore;
+
+    fn sessions(&self) -> &SqliteSessionStore {
+        &self.sessions
     }
 }
 
