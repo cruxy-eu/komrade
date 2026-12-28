@@ -6,14 +6,14 @@ use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
     AskForge, BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
     BuildSizes, Caller, CleanBuildDirectories, Cleaned, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FilesLeft, FirstSession, Folder, ForgetWorkspace,
-    ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt, MergedWorktree,
-    NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus, ProjectTree,
-    Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
-    Removed, RenameWorkspace, RenameWorkspaceError, SessionThere, StartOn, StartWorkspace,
-    StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished, UnfinishedWork,
-    Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository, WorkspacesOperation,
-    Worktree, WorktreeKind,
+    EndWorkspaceError, Ended, FileList, FileListChange, FilesIn, FilesLeft, FirstSession, Folder,
+    ForgetWorkspace, ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt,
+    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
+    ProjectTree, Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
+    RemoveWorktreeError, Removed, RenameWorkspace, RenameWorkspaceError, SessionThere, StartOn,
+    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
+    WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -1272,4 +1272,64 @@ fn why_a_number_comes_to_nothing_is_told_apart() {
     let read: Vec<StartWorkspaceError> = serde_json::from_value(refused.clone()).expect("read");
 
     assert_eq!(serde_json::to_value(read).expect("written"), refused);
+}
+
+#[test]
+fn the_files_of_a_worktree_travel_whole_once_and_then_as_what_came_and_went() {
+    let listed = |paths: &[&str], left_out| FileList::Listed {
+        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+        left_out,
+    };
+    let name = FilesIn {
+        path: "/git/kp/main".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(name).expect("written"),
+        json!({ "path": "/git/kp/main" })
+    );
+    assert_eq!(
+        serde_json::to_value(FileList::Reading).expect("written"),
+        json!({ "files": "reading" })
+    );
+    let unavailable = FileList::Unavailable {
+        reason: "no worktree is there".into(),
+    };
+    let first = listed(&["Cargo.toml", "src/lib.rs"], 0);
+    let second = listed(&["Cargo.toml", "src/api.rs"], 3);
+    let steps = [
+        (
+            &first,
+            json!({
+                "change": "stated",
+                "list": { "files": "listed", "paths": ["Cargo.toml", "src/lib.rs"], "left_out": 0 },
+            }),
+        ),
+        (
+            &second,
+            json!({
+                "change": "moved",
+                "added": ["src/api.rs"],
+                "gone": ["src/lib.rs"],
+                "left_out": 3,
+            }),
+        ),
+        (
+            &unavailable,
+            json!({
+                "change": "stated",
+                "list": { "files": "unavailable", "reason": "no worktree is there" },
+            }),
+        ),
+    ];
+
+    let mut held = FileList::Reading;
+    for (now, written) in steps {
+        let change = held.change_to(now).expect("another list");
+        assert_eq!(serde_json::to_value(&change).expect("written"), written);
+        let read: FileListChange = serde_json::from_value(written).expect("read");
+        assert_eq!(read, change);
+        held.apply(change);
+        assert_eq!(&held, now);
+        assert_eq!(held.change_to(now), None);
+    }
 }

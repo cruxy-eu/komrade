@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use komrade_kernel::{BranchName, ProjectName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
 
 use crate::discovered::{FoundCheckouts, OutsideWorktree};
+use crate::files::{TrackedFilesError, WorktreeIndex};
 use crate::workspace::{Workspace, WorkspaceDir};
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
@@ -90,6 +91,19 @@ pub trait WorkspaceStores: Send + Sync {
 
 /// The worktrees of this machine, as git has them.
 pub trait Checkouts: Send + Sync {
+    /// The index of one worktree.
+    type Index: WorktreeIndex;
+
+    /// Opens the index of the worktree at `path`, and watches it until what is returned is dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`TrackedFilesError`] when no worktree is there, or its index cannot be watched.
+    fn index(
+        &self,
+        path: &Path,
+    ) -> impl Future<Output = Result<Self::Index, TrackedFilesError>> + Send;
+
     /// Every worktree in `directory`, itself among them: the main checkout of a clone, and each linked one. Next to
     /// them, the clones that have no checkout.
     ///

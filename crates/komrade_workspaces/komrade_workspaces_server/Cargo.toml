@@ -10,7 +10,7 @@ description = "The one task that owns the workspaces in a daemon, and their feat
 # The modules that map workspaces to the wire and choose what is measured, and never wait: `cargo xtask sans-io` holds
 # them to that.
 [package.metadata.komrade]
-sans_io_modules = ["sizes", "wire"]
+sans_io_modules = ["files", "sizes", "wire"]
 
 [dependencies]
 chrono.workspace = true

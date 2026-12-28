@@ -34,15 +34,15 @@ pub use komrade_workspaces_api::{
     AskForge, BranchIn, BranchesToStartFrom, BuildDirectories, BuildDirectoriesIn, BuildDirectory,
     BuildSize, BuildSizeChange, BuildSizes, Caller, CleanBuildDirectories,
     CleanBuildDirectoriesError, Cleaned, Consent, Contents, Discovered, EndWorkspaceError, Ended,
-    FirstSession, Folder, ForgeItem, ForgetWorkspace, ForgetWorkspaceError, Forgotten,
-    InConfiguredProject, IssueState, ItemKind, LeftBehind, ListBranches, Lobby, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
-    ProjectTree, Proposal, Proposals, ProposeWorkspace, PullRequestState, RemoveClone,
-    RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
+    FileList, FileListChange, FilesIn, FirstSession, Folder, ForgeItem, ForgetWorkspace,
+    ForgetWorkspaceError, Forgotten, InConfiguredProject, IssueState, ItemKind, LeftBehind,
+    ListBranches, Lobby, MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree,
+    Placement, ProjectStatus, ProjectTree, Proposal, Proposals, ProposeWorkspace, PullRequestState,
+    RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
     RenameWorkspaceError, RepositoryBranches, SessionThere, Standing, StartOn, StartWorkspace,
     StartWorkspaceError, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
     UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
-    Workspaces, Worktree, WorktreeKind,
+    Workspaces, Worktree, WorktreeFiles, WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
@@ -54,6 +54,9 @@ pub type TreeStream = LiveStream<Workspaces>;
 /// The stream of the build directories in one project: what they take as far as it is known, then what each worktree's
 /// take now.
 pub type BuildDirectoriesStream = SubjectStream<BuildDirectories>;
+
+/// The stream of the files of one worktree.
+pub type WorktreeFilesStream = SubjectStream<WorktreeFiles>;
 
 /// A client of workspaces, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
@@ -285,6 +288,23 @@ impl WorkspacesClient {
     ) -> Result<BuildDirectoriesStream, SubjectStreamError> {
         self.control
             .follow_subject::<BuildDirectories>(name)
+            .await
+            .map_err(|error| (*error).clone())
+    }
+
+    /// Opens the stream of the files that git tracks in the worktree that `name` names. Its index is read and watched
+    /// for as long as somebody follows it, so follow it only while I look at them.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow_subject`] says. The stream of a path that is no worktree of the tree opens, and ends
+    /// with `SubjectStreamError::NotKnown`.
+    pub async fn follow_worktree_files(
+        &self,
+        name: &FilesIn,
+    ) -> Result<WorktreeFilesStream, SubjectStreamError> {
+        self.control
+            .follow_subject::<WorktreeFiles>(name)
             .await
             .map_err(|error| (*error).clone())
     }

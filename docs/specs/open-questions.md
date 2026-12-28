@@ -129,6 +129,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The workspaces I opened last are first in the palette while nothing is typed, then the commands. They are not on top of the list. | [The palette](domains/hq.md#command-palette) |
 | A question or a gate that is of no workspace has a card of its own at the top of `Inbox`. | [The inbox is a filter](domains/hq.md#the-inbox-is-a-filter) |
 | In the files at the side, folders come first and then files, each by name. | [Files](domains/hq.md#files) |
+| The files of a worktree are the ones that git tracks: a new one is listed once it is added to git, a submodule is not, and at most 100,000 files and 8 MiB of paths are. | [The files of a worktree](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) |
 
 #### What is assumed of projects
 

@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Poll, Waker};
 
 use komrade_kernel::{BranchName, ProjectName, RemoteUrl, WorkspaceAddress};
 
@@ -14,6 +15,7 @@ use crate::contracts::{
     WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
 };
 use crate::discovered::{FoundCheckouts, FoundWorktree, OutsideWorktree, WorktreeKind};
+use crate::files::{TrackedFiles, TrackedFilesError, WorktreeIndex};
 use crate::workspace::Workspace;
 use crate::workspaces::{CloneToRemove, WorktreeToRemove};
 
@@ -161,6 +163,48 @@ pub struct MemoryCheckouts {
     heads: Mutex<BTreeMap<PathBuf, HeadAt>>,
     /// How much the build directories of a worktree take.
     built: Mutex<BTreeMap<PathBuf, u64>>,
+    tracked: Arc<Mutex<Tracked>>,
+}
+
+/// The files that git tracks.
+#[derive(Debug, Default)]
+struct Tracked {
+    /// By the worktree they are in.
+    files: BTreeMap<PathBuf, Vec<PathBuf>>,
+    /// How often any of it changed.
+    changes: u64,
+    /// Who waits for the next change.
+    waiting: Vec<Waker>,
+}
+
+/// The index of a worktree in [`MemoryCheckouts`].
+#[derive(Debug)]
+pub struct MemoryIndex {
+    path: PathBuf,
+    tracked: Arc<Mutex<Tracked>>,
+    /// How many changes it told so far.
+    told: u64,
+}
+
+impl WorktreeIndex for MemoryIndex {
+    async fn files(&mut self) -> Result<TrackedFiles, TrackedFilesError> {
+        let tracked = self.tracked.lock().unwrap_or_else(PoisonError::into_inner);
+        let files = tracked.files.get(&self.path).cloned();
+        Ok(TrackedFiles::at(files.unwrap_or_default()))
+    }
+
+    async fn changed(&mut self) {
+        std::future::poll_fn(|context| {
+            let mut tracked = self.tracked.lock().unwrap_or_else(PoisonError::into_inner);
+            if tracked.changes == self.told {
+                tracked.waiting.push(context.waker().clone());
+                return Poll::Pending;
+            }
+            self.told = tracked.changes;
+            Poll::Ready(())
+        })
+        .await;
+    }
 }
 
 impl MemoryCheckouts {
@@ -194,6 +238,18 @@ impl MemoryCheckouts {
         self.built().insert(path.into(), bytes);
     }
 
+    /// git tracks the files at `paths` in the worktree at `path`, and no other.
+    pub fn track(&self, path: impl Into<PathBuf>, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut tracked = self.tracked.lock().unwrap_or_else(PoisonError::into_inner);
+        tracked
+            .files
+            .insert(path.into(), paths.into_iter().collect());
+        tracked.changes += 1;
+        for waker in tracked.waiting.drain(..) {
+            waker.wake();
+        }
+    }
+
     fn built(&self) -> MutexGuard<'_, BTreeMap<PathBuf, u64>> {
         self.built.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -210,6 +266,21 @@ impl MemoryCheckouts {
 }
 
 impl Checkouts for MemoryCheckouts {
+    type Index = MemoryIndex;
+
+    async fn index(&self, path: &Path) -> Result<MemoryIndex, TrackedFilesError> {
+        if self.at(path).is_none() {
+            let reason = "no worktree is there".to_owned();
+            return Err(TrackedFilesError { reason });
+        }
+        let tracked = self.tracked.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(MemoryIndex {
+            path: path.into(),
+            tracked: Arc::clone(&self.tracked),
+            told: tracked.changes,
+        })
+    }
+
     async fn find(&self, directory: &Path, _: &[PathBuf]) -> FoundCheckouts {
         let mut worktrees = self.worktrees().clone();
         worktrees.retain(|worktree| worktree.path.starts_with(directory));

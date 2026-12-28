@@ -78,6 +78,16 @@ const SEEDS: [Seed; 5] = [
     },
 ];
 
+/// The files that git tracks in each seeded worktree.
+const TRACKED: [&str; 6] = [
+    ".gitignore",
+    "Cargo.toml",
+    "README.md",
+    "docs/guide.md",
+    "src/lib.rs",
+    "src/login/session.rs",
+];
+
 /// The configured project that the worktrees in no project are in, and its directory.
 const CONFIGURED_PROJECT: (&str, &str) = ("acme/gadgets", "/dev/gadgets");
 
@@ -159,6 +169,9 @@ impl DevWorkspaces {
         let checkouts = MemoryCheckouts::holding(SEEDS.iter().map(Seed::worktree).chain(outside));
         for (seed, bytes) in SEEDS.iter().zip([7_516_192_768, 1_288_490_189]) {
             checkouts.build_in(seed.worktree().path, bytes);
+        }
+        for seed in &SEEDS {
+            checkouts.track(seed.worktree().path, TRACKED.map(PathBuf::from));
         }
         Self {
             archive,

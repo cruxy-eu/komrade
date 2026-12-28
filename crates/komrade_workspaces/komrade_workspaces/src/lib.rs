@@ -31,6 +31,7 @@
 
 mod contracts;
 mod discovered;
+mod files;
 mod item;
 #[cfg(feature = "memory")]
 mod memory;
@@ -55,9 +56,12 @@ pub use discovered::{
     Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,
     OutsideWorktree, WorktreeKind,
 };
+pub use files::{BYTES_LISTED, FILES_LISTED, TrackedFiles, TrackedFilesError, WorktreeIndex};
 pub use item::{AskForge, ForgeItem, ForgeItems, IssueState, ItemKind, LookedUp, PullRequestState};
 #[cfg(feature = "memory")]
-pub use memory::{MemoryCheckouts, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores};
+pub use memory::{
+    MemoryCheckouts, MemoryIndex, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores,
+};
 pub use naming::{BranchNaming, PromptWords};
 pub use tree::{
     Contents, Folder, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,

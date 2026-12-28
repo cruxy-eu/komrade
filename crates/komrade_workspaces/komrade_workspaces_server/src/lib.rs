@@ -17,6 +17,8 @@
 //! It measures the [build directories](BuildDirectories) of the worktrees in a project while a client follows them,
 //! one worktree after another, and cleans those of one when a client asks: neither holds up a request.
 //!
+//! It reads which files git tracks in a worktree while a client follows them, and again each time its index was written.
+//!
 //! Each time the tree is another one, it publishes what is, each part under the next revision, before the request that
 //! made it so is answered.
 //!
@@ -24,13 +26,16 @@
 //! |---|---|
 //! | [`WorkspacesContext`] | The parts the workspaces are handed: their stores, the worktrees of this machine, how branches are named, and how often it is searched. |
 //! | [`WorkspacesServer`] | The handle of the task: what the control server mounts. |
+//! | [`WorktreeFilesServer`] | The files of each worktree, as a subject: mounted next to it. |
 //! | [`WorkspacesEvents`] | What the workspaces tell without being asked, for the daemon to put on its bus. |
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it runs a task and its channels on Tokio.
-//! The mapping to the wire, and which failures of a search are new and what is measured next, are sans-IO code.
+//! The mapping to the wire, and which failures of a search are new, and what is measured and read next, are
+//! sans-IO code.
 
+mod files;
 mod sizes;
 mod unread;
 mod wire;
@@ -57,18 +62,19 @@ use komrade_workspaces::{
     LookedUp, MadeWorktree, MergedAt, Merges, Occupants, Output, OutsideProjects,
     ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, TakeBackError,
     VacateError, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent,
-    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    WorktreeIndex, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_api::{
     AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
-    CleanBuildDirectories, CleanBuildDirectoriesError, Ended, ForgetWorkspace, Forgotten,
-    ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, RenameWorkspace,
-    StartWorkspace, Tree, TreeChange, WorkspacesOperation,
+    CleanBuildDirectories, CleanBuildDirectoriesError, Ended, FileList, FilesIn, ForgetWorkspace,
+    Forgotten, ListBranches, ProposeWorkspace, RemoveWorkspace, RemoveWorktree, RenameWorkspace,
+    StartWorkspace, Tree, TreeChange, WorkspacesOperation, WorktreeFiles,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::sizes::{Followed, Published, Sizes, worktrees_in};
+use crate::files::{Files, Found, ReadingId};
+use crate::sizes::{Followed, Published, Sizes, every_worktree_in};
 use crate::unread::Unread;
 use crate::wire::Asked;
 
@@ -136,7 +142,15 @@ pub struct WorkspacesServer {
     messages: mpsc::UnboundedSender<Message>,
     publisher: Arc<Publisher<TreeChange>>,
     sizes: Arc<SubjectPublisher<BuildDirectories>>,
+    files: Arc<SubjectPublisher<WorktreeFiles>>,
     followed: Arc<FollowedTree>,
+}
+
+/// The files of each worktree of the tree, read while somebody follows them. A clone reaches the same task.
+#[derive(Clone)]
+pub struct WorktreeFilesServer {
+    messages: mpsc::UnboundedSender<Message>,
+    publisher: Arc<SubjectPublisher<WorktreeFiles>>,
 }
 
 /// Whether somebody follows the tree, or what is made of it. The worktrees in no project are looked for only then, and
@@ -188,6 +202,11 @@ enum Message {
         Option<ProjectName>,
         oneshot::Sender<Option<Snapshot<BuildSizes>>>,
     ),
+    /// Whether anybody follows the files of the worktree at a path.
+    FilesFollowed(PathBuf, Followed),
+    Files(PathBuf, oneshot::Sender<Option<Snapshot<Arc<FileList>>>>),
+    /// What a reading of the worktree at a path found.
+    FilesFound(PathBuf, ReadingId, Found),
     LeftIn(
         ProjectName,
         oneshot::Sender<Result<BTreeSet<WorkspaceAddress>, LeftInError>>,
@@ -263,6 +282,7 @@ impl WorkspacesServer {
         let (emitted, events) = mpsc::unbounded_channel();
         let publisher = Arc::new(Publisher::new());
         let sizes = Arc::new(SubjectPublisher::new());
+        let files = Arc::new(SubjectPublisher::new());
         let followed = Arc::new(FollowedTree::default());
         let searches = Searches {
             messages: messages.downgrade(),
@@ -290,6 +310,10 @@ impl WorkspacesServer {
             publisher: Arc::clone(&publisher),
             sizes: Sizes::default(),
             sizes_publisher: Arc::clone(&sizes),
+            files: Files::default(),
+            files_publisher: Arc::clone(&files),
+            readings: BTreeMap::new(),
+            messages: messages.downgrade(),
             run: run_id,
             published: Tree::default(),
             revision: Revision::INITIAL,
@@ -301,6 +325,7 @@ impl WorkspacesServer {
                 messages,
                 publisher,
                 sizes,
+                files,
                 followed,
             },
             WorkspacesEvents { events },
@@ -315,11 +340,22 @@ impl WorkspacesServer {
         publisher.close();
         let sizes = Arc::new(SubjectPublisher::new());
         sizes.close();
+        let files = Arc::new(SubjectPublisher::new());
+        files.close();
         Self {
             messages,
             publisher,
             sizes,
+            files,
             followed: Arc::default(),
+        }
+    }
+
+    /// The files of each worktree, to mount as a subject.
+    pub fn files(&self) -> WorktreeFilesServer {
+        WorktreeFilesServer {
+            messages: self.messages.clone(),
+            publisher: Arc::clone(&self.files),
         }
     }
 
@@ -410,6 +446,41 @@ impl SubjectServer for WorkspacesServer {
     }
 }
 
+impl SubjectServer for WorktreeFilesServer {
+    type Subject = WorktreeFiles;
+
+    async fn snapshot(&self, name: &FilesIn) -> SubjectSnapshotResult<FileList> {
+        let (answer, answered) = oneshot::channel();
+        let asked = Message::Files(name.path.clone(), answer);
+        if self.messages.send(asked).is_err() {
+            return Err(SubjectSnapshotError::Unavailable.into());
+        }
+        match answered.await {
+            // It is copied here, and not on the task that every request waits for.
+            Ok(Some(Snapshot {
+                run,
+                revision,
+                state,
+            })) => Ok(Snapshot {
+                run,
+                revision,
+                state: Arc::unwrap_or_clone(state),
+            }),
+            Ok(None) => Err(SubjectSnapshotError::NotKnown.into()),
+            Err(_) => Err(SubjectSnapshotError::Unavailable.into()),
+        }
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<WorktreeFiles> {
+        &self.publisher
+    }
+
+    fn followers_changed(&self, name: &FilesIn, followers: usize) {
+        let followed = Message::FilesFollowed(name.path.clone(), Followed::by(followers));
+        let _ = self.messages.send(followed);
+    }
+}
+
 impl FeatureServer for WorkspacesServer {
     type Feature = komrade_workspaces_api::Workspaces;
 
@@ -471,6 +542,13 @@ struct Task<C, O, M, W> {
     /// What the build directories take, and what of it is to be measured.
     sizes: Sizes,
     sizes_publisher: Arc<SubjectPublisher<BuildDirectories>>,
+    /// The files of the worktrees that somebody follows.
+    files: Files,
+    files_publisher: Arc<SubjectPublisher<WorktreeFiles>>,
+    /// The task that reads each of those, which ends with this.
+    readings: BTreeMap<PathBuf, JoinSet<()>>,
+    /// What those tasks tell this one, which holds no handle of itself.
+    messages: mpsc::WeakUnboundedSender<Message>,
     run: RunId,
     /// The live state as it was last published.
     published: Tree,
@@ -492,6 +570,8 @@ where
         let _closing = self.publisher.close_on_drop();
         let sizes = Arc::clone(&self.sizes_publisher);
         let _closing_sizes = sizes.close_on_drop();
+        let files = Arc::clone(&self.files_publisher);
+        let _closing_files = files.close_on_drop();
         self.take(Input::ProjectsStated { projects });
         loop {
             tokio::select! {
@@ -542,6 +622,19 @@ where
                 self.take(Input::SearchDue);
                 self.sizes.measure_again();
                 self.measure_next();
+                let steps = self.files.read_again();
+                self.read(steps);
+            }
+            Message::FilesFollowed(path, followed) => {
+                let step = self.files.followed(&path, followed);
+                self.read(step);
+            }
+            Message::Files(path, answer) => {
+                let _ = answer.send(self.files.snapshot(&path, self.run));
+            }
+            Message::FilesFound(path, reading, found) => {
+                let change = self.files.found(&path, reading, found);
+                self.publish_files(change);
             }
             Message::LookedAt => self.take(Input::LookedAt),
             Message::SearchNow => self.take(Input::SearchNow),
@@ -584,11 +677,7 @@ where
 
     /// Cleans the build directories of the worktree at `path`, when the tree has it.
     fn clean(&mut self, path: PathBuf, reply: oneshot::Sender<Reply>) {
-        let mut projects = self.published.projects.iter();
-        let mut outside = self.published.outside.iter();
-        if !projects.any(|project| worktrees_in(&project.contents).contains(&path))
-            && !outside.any(|it| it.worktree.path == path)
-        {
+        if !every_worktree_in(&self.published).contains(&path) {
             let error = CleanBuildDirectoriesError::UnknownWorktree { path };
             let _ = reply.send(Reply::of::<CleanBuildDirectories>(Err(error)));
             return;
@@ -619,6 +708,42 @@ where
         for (project, revision, change) in changes {
             let name = BuildDirectoriesIn { project };
             self.sizes_publisher.publish(&name, revision, change);
+        }
+    }
+
+    /// Begins and ends readings as `steps` say.
+    fn read(&mut self, steps: impl IntoIterator<Item = files::Step>) {
+        for step in steps {
+            match step {
+                files::Step::Stop { path } => {
+                    self.readings.remove(&path);
+                }
+                files::Step::Read {
+                    path,
+                    reading,
+                    before,
+                } => {
+                    let context = Arc::clone(&self.context);
+                    let messages = self.messages.clone();
+                    let worktree = path.clone();
+                    let mut task = JoinSet::new();
+                    task.spawn(async move {
+                        let tell = |found| {
+                            let found = Message::FilesFound(worktree.clone(), reading, found);
+                            messages.upgrade().is_some_and(|it| it.send(found).is_ok())
+                        };
+                        read_files(context.checkouts(), &worktree, before, tell).await;
+                    });
+                    self.readings.insert(path, task);
+                }
+            }
+        }
+    }
+
+    fn publish_files(&self, changes: impl IntoIterator<Item = files::Published>) {
+        for (path, revision, change) in changes {
+            self.files_publisher
+                .publish(&FilesIn { path }, revision, change);
         }
     }
 
@@ -901,6 +1026,9 @@ where
             self.publisher.publish(self.revision, change);
         }
         let changes = self.sizes.listed(&now);
+        let (steps, files) = self.files.listed(every_worktree_in(&now));
+        self.read(steps);
+        self.publish_files(files);
         self.published = now;
         self.publish_sizes(changes);
         self.measure_next();
@@ -1127,4 +1255,30 @@ async fn remove(
         }
     }
     failed
+}
+
+/// Hands `tell` the files that git tracks in the worktree at `path` when they are others than `before`, now and each
+/// time its index was written, until nobody takes them.
+async fn read_files(
+    checkouts: &impl Checkouts,
+    path: &Path,
+    mut before: Arc<FileList>,
+    tell: impl Fn(Found) -> bool,
+) {
+    let mut index = match checkouts.index(path).await {
+        Ok(index) => index,
+        Err(error) => {
+            let now = Arc::new(wire::files(Err(error)));
+            Found::compared(&before, &now).map(tell);
+            return;
+        }
+    };
+    loop {
+        let now = Arc::new(wire::files(index.files().await));
+        if !Found::compared(&before, &now).is_none_or(&tell) {
+            return;
+        }
+        before = now;
+        index.changed().await;
+    }
 }

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File, TryLockError};
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +19,7 @@ use komrade_git::GitError;
 use komrade_git::command::run_git_at;
 use komrade_kernel::BranchName;
 
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 
 use crate::link_to;
 use crate::partial::hold_in;
@@ -93,17 +93,12 @@ pub(crate) struct CutOff {
 impl CutOff {
     /// The one at `path`, when something was begun with it there.
     pub(crate) fn at(path: &Path) -> Option<Self> {
-        let link = fs::read_to_string(path.join(".git")).ok()?;
-        let of_git = path.join(link.trim_end().strip_prefix("gitdir: ")?);
+        let of_git = known_as(path)?;
         let lock = fs::read_to_string(of_git.join("locked")).ok()?;
-        let begun = Begun::by(&lock)?;
-        let is_at = fs::read_to_string(of_git.join("gitdir")).ok()?;
-        let is_there = of_git.join(is_at.trim_end()).canonicalize().ok()?
-            == path.join(".git").canonicalize().ok()?;
-        is_there.then(|| Self {
+        Some(Self {
             path: path.into(),
             of_git,
-            begun,
+            begun: Begun::by(&lock)?,
             lock,
         })
     }
@@ -114,10 +109,17 @@ impl CutOff {
     }
 
     /// Begins the removal of the worktree at `path`, which is whole. One that somebody locked is refused.
-    pub(crate) fn begin_removal(clone: &Path, path: &Path) -> Result<Self> {
-        let target = as_text(path)?;
-        run_git_at(clone, &["worktree", "lock", "--reason", REMOVING, target]).map_err(as_io)?;
-        Self::at(path).ok_or_else(|| Error::other("git did not lock it"))
+    ///
+    /// The lock is there with its reason or not at all. `git worktree lock` makes the file first and writes the reason
+    /// after that: cut off in between, it leaves a lock without a reason, which is what somebody's looks like.
+    pub(crate) fn begin_removal(path: &Path) -> Result<Self> {
+        let of_git = known_as(path).ok_or_else(|| Error::other("git does not know it"))?;
+        let mut lock = NamedTempFile::new_in(&of_git)?;
+        writeln!(lock, "{REMOVING}")?;
+        lock.as_file().sync_all()?;
+        lock.persist_noclobber(of_git.join("locked"))
+            .map_err(|refused| Error::other(format!("it is not locked: {}", refused.error)))?;
+        Self::at(path).ok_or_else(|| Error::other("its lock went"))
     }
 
     pub(crate) fn begun(&self) -> Begun {
@@ -174,6 +176,16 @@ impl CutOff {
             .map(|_| ())
             .map_err(as_io)
     }
+}
+
+/// Where git keeps what it knows of the linked worktree at `path`, when it knows it there.
+fn known_as(path: &Path) -> Option<PathBuf> {
+    let link = fs::read_to_string(path.join(".git")).ok()?;
+    let of_git = path.join(link.trim_end().strip_prefix("gitdir: ")?);
+    let is_at = fs::read_to_string(of_git.join("gitdir")).ok()?;
+    let is_there = of_git.join(is_at.trim_end()).canonicalize().ok()?
+        == path.join(".git").canonicalize().ok()?;
+    is_there.then_some(of_git)
 }
 
 /// Whether somebody locked the worktree at `path`: git lets nobody remove it then.

@@ -848,6 +848,44 @@ Its state is what the build directories of each worktree take, together and each
 - **They are measured only while somebody follows**, so a client follows while I can see the sizes, and stops after.
 - **They are no part of the tree**, because measuring takes long and reads every build directory from the disk.
 
+### The live state of the files of a worktree
+
+`worktree-files` is a subject of `workspaces`, named by a worktree of the tree: `GET /api/workspaces/subjects/worktree-files/stream?path=/git/platform/main`.
+Its state is the files that git tracks there.
+A path that is no worktree of the tree is not known, so no client can have another directory read.
+One that the tree has a moment after it was asked for is read from then on.
+
+```json
+{ "files": "listed", "paths": ["Cargo.toml", "src/lib.rs"], "left_out": 0 }
+```
+
+| `files` | Means |
+|---|---|
+| `reading` | They are being read for the first time. |
+| `listed` | These are the `paths` below the worktree, in the order of their bytes, and `left_out` says how many more there are. |
+| `unavailable` | They cannot be read, for the `reason` it says. |
+
+| Message | Says |
+|---|---|
+| `moved` | Which files are `added` and which are `gone` since the last list, and how many are `left_out` now. |
+| `stated` | The whole `list`, when it is not told by what came and went. |
+
+- **The index of git says which files there are**, so an ignored file is none.
+  *Assumed*: a file that I made is listed once it is added to git, and one that I deleted until git knows.
+  One that a sparse checkout leaves off the disk is listed too, because git tracks it.
+- **An index that is not there, or that is not whole, is `unavailable`**, and never a list without files.
+  git lists what is left of one that was cut off, so the daemon compares its checksum first.
+  It is read again when git writes it.
+- **The index is watched, and no working tree is.**
+  git replaces the index by renaming a new one to it, so what is watched is the directory it is in: for a linked worktree its own one in the git directory of the clone.
+  It is read while somebody follows, when it was written and git has settled for half a second, and with each search of the projects.
+- **It is one subject for each worktree**, not for each workspace: a worktree in no workspace has files too, and what changes in one repository sends nothing of another.
+- **A symbolic link is one file**, and is never followed.
+  *Assumed*: a submodule is not listed.
+- *Assumed*: **a worktree lists 100,000 files at most, and 8 MiB of paths**.
+  The first by path are listed, and the others are counted in `left_out`, as is a file whose path is no UTF-8: it takes none of the others with it.
+- **It says nothing of what is in a file.**
+
 ## The fleet on the control plane
 
 Every daemon mounts `fleet`.
@@ -932,7 +970,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, the projects, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `declare-project`, `change-project`, `remove-project`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
-| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
+| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |

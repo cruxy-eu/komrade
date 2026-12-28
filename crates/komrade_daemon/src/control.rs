@@ -260,8 +260,10 @@ impl Control {
         let not_mounted = || ControlError::NotMounted {
             feature: <Workspaces as komrade_control_api::Feature>::NAME,
         };
+        let files = workspaces.files();
         self.plane.mount(workspaces.clone()).or_raise(not_mounted)?;
         self.plane.mount_subject(workspaces).or_raise(not_mounted)?;
+        self.plane.mount_subject(files).or_raise(not_mounted)?;
         Ok(self)
     }
 

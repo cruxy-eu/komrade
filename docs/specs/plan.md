@@ -670,7 +670,9 @@ Delivers:
 
 - `Files` next to `Changed`: every file of the worktrees of the open workspace.
 
-Needs of the daemon: the files of a workspace, as git tracks them, as a subject of the feature `workspaces` that is worked out while a client looks.
+Built so far: the daemon's side, the subject [`worktree-files`](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree).
+
+Needs of the daemon: the files of each worktree, as git tracks them, as a subject of the feature `workspaces` that is worked out while a client looks.
 Depends on: H3.
 
 #### `[projects]` leaves

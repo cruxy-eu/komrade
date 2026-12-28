@@ -28,7 +28,7 @@ use komrade_workspaces_client::{
     Ended, Placement, ProjectStatus, Proposal, ProposeWorkspace, RemoveWorkspace, StartOn,
     StartWorkspace, StartWorkspaceError, Workspace, WorkspacesClient,
 };
-use komrade_workspaces_git::GitCheckouts;
+use komrade_workspaces_git::{GitCheckouts, GitIndex};
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -48,6 +48,12 @@ struct Disk {
 }
 
 impl Checkouts for Disk {
+    type Index = GitIndex;
+
+    async fn index(&self, path: &Path) -> Result<GitIndex, core::TrackedFilesError> {
+        GitCheckouts.index(path).await
+    }
+
     async fn find(&self, directory: &Path, projects: &[PathBuf]) -> FoundCheckouts {
         GitCheckouts.find(directory, projects).await
     }
