@@ -31,6 +31,8 @@ pub(super) struct Checking {
     pub(super) by: Writer,
     /// Why it is not known whether they read the mail of their workspace too.
     workspace_not_known: Option<String>,
+    /// Whether a session ended that read a question to their workspace is found in it, when it is known.
+    addresses: Option<AddressBook>,
     /// The workspace they are in, when no main session is known there. Its mailbox is looked at and handed to nobody.
     without_main: Option<Holder>,
     waits_for_main: Option<WaitsForMain>,
@@ -40,6 +42,7 @@ impl Checking {
     /// The mailboxes that they read, of those that were `loaded`, their own first. What is said of the others is kept
     /// here.
     pub(super) fn take(&mut self, mut loaded: Vec<LoadedMailbox>) -> Result<Mailboxes, CheckError> {
+        hand_on(&mut loaded, self.addresses.as_ref());
         let is_without_main = |it: &mut LoadedMailbox| match it {
             LoadedMailbox::Read(mailbox) => self.without_main.as_ref() == Some(mailbox.holder()),
             LoadedMailbox::Unreadable { .. } => false,
@@ -54,6 +57,18 @@ impl Checking {
             self.workspace_not_known = not_read;
         }
         Ok(mailboxes)
+    }
+}
+
+/// Has the questions in `loaded` be unread again that a main session of before left open, as `addresses` say.
+pub(super) fn hand_on(loaded: &mut [LoadedMailbox], addresses: Option<&AddressBook>) {
+    let Some(addresses) = addresses else {
+        return;
+    };
+    for mailbox in loaded {
+        if let LoadedMailbox::Read(mailbox) = mailbox {
+            addresses.hand_on(mailbox);
+        }
     }
 }
 
@@ -110,21 +125,26 @@ impl Mailboxes {
         unread.into_iter().map(|it| &it.message).collect()
     }
 
-    pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {
-        self.own.mark_read(messages);
+    pub(super) fn mark_read(mut self, messages: &[MessageId], by: &Writer) -> Vec<Mailbox> {
+        self.own.mark_read(messages, by);
         for mailbox in &mut self.of_workspace {
-            mailbox.mark_read(messages);
+            mailbox.mark_read(messages, by);
         }
         let mut all = vec![self.own];
         all.extend(self.of_workspace);
         all
     }
 
-    fn hand_over(mut self, request: RequestId, messages: Vec<MessageId>) -> Vec<Mailbox> {
+    fn hand_over(
+        mut self,
+        request: RequestId,
+        messages: Vec<MessageId>,
+        by: &Writer,
+    ) -> Vec<Mailbox> {
         for mailbox in &mut self.of_workspace {
-            mailbox.mark_read(&messages);
+            mailbox.mark_read(&messages, by);
         }
-        self.own.hand_over(request, messages);
+        self.own.hand_over(request, messages, by);
         let mut all = vec![self.own];
         all.extend(self.of_workspace);
         all
@@ -297,7 +317,7 @@ impl WalkieTalkie {
         }
         let changes = MailChanges {
             sent: None,
-            mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids),
+            mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids, &checking.by),
         };
         Step::Save(
             Box::new(Stage::KeepRead {
@@ -330,6 +350,8 @@ pub(super) struct Looks {
     pub(super) holders: Vec<Holder>,
     /// As in [`Checking`].
     pub(super) workspace_not_known: Option<String>,
+    /// As in [`Checking`].
+    pub(super) addresses: Option<AddressBook>,
     /// As in [`Checking`]. It is none of the `holders`.
     without_main: Option<Holder>,
 }
@@ -344,7 +366,7 @@ pub(super) fn looks(
     })?;
     let by = writer(actor);
     // A session proves its own address, so it has its own mail whatever else is not known.
-    let (holders, workspace_not_known, without_main) = match addresses {
+    let (holders, workspace_not_known, without_main) = match &addresses {
         Ok(addresses) => {
             let reads = addresses.read_by(&by);
             match addresses.without_main(actor) {
@@ -352,13 +374,14 @@ pub(super) fn looks(
                 Err(reason) => (reads.holders, Some(reason), None),
             }
         }
-        Err(error) => (vec![Holder::from(&by)], Some(error.reason), None),
+        Err(error) => (vec![Holder::from(&by)], Some(error.reason.clone()), None),
     };
     Ok(Looks {
         address,
         by,
         holders,
         workspace_not_known,
+        addresses: addresses.ok(),
         without_main,
     })
 }
@@ -373,6 +396,7 @@ pub(super) fn begin_check(
         by,
         mut holders,
         workspace_not_known,
+        addresses,
         without_main,
     } = match looks(&actor, addresses) {
         Ok(looks) => looks,
@@ -384,6 +408,7 @@ pub(super) fn begin_check(
         address,
         by,
         workspace_not_known,
+        addresses,
         without_main,
         waits_for_main: None,
     };
@@ -396,14 +421,22 @@ pub(super) fn begin_look(
     addresses: Result<AddressBook, AddressesError>,
     sought: Sought,
 ) -> Step {
-    let Looks { by, holders, .. } = match looks(&actor, addresses) {
+    let Looks {
+        by,
+        holders,
+        addresses,
+        ..
+    } = match looks(&actor, addresses) {
         Ok(looks) => looks,
         Err(refused) => return Step::done(Answer::LookedFor(Err(refused))),
     };
     match sought {
         Sought::Unread => {
             let of = MailOf::Holders(holders);
-            Step::Load(Box::new(Stage::ToLook { by }), Wanted::Mailboxes { of })
+            Step::Load(
+                Box::new(Stage::ToLook { by, addresses }),
+                Wanted::Mailboxes { of },
+            )
         }
         Sought::AnswersTo(question) => {
             let wanted = safehouse_of(&question, &by);

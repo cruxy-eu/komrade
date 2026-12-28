@@ -8,7 +8,7 @@ use komrade_kernel::{
     WorkspaceAddress, WorkspaceName,
 };
 
-use crate::mailbox::{Entry, Wants};
+use crate::mailbox::{Entry, Mailbox, Wants};
 use crate::message::{Holder, Reader, Writer};
 use crate::requests::{Actor, Reaches};
 
@@ -503,6 +503,29 @@ impl AddressBook {
         match entry.wants {
             Wants::AnAnswer => !self.is_gone(&entry.by, &entry.from),
             Wants::Action | Wants::Nothing => entry.waits(),
+        }
+    }
+
+    /// Has the next main session of a workspace be handed the questions that one before read and did not answer before it
+    /// ended. Of one that goes on nothing comes again, and nothing of a workspace that ended, which nobody reads.
+    pub(crate) fn hand_on(&self, mailbox: &mut Mailbox) {
+        let holder = mailbox.holder();
+        if !matches!(holder, Holder::Workspace { .. }) || self.address_of(holder).is_none() {
+            return;
+        }
+        mailbox.hand_on(|question, reader| self.has_ended(reader) && self.waits(question));
+    }
+
+    /// Whether `reader` is a session that ended. The one that read the mail of a workspace is among those of it, while it
+    /// is there.
+    fn has_ended(&self, reader: &Writer) -> bool {
+        match reader {
+            Writer::Me => false,
+            Writer::Session { id } => {
+                self.session(id).is_none()
+                    && !self.without_address.contains(id)
+                    && !self.not_read.contains(id)
+            }
         }
     }
 

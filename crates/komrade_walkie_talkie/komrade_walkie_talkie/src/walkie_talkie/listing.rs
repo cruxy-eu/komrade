@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
+use super::checking::hand_on;
 use super::sending::workspace_of;
 use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
@@ -42,7 +43,11 @@ pub(super) struct Listing {
 
 impl Listing {
     /// The mailboxes that were `loaded`, but a damaged one of the workspace of whoever lists their own: that one is said.
-    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Vec<Mailbox>, ListError> {
+    pub(super) fn take(
+        &mut self,
+        mut loaded: Vec<LoadedMailbox>,
+    ) -> Result<Vec<Mailbox>, ListError> {
+        hand_on(&mut loaded, self.addresses.as_ref());
         let mut mailboxes = Vec::new();
         for (at, mailbox) in loaded.into_iter().enumerate() {
             match (mailbox, &mut self.of) {

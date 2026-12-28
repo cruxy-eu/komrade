@@ -26,7 +26,9 @@ use crate::requests::{
 };
 use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
-use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_answers};
+use checking::{
+    Checking, Handing, Mailboxes, begin_check, begin_look, hand_on, looked, looked_for_answers,
+};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
@@ -278,6 +280,7 @@ enum Stage {
     },
     ToLook {
         by: Writer,
+        addresses: Option<AddressBook>,
     },
     ToLookForAnswers {
         question: MessageId,
@@ -528,7 +531,8 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.delivered(delivering, mailboxes, give, messages, now),
-            (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
+            (Stage::ToLook { by, addresses }, Loaded::Mailboxes(mut mailboxes)) => {
+                hand_on(&mut mailboxes, addresses.as_ref());
                 let given = match &by {
                     Writer::Me => None,
                     Writer::Session { id } => self.given.get(id),

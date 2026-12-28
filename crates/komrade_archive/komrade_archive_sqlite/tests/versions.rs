@@ -10,7 +10,7 @@ use komrade_fleet::{FleetStores, PollingChoice, PollingStore};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 use komrade_session::{Session, SessionStore, SessionStores};
 use komrade_session_files::read_left_in;
-use komrade_walkie_talkie::{Holder, MailStore, MailStores, Mailbox};
+use komrade_walkie_talkie::{self as mail, Holder, MailStore, MailStores, Mailbox, Writer};
 use komrade_workspaces::{
     ForgottenClone, LayoutStore, PaneLayout, WorkspaceStore, WorkspaceStores,
 };
@@ -874,4 +874,43 @@ async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
     assert_eq!(data.copies(), [data.file("backups/archive-schema-7.db")]);
     let kept = number(&data.copies()[0], "SELECT COUNT(*) FROM mail_messages").await;
     assert_eq!(kept, 3, "the copy has them");
+}
+
+#[tokio::test]
+async fn a_question_of_version_8_says_who_read_it_and_one_to_a_workspace_comes_again() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    let of_version_8 = [
+        r#"INSERT INTO mailboxes (holder, mailbox) VALUES
+            ('me', '{"entries":[{"message":"msg-7f3a9c-1","safehouse":"sh-7f3a9c-1","from":"claude@kp/api","by":"session:a1b2c3d4","position":1,"read":"read","wants":"an-answer"}],"checks":[]}'),
+            ('session:0c7e55aa', '{"entries":[{"message":"msg-7f3a9c-2","safehouse":"sh-7f3a9c-2","from":"claude@kp/api","by":"session:a1b2c3d4","position":2,"read":"read","wants":"an-answer"},{"message":"msg-7f3a9c-3","safehouse":"sh-7f3a9c-3","from":"claude@kp/api","by":"session:a1b2c3d4","position":3,"read":"unread","wants":"nothing"}],"checks":[]}'),
+            ('workspace:kp/main', '{"entries":[{"message":"msg-7f3a9c-4","safehouse":"sh-7f3a9c-4","from":"claude@kp/api","by":"session:a1b2c3d4","position":4,"read":"read","wants":"an-answer"}],"checks":[]}')"#,
+        "PRAGMA user_version = 8",
+    ];
+    write_to_the_file(&data.file("archive.db"), &of_version_8).await;
+
+    let archive = data.open().await.expect("the archive opens");
+
+    let session = Writer::Session {
+        id: "0c7e55aa".into(),
+    };
+    let workspace = Holder::Workspace {
+        address: "kp/main".parse().expect("an address"),
+        placed_at: None,
+    };
+    for (holder, reads) in [
+        (Holder::Me, vec![mail::Read::Read { by: Writer::Me }]),
+        (
+            Holder::from(&session),
+            vec![mail::Read::Read { by: session }, mail::Read::Unread],
+        ),
+        (workspace, vec![mail::Read::Unread]),
+    ] {
+        let mailbox = archive.mail().mailbox(&holder).await.expect("it is read");
+        let found: Vec<_> = (mailbox.entries().iter())
+            .map(|it| it.read.clone())
+            .collect();
+        assert_eq!(found, reads, "{holder}");
+    }
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-8.db")]);
 }

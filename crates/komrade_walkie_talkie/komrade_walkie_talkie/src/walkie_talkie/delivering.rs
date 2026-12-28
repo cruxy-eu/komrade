@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
-use super::checking::{Looks, Mailboxes, characters_of, looks, mailboxes_of};
+use super::checking::{Looks, Mailboxes, characters_of, hand_on, looks, mailboxes_of};
 use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
@@ -39,6 +39,8 @@ pub(super) struct Delivering {
     address: Address,
     holders: Vec<Holder>,
     workspace_not_known: Option<String>,
+    /// Those that the `addresses` name, when they are known.
+    book: Option<AddressBook>,
 }
 
 fn refused(error: DeliveryError) -> Step {
@@ -61,6 +63,7 @@ pub(super) fn begin_delivery(
         by,
         holders,
         workspace_not_known,
+        addresses: book,
         ..
     } = looks;
     let Writer::Session { id: session } = by else {
@@ -79,6 +82,7 @@ pub(super) fn begin_delivery(
         address,
         holders,
         workspace_not_known,
+        book,
     };
     let stage = Stage::ToDeliver(delivering);
     Step::Load(Box::new(stage), Wanted::Mailboxes { of })
@@ -122,12 +126,13 @@ impl WalkieTalkie {
     pub(super) fn deliver(
         &mut self,
         mut delivering: Delivering,
-        loaded: Vec<LoadedMailbox>,
+        mut loaded: Vec<LoadedMailbox>,
         now: DateTime<Utc>,
     ) -> Step {
         let by = Writer::Session {
             id: delivering.session.clone(),
         };
+        hand_on(&mut loaded, delivering.book.as_ref());
         let mailboxes = match mailboxes_of(&by, loaded) {
             Ok((mailboxes, not_read)) => {
                 delivering.workspace_not_known = not_read.or(delivering.workspace_not_known);
@@ -229,9 +234,12 @@ impl WalkieTalkie {
             self.remember_nothing(&delivering, leaves);
             return Step::done(Answer::Delivered(Ok(delivery)));
         }
+        let by = Writer::Session {
+            id: delivering.session.clone(),
+        };
         let changes = MailChanges {
             sent: None,
-            mailboxes: mailboxes.mark_read(&read),
+            mailboxes: mailboxes.mark_read(&read, &by),
         };
         let stage = Stage::KeepDelivered {
             delivering,

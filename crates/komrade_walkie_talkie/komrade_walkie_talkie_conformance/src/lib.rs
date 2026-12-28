@@ -91,6 +91,12 @@ fn writer(address: &str) -> Writer {
     Writer::Session { id: address.into() }
 }
 
+fn read_by(address: &str) -> Read {
+    Read::Read {
+        by: writer(address),
+    }
+}
+
 /// Whoever is at `address` in these checks.
 fn holder(address: &str) -> Holder {
     Holder::from(&writer(address))
@@ -336,7 +342,7 @@ async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
         ME,
         vec![
             entry(&one, Read::Unread, Wants::Action),
-            entry(&two, Read::Read, Wants::AnAnswer),
+            entry(&two, read_by(MAIN), Wants::AnAnswer),
         ],
         vec![Handed {
             request: request(7),
@@ -596,7 +602,7 @@ async fn a_reply_is_kept_with_both_mailboxes_or_not_at_all<T: StoreUnderTest>() 
     let under_test = T::new().await;
     let store = under_test.store();
     let asked = message(1, API, MAIN, None);
-    let waits = vec![entry(&asked, Read::Read, Wants::AnAnswer)];
+    let waits = vec![entry(&asked, read_by(API), Wants::AnAnswer)];
     let waits = Mailbox::kept(holder(MAIN), waits, Vec::new()).expect("a mailbox");
     let question = MailChanges {
         mailboxes: vec![waits.clone()],

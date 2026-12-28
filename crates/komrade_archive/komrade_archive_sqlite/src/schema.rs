@@ -82,6 +82,18 @@ pub(crate) const STEPS: &[Step] = &[
             WORKSPACES_FORGOTTEN_PLACED_AT,
         ],
     },
+    Step {
+        version: 9,
+        // A question that was read says by whom now. In my mailbox and in that of a session it is whoever has it. Which
+        // session read one to a workspace was not kept, so that one is unread again, and comes once more.
+        statements: &[
+            r#"UPDATE mailboxes SET mailbox = replace(mailbox, '"read":"read"', '"read":"unread"')
+                WHERE holder LIKE 'workspace:%'"#,
+            r#"UPDATE mailboxes
+                SET mailbox = replace(mailbox, '"read":"read"', '"read":{"read":{"by":"' || holder || '"}}')
+                WHERE holder NOT LIKE 'workspace:%'"#,
+        ],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

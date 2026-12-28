@@ -38,7 +38,10 @@ struct KeptEntry {
 #[serde(rename_all = "kebab-case")]
 enum KeptRead {
     Unread,
-    Read,
+    /// Whoever read it, as [`KeptEntry::by`].
+    Read {
+        by: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,9 +66,11 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
         from: entry.from.clone(),
         by: write_writer(&entry.by),
         position: entry.position,
-        read: match entry.read {
+        read: match &entry.read {
             Read::Unread => KeptRead::Unread,
-            Read::Read => KeptRead::Read,
+            Read::Read { by } => KeptRead::Read {
+                by: write_writer(by),
+            },
         },
         wants: match entry.wants {
             Wants::Nothing => KeptWants::Nothing,
@@ -99,7 +104,9 @@ pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailbo
             position: entry.position,
             read: match entry.read {
                 KeptRead::Unread => Read::Unread,
-                KeptRead::Read => Read::Read,
+                KeptRead::Read { by } => Read::Read {
+                    by: read_writer(&by)?,
+                },
             },
             wants: match entry.wants {
                 KeptWants::Nothing => Wants::Nothing,
@@ -135,7 +142,8 @@ mod tests {
 
     const DOCUMENT: &str = concat!(
         r#"{"entries":[{"message":"msg-7f3a9c-813","safehouse":"sh-7f3a9c-813","#,
-        r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":813,"read":"read","wants":"an-answer"},"#,
+        r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":813,"#,
+        r#""read":{"read":{"by":"session:0c7e55aa"}},"wants":"an-answer"},"#,
         r#"{"message":"msg-7f3a9c-815","safehouse":"sh-7f3a9c-815","#,
         r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":815,"read":"unread","wants":"action"}],"#,
         r#""checks":[{"request":"r-0d4f7b12","messages":["msg-7f3a9c-813"]}]}"#
@@ -155,7 +163,15 @@ mod tests {
             wants,
         };
         let entries = vec![
-            entry(813, Read::Read, Wants::AnAnswer),
+            entry(
+                813,
+                Read::Read {
+                    by: Writer::Session {
+                        id: "0c7e55aa".into(),
+                    },
+                },
+                Wants::AnAnswer,
+            ),
             entry(815, Read::Unread, Wants::Action),
         ];
         let checks = vec![Handed {

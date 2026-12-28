@@ -8,10 +8,13 @@ use crate::message::{Holder, Writer};
 use crate::text::RequestId;
 
 /// Whether the recipient was handed a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Read {
     Unread,
-    Read,
+    /// By whom it was read: several sessions read the mail of a workspace, one after the other.
+    Read {
+        by: Writer,
+    },
 }
 
 /// What a message wants of its recipient but to be read.
@@ -166,18 +169,29 @@ impl Mailbox {
         self.entries.retain(Entry::is_left);
     }
 
-    /// Marks `messages` read, which `request` was handed. Some may be in another mailbox that its holder reads.
-    pub(crate) fn hand_over(&mut self, request: RequestId, messages: Vec<MessageId>) {
-        self.mark_read(&messages);
+    /// Has a question be unread again when whoever read it left it, as `is_left` says of it and of them.
+    pub(crate) fn hand_on(&mut self, is_left: impl Fn(&Entry, &Writer) -> bool) {
+        for entry in &mut self.entries {
+            if let Read::Read { by } = &entry.read
+                && is_left(entry, by)
+            {
+                entry.read = Read::Unread;
+            }
+        }
+    }
+
+    /// Marks `messages` read `by` whoever was handed them for `request`. Some may be in another mailbox that they read.
+    pub(crate) fn hand_over(&mut self, request: RequestId, messages: Vec<MessageId>, by: &Writer) {
+        self.mark_read(&messages, by);
         self.remember(Handed { request, messages });
     }
 
-    /// Marks those of `messages` read that are in this one.
-    pub(crate) fn mark_read(&mut self, messages: &[MessageId]) {
+    /// Marks those of `messages` read `by` somebody that are in this one.
+    pub(crate) fn mark_read(&mut self, messages: &[MessageId], by: &Writer) {
         let handed: BTreeSet<_> = messages.iter().collect();
         for entry in &mut self.entries {
-            if handed.contains(&entry.message) {
-                entry.read = Read::Read;
+            if entry.read == Read::Unread && handed.contains(&entry.message) {
+                entry.read = Read::Read { by: by.clone() };
             }
         }
         self.entries.retain(Entry::is_left);
@@ -209,6 +223,10 @@ mod tests {
         }
     }
 
+    fn read() -> Read {
+        Read::Read { by: Writer::Me }
+    }
+
     #[test]
     fn a_message_leaves_once_it_was_read_unless_it_waits_for_an_answer() {
         let entries = vec![
@@ -221,12 +239,12 @@ mod tests {
         let mut mailbox = Mailbox::kept(Holder::Me, entries, Vec::new()).unwrap();
         let request = RequestId::new("r-00000001").unwrap();
 
-        mailbox.hand_over(request.clone(), messages.clone());
+        mailbox.hand_over(request.clone(), messages.clone(), &Writer::Me);
 
         assert_eq!(
             mailbox.entries(),
             [
-                entry(2, Read::Read, Wants::AnAnswer),
+                entry(2, read(), Wants::AnAnswer),
                 entry(4, Read::Unread, Wants::Nothing)
             ]
         );
@@ -236,7 +254,7 @@ mod tests {
     #[test]
     fn a_question_that_is_closed_leaves_once_it_was_read() {
         let entries = vec![
-            entry(1, Read::Read, Wants::AnAnswer),
+            entry(1, read(), Wants::AnAnswer),
             entry(2, Read::Unread, Wants::AnAnswer),
             entry(3, Read::Unread, Wants::Action),
         ];
@@ -262,7 +280,7 @@ mod tests {
         let mut mailbox = Mailbox::empty(Holder::Me);
 
         for number in 0..9 {
-            mailbox.hand_over(request(number), Vec::new());
+            mailbox.hand_over(request(number), Vec::new(), &Writer::Me);
         }
 
         assert_eq!(mailbox.handed_to(&request(0)), None);
@@ -271,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_mailbox_holds_no_message_that_is_done_and_none_out_of_order() {
-        let read = entry(1, Read::Read, Wants::Action);
+        let read = entry(1, read(), Wants::Action);
         assert_eq!(
             Mailbox::kept(Holder::Me, vec![read.clone()], Vec::new()),
             Err(MailboxError::Done {
@@ -295,16 +313,13 @@ mod tests {
         let waits = [
             (Read::Unread, Wants::Nothing, false),
             (Read::Unread, Wants::Action, true),
-            (Read::Read, Wants::Action, false),
+            (read(), Wants::Action, false),
             (Read::Unread, Wants::AnAnswer, true),
-            (Read::Read, Wants::AnAnswer, true),
+            (read(), Wants::AnAnswer, true),
         ];
         for (read, wants, expected) in waits {
-            assert_eq!(
-                entry(1, read, wants).waits(),
-                expected,
-                "{read:?} {wants:?}"
-            );
+            let entry = entry(1, read, wants);
+            assert_eq!(entry.waits(), expected, "{entry:?}");
         }
     }
 }
