@@ -16,7 +16,7 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, WorkspaceEnd,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, Failure, Focus, KeyLine, LayoutAnswer, LayoutMessage,
@@ -342,6 +342,8 @@ pub enum Effect {
     },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
+    /// Scroll what the question whether a workspace ends says above its answers.
+    ScrollQuestion(Toward),
 }
 
 /// What a feature said happened.
@@ -445,6 +447,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         })],
         Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
+        Event::Inbox(InboxEvent::QuestionScrolled(toward)) => {
+            vec![Routed::Task(Effect::ScrollQuestion(toward))]
+        }
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
@@ -1377,6 +1382,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
     match command {
         Command::Shell(ShellCommand::Menu(command)) => command.repeats(),
         Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
+        Command::Inbox(InboxCommand::InTheQuestion(command)) => command.repeats(),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
@@ -1464,6 +1470,10 @@ pub mod fixtures {
         Unanswered,
         /// It holds work, for as long as I did not agree to lose that.
         HoldsWork,
+        /// It holds work at more paths than a low window shows.
+        HoldsMuch,
+        /// It holds work, and at all those paths once I agreed to lose the first.
+        HoldsMore,
     }
 
     impl Ending {
@@ -1476,30 +1486,46 @@ pub mod fixtures {
                 only_tagged: 0,
                 merged,
             };
+            let nested = |name: &str| NestedRepository {
+                path: format!("/work/platform/0.19/fix-links/widgets/.claude/worktrees/{name}")
+                    .into(),
+                work: NestedWork::Read {
+                    uncommitted: 0,
+                    unpushed: 1,
+                    only_tagged: 0,
+                },
+            };
+            let names: &[&str] = match self {
+                Self::Nothing => {
+                    return Some(EndOutcome::Failed(nothing("no workspace ends")));
+                }
+                Self::Unanswered => return None,
+                Self::HoldsWork | Self::HoldsMore => &["retry"],
+                Self::HoldsMuch => &[
+                    "retry", "backoff", "limits", "parser", "offsets", "batches", "timeouts",
+                    "headers", "schemas", "metrics",
+                ],
+            };
+            Some(EndOutcome::Holds(Box::new(ToGiveUp {
+                work: vec![
+                    work(
+                        "/work/platform/0.19/fix-links/widgets",
+                        3,
+                        2,
+                        Some(MergedAt::NoForge),
+                    ),
+                    work("/work/platform/0.19/fix-links/gadgets", 1, 0, None),
+                ],
+                nested: names.iter().map(|name| nested(name)).collect(),
+                ..ToGiveUp::default()
+            })))
+        }
+
+        /// What comes of asking once more.
+        fn next(self) -> Self {
             match self {
-                Self::Nothing => Some(EndOutcome::Failed(nothing("no workspace ends"))),
-                Self::Unanswered => None,
-                Self::HoldsWork => Some(EndOutcome::Holds(Box::new(ToGiveUp {
-                    work: vec![
-                        work(
-                            "/work/platform/0.19/fix-links/widgets",
-                            3,
-                            2,
-                            Some(MergedAt::NoForge),
-                        ),
-                        work("/work/platform/0.19/fix-links/gadgets", 1, 0, None),
-                    ],
-                    nested: vec![NestedRepository {
-                        path: "/work/platform/0.19/fix-links/widgets/.claude/worktrees/retry"
-                            .into(),
-                        work: NestedWork::Read {
-                            uncommitted: 0,
-                            unpushed: 1,
-                            only_tagged: 0,
-                        },
-                    }],
-                    ..ToGiveUp::default()
-                }))),
+                Self::HoldsMore => Self::HoldsMuch,
+                other => other,
             }
         }
     }
@@ -1661,7 +1687,7 @@ pub mod fixtures {
             }
         }
 
-        fn answer(&self, effect: Effect) -> Option<Input> {
+        fn answer(&mut self, effect: Effect) -> Option<Input> {
             use komrade_hq_start::fixtures;
             match effect {
                 Effect::AdoptWorktree { row, .. } => {
@@ -1670,6 +1696,7 @@ pub mod fixtures {
                 }
                 Effect::EndWorkspace { workspace, .. } => {
                     let outcome = self.ending.outcome()?;
+                    self.ending = self.ending.next();
                     Some(Input::WorkspaceEnded { workspace, outcome })
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {

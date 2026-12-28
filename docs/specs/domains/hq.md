@@ -234,6 +234,7 @@ It takes no room, so nothing moves when it comes or goes, and it takes no keys.
   An older failure waits, and comes back when there is room.
 - **A toast about the same thing takes the place of the old one.**
 - **What went well needs none**: I see it happen.
+  The end of a workspace whose question I closed has one, which goes by itself as a warning does.
 
 The shell holds the toasts, and any feature can say one, as an event.
 Today the adoption of a worktree alone does.
@@ -453,11 +454,18 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
 - **What would be lost is asked about once more**, with every path that the daemon named and what is there: files that are not committed, commits on no remote, another repository.
   Nothing went by then, and no session ended.
   The first question cannot say it: only the daemon knows what a workspace holds, and says so when it is asked to end it.
+  The question says at how many paths, and so does its answer: "Remove and lose all 12".
+- **`↑` and `↓` scroll what stands above the answers**, and `⇥` goes to the other answer.
+  The title and the answers stay in sight in a low window, and a shade and a bar show that there is more.
 - **HQ looks again after the second yes**, and asks once more when there is more than it listed.
+  It says then that more came, and what is new is marked and stands first.
   I agree to the listed paths alone.
 - **The dialog says that it runs**, and closes when the workspace ended.
-  When I close it before that, the end goes on.
-  When work would be lost by then, nothing goes, and a [toast](#toasts) says so.
+  When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
+  After the first yes I agreed to lose nothing: when it holds work, nothing goes, and a toast says so.
+  After the second yes what I agreed to lose goes, and nothing does when more came since.
+- **`⌘Q` right after the second yes leaves the workspace**: HQ looks again first, and is gone before it asks for the end.
+- **The tabs of a workspace that ended go as those of any other that [leaves the list](#terminal-panes)**: HQ lets go of its terminals, and the keys go to the list.
 - **A toast says why a workspace did not end**, or that it is not known, and what stays of one that ended.
 - *Assumed*: **the commands are offered for the clone of a project too**, which [is refused](workspaces.md#the-primary-workspace) with why: the list does not know which workspace is a clone.
 

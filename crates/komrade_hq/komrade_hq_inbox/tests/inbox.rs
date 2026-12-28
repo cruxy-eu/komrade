@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdditionOutcome, AdoptionOutcome, Answer, Asked, COMMANDS, ChangedIn, ChecksMark,
+    AdditionOutcome, AdoptionOutcome, Answer, Asked, COMMANDS, Came, ChangedIn, ChecksMark,
     DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
     HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
     LEFT_OUT, LeftOut, LineView, QuestionCommand, RowIcon, SearchView, SelectedRow,
-    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Within, WorkspaceEnd,
-    fixtures, words,
+    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, Within,
+    WorkspaceEnd, fixtures, words,
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
@@ -25,7 +25,9 @@ use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
     TerminalState,
 };
-use komrade_workspaces_api::{Consent, LeftBehind, ToGiveUp, WorkToLose};
+use komrade_workspaces_api::{
+    Consent, LeftBehind, NestedRepository, NestedWork, ToGiveUp, WorkToLose,
+};
 
 const WIDGETS: &str = "github.com/acme/widgets";
 const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
@@ -4410,6 +4412,15 @@ fn answer_i_am_at(inbox: &InboxState) -> Answer {
     question.answers[question.at].answer
 }
 
+/// The question starts at its first line, wherever the last one was scrolled to.
+fn at_its_top() -> InboxEvent {
+    InboxEvent::QuestionScrolled(Toward::Top)
+}
+
+fn opened() -> [InboxEvent; 2] {
+    [InboxEvent::QuestionOpened, at_its_top()]
+}
+
 fn came_of_ending(inbox: &mut InboxState, outcome: EndOutcome) -> Vec<InboxEvent> {
     let workspace = "platform/0.19/links".parse().unwrap();
     let ended = InboxInput::WorkspaceEnded { workspace, outcome };
@@ -4453,7 +4464,7 @@ fn enter_in_the_question_whether_a_workspace_ends_keeps_it() {
     for end in [WorkspaceEnd::Archive, WorkspaceEnd::Remove] {
         let mut inbox = holding_links_with_a_session();
 
-        assert_eq!(ask_to(&mut inbox, end), [InboxEvent::QuestionOpened]);
+        assert_eq!(ask_to(&mut inbox, end), opened());
         let question = inbox.question().expect("it is open");
         assert_eq!(question.sessions.len(), 1, "what ends with it is named");
         assert_eq!(question.sessions[0].name, "claude");
@@ -4487,7 +4498,7 @@ fn what_would_be_lost_is_listed_and_goes_only_after_a_second_yes_that_looks_agai
     press(&mut inbox, "tab");
     press(&mut inbox, "enter");
 
-    assert_eq!(came_of_ending(&mut inbox, holds(2)), []);
+    assert_eq!(came_of_ending(&mut inbox, holds(2)), [at_its_top()]);
     assert_eq!(answer_i_am_at(&inbox), Answer::Close);
     let held = inbox.question().expect("it is open").holds;
     assert_eq!(held[0].path, "/work/platform/0.19/links/gizmos");
@@ -4500,7 +4511,7 @@ fn what_would_be_lost_is_listed_and_goes_only_after_a_second_yes_that_looks_agai
     let looks_again = end_chosen(end, Consent::default());
     press(&mut inbox, "right");
     assert_eq!(press(&mut inbox, "enter"), [looks_again]);
-    assert_eq!(came_of_ending(&mut inbox, holds(3)), []);
+    assert_eq!(came_of_ending(&mut inbox, holds(3)), [at_its_top()]);
     assert_eq!(answer_i_am_at(&inbox), Answer::Close, "I am asked again");
 
     press(&mut inbox, "right");
@@ -4511,6 +4522,110 @@ fn what_would_be_lost_is_listed_and_goes_only_after_a_second_yes_that_looks_agai
         came_of_ending(&mut inbox, ended()),
         [InboxEvent::QuestionClosed]
     );
+}
+
+/// Asks to remove `links`, and says yes to it.
+fn agreed_to_remove(inbox: &mut InboxState) {
+    ask_to(inbox, WorkspaceEnd::Remove);
+    press(inbox, "tab");
+    press(inbox, "enter");
+}
+
+/// `work`, and a commit in another repository below it.
+fn and_another_repository(work: ToGiveUp) -> EndOutcome {
+    let nested = NestedRepository {
+        path: "/work/platform/0.19/links/gizmos/vendored".into(),
+        work: NestedWork::Read {
+            uncommitted: 0,
+            unpushed: 1,
+            only_tagged: 0,
+        },
+    };
+    EndOutcome::Holds(Box::new(ToGiveUp {
+        nested: vec![nested],
+        ..work
+    }))
+}
+
+#[test]
+fn what_came_since_i_agreed_is_said_and_marked_and_stands_first() {
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, holds(2));
+    let asked = inbox.question().expect("it asks what may be lost");
+    assert_eq!(
+        asked.loses.as_deref(),
+        Some("What would be lost, at 1 path")
+    );
+    assert_eq!(asked.answers[1].title, "Remove and lose this");
+    assert_eq!(asked.holds[0].came, Came::Before);
+
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    came_of_ending(&mut inbox, and_another_repository(work_of(2)));
+
+    let again = inbox.question().expect("it asks once more");
+    assert_ne!(again.says, asked.says);
+    assert!(again.says[0].starts_with("More came since you agreed"));
+    assert_eq!(
+        again.loses.as_deref(),
+        Some("What would be lost, at 2 paths, 1 new")
+    );
+    assert_eq!(again.answers[1].title, "Remove and lose all 2");
+    let held = again.holds.iter().map(|it| (it.path.as_str(), it.came));
+    assert_eq!(
+        held.collect::<Vec<_>>(),
+        [
+            ("/work/platform/0.19/links/gizmos/vendored", Came::Since),
+            ("/work/platform/0.19/links/gizmos", Came::Before),
+        ]
+    );
+}
+
+#[test]
+fn what_comes_after_hq_sent_my_consent_is_marked_too() {
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, holds(2));
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    let consent = end_chosen(WorkspaceEnd::Remove, work_of(2).consent());
+    assert_eq!(came_of_ending(&mut inbox, holds(2)), [consent]);
+
+    came_of_ending(&mut inbox, and_another_repository(work_of(2)));
+
+    let question = inbox.question().expect("it asks once more");
+    assert_eq!(question.holds[0].came, Came::Since);
+    assert_eq!(question.holds[1].came, Came::Before);
+}
+
+#[test]
+fn the_arrows_scroll_the_question_and_leave_the_answer_i_am_at() {
+    let mut inbox = holding_links_with_a_session();
+    ask_to(&mut inbox, WorkspaceEnd::Remove);
+
+    for (key, toward) in [("down", Toward::Down), ("up", Toward::Up)] {
+        let scrolled = InboxEvent::QuestionScrolled(toward);
+        assert_eq!(press(&mut inbox, key), [scrolled]);
+        assert_eq!(answer_i_am_at(&inbox), Answer::Close);
+    }
+}
+
+#[test]
+fn what_i_agreed_to_lose_goes_when_i_close_the_question_after_the_second_yes() {
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, holds(2));
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    assert_eq!(press(&mut inbox, "escape"), [InboxEvent::QuestionClosed]);
+
+    let consent = end_chosen(WorkspaceEnd::Remove, work_of(2).consent());
+    assert_eq!(came_of_ending(&mut inbox, holds(2)), [consent]);
+
+    let toast = said(came_of_ending(&mut inbox, ended()));
+    assert_eq!(toast.tone, ToastTone::Done);
+    assert_eq!(toast.title, "platform/0.19/links is removed");
 }
 
 #[test]
@@ -4525,10 +4640,7 @@ fn work_that_turns_up_after_i_closed_the_question_opens_nothing_and_loses_nothin
 
     assert_eq!(toast.title, "platform/0.19/links was not removed");
     assert_eq!(inbox.question(), None);
-    assert_eq!(
-        ask_to(&mut inbox, WorkspaceEnd::Remove),
-        [InboxEvent::QuestionOpened]
-    );
+    assert_eq!(ask_to(&mut inbox, WorkspaceEnd::Remove), opened());
     let end = InboxCommand::InTheQuestion(QuestionCommand::ChooseAnswer(Answer::End));
     let again = command(&mut inbox, end);
     assert_eq!(again[0], InboxEvent::Unsay(toast.about));

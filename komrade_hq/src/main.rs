@@ -46,7 +46,7 @@ mod mac {
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = adopting)]
         adopting: Option<komrade_hq::hq::fixtures::Adopting>,
 
-        /// With `--fixtures`, what comes of ending a workspace: `unanswered` or `holds-work`. Nothing ends otherwise
+        /// With `--fixtures`, what comes of ending a workspace: `unanswered`, `holds-work`, `holds-much` or `holds-more`. Nothing ends otherwise
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = ending)]
         ending: Option<komrade_hq::hq::fixtures::Ending>,
@@ -170,8 +170,10 @@ mod mac {
         match written {
             "unanswered" => Ok(Ending::Unanswered),
             "holds-work" => Ok(Ending::HoldsWork),
+            "holds-much" => Ok(Ending::HoldsMuch),
+            "holds-more" => Ok(Ending::HoldsMore),
             _ => Err(format!(
-                "`{written}` is no outcome, as `unanswered` and `holds-work` are"
+                "`{written}` is no outcome, as `unanswered`, `holds-work`, `holds-much` and `holds-more` are"
             )),
         }
     }

@@ -409,6 +409,10 @@ async fn serve(
                 // The window keeps it itself.
                 tracing::error!("the tasks that reach review were handed what is in front to keep");
             }
+            Effect::ScrollQuestion(_) => {
+                // The window scrolls itself.
+                tracing::error!("the tasks that reach review were asked to scroll a question");
+            }
             Effect::ShowSelected => {
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll the inbox");

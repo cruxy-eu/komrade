@@ -17,7 +17,7 @@ use komrade_workspaces_api::{LeftBehind, NestedWork, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
-use crate::ending::{Answer, Held, Stage, WorkspaceEnd};
+use crate::ending::{Answer, Came, Held, Stage, WorkspaceEnd};
 use crate::signs::Sign;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
@@ -268,6 +268,9 @@ pub(crate) fn becomes(
 ) -> Vec<&'static str> {
     let mut says = match (stage, end) {
         (Stage::Runs, _) => return vec!["It goes on when you close this."],
+        (Stage::Holds(holding), _) if holding.is_more_than_agreed() => vec![
+            "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
+        ],
         (Stage::Holds(_), _) => {
             vec!["It did not end yet. This would go with it."]
         }
@@ -299,16 +302,35 @@ pub fn is_the_clone(path: &Path) -> String {
     )
 }
 
-pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd) -> &'static str {
-    match (answer, stage, end) {
-        (Answer::Close, Stage::Runs, _) => "Close",
-        (Answer::Close, _, _) => "Keep it",
-        (Answer::End, Stage::Holds(_), WorkspaceEnd::Archive) => "Archive and lose this",
-        (Answer::End, Stage::Holds(_), WorkspaceEnd::Remove) => "Remove and lose this",
-        (Answer::End, _, WorkspaceEnd::Archive) => "Archive",
-        (Answer::End, _, WorkspaceEnd::Remove) => "Remove",
+/// What `answer` is called, while `holds` paths would be lost.
+pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: usize) -> String {
+    let ends = match end {
+        WorkspaceEnd::Archive => "Archive",
+        WorkspaceEnd::Remove => "Remove",
+    };
+    match (answer, stage) {
+        (Answer::Close, Stage::Runs) => "Close".to_owned(),
+        (Answer::Close, Stage::Asks | Stage::Holds(_)) => "Keep it".to_owned(),
+        (Answer::End, Stage::Holds(_)) if holds > 1 => format!("{ends} and lose all {holds}"),
+        (Answer::End, Stage::Holds(_)) => format!("{ends} and lose this"),
+        (Answer::End, Stage::Asks | Stage::Runs) => ends.to_owned(),
     }
 }
+
+/// What the question says over `holds`: how many there are, and how many of them are new.
+pub(crate) fn loses(holds: &[Held]) -> Option<String> {
+    let paths = count(holds.len(), "path", "paths");
+    let new = holds.iter().filter(|it| it.came == Came::Since).count();
+    match (holds.len(), new) {
+        (0, _) => None,
+        (_, 0) => Some(format!("What would be lost, at {paths}")),
+        (_, new) => Some(format!("What would be lost, at {paths}, {new} new")),
+    }
+}
+
+/// What marks a path that came since I agreed.
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub(crate) const NEW: &str = "new";
 
 /// `1 commit`, `2 commits`.
 fn count(many: usize, one: &str, several: &str) -> String {
@@ -339,8 +361,8 @@ fn sentence(words: &str) -> String {
     first.into_iter().flatten().chain(rest).collect()
 }
 
-/// Each path of `to_give_up`, with what would be lost there.
-pub(crate) fn held(to_give_up: &ToGiveUp) -> Vec<Held> {
+/// Each path of `to_give_up`, with what would be lost there and when it `came`.
+pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
     let ToGiveUp {
         work: of_worktrees,
         nested,
@@ -352,6 +374,7 @@ pub(crate) fn held(to_give_up: &ToGiveUp) -> Vec<Held> {
         path: path.display().to_string(),
         what,
         merged: None,
+        came,
     };
     let of_worktrees = of_worktrees.iter().map(|it| Held {
         merged: it.merged.as_ref().map(|it| sentence(&it.to_string())),
@@ -450,6 +473,21 @@ pub(crate) fn what_stays(left: Option<&LeftBehind>, nothing_at: &[PathBuf]) -> O
     });
     let says: Vec<String> = left.into_iter().chain(nothing_at).collect();
     (!says.is_empty()).then(|| says.join(" "))
+}
+
+/// What is said when `workspace` ended after I closed the question.
+pub(crate) fn ended(about: ToastSubject, workspace: &WorkspaceAddress, end: WorkspaceEnd) -> Toast {
+    let reason = match end {
+        WorkspaceEnd::Archive => "Its branches stay, and komrade keeps its record.",
+        WorkspaceEnd::Remove => "Its branches stay.",
+    };
+    Toast {
+        about,
+        tone: ToastTone::Done,
+        title: format!("{workspace} is {}", done(end)),
+        reason: reason.to_owned(),
+        button: None,
+    }
 }
 
 /// What is said when `workspace` ended, and something of it may still be there.

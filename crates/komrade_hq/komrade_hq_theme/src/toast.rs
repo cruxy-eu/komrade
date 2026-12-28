@@ -20,6 +20,7 @@ const WIDTH: f32 = 360.;
 pub enum Tone {
     Failed,
     Warning,
+    Done,
 }
 
 /// One toast.
@@ -67,6 +68,7 @@ fn card(card: Card, theme: &Theme, on: &OnCardInput) -> Stateful<Div> {
     let colour = match card.tone {
         Tone::Failed => theme.red,
         Tone::Warning => theme.orange,
+        Tone::Done => theme.green,
     };
     let does = |input: CardInput| {
         let on = Rc::clone(on);

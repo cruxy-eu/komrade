@@ -57,15 +57,35 @@ pub enum QuestionCommand {
     /// Choose the answer I am at.
     Choose,
     ChooseAnswer(Answer),
+    /// Scroll what stands above the answers.
+    Scroll(Toward),
     Close,
+}
+
+impl QuestionCommand {
+    /// Whether it goes on while I hold its key down.
+    pub fn repeats(self) -> bool {
+        matches!(self, Self::Scroll(_))
+    }
+}
+
+/// Where what stands above the answers is scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Toward {
+    /// A few lines up.
+    Up,
+    /// A few lines down.
+    Down,
+    /// Its first line, because the question is another one.
+    Top,
 }
 
 /// Every key of the question.
 pub(crate) const QUESTION_KEYS: [Binding<InboxCommand>; 8] = [
     key("left", QuestionCommand::Other),
     key("right", QuestionCommand::Other),
-    key("up", QuestionCommand::Other),
-    key("down", QuestionCommand::Other),
+    key("up", QuestionCommand::Scroll(Toward::Up)),
+    key("down", QuestionCommand::Scroll(Toward::Down)),
     key("tab", QuestionCommand::Other),
     key("shift-tab", QuestionCommand::Other),
     key("enter", QuestionCommand::Choose),
@@ -88,7 +108,9 @@ pub struct QuestionView {
     pub says: Vec<&'static str>,
     /// The sessions that end with it.
     pub sessions: Vec<TileSession>,
-    /// What would be lost with it.
+    /// How much would be lost with it, when something would.
+    pub loses: Option<String>,
+    /// What that is, with what came since I agreed first.
     pub holds: Vec<Held>,
     pub answers: Vec<AnswerView>,
     /// The place among them of the one I am at.
@@ -103,12 +125,22 @@ pub struct Held {
     pub what: String,
     /// Whether its commits were merged, as far as anybody could say.
     pub merged: Option<String>,
+    pub came: Came,
+}
+
+/// When something came that would be lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Came {
+    /// Since I agreed to lose the rest, or it is more than it was then.
+    Since,
+    /// Before I was asked, or I agreed to lose it.
+    Before,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnswerView {
     pub answer: Answer,
-    pub title: &'static str,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +150,72 @@ pub(crate) enum Stage {
     /// The daemon was asked, and did not answer yet.
     Runs,
     /// It asks whether this may be lost.
-    Holds(Box<ToGiveUp>),
+    Holds(Holding),
+}
+
+/// What a workspace holds that would be lost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Holding {
+    now: Box<ToGiveUp>,
+    /// What I agreed to lose before, when there is more now.
+    agreed: Option<Box<ToGiveUp>>,
+}
+
+impl Holding {
+    pub(crate) fn is_more_than_agreed(&self) -> bool {
+        self.agreed.is_some()
+    }
+
+    fn held(&self) -> Vec<Held> {
+        let held = path_by_path(&self.now).into_iter().flat_map(|one| {
+            let is_new = self.agreed.as_ref().is_some_and(|it| !it.covers(&one));
+            let came = match is_new {
+                true => Came::Since,
+                false => Came::Before,
+            };
+            words::held(&one, came)
+        });
+        let mut held: Vec<Held> = held.collect();
+        held.sort_by_key(|it| it.came);
+        held
+    }
+}
+
+/// Each path of `all` by itself.
+fn path_by_path(all: &ToGiveUp) -> Vec<ToGiveUp> {
+    let ToGiveUp {
+        work,
+        nested,
+        worktrees,
+        not_read,
+        not_found,
+    } = all.clone();
+    let nothing = ToGiveUp::default;
+    let work = work.into_iter().map(|it| ToGiveUp {
+        work: vec![it],
+        ..nothing()
+    });
+    let nested = nested.into_iter().map(|it| ToGiveUp {
+        nested: vec![it],
+        ..nothing()
+    });
+    let worktrees = worktrees.into_iter().map(|it| ToGiveUp {
+        worktrees: vec![it],
+        ..nothing()
+    });
+    let not_read = not_read.into_iter().map(|it| ToGiveUp {
+        not_read: vec![it],
+        ..nothing()
+    });
+    let not_found = not_found.into_iter().map(|it| ToGiveUp {
+        not_found: vec![it],
+        ..nothing()
+    });
+    work.chain(nested)
+        .chain(worktrees)
+        .chain(not_read)
+        .chain(not_found)
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,8 +252,8 @@ enum Asked {
     Plainly,
     /// The same once more, after I agreed to lose this: something may have come while I read what it is.
     Again(Box<ToGiveUp>),
-    /// With my consent.
-    WithConsent,
+    /// With my consent to lose this.
+    WithConsent(Box<ToGiveUp>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +287,10 @@ impl Endings {
         end: WorkspaceEnd,
     ) -> Vec<InboxEvent> {
         self.question = Some(Question::at_stage(workspace, end, Stage::Asks));
-        vec![InboxEvent::QuestionOpened]
+        vec![
+            InboxEvent::QuestionOpened,
+            InboxEvent::QuestionScrolled(Toward::Top),
+        ]
     }
 
     pub(crate) fn run(&mut self, command: QuestionCommand) -> Vec<InboxEvent> {
@@ -205,6 +305,7 @@ impl Endings {
                 }
                 return Vec::new();
             }
+            QuestionCommand::Scroll(toward) => return vec![InboxEvent::QuestionScrolled(toward)],
             QuestionCommand::Choose => question.at,
             QuestionCommand::ChooseAnswer(answer) => answer,
             QuestionCommand::Close => Answer::Close,
@@ -233,7 +334,7 @@ impl Endings {
         };
         let asked = match std::mem::replace(&mut question.stage, Stage::Runs) {
             Stage::Asks => Asked::Plainly,
-            Stage::Holds(agreed) => Asked::Again(agreed),
+            Stage::Holds(holding) => Asked::Again(holding.now),
             Stage::Runs => return Vec::new(),
         };
         question.at = Answer::Close;
@@ -262,30 +363,36 @@ impl Endings {
         let end = running.end;
         let toast = match outcome {
             EndOutcome::Holds(now) => {
-                if let Asked::Again(agreed) = &running.asked
-                    && agreed.covers(&now)
-                {
-                    let running = Running {
-                        end,
-                        asked: Asked::WithConsent,
-                    };
-                    self.running.insert(workspace.clone(), running);
-                    return vec![InboxEvent::EndChosen {
-                        workspace,
-                        end,
-                        consent: now.consent(),
-                    }];
-                }
+                let agreed = match running.asked {
+                    Asked::Again(agreed) if agreed.covers(&now) => {
+                        let consent = now.consent();
+                        let asked = Asked::WithConsent(now);
+                        let running = Running { end, asked };
+                        self.running.insert(workspace.clone(), running);
+                        return vec![InboxEvent::EndChosen {
+                            workspace,
+                            end,
+                            consent,
+                        }];
+                    }
+                    Asked::Again(agreed) | Asked::WithConsent(agreed) => Some(agreed),
+                    Asked::Plainly => None,
+                };
                 if self.waits_for(&workspace) {
-                    let asks = Question::at_stage(workspace, end, Stage::Holds(now));
-                    self.question = Some(asks);
-                    return Vec::new();
+                    let holds = Stage::Holds(Holding { now, agreed });
+                    self.question = Some(Question::at_stage(workspace, end, holds));
+                    return vec![InboxEvent::QuestionScrolled(Toward::Top)];
                 }
                 Some(words::holds_work(subject(&workspace), &workspace, end))
             }
             EndOutcome::Ended { left, nothing_at } => {
-                let stays = words::what_stays(left.as_ref(), &nothing_at);
-                stays.map(|what| words::ended_but(subject(&workspace), &workspace, end, what))
+                let about = subject(&workspace);
+                match words::what_stays(left.as_ref(), &nothing_at) {
+                    Some(what) => Some(words::ended_but(about, &workspace, end, what)),
+                    // The question closes, which says it.
+                    None if self.waits_for(&workspace) => None,
+                    None => Some(words::ended(about, &workspace, end)),
+                }
             }
             EndOutcome::Failed(failure) => {
                 let about = subject(&workspace);
@@ -329,19 +436,21 @@ pub(crate) fn view(inbox: &InboxState) -> Option<QuestionView> {
         .unwrap_or_default();
     let (sessions, holds) = match &question.stage {
         Stage::Asks => (sessions, Vec::new()),
-        Stage::Holds(to_give_up) => (sessions, words::held(to_give_up)),
+        Stage::Holds(holding) => (sessions, holding.held()),
         Stage::Runs => (Vec::new(), Vec::new()),
     };
     let answers = question.answers().iter().map(|answer| AnswerView {
         answer: *answer,
-        title: words::answer(*answer, &question.stage, end),
+        title: words::answer(*answer, &question.stage, end, holds.len()),
     });
+    let answers = answers.collect();
     Some(QuestionView {
         asks: words::asks(&question.workspace, &question.stage, end),
         says: words::becomes(&question.stage, end, knows),
         sessions,
+        loses: words::loses(&holds),
         holds,
-        answers: answers.collect(),
+        answers,
         at: question
             .answers()
             .iter()

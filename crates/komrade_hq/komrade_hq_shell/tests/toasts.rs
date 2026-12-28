@@ -48,17 +48,19 @@ fn a_failure_stays_until_i_dismiss_it() {
 }
 
 #[test]
-fn a_warning_goes_by_itself_when_its_time_is_over() {
-    let mut shell = Shell::new();
-    say(&mut shell, toast("warning", ToastTone::Warning), nine());
-    let goes_at = nine() + WARNING_SHOWN_FOR;
-    assert_eq!(shell.wakes_at(), Some(goes_at));
+fn a_warning_and_what_was_done_go_by_themselves_when_their_time_is_over() {
+    for tone in [ToastTone::Warning, ToastTone::Done] {
+        let mut shell = Shell::new();
+        say(&mut shell, toast("said", tone), nine());
+        let goes_at = nine() + WARNING_SHOWN_FOR;
+        assert_eq!(shell.wakes_at(), Some(goes_at));
 
-    shell.handle(ShellInput::TimePassed, goes_at - TimeDelta::seconds(1));
-    assert_eq!(titles(&shell), ["warning"]);
-    shell.handle(ShellInput::TimePassed, goes_at);
-    assert_eq!(titles(&shell), Vec::<&str>::new());
-    assert_eq!(shell.wakes_at(), None);
+        shell.handle(ShellInput::TimePassed, goes_at - TimeDelta::seconds(1));
+        assert_eq!(titles(&shell), ["said"]);
+        shell.handle(ShellInput::TimePassed, goes_at);
+        assert_eq!(titles(&shell), Vec::<&str>::new());
+        assert_eq!(shell.wakes_at(), None);
+    }
 }
 
 #[test]

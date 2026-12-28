@@ -70,7 +70,7 @@ pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show, W
 pub use asked::Asked;
 pub use commands::{COMMANDS, FIELD_KEYS};
 pub use ending::{
-    Answer, AnswerView, EndOutcome, Held, QuestionCommand, QuestionView, WorkspaceEnd,
+    Answer, AnswerView, Came, EndOutcome, Held, QuestionCommand, QuestionView, Toward, WorkspaceEnd,
 };
 pub use signs::Sign;
 pub use state::{

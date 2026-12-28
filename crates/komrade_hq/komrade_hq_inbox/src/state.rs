@@ -25,7 +25,7 @@ use crate::arrange::{
 use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
 use crate::ending::{
-    self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, WorkspaceEnd,
+    self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, Toward, WorkspaceEnd,
 };
 use crate::homes::{Homes, Settling};
 use crate::offers;
@@ -223,6 +223,8 @@ pub enum InboxEvent {
         workspace: WorkspaceAddress,
         repository: Repository,
     },
+    /// What the question says above its answers is scrolled there.
+    QuestionScrolled(Toward),
     /// The question whether a workspace ends is open, and has the keys until it closes.
     QuestionOpened,
     QuestionClosed,
