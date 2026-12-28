@@ -599,8 +599,18 @@ fn the_sessions_say_what_each_session_of_the_list_is_and_their_stream_is_followe
     for session in sessions {
         assert!(session.terminal.is_some(), "`{}` is known", session.name);
     }
+    let refused = Input::SessionsRefused(Refusal::Unreachable);
+    assert_eq!(hq.handle(refused, noon()), []);
+    assert!(
+        !hq.view().inbox.agents.is_empty(),
+        "it may be back in a moment"
+    );
     let refused = Input::SessionsRefused(Refusal::NotServed);
     assert_eq!(hq.handle(refused, noon()), []);
+    assert!(
+        hq.view().inbox.agents.is_empty(),
+        "no agent is known any more"
+    );
     assert_eq!(
         hq.view().connection,
         Connection::Live,
@@ -867,7 +877,7 @@ fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
     let lines: Vec<_> = lines
         .map(|it| (it.title.as_str(), it.right.as_str()))
         .collect();
-    assert_eq!(lines[0], ("gadgets/operations", "runs"));
+    assert_eq!(lines[0], ("gadgets/operations", "works"));
     assert_eq!(lines[1], ("Plain shell", ""));
     assert_eq!(lines[2].0, "Changes");
     assert!(lines[2].1.ends_with(" files"), "{lines:?}");

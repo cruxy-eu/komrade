@@ -431,6 +431,7 @@ It states the sessions of each machine, each with its place, its name, its agent
 
 - **The inbox works out the [roll-up](sessions.md#status) of a workspace** from the statuses of the sessions listed under its row, and writes it on the item.
   Neither feature can: `workspaces` names no session, and `sessions` reads no workspace.
+  Today HQ does it, from the live state of `sessions`.
 - **Its moments are the item's**: when a session of the workspace was started, and when something last happened in one.
 - **What happens in a session is read from tmux**, by the machine that runs it.
 - **It is stated when a session changed**, and once when it is first followed.

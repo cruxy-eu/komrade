@@ -70,9 +70,11 @@ komrade_logging.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = [
     "std",
+    "NSAccessibility",
     "NSApplication",
     "NSEvent",
     "NSResponder",
+    "NSWorkspace",
 ] }
 objc2-foundation = { workspace = true, features = ["std", "NSString"] }
 

@@ -12,6 +12,7 @@ use komrade_kernel::{FolderName, ProjectName, SessionId};
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
 use komrade_sessions_api::Session;
 
+use crate::signs::{self, RollUps};
 use crate::tiles;
 
 /// Which items are listed: two views of the same list, "Workspaces" and "Inbox".
@@ -20,8 +21,8 @@ pub enum Filter {
     /// Every item.
     #[default]
     All,
-    /// What needs me: the items that have a row, themselves or under them, that is unread or whose checks failed, and the
-    /// pull requests that have no workspace here.
+    /// What needs me: the items that have a row, themselves or under them, that is unread, whose checks failed or with a
+    /// session that cannot go on without me, and the pull requests that have no workspace here.
     Inbox,
 }
 
@@ -200,15 +201,16 @@ pub(crate) fn reference(pull_request: &PullRequest) -> String {
     format!("{code}#{}", pull_request.number)
 }
 
-/// Whether `item` needs me: a row of it is unread, or has a pull request with a failed check or one that no workspace has.
-pub(crate) fn needs_me(item: &Row) -> bool {
+/// Whether `item` needs me: a row of it is unread, or has a pull request with a failed check or one that no workspace
+/// has, or one of its `sessions` cannot go on without me.
+pub(crate) fn needs_me(item: &Row, sessions: &Sessions) -> bool {
     let waits = |row: &Row| {
         let of_its_pull_request = |pull_request: &PullRequest| {
             pull_request.checks.failed > 0 || tiles::has_no_workspace(row)
         };
         is_unread(row) || row.pull_request().is_some_and(of_its_pull_request)
     };
-    with_rows_under(item).into_iter().any(waits)
+    with_rows_under(item).into_iter().any(waits) || signs::waits_for_me(item, sessions)
 }
 
 /// Whether review says that the change of `row` is unread, for the head that counts.
@@ -276,8 +278,10 @@ pub(crate) struct Listing<'a> {
     pub(crate) show: Show,
     pub(crate) changed_in: ChangedIn,
     pub(crate) words: &'a [String],
-    /// The sessions as they were last said, which a search reads.
+    /// The sessions as they were last said, which a search reads and which say what waits for me: nothing moves while
+    /// their stream is away for a moment, and after that none has an agent.
     pub(crate) sessions: &'a Sessions,
+    pub(crate) roll_ups: &'a RollUps,
     /// The same while their stream is open: without it a tile has no line of a session.
     pub(crate) said_sessions: Option<&'a Sessions>,
     /// The selected row: `Inbox` and the time filter keep the item it is in, so the item I am on does not leave
@@ -302,10 +306,12 @@ struct Kept {
 
 impl Listing<'_> {
     /// What `Inbox` and the time filter do to `item` of `group`, or none when anything else leaves it out. A search
-    /// looks past the time filter.
+    /// looks past the time filter, and Display options leave out nothing with a session that waits for me.
     fn keeps(&self, group: &Group, item: &Row) -> Option<Kept> {
         let rows = with_rows_under(item);
+        let waits_for_me = signs::waits_for_me(item, self.sessions);
         let shown = match self.show {
+            _ if waits_for_me => true,
             Show::Everything => true,
             Show::WithPullRequest => rows.iter().any(|row| row.pull_request().is_some()),
         };
@@ -319,18 +325,21 @@ impl Listing<'_> {
             .iter()
             .any(|row| Some(row.id.as_str()) == self.selected);
         let searching = !self.words.is_empty();
-        let recent = self.changed_in.keeps(item.changed_at, self.now);
-        let needs_me = needs_me(item);
+        let needs_me = needs_me(item, self.sessions);
         Some(Kept {
             in_the_inbox: holds_the_selection || needs_me,
             needs_me,
-            in_time: searching || recent || holds_the_selection,
+            in_time: searching || self.is_in_time(item) || holds_the_selection,
         })
     }
 
     /// Whether `item` is listed only because a search looks past the time filter.
     pub(crate) fn found_outside(&self, item: &Row) -> bool {
-        !self.words.is_empty() && !self.changed_in.keeps(item.changed_at, self.now)
+        !self.words.is_empty() && !self.is_in_time(item)
+    }
+
+    fn is_in_time(&self, item: &Row) -> bool {
+        self.changed_in.keeps(item.changed_at, self.now) || signs::waits_for_me(item, self.sessions)
     }
 }
 
@@ -341,9 +350,10 @@ pub(crate) type ListedGroup<'a> = (&'a Group, Vec<&'a Row>);
 #[derive(Debug)]
 pub(crate) struct Arranged<'a> {
     /// The groups that are listed, each with the items that the filter, Display options and the words of a search
-    /// keep, in the order of [`by_name`], so no heading moves by itself. In a group, the item that changed last is on
-    /// top. Two that changed at the same moment are listed by their title, and one with no moment comes last. Under an
-    /// item nothing is ordered by time. A group with no item left is not listed.
+    /// keep, in the order of [`by_name`], so no heading moves by itself. In a group, what needs me comes first, then
+    /// what is done, then what works. Among those of one place the item that changed last is on top. Two that changed at
+    /// the same moment are listed by their title, and one with no moment comes last. Under an item nothing is ordered.
+    /// A group with no item left is not listed.
     pub(crate) listed: Vec<ListedGroup<'a>>,
     /// How many items the time filter leaves out, that every other part of the listing keeps, and how many of them
     /// are unread.
@@ -382,7 +392,11 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
             }
         }
         items.sort_by(|one, other| {
-            newest_first(one.changed_at, other.changed_at).then_with(|| one.title.cmp(&other.title))
+            let place = |item| listing.roll_ups.of(item);
+            place(one)
+                .cmp(&place(other))
+                .then_with(|| newest_first(one.changed_at, other.changed_at))
+                .then_with(|| one.title.cmp(&other.title))
         });
         if !items.is_empty() {
             arranged.listed.push((group, items));

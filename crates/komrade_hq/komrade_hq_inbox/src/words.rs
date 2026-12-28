@@ -9,7 +9,7 @@ use komrade_hq_shell::{
     Connection, CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
 };
 use komrade_review_api::{ForgeError, Source, SourceStatus};
-use komrade_sessions_api::TerminalState;
+use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
@@ -82,7 +82,32 @@ pub fn sessions_in_no_row(terminals: &[String]) -> Option<String> {
     ))
 }
 
-/// How the terminal of a session stands. Nothing says yet whether an agent in it works or waits.
+/// What a line says of a session: that its directory is gone or out of reach, or else what its agent does, or that its
+/// terminal does not run. A plain shell that runs has nothing to say, and neither has an agent that is idle.
+pub fn stands(agent: Option<Agent>, state: TerminalState) -> Option<&'static str> {
+    let does = agent.and_then(|agent| self::agent(agent.status));
+    match state {
+        TerminalState::Gone | TerminalState::Unreachable => Some(terminal(state)),
+        TerminalState::Live => does,
+        TerminalState::Down | TerminalState::Unknown => does.or(Some(terminal(state))),
+    }
+}
+
+/// What an agent does, or nothing for one that is idle.
+pub fn agent(state: AgentState) -> Option<&'static str> {
+    match state {
+        AgentState::Idle => None,
+        AgentState::Working => Some("works"),
+        AgentState::Done => Some("done"),
+        AgentState::Blocked {
+            on: Some(BlockedOn::Question),
+        } => Some("waits for you"),
+        AgentState::Blocked { .. } => Some("blocked"),
+        AgentState::Error => Some("failed"),
+    }
+}
+
+/// How the terminal of a session stands.
 pub fn terminal(state: TerminalState) -> &'static str {
     match state {
         TerminalState::Live => "runs",

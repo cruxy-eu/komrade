@@ -41,6 +41,8 @@ pub mod typed;
 #[cfg(target_os = "macos")]
 mod native_key;
 #[cfg(target_os = "macos")]
+mod native_motion;
+#[cfg(target_os = "macos")]
 mod parts;
 #[cfg(target_os = "macos")]
 mod sides;
@@ -65,6 +67,7 @@ mod app {
 
     use crate::follow::{self, FollowConfiguration, FollowError};
     use crate::hq::fixtures::{Adopting, Creating, TerminalScene};
+    use crate::native_motion;
     use crate::parts::top::LIGHTS;
     use crate::window::{Feed, HqWindow, KeptIn};
 
@@ -110,6 +113,7 @@ mod app {
             .run(move |cx: &mut App| {
                 gpui_component::init(cx);
                 theme::init(cx);
+                cx.set_reduce_motion(native_motion::is_reduced());
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
                 match open(feed, kept, cx) {
                     Some(_) => cx.activate(true),
@@ -154,7 +158,14 @@ mod app {
             titlebar.traffic_light_position = Some(point(px(left), px(top)));
         }
         let opened = cx.open_window(options, |window, cx| {
-            let view = cx.new(|cx| HqWindow::new(feed, kept, window, cx));
+            let view = cx.new(|cx| {
+                // The setting of the system changes in another app, so I come back to the window after it.
+                cx.observe_window_activation(window, |_, _, cx| {
+                    cx.set_reduce_motion(native_motion::is_reduced());
+                })
+                .detach();
+                HqWindow::new(feed, kept, window, cx)
+            });
             cx.new(|cx| Root::new(view, window, cx))
         });
         opened

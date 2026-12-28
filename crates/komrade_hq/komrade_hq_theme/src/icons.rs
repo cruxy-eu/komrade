@@ -19,6 +19,12 @@ pub enum Icon {
     /// A pull request that has no checks.
     NoChecks,
     Session,
+    /// The agent Claude Code.
+    Claude,
+    /// The ring of what works, which turns.
+    Works,
+    /// The part that turns of the ring around an agent that works.
+    Turn,
     Branch,
     Stack,
     File,
@@ -49,7 +55,7 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 27] = [
+const ICONS: [(Icon, &str, &[u8]); 30] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -94,6 +100,21 @@ const ICONS: [(Icon, &str, &[u8]); 27] = [
         Icon::Session,
         "icons/session.svg",
         include_bytes!("../assets/icons/session.svg"),
+    ),
+    (
+        Icon::Claude,
+        "icons/claude.svg",
+        include_bytes!("../assets/icons/claude.svg"),
+    ),
+    (
+        Icon::Works,
+        "icons/works.svg",
+        include_bytes!("../assets/icons/works.svg"),
+    ),
+    (
+        Icon::Turn,
+        "icons/turn.svg",
+        include_bytes!("../assets/icons/turn.svg"),
     ),
     (
         Icon::Branch,

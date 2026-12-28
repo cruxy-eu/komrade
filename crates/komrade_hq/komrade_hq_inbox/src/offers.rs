@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use komrade_hq_shell::{Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts};
 use komrade_review_api::{Group, PullRequest, Row};
+use komrade_sessions_api::{AgentCli, Session};
 
 use crate::adding;
 use crate::apart::Worktree;
@@ -117,6 +118,14 @@ fn workspace(
     }
 }
 
+/// What runs in a session, as far as `said` names it.
+pub(crate) fn symbol(said: Option<&Session>) -> Symbol {
+    match said.and_then(|session| session.agent).map(|it| it.cli) {
+        Some(AgentCli::Claude) => Symbol::Claude,
+        Some(AgentCli::Unknown) | None => Symbol::Session,
+    }
+}
+
 /// The sessions of `tile`, each with its workspace and how it stands, as far as the sessions of the machine say.
 fn sessions_of(
     group: &Group,
@@ -127,13 +136,13 @@ fn sessions_of(
     row.sessions().map(move |(id, terminal)| {
         let said = listing.said_sessions.and_then(|said| said.get(id));
         let session = view::tile_session(row, id, terminal, said);
-        let stands = session.terminal.map(|it| words::terminal(it.state));
+        let stands = said.and_then(|it| words::stands(it.agent, it.state));
         let about = [group.title.clone(), session.about];
         Offer {
             id: format!("{}#session:{id}", row.id),
             under: "Sessions",
             kind: None,
-            symbol: Some(Symbol::Session),
+            symbol: Some(symbol(said)),
             title: session.name,
             beside: format!("in {}", row.title),
             right: stands.unwrap_or_default().to_owned(),
