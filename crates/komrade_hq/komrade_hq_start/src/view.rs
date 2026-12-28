@@ -338,7 +338,8 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
                 .enumerate()
                 .map(|(at, proposal)| line(proposal, dialog, form, Some(at) == proposed.at))
                 .collect(),
-            which_one: which_one(proposals),
+            // Words are more than one thing to choose from by themselves.
+            which_one: names_an_item.then(|| which_one(proposals)).flatten(),
             note: proposed.one().and_then(why_not),
             hint: None,
         },

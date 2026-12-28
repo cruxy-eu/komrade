@@ -1114,6 +1114,11 @@ fn a_proposal_is_asked_for_and_answered_as_documented() {
     };
     let written = |it: &ProposeWorkspace| serde_json::to_value(it).expect("written");
     assert_eq!(written(&once)["ask"], json!("once"));
+    let known = ProposeWorkspace {
+        ask: AskForge::Known,
+        ..propose.clone()
+    };
+    assert_eq!(written(&known)["ask"], json!("known"));
     assert_eq!(written(&propose).get("ask"), None);
 
     let answer = json!({

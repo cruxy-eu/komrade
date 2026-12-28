@@ -11,7 +11,7 @@
 //! | [`Request`], [`Answer`] | What a client asks, and what it is answered. |
 //! | [`StartWorkspace`], [`BranchNaming`] | A workspace that is asked for, and how its branch is named after its prompt. |
 //! | [`ProposeWorkspace`], [`Proposal`] | What a few words may be, before anything is made: a new workspace, or one, a worktree or a branch that is there. |
-//! | [`ForgeItem`], [`ForgeItems`] | A pull request or an issue that one may start from, and the contract that looks it up by its number. |
+//! | [`ForgeItem`], [`ForgeItems`] | A pull request or an issue that one may start from, and the contract that looks it up by its number, or by words of its title. |
 //! | [`WorkspacesEvent`] | What happened to a workspace, for the composition root to route. |
 //! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a project that no workspace has. |
@@ -63,7 +63,10 @@ pub use discovered::{
     OutsideWorktree, WorktreeKind,
 };
 pub use files::{BYTES_LISTED, FILES_LISTED, TrackedFiles, TrackedFilesError, WorktreeIndex};
-pub use item::{AskForge, ForgeItem, ForgeItems, IssueState, ItemKind, LookedUp, PullRequestState};
+pub use item::{
+    AskForge, Extent, ForgeItem, ForgeItems, FoundTitles, IssueState, ItemKind, LookedUp,
+    PullRequestState, TitleWords,
+};
 pub use layouts::{ChangePanes, ChangePanesError, Layouts, LayoutsOutput};
 #[cfg(feature = "memory")]
 pub use memory::{

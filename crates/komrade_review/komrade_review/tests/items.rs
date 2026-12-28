@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use common::{DEFAULT_BRANCH, Scene};
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    Answer, AskForge, FeedError, ForgeItem, ForgeSwitch, Input, IssueState, ItemKind, ItemText,
-    ItemTextError, LookedUp, Output, PullRequestState, Request, RequestId, Review,
+    Answer, AskForge, Extent, FeedError, ForgeItem, ForgeSwitch, FoundTitles, Input, IssueState,
+    ItemKind, ItemText, ItemTextError, LookedUp, Output, PullRequestState, Request, RequestId,
+    Review, TitleWords, TitlesKnown,
 };
 
 const ID: RequestId = RequestId::new(7);
@@ -295,4 +296,106 @@ fn debug_does_not_repeat_a_text() {
     let text = format!("{:?}", ItemText::new("secret"));
 
     assert_eq!(text, "ItemText(6 bytes)");
+}
+
+/// Which titles in the widgets have `words`. The one that is known is `change 1`.
+fn titled(scene: &Scene, words: &str, ask: AskForge) -> Input {
+    Input::TitlesAsked {
+        id: ID,
+        words: TitleWords::of(words).unwrap(),
+        repositories: [scene.widgets()].into(),
+        ask,
+    }
+}
+
+fn titles_said(
+    items: Vec<(ForgeItem, Option<komrade_review::Timestamp>)>,
+    extent: Option<Extent>,
+) -> [Output; 1] {
+    let answer = TitlesKnown { items, extent };
+    [Output::AnswerTitles { id: ID, answer }]
+}
+
+fn known_item(scene: &Scene) -> ForgeItem {
+    match known(scene) {
+        LookedUp::KnownItem { item, .. } => item,
+        other => panic!("it is known, and not {other:?}"),
+    }
+}
+
+#[test]
+fn words_are_answered_with_what_is_known_and_no_forge_is_asked_unless_somebody_says_so() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+
+    let known = review.handle(titled(&scene, "1 CHA", AskForge::Known), scene.at(2));
+    let other = review.handle(titled(&scene, "tail", AskForge::Known), scene.at(2));
+
+    assert_eq!(known, titles_said(vec![(known_item(&scene), None)], None));
+    assert_eq!(other, titles_said(vec![], None));
+}
+
+#[test]
+fn a_forge_adds_the_titles_that_have_every_word_to_what_is_known() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let found = ForgeItem {
+        title: "Change the tail".into(),
+        ..issue(scene.widgets(), 12)
+    };
+    let without_the_word = issue(scene.widgets(), 13);
+    let elsewhere = ForgeItem {
+        repository: scene.gadgets(),
+        ..found.clone()
+    };
+
+    let question = review.handle(titled(&scene, "change", AskForge::IfOn), scene.at(2));
+    assert_eq!(
+        question,
+        [Output::AskTitles {
+            id: ID,
+            host: Scene::host(),
+            words: TitleWords::of("change").unwrap(),
+            repositories: vec![scene.widgets()],
+        }]
+    );
+    let answered = Input::TitlesAnswered {
+        id: ID,
+        host: Scene::host(),
+        answer: Ok(FoundTitles {
+            items: vec![found.clone(), without_the_word, elsewhere],
+            extent: Extent::Newest,
+        }),
+    };
+    assert_eq!(
+        review.handle(answered.clone(), scene.at(3)),
+        titles_said(
+            vec![(found, None), (known_item(&scene), None)],
+            Some(Extent::Newest)
+        )
+    );
+    assert_eq!(review.handle(answered, scene.at(4)), [], "it is answered");
+}
+
+#[test]
+fn a_forge_that_is_off_or_silent_leaves_the_known_titles_as_of_when_it_said_them() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let as_of_then = || titles_said(vec![(known_item(&scene), Some(scene.at(1)))], None);
+
+    review.handle(titled(&scene, "change", AskForge::IfOn), scene.at(2));
+    let silent = Input::TitlesAnswered {
+        id: ID,
+        host: Scene::host(),
+        answer: Err(FeedError::NotSignedIn),
+    };
+    assert_eq!(review.handle(silent, scene.at(2)), as_of_then());
+
+    let off = Input::ForgeSwitched {
+        host: Scene::host(),
+        switch: ForgeSwitch::Off,
+    };
+    review.handle(off, scene.at(3));
+    let asked = review.handle(titled(&scene, "change", AskForge::IfOn), scene.at(4));
+    assert_eq!(asked, as_of_then());
 }

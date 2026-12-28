@@ -9,5 +9,5 @@ pub use api::{
     AskError, BRANCHES_PER_QUESTION, CommitChecks, Cursor, FoundPullRequests, GitHubApi,
     GitHubClient, GitHubClientConfig, GitHubClientError, HeadBranch, Item, ItemKind, ItemState,
     ItemText, ListPage, MergedBranch, MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE,
-    Page, Pages, RepositoryName, StackPlace, UnmergedPullRequest,
+    Page, Pages, RepositoryName, StackPlace, Titled, TitlesPage, UnmergedPullRequest,
 };

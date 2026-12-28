@@ -106,6 +106,7 @@ pub(crate) fn asked(operation: WorkspacesOperation) -> Asked {
             repositories,
             base,
             ask: match ask {
+                api::AskForge::Known => core::AskForge::Known,
                 api::AskForge::IfOn => core::AskForge::IfOn,
                 api::AskForge::Once => core::AskForge::Once,
             },

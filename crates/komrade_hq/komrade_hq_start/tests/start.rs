@@ -661,7 +661,16 @@ fn created_early(text: &str, then: impl FnOnce(&mut StartState)) -> (StartState,
     let answer = fixtures::proposals(&propose);
     let mut events = start.handle(StartInput::Proposals { question, answer });
     events.retain(|it| *it != StartEvent::PreferencesChanged);
-    (start, events)
+    (start, without_the_forges(events))
+}
+
+/// `events` without the question to the forges which titles have the words that I typed.
+fn without_the_forges(mut events: Vec<StartEvent>) -> Vec<StartEvent> {
+    events.retain(|it| {
+        !matches!(it, StartEvent::ProposalsAsked { propose, after, .. }
+            if propose.ask == AskForge::IfOn && !after.is_zero())
+    });
+    events
 }
 
 #[test]
@@ -694,7 +703,7 @@ fn a_checkout_of_another_branch_than_i_typed_waits_for_me() {
     propose.input = "feat/live-tail".to_owned();
     let answer = fixtures::proposals(&propose);
     let events = start.handle(StartInput::Proposals { question, answer });
-    assert_eq!(events, []);
+    assert_eq!(without_the_forges(events), []);
     assert_eq!(form(&start).button, ButtonView::On("Create"));
 }
 
@@ -709,7 +718,8 @@ fn a_create_before_the_proposal_is_forgotten_when_i_type_on_or_close() {
     let question = first;
     let (question, propose) = asked(&start.handle(StartInput::Proposals { question, answer }));
     let answer = fixtures::proposals(&propose);
-    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    let events = start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(without_the_forges(events), []);
     assert_eq!(form(&start).button, ButtonView::On("Create"));
 
     let mut start = without_proposals();
@@ -718,6 +728,109 @@ fn a_create_before_the_proposal_is_forgotten_when_i_type_on_or_close() {
     start.handle(StartInput::Command(StartCommand::Close));
     let answer = fixtures::proposals(&propose);
     assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+}
+
+/// Hands `start` the answer of the fixtures to the one question in `events`.
+fn answer_from_the_fixtures(start: &mut StartState, events: &[StartEvent]) -> Vec<StartEvent> {
+    let (question, propose) = asked(events);
+    let answer = fixtures::proposals(&propose);
+    start.handle(StartInput::Proposals { question, answer })
+}
+
+#[test]
+fn words_of_a_title_find_what_is_known_at_once_and_the_rest_on_the_forge_when_i_stop_typing() {
+    let mut start = without_proposals();
+    let at_once = typed(&mut start, "after a");
+    assert_eq!(asked(&at_once).1.ask, AskForge::Known);
+    let then = answer_from_the_fixtures(&mut start, &at_once);
+    let known = [
+        "> New workspace “after-a”",
+        "fix(client): retry after a timeout",
+    ];
+    assert_eq!(titles(form(&start)), known);
+
+    let [StartEvent::ProposalsAsked { propose, after, .. }] = then.as_slice() else {
+        panic!("the forge is asked: {then:?}");
+    };
+    assert_eq!((propose.ask, after.as_millis()), (AskForge::IfOn, 600));
+    assert_eq!(answer_from_the_fixtures(&mut start, &then), []);
+    let all = [
+        "> New workspace “after-a”",
+        "fix(client): retry after a timeout",
+        "Live tail stops after a while",
+    ];
+    assert_eq!(titles(form(&start)), all);
+    assert_eq!(form(&start).results.which_one, None, "it is no number");
+
+    for _ in 0..2 {
+        start.handle(StartInput::Command(StartCommand::Next));
+    }
+    assert_eq!(form(&start).results.lines[2].symbol, Symbol::Issue);
+    let makes = form(&start).makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.branch, "12-live-tail-stops-after-a-while");
+    assert_eq!(makes.in_repositories, "new in gizmos");
+}
+
+#[test]
+fn a_forge_is_asked_about_the_last_words_alone_and_about_none_that_are_too_short() {
+    let mut start = without_proposals();
+    let short = typed(&mut start, "af");
+    assert_eq!(answer_from_the_fixtures(&mut start, &short), []);
+
+    let first = typed(&mut start, "after");
+    let of_the_first = answer_from_the_fixtures(&mut start, &first);
+    let second = typed(&mut start, "after a");
+    assert_eq!(asked(&second).1.ask, AskForge::Known, "it is not held up");
+    assert_eq!(answer_from_the_fixtures(&mut start, &of_the_first), []);
+    assert_eq!(form(&start).makes, None, "the first is not shown");
+    answer_from_the_fixtures(&mut start, &second);
+    let makes = form(&start).makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.branch, "after-a");
+}
+
+#[test]
+fn a_late_answer_of_a_forge_takes_no_line_away_that_i_went_to_and_a_failure_none_at_all() {
+    let of = |ask, input: &str| {
+        let (_, propose) = asked(&typed(&mut without_proposals(), input));
+        fixtures::proposals(&ProposeWorkspace { ask, ..propose }).expect("proposed")
+    };
+    let known = of(AskForge::Known, "after a");
+    let without_mine = of(AskForge::Known, "login");
+    for (answer, goes_down) in [
+        (Ok(without_mine.clone()), true),
+        (Err(no_daemon()), false),
+        (Err(no_daemon()), true),
+    ] {
+        let mut start = without_proposals();
+        let (question, _) = asked(&typed(&mut start, "after a"));
+        let answer_at_once = Ok(known.clone());
+        let then = start.handle(StartInput::Proposals {
+            question,
+            answer: answer_at_once,
+        });
+        if goes_down {
+            start.handle(StartInput::Command(StartCommand::Next));
+        }
+        let before = titles(form(&start));
+        let (question, _) = asked(&then);
+        let events = start.handle(StartInput::Proposals { question, answer });
+        assert_eq!(events, [], "it is not asked again");
+        assert_eq!(titles(form(&start)), before);
+    }
+}
+
+#[test]
+fn what_i_create_while_a_forge_is_asked_is_what_i_saw() {
+    let mut start = without_proposals();
+    let at_once = typed(&mut start, "login");
+    let then = answer_from_the_fixtures(&mut start, &at_once);
+    let made = create(&mut start);
+    assert!(
+        matches!(made.last(), Some(StartEvent::WorkspaceAsked { .. })),
+        "{made:?}"
+    );
+    assert_eq!(answer_from_the_fixtures(&mut start, &then), []);
+    assert_eq!(form(&start).button, ButtonView::Running("Creating…"));
 }
 
 fn no_daemon() -> NoAnswer {
@@ -745,6 +858,7 @@ fn a_failed_proposal_is_asked_again_once_the_daemon_is_heard_and_a_refusal_is_no
     );
     let answer = fixtures::proposals(&again);
     let events = start.handle(StartInput::Proposals { question, answer });
+    let events = without_the_forges(events);
     assert_eq!(events, [], "a create does not outlive a failure");
     assert_eq!(form(&start).button, ButtonView::On("Create"));
 
@@ -783,6 +897,7 @@ fn a_create_before_the_proposal_makes_nothing_under_a_name_that_i_did_not_type()
             answer: Ok(vec![proposal.clone()]),
         });
         events.retain(|it| *it != StartEvent::PreferencesChanged);
+        let events = without_the_forges(events);
         assert_eq!(!events.is_empty(), is_made, "`{text}`: {proposal:?}");
     }
 }

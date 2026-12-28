@@ -12,7 +12,7 @@ use tokio::sync::Mutex;
 use super::answer::Response;
 use super::{
     AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, ItemText, MergedBranch, NumberIn,
-    Page, Pages, RepositoryName, items, merged, text,
+    Page, Pages, RepositoryName, TitlesPage, items, merged, text, titles,
 };
 
 /// How [`GitHubClient`] reaches GitHub.
@@ -251,6 +251,21 @@ impl GitHubApi for GitHubClient {
         // It also says so of a number that nothing has.
         tracing::debug!(number, ?messages, "GitHub looked up a number");
         Ok(items::found(repositories, data))
+    }
+
+    async fn titles(
+        &self,
+        words: &[String],
+        repositories: &[RepositoryName],
+    ) -> exn::Result<TitlesPage, AskError> {
+        let Some(question) = titles::question(words, repositories) else {
+            return Ok(TitlesPage::default());
+        };
+        let response = self.post(&question).await?;
+        let read = response.data(chrono::Utc::now(), self.config.wait_when_unsaid);
+        let (data, messages) = self.checked(read).await?;
+        tracing::debug!(?messages, "GitHub searched titles");
+        Ok(titles::found(repositories, data))
     }
 
     async fn item_text(

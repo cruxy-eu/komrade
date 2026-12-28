@@ -463,6 +463,10 @@ async fn serve(
                 ));
             }
             Effect::ReadItemText { question, read } => {
+                // What I create is chosen: no forge is asked any more what else my words may be.
+                if let Some(before) = proposing.take() {
+                    before.abort();
+                }
                 let starting = starting.clone();
                 answer(
                     async move {
@@ -477,6 +481,10 @@ async fn serve(
                 start,
                 session,
             } => {
+                // What I create is chosen: no forge is asked any more what else my words may be.
+                if let Some(before) = proposing.take() {
+                    before.abort();
+                }
                 let starting = starting.clone();
                 answer(
                     async move {

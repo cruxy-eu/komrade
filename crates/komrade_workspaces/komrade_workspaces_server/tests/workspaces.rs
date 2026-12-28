@@ -241,6 +241,8 @@ struct Machine {
     /// Whoever holds it holds up what its forge says of a number.
     looking_up: tokio::sync::Mutex<()>,
     look_up_asked: tokio::sync::Notify,
+    /// The words that its forge was asked to look for in titles, and how.
+    searched: Mutex<Vec<(String, core::AskForge)>>,
     /// How long that may take, when not as long as it may in any daemon.
     occupants_within: Option<Duration>,
     /// How often it was looked for what is in no project.
@@ -348,6 +350,16 @@ impl core::ForgeItems for Forge {
             (repository.clone(), core::LookedUp::Found(item))
         };
         repositories.iter().map(in_one).collect()
+    }
+
+    async fn titles(
+        &self,
+        words: &core::TitleWords,
+        _: &BTreeSet<Repository>,
+        ask: core::AskForge,
+    ) -> core::FoundTitles {
+        held(&self.0.searched).push((words.to_string(), ask));
+        core::FoundTitles::default()
     }
 }
 
@@ -1058,6 +1070,33 @@ async fn a_forge_that_is_slow_with_a_number_holds_up_no_name_that_i_type_after_i
         "{name:?}"
     );
     number.expect("answered").expect("proposed");
+}
+
+#[tokio::test]
+async fn words_are_looked_for_in_titles_as_whoever_asks_says() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+
+    for ask in [AskForge::Known, AskForge::IfOn] {
+        let asked = ProposeWorkspace {
+            ask,
+            ..thinking_of("Failed uploads")
+        };
+        let proposed = daemon.client.propose_workspace(asked).await;
+        let proposed = proposed.expect("answered").expect("proposed").proposals;
+        assert!(
+            matches!(proposed.as_slice(), [Proposal::New { .. }]),
+            "{proposed:?}"
+        );
+    }
+
+    let words = || "failed uploads".to_owned();
+    assert_eq!(
+        *held(&daemon.machine.searched),
+        [
+            (words(), core::AskForge::Known),
+            (words(), core::AskForge::IfOn)
+        ]
+    );
 }
 
 #[tokio::test]

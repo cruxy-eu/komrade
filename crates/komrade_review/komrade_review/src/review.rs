@@ -14,7 +14,10 @@ use crate::contracts::{FeedError, FetchError};
 use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::item::{AskForge, ForgeItem, ItemText, ItemTextError, LookUp, LookedUp};
+use crate::item::{
+    AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
+    TitleSearch, TitleWords, TitlesKnown,
+};
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -166,6 +169,21 @@ pub enum Input {
         repositories: Vec<Repository>,
         answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
     },
+    /// Someone asks which open pull requests and issues of `repositories` have every one of `words` in their titles,
+    /// under a number that the [answer](Output::AnswerTitles) names.
+    TitlesAsked {
+        id: RequestId,
+        words: TitleWords,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+    },
+    /// The forge of `host` answered the [question](Output::AskTitles) that was asked for the request `id`, or gave no
+    /// answer in time.
+    TitlesAnswered {
+        id: RequestId,
+        host: ForgeHost,
+        answer: Result<FoundTitles, FeedError>,
+    },
     /// The forge answered the [question](Output::AskItemText) that was asked for the request `id`, or gave no answer in
     /// time.
     ItemTextAnswered {
@@ -235,6 +253,17 @@ pub enum Output {
         number: ItemNumber,
         repositories: Vec<Repository>,
     },
+    /// Ask the feed of the forge of `host` at once which open pull requests and issues of `repositories`, all of that
+    /// forge, have `words` in their titles, also while it rests, for the one who asked under the number `id`, and hand
+    /// the answer back as [`Input::TitlesAnswered`]. Someone waits, so the edge gives the forge a short time.
+    AskTitles {
+        id: RequestId,
+        host: ForgeHost,
+        words: TitleWords,
+        repositories: Vec<Repository>,
+    },
+    /// Answer the one who asked which titles have some words, under their number.
+    AnswerTitles { id: RequestId, answer: TitlesKnown },
     /// Ask the feed of the forge of `host` at once for the text of what has `number` in `repository`, also while it rests,
     /// for the request `id`, and hand the answer back as [`Input::ItemTextAnswered`]. Someone waits, so the edge gives
     /// the forge a short time.
@@ -331,6 +360,8 @@ pub struct Review {
     checks: BTreeMap<RequestId, Check>,
     /// Who waits for the forges to say what has a number.
     look_ups: BTreeMap<RequestId, LookUp>,
+    /// Those who wait to hear which titles have some words.
+    title_searches: BTreeMap<RequestId, TitleSearch>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
@@ -464,6 +495,7 @@ impl Review {
             ask_merged: BTreeMap::new(),
             checks: BTreeMap::new(),
             look_ups: BTreeMap::new(),
+            title_searches: BTreeMap::new(),
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
@@ -544,6 +576,16 @@ impl Review {
             } => {
                 self.items_answered(id, &host, repositories, answer);
                 self.answer_look_up(id, &mut outputs);
+            }
+            Input::TitlesAsked {
+                id,
+                words,
+                repositories,
+                ask,
+            } => self.asked_for_titles(id, words, repositories, ask, &mut outputs),
+            Input::TitlesAnswered { id, host, answer } => {
+                self.titles_answered(id, &host, answer);
+                self.answer_titles(id, &mut outputs);
             }
             Input::ItemTextAnswered {
                 id,
@@ -1318,8 +1360,13 @@ impl Review {
             let host = ForgeHost::of(&repository);
             if !self.known.contains_key(&host) {
                 found.insert(repository, LookedUp::NoForge);
-            } else if ask == AskForge::IfOn && self.is_off(&host) {
+            } else if ask != AskForge::Once && self.is_off(&host) {
                 let known = self.known_item(&repository, number, FeedError::SwitchedOff);
+                found.insert(repository, known);
+            } else if ask == AskForge::Known {
+                let reason = "it was not asked".to_owned();
+                let error = FeedError::Unreachable { reason };
+                let known = self.known_item(&repository, number, error);
                 found.insert(repository, known);
             } else {
                 by_forge.entry(host).or_default().push(repository);
@@ -1404,6 +1451,118 @@ impl Review {
         {
             outputs.push(Output::AnswerLookUp { id, answer });
         }
+    }
+
+    /// Asks each forge of `repositories` for the titles that have `words` in those that it has, for the one who asked
+    /// under `id`. One that is switched off is not asked.
+    fn asked_for_titles(
+        &mut self,
+        id: RequestId,
+        words: TitleWords,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+        outputs: &mut Vec<Output>,
+    ) {
+        let mut silent = BTreeSet::new();
+        let mut by_forge: BTreeMap<ForgeHost, Vec<Repository>> = BTreeMap::new();
+        for repository in &repositories {
+            let host = ForgeHost::of(repository);
+            if !self.known.contains_key(&host) {
+                continue;
+            }
+            if ask != AskForge::Once && self.is_off(&host) {
+                silent.insert(host);
+            } else if ask != AskForge::Known {
+                by_forge.entry(host).or_default().push(repository.clone());
+            }
+        }
+        let is_whole = ask != AskForge::Known && silent.is_empty();
+        let search = TitleSearch {
+            words: words.clone(),
+            repositories,
+            waits_for: by_forge.keys().cloned().collect(),
+            silent,
+            items: Vec::new(),
+            extent: is_whole.then_some(Extent::Everything),
+        };
+        self.title_searches.insert(id, search);
+        let asked = by_forge.into_iter();
+        outputs.extend(asked.map(|(host, repositories)| Output::AskTitles {
+            id,
+            host,
+            words: words.clone(),
+            repositories,
+        }));
+        self.answer_titles(id, outputs);
+    }
+
+    /// What the forge of `host` found, or that it gave no answer.
+    fn titles_answered(
+        &mut self,
+        id: RequestId,
+        host: &ForgeHost,
+        answer: Result<FoundTitles, FeedError>,
+    ) {
+        let Some(search) = self.title_searches.get_mut(&id) else {
+            return;
+        };
+        if !search.waits_for.remove(host) {
+            return;
+        }
+        match answer {
+            Ok(FoundTitles { items, extent }) => {
+                // A forge may match words in its own way, and find a title that lacks one.
+                let (words, repositories) = (&search.words, &search.repositories);
+                let is_meant = |it: &ForgeItem| {
+                    repositories.contains(&it.repository) && words.are_in(&it.title)
+                };
+                search.items.extend(items.into_iter().filter(is_meant));
+                if extent == Extent::Newest && search.extent.is_some() {
+                    search.extent = Some(Extent::Newest);
+                }
+            }
+            Err(_) => {
+                search.silent.insert(host.clone());
+                search.extent = None;
+            }
+        }
+    }
+
+    /// Answers the search of the number `id` once no forge is waited for any more: what the forges found, and then the
+    /// open pull requests that are known and that they did not name.
+    fn answer_titles(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+        let is_done = |search: &TitleSearch| search.waits_for.is_empty();
+        if !self.title_searches.get(&id).is_some_and(is_done) {
+            return;
+        }
+        let Some(search) = self.title_searches.remove(&id) else {
+            return;
+        };
+        let mut items: Vec<(ForgeItem, Option<Timestamp>)> =
+            search.items.into_iter().map(|item| (item, None)).collect();
+        for (host, known) in &self.known {
+            let as_of = match known.status() {
+                SourceStatus::Waiting => continue,
+                SourceStatus::Current { at } => search.silent.contains(host).then_some(*at),
+                SourceStatus::Old { since, .. } => Some(*since),
+            };
+            for summary in known.pull_requests() {
+                let is_meant = search.repositories.contains(&summary.repository)
+                    && search.words.are_in(&summary.title);
+                let Ok(number) = ItemNumber::new(summary.number.get()) else {
+                    continue;
+                };
+                let is_named = items
+                    .iter()
+                    .any(|(it, _)| it.repository == summary.repository && it.number == number);
+                if is_meant && !is_named {
+                    items.push((ForgeItem::of(number, summary), as_of));
+                }
+            }
+        }
+        let extent = search.extent;
+        let answer = TitlesKnown { items, extent };
+        outputs.push(Output::AnswerTitles { id, answer });
     }
 
     /// Answers the check of the number `id` once no branch is waited for any more.

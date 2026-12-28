@@ -208,6 +208,15 @@ impl core::ForgeItems for Nobody {
         let in_one = |repository: &Repository| (repository.clone(), core::LookedUp::NoForge);
         repositories.iter().map(in_one).collect()
     }
+
+    async fn titles(
+        &self,
+        _: &core::TitleWords,
+        _: &BTreeSet<Repository>,
+        _: komrade_workspaces::AskForge,
+    ) -> core::FoundTitles {
+        core::FoundTitles::default()
+    }
 }
 
 fn git(directory: &Path, args: &[&str]) {

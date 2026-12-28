@@ -146,7 +146,7 @@ pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
 }
 
 /// What is proposed for `asked`: a branch of [`branches`] is checked out, `scratch` is a workspace that is there, and
-/// anything else is new.
+/// anything else is new, with what has the words in its title below it.
 ///
 /// # Errors
 ///
@@ -154,8 +154,38 @@ pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
 pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, NoAnswer> {
     match asked.input.parse::<ItemReference>() {
         Ok(reference) => of_items(asked, reference),
-        Err(_) => proposed(asked).map_err(|reason| NoAnswer::Refused { reason }),
+        Err(_) => of_words(asked).map_err(|reason| NoAnswer::Refused { reason }),
     }
+}
+
+/// What `asked` is, and under it the pull requests and the issues that have every word of it in their titles: the open
+/// pull requests are known, and the issues only to the forge.
+fn of_words(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
+    let mut proposals = proposed(asked)?;
+    let input = asked.input.trim().to_lowercase();
+    if input.chars().count() < 3 {
+        return Ok(proposals);
+    }
+    let places = places();
+    let project = places.project(&asked.project);
+    let is_found = |item: &ForgeItem| {
+        let is_known =
+            asked.ask != AskForge::Known || matches!(item.kind, ItemKind::PullRequest { .. });
+        let title = item.title.to_lowercase();
+        is_known
+            && project.is_some_and(|it| it.repositories.contains(&item.repository))
+            && input.split_whitespace().all(|word| title.contains(word))
+    };
+    let mut found: Vec<ForgeItem> = items().into_iter().filter(is_found).collect();
+    found.sort_by_key(|item| matches!(item.kind, ItemKind::Issue { .. }));
+    for item in found {
+        let proposal = of_item(asked, item)?;
+        let is_there = matches!(proposal.makes(), Some(Proposal::Open { .. }));
+        if proposals.len() < 3 && !is_there {
+            proposals.push(proposal);
+        }
+    }
+    Ok(proposals)
 }
 
 /// The pull requests and the issues of the fixtures: `#88` is in two repositories, `#56` comes from a fork, `#61` has a

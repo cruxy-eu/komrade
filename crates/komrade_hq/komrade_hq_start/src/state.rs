@@ -33,7 +33,8 @@ pub struct Question(u64);
 pub enum Field {
     /// The project and the folder in it, as one path.
     Project,
-    /// What the workspace starts from: a name, a branch, or the number of a pull request or an issue or a link to it.
+    /// What the workspace starts from: a name, a branch, words of a title, or the number of a pull request or an issue
+    /// or a link to it.
     StartFrom,
     Base,
     /// Who starts first, and with what.
@@ -400,8 +401,16 @@ impl Form {
             // The daemon knows which ones a new name takes, and which ones have a branch that is there.
             repositories: Vec::new(),
             base: self.base(),
-            ask: AskForge::IfOn,
+            ask: first_ask(&self.input),
         }))
+    }
+}
+
+/// Which forges are asked at first for `input`: a number is only theirs to know, and words may be in what is known.
+fn first_ask(input: &str) -> AskForge {
+    match input.parse::<ItemReference>() {
+        Ok(_) => AskForge::IfOn,
+        Err(_) => AskForge::Known,
     }
 }
 
@@ -412,6 +421,8 @@ pub(crate) struct Proposed {
     pub(crate) answer: Result<Vec<Proposal>, NoAnswer>,
     /// Which one I am at. None until I choose, while several repositories have the number that I typed, or none has it.
     pub(crate) at: Option<usize>,
+    /// Which forges it was asked of: [`first_ask`] for words, until the forges were asked too.
+    asked: AskForge,
 }
 
 impl Proposed {
@@ -427,6 +438,16 @@ impl Proposed {
     /// Why the number that I typed is no pull request and no issue, which is the first line then.
     pub(crate) fn none_found(&self) -> Option<&StartWorkspaceError> {
         self.answer.as_ref().ok().and_then(|it| none_found(it))
+    }
+
+    /// The question to the forges which titles have the words that I typed, when they were not asked yet.
+    fn next_question(&self) -> Option<ProposeWorkspace> {
+        let is_long_enough = self.of.input.chars().count() >= FEWEST_SEARCHED;
+        let is_next = self.asked == AskForge::Known && self.answer.is_ok() && is_long_enough;
+        is_next.then(|| ProposeWorkspace {
+            ask: AskForge::IfOn,
+            ..self.of.clone()
+        })
     }
 
     /// The first line that I can be at: why there is nothing is only said.
@@ -456,20 +477,20 @@ fn at_first(
         return at.filter(|at| *at < proposals.len());
     }
     let before = before.and_then(Proposed::one);
-    let is_the_same = |it: &Proposal| {
-        let Some(before) = before else {
-            return false;
-        };
-        match (it.item(), before.item()) {
-            (Some(item), Some(other)) => {
-                item.repository == other.repository && item.number == other.number
-            }
-            _ => it == before,
-        }
-    };
+    let is_the_same = |it: &Proposal| before.is_some_and(|before| is_same(it, before));
     let is_mine_to_choose = proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some());
     let first = (!is_mine_to_choose).then_some(0);
     proposals.iter().position(is_the_same).or(first)
+}
+
+/// Whether both are the same line to me: a pull request or an issue is, whatever is known of it.
+fn is_same(one: &Proposal, other: &Proposal) -> bool {
+    match (one.item(), other.item()) {
+        (Some(item), Some(other)) => {
+            item.repository == other.repository && item.number == other.number
+        }
+        _ => one == other,
+    }
 }
 
 /// How far the dialog is.
@@ -547,11 +568,17 @@ impl Making {
 struct AskedProposals {
     question: Question,
     of: ProposeWorkspace,
+    /// Which forges it asks, which is no part of what I filled in.
+    asks: AskForge,
     after: Duration,
 }
 
-/// How long I type nothing before a number or a link counts as finished: each question about one goes to a forge.
+/// How long I type nothing before a number, a link or words of a title count as finished: each question about them goes
+/// to a forge.
 const FINISHED_AFTER: Duration = Duration::from_millis(600);
+
+/// How many characters I type before a forge is asked for titles: fewer are in nearly every one.
+const FEWEST_SEARCHED: usize = 3;
 
 /// The longest wait before something is asked again.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -852,7 +879,7 @@ impl StartState {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let Some(AskedProposals { of, .. }) =
+        let Some(AskedProposals { of, asks, .. }) =
             dialog.asked_proposals.take_if(|it| it.question == question)
         else {
             return;
@@ -874,12 +901,31 @@ impl StartState {
                 return self.go_to(WorkPlace { project, folders });
             }
         }
+        if let Some(before) = &mut dialog.proposed
+            && before.of == of
+            && before.answer.is_ok()
+        {
+            // The forges add to what was known. A line that I went to stays, also when theirs take its place.
+            let is_mine = |proposals: &Vec<Proposal>| {
+                let mine = before.at.filter(|at| *at > 0).and_then(|_| before.one());
+                mine.is_none_or(|mine| proposals.iter().any(|it| is_same(it, mine)))
+            };
+            if !answer.as_ref().is_ok_and(is_mine) {
+                before.asked = asks;
+                return;
+            }
+        }
         let before = dialog.proposed.take();
         let at = match &answer {
             Ok(proposals) => at_first(&of, proposals, before.as_ref()),
             Err(_) => None,
         };
-        dialog.proposed = Some(Proposed { of, answer, at });
+        dialog.proposed = Some(Proposed {
+            of,
+            answer,
+            at,
+            asked: asks,
+        });
     }
 
     /// Has the form at `place`, with what I typed.
@@ -963,9 +1009,10 @@ impl StartState {
                 question,
                 // What I fill in after it asks nothing of a forge that is off.
                 of: ProposeWorkspace {
-                    ask: AskForge::IfOn,
+                    ask: first_ask(&propose.input),
                     ..propose.clone()
                 },
+                asks: propose.ask,
                 after,
             });
             events.push(StartEvent::ProposalsAsked {
@@ -1016,7 +1063,12 @@ impl StartState {
                     may_take_long && asked.of != wanted
                 }
             };
-            let asks = dialog.stage == Stage::Filling && is_free && dialog.current().is_none();
+            if dialog.stage != Stage::Filling || !is_free {
+                return None;
+            }
+            if let Some(proposed) = dialog.current() {
+                return proposed.next_question().map(|it| (it, FINISHED_AFTER));
+            }
             let is_looked_up = dialog
                 .proposed_for_the_input()
                 .is_some_and(|it| it.answer.is_ok());
@@ -1024,7 +1076,7 @@ impl StartState {
                 true => FINISHED_AFTER,
                 false => Duration::ZERO,
             };
-            asks.then_some((wanted, after))
+            Some((wanted, after))
         });
         if let Some((propose, after)) = propose {
             self.ask_proposals(propose, after, events);
@@ -1565,6 +1617,8 @@ impl StartState {
         if let Some(dialog) = &mut self.dialog {
             dialog.menu = None;
             dialog.problem = None;
+            // What I make is chosen, so what else my words may be is not asked any more.
+            dialog.asked_proposals = None;
             dialog.stage = Stage::Making(making);
         }
     }

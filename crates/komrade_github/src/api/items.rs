@@ -73,7 +73,7 @@ pub(super) struct InRepository {
 
 #[derive(Deserialize)]
 #[serde(tag = "__typename")]
-enum Node {
+pub(super) enum Node {
     Issue {
         title: String,
         author: Option<Author>,
@@ -111,7 +111,7 @@ pub(super) fn found(repositories: &[RepositoryName], mut data: Data) -> Vec<Numb
     in_each.collect()
 }
 
-fn item(node: Node) -> Item {
+pub(super) fn item(node: Node) -> Item {
     match node {
         Node::Issue {
             title,

@@ -14,10 +14,10 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
-    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input,
+    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
     KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
     ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark,
-    SourceId,
+    SourceId, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -92,6 +92,13 @@ enum Message {
         BTreeSet<Repository>,
         AskForge,
         oneshot::Sender<BTreeMap<Repository, LookedUp>>,
+    ),
+    /// Which open pull requests and issues of these repositories have these words in their titles.
+    Titles(
+        TitleWords,
+        BTreeSet<Repository>,
+        AskForge,
+        oneshot::Sender<TitlesKnown>,
     ),
 }
 
@@ -211,6 +218,7 @@ impl ReviewServer {
             pending: BTreeMap::new(),
             merged_at_pending: BTreeMap::new(),
             look_ups_pending: BTreeMap::new(),
+            titles_pending: BTreeMap::new(),
             next_request: 0,
             run,
             change_revisions: BTreeMap::new(),
@@ -279,6 +287,22 @@ impl ReviewServer {
     ) -> Option<BTreeMap<Repository, LookedUp>> {
         let (answer, answered) = oneshot::channel();
         self.send(Message::LookUp(number, repositories, ask, answer));
+        answered.await.ok()
+    }
+
+    /// Which open pull requests and issues of `repositories` have every one of `words` in their titles. `None` when
+    /// review is gone.
+    ///
+    /// Each forge is asked once at most, as `ask` says, also while nobody follows review, and nothing of the answer is
+    /// kept. The open pull requests that review knows are in the answer in any case.
+    pub async fn titles(
+        &self,
+        words: TitleWords,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+    ) -> Option<TitlesKnown> {
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::Titles(words, repositories, ask, answer));
         answered.await.ok()
     }
 
@@ -472,6 +496,8 @@ struct Task<C> {
     merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
     /// Who waits to hear what has a number.
     look_ups_pending: BTreeMap<RequestId, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
+    /// Who waits to hear which titles have some words.
+    titles_pending: BTreeMap<RequestId, oneshot::Sender<TitlesKnown>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -596,6 +622,16 @@ impl<C: ReviewContext> Task<C> {
                     Input::LookUpAsked {
                         id,
                         number,
+                        repositories,
+                        ask,
+                    }
+                }
+                Message::Titles(words, repositories, ask, answer) => {
+                    let id = self.next_request_id();
+                    self.titles_pending.insert(id, answer);
+                    Input::TitlesAsked {
+                        id,
+                        words,
                         repositories,
                         ask,
                     }
@@ -838,6 +874,29 @@ impl<C: ReviewContext> Task<C> {
                 };
                 let context = Arc::clone(&self.context);
                 tokio::spawn(ask_items(context, question, self.messages.clone()));
+            }
+            Output::AskTitles {
+                id,
+                host,
+                words,
+                repositories,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let answer = ask_titles(&*context, &host, words, repositories).await;
+                    if let Some(messages) = messages.upgrade() {
+                        // Review may be gone by now, and then nobody waits for the answer.
+                        let answered = Input::TitlesAnswered { id, host, answer };
+                        let _ = messages.send(Message::Input(answered));
+                    }
+                });
+            }
+            Output::AnswerTitles { id, answer } => {
+                if let Some(pending) = self.titles_pending.remove(&id) {
+                    // Whoever asked and went away takes no answer.
+                    let _ = pending.send(answer);
+                }
             }
             Output::AskItemText {
                 id,
@@ -1146,6 +1205,31 @@ async fn ask_items<C: ReviewContext>(
             repositories,
             answer,
         }));
+    }
+}
+
+/// The titles that have `words` on the forge of `host`, or that there was no answer in time.
+async fn ask_titles<C: ReviewContext>(
+    context: &C,
+    host: &ForgeHost,
+    words: TitleWords,
+    repositories: Vec<Repository>,
+) -> Result<FoundTitles, FeedError> {
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    let Some(forge) = context.forges().get(host) else {
+        return Err(FeedError::Unreachable {
+            reason: "it is no forge of this machine".into(),
+        });
+    };
+    let asked = forge.source.titles(words, repositories);
+    match tokio::time::timeout(limit, asked).await {
+        Ok(answered) => answered.map_err(|error| {
+            tracing::warn!(%host, error = ?error, "a forge did not say which titles have some words");
+            (*error).clone()
+        }),
+        Err(_) => Err(FeedError::Unreachable {
+            reason: format!("it did not answer within {} seconds", limit.as_secs()),
+        }),
     }
 }
 

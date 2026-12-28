@@ -12,9 +12,9 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
     AskForge, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    FeedError, FetchSource, FileAtHead, ForgeHost, ForgeItem, ForgeSwitch, IssueState, ItemKind,
-    LookedUp, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary,
-    ReviewEvent, SourceId, Timestamp,
+    Extent, FeedError, FetchSource, FileAtHead, ForgeHost, ForgeItem, ForgeSwitch, IssueState,
+    ItemKind, LookedUp, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber,
+    PullRequestSummary, ReviewEvent, SourceId, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -874,6 +874,33 @@ async fn a_number_is_looked_up_on_a_forge_that_rests_and_on_one_that_is_off_only
     assert_eq!(looked_up(&review, AskForge::Once).await, found);
     assert_eq!(looked_up(&review, if_on).await, not_answered, "it is off");
     assert_eq!(feed.looked_up().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn titles_are_looked_for_on_a_forge_that_rests_and_only_when_told_to() {
+    let feed = MemoryFeed::new(forge(), []);
+    let item = ForgeItem {
+        repository: widgets(),
+        number: ItemNumber::new(12).unwrap(),
+        title: "The tail stops".into(),
+        author: "ada".into(),
+        kind: ItemKind::Issue {
+            state: IssueState::Open,
+        },
+    };
+    feed.hold_item(item.clone());
+    let review = unfollowed(&feed, &MemoryStores::new());
+    let words = TitleWords::of("stops tail").unwrap();
+    let titles = |ask| review.titles(words.clone(), [widgets()].into(), ask);
+
+    let known = titles(AskForge::Known).await.expect("review runs");
+    assert_eq!((known.items, known.extent), (vec![], None));
+    assert_eq!(feed.searched(), []);
+
+    let found = titles(AskForge::IfOn).await.expect("review runs");
+    assert_eq!(found.items, [(item, None)]);
+    assert_eq!(found.extent, Some(Extent::Everything));
+    assert_eq!(feed.searched().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
