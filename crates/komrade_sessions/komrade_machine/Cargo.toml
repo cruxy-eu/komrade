@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Core library for komrade"
 
 [dependencies]
+komrade_agents.workspace = true
 backon = { workspace = true, features = ["tokio-sleep"] }
 chrono.workspace = true
 komrade_dirs.workspace = true

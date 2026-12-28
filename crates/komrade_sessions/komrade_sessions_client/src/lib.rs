@@ -27,12 +27,13 @@ use komrade_control_client::{
 pub use komrade_control_api::StreamMessage;
 pub use komrade_control_client::{Received, SubjectStreamError, WriteError};
 pub use komrade_sessions_api::{
-    Caller, ClientName, ClientNameError, CommandLine, CommandLineError, EndSession,
-    EndSessionError, EndSessionWithWorktree, KomradeName, Lobby, NestedRepository, OpenTerminal,
-    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
-    ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions, Sizing,
-    StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
+    Agent, AgentCli, AgentEvent, AgentState, BlockedOn, Caller, ClientName, ClientNameError,
+    CommandLine, CommandLineError, EndSession, EndSessionError, EndSessionWithWorktree,
+    KomradeName, Lobby, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
+    PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
+    RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
+    SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,
+    Sizing, StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
     StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal,
     TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize,
     TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
@@ -122,6 +123,18 @@ impl SessionsClient {
         rename: RenameSession,
     ) -> exn::Result<Result<Session, RenameSessionError>, SendError> {
         self.control.send(rename).await
+    }
+
+    /// Says what happened to the agent of a session.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn report_agent(
+        &self,
+        report: ReportAgent,
+    ) -> exn::Result<Result<Reported, ReportAgentError>, SendError> {
+        self.control.send(report).await
     }
 
     /// Ends a session. Its directory stays, and a caller who is in it goes to the lobby.

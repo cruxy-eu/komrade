@@ -11,9 +11,9 @@ use komrade_control_server::{
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
-    RenameSession, Screen, Session, SessionId, SessionList, SessionListChange, Sessions,
-    SessionsOperation, StartSession, StartSessionInWorktree, TerminalOf, TerminalState, Timestamp,
-    WorkToLose,
+    RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
+    SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionInWorktree,
+    TerminalOf, TerminalState, Timestamp, WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
@@ -38,6 +38,7 @@ pub fn session_in(place: Place) -> Session {
         branch: Some("login".to_owned()),
         prompt: None,
         started_at: Timestamp::UNIX_EPOCH,
+        agent: None,
     }
 }
 
@@ -174,6 +175,10 @@ impl FeatureServer for ScriptedSessions {
                 Reply::of::<EndSessionWithWorktree>(
                     answer.expect("an answer in the script").map(|()| session),
                 )
+            }
+            SessionsOperation::ReportAgent(report) => {
+                self.0.ask(serde_json::to_string(&report).unwrap());
+                Reply::of::<ReportAgent>(Ok(Reported::Changed))
             }
             other => panic!("the script has no answer to {other:?}"),
         }

@@ -7,6 +7,7 @@ members = [
     # The crates that exist today. A group directory has no `Cargo.toml`, and `crates/*` would take it for a crate.
     "crates/kibernetika_*",
     "crates/komrade-*",
+    "crates/komrade_agents",
     "crates/komrade_daemon",
     "crates/komrade_dirs",
     "crates/komrade_git",
@@ -61,6 +62,7 @@ axum = "0.8"
 tower-http = { version = "0.7", features = ["trace"] }
 turso = "0.6.1"
 komrade-agent = { path = "crates/komrade-agent" }
+komrade_agents = { path = "crates/komrade_agents" }
 komrade-api-server = { path = "crates/komrade-api-server" }
 komrade-api-spec = { path = "crates/komrade-api-spec" }
 komrade_control_api = { path = "crates/komrade_control/komrade_control_api" }

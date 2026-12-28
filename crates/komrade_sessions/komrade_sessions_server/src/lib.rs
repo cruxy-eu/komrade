@@ -22,7 +22,7 @@
 //!
 //! The CLI and the session picker start and end sessions without the daemon, and so does anyone who types `tmux`.
 //! Nothing tells the daemon, so it looks while someone follows the live state: when they start,
-//! after each operation but reading a terminal, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
+//! after each operation but reading a terminal and a report that says nothing new, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
 //! most. When nobody follows it never looks, and no look counts as activity of the daemon.
 //! A look that finds nothing new publishes nothing, and one never starts before the one before it ended.
 //! What could not be read says nothing: when tmux cannot list its sessions, each state is unknown, and no session
@@ -48,10 +48,11 @@ use komrade_kernel::SessionId;
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, OpenTerminalError,
     Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    RenameSession, RenameSessionError, Screen, Session, SessionList, SessionListChange, Sessions,
-    SessionsOperation, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, Terminal,
-    TerminalEnd, TerminalName, TerminalView, WorkspaceAddress,
+    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
+    SessionList, SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError,
+    StartSessionInWorktree, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartedShell, StartedTerminal, Terminal, TerminalEnd, TerminalName, TerminalView,
+    WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -226,6 +227,18 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         terminal: TerminalName,
     ) -> impl Future<Output = Result<Screen, ReadTerminalError>> + Send;
+
+    /// Takes what happened to the agent of a session. A context whose sessions run nowhere hears of none.
+    ///
+    /// # Errors
+    ///
+    /// [`ReportAgentError`] when it was not taken.
+    fn report_agent(
+        &self,
+        _report: ReportAgent,
+    ) -> impl Future<Output = Result<Reported, ReportAgentError>> + Send {
+        std::future::ready(Ok(Reported::Unchanged))
+    }
 
     /// Attaches one follower to the terminal of the session `id`, which looks at it as `view` says. It is not started when
     /// it does not run.
@@ -459,6 +472,14 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             // It changes nothing, and whoever previews a terminal asks it again and again.
             SessionsOperation::ReadTerminal(ReadTerminal { terminal }) => {
                 return Reply::of::<ReadTerminal>(context.read_terminal(terminal).await);
+            }
+            // An agent reports after each tool that it calls, and mostly that it still works.
+            SessionsOperation::ReportAgent(report) => {
+                let reported = context.report_agent(report).await;
+                if reported != Ok(Reported::Changed) {
+                    return Reply::of::<ReportAgent>(reported);
+                }
+                Reply::of::<ReportAgent>(reported)
             }
         };
         self.shared.changed().await;

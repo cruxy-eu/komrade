@@ -13,9 +13,10 @@ use komrade_control_server::{
 };
 use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
-    Caller, ClientName, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError,
-    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    Received, RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList,
+    Agent, AgentCli, AgentEvent, AgentState, Caller, ClientName, EndSession, EndSessionError,
+    Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
+    Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession, RenameSessionError,
+    ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId, SessionList,
     SessionListChange, SessionName, SessionsClient, Sizing, StartSession, StartSessionError,
     StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell,
     StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName,
@@ -43,6 +44,7 @@ fn session(id: &str, name: &str) -> Session {
         branch: None,
         prompt: None,
         started_at: Timestamp::UNIX_EPOCH,
+        agent: None,
     }
 }
 
@@ -319,6 +321,25 @@ impl SessionsContext for Told {
             outcome: TerminalOutcome::Started,
             session,
         })
+    }
+
+    async fn report_agent(&self, report: ReportAgent) -> Result<Reported, ReportAgentError> {
+        let AgentEvent::Became { status, .. } = report.event else {
+            return Ok(Reported::Unchanged);
+        };
+        let held = self.find(&report.session).unwrap();
+        if held.agent.is_some_and(|agent| agent.status == status) {
+            return Ok(Reported::Unchanged);
+        }
+        let agent = Some(Agent {
+            cli: report.cli,
+            status,
+            since: report.at,
+        });
+        self.change(SessionListChange::SessionChanged {
+            session: Box::new(Session { agent, ..held }),
+        });
+        Ok(Reported::Changed)
     }
 
     async fn start_shell(&self, directory: PathBuf) -> Result<StartedShell, StartShellError> {
@@ -664,6 +685,44 @@ async fn reading_a_terminal_looks_at_no_session_also_while_somebody_follows() {
     }
 
     assert_eq!(*told.looks.borrow(), 1);
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn what_an_agent_does_is_published_when_it_is_news_and_looked_at_only_then() {
+    let told = Told::default();
+    told.change(started_elsewhere());
+    let served = Served::start(told.clone());
+    let mut stream = served.client.follow().await.unwrap();
+    stream.next().await.unwrap();
+    let works = ReportAgent {
+        session: SessionId::from(SESSION),
+        cli: AgentCli::Claude,
+        at: Timestamp::UNIX_EPOCH,
+        event: AgentEvent::Became {
+            status: AgentState::Working,
+            helper: None,
+        },
+    };
+
+    let mut reported = Vec::new();
+    for _ in 0..3 {
+        let report = served.client.report_agent(works.clone()).await;
+        reported.push(report.unwrap().unwrap());
+    }
+
+    let Ok(StreamMessage::Change(change)) = stream.next().await else {
+        panic!("what the agent does is published");
+    };
+    let SessionListChange::SessionChanged { session } = change.change else {
+        panic!("it is about the session");
+    };
+    assert_eq!(session.agent.unwrap().status, AgentState::Working);
+    assert_eq!(
+        reported,
+        [Reported::Changed, Reported::Unchanged, Reported::Unchanged]
+    );
+    assert_eq!(*told.looks.borrow(), 2);
     served.server.stop().await;
 }
 

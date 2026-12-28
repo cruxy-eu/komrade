@@ -1,0 +1,4 @@
+{
+  "name": "komrade",
+  "description": "Tells komrade whether this session works, waits or is done. Written by `komrade agent claude`."
+}

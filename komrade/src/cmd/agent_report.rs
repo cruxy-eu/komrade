@@ -1,0 +1,147 @@
+//! How this process says what happened to the agent of a session.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn};
+use komrade_control_client::{ControlClient, ControlClientConfiguration};
+use komrade_dirs::KomradeDirs;
+use komrade_machine::agent_files::AgentFiles;
+use komrade_session::AgentReport;
+use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient};
+
+/// How long a report may take. Nobody waits longer for a daemon that hangs.
+const REPORTED_WITHIN: Duration = Duration::from_secs(1);
+
+/// Where a report goes.
+#[derive(Clone)]
+pub struct Reports {
+    pub files: AgentFiles,
+    /// The socket of the daemon.
+    pub socket: PathBuf,
+}
+
+impl Reports {
+    /// Those of the daemon that listens on `socket`.
+    pub fn to(dirs: &KomradeDirs, socket: PathBuf) -> Self {
+        Self {
+            files: AgentFiles::new(dirs.agent_files()),
+            socket,
+        }
+    }
+
+    /// Leaves `report` on disk, for a daemon that does not listen now, and then tells the one that does. What fails is
+    /// left out: an agent goes on as if komrade were not there.
+    pub async fn send(&self, session: SessionId, report: AgentReport) {
+        let _ = tokio::time::timeout(REPORTED_WITHIN, self.leave_and_tell(session, report)).await;
+    }
+
+    async fn leave_and_tell(&self, session: SessionId, report: AgentReport) {
+        let files = self.files.clone();
+        let (id, left) = (session.clone(), report.clone());
+        let _ = tokio::task::spawn_blocking(move || files.take(&id, left)).await;
+        let configuration = ControlClientConfiguration {
+            request_timeout: REPORTED_WITHIN,
+            ..ControlClientConfiguration::new(self.socket.clone())
+        };
+        if let Ok(control) = ControlClient::new(configuration) {
+            let told = SessionsClient::new(control);
+            let _ = told.report_agent(as_told(session, report)).await;
+        }
+    }
+}
+
+fn as_told(session: SessionId, report: AgentReport) -> ReportAgent {
+    ReportAgent {
+        session,
+        cli: match report.cli {
+            AgentCli::Claude => wire::AgentCli::Claude,
+        },
+        at: report.at,
+        event: match report.event {
+            AgentEvent::Started => wire::AgentEvent::Started,
+            AgentEvent::Became { state, helper } => wire::AgentEvent::Became {
+                status: state_as_told(state),
+                helper,
+            },
+            AgentEvent::Ended => wire::AgentEvent::Ended,
+        },
+    }
+}
+
+fn state_as_told(state: AgentState) -> wire::AgentState {
+    match state {
+        AgentState::Idle => wire::AgentState::Idle,
+        AgentState::Working => wire::AgentState::Working,
+        AgentState::Done => wire::AgentState::Done,
+        AgentState::Blocked { on } => wire::AgentState::Blocked {
+            on: on.map(|on| match on {
+                BlockedOn::Permission => wire::BlockedOn::Permission,
+                BlockedOn::Question => wire::BlockedOn::Question,
+                BlockedOn::Auth => wire::BlockedOn::Auth,
+            }),
+        },
+        AgentState::Error => wire::AgentState::Error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_sessions_client::Place;
+
+    use super::*;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+
+    fn works() -> AgentReport {
+        AgentReport {
+            cli: AgentCli::Claude,
+            at: "2026-12-28T09:15:00Z".parse().unwrap(),
+            event: AgentEvent::Became {
+                state: AgentState::Working,
+                helper: None,
+            },
+        }
+    }
+
+    fn starts() -> AgentReport {
+        AgentReport {
+            at: "2026-12-28T09:14:00Z".parse().unwrap(),
+            event: AgentEvent::Started,
+            ..works()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_is_told_to_the_daemon_and_left_for_the_next_one() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let dir = tempfile::tempdir().unwrap();
+        let socket = daemon.socket().socket.unwrap();
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
+        let id = SessionId::from("a1b2c3d4");
+
+        soon(reports.send(id.clone(), starts())).await;
+        soon(reports.send(id.clone(), works())).await;
+
+        assert_eq!(
+            daemon.asked(),
+            [
+                r#"{"session":"a1b2c3d4","cli":"claude","at":"2026-12-28T09:14:00Z","event":{"kind":"started"}}"#,
+                r#"{"session":"a1b2c3d4","cli":"claude","at":"2026-12-28T09:15:00Z","event":{"kind":"became","status":{"state":"working"}}}"#,
+            ]
+        );
+        let left = reports.files.read(&id).unwrap().unwrap();
+        assert_eq!(left.status().unwrap().state, AgentState::Working);
+    }
+
+    #[tokio::test]
+    async fn a_report_is_left_when_no_daemon_listens() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), dir.path().join("none.sock"));
+        let id = SessionId::from("a1b2c3d4");
+
+        soon(reports.send(id.clone(), starts())).await;
+
+        assert!(reports.files.read(&id).unwrap().is_some());
+    }
+}

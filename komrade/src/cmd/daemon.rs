@@ -10,6 +10,7 @@ use komrade_daemon::{
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
+use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
@@ -240,7 +241,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
-    .with_machine_sessions(ops.sessions(client_in(sessions), GitCheckouts))
+    .with_machine_sessions(
+        ops.sessions(client_in(sessions), GitCheckouts)
+            .with_agents(AgentFiles::new(dirs.agent_files())),
+    )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_workspaces(workspaces, bus)
     .await

@@ -739,12 +739,16 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 
 ### B1. Hooks and status
 
+*Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, and the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`.
+What is left comes in this order: the signs, the order and `Inbox` in HQ and the signs in the picker, starting an agent with a session, resuming, and Codex.
+komrade's skill comes with [B2](#b2-mail), which is the first to need it.
+
 Delivers:
 
-- `komrade_agents`: Claude Code and Codex as data, used by `komrade_sessions_server`.
+- `komrade_agents`: Claude Code and Codex as data, used by `komrade_session`, `komrade_machine`, the daemon and the CLI.
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
   The list in the dialog becomes the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
-- `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, komrade's skill and the address of its session when it has one, for that session alone.
+- `komrade agent <cli>` and `komrade hook`: an agent started by komrade has its hooks, and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, `komrade workspace list --needs-me`, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.
 
 Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its part in HQ, and on [the archive before phase B](#the-archive-before-phase-b).

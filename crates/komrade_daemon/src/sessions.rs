@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, Weak};
 
 use komrade_control_server::{AttachError, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
@@ -27,6 +28,7 @@ use komrade_sessions_server::{
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::agents_seen::{AgentsSeen, report_from};
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 
@@ -55,6 +57,7 @@ pub struct MachineSessions<C: Context, K> {
     attaching: Arc<Semaphore>,
     going: Going,
     made: Arc<MadeWorktrees<C, K>>,
+    agents: Arc<AgentsSeen>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
 }
@@ -159,7 +162,17 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
                 checkouts,
                 merged_within: MERGED_WITHIN,
             }),
+            agents: Arc::default(),
             mounted: Arc::default(),
+        }
+    }
+
+    /// The same sessions, whose agents leave what they do in `files`.
+    #[must_use]
+    pub fn with_agents(self, files: AgentFiles) -> Self {
+        Self {
+            agents: Arc::new(AgentsSeen::over(files)),
+            ..self
         }
     }
 
@@ -245,14 +258,28 @@ where
     type Attached = MachineTerminal;
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
-        let now = self
-            .carry_out(|client| async move { client.sessions_now().await })
-            .await
-            .map_err(|reason| ListSessionsError { reason })?;
-        now.map(|sessions| seen(&sessions))
-            .map_err(|error| ListSessionsError {
+        let agents = Arc::clone(&self.agents);
+        self.carry_out(move |client| async move {
+            let now = client.sessions_now().await;
+            let mut seen = seen(&now.map_err(|error| ListSessionsError {
                 reason: error.reason,
-            })
+            })?);
+            agents.of_all(&mut seen.sessions, chrono::Utc::now());
+            Ok(seen)
+        })
+        .await
+        .map_err(|reason| ListSessionsError { reason })?
+    }
+
+    async fn report_agent(
+        &self,
+        report: api::ReportAgent,
+    ) -> Result<api::Reported, api::ReportAgentError> {
+        let agents = Arc::clone(&self.agents);
+        let (session, report) = report_from(report);
+        self.carry_out(move |_| async move { agents.take(session, report) })
+            .await
+            .map_err(|reason| api::ReportAgentError::NotTaken { reason })
     }
 
     async fn start(
@@ -776,6 +803,7 @@ fn listed(sessions: &Sessions, session: &Session) -> api::Session {
         branch: said(&session.branch),
         prompt: said(&session.prompt),
         started_at: session.created_at,
+        agent: None,
     }
 }
 
@@ -1079,6 +1107,33 @@ pub(crate) mod tests {
     /// The tmux sessions that a terminal was switched to.
     fn switched(sessions: &Machine) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
+    }
+
+    #[tokio::test]
+    async fn the_list_says_what_the_agent_of_a_session_does_as_it_was_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let report = |second, event| api::ReportAgent {
+            session: SessionId::from(SESSION),
+            cli: api::AgentCli::Claude,
+            at: chrono::DateTime::from_timestamp(second, 0).unwrap(),
+            event,
+        };
+        assert_eq!(sessions.list().await.unwrap().sessions[0].agent, None);
+
+        let started = report(1, api::AgentEvent::Started);
+        sessions.report_agent(started).await.unwrap();
+        let status = api::AgentState::Blocked {
+            on: Some(api::BlockedOn::Auth),
+        };
+        let helper = None;
+        let blocked = report(2, api::AgentEvent::Became { status, helper });
+        let reported = sessions.report_agent(blocked).await.unwrap();
+
+        assert_eq!(reported, api::Reported::Changed);
+        let agent = sessions.list().await.unwrap().sessions[0].agent.unwrap();
+        assert_eq!(agent.status, status);
+        assert_eq!(agent.since.timestamp(), 2);
     }
 
     #[test]
@@ -1468,6 +1523,7 @@ pub(crate) mod tests {
                 branch: Some("feature/one".to_owned()),
                 prompt: Some("one".to_owned()),
                 started_at: api::Timestamp::UNIX_EPOCH,
+                agent: None,
             }]
         );
         assert_eq!(list.terminals, TerminalsSeen::Listed(Vec::new()));

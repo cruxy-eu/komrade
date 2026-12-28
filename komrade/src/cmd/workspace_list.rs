@@ -14,6 +14,7 @@ use komrade_workspaces_client::{
 use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::fmt::session::agent_word;
 
 /// Arguments for `komrade workspace list`.
 #[derive(Args)]
@@ -139,7 +140,15 @@ fn push_contents(
             matches!(&session.place, Place::Workspace { workspace: of } if *of == workspace.address)
         });
         for session in own {
-            lines.push(format!("    {}  {}", session.name, state(session.state)));
+            let agent = session
+                .agent
+                .map(|agent| format!("  {}", agent_word(agent)));
+            let agent = agent.unwrap_or_default();
+            lines.push(format!(
+                "    {}  {}{agent}",
+                session.name,
+                state(session.state)
+            ));
         }
     }
     for unreadable in &contents.unreadable {
@@ -389,6 +398,7 @@ fn still_reading(tree: &Tree) -> &'static str {
 #[cfg(test)]
 pub mod tests {
     use komrade_fleet_client::{Factory, Mesh, Project};
+    use komrade_sessions_client::{Agent, AgentCli, AgentState, BlockedOn};
     use komrade_workspaces_client::{
         Discovered, Folder, OutsideWorktree, Placement, WorkspaceRepository,
     };
@@ -465,14 +475,29 @@ pub mod tests {
             branch: None,
             prompt: None,
             started_at: "2026-12-23T09:15:00Z".parse().unwrap(),
+            agent: Some(Agent {
+                cli: AgentCli::Claude,
+                status: AgentState::Blocked {
+                    on: Some(BlockedOn::Question),
+                },
+                since: "2026-12-23T09:20:00Z".parse().unwrap(),
+            }),
+        };
+        let shell = Session {
+            id: "e5f6a7b8".into(),
+            name: "shell".into(),
+            terminal: "kp/main/shell".into(),
+            agent: None,
+            ..session.clone()
         };
 
         assert_eq!(
-            lines(&tree, &[session], Archived::LeftOut),
+            lines(&tree, &[session, shell], Archived::LeftOut),
             [
                 "kp",
                 "  kp/main  /git/kp/main  feat/main",
-                "    claude  live",
+                "    claude  live  waits for you",
+                "    shell  live",
                 "  /git/kp/0.19/api  feat/api  (not adopted)",
             ]
         );

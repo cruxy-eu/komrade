@@ -1,7 +1,7 @@
 use crate::cmd::sessions::short_id;
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
-use komrade_sessions_client::{Session, TerminalState};
+use komrade_sessions_client::{Agent, AgentState, BlockedOn, Session, TerminalState};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +46,7 @@ impl Output for Listed {
         if self.names == Names::Shown {
             headers.insert(1, "NAME");
         }
+        headers.push("AGENT");
         let mut table = Table::new().headers(headers);
         for (session, record) in self.sessions.iter().zip(self.records()) {
             let mut row = vec![
@@ -64,6 +65,7 @@ impl Output for Listed {
             if self.names == Names::Shown {
                 row.insert(1, session.name.clone());
             }
+            row.push(session.agent.map_or("", agent_word).to_owned());
             table = table.row(row);
         }
         table
@@ -76,6 +78,20 @@ impl Output for Listed {
     fn names(&self) -> Vec<String> {
         let ids = self.sessions.iter().map(|session| session.id.to_string());
         ids.collect()
+    }
+}
+
+/// What an agent does, in words.
+pub fn agent_word(agent: Agent) -> &'static str {
+    match agent.status {
+        AgentState::Idle => "idle",
+        AgentState::Working => "works",
+        AgentState::Done => "done",
+        AgentState::Blocked {
+            on: Some(BlockedOn::Question),
+        } => "waits for you",
+        AgentState::Blocked { .. } => "blocked",
+        AgentState::Error => "failed",
     }
 }
 
@@ -178,7 +194,7 @@ impl SessionRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_sessions_client::Place;
+    use komrade_sessions_client::{AgentCli, Place};
 
     #[test]
     fn the_table_says_the_name_of_a_session_only_when_it_is_shown() {
@@ -191,19 +207,21 @@ mod tests {
 
         assert_eq!(
             with_names.headers,
-            ["ID", "NAME", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY"]
+            [
+                "ID", "NAME", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY", "AGENT"
+            ]
         );
         assert_eq!(
             row(&with_names),
-            "a1b2c3d4 | claude | /tmp/feat-login | feat/login | ok | \"add login form\" | up"
+            "a1b2c3d4 | claude | /tmp/feat-login | feat/login | ok | \"add login form\" | up | works"
         );
         assert_eq!(
             without.headers,
-            ["ID", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY"]
+            ["ID", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY", "AGENT"]
         );
         assert_eq!(
             row(&without),
-            "a1b2c3d4 | /tmp/feat-login | feat/login | ok | \"add login form\" | up"
+            "a1b2c3d4 | /tmp/feat-login | feat/login | ok | \"add login form\" | up | works"
         );
     }
 
@@ -219,6 +237,11 @@ mod tests {
                 branch: Some("feat/login".into()),
                 prompt: Some("add login form".into()),
                 started_at: "2026-06-25T14:32:00Z".parse().unwrap(),
+                agent: Some(Agent {
+                    cli: AgentCli::Claude,
+                    status: AgentState::Working,
+                    since: "2026-06-25T14:33:00Z".parse().unwrap(),
+                }),
             }],
             checks: Checks::Shown,
             names: Names::Shown,
@@ -226,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn session_record_json() {
+    fn the_json_of_a_session_is_what_scripts_read_and_says_nothing_of_its_agent() {
         let mut listed = listed();
         let json = |listed: &Listed| serde_json::to_value(Output::records(listed)).unwrap();
         let printed = |checks| {

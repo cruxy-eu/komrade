@@ -5983,6 +5983,7 @@ dependencies = [
  "humantime-serde",
  "komrade-net",
  "komrade-store-sqlite",
+ "komrade_agents",
  "komrade_archive_sqlite",
  "komrade_control_api",
  "komrade_control_client",
@@ -6163,6 +6164,14 @@ name = "komrade-workflow"
 version = "0.1.0"
 
 [[package]]
+name = "komrade_agents"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "komrade_archive"
 version = "0.1.0"
 dependencies = [
@@ -6276,6 +6285,7 @@ dependencies = [
  "komrade-orchestrator",
  "komrade-store-sqlite",
  "komrade-workflow",
+ "komrade_agents",
  "komrade_archive_sqlite",
  "komrade_control_api",
  "komrade_control_client",
@@ -6595,6 +6605,7 @@ dependencies = [
  "exn",
  "globset",
  "humantime-serde",
+ "komrade_agents",
  "komrade_dirs",
  "komrade_git",
  "komrade_kernel",
@@ -6773,6 +6784,7 @@ name = "komrade_session"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_agents",
  "komrade_kernel",
  "proptest",
  "thiserror 2.0.17",

@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use komrade_control_api::{AnyOperation, ByteSubject, Feature, Operation, OperationRequest};
 use komrade_kernel::{Address, SessionId, SessionName};
 use komrade_sessions_api::{
-    Caller, ClientName, CommandLine, EndSession, EndSessionError, EndSessionWithWorktree, Lobby,
-    NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions,
-    PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError,
+    Agent, AgentCli, AgentEvent, AgentState, BlockedOn, Caller, ClientName, CommandLine,
+    EndSession, EndSessionError, EndSessionWithWorktree, Lobby, NestedRepository, OpenTerminal,
+    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
+    ReadTerminalError, RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported,
     Screen, Session, SessionList, SessionListChange, SessionTerminal, SessionTerminalName,
     SessionsOperation, Sizing, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
     StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
@@ -31,6 +32,7 @@ fn name(operation: &SessionsOperation) -> &'static str {
         SessionsOperation::StartShell(_) => StartShell::NAME,
         SessionsOperation::OpenTerminal(_) => OpenTerminal::NAME,
         SessionsOperation::ReadTerminal(_) => ReadTerminal::NAME,
+        SessionsOperation::ReportAgent(_) => ReportAgent::NAME,
     }
 }
 
@@ -116,6 +118,10 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 terminal: terminal("notes"),
             })),
         ),
+        (
+            ReportAgent::NAME,
+            serde_json::to_string(&OperationRequest::new(&report(AgentEvent::Started))),
+        ),
     ];
 
     for (sent, body) in &sent {
@@ -124,6 +130,67 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
     }
     let sent: BTreeSet<&str> = sent.iter().map(|(name, _)| *name).collect();
     assert_eq!(sent, SessionsOperation::NAMES.iter().copied().collect());
+}
+
+fn report(event: AgentEvent) -> ReportAgent {
+    ReportAgent {
+        session: SessionId::from(SESSION),
+        cli: AgentCli::Claude,
+        at: "2026-12-28T09:15:00Z".parse().unwrap(),
+        event,
+    }
+}
+
+#[test]
+fn a_report_says_what_happened_to_the_agent_of_a_session() {
+    is_written_as(
+        report(AgentEvent::Became {
+            status: AgentState::Working,
+            helper: Some("a7".to_owned()),
+        }),
+        json!({
+            "session": SESSION,
+            "cli": "claude",
+            "at": "2026-12-28T09:15:00Z",
+            "event": { "kind": "became", "status": { "state": "working" }, "helper": "a7" },
+        }),
+    );
+    is_written_as(AgentEvent::Started, json!({ "kind": "started" }));
+    is_written_as(AgentEvent::Ended, json!({ "kind": "ended" }));
+    is_written_as(Reported::Changed, json!("changed"));
+    is_written_as(Reported::Unchanged, json!("unchanged"));
+    is_written_as(
+        ReportAgentError::NotTaken {
+            reason: "it stops".to_owned(),
+        },
+        json!({ "error": "not-taken", "reason": "it stops" }),
+    );
+}
+
+#[test]
+fn an_agent_is_in_a_state_of_the_program_status_protocol() {
+    let blocked = |on| AgentState::Blocked { on };
+    for (state, written) in [
+        (AgentState::Idle, json!({ "state": "idle" })),
+        (AgentState::Working, json!({ "state": "working" })),
+        (AgentState::Done, json!({ "state": "done" })),
+        (AgentState::Error, json!({ "state": "error" })),
+        (blocked(None), json!({ "state": "blocked" })),
+        (
+            blocked(Some(BlockedOn::Permission)),
+            json!({ "state": "blocked", "on": "permission" }),
+        ),
+        (
+            blocked(Some(BlockedOn::Question)),
+            json!({ "state": "blocked", "on": "question" }),
+        ),
+        (
+            blocked(Some(BlockedOn::Auth)),
+            json!({ "state": "blocked", "on": "auth" }),
+        ),
+    ] {
+        is_written_as(state, written);
+    }
 }
 
 #[test]
@@ -564,6 +631,13 @@ fn list() -> SessionList {
                 branch: Some("fix/inbox".to_owned()),
                 prompt: Some("fix the inbox".to_owned()),
                 started_at: "2026-12-23T09:15:00Z".parse().unwrap(),
+                agent: Some(Agent {
+                    cli: AgentCli::Claude,
+                    status: AgentState::Blocked {
+                        on: Some(BlockedOn::Permission),
+                    },
+                    since: "2026-12-23T09:20:00Z".parse().unwrap(),
+                }),
             },
             Session {
                 id: SessionId::from("e5f6a7b8"),
@@ -575,6 +649,7 @@ fn list() -> SessionList {
                 branch: None,
                 prompt: None,
                 started_at: "2026-12-22T17:00:00Z".parse().unwrap(),
+                agent: None,
             },
         ],
         terminals: vec![Terminal {
@@ -611,6 +686,11 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
                     "branch": "fix/inbox",
                     "prompt": "fix the inbox",
                     "started_at": "2026-12-23T09:15:00Z",
+                    "agent": {
+                        "cli": "claude",
+                        "status": { "state": "blocked", "on": "permission" },
+                        "since": "2026-12-23T09:20:00Z",
+                    },
                 },
                 {
                     "id": "e5f6a7b8",

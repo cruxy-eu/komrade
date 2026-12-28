@@ -160,6 +160,7 @@ fn free(
         branch: None,
         prompt: prompt.map(str::to_owned),
         started_at,
+        agent: None,
     }
 }
 

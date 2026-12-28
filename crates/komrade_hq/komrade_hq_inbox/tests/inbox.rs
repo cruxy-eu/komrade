@@ -596,6 +596,7 @@ fn session(id: &str, name: &str, prompt: Option<&str>) -> Session {
         branch: None,
         prompt: prompt.map(str::to_owned),
         started_at: an_hour_ago(),
+        agent: None,
     }
 }
 
