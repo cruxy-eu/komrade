@@ -1,9 +1,9 @@
 # Agents, hooks and status
 
-*Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list` and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
-The rest is the target: the token and the address, the skill, mail, and any agent CLI but Claude Code.
+*Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
+The rest is the target: the token and the address, the skill and mail.
 
-An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a [session](../domains/sessions.md#session).
+An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
 The concepts are in [the sessions' domain](../domains/sessions.md#agent) and [the Walkie Talkie](../domains/walkie-talkie.md); where a session runs is in [the daemon, tmux and the mesh](fleet.md).
 The feature `sessions` serves all of it: starting an agent, what a hook reports, and the status that follows.
@@ -437,8 +437,8 @@ What komrade does with Claude Code needs these of an agent CLI, and each has a f
 | Refusing a tool call with a reason | Catching its own send-message tool | It sends mail with `komrade mail send` alone. |
 | A way to resume a conversation by its id | Resuming | A new agent in the same session, with a brief that says where the last one was. |
 
-Codex has hooks too.
-Which of its events may answer, and how, is checked against the agent CLI when `komrade_agents` gains its entry, and written there.
+Claude Code is the one entry of `komrade_agents`, and no other is planned.
+Which events of another may answer, and how, is checked against that agent CLI when `komrade_agents` gains its entry, and written there.
 
 ## What is left out
 

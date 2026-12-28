@@ -20,7 +20,7 @@ komrade is built on it until he says otherwise, and the open questions list them
 
 ```text
 ┌ list ──────────────────────┬ main area ──────────────────────────────┬ files ───────────┐
-│ All factories ⌄          • │ ✳ claude ×   ⬡ codex   >_ shell   +   … │ Files  Changed 4 │
+│ All factories ⌄          • │ ✳ claude ×   ✳ fixes   >_ shell   +   … │ Files  Changed 4 │
 │ ⌕ Search                   ├─────────────────────────────────────────┤ ▸ docs           │
 │ Workspaces   Inbox 5     + │ > Give every change of the stream a     │ ▾ gadgets_api    │
 │ G gadgets ⌄              + │   revision …                            │   ▾ src          │
@@ -67,7 +67,7 @@ At the top of the sidebar I choose which [factory](workspaces.md#factory) the li
   With one factory chosen, only its projects are there.
 - **A dot on it says that something in another factory needs me.**
   Under "All factories" there is none: everything is in the list.
-  What needs me is what [`Inbox`](#the-inbox-is-a-filter) keeps, so a session that is blocked or waits for me puts it there, and one that is done does not.
+  What needs me is what [`Inbox`](#the-inbox-is-a-filter) keeps, so a session that is blocked, waits for me, or failed and I did not look since puts it there, and one that is done does not.
 - **The [palette](#command-palette) searches everything all the same**, and has "Factory: <name>" for each and "Factory: all".
 - **Opening something of another factory switches there**, so what I opened is in the list.
 - **A heading names no factory**: it stays the project and the folder in one path.
@@ -318,7 +318,7 @@ What the time filter leaves out, and how the list says so:
 | A stack | Listed whole or left out whole, by the newest moment of anything in it. |
 | A heading with nothing left | Not listed, as with every filter. A project that has no workspace at all keeps its heading under `Workspaces`. |
 | Unread | The time filter narrows `Inbox` as it narrows `Workspaces`: an unread item is left out like any other. |
-| An item with a session that is blocked or waits for me | Never left out, and "Show" does not leave it out either. |
+| An item with a session that is blocked, waits for me, or failed and I did not look since | Never left out, and "Show" does not leave it out either. |
 | The item I am on | Never left out while it is selected. |
 | A search | Looks past the time filter, and marks what it found outside the window. |
 | How I see that items are left out | The last line of the list says how many are not shown, why, and how many of them are unread: `17 not shown: no change in the last week · 4 unread`. |
@@ -695,7 +695,7 @@ The cases in which it is something else:
 | No session | Nothing: only the workspace is made. |
 
 - **They are one list**: who can start at its left, and what the one that is chosen starts with at its right.
-- **Codex is not in it** until komrade [can start it](../plan.md#b1-hooks-and-status).
+- **It names no agent CLI but Claude**, because komrade [supports no other](../plan.md#b1-hooks-and-status).
 - *Assumed*: **the largest and the fastest model are the names that the agent CLI itself has for them**, so they do not go stale: `opus` and `haiku` for Claude.
   Its default is no name at all: the agent CLI takes what I configured there.
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.

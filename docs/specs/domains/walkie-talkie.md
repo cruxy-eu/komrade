@@ -22,7 +22,7 @@ How a message physically reaches an agent, through its hooks or its terminal, is
   With the Walkie Talkie I need neither: mail crosses my machines over komrade's own mesh, with no account and no service of anyone else in between.
   So I do not switch Remote Control on to steer a session on the minipc from my laptop: I write to it, and I attach to its terminal from HQ.
 - **It is the same for every agent CLI.**
-  An address names a session, and not the agent in it, so Claude Code, Codex and a Komrade write to each other the same way.
+  An address names a session, and not the agent in it, so an agent and a Komrade write to each other the same way.
 - **It works without the internet**, between the machines of my fleet.
 
 ## Message

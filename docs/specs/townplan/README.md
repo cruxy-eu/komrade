@@ -36,7 +36,7 @@ flowchart TB
   subgraph outside["Outside"]
     TM(["tmux"])
     GT(["git"])
-    AG(["Agent CLIs<br/>Claude Code · Codex"])
+    AG(["Agent CLIs<br/>Claude Code"])
     FG(["Forges<br/>GitHub · Forgejo"])
     TR(["Trackers<br/>Linear · GitHub Issues"])
   end

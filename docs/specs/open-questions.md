@@ -172,7 +172,6 @@ How an agent gets them is open, and nothing here is designed for it.
 It is due with [step B1](plan.md#b1-hooks-and-status), which starts the first agent.
 
 By its documentation, Claude Code reads the instructions of a directory below the one it started in once it works on a file there, so for it the question is mostly answered.
-Codex reads those above the directory it started in, and does not.
 
 #### One word as a first message
 

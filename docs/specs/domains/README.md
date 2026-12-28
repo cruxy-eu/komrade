@@ -30,7 +30,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Address** | What names someone who can be written to: `tom`, `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`. It names no machine and no factory. A free session has none. |
 | **Adopted** | Said of a workspace or a session that komrade did not make: a worktree I made by hand, once I adopt it, and a free session that runs in it, which comes along. It is then listed like any other. A tmux session I started by hand is not adopted: it is listed with the workspace whose directory it is in. |
 | **Discovered worktree** | A worktree that a machine found below the directory of a project, and that I did not adopt. It is no workspace. |
-| **Agent** | An agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session of any place, a free one too. A session has one or none. |
+| **Agent** | An agent CLI, such as Claude Code, with a model and a brief, running in a session of any place, a free one too. A session has one or none. |
 | **Aggregate** | A set of things that change together and are kept together, behind one root. Everything outside names the root, and a store loads and saves whole roots. |
 | **Anchor** | What a thread keeps of the place it was written on: the commit, the file, the lines and their text. |
 | **Archive** | Where a daemon keeps what it must not lose: the stores of every feature, in SQLite for now. It was called the workspace. |

@@ -46,7 +46,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
 
 - **`komrade agent` runs in a session of komrade's alone**, needs a daemon, and refuses while an agent that it started runs in that session.
-- *Not built yet*: any agent CLI but `claude`, `--brief-file`, komrade's skill, `komrade agent list`, `komrade whoami`, the two variables above, and an answer to a hook.
+- **The one agent CLI is `claude`.**
+- *Not built yet*: `--brief-file`, komrade's skill, `komrade agent list`, `komrade whoami`, the two variables above, and an answer to a hook.
   Today an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
 
 ## Factories
@@ -99,7 +100,11 @@ So a command typed in a session knows who asks, and an agent never passes its ow
   A path before other words that names no project is refused, because it is most likely mistyped.
 - **Without one, the workspace goes next to the workspace or the worktree I am in**, in the same folder.
 - **`list --factory` takes its name or an alias**, and lists no worktree that is in no project.
-- *Not built yet*: `list --needs-me`, which needs the [status](domains/sessions.md#status) of a session and comes with [step B1](plan.md#b1-hooks-and-status).
+- **`list --needs-me` keeps the workspaces with a session whose agent waits for me, is blocked, or failed and I did not look since**, each with all its sessions.
+  It goes by the rule by which a session puts its workspace in [`Inbox`](domains/hq.md#the-inbox-is-a-filter), so one that is done does not count.
+  What else `Inbox` keeps, such as an unread change or a failed check, is not in it, and neither is a worktree that nobody adopted.
+  An archived workspace is in it only while its archive is unfinished, or with `--archived`.
+  A project of which not everything is known keeps its heading, which says so, and a record that cannot be read keeps its line, because a workspace that needs me may be behind either.
 - **`--agent claude` starts the first session with Claude Code**, and `--model` says with which model.
   Without it the first session is a terminal.
   The agent is told my prompt first, as I wrote it, or which pull request or issue the workspace is for, `github.com/acme/widgets#88: retry failed uploads`, with [its text](architecture/agents.md#starting-an-agent).

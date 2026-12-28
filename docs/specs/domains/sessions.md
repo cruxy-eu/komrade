@@ -42,7 +42,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
   A session of a workspace runs on the machine of its workspace.
 - **Its name is unique in its place, and the machine that starts it hands it out.**
   A workspace is on one machine, so that machine is the one writer of the names of its sessions.
-  It is the name I gave, or the agent CLI it was started with, `claude` or `codex`, or `terminal`, with a number when it is taken: `claude-2`.
+  It is the name I gave, or the agent CLI it was started with, `claude`, or `terminal`, with a number when it is taken: `claude-2`.
   A Komrade that sits in a workspace has a session under its own name: `yuri`.
 - **A session keeps its name when its agent changes.**
   A session started as `terminal` that later runs Claude Code is still `terminal@komrade/fix-inbox`.
@@ -150,6 +150,9 @@ It reads no directory, no record and no tmux session itself.
 - **It opens at once, and stays current.**
   Its rows are what the daemon knows at that moment, and rows come, move and go after that: its title says that worktrees are looked for, or looked for again, until [that search](workspaces.md#how-a-worktree-is-found) ends.
   The pull requests and the sizes of the build directories come in after them.
+- **The row of a session has a sign of [what its agent does](#status)**, in front of how its terminal stands: `◐` works, `?` waits for me, `!` blocked, `✗` failed, `✓` done, `·` idle.
+  A session with no status has none, and so has one whose terminal is unknown or whose directory cannot be reached.
+  The signs move no row: the order of the picker does not follow them.
 - **The cursor and the marks stay on their rows when rows move.**
   When the daemon starts again and does not list them yet, no row is selected and nothing happens to the marked ones, until they are there or the search ended without them.
   A key that would work on the row says so.
@@ -194,7 +197,7 @@ It reads no directory, no record and no tmux session itself.
 
 ## Agent
 
-An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a session.
+An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a session.
 It is the session's occupant, or the session has none.
 
 - **An agent has hooks only when komrade started it, and the session's address when the session has one.**
