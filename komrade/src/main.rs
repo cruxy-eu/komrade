@@ -549,18 +549,25 @@ mod tests {
         assert_eq!(code(Ok(cmd::Heard::NothingInTime)), is(3));
     }
 
-    /// The commands of a Markdown text: each line of a block that starts with `komrade`, and each such span in a sentence.
-    fn commands_in(text: &str) -> Vec<&str> {
-        let mut commands = Vec::new();
+    /// The lines of the blocks of a Markdown text, and what stands between backticks in its sentences.
+    fn code_in(text: &str) -> (Vec<&str>, Vec<&str>) {
+        let (mut lines, mut spans) = (Vec::new(), Vec::new());
         for (number, part) in text.split("```").enumerate() {
             if number % 2 == 1 {
-                commands.extend(part.lines());
+                lines.extend(part.lines());
             } else {
-                commands.extend(part.split('`').skip(1).step_by(2));
+                spans.extend(part.split('`').skip(1).step_by(2));
             }
         }
-        commands.retain(|it| it.starts_with("komrade "));
-        commands
+        (lines, spans)
+    }
+
+    /// Every long option of `command` and of the commands below it.
+    fn options_of(command: &clap::Command) -> Vec<String> {
+        let own = command.get_arguments().filter_map(|it| it.get_long());
+        let own = own.map(|long| format!("--{long}"));
+        own.chain(command.get_subcommands().flat_map(options_of))
+            .collect()
     }
 
     /// The words of a command as a shell hands them over, for one with single quotes alone.
@@ -587,8 +594,24 @@ mod tests {
         let [skill] = skills[..] else {
             panic!("komrade has one skill")
         };
-        let commands = commands_in(skill.text);
+        let (lines, spans) = code_in(skill.text);
+        // Another komrade may be on the `PATH`, so what an agent copies names the one that started it.
+        let copied = lines
+            .iter()
+            .filter_map(|it| it.strip_prefix("\"$KOMRADE_BIN\" "));
+        let copied: Vec<_> = copied.map(|it| format!("komrade {it}")).collect();
+        assert!(!lines.iter().any(|it| it.starts_with("komrade")));
+        let named = spans.iter().filter(|it| it.starts_with("komrade "));
+        let commands: Vec<_> = copied
+            .into_iter()
+            .chain(named.map(|it| (*it).to_owned()))
+            .collect();
 
+        let radio = options_of(Cli::command().find_subcommand("radio").unwrap());
+        for option in spans.iter().filter(|it| it.starts_with("--")) {
+            let name = option.split(' ').next().unwrap();
+            assert!(radio.iter().any(|it| it == name), "`{option}`");
+        }
         for command in &commands {
             let taken = Cli::try_parse_from(words_of(command));
             assert!(taken.is_ok(), "`{command}`: {}", taken.err().unwrap());
