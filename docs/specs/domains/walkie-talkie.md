@@ -264,6 +264,20 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `mark` | Marks a message or a safehouse read or unread. | Me. |
 
+### The text around a message
+
+`komrade radio check` and `show` print a message in one form, for me and for an agent.
+
+- **Every line that somebody else wrote starts with `> `**, the subject and the answers to choose from too.
+  So a body cannot make a header, the end of a message or a line of mine.
+- **In a terminal a long line is broken at its width, and each part gets `> `.**
+  A window that is made narrower afterwards breaks the lines again, and that is not prevented.
+- **It says who wrote it as the daemon knows it**: an agent, or the user.
+- **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
+- **It states facts and gives no orders.**
+
+### The live state
+
 Its live state is a mailbox, and a safehouse is a [subject](../architecture/control-plane.md): HQ follows the mailbox of `tom` at every hub, and the one safehouse it shows.
 
 ## What the journal records
@@ -360,8 +374,8 @@ Invariants:
 
 ## What is built
 
-The rules of mail on one hub, `komrade_walkie_talkie`, and the store of the archive.
-No daemon mounts them yet, so there is no feature `walkie-talkie` and no `komrade radio`: [step B2](../plan.md#b2-mail) says what comes next.
+Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `check`, `list` and `show`.
+[Step B2](../plan.md#b2-mail) says what comes next.
 
 | Part | Today |
 |---|---|
@@ -369,6 +383,8 @@ No daemon mounts them yet, so there is no feature `walkie-talkie` and no `komrad
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address, and an address that is gone still has its mail. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
+| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others. A session that follows it is refused. No window shows it yet. |
+| A safehouse as a subject | Not there. |
 | Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
 | `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |
 | A session that is renamed | Its mail stays at its old address, and it neither lists nor reads its former safehouses. The next session that gets the old name reads that mail, as if it were its own. Mail that follows a rename comes with [the next part](../plan.md#b2-mail). |
