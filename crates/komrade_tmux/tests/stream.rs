@@ -462,6 +462,9 @@ fn a_stream_that_is_detached_with_its_parent_does_not_stop_the_daemon() {
 #[test]
 fn a_stream_whose_client_is_suspended_ends() {
     let server = Server::with(&["fix"]);
+    // tmux takes keys that come within a millisecond of each other for a paste, in which no key is bound. It counts from
+    // when the client connected, so the first two may already be one, and `C-z` would go to `cat`.
+    server.run(&["set-option", "-g", "assume-paste-time", "0"]);
     let stream = server.stream("fix");
     let drawn = Drawn::by(&stream);
     drawn.until("fix");
