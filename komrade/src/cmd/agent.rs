@@ -126,7 +126,7 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         ])
         .arg("--socket")
         .arg(&socket)
-        .stdin(runs.as_input().or_raise(not_watched)?)
+        .stdin(runs.into_input())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         // A key that interrupts or suspends the agent is not for it.

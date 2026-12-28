@@ -38,18 +38,24 @@ pub struct AgentFiles {
 /// The agent of a session runs for as long as this is held.
 #[derive(Debug)]
 pub struct AgentRuns {
-    lock: File,
+    /// None once another process holds it.
+    lock: Option<File>,
 }
 
 impl AgentRuns {
-    /// This, for another process to hold as its standard input. It is held until every process that has it is gone or
-    /// let go of it.
-    ///
-    /// # Errors
-    ///
-    /// What the system said when it gave no second handle.
-    pub fn as_input(&self) -> std::io::Result<Stdio> {
-        self.lock.try_clone().map(Stdio::from)
+    /// Hands this to another process, as its standard input. The agent runs until that process is gone.
+    pub fn into_input(mut self) -> Stdio {
+        self.lock.take().map_or_else(Stdio::null, Stdio::from)
+    }
+}
+
+impl Drop for AgentRuns {
+    /// Closing the file would not do: a process that this one is just starting has a copy of it until it runs its own
+    /// program, and the lock would be held for as long.
+    fn drop(&mut self) {
+        if let Some(lock) = &self.lock {
+            let _ = lock.unlock();
+        }
     }
 }
 
@@ -148,7 +154,7 @@ impl AgentFiles {
         self.make_directory()?;
         let lock = open(&path)?;
         match lock.try_lock() {
-            Ok(()) => Ok(AgentRuns { lock }),
+            Ok(()) => Ok(AgentRuns { lock: Some(lock) }),
             Err(TryLockError::WouldBlock) => Err(AgentFilesError::AgentRuns),
             Err(TryLockError::Error(error)) => Err(disk(&path, &error)),
         }
@@ -167,7 +173,11 @@ impl AgentFiles {
             Err(error) => return Err(disk(&path, &error)),
         };
         match file.try_lock_shared() {
-            Ok(()) => Ok(false),
+            Ok(()) => {
+                // As when an agent ends: a process that is just being started would keep the next agent out.
+                let _ = file.unlock();
+                Ok(false)
+            }
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(error)) => Err(disk(&path, &error)),
         }
@@ -481,10 +491,9 @@ mod tests {
         let runs = files.run(&id()).unwrap();
         let mut other = std::process::Command::new("sleep")
             .arg("60")
-            .stdin(runs.as_input().unwrap())
+            .stdin(runs.into_input())
             .spawn()
             .unwrap();
-        drop(runs);
         assert_eq!(files.is_running(&id()), Ok(true));
 
         other.kill().unwrap();
@@ -549,6 +558,19 @@ mod tests {
 
         drop(runs);
         assert_eq!(files.is_running(&id()), Ok(false));
+    }
+
+    #[test]
+    fn it_runs_no_more_once_let_go_although_a_process_being_started_has_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let runs = files.run(&id()).unwrap();
+        let copy = runs.lock.as_ref().unwrap().try_clone().unwrap();
+
+        drop(runs);
+        assert_eq!(files.is_running(&id()), Ok(false));
+        assert!(files.run(&id()).is_ok());
+        drop(copy);
     }
 
     #[test]

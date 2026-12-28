@@ -36,11 +36,10 @@ async fn the_watcher_is_no_child_of_the_agent_and_is_gone_soon_after_it() {
         .arg(dir.path().join("none.sock"))
         .env("HOME", dir.path())
         .env("XDG_RUNTIME_DIR", dir.path())
-        .stdin(runs.as_input().unwrap())
+        .stdin(runs.into_input())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    drop(runs);
 
     let mut said = String::new();
     let mut output = BufReader::new(agent.stdout.take().unwrap());
