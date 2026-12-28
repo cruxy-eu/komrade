@@ -226,7 +226,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
 
 What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, the palette too.
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
-While a question is open the toasts are at the top right, as its answers are at its bottom.
+While a question or [the dialog that starts work](#starting-a-workspace-and-a-session) is open the toasts are at the top right, as the answers and the button are at the bottom of those.
 
 - **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
 - **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then the search.

@@ -1151,10 +1151,10 @@ impl Render for HqWindow {
             .children(says.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
-                // The answers of a question are at its bottom, which a low window has where the toasts are.
-                match view.question {
-                    Some(_) => Corner::Top,
-                    None => Corner::Bottom,
+                // What a question or the dialog that starts work ends with is where the toasts are in a low window.
+                match (view.question, view.start) {
+                    (None, None) => Corner::Bottom,
+                    _ => Corner::Top,
                 },
                 &theme,
                 &on_toast,
@@ -1312,7 +1312,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_toast_leaves_the_answers_of_an_open_question_free_in_a_low_window(
+    fn a_toast_leaves_the_end_of_an_open_dialog_and_the_answers_of_a_question_free_in_a_low_window(
         cx: &mut TestAppContext,
     ) {
         let much = Feed::FixturesEnding(fixtures::Ending::HoldsMuch);
@@ -1339,6 +1339,15 @@ mod tests {
         cx.run_until_parked();
         let below = cx.debug_bounds(toast).expect("it is drawn");
         assert!(below.top() > px(200.), "{below:?}");
+
+        cx.simulate_keystrokes("n");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(hq.read(cx).hq.view().start.is_some(), "it is open"));
+        let above = cx.debug_bounds(toast).expect("it is still there");
+        assert!(above.top() < px(20.), "{above:?}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds(toast), Some(below), "the dialog is closed");
 
         cx.simulate_keystrokes("cmd-k");
         cx.simulate_input("links");
