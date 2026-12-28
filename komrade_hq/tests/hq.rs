@@ -1948,7 +1948,12 @@ fn left_with_new_commits(beside_its_session: bool) -> (Hq, ChangeRef, RowId) {
         press(&mut hq, "cmd-shift-right");
     }
     pass(&mut hq, InboxCommand::NextWorkspace, morning());
-    assert_ne!(open(&hq), row);
+    // It is a pull request that has no workspace, so none is open.
+    let next = {
+        let mut tiles = hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+        tiles.find(|tile| tile.selected).map(|tile| tile.id.clone())
+    };
+    assert_ne!(next.expect("a tile is selected"), row);
     let commit = "3333333333333333333333333333333333333333";
     let message = unread_at(commit, commit);
     let pushed = Input::Change {

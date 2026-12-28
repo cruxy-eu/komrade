@@ -386,6 +386,8 @@ fn a_terminal_that_ended_is_shown_again_when_i_say_so() {
     // Going away and coming back is not saying so.
     window.take(show("shell"));
     window.take(show("claude"));
+    // The pane draws an ended terminal too, and says how large it is.
+    assert_eq!(window.take(resized("claude", size(20, 5))), []);
     assert_eq!(rest(&mut window.state), []);
     assert_eq!(window.shown().stand, Stand::Ended(End::Detached));
 

@@ -778,7 +778,8 @@ fn next_and_previous_move_through_every_heading_and_tile_and_stop_at_the_ends() 
 
 #[test]
 fn a_row_that_a_key_came_to_is_the_one_i_chose_once_the_selection_rests_there_or_i_go_into_it() {
-    let rows = vec![row("one"), row("two"), row("three")];
+    // Rows that changed at no moment are listed by their titles.
+    let rows = vec![row("first"), row("second"), row("third")];
     let mut inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", rows)]);
     let mut handle = |input: InboxInput, now: Timestamp| {
         let events = inbox.handle(input, now);
@@ -789,10 +790,10 @@ fn a_row_that_a_key_came_to_is_the_one_i_chose_once_the_selection_rests_there_or
     let rested = soon + RESTS_AFTER;
 
     let (events, wakes_at) = handle(next(), morning());
-    assert_eq!(events, [selected_row("two", SelectedBy::Itself)]);
+    assert_eq!(events, [selected_row("second", SelectedBy::Itself)]);
     assert_eq!(wakes_at, Some(morning() + RESTS_AFTER));
     let (events, wakes_at) = handle(next(), soon);
-    assert_eq!(events, [selected_row("three", SelectedBy::Itself)]);
+    assert_eq!(events, [selected_row("third", SelectedBy::Itself)]);
     assert_eq!(wakes_at, Some(rested), "it starts again on each row");
 
     let too_early = handle(InboxInput::TimePassed, morning() + RESTS_AFTER);
@@ -800,13 +801,13 @@ fn a_row_that_a_key_came_to_is_the_one_i_chose_once_the_selection_rests_there_or
     let (events, _) = handle(next(), morning() + RESTS_AFTER);
     assert_eq!(events, [InboxEvent::ShowSelected], "it is the last line");
     let (events, wakes_at) = handle(InboxInput::TimePassed, rested);
-    assert_eq!(events, [selected_row("three", SelectedBy::Me)]);
+    assert_eq!(events, [selected_row("third", SelectedBy::Me)]);
     assert_eq!(wakes_at, None);
 
     let back = InboxInput::Command(InboxCommand::PreviousRow);
     handle(back, rested);
     let (events, wakes_at) = handle(InboxInput::KeysLeft, rested);
-    assert_eq!(events, [selected_row("two", SelectedBy::Me)]);
+    assert_eq!(events, [selected_row("second", SelectedBy::Me)]);
     assert_eq!(wakes_at, None);
 }
 
