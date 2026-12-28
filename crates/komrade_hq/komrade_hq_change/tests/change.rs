@@ -6,12 +6,14 @@ use std::sync::Arc;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
     About, Attention, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage,
-    ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, CodeZoom,
-    DiffScope, DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold,
-    FolderPath, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
+    ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, DiffScope,
+    DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
+    HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
     SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, WholeDiff, WholeRow, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, command_for};
+use komrade_hq_shell::{
+    ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, Zoom, command_for,
+};
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, Checks, Concern, ContentChange,
     FilesAtHead, HeadAt, Heads, PullRequest, ReadState,
@@ -585,7 +587,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
 fn the_size_of_the_code_goes_round() {
     let mut change = at_the_greeting();
     let mut sizes = Vec::new();
-    for _ in CodeZoom::STEPS {
+    for _ in Zoom::STEPS {
         command(&mut change, ChangeCommand::ZoomRound);
         sizes.push(change.options().zoom.percent());
     }

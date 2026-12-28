@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Focus, Timestamp, Zoom, command_for};
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::{
     AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
@@ -167,8 +167,8 @@ fn what_a_session_writes_is_on_the_screen_and_what_i_type_is_written_to_it() {
     assert_eq!(window.text(), ["❯ cargo", "", "", "", ""]);
     let prompt = &window.screen().rows[0].cells[0];
     assert_eq!(prompt.foreground, Palette::default().ansi[2]);
-    let cursor = window.screen().cursor.unwrap();
-    assert_eq!((cursor.at.row, cursor.at.column), (0, 7));
+    let cursor = window.screen().cursor_at;
+    assert_eq!((cursor.row, cursor.column), (0, 7));
 
     let shift_enter = window.take(key("enter", SHIFT, None));
     assert_eq!(shift_enter, window.wrote("\x1b\r"));
@@ -424,7 +424,7 @@ fn a_wide_character_takes_two_cells_and_an_accent_none() {
     assert_eq!(row.cells[2].marks, ['\u{301}']);
     assert_eq!(row.text(), "漢e\u{301}!");
     // The cursor is on the second half of the wide one, and is drawn at the first.
-    assert_eq!(window.screen().cursor.unwrap().at.column, 0);
+    assert_eq!(window.screen().cursor_at.column, 0);
 }
 
 #[test]
@@ -452,8 +452,14 @@ fn the_cursor_is_filled_only_where_the_keys_are() {
     window.take(TerminalInput::Window(Attention::Behind));
     assert_eq!(shape(&window), Some(CursorShape::Hollow));
 
-    window.reads("\x1b[?25l");
+    window.reads("\x1b[3;5H\x1b[?25l");
     assert_eq!(shape(&window), None);
+    let hidden_at = Place { row: 2, column: 4 };
+    assert_eq!(
+        window.screen().cursor_at,
+        hidden_at,
+        "what I compose is drawn there"
+    );
 }
 
 #[test]
@@ -910,4 +916,40 @@ fn a_wheel_says_nothing_of_shift() {
         window.mouse_with(up, (0, 0), held),
         window.wrote("\x1b[<80;1;1M")
     );
+}
+
+#[test]
+fn every_terminal_of_the_window_has_the_size_of_text_that_i_chose() {
+    let mut window = Window::live();
+    let named = |key| command_for(COMMANDS, key, Focus::Commands).expect("it runs a command");
+    let zoom = |window: &Window| window.shown().zoom.percent();
+    assert_eq!(zoom(&window), 100);
+
+    let larger = window.take(TerminalInput::Command(named("cmd-=")));
+    assert_eq!(zoom(&window), 110);
+    let chosen = Zoom::try_from(110).unwrap();
+    assert_eq!(larger, [TerminalEvent::Zoomed(chosen)]);
+    let session = Some(SessionId::from("another"));
+    window.take(TerminalInput::Show { session });
+    assert_eq!(zoom(&window), 110);
+
+    window.take(TerminalInput::Command(named("cmd--")));
+    window.take(TerminalInput::Command(named("cmd--")));
+    assert_eq!(zoom(&window), 90);
+    window.take(TerminalInput::Command(named("cmd-0")));
+    assert_eq!(zoom(&window), 100);
+}
+
+#[test]
+fn a_window_starts_on_the_size_of_text_that_was_kept_and_says_only_another_one() {
+    let zoom = Zoom::try_from(200).unwrap();
+    let mut state = TerminalState::with_config(TerminalConfig {
+        zoom,
+        ..TerminalConfig::default()
+    });
+    state.handle(show("claude"), at(0));
+    assert_eq!(shown(&state).zoom, zoom);
+    // It is the largest.
+    let larger = TerminalInput::Command(TerminalCommand::ZoomIn);
+    assert_eq!(state.handle(larger, at(0)), []);
 }

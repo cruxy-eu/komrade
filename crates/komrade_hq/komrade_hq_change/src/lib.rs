@@ -74,7 +74,7 @@ pub mod ui;
 pub use commands::COMMANDS;
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
-pub use options::{ChangeOptions, CodeZoom, CodeZoomError, DiffScope, FileTree};
+pub use options::{ChangeOptions, DiffScope, FileTree};
 pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use state::{
     Attention, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, Subject,

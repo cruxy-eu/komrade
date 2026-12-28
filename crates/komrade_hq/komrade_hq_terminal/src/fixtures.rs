@@ -38,7 +38,7 @@ impl Fixture {
     /// left out.
     pub fn bytes(self, size: Size) -> Vec<u8> {
         let lines = match self {
-            Self::Agent => agent(usize::from(size.columns())),
+            Self::Agent => agent(),
             Self::Shell => shell(),
             Self::Looks => looks(),
         };
@@ -90,8 +90,8 @@ impl Fixture {
 /// The end of the line that has the cursor, after its prompt of two columns. It is not written.
 const CURSOR: char = '\0';
 
-fn agent(columns: usize) -> Vec<String> {
-    let rule = format!("\x1b[90m{}", "─".repeat(columns));
+/// The session of the mockup.
+fn agent() -> Vec<String> {
     [
         "\x1b[97m> Give every change of the stream a revision, so that a",
         "\x1b[97m  client notices when it missed one.",
@@ -108,11 +108,9 @@ fn agent(columns: usize) -> Vec<String> {
         "• Ran the tests of gadgets_api",
         "\x1b[90m  41 passed",
         "",
-        "\x1b[93mWriting a test for the gap…\x1b[m \x1b[90m2m 10s",
+        "\x1b[97mWriting a test for the gap…\x1b[m \x1b[90m2m 10s",
         "",
-        &rule,
         "\x1b[97m>\x1b[m \0",
-        &rule,
     ]
     .map(str::to_owned)
     .to_vec()
@@ -120,14 +118,14 @@ fn agent(columns: usize) -> Vec<String> {
 
 fn shell() -> Vec<String> {
     [
-        "\x1b[1m~/work/gadgets/live-stream\x1b[m \x1b[94mfeature/api/operations",
+        "\x1b[94m~/work/gadgets/live-stream feature/api/operations",
         "\x1b[32m❯\x1b[m cargo check",
         "\x1b[1;32m    Checking\x1b[m gadgets_api v0.1.0",
         "\x1b[1;33mwarning\x1b[m\x1b[1m: unused variable: `revision`",
         "  \x1b[1;34m-->\x1b[m gadgets_api/src/revision.rs:12:9",
         "\x1b[1;32m    Finished\x1b[m `dev` profile in 2.31s",
         "",
-        "\x1b[1m~/work/gadgets/live-stream\x1b[m \x1b[94mfeature/api/operations",
+        "\x1b[94m~/work/gadgets/live-stream feature/api/operations",
         "\x1b[32m❯\x1b[m \0",
     ]
     .map(str::to_owned)
@@ -143,9 +141,13 @@ fn looks() -> Vec<String> {
         "\x1b[4msingle\x1b[m \x1b[4:2mdouble\x1b[m \x1b[4:3mcurly\x1b[m \x1b[4:4mdotted\x1b[m \x1b[4:5mdashed\x1b[m \x1b[4:3;58:2::235:87:87mred below",
         "wide 漢字 and 한글, narrow again, e\u{301} with an accent",
         "\x1b[38;2;242;153;74many colour\x1b[m \x1b[48;2;36;37;43mand behind it",
-        "┌──────┬──────┐ ▁▂▃▄▅▆▇█",
-        "│ box  │ ░▒▓  │",
-        "└──────┴──────┘",
+        "┌──────┬──────┐ ╭──────╮ ┏━━━┳━━━┓ ▁▂▃▄▅▆▇█ ▐▛███▜▌",
+        "│ box  │ ░▒▓  │ │ round│ ┣━━━╋━━━┫ █▉▊▋▌▍▎▏ ▝▜█████▛▘",
+        "└──────┴──────┘ ╰──────╯ ┗━━━┻━━━┛          ▘▘ ▝▝",
+        "╔══╦══╗ ╓──╥──╖ ╒══╤══╕ ┌┄┄┄┐ ┏╍╍╍┓ ╭┈┈┈╮  ╱╲",
+        "╠══╬══╣ ╟──╫──╢ ╞══╪══╡ ┆   ┆ ╏   ╏ ┊   ┊ ╱  ╲",
+        "║  ║  ║ ║  ║  ║ │  │  │ ┆   ┆ ╏   ╏ ┊   ┊ ╲  ╱",
+        "╚══╩══╝ ╙──╨──╜ ╘══╧══╛ └┄┄┄┘ ┗╍╍╍┛ ╰┈┈┈╯  ╲╱",
     ]
     .map(str::to_owned)
     .to_vec();

@@ -14,20 +14,25 @@
 //! files = "all-files"
 //! zoom = 110
 //!
+//! [terminal]
+//! zoom = 125
+//!
 //! [start]
 //! first_session = "command"
 //! command = "npm run dev"
 //! ```
 //!
-//! A line that is missing has its default, so a file of an earlier build reads. A file with no version is of a build that
+//! A line that is missing has its default, so a file of an earlier build reads, and so has one whose value is none of its
+//! setting: the other lines stay as they are. A file with no version is of a build that
 //! wrote every line when I changed one, and in which "Changed in" started on the last week: that value was not chosen in it.
 
 use exn::ResultExt;
-use komrade_hq_change::{ChangeOptions, CodeZoom, DiffScope, FileTree};
+use komrade_hq_change::{ChangeOptions, DiffScope, FileTree};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
-use komrade_hq_shell::UnreadCounts;
+use komrade_hq_shell::{UnreadCounts, Zoom, ZoomError};
 use komrade_hq_start::{FirstSession, StartPreferences};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The version of the file that this build writes.
 const VERSION: u32 = 2;
@@ -39,6 +44,8 @@ pub struct Settings {
     pub display: DisplayOptions,
     /// How the files of a change are shown: with the file tree or without, one file or every file.
     pub change: ChangeOptions,
+    /// How large the text of the terminals is.
+    pub terminal_zoom: Zoom,
     /// What the dialog that starts work starts with: what I chose for the last workspace that I made.
     pub start: StartPreferences,
 }
@@ -46,7 +53,7 @@ pub struct Settings {
 /// Why the settings were not read or written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
-    /// The text is no settings that this build reads.
+    /// The text is no TOML.
     #[error("the settings of komrade HQ cannot be read")]
     Unreadable,
     /// The settings could not be written as text.
@@ -55,11 +62,11 @@ pub enum SettingsError {
 }
 
 impl Settings {
-    /// The settings that `text`, the content of `hq.toml`, holds.
+    /// The settings that `text`, the content of `hq.toml`, holds. One whose value is none of its own has its default.
     ///
     /// # Errors
     ///
-    /// [`SettingsError::Unreadable`] when the text is no TOML, or a line holds no value of its setting.
+    /// [`SettingsError::Unreadable`] when the text is no TOML.
     pub fn read(text: &str) -> exn::Result<Self, SettingsError> {
         let mut kept: Kept = toml::from_str(text).or_raise(|| SettingsError::Unreadable)?;
         if kept.version.is_none() && kept.display.changed_in == KeptChangedIn::LastWeek {
@@ -91,9 +98,9 @@ impl Settings {
                     KeptFiles::OneFile => DiffScope::OneFile,
                     KeptFiles::AllFiles => DiffScope::AllFiles,
                 },
-                zoom: CodeZoom::try_from(kept.change.zoom)
-                    .or_raise(|| SettingsError::Unreadable)?,
+                zoom: kept.change.zoom.into(),
             },
+            terminal_zoom: kept.terminal.zoom.into(),
             start: kept.start.into(),
         })
     }
@@ -131,7 +138,10 @@ impl Settings {
                     DiffScope::OneFile => KeptFiles::OneFile,
                     DiffScope::AllFiles => KeptFiles::AllFiles,
                 },
-                zoom: self.change.zoom.percent(),
+                zoom: self.change.zoom.into(),
+            },
+            terminal: KeptTerminal {
+                zoom: self.terminal_zoom.into(),
             },
             start: KeptStart::from(&self.start),
         };
@@ -139,49 +149,109 @@ impl Settings {
     }
 }
 
+/// A value of the file, or its default when it is none of its setting: one that is wrong takes no other one with it.
+fn or_default<'de, D, T>(value: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + DeserializeOwned,
+{
+    let value = toml::Value::deserialize(value)?;
+    Ok(value.try_into().unwrap_or_else(|error| {
+        tracing::warn!("a setting has its default: {error}");
+        T::default()
+    }))
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     /// None in a file from before "Changed in" started on any time.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "or_default"
+    )]
     version: Option<u32>,
+    #[serde(deserialize_with = "or_default")]
     display: KeptDisplay,
+    #[serde(deserialize_with = "or_default")]
     change: KeptChange,
+    #[serde(deserialize_with = "or_default")]
+    terminal: KeptTerminal,
+    #[serde(deserialize_with = "or_default")]
     start: KeptStart,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct KeptDisplay {
+    #[serde(deserialize_with = "or_default")]
     changed_in: KeptChangedIn,
+    #[serde(deserialize_with = "or_default")]
     unread_counts: KeptUnreadCounts,
+    #[serde(deserialize_with = "or_default")]
     show: KeptShow,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct KeptChange {
+    #[serde(deserialize_with = "or_default")]
     file_tree: KeptFileTree,
+    #[serde(deserialize_with = "or_default")]
     files: KeptFiles,
-    /// How large the code is, in percent of the size of the mockup.
-    zoom: u16,
+    /// How large the code is.
+    #[serde(deserialize_with = "or_default")]
+    zoom: KeptZoom,
 }
 
-impl Default for KeptChange {
-    fn default() -> Self {
-        Self {
-            file_tree: KeptFileTree::default(),
-            files: KeptFiles::default(),
-            zoom: CodeZoom::ACTUAL.percent(),
-        }
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct KeptTerminal {
+    /// How large the text is.
+    #[serde(deserialize_with = "or_default")]
+    zoom: KeptZoom,
+}
+
+/// A size of text, in percent of the size of the mockup.
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+struct KeptZoom(Zoom);
+
+impl TryFrom<u16> for KeptZoom {
+    type Error = ZoomError;
+
+    fn try_from(percent: u16) -> Result<Self, Self::Error> {
+        Zoom::try_from(percent).map(Self)
+    }
+}
+
+impl From<KeptZoom> for u16 {
+    fn from(KeptZoom(zoom): KeptZoom) -> Self {
+        zoom.percent()
+    }
+}
+
+impl From<Zoom> for KeptZoom {
+    fn from(zoom: Zoom) -> Self {
+        Self(zoom)
+    }
+}
+
+impl From<KeptZoom> for Zoom {
+    fn from(KeptZoom(zoom): KeptZoom) -> Self {
+        zoom
     }
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct KeptStart {
+    #[serde(deserialize_with = "or_default")]
     first_session: KeptFirstSession,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "or_default"
+    )]
     command: String,
 }
 
@@ -276,8 +346,9 @@ mod tests {
             change: ChangeOptions {
                 file_tree: FileTree::Hidden,
                 scope: DiffScope::AllFiles,
-                zoom: CodeZoom::try_from(ZOOMED).unwrap(),
+                zoom: Zoom::try_from(ZOOMED).unwrap(),
             },
+            terminal_zoom: Zoom::try_from(90).unwrap(),
             start: StartPreferences {
                 session: FirstSession::None,
                 command: "npm run dev".to_owned(),
@@ -298,13 +369,14 @@ mod tests {
             text,
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
              [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n\n\
+             [terminal]\nzoom = 90\n\n\
              [start]\nfirst_session = \"none\"\ncommand = \"npm run dev\"\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
     }
 
     #[test]
-    fn a_line_that_is_missing_has_its_default_and_one_that_holds_no_value_is_refused() {
+    fn a_line_that_is_missing_has_its_default() {
         assert_eq!(Settings::read("").unwrap(), Settings::default());
         assert_eq!(
             Settings::read("[display]\nshow = \"with-pull-request\"\n")
@@ -320,10 +392,36 @@ mod tests {
             ChangeOptions::default(),
             "a file of an earlier build shows the files as they start"
         );
-        let no_size = Settings::read("[change]\nzoom = 105\n");
-        assert_eq!(no_size.err().as_deref(), Some(&SettingsError::Unreadable));
-        let refused = Settings::read("[display]\nunread_counts = \"somewhere\"\n");
-        assert_eq!(refused.err().as_deref(), Some(&SettingsError::Unreadable));
+    }
+
+    #[test]
+    fn a_line_that_holds_no_value_of_its_setting_has_its_default_and_the_others_stay() {
+        let written = here_with_pull_requests().write().unwrap();
+        let with = |line: &str, instead: &str| {
+            assert!(written.contains(line), "{line}");
+            Settings::read(&written.replace(line, instead)).unwrap()
+        };
+
+        let mut without_zoom = here_with_pull_requests();
+        without_zoom.change.zoom = Zoom::default();
+        assert_eq!(with("zoom = 125", "zoom = 105"), without_zoom);
+        assert_eq!(with("zoom = 125", "zoom = \"large\""), without_zoom);
+
+        let mut without_terminal_zoom = here_with_pull_requests();
+        without_terminal_zoom.terminal_zoom = Zoom::default();
+        assert_eq!(with("zoom = 90", "zoom = -90"), without_terminal_zoom);
+
+        let mut without_counts = here_with_pull_requests();
+        without_counts.display.unread_counts = UnreadCounts::default();
+        assert_eq!(with("\"here\"", "\"somewhere\""), without_counts);
+
+        let mut without_display = here_with_pull_requests();
+        without_display.display = DisplayOptions::default();
+        let no_table = "display = 3\n[other]";
+        assert_eq!(with("[display]", no_table), without_display);
+
+        let no_toml = Settings::read("[display");
+        assert_eq!(no_toml.err().as_deref(), Some(&SettingsError::Unreadable));
     }
 
     #[test]

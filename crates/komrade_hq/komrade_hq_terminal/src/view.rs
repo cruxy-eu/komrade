@@ -3,9 +3,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use komrade_hq_shell::Zoom;
 use komrade_kernel::SessionId;
 
 use crate::colour::Rgb;
+use crate::keys::OptionKey;
 use crate::size::Size;
 
 /// What the window shows of the terminals.
@@ -24,6 +26,10 @@ pub struct ShownTerminal {
     pub stand: Stand,
     /// What the session calls its window, when it says so. tmux does with `set-titles on`.
     pub title: Option<String>,
+    /// How large its text is drawn. It is one size for every terminal of the window.
+    pub zoom: Zoom,
+    /// What the option key does: whether a key with it is the state's, or macOS makes its text.
+    pub option_key: OptionKey,
     /// What was last on it. It stays while the stream is not live, so it may be old.
     pub screen: Screen,
 }
@@ -62,7 +68,10 @@ pub struct Screen {
     /// The rows from the top, as many as `size` says. A row that an input did not change is the same `Arc` as before,
     /// so a view can keep what it made of it.
     pub rows: Vec<Arc<Row>>,
-    /// Where the cursor is, unless the program hides it.
+    /// Where the cursor is, also while the program hides it: at the first cell of the character it is on. What I am
+    /// making with an input method is shown there.
+    pub cursor_at: Place,
+    /// How the cursor looks, unless the program hides it.
     pub cursor: Option<Cursor>,
     pub selected: Option<Selected>,
 }
@@ -153,10 +162,9 @@ pub enum UnderlineShape {
     Dashed,
 }
 
-/// The cursor, at the first cell of the character it is on.
+/// How the cursor looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
-    pub at: Place,
     pub shape: CursorShape,
     pub colour: Rgb,
 }

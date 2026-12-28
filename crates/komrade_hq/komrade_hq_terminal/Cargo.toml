@@ -7,8 +7,25 @@ license.workspace = true
 rust-version.workspace = true
 description = "The terminal of a session in komrade HQ: bytes in and a grid of cells out, and keys, paste and mouse to bytes"
 
+# The feature that adds code that does IO: `cargo xtask sans-io` holds the crate to sans-IO without it.
+[package.metadata.komrade]
+io_features = ["ui"]
+
+[features]
+# The view of a terminal, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
+ui = ["dep:gpui", "dep:komrade_hq_theme"]
+
 [dependencies]
 alacritty_terminal.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true
+
+# The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { workspace = true, optional = true }
+komrade_hq_theme = { workspace = true, optional = true }
+
+# The view is tested on the platform that gpui has for tests: in memory, with nothing on the screen.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

@@ -66,6 +66,12 @@ mod mac {
         #[arg(long, value_name = "OUTCOME", requires = "screenshot", requires = "fixtures", value_parser = creating)]
         creating: Option<komrade_hq::hq::fixtures::Creating>,
 
+        /// Show a terminal over a made-up session in the place of Changes: `agent`, `shell`, `looks`, `elsewhere`,
+        /// `selected`, `connecting`, `lost` or `ended`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", value_parser = terminal)]
+        terminal: Option<komrade_hq::TerminalScene>,
+
         /// Collapse this heading of the list before the window is drawn: `platform`, or `platform/0.19` with folders
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "HEADING", requires = "screenshot", value_parser = heading)]
@@ -149,6 +155,23 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
+    fn terminal(written: &str) -> Result<komrade_hq::TerminalScene, String> {
+        use komrade_hq::TerminalScene;
+        use komrade_hq_terminal::fixtures::Fixture;
+        match written {
+            "agent" => Ok(TerminalScene::Session(Fixture::Agent)),
+            "shell" => Ok(TerminalScene::Session(Fixture::Shell)),
+            "looks" => Ok(TerminalScene::Session(Fixture::Looks)),
+            "elsewhere" => Ok(TerminalScene::Elsewhere),
+            "selected" => Ok(TerminalScene::Selected),
+            "connecting" => Ok(TerminalScene::Connecting),
+            "lost" => Ok(TerminalScene::Lost),
+            "ended" => Ok(TerminalScene::Ended),
+            _ => Err(format!("`{written}` is no terminal, as `agent` is")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
     fn heading(written: &str) -> Result<komrade_hq_inbox::HeadingId, String> {
         let mut names = written.split('/').map(str::to_owned);
         let project = names.next().filter(|project| !project.is_empty());
@@ -226,6 +249,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         let source = match args.creating {
             Some(creating) => Source::FixturesCreating(creating),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
+        let source = match args.terminal {
+            Some(scene) => Source::FixturesTerminal(scene),
             None => source,
         };
         #[cfg(feature = "screenshot")]

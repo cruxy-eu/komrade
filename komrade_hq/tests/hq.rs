@@ -14,7 +14,7 @@ use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
     PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refusal, RowId, SelectedBy, ShellCommand,
-    ShellInput, Timestamp, ToastCommand, UnreadCounts,
+    ShellInput, Timestamp, ToastCommand, UnreadCounts, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
 use komrade_kernel::{Repository, WorkspaceAddress};
@@ -1526,4 +1526,19 @@ fn work_that_i_start_nowhere_starts_in_the_factory_that_the_list_is_about() {
     let made_up = fixtures::MadeUp::default();
     assert_eq!(answered(&mut hq, effects, made_up), []);
     assert_eq!(dialog(&hq).project, "platform");
+}
+
+#[test]
+fn the_size_of_the_text_of_the_terminals_is_kept_with_every_setting() {
+    let mut hq = over_the_fixtures();
+    let zoom = Zoom::try_from(125).unwrap();
+    let kept = hq.handle(Input::TerminalZoomed(zoom), noon());
+    assert_eq!(kept, [Effect::Keep(hq.settings())]);
+
+    // Another setting that changes later leaves it as it is.
+    let mut started = Hq::with_settings(hq.settings());
+    let tree = Command::Change(ChangeCommand::ToggleFileTree);
+    started.handle(Input::Command(tree), noon());
+    assert_eq!(started.settings().terminal_zoom, zoom);
+    assert_eq!(started.settings().change.zoom, Zoom::ACTUAL);
 }

@@ -6,10 +6,10 @@ use std::sync::Arc;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    Code, CodeZoom, CodeZoomError, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, Layout,
-    Part, Subject, WholeDiff, WholeRow, fixtures,
+    Code, DiffScope, DiffStyle, FileTree, FilesView, Fold, Gutter, Layout, Part, Subject,
+    WholeDiff, WholeRow, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy};
+use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy, Zoom, ZoomError};
 
 const ROW: &str = "worktree:/work/acme/widgets/greeting";
 
@@ -613,19 +613,19 @@ fn zooming_goes_through_the_sizes_of_the_code_and_is_said_when_it_changes() {
     assert_eq!(files(&change).options.zoom, change.options().zoom);
 
     command(&mut change, ChangeCommand::ZoomReset);
-    assert_eq!(change.options().zoom, CodeZoom::ACTUAL);
+    assert_eq!(change.options().zoom, Zoom::ACTUAL);
     assert_eq!(command(&mut change, ChangeCommand::ZoomReset), []);
 
-    for _ in CodeZoom::STEPS {
+    for _ in Zoom::STEPS {
         command(&mut change, ChangeCommand::ZoomIn);
     }
-    let largest = *CodeZoom::STEPS.last().expect("sizes");
+    let largest = *Zoom::STEPS.last().expect("sizes");
     assert_eq!(change.options().zoom.percent(), largest);
     assert_eq!(command(&mut change, ChangeCommand::ZoomIn), [], "no larger");
 }
 
 #[test]
 fn a_zoom_is_one_of_the_sizes_of_the_code() {
-    assert_eq!(CodeZoom::try_from(125).map(CodeZoom::percent), Ok(125));
-    assert_eq!(CodeZoom::try_from(105), Err(CodeZoomError { percent: 105 }));
+    assert_eq!(Zoom::try_from(125).map(Zoom::percent), Ok(125));
+    assert_eq!(Zoom::try_from(105), Err(ZoomError { percent: 105 }));
 }

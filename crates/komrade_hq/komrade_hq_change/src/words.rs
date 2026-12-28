@@ -1,11 +1,11 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
-use komrade_hq_shell::Connection;
+use komrade_hq_shell::{Connection, Zoom};
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::FetchFailure;
 use komrade_review_diff::{FileStatus, LineRange};
 
-use crate::options::{CodeZoom, DiffScope, FileTree};
+use crate::options::{DiffScope, FileTree};
 use crate::view::{
     About, ChangeView, ChecksMark, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView, Missing,
     Syntax,
@@ -151,7 +151,7 @@ pub fn scope(scope: DiffScope) -> &'static str {
 }
 
 /// A value of the line Code size of Display options: `110%`.
-pub fn code_size(zoom: CodeZoom) -> String {
+pub fn code_size(zoom: Zoom) -> String {
     format!("{}%", zoom.percent())
 }
 

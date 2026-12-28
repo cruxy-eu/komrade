@@ -21,6 +21,11 @@ pub(crate) fn pressed_now() -> Option<TypedKey> {
     })
 }
 
+/// What the key whose press the app handles now types with the shift and the option key that I hold, whatever else I hold.
+pub(crate) fn typed_now() -> Option<String> {
+    pressed_now()?.character
+}
+
 /// Whether the key whose press the app handles now comes again because I hold it down.
 pub(crate) fn is_held() -> bool {
     let event = MainThreadMarker::new()

@@ -2,6 +2,9 @@
 
 use crate::view::{End, Stand};
 
+/// The button of a terminal that ended.
+pub const SHOW_AGAIN: &str = "Show again";
+
 /// How the stream of a terminal stands, or nothing while it is live.
 pub fn stand(stand: &Stand) -> Option<String> {
     let words = match stand {

@@ -17,6 +17,7 @@
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
 //! | [`typed`] | The names of a key on a keyboard that has the characters elsewhere. |
 //! | `window`, `parts` | The window, its title bar, the command palette and the list of every key, on macOS. |
+//! | `terminal` | A terminal over a made-up session, which no daemon feeds yet. |
 //! | `native_key` | What macOS knows of a pressed key and gpui does not say. |
 //! | `draw` | The window drawn into an image with nothing on the screen, on macOS, behind the feature `screenshot`. |
 //!
@@ -43,12 +44,16 @@ mod parts;
 #[cfg(target_os = "macos")]
 mod sides;
 #[cfg(target_os = "macos")]
+mod terminal;
+#[cfg(target_os = "macos")]
 mod window;
 
 #[cfg(target_os = "macos")]
 pub use app::{Source, run};
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 pub use draw::{DrawError, draw};
+#[cfg(target_os = "macos")]
+pub use terminal::TerminalScene;
 #[cfg(target_os = "macos")]
 pub use window::KeptIn;
 
@@ -64,6 +69,7 @@ mod app {
     use crate::follow::{self, FollowConfiguration, FollowError};
     use crate::hq::fixtures::{Adopting, Creating};
     use crate::parts::top::LIGHTS;
+    use crate::terminal::TerminalScene;
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -82,6 +88,8 @@ mod app {
         FixturesAdopting(Adopting),
         /// The inbox that the state holds itself, with this as what comes of creating a workspace.
         FixturesCreating(Creating),
+        /// The inbox that the state holds itself, with this terminal in the place of Changes.
+        FixturesTerminal(TerminalScene),
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -121,6 +129,7 @@ mod app {
             Source::FixturesWithoutProject => Ok(Feed::FixturesWithoutProject),
             Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
             Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
+            Source::FixturesTerminal(scene) => Ok(Feed::FixturesTerminal(scene)),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

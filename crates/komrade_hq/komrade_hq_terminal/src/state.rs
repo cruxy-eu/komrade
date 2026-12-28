@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Timestamp, Zoom};
 use komrade_kernel::SessionId;
 
 use crate::colour::Palette;
@@ -98,6 +98,10 @@ pub enum TerminalCommand {
     Paste,
     /// Select everything on the screen.
     SelectAll,
+    ZoomIn,
+    ZoomOut,
+    /// Go back to the size of the mockup.
+    ZoomReset,
     /// Show the session again, after its terminal ended.
     ShowAgain,
 }
@@ -126,6 +130,8 @@ pub enum TerminalEvent {
     Copied { text: String },
     /// I want to paste: the app answers with [`TerminalInput::Paste`].
     PasteAsked,
+    /// I chose another size of the text, for every terminal of the window: the app keeps it.
+    Zoomed(Zoom),
     /// Come back with [`TerminalInput::Woke`] at this moment.
     WakeAt(Timestamp),
 }
@@ -140,6 +146,8 @@ pub struct TerminalConfig {
     pub attach_after: Duration,
     /// *Assumed*: it types the character of the keyboard by default.
     pub option_key: OptionKey,
+    /// How large the text is at the start, as it was last kept.
+    pub zoom: Zoom,
 }
 
 impl Default for TerminalConfig {
@@ -148,6 +156,7 @@ impl Default for TerminalConfig {
             palette: Palette::default(),
             attach_after: Duration::from_millis(250),
             option_key: OptionKey::default(),
+            zoom: Zoom::default(),
         }
     }
 }
@@ -309,6 +318,7 @@ pub struct TerminalState {
     room: Option<Size>,
     attention: Attention,
     keys: KeysAt,
+    zoom: Zoom,
     /// The buttons that are down, each with who has it.
     pressed: BTreeMap<MouseButton, Presser>,
     /// Where the program was last told that the mouse is.
@@ -330,6 +340,7 @@ impl TerminalState {
 
     pub fn with_config(config: TerminalConfig) -> Self {
         Self {
+            zoom: config.zoom,
             config,
             shown: None,
             terminals: BTreeMap::new(),
@@ -427,6 +438,11 @@ impl TerminalState {
 
     pub(crate) fn is_shown(&self) -> bool {
         self.shown.is_some()
+    }
+
+    /// Whether `next` is another size than the one its text has.
+    pub(crate) fn can_zoom(&self, next: fn(Zoom) -> Zoom) -> bool {
+        self.is_shown() && next(self.zoom) != self.zoom
     }
 
     /// The weight of the terminal in front. Any other one gives way.
@@ -723,6 +739,10 @@ impl TerminalState {
                 }
                 Vec::new()
             }
+            // The window says how many cells there is room for then.
+            TerminalCommand::ZoomIn => self.zoom_to(self.zoom.larger()),
+            TerminalCommand::ZoomOut => self.zoom_to(self.zoom.smaller()),
+            TerminalCommand::ZoomReset => self.zoom_to(Zoom::ACTUAL),
             TerminalCommand::ShowAgain => {
                 if self.has_ended()
                     && let Some(terminal) = self.in_front_mut()
@@ -732,6 +752,13 @@ impl TerminalState {
                 }
                 Vec::new()
             }
+        }
+    }
+
+    fn zoom_to(&mut self, zoom: Zoom) -> Vec<TerminalEvent> {
+        match std::mem::replace(&mut self.zoom, zoom) == zoom {
+            true => Vec::new(),
+            false => vec![TerminalEvent::Zoomed(zoom)],
         }
     }
 
@@ -747,6 +774,8 @@ impl TerminalState {
         TerminalView::Terminal(ShownTerminal {
             session: session.clone(),
             stand: terminal.stand.clone(),
+            zoom: self.zoom,
+            option_key: self.config.option_key,
             title: terminal.emulator.title().map(str::to_owned),
             screen: terminal.emulator.screen(keys),
         })
