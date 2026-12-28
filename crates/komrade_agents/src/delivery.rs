@@ -8,6 +8,9 @@ use crate::mail::{LineWidth, MailToRead, mail_text};
 /// How many messages are named by their IDs alone. A check has them all.
 const MOST_NAMED: usize = 10;
 
+/// How many characters of the reason of a failure are said.
+const MOST_OF_A_REASON: usize = 200;
+
 /// What an agent is handed. It has no `Debug`, because of what the messages say.
 pub struct MailHandedOver<'a> {
     /// Whose mail it is.
@@ -46,8 +49,11 @@ pub enum HandedOverText {
     TooLong(String),
 }
 
-/// `mail` in at most `most` characters, as an agent CLI counts them.
-pub(crate) fn handed_over_text(mail: &MailHandedOver<'_>, most: usize) -> HandedOverText {
+/// `mail` as a text that an agent CLI shows its agent whole, as `is_seen_whole` says.
+pub(crate) fn handed_over_text(
+    mail: &MailHandedOver<'_>,
+    is_seen_whole: fn(&str) -> bool,
+) -> HandedOverText {
     let notes = notes(mail);
     if mail.messages.is_empty() && notes.is_empty() {
         return HandedOverText::Nothing;
@@ -69,7 +75,7 @@ pub(crate) fn handed_over_text(mail: &MailHandedOver<'_>, most: usize) -> Handed
         text.push_str("\n\n");
         text.push_str(&notes.join("\n"));
     }
-    if characters(&text) <= most {
+    if is_seen_whole(&text) {
         return HandedOverText::Whole(text);
     }
     HandedOverText::TooLong(format!(
@@ -78,10 +84,14 @@ pub(crate) fn handed_over_text(mail: &MailHandedOver<'_>, most: usize) -> Handed
     ))
 }
 
-/// As many characters as an agent CLI counts in `text`. That it counts in UTF-16 is not documented. It is more than any
-/// other count of characters, and less than one of bytes.
-fn characters(text: &str) -> usize {
-    text.encode_utf16().count()
+/// The beginning of `reason` in one line: what the system said may be of any length.
+fn cut(reason: &str) -> String {
+    let words: Vec<_> = reason.split_whitespace().collect();
+    let line = words.join(" ");
+    match line.char_indices().nth(MOST_OF_A_REASON) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
 }
 
 fn notes(mail: &MailHandedOver<'_>) -> Vec<String> {
@@ -100,7 +110,8 @@ fn notes(mail: &MailHandedOver<'_>) -> Vec<String> {
     }
     if let Some(reason) = &mail.workspace_not_known {
         notes.push(format!(
-            "Whether there is mail to the workspace of this session too is not known now: {reason}."
+            "Whether there is mail to the workspace of this session too is not known now: {}.",
+            cut(reason)
         ));
     }
     match mail.rest {
@@ -135,7 +146,9 @@ mod tests {
     use super::*;
     use crate::{AsksToRead, MailWriter};
 
-    const MOST: usize = 9_000;
+    fn is_short(text: &str) -> bool {
+        text.len() <= 2_000
+    }
 
     fn mail(messages: Vec<MailToRead<'_>>) -> MailHandedOver<'_> {
         MailHandedOver {
@@ -170,7 +183,7 @@ mod tests {
 
     #[track_caller]
     fn whole(mail: &MailHandedOver<'_>) -> String {
-        match handed_over_text(mail, MOST) {
+        match handed_over_text(mail, is_short) {
             HandedOverText::Whole(text) => text,
             HandedOverText::Nothing => panic!("it says nothing"),
             HandedOverText::TooLong(text) => panic!("{text}"),
@@ -201,7 +214,7 @@ safehouse sh-7f3a9c-813
 
     #[test]
     fn nothing_is_said_only_when_there_is_nothing() {
-        assert!(handed_over_text(&mail(vec![]), MOST) == HandedOverText::Nothing);
+        assert!(handed_over_text(&mail(vec![]), is_short) == HandedOverText::Nothing);
         let id = || vec!["msg-7f3a9c-812".to_owned()];
         for (mail, said) in [
             (
@@ -231,6 +244,21 @@ safehouse sh-7f3a9c-813
         }
     }
 
+    #[test]
+    fn a_reason_is_one_line_that_is_cut() {
+        let text = whole(&MailHandedOver {
+            workspace_not_known: Some(format!("the disk\nis full {}", "é".repeat(400))),
+            ..mail(vec![])
+        });
+
+        let last = text.lines().last().unwrap();
+        assert!(
+            last.contains("the disk is full é") && last.ends_with("é…."),
+            "{last}"
+        );
+        assert!(last.chars().count() < 300, "{last}");
+    }
+
     /// The agent may never have seen it: its hook gave up before the answer, or its turn was stopped.
     #[test]
     fn a_message_that_was_given_before_is_named_and_not_said_to_be_known() {
@@ -248,9 +276,8 @@ safehouse sh-7f3a9c-813
 
     #[test]
     fn mail_that_the_agent_would_not_see_whole_is_not_handed_over() {
-        // Each of them counts twice.
-        let long = "👩".repeat(MOST / 2);
-        let text = handed_over_text(&mail(vec![message(&long)]), MOST);
+        let long = "👩".repeat(500);
+        let text = handed_over_text(&mail(vec![message(&long)]), is_short);
 
         let HandedOverText::TooLong(text) = text else {
             panic!("it is longer than the agent takes")

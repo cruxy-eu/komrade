@@ -9,6 +9,7 @@ use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_session::AgentReport;
 use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient};
+use tokio::time::Instant;
 
 /// How long a report may take. Nobody waits longer for a daemon that hangs.
 const REPORTED_WITHIN: Duration = Duration::from_secs(1);
@@ -33,10 +34,23 @@ impl Reports {
     /// Leaves `report` on disk, for a daemon that does not listen now, and then tells the one that does. What fails is
     /// left out: an agent goes on as if komrade were not there.
     pub async fn send(&self, session: SessionId, report: AgentReport) {
-        let _ = tokio::time::timeout(REPORTED_WITHIN, self.leave_and_tell(session, report)).await;
+        self.send_and_tell_until(session, report, Instant::now() + REPORTED_WITHIN)
+            .await;
     }
 
-    async fn leave_and_tell(&self, session: SessionId, report: AgentReport) {
+    /// The same, and gives up at `told_by` on a daemon that does not take it. That one finds the report on disk when it
+    /// looks at the session the next time.
+    pub async fn send_and_tell_until(
+        &self,
+        session: SessionId,
+        report: AgentReport,
+        told_by: Instant,
+    ) {
+        let sent = self.leave_and_tell(session, report, told_by);
+        let _ = tokio::time::timeout(REPORTED_WITHIN, sent).await;
+    }
+
+    async fn leave_and_tell(&self, session: SessionId, report: AgentReport, told_by: Instant) {
         let files = self.files.clone();
         let (id, left) = (session.clone(), report.clone());
         let _ = tokio::task::spawn_blocking(move || files.take(&id, left)).await;
@@ -46,7 +60,8 @@ impl Reports {
         };
         if let Ok(control) = ControlClient::new(configuration) {
             let told = SessionsClient::new(control);
-            let _ = told.report_agent(as_told(session, report)).await;
+            let report = as_told(session, report);
+            let _ = tokio::time::timeout_at(told_by, told.report_agent(report)).await;
         }
     }
 }

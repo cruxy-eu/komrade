@@ -242,25 +242,17 @@ impl AgentCli {
         }
     }
 
-    /// Whether the agent, or a helper of it, stands still until the hook that was told `input` ended, because that may
-    /// hand over mail.
-    pub fn holds_the_agent_up(self, input: &str) -> bool {
-        match self {
-            Self::Claude => claude::holds_the_agent_up(input),
-        }
-    }
-
     /// How much of the [text](Self::handed_over_text) of a hook is for messages.
     pub const fn mail_characters(self) -> usize {
         match self {
-            Self::Claude => claude::MOST_HANDED_OVER - claude::AROUND_THE_MAIL,
+            Self::Claude => claude::MAIL_CHARACTERS,
         }
     }
 
     /// The text with which a hook hands over `mail`.
     pub fn handed_over_text(self, mail: &MailHandedOver<'_>) -> HandedOverText {
         match self {
-            Self::Claude => delivery::handed_over_text(mail, claude::MOST_HANDED_OVER),
+            Self::Claude => delivery::handed_over_text(mail, claude::is_seen_whole),
         }
     }
 

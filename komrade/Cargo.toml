@@ -73,3 +73,4 @@ komrade_walkie_talkie = { workspace = true, features = ["memory"] }
 komrade_walkie_talkie_api.workspace = true
 komrade_workspaces_api.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

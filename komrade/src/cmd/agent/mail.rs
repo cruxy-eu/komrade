@@ -89,15 +89,17 @@ fn handed_over(delivery: &Delivery) -> MailHandedOver<'_> {
 #[cfg(test)]
 mod tests {
     use komrade_agents::ConversationId;
-    use komrade_sessions_client::Place;
+    use komrade_sessions_client::{Place, Token};
     use komrade_walkie_talkie_client::{DeliveryError, Kind, MailText, Message, Timestamp, Writer};
 
     use super::*;
-    use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, session_in};
+    use crate::local_daemon::ControlPlane;
+    use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
 
-    const TAKEN: &str = r#"{"agent":{"run":"one","process":31},"turn":{"conversation":"7c41e0b2","prompt":"550e8400"},"moment":"tool-boundary","order":9,"characters":7700}"#;
-    const PRINTED: &str = r#"{"agent":{"run":"one","process":31},"taken":9,"order":12}"#;
+    const TAKEN: &str = r#"login@kp/main: {"agent":{"run":"one","process":31},"turn":{"conversation":"7c41e0b2","prompt":"550e8400"},"moment":"tool-boundary","order":9,"characters":7700}"#;
+    const PRINTED: &str =
+        r#"login@kp/main: {"agent":{"run":"one","process":31},"taken":9,"order":12}"#;
 
     fn delivery(body: &str) -> Delivery {
         Delivery {
@@ -167,7 +169,9 @@ mod tests {
             printed = Some(text.to_owned());
             prints(text)
         };
-        soon(hook.hand_over(&daemon.plane.walkie_talkie(), print, || 12)).await;
+        let token = Token::new(TOKEN_OF_THE_SESSION).unwrap();
+        let plane = ControlPlane::showing(daemon.socket(), token).unwrap();
+        soon(hook.hand_over(&plane.walkie_talkie(), print, || 12)).await;
         (printed, daemon.asked())
     }
 
