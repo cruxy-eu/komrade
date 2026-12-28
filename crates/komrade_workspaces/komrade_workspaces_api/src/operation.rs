@@ -1135,6 +1135,8 @@ pub enum RenameWorkspaceError {
     NoTitle,
     #[error("a title has {longest} characters at most, and this one has {length}")]
     TitleTooLong { length: usize, longest: usize },
+    #[error("a title has no control character: {title:?}")]
+    ControlCharacter { title: String },
     #[error("the title of the workspace `{workspace}` was not kept: {reason}")]
     NotKept {
         workspace: WorkspaceAddress,

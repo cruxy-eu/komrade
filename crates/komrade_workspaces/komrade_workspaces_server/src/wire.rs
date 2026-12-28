@@ -697,6 +697,7 @@ pub(crate) fn rename_error(error: core::RenameWorkspaceError) -> api::RenameWork
         Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
         Core::NoTitle => Wire::NoTitle,
         Core::TitleTooLong { length, longest } => Wire::TitleTooLong { length, longest },
+        Core::ControlCharacter { title } => Wire::ControlCharacter { title },
         Core::NotKept { workspace, error } => Wire::NotKept {
             workspace,
             reason: error.reason,

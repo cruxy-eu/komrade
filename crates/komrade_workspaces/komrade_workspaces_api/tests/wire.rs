@@ -984,6 +984,13 @@ fn what_removing_a_worktree_or_a_clone_is_answered_with() {
         serde_json::to_value(too_long).expect("written"),
         json!({ "error": "title-too-long", "length": 61, "longest": 60 })
     );
+    let control = RenameWorkspaceError::ControlCharacter {
+        title: "a\u{7}".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(control).expect("written"),
+        json!({ "error": "control-character", "title": "a\u{7}" })
+    );
 }
 
 #[test]

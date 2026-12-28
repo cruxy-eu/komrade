@@ -19,7 +19,7 @@ use crate::cmd::end_workspace::{
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::Here;
 use crate::cmd::workspace_list::{Named, line, named, repository_named, workspaces_of};
-use crate::prompt;
+use crate::prompt::{self, Agree};
 
 /// Arguments for `komrade workspace adopt`.
 #[derive(Args)]
@@ -102,13 +102,21 @@ pub struct WorkspaceArg {
 
 /// The workspace of `tree` that `of` names, for a command that takes nothing away.
 pub fn named_in(tree: &Tree, of: &WorkspaceArg) -> Result<Workspace, CmdError> {
+    let (Named::Exactly(address) | Named::Loosely(address)) = meant_in(tree, of)?;
+    workspace_at(tree, &address)
+}
+
+/// What `of` means in `tree`, and whether it says so exactly.
+fn meant_in(tree: &Tree, of: &WorkspaceArg) -> Result<Named, CmdError> {
     let here = std::env::current_dir()
         .and_then(|here| here.canonicalize())
         .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
-    let (Named::Exactly(address) | Named::Loosely(address)) =
-        named(tree, &of.workspace.join(" "), &here)?;
-    let workspace = workspaces_of(tree).find(|it| it.address == address);
-    workspace
+    named(tree, &of.workspace.join(" "), &here)
+}
+
+fn workspace_at(tree: &Tree, address: &WorkspaceAddress) -> Result<Workspace, CmdError> {
+    workspaces_of(tree)
+        .find(|it| it.address == *address)
         .cloned()
         .ok_or_raise(|| CmdError::failed(format!("There is no workspace `{address}`")))
 }
@@ -251,8 +259,34 @@ async fn end(
 
 /// Give a workspace another title.
 pub async fn workspace_rename(args: WorkspaceRenameArgs) -> Result<(), CmdError> {
+    rename(args, prompt::in_terminal()).await
+}
+
+/// Renames the workspace that `args` mean. There is no `agree` where nobody can be asked.
+async fn rename(args: WorkspaceRenameArgs, agree: Option<Agree<'_>>) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.workspace.daemon.clone())?;
-    let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
+    let tree = daemon.tree().await?;
+    let workspace = match meant_in(&tree, &args.workspace)? {
+        Named::Exactly(address) => workspace_at(&tree, &address)?,
+        // Its title is replaced, and may be all that I knew it by, so a guess is asked about first.
+        Named::Loosely(address) => {
+            let words = args.workspace.workspace.join(" ");
+            let workspace = workspace_at(&tree, &address)?;
+            let Some(agree) = agree else {
+                bail!(CmdError::failed(format!(
+                    "`{words}` means `{address}`: name it so, as there is no terminal to ask in."
+                )));
+            };
+            if !agree(&format!(
+                "`{words}` is `{address}`, with the title \"{}\". Is it to get another?",
+                workspace.title
+            )) {
+                println!("Aborted.");
+                return Ok(());
+            }
+            workspace
+        }
+    };
     let renamed = daemon
         .patient_workspaces()
         .rename_workspace(RenameWorkspace {
@@ -263,8 +297,8 @@ pub async fn workspace_rename(args: WorkspaceRenameArgs) -> Result<(), CmdError>
         .map_err(|error| daemon.unsent(&error))?;
     match renamed {
         Ok(renamed) => println!(
-            "The title of `{}` is \"{}\" now.",
-            renamed.address, renamed.title
+            "The title of `{}` was \"{}\", and is \"{}\" now.",
+            renamed.address, workspace.title, renamed.title
         ),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
@@ -352,6 +386,7 @@ fn refusal(refused: &AdoptWorktreeError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::fs;
 
     use super::*;
@@ -413,24 +448,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_workspace_that_words_name_gets_the_title_and_a_refusal_is_said() {
+    async fn a_workspace_that_words_name_gets_the_title_only_when_i_agree_and_a_refusal_is_said() {
         let daemon = ScriptedDaemon::with(Scripted {
             tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
             ..Scripted::default()
         });
-        let rename = |words: &str, title: &str| {
-            workspace_rename(WorkspaceRenameArgs {
-                workspace: WorkspaceArg {
-                    workspace: vec![words.to_owned()],
-                    daemon: daemon.socket(),
-                },
-                title: title.to_owned(),
-            })
+        let args = |words: &str, title: &str| WorkspaceRenameArgs {
+            workspace: WorkspaceArg {
+                workspace: vec![words.to_owned()],
+                daemon: daemon.socket(),
+            },
+            title: title.to_owned(),
+        };
+        let question = RefCell::new(String::new());
+        let no = |asked: &str| {
+            question.replace(asked.to_owned());
+            false
         };
 
-        let renamed = soon(rename("login", "Log in again")).await;
-        let refused = soon(rename("kp/main", "")).await;
+        let nobody = soon(rename(args("login", "Log in again"), None)).await;
+        let not_agreed = soon(rename(args("login", "Log in again"), Some(&no))).await;
+        let before = daemon.asked();
+        let renamed = soon(rename(args("login", "Log in again"), Some(&|_| true))).await;
+        let refused = soon(rename(args("kp/main", ""), None)).await;
 
+        let said = nobody.unwrap_err().to_string();
+        assert!(said.contains("`login` means `kp/login`"), "{said}");
+        assert!(not_agreed.is_ok(), "{not_agreed:?}");
+        assert!(question.borrow().contains("`kp/login`"), "{question:?}");
+        assert!(before.is_empty(), "{before:?}");
         assert!(renamed.is_ok(), "{renamed:?}");
         assert!(
             refused

@@ -76,7 +76,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the project whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
 | `komrade workspace add-repo <workspace> <repo>` | Adds [another repository](domains/workspaces.md#adding-a-repository) of its project to a workspace, on the branch of the workspace: `komrade workspace add-repo . widgets`. The repository is named by its name, with its owner, by its [code](domains/workspaces.md#a-code-for-a-repository), or in full. A word that is the code of one and the name of another is refused, with both. An agent uses it for its own workspace. It is refused when the directory of the workspace is a worktree itself. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. Outside tmux it attaches. The last is the one that was started last, one that runs before one that does not: komrade does not know which one I used last. |
-| `komrade workspace rename <workspace> --title <t>` | Changes its title, of 60 characters at most. Its name, its address and its directory stay. |
+| `komrade workspace rename <workspace> --title <t>` | Changes its title, of 60 characters at most and with no control character, and says the one it had. Its name, its address and its directory stay. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
 | `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
 | `komrade workspace forget <workspace>` | Drops the record of a workspace that [cannot be read](domains/workspaces.md#a-record-that-cannot-be-read), by its address. Nothing on a disk changes. |
@@ -109,6 +109,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - **They ask in my terminal, or in a tmux popup when they run in a tmux session without one**, as an agent runs them.
   When nobody can be asked, nothing goes, and `rm` names `--force`.
 - **A workspace that I name by words of it is asked about first**, unless I force it.
+  `rename` asks too, and in no terminal it is refused.
 - **No consent ends a workspace while the directory of its project is missing or cannot be read**, and `--force` does not either.
 
 ## Sessions

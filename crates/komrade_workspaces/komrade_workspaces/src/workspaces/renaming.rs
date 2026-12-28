@@ -28,6 +28,8 @@ pub enum RenameWorkspaceError {
     NoTitle,
     #[error("a title has {longest} characters at most, and this one has {length}")]
     TitleTooLong { length: usize, longest: usize },
+    #[error("a title has no control character: {title:?}")]
+    ControlCharacter { title: String },
     #[error("the title of the workspace `{workspace}` was not kept: {error}")]
     NotKept {
         workspace: WorkspaceAddress,
@@ -128,6 +130,9 @@ fn checked(title: &str) -> Result<String, RenameWorkspaceError> {
     let length = title.chars().count();
     if title.is_empty() {
         Err(RenameWorkspaceError::NoTitle)
+    } else if title.contains(char::is_control) {
+        // A terminal that lists it would carry it out.
+        Err(RenameWorkspaceError::ControlCharacter { title })
     } else if length > LONGEST_TITLE {
         Err(RenameWorkspaceError::TitleTooLong {
             length,

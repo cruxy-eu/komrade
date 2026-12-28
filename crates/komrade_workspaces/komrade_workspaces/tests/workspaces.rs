@@ -1196,6 +1196,14 @@ fn a_title_that_says_nothing_or_too_much_is_refused_and_so_is_an_unknown_workspa
             longest: 60
         }
     );
+    for title in ["\u{1b}[31mRoles", "Roles\u{7}"] {
+        assert_eq!(
+            refused("kp/authz", title),
+            RenameWorkspaceError::ControlCharacter {
+                title: title.to_owned()
+            }
+        );
+    }
     for unknown in ["kp/gone", "other/authz"] {
         assert_eq!(
             refused(unknown, "Roles"),

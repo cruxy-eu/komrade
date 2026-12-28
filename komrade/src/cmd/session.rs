@@ -1,6 +1,5 @@
 //! `komrade session end`, `rename` and `read`: one operation each, on a session that I name.
 
-use std::io::IsTerminal;
 use std::path::Path;
 
 use clap::Args;
@@ -13,7 +12,7 @@ use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{Named, address, here, named};
 use crate::cmd::tmux::Here;
-use crate::prompt;
+use crate::prompt::{self, Agree};
 
 /// Which session a command is about.
 #[derive(Args)]
@@ -57,12 +56,14 @@ pub struct SessionReadArgs {
 /// End a session, and leave its directory.
 pub async fn session_end(args: SessionEndArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.session.daemon)?;
-    let agree: Option<Agree> = std::io::stdin().is_terminal().then_some(&prompt::confirm);
-    end(&daemon, &args.session.session, &here()?, agree).await
+    end(
+        &daemon,
+        &args.session.session,
+        &here()?,
+        prompt::in_terminal(),
+    )
+    .await
 }
-
-/// Asks a question, and says whether the answer was yes.
-type Agree<'a> = &'a dyn Fn(&str) -> bool;
 
 /// Ends the session that `query` means in `here`. There is no `agree` where nobody can be asked.
 async fn end(
