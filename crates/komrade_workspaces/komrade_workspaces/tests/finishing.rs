@@ -118,6 +118,7 @@ fn links(repositories: &[&str], unfinished: Option<Unfinished>) -> Workspace {
                 base: None,
             })
             .collect(),
+        placed_at: Some(now()),
         archived_at: None,
         unfinished,
     }

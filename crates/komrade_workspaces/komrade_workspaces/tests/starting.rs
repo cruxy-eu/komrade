@@ -113,6 +113,7 @@ fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
             branches: carries.iter().copied().map(branch).collect(),
             base: None,
         }],
+        placed_at: DateTime::from_timestamp(1_900_000_000, 0),
         archived_at: None,
         unfinished: None,
     }

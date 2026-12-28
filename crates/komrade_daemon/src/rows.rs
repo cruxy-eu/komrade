@@ -651,6 +651,7 @@ mod tests {
             parent: None,
             first_session: None,
             repositories: vec![touched(WIDGETS, &[name], None)],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
         }

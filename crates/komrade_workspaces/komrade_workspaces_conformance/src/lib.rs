@@ -80,6 +80,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
             touches("gitlab.com/acme/tools/docs", &[]),
         ],
+        placed_at: DateTime::from_timestamp(1_800_000_000, 0),
         archived_at: None,
         unfinished: Some(Unfinished::Making),
     }

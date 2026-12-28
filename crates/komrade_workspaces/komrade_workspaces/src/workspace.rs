@@ -19,6 +19,10 @@ pub struct Workspace {
     pub metadata: ObjectMeta,
     /// Its identity: its project, its folders and its name. It never changes, and is never used again.
     pub address: WorkspaceAddress,
+    /// When it was started or adopted, for good. It tells two workspaces apart that had one address: that of one which
+    /// was not made after all, or was only forgotten, can be another one's later. None on one that was kept before
+    /// this was.
+    pub placed_at: Option<DateTime<Utc>>,
     /// The machine it is bound to, for good.
     pub machine: MachineName,
     /// Where it is on that machine, below the directory of its project there.

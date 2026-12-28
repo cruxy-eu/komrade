@@ -146,6 +146,7 @@ impl Seed {
                 branches: vec![self.branch()],
                 base: None,
             }],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
         })

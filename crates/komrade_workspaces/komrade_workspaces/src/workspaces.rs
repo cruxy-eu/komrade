@@ -1223,7 +1223,7 @@ impl Workspaces {
             },
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Cloned { path, cloned } => self.cloned(&path, cloned),
-            Input::TakenRead { id, taken } => self.taken_read(id, taken),
+            Input::TakenRead { id, taken } => self.taken_read(id, taken, now),
             Input::LookedUp { id, found } => self.looked_up(id, found, now),
             Input::TitlesFound { id, found } => self.titles_found(id, found, now),
             Input::BranchFetched { id, fetched } => self.branch_fetched(id, fetched),
@@ -1255,7 +1255,7 @@ impl Workspaces {
                 continue;
             }
             let output = match request {
-                Request::Adopt { path, name } => match self.adopt(&path, name) {
+                Request::Adopt { path, name } => match self.adopt(&path, name, now) {
                     Ok(workspace) => self.wait(
                         id,
                         Step::Adopting(workspace.clone()),
@@ -2254,8 +2254,13 @@ impl Workspaces {
         is_of_another || (found.kind == WorktreeKind::Clone && workspace.unfinished.is_some())
     }
 
-    /// The workspace that the worktree at `path` becomes, called `name` when one is set.
-    fn adopt(&self, path: &Path, name: Option<WorkspaceName>) -> Result<Workspace, AdoptError> {
+    /// The workspace that the worktree at `path` becomes `now`, called `name` when one is set.
+    fn adopt(
+        &self,
+        path: &Path,
+        name: Option<WorkspaceName>,
+        now: DateTime<Utc>,
+    ) -> Result<Workspace, AdoptError> {
         let (project_name, project, directory) = self
             .project_at(path)
             .ok_or_else(|| AdoptError::NoProject { path: path.into() })?;
@@ -2312,6 +2317,7 @@ impl Workspaces {
             metadata: Workspace::with_worktrees(),
             title: address.name.to_string(),
             address,
+            placed_at: Some(now),
             machine: self.this_machine.clone(),
             directory,
             layout: Layout::IsWorktree,

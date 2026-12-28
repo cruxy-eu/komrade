@@ -608,6 +608,7 @@ fn cut_off() -> core::Workspace {
             branches: vec!["feat/authz".parse().expect("a branch")],
             base: None,
         }],
+        placed_at: None,
         archived_at: None,
         unfinished: Some(core::Unfinished::Making),
     }

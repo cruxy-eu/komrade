@@ -73,6 +73,7 @@ fn workspace(address: &str) -> Workspace {
             branches: vec![name.parse().expect("a branch")],
             base: None,
         }],
+        placed_at: Some(now()),
         archived_at: None,
         unfinished: None,
     }

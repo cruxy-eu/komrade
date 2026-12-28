@@ -48,7 +48,7 @@ See [workspaces](../domains/workspaces.md).
 | Factory | Defined | Its name, a `FactoryName`, unique in the fleet. An alias names it too. | `acme`, `komrade` |
 | Project | Defined | Its name, a `ProjectName`, unique in the fleet and not in its factory alone. An alias names it too. It replaces what a name in `[projects.<name>]` named on one machine. | `platform`, `komrade`, `gmq` |
 | Repository | Found | A `Repository`: the host of its forge, its owner and its name, read from the `origin` remote. | `github.com/cruxy-eu/komrade` |
-| Workspace | Made, or adopted | Its project, its folders and its `WorkspaceName`, which its hub gives, or I set when I adopt it. A name is unique in its folder and never used again, but by a clone that was [forgotten with its project](../domains/workspaces.md#removing-a-project). | `komrade/fix-inbox` |
+| Workspace | Made, or adopted | Its project, its folders and its `WorkspaceName`, which its hub gives, or I set when I adopt it. A name is unique in its folder and never used again, but by a clone that was [forgotten with its project](../domains/workspaces.md#removing-a-project). When it was placed tells such a one from the one before it. | `komrade/fix-inbox` |
 | Worktree | Found | Its machine and its path. Within its workspace, its repository: a workspace has one worktree per repository. | `laptop`, `/Users/tom/git/cruxy/komrade/fix-inbox` |
 | Address | Made of the names above | What it reaches: a Komrade, a workspace, a session, or me. | `yuri`, `komrade/fix-inbox`, `claude@komrade/fix-inbox`, `tom` |
 

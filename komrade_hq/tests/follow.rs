@@ -1695,6 +1695,7 @@ impl FeatureServer for Making {
                     repositories: Vec::new(),
                     can_join: Vec::new(),
                     worktrees: Vec::new(),
+                    placed_at: None,
                     archived_at: None,
                     unfinished: None,
                 };

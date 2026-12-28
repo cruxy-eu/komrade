@@ -258,6 +258,7 @@ pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
             .collect(),
         can_join: listed.can_join.clone(),
         worktrees: worktrees(&listed.worktrees),
+        placed_at: kept.placed_at,
         archived_at: kept.archived_at,
         unfinished: unfinished_work(kept).map(|work| api::Unfinished {
             work,

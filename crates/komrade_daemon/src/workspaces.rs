@@ -586,6 +586,7 @@ mod tests {
             parent: None,
             first_session: Some(FirstSession::Shell),
             repositories: vec![],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
         };
@@ -677,6 +678,7 @@ mod tests {
             parent: None,
             first_session,
             repositories: vec![],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
         };
