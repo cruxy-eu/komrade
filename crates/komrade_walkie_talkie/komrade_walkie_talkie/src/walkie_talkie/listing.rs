@@ -1,0 +1,259 @@
+//! What a list and a safehouse show to whoever reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use komrade_kernel::{Address, MessageId, SafehouseId};
+
+use super::sending::workspace_of;
+use super::{NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, holder};
+use crate::addresses::{AddressBook, AddressesError, FindAddressError};
+use crate::contracts::{Among, InList, KeptSafehouse, ListFilter, MailOf};
+use crate::mailbox::{Mailbox, Read, Wants};
+use crate::message::{Holder, Reader, Safehouse};
+use crate::requests::{
+    Actor, Answer, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, Only, ReadError,
+    ReadSafehouse, Reference, Whose,
+};
+
+/// What is left to do in each safehouse.
+pub(super) type Left = BTreeMap<SafehouseId, LeftIn>;
+
+#[derive(Debug, Default)]
+pub(super) struct LeftIn {
+    unread: usize,
+    /// The oldest one, with its position.
+    open_question: Option<(u64, MessageId)>,
+    waits: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct Listing {
+    /// What was asked for, in full.
+    pub(super) address: Address,
+    pub(super) of: MailOf,
+    pub(super) only: BTreeSet<Only>,
+    pub(super) most: usize,
+    /// Why nobody has the address now. It may have mail all the same.
+    pub(super) missing: Option<FindAddressError>,
+}
+
+impl WalkieTalkie {
+    pub(super) fn begin_list(
+        &self,
+        actor: Actor,
+        addresses: Result<AddressBook, AddressesError>,
+        list: ListSafehouses,
+    ) -> Step {
+        match self.listing(actor, addresses, list) {
+            Ok(listing) => {
+                let of = listing.of.clone();
+                Step::Load(Box::new(Stage::ToList(listing)), Wanted::Mailboxes { of })
+            }
+            Err(error) => Step::done(Answer::Listed(Err(error))),
+        }
+    }
+
+    fn listing(
+        &self,
+        actor: Actor,
+        addresses: Result<AddressBook, AddressesError>,
+        list: ListSafehouses,
+    ) -> Result<Listing, ListError> {
+        let own = address_of(&actor, &addresses).map_err(|no| match no {
+            NoSender::NoAddress => ListError::NoAddress,
+            NoSender::AddressesNotKnown { reason } => ListError::AddressesNotKnown { reason },
+        })?;
+        let holder = holder(&actor);
+        let (address, of, missing) = match list.of {
+            Whose::Own => (own, MailOf::Holder(holder), None),
+            Whose::Of { address, near } => {
+                let book = addresses.map_err(|error| ListError::AddressesNotKnown {
+                    reason: error.reason,
+                })?;
+                let near = workspace_of(&own).or(near);
+                let (address, missing) = match book.find(&address, near.as_ref()) {
+                    Ok(address) => (address, None),
+                    Err(error) => match book.in_full(&address) {
+                        Some(address) => (address, Some(error)),
+                        None => return Err(ListError::Address { error }),
+                    },
+                };
+                if address == own {
+                    (address, MailOf::Holder(holder), None)
+                } else if holder == Holder::Me {
+                    let now = book.holder_at(&address);
+                    let of = MailOf::Address {
+                        address: address.clone(),
+                        now,
+                    };
+                    (address, of, missing)
+                } else {
+                    return Err(ListError::NotYours { address });
+                }
+            }
+        };
+        Ok(Listing {
+            address,
+            of,
+            only: list.only,
+            most: list.most.min(self.config.listed),
+            missing,
+        })
+    }
+}
+
+/// What is left to do in the safehouses of `mailboxes`.
+pub(super) fn left_in<'a>(mailboxes: impl IntoIterator<Item = &'a Mailbox>) -> Left {
+    let mut left = Left::new();
+    for entry in mailboxes.into_iter().flat_map(Mailbox::entries) {
+        let left = left.entry(entry.safehouse.clone()).or_default();
+        left.unread += usize::from(entry.read == Read::Unread);
+        left.waits |= entry.waits();
+        let is_older = (left.open_question.as_ref()).is_none_or(|(at, _)| entry.position < *at);
+        if entry.wants == Wants::AnAnswer && is_older {
+            left.open_question = Some((entry.position, entry.message.clone()));
+        }
+    }
+    left
+}
+
+pub(super) fn list(listing: Listing, mailboxes: &[Mailbox]) -> Step {
+    let left = left_in(mailboxes);
+    let holds = |only: &Only, left: &LeftIn| match only {
+        Only::Unread => left.unread > 0,
+        Only::Waiting => left.waits,
+    };
+    let among = if listing.only.is_empty() {
+        Among::All
+    } else {
+        let asked = left.iter();
+        let asked = asked.filter(|(_, left)| listing.only.iter().all(|only| holds(only, left)));
+        Among::Only(asked.map(|(id, _)| id.clone()).collect())
+    };
+    let is_none = matches!(&among, Among::Only(ids) if ids.is_empty());
+    let filter = if is_none {
+        // Whether the address ever had mail says whether somebody mistyped it.
+        ListFilter {
+            of: listing.of.clone(),
+            among: Among::All,
+            most: 1,
+        }
+    } else {
+        ListFilter {
+            of: listing.of.clone(),
+            among: among.clone(),
+            most: listing.most.saturating_add(1),
+        }
+    };
+    let stage = Stage::List {
+        listing,
+        left,
+        among,
+    };
+    Step::Load(Box::new(stage), Wanted::Safehouses { filter })
+}
+
+pub(super) fn listed(
+    listing: Listing,
+    left: &Left,
+    among: &Among,
+    kept: Vec<InList>,
+) -> Result<ListedSafehouses, ListError> {
+    if kept.is_empty()
+        && let Some(error) = listing.missing
+    {
+        return Err(ListError::Address { error });
+    }
+    let mut kept: Vec<_> = kept
+        .into_iter()
+        .filter(|it| match among {
+            Among::All => true,
+            Among::Only(ids) => ids.contains(id_of(it)),
+        })
+        .collect();
+    let more = kept.len() > listing.most;
+    kept.truncate(listing.most);
+    let mut safehouses = Vec::new();
+    let mut unreadable = Vec::new();
+    for place in kept {
+        match place {
+            InList::Safehouse(safehouse) => safehouses.push(with_left(left, safehouse)),
+            InList::Unreadable { id } => unreadable.push(id),
+        }
+    }
+    Ok(ListedSafehouses {
+        of: listing.address,
+        safehouses,
+        unreadable,
+        more,
+    })
+}
+
+pub(super) fn id_of(place: &InList) -> &SafehouseId {
+    match place {
+        InList::Safehouse(safehouse) => &safehouse.id,
+        InList::Unreadable { id } => id,
+    }
+}
+
+/// `safehouse` with what is `left` to do in it.
+pub(super) fn with_left(left: &Left, safehouse: KeptSafehouse) -> ListedSafehouse {
+    let left = left.get(&safehouse.id);
+    let open = left.and_then(|it| it.open_question.as_ref());
+    ListedSafehouse {
+        unread: left.map_or(0, |it| it.unread),
+        open_question: open.map(|(_, message)| message.clone()),
+        safehouse,
+    }
+}
+
+pub(super) fn begin_read(
+    actor: Actor,
+    addresses: Result<AddressBook, AddressesError>,
+    named: Reference,
+) -> Step {
+    let reader = match actor {
+        Actor::Me => Reader::Everything,
+        Actor::Session { .. } => match address_of(&actor, &addresses) {
+            Ok(_) => Reader::One(holder(&actor)),
+            Err(NoSender::NoAddress) => {
+                return Step::done(Answer::Read(Err(ReadError::NoAddress)));
+            }
+            Err(NoSender::AddressesNotKnown { reason }) => {
+                let error = ReadError::AddressesNotKnown { reason };
+                return Step::done(Answer::Read(Err(error)));
+            }
+        },
+    };
+    let stage = Stage::ToRead {
+        named: named.clone(),
+        reader: reader.clone(),
+    };
+    Step::Load(Box::new(stage), Wanted::Safehouse { named, reader })
+}
+
+/// The messages of `safehouse` that `reader` sees, and nothing when the message that was `named` is none of them.
+pub(super) fn read(
+    named: &Reference,
+    reader: &Reader,
+    safehouse: Option<Box<Safehouse>>,
+) -> Result<ReadSafehouse, ReadError> {
+    let not_found = || ReadError::NotFound {
+        named: named.to_string(),
+    };
+    let safehouse = safehouse.ok_or_else(not_found)?;
+    let messages = safehouse.messages().filter(|it| reader.sees(it));
+    let messages: Vec<_> = messages.cloned().collect();
+    let is_there = match named {
+        Reference::Safehouse(_) => !messages.is_empty(),
+        Reference::Message(id) => messages.iter().any(|it| it.id == *id),
+        Reference::Number(number) => messages.iter().any(|it| it.id.number() == *number),
+    };
+    if !is_there {
+        return Err(not_found());
+    }
+    Ok(ReadSafehouse {
+        id: safehouse.id().clone(),
+        messages,
+    })
+}
