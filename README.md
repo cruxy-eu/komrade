@@ -43,6 +43,9 @@ komrade session start --branch feature/my-branch some description
 # (this, and the commands below about sessions, need a running daemon)
 komrade session start --switch
 
+# In a workspace that is there already: another session, no worktree
+komrade session start login-bug --name claude
+
 # Switch to a session (attaches when outside tmux)
 komrade session open login-bug
 
@@ -108,6 +111,10 @@ komrade session prune --dry-run
 # Make a worktree a workspace of its project, and list the workspaces
 komrade workspace adopt
 komrade workspace list
+
+# Only those of one factory, or the sessions of one workspace
+komrade workspace list --factory acme
+komrade session list login-bug
 
 # Remove the workspace you are in, or archive it and keep its record. It asks
 # before work is lost, and the branches stay

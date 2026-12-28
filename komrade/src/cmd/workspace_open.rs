@@ -2,7 +2,7 @@
 
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{Place, Session, StartSession, TerminalState};
+use komrade_sessions_client::{Place, Session, SessionName, StartSession, TerminalState};
 use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 
 use crate::cmd::CmdError;
@@ -24,7 +24,7 @@ pub async fn workspace_open(args: WorkspaceOpenArgs) -> Result<(), CmdError> {
     let sessions = daemon.session_list().await?.sessions;
     let session = match last_of(&workspace.address, &sessions) {
         Some(session) => session.clone(),
-        None => started_in(&daemon, workspace).await?,
+        None => started_in(&daemon, workspace, None).await?,
     };
     show(&daemon, &session).await
 }
@@ -38,8 +38,12 @@ fn last_of<'a>(workspace: &WorkspaceAddress, sessions: &'a [Session]) -> Option<
         .max_by_key(|it| (it.state == TerminalState::Live, it.started_at))
 }
 
-/// A new terminal in `workspace`.
-async fn started_in(daemon: &ControlPlane, workspace: Workspace) -> Result<Session, CmdError> {
+/// A new terminal in `workspace`, called `name`, or `terminal` when there is none.
+pub async fn started_in(
+    daemon: &ControlPlane,
+    workspace: Workspace,
+    name: Option<SessionName>,
+) -> Result<Session, CmdError> {
     let address = workspace.address;
     if workspace.archived_at.is_some() {
         bail!(CmdError::failed(format!(
@@ -56,7 +60,7 @@ async fn started_in(daemon: &ControlPlane, workspace: Workspace) -> Result<Sessi
         .start_session(StartSession {
             directory,
             place: Some(Place::Workspace { workspace: address }),
-            name: None,
+            name,
             prompt: None,
             command: None,
         })
@@ -110,8 +114,8 @@ mod tests {
         let mut archived = workspace("kp/old");
         archived.archived_at = Some("2026-12-23T09:15:00Z".parse().unwrap());
 
-        let refused = soon(started_in(&daemon.plane, archived)).await;
-        let started = soon(started_in(&daemon.plane, workspace("kp/login"))).await;
+        let refused = soon(started_in(&daemon.plane, archived, None)).await;
+        let started = soon(started_in(&daemon.plane, workspace("kp/login"), None)).await;
 
         assert!(refused.unwrap_err().to_string().contains("is archived"));
         assert!(started.is_ok(), "{started:?}");

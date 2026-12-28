@@ -17,6 +17,7 @@ use crate::cmd::end_workspace::{
     How, Outcome, WhenSomethingIsLost, directory_stays, end_workspace,
 };
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::sessions::here;
 use crate::cmd::tmux::Here;
 use crate::cmd::workspace_list::{Named, line, named, repository_named, workspaces_of};
 use crate::prompt::{self, Agree};
@@ -102,18 +103,21 @@ pub struct WorkspaceArg {
 
 /// The workspace of `tree` that `of` names, for a command that takes nothing away.
 pub fn named_in(tree: &Tree, of: &WorkspaceArg) -> Result<Workspace, CmdError> {
-    let (Named::Exactly(address) | Named::Loosely(address)) = meant_in(tree, of)?;
+    workspace_meant(tree, &of.workspace.join(" "), &here()?)
+}
+
+/// The workspace of `tree` that `words` name in `here`, for a command that takes nothing away.
+pub fn workspace_meant(tree: &Tree, words: &str, here: &Path) -> Result<Workspace, CmdError> {
+    let (Named::Exactly(address) | Named::Loosely(address)) = named(tree, words, here)?;
     workspace_at(tree, &address)
 }
 
 /// What `of` means in `tree`, and whether it says so exactly.
 fn meant_in(tree: &Tree, of: &WorkspaceArg) -> Result<Named, CmdError> {
-    let here = std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
-    named(tree, &of.workspace.join(" "), &here)
+    named(tree, &of.workspace.join(" "), &here()?)
 }
 
+/// The workspace of `tree` at `address`.
 fn workspace_at(tree: &Tree, address: &WorkspaceAddress) -> Result<Workspace, CmdError> {
     workspaces_of(tree)
         .find(|it| it.address == *address)

@@ -12,11 +12,16 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
+use crate::cmd::factory::factory_name;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 
 /// Arguments for `komrade workspace list`.
 #[derive(Args)]
 pub struct WorkspaceListArgs {
+    /// Only those of the projects of this factory, by its name or an alias
+    #[arg(long)]
+    pub factory: Option<String>,
+
     /// Only those of this project
     #[arg(long)]
     pub project: Option<String>,
@@ -33,11 +38,18 @@ pub struct WorkspaceListArgs {
 pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
     let mut tree = daemon.tree().await?;
+    if let Some(factory) = &args.factory {
+        tree = of_factory(tree, &daemon.fleet_directory().await?, factory)?;
+    }
     if let Some(project) = &args.project {
         tree.projects.retain(|it| it.name.as_str() == project);
         tree.outside.clear();
         if tree.projects.is_empty() {
-            bail!(CmdError::failed(format!("There is no project `{project}`")));
+            let within = args.factory.as_ref();
+            let within = within.map_or(String::new(), |it| format!(" in the factory `{it}`"));
+            bail!(CmdError::failed(format!(
+                "There is no project `{project}`{within}"
+            )));
         }
     }
     let sessions = daemon.session_list().await?.sessions;
@@ -48,14 +60,33 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     };
     let lines = lines(&tree, &sessions, archived);
     if lines.is_empty() {
-        println!(
-            "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
-        );
+        match &args.factory {
+            Some(factory) => println!("No workspaces of the factory `{factory}` are here."),
+            None => println!(
+                "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
+            ),
+        }
     }
     for line in lines {
         println!("{line}");
     }
     Ok(())
+}
+
+/// What `tree` has of the projects that belong to `factory` in `fleet`, named by its name or an alias. A worktree in no
+/// project is in no factory.
+fn of_factory(mut tree: Tree, fleet: &Directory, factory: &str) -> Result<Tree, CmdError> {
+    let name = factory_name(factory)?;
+    let factory = fleet
+        .factory(&name)
+        .ok_or_raise(|| CmdError::failed(format!("no factory is called `{name}`")))?;
+    tree.projects.retain(|it| {
+        fleet
+            .projects_of(&factory.name)
+            .any(|of| of.name == it.name)
+    });
+    tree.outside.clear();
+    Ok(tree)
 }
 
 /// Whether the archived workspaces are listed.
@@ -357,8 +388,10 @@ fn still_reading(tree: &Tree) -> &'static str {
 
 #[cfg(test)]
 pub mod tests {
-    use komrade_fleet_client::{Mesh, Project};
-    use komrade_workspaces_client::{Discovered, Folder, Placement, WorkspaceRepository};
+    use komrade_fleet_client::{Factory, Mesh, Project};
+    use komrade_workspaces_client::{
+        Discovered, Folder, OutsideWorktree, Placement, WorkspaceRepository,
+    };
 
     use super::*;
 
@@ -446,6 +479,58 @@ pub mod tests {
         assert!(
             lines(&tree, &[], Archived::Shown)
                 .contains(&"  kp/old  /git/kp/old  feat/old  (archived)".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_workspaces_of_a_factory_are_those_of_its_projects() {
+        let mut tree = tree_of(vec![workspace("kp/main")]);
+        let mut web = tree_of(vec![workspace("web/main")]).projects.remove(0);
+        web.name = "web".parse().unwrap();
+        tree.projects.push(web);
+        tree.outside.push(OutsideWorktree {
+            worktree: workspace("elsewhere/main").worktrees.remove(0),
+            configured_project: None,
+        });
+        let factory = |name: &str, aliases: &[&str]| Factory {
+            name: name.parse().unwrap(),
+            aliases: aliases.iter().map(|it| it.parse().unwrap()).collect(),
+            hub: "laptop".parse().unwrap(),
+        };
+        let project = |name: &str, factory: &str| Project {
+            name: name.parse().unwrap(),
+            factory: factory.parse().unwrap(),
+            aliases: vec![],
+            repositories: vec![],
+            default_repositories: vec![],
+            codes: Default::default(),
+            directory: None,
+        };
+        let fleet = Directory {
+            this_machine: "laptop".parse().unwrap(),
+            machines: vec![],
+            factories: vec![
+                factory("acme", &["ac"]),
+                factory("home", &[]),
+                factory("idle", &[]),
+            ],
+            projects: vec![project("kp", "acme"), project("web", "home")],
+            mesh: Mesh::Local,
+        };
+        let listed = |factory: &str| {
+            of_factory(tree.clone(), &fleet, factory)
+                .map(|tree| lines(&tree, &[], Archived::LeftOut))
+                .map_err(|error| error.to_string())
+        };
+        let of_acme = ["kp", "  kp/main  /git/kp/main  feat/main"].map(str::to_owned);
+
+        assert_eq!(listed("acme"), Ok(of_acme.to_vec()));
+        assert_eq!(listed("ac"), Ok(of_acme.to_vec()));
+        assert_eq!(listed("idle"), Ok(vec![]));
+        assert_eq!(listed("kp"), Err("no factory is called `kp`".to_owned()));
+        assert_eq!(
+            listed("No Name"),
+            Err("`No Name` is no factory name".to_owned())
         );
     }
 

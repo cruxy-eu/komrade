@@ -109,12 +109,12 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum SessionCommands {
-    /// Start a session: a worktree plus a tmux session, with no issue
+    /// Start a session: a worktree plus a tmux session, with no issue. With --name, a session in a workspace
     Start {
         #[command(flatten)]
         args: cmd::SessionStartArgs,
     },
-    /// List all sessions
+    /// List all sessions, or those of one workspace
     #[command(alias = "ls")]
     List {
         #[command(flatten)]
@@ -454,6 +454,33 @@ mod tests {
             let words = std::iter::once("komrade").chain(line.split(' '));
             assert!(Cli::try_parse_from(words).is_ok(), "{line}");
         }
+    }
+
+    #[test]
+    fn the_words_of_a_script_name_no_workspace_and_no_session() {
+        let session = |line: &str| {
+            let words = std::iter::once("komrade").chain(line.split(' '));
+            match Cli::try_parse_from(words).unwrap().command {
+                Commands::Session { command } => command,
+                _ => panic!("`{line}` is about no session"),
+            }
+        };
+
+        assert!(matches!(
+            session("session start --switch fixing api login-bug"),
+            SessionCommands::Start { args }
+                if args.name.is_none() && args.switch && args.description.len() == 3
+        ));
+        assert!(matches!(
+            session("session list -o json --skip-checks"),
+            SessionCommands::List { args } if args.workspace.is_empty() && args.skip_checks
+        ));
+    }
+
+    #[test]
+    fn a_session_that_i_name_gets_no_branch() {
+        let line = "komrade session start kp/login --name claude --branch login";
+        assert!(Cli::try_parse_from(line.split(' ')).is_err());
     }
 
     #[test]
