@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use komrade_kernel::SessionName;
 use komrade_session::{Place, Session, SessionId, SessionStore, SessionStoreError};
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row};
@@ -120,13 +121,18 @@ impl SessionStore for SqliteSessionStore {
         save(&connection, session).await
     }
 
-    async fn save_place(&self, id: &SessionId, place: &Place) -> Result<(), SessionStoreError> {
+    async fn save_place(
+        &self,
+        id: &SessionId,
+        place: &Place,
+        renamed: Option<&SessionName>,
+    ) -> Result<(), SessionStoreError> {
         let mut connection = self.database.connect_to_write().await.map_err(failed)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await
             .map_err(failed)?;
-        let kept = keep_place(&transaction, id, place).await;
+        let kept = keep_place(&transaction, id, place, renamed).await;
         let ended = match kept {
             Ok(()) => transaction.commit().await,
             Err(_) => transaction.rollback().await,
@@ -148,6 +154,7 @@ async fn keep_place(
     connection: &Connection,
     id: &SessionId,
     place: &Place,
+    renamed: Option<&SessionName>,
 ) -> Result<(), SessionStoreError> {
     let root = {
         let mut rows = connection
@@ -164,8 +171,12 @@ async fn keep_place(
         return Ok(());
     };
     let session = kept_session::read(id.as_str(), &root).map_err(failed)?;
-    let place = place.clone();
-    save(connection, &Session { place, ..session }).await
+    let session = Session {
+        place: place.clone(),
+        name: renamed.cloned().or(session.name),
+        ..session
+    };
+    save(connection, &session).await
 }
 
 /// The text in the column `index` of `row`.
@@ -212,7 +223,8 @@ mod tests {
         assert_eq!(store.load().await, Ok(vec![session("one")]));
         assert!(!store.clone().is_first_log_of("two"));
         assert!(store.is_first_log_of("one"));
-        assert!(store.save_place(&"two".into(), &Place::Free).await.is_err());
+        let refused = store.save_place(&"two".into(), &Place::Free, None).await;
+        assert!(refused.is_err());
         assert_eq!(store.save(&session("three")).await, Ok(()));
     }
 
@@ -236,7 +248,7 @@ mod tests {
                 let (store, place) = (archive.sessions().clone(), place.clone());
                 tokio::spawn(async move {
                     store.save(&session(&format!("{id}-more"))).await?;
-                    store.save_place(&id.into(), &place).await
+                    store.save_place(&id.into(), &place, None).await
                 })
             })
             .collect();

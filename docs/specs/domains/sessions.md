@@ -78,7 +78,7 @@ A session lives in one of three places, and its place never changes, but for one
   The host tells `sessions` which directory is which place, and a session in one of them, or below it, has that place.
   That place is then kept with the session, so whoever reads the record knows it, also without a daemon.
   Until it is kept, the daemon goes by what the host told it, and tries again, ever longer apart up to a minute.
-  Keeping a place changes nothing else of the record, and never brings back one that was removed meanwhile.
+  Keeping a place changes nothing else of the record but a name that is taken there, and never brings back one that was removed meanwhile.
   While the records are files, the CLI and the daemon can still write one at the same moment, so a session that is opened just then can lose its kept place until the host tells `sessions` the places again, and one that is removed just then can come back.
   A session that a worktree was made for is in a workspace only when that worktree is the workspace, and not when it lies somewhere below one: its worktree is then still its own.
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
@@ -87,6 +87,10 @@ A session lives in one of three places, and its place never changes, but for one
   Until then its name is what that tmux session is called, and so is its address, `fix-inbox@komrade/fix-inbox`, so its agent has mail and speaks as itself from the moment of the adoption.
   A name that no address can hold, such as `Fix_Inbox` or `1234`, or that another session of the workspace was given, gives none until the session is renamed or its terminal is started again.
   No record says yet which agent CLI a session runs, so today `fix-inbox` becomes `komrade/fix-inbox/terminal`, and a second session of that workspace becomes `komrade/fix-inbox/terminal-2`.
+- **A session that comes into a workspace gets another name when its own is taken there.**
+  An agent that is started before the daemon knows its workspaces is a free session `claude`, and once they are known its workspace may have a `claude` already.
+  The one that was there keeps its name and its address, and the one that comes is `claude-2` from the moment its place is kept.
+  Until then it has no address, so two sessions never have one address.
 - **A session of a workspace is listed under it**, in HQ, in the picker and in the CLI.
 - **A home session is the Komrade's own.**
   Its wakes run there, one after the other: see [its home session](komrades.md#its-home-session).

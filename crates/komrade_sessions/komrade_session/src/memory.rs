@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, SessionName};
 
 use crate::contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
@@ -94,10 +94,18 @@ impl SessionStore for MemorySessionStore {
         Ok(())
     }
 
-    async fn save_place(&self, id: &SessionId, place: &Place) -> Result<(), SessionStoreError> {
+    async fn save_place(
+        &self,
+        id: &SessionId,
+        place: &Place,
+        renamed: Option<&SessionName>,
+    ) -> Result<(), SessionStoreError> {
         let mut sessions = self.sessions();
         if let Some(kept) = sessions.iter_mut().find(|kept| &kept.id == id) {
             kept.place = place.clone();
+            if let Some(name) = renamed {
+                kept.name = Some(name.clone());
+            }
         }
         Ok(())
     }

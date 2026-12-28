@@ -179,9 +179,14 @@ impl<'a, C: Context> Run<'a, C> {
                     ticket,
                     result: store.save(&session).await,
                 },
-                Output::SavePlace { ticket, id, place } => Input::Saved {
+                Output::SavePlace {
                     ticket,
-                    result: store.save_place(&id, &place).await,
+                    id,
+                    place,
+                    renamed,
+                } => Input::Saved {
+                    ticket,
+                    result: store.save_place(&id, &place, renamed.as_ref()).await,
                 },
                 Output::Remove { ticket, id } => Input::Removed {
                     ticket,

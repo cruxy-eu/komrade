@@ -153,14 +153,30 @@ async fn a_place_is_kept_in_the_record_as_it_is_now_and_brings_none_back<T: Stor
     };
     store.save(&renamed).await.expect("saves");
 
-    let kept = store.save_place(&renamed.id, &place).await;
-    let gone = store.save_place(&session("b", 2).id, &place).await;
+    let kept = store.save_place(&renamed.id, &place, None).await;
+    let gone = store.save_place(&session("b", 2).id, &place, None).await;
 
     assert_eq!((kept, gone), (Ok(()), Ok(())));
+    let placed = Session { place, ..renamed };
     assert_eq!(
         store.load().await.expect("loads"),
-        [Session { place, ..renamed }],
+        std::slice::from_ref(&placed),
         "the rest of the record stays, and one that is gone is not made"
+    );
+
+    let name = SessionName::new("claude-2").expect("a name");
+    store
+        .save_place(&placed.id, &placed.place, Some(&name))
+        .await
+        .expect("saves");
+
+    assert_eq!(
+        store.load().await.expect("loads"),
+        [Session {
+            name: Some(name),
+            ..placed
+        }],
+        "the name is kept with the place when it is another one"
     );
 }
 

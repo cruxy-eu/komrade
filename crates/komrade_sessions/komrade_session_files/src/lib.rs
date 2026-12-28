@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionId, SessionName};
 use komrade_session::{Place, Session, SessionStore, SessionStoreError};
 
 /// The records of the sessions, one file for each in one directory. A clone shares what was read.
@@ -312,7 +312,12 @@ impl SessionStore for SessionFiles {
             })
     }
 
-    async fn save_place(&self, id: &SessionId, place: &Place) -> Result<(), SessionStoreError> {
+    async fn save_place(
+        &self,
+        id: &SessionId,
+        place: &Place,
+        renamed: Option<&SessionName>,
+    ) -> Result<(), SessionStoreError> {
         let path = self.file_of(id);
         let failed = |reason: String| SessionStoreError {
             reason: format!("`{}`: {reason}", path.display()),
@@ -323,9 +328,12 @@ impl SessionStore for SessionFiles {
             Err(error) => return Err(failed(error.to_string())),
         };
         let session = kept::read(&text).map_err(|error| failed(error.to_string()))?;
-        let place = place.clone();
-        let text = kept::write(&Session { place, ..session })
-            .map_err(|error| failed(error.to_string()))?;
+        let text = kept::write(&Session {
+            place: place.clone(),
+            name: renamed.cloned().or(session.name),
+            ..session
+        })
+        .map_err(|error| failed(error.to_string()))?;
         let beside = write_beside(&path, &text).map_err(|error| failed(error.to_string()))?;
         // Another process may have removed the record since, and it stays gone.
         let kept = if path.exists() {
@@ -522,7 +530,7 @@ mod tests {
         };
 
         let open = fs::File::open(&path).unwrap();
-        files.save_place(&session.id, &place).await.unwrap();
+        files.save_place(&session.id, &place, None).await.unwrap();
         let after_place = read_on(open);
         let with_place = fs::read_to_string(&path).unwrap();
         let open = fs::File::open(&path).unwrap();
