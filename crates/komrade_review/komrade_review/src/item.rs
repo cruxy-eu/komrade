@@ -1,6 +1,7 @@
 //! A pull request or an issue that somebody names by its number: review looks it up on its forge, and keeps nothing of it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use komrade_kernel::{ItemNumber, Repository};
 
@@ -48,6 +49,44 @@ pub enum PullRequestState {
     Draft,
     Merged,
     Closed,
+}
+
+/// What a pull request or an issue says below its title, as it was written on its forge. Review keeps none.
+///
+/// It may hold what is nobody's business, so its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ItemText(String);
+
+impl ItemText {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Debug for ItemText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ItemText({} bytes)", self.0.len())
+    }
+}
+
+/// Why there is no text of a pull request or an issue to read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ItemTextError {
+    #[error("`{repository}` is on a host that review has no forge for")]
+    NoForge { repository: Repository },
+    /// Or I may not read it there.
+    #[error("nothing that can be read in `{repository}` has the number {number}")]
+    NoItem {
+        repository: Repository,
+        number: ItemNumber,
+    },
+    /// The forge gave no answer, or I switched it off.
+    #[error("{error}")]
+    NotAnswered { error: FeedError },
 }
 
 /// Which forges a number is looked up on.

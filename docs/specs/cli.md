@@ -102,7 +102,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - *Not built yet*: `list --needs-me`, which needs the [status](domains/sessions.md#status) of a session and comes with [step B1](plan.md#b1-hooks-and-status).
 - **`--agent claude` starts the first session with Claude Code**, and `--model` says with which model.
   Without it the first session is a terminal.
-  The agent is told my prompt first, as I wrote it, or which pull request or issue the workspace is for: `github.com/acme/widgets#88: retry failed uploads`.
+  The agent is told my prompt first, as I wrote it, or which pull request or issue the workspace is for, `github.com/acme/widgets#88: retry failed uploads`, with [its text](architecture/agents.md#starting-an-agent).
+  When that text cannot be read, or not all of it is told, the command says so on its error output and goes on.
   *Assumed*: a prompt of one word is a name or a branch and says nothing to do, so the agent is told nothing, and waits for me.
 - **When the agent does not start, the workspace stays, with a terminal**, and the command says why and fails.
 - *Not built yet*: `--terminal`, which says what is the case without `--agent`, and `--label`.

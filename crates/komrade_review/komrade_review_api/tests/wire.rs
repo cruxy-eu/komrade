@@ -7,13 +7,13 @@ use komrade_control_api::Subject;
 use komrade_control_api::{
     AnyOperation, Change, Operation, OperationRequest, Revision, RunId, Snapshot, StreamMessage,
 };
-use komrade_kernel::{Repository, SessionId};
+use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
     Adoption, Attachment, BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch,
     CheckedPullRequest, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
-    InboxChange, InboxName, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest, ReadState,
-    Refresh, RefreshError, Review, ReviewOperation, Row, Source, SourceStatus, Timestamp,
-    UnmergedState, Unread,
+    InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread, MergedDetails, PullRequest,
+    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, Review, ReviewOperation,
+    Row, Source, SourceStatus, Timestamp, UnmergedState, Unread,
 };
 use serde_json::{Value, json};
 
@@ -325,6 +325,7 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::MarkRead(_) => MarkRead::NAME,
         ReviewOperation::MarkUnread(_) => MarkUnread::NAME,
         ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
+        ReviewOperation::ReadItemText(_) => ReadItemText::NAME,
     }
 }
 
@@ -340,6 +341,13 @@ fn mark_unread() -> MarkUnread {
     MarkUnread {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
+    }
+}
+
+fn read_item_text() -> ReadItemText {
+    ReadItemText {
+        repository: repository(WIDGETS),
+        number: ItemNumber::new(88).unwrap(),
     }
 }
 
@@ -370,6 +378,10 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (
             CheckPullRequests::NAME,
             serde_json::to_string(&OperationRequest::new(&check_pull_requests())).unwrap(),
+        ),
+        (
+            ReadItemText::NAME,
+            serde_json::to_string(&OperationRequest::new(&read_item_text())).unwrap(),
         ),
     ];
 
@@ -881,4 +893,49 @@ fn applying_the_changes_to_an_inbox_gives_that_inbox_from_an_empty_one() {
             },
         ]
     );
+}
+
+#[test]
+fn a_text_is_asked_for_by_its_number_and_answered_as_it_is_or_with_why_there_is_none() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&read_item_text())).unwrap(),
+        json!({ "operation": "read-item-text", "repository": WIDGETS, "number": 88 })
+    );
+    let text = ItemText::new("They stop.\r\n");
+    assert_eq!(
+        serde_json::to_value(&text).unwrap(),
+        json!("They stop.\r\n")
+    );
+    assert_eq!(format!("{text:?}"), "ItemText(12 bytes)");
+    for (error, json) in [
+        (
+            ReadItemTextError::NoForge {
+                repository: repository(WIDGETS),
+            },
+            json!({ "error": "no-forge", "repository": WIDGETS }),
+        ),
+        (
+            ReadItemTextError::NoItem {
+                repository: repository(WIDGETS),
+                number: ItemNumber::new(88).unwrap(),
+            },
+            json!({ "error": "no-item", "repository": WIDGETS, "number": 88 }),
+        ),
+        (
+            ReadItemTextError::SwitchedOff,
+            json!({ "error": "switched-off" }),
+        ),
+        (
+            ReadItemTextError::NotAnswered {
+                reason: "timed out".into(),
+            },
+            json!({ "error": "not-answered", "reason": "timed out" }),
+        ),
+    ] {
+        assert_eq!(serde_json::to_value(&error).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<ReadItemTextError>(json).unwrap(),
+            error
+        );
+    }
 }

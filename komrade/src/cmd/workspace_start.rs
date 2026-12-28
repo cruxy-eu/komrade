@@ -5,15 +5,16 @@
 use std::path::Path;
 
 use clap::Args;
-use komrade_agents::first_message;
+use komrade_agents::{TextTold, first_message, with_text};
 use komrade_control_client::SendError;
 use komrade_fleet_client::{Directory, Project};
 use komrade_machine::prelude::*;
+use komrade_review_client::{ItemText, ReadItemText};
 use komrade_sessions_client::{FirstMessage, Place, StartSessionError};
 use komrade_workspaces_client::{
-    AskForge, BranchIn, BranchName, FolderName, ForgeItem, MachineName, Placement, ProjectName,
-    Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace, StartWorkspaceError,
-    Tree, Workspace, WorkspaceAddress, WorkspaceName,
+    AskForge, BranchIn, BranchName, FolderName, ForgeItem, ItemKind, MachineName, Placement,
+    ProjectName, Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace,
+    StartWorkspaceError, Tree, Workspace, WorkspaceAddress, WorkspaceName,
 };
 
 use crate::cmd::CmdError;
@@ -53,8 +54,8 @@ pub struct WorkspaceStartArgs {
     #[arg(long, value_name = "MACHINE")]
     pub on: Option<MachineName>,
 
-    /// Its first session, which is a terminal without it. The agent is told the prompt first, or which issue or pull
-    /// request it is for. One that is made from a name or a branch waits for what you say
+    /// Its first session, which is a terminal without it. The agent is told the prompt first, or the issue or pull
+    /// request it is for, with its text. One that is made from a name or a branch waits for what you say
     #[command(flatten)]
     pub agent: AgentArgs,
 
@@ -133,6 +134,10 @@ async fn start_from(
     });
     let agent = match first_message(&input, item) {
         Some(message) if args.agent.agent.is_some() => {
+            let message = match chosen.item {
+                Some(item) => with_text_of(daemon, message, item).await,
+                None => message,
+            };
             let message = FirstMessage::new(message);
             let message = message.map_err(|error| CmdError::failed(error.to_string()))?;
             args.agent.told(Some(message))?
@@ -193,6 +198,49 @@ async fn start_from(
         ))),
     }
     Ok(())
+}
+
+/// `message`, which names `item`, with the text of that. When it cannot be read, I am told why, and the agent is told
+/// `message` alone.
+async fn with_text_of(daemon: &ControlPlane, message: String, item: &ForgeItem) -> String {
+    let named = format!("{}#{}", item.repository, item.number);
+    let text = match text_of(daemon, item).await {
+        Ok(text) => text,
+        Err(reason) => {
+            eprintln!(
+                "The text of {named} could not be read, so the agent is told its number and its title alone: {reason}"
+            );
+            return message;
+        }
+    };
+    let text = komrade_agents::ItemText {
+        kind: match item.kind {
+            ItemKind::Issue { .. } => komrade_agents::ItemKind::Issue,
+            ItemKind::PullRequest { .. } => komrade_agents::ItemKind::PullRequest,
+        },
+        host: item.repository.host(),
+        text: text.as_str(),
+    };
+    let (message, told) = with_text(message, text, FirstMessage::LONGEST);
+    if told == TextTold::Beginning {
+        eprintln!(
+            "The agent is told the beginning of the text of {named} at most: it is too long, or a comment in it is \
+             never closed."
+        );
+    }
+    message
+}
+
+/// The text of `item` as its forge has it now, or why it cannot be read.
+async fn text_of(daemon: &ControlPlane, item: &ForgeItem) -> std::result::Result<ItemText, String> {
+    let read = ReadItemText {
+        repository: item.repository.clone(),
+        number: item.number,
+    };
+    match daemon.review().read_item_text(read).await {
+        Ok(read) => read.map_err(|error| error.to_string()),
+        Err(error) => Err(daemon.unread_answer(&error).to_string()),
+    }
 }
 
 /// That the workspace at `address` is there, though the daemon gave no answer about its terminal.
@@ -528,8 +576,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use komrade_kernel::ItemNumber;
+    use komrade_review_client::ReadItemTextError;
     use komrade_workspaces_client::{
-        Discovered, Folder, IssueState, ItemKind, Proposals, WorkspaceRepository,
+        Discovered, Folder, IssueState, Proposals, WorkspaceRepository,
     };
     use serde_json::{Value, json};
 
@@ -611,7 +660,17 @@ mod tests {
         terminals: Terminals,
         args: WorkspaceStartArgs,
     ) -> (Vec<Value>, Result<(), CmdError>) {
+        started_with(None, proposed, terminals, args).await
+    }
+
+    async fn started_with(
+        text: Option<std::result::Result<ItemText, ReadItemTextError>>,
+        proposed: Proposals,
+        terminals: Terminals,
+        args: WorkspaceStartArgs,
+    ) -> (Vec<Value>, Result<(), CmdError>) {
         let daemon = ScriptedDaemon::with(Scripted {
+            text,
             fleet: fleet(),
             proposed: Ok(proposed),
             started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
@@ -702,6 +761,75 @@ mod tests {
             assert_eq!(agent["model"], "opus");
             assert_eq!(agent["message"], message);
         }
+    }
+
+    /// What a daemon that answers `text` was asked, to start on issue 88 with `args`.
+    async fn asked_on_an_issue(
+        text: std::result::Result<ItemText, ReadItemTextError>,
+        args: WorkspaceStartArgs,
+    ) -> Vec<Value> {
+        let proposed = Proposals {
+            proposals: vec![Proposal::OfItem {
+                item: issue(WIDGETS),
+                makes: Box::new(new("kp/retry-failed-uploads")),
+            }],
+            refused: None,
+        };
+        let (asked, done) = started_with(Some(text), proposed, Terminals::Start, args).await;
+        assert!(done.is_ok(), "{done:?}");
+        asked
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_starts_on_an_issue_is_told_its_text() {
+        let text = ItemText::new("They stop after a minute.");
+
+        let asked = asked_on_an_issue(Ok(text), with_claude(&["kp", "#88"])).await;
+
+        let [_, read, _, session] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(
+            *read,
+            json!({ "operation": "read-item-text", "repository": WIDGETS, "number": 88 })
+        );
+        let message = session["agent"]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("github.com/acme/widgets#88: retry failed uploads\n\nThe text")
+        );
+        assert!(message.ends_with("\n\nThey stop after a minute."));
+    }
+
+    #[tokio::test]
+    async fn an_agent_starts_with_the_beginning_of_a_text_that_is_too_long() {
+        let text = ItemText::new("é".repeat(FirstMessage::LONGEST));
+
+        let asked = asked_on_an_issue(Ok(text), with_claude(&["kp", "#88"])).await;
+
+        let message = asked[3]["agent"]["message"].as_str().unwrap();
+        assert!(message.len() <= FirstMessage::LONGEST);
+        assert!(message.contains("Its end is missing"));
+    }
+
+    #[tokio::test]
+    async fn without_a_text_the_agent_starts_with_the_number_and_the_title() {
+        let error = ReadItemTextError::SwitchedOff;
+
+        let asked = asked_on_an_issue(Err(error), with_claude(&["kp", "#88"])).await;
+
+        assert_eq!(
+            asked[3]["agent"]["message"],
+            "github.com/acme/widgets#88: retry failed uploads"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_text_is_read_for_a_terminal() {
+        let text = ItemText::new("They stop after a minute.");
+
+        let asked = asked_on_an_issue(Ok(text), args(&["kp", "#88"])).await;
+
+        assert_eq!(asked.len(), 3, "{asked:?}");
     }
 
     #[tokio::test]

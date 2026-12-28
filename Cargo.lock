@@ -6002,6 +6002,7 @@ dependencies = [
  "komrade_picker",
  "komrade_pty",
  "komrade_review",
+ "komrade_review_api",
  "komrade_review_client",
  "komrade_review_git",
  "komrade_review_github",

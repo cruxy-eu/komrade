@@ -1,7 +1,9 @@
 //! Review as a feature of the control plane, and its operations.
 
+use std::fmt;
+
 use komrade_control_api::{AnyOperation, Feature, Operation};
-use komrade_kernel::Repository;
+use komrade_kernel::{ItemNumber, Repository};
 use serde::{Deserialize, Serialize};
 
 use crate::{ForgeError, Inbox, InboxChange};
@@ -25,6 +27,7 @@ pub enum ReviewOperation {
     MarkRead(MarkRead),
     MarkUnread(MarkUnread),
     CheckPullRequests(CheckPullRequests),
+    ReadItemText(ReadItemText),
 }
 
 impl AnyOperation for ReviewOperation {
@@ -33,6 +36,7 @@ impl AnyOperation for ReviewOperation {
         MarkRead::NAME,
         MarkUnread::NAME,
         CheckPullRequests::NAME,
+        ReadItemText::NAME,
     ];
 }
 
@@ -191,4 +195,68 @@ pub enum CheckPullRequestsError {
     /// It is no name that git has for a branch.
     #[error("`{branch}` is no name of a branch")]
     InvalidBranch { branch: String },
+}
+
+/// `read-item-text`: ask the forge now for the text of a pull request or an issue, for an agent that starts on it.
+///
+/// `{ "operation": "read-item-text", "repository": "github.com/acme/widgets", "number": 88 }`
+///
+/// It answers with the text, which review does not keep. The forge has a few seconds, and is not asked while it is
+/// switched off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadItemText {
+    pub repository: Repository,
+    pub number: ItemNumber,
+}
+
+impl Operation for ReadItemText {
+    type Feature = Review;
+    const NAME: &'static str = "read-item-text";
+    type Answer = ItemText;
+    type Error = ReadItemTextError;
+}
+
+/// What a pull request or an issue says below its title, as others may have written it on its forge: empty when it says
+/// nothing. With `serde` it is that text.
+///
+/// It may hold what is nobody's business, so its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ItemText(String);
+
+impl ItemText {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ItemText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ItemText({} bytes)", self.0.len())
+    }
+}
+
+/// Why there is no text to read.
+///
+/// With `serde`: `{ "error": "not-answered", "reason": "timed out" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ReadItemTextError {
+    /// The repository is on a host that the daemon has no forge for.
+    #[error("the daemon has no forge for `{repository}`")]
+    NoForge { repository: Repository },
+    /// Or the login of the daemon may not read it.
+    #[error("nothing that komrade can read in `{repository}` has the number {number}")]
+    NoItem {
+        repository: Repository,
+        number: ItemNumber,
+    },
+    #[error("its forge is switched off")]
+    SwitchedOff,
+    #[error("{reason}")]
+    NotAnswered { reason: String },
 }

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, Delivery, FeedError, FeedNews, ForgeHost, ForgeItem, MergedBranch, MergedPullRequest,
-    MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, Unmerged,
+    ChangeId, Delivery, FeedError, FeedNews, ForgeHost, ForgeItem, ItemText, MergedBranch,
+    MergedPullRequest, MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -56,6 +56,7 @@ struct Forge {
     /// The branches that it was asked after because someone waits, in that order.
     asked_after: Vec<ChangeId>,
     items: Vec<ForgeItem>,
+    texts: BTreeMap<(Repository, ItemNumber), ItemText>,
     /// The numbers that it was asked to look up, in that order.
     looked_up: Vec<ItemNumber>,
     /// How often it was asked for its open pull requests.
@@ -101,6 +102,7 @@ impl MemoryFeed {
                     looked_for: BTreeSet::new(),
                     asked_after: Vec::new(),
                     items: Vec::new(),
+                    texts: BTreeMap::new(),
                     looked_up: Vec::new(),
                     rounds: 0,
                 }),
@@ -143,6 +145,11 @@ impl MemoryFeed {
     /// The forge has this pull request or issue, for whoever looks its number up.
     pub fn hold_item(&self, item: ForgeItem) {
         self.forge().items.push(item);
+    }
+
+    /// What has `number` in `repository` says `text`, for whoever asks for it.
+    pub fn hold_text(&self, repository: Repository, number: ItemNumber, text: ItemText) {
+        self.forge().texts.insert((repository, number), text);
     }
 
     /// The numbers that review looked up because someone waits for the answer, in that order.
@@ -303,6 +310,19 @@ impl PullRequestFeed for MemoryFeed {
             (repository, item)
         });
         Ok(in_each.collect())
+    }
+
+    async fn item_text(
+        &self,
+        number: ItemNumber,
+        repository: Repository,
+    ) -> exn::Result<Option<ItemText>, FeedError> {
+        self.answers().await;
+        let forge = self.forge();
+        if forge.silent {
+            return Err(Exn::new(is_silent()));
+        }
+        Ok(forge.texts.get(&(repository, number)).cloned())
     }
 
     async fn ask_now(&self) {

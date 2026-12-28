@@ -785,6 +785,30 @@ fn unfollowed(feed: &MemoryFeed, stores: &MemoryStores) -> ReviewServer {
     ReviewServer::start(memory, RUN.parse().unwrap()).0
 }
 
+#[tokio::test]
+async fn a_client_reads_the_text_of_a_number_as_its_forge_has_it_and_hears_why_there_is_none() {
+    let feed = MemoryFeed::new(forge(), []);
+    let number = ItemNumber::new(12).unwrap();
+    let text = "They stop.\r\n";
+    feed.hold_text(widgets(), number, komrade_review::ItemText::new(text));
+    let served = Served::start(Memory::of(&MemoryRows::silent(), &feed)).await;
+    let read = async |number| {
+        let repository = widgets();
+        let asked = wire::ReadItemText { repository, number };
+        served.client.read_item_text(asked).await.unwrap()
+    };
+
+    assert_eq!(read(number).await, Ok(wire::ItemText::new(text)));
+    let other = ItemNumber::new(13).unwrap();
+    let nothing = wire::ReadItemTextError::NoItem {
+        repository: widgets(),
+        number: other,
+    };
+    assert_eq!(read(other).await, Err(nothing));
+
+    served.server.stop().await;
+}
+
 /// What `review` says of the change at [`HEAD`].
 async fn merged_at_head(review: &ReviewServer) -> MergedAt {
     let head = CommitId::new(HEAD).unwrap();

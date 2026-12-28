@@ -13,6 +13,7 @@
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
 //! | [`MarkRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
 //! | [`CheckPullRequests`], [`CheckedBranch`], [`CheckPullRequestsError`] | The operation `check-pull-requests`, what it answers of each branch, and why it failed. |
+//! | [`ReadItemText`], [`ItemText`], [`ReadItemTextError`] | The operation `read-item-text`, the text of a pull request or an issue, and why there is none. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
 //! | [`CountedInbox`], [`InboxName`], [`Unread`] | The inbox as a subject, named by the head that counts as unread. |
 //! | [`Row`], [`Attachment`], [`CheckoutAt`], [`MergedDetails`], [`UnmergedState`], [`ReadState`] | A row of the inbox, what can be attached to one, and how I stand with it. A row needs nothing attached. |
@@ -47,5 +48,6 @@ pub use inbox::{
 };
 pub use operation::{
     BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
-    MarkError, MarkRead, MarkUnread, Refresh, RefreshError, Review, ReviewOperation,
+    ItemText, MarkError, MarkRead, MarkUnread, ReadItemText, ReadItemTextError, Refresh,
+    RefreshError, Review, ReviewOperation,
 };

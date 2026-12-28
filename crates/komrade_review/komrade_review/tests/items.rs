@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use common::{DEFAULT_BRANCH, Scene};
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    AskForge, FeedError, ForgeItem, ForgeSwitch, Input, IssueState, ItemKind, LookedUp, Output,
-    PullRequestState, RequestId, Review,
+    Answer, AskForge, FeedError, ForgeItem, ForgeSwitch, Input, IssueState, ItemKind, ItemText,
+    ItemTextError, LookedUp, Output, PullRequestState, Request, RequestId, Review,
 };
 
 const ID: RequestId = RequestId::new(7);
@@ -210,4 +210,89 @@ fn a_repository_of_no_forge_is_said_at_once() {
     let answer = review.handle(asked(1, std::slice::from_ref(&elsewhere)), scene.at(2));
 
     assert_eq!(answer, said([(elsewhere, LookedUp::NoForge)]));
+}
+
+fn text_of(repository: Repository) -> Input {
+    Input::Requested {
+        id: ID,
+        request: Request::ReadItemText {
+            repository,
+            number: number(12),
+        },
+    }
+}
+
+fn read(read: Result<ItemText, ItemTextError>) -> [Output; 1] {
+    [Output::Answer {
+        id: ID,
+        answer: Answer::ItemTextRead(read),
+    }]
+}
+
+#[test]
+fn the_text_of_a_number_is_what_its_forge_says_now() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let text = ItemText::new("They stop.");
+    let error = FeedError::NotSignedIn;
+    let nothing = ItemTextError::NoItem {
+        repository: scene.widgets(),
+        number: number(12),
+    };
+
+    for (answer, expected) in [
+        (Ok(Some(text.clone())), Ok(text)),
+        (Ok(None), Err(nothing)),
+        (
+            Err(error.clone()),
+            Err(ItemTextError::NotAnswered { error }),
+        ),
+    ] {
+        let question = review.handle(text_of(scene.widgets()), scene.at(2));
+        let asked = Output::AskItemText {
+            id: ID,
+            host: Scene::host(),
+            repository: scene.widgets(),
+            number: number(12),
+        };
+        assert_eq!(question, [asked]);
+
+        let answered = Input::ItemTextAnswered {
+            id: ID,
+            repository: scene.widgets(),
+            number: number(12),
+            answer,
+        };
+        assert_eq!(review.handle(answered, scene.at(2)), read(expected));
+    }
+}
+
+#[test]
+fn no_forge_is_asked_for_a_text_when_it_is_off_or_there_is_none() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let elsewhere: Repository = "code.example.org/acme/gears".parse().unwrap();
+    let off = Input::ForgeSwitched {
+        host: Scene::host(),
+        switch: ForgeSwitch::Off,
+    };
+    review.handle(off, scene.at(2));
+
+    let switched_off = review.handle(text_of(scene.widgets()), scene.at(3));
+    let no_forge = review.handle(text_of(elsewhere.clone()), scene.at(3));
+
+    let error = FeedError::SwitchedOff;
+    assert_eq!(
+        switched_off,
+        read(Err(ItemTextError::NotAnswered { error }))
+    );
+    let repository = elsewhere;
+    assert_eq!(no_forge, read(Err(ItemTextError::NoForge { repository })));
+}
+
+#[test]
+fn debug_does_not_repeat_a_text() {
+    let text = format!("{:?}", ItemText::new("secret"));
+
+    assert_eq!(text, "ItemText(6 bytes)");
 }
