@@ -60,6 +60,8 @@ const ANSWERED: u16 = 200;
 const REFUSED: u16 = 422;
 /// The status of a request that the daemon could not read, whose body is a [`RequestError`].
 const NOT_READ: u16 = 400;
+/// The status of a request whose token does not hold, whose body is a [`RequestError`].
+pub(crate) const NOT_PROVEN: u16 = 401;
 /// The status of an operation or a feature that the daemon does not serve.
 pub(crate) const NOT_SERVED: u16 = 501;
 /// The status of a feature that is mounted and is not running.
@@ -94,9 +96,11 @@ pub(crate) fn read_reply<O: Operation>(
         })),
         NOT_READ => match serde_json::from_str(body).or_raise(|| SendError::Unreadable)? {
             RequestError::Unreadable { reason } => Err(Exn::new(SendError::NotRead { reason })),
-            RequestError::NotServed { .. } | RequestError::Unavailable { .. } => {
-                Err(Exn::new(SendError::Unreadable))
-            }
+            _ => Err(Exn::new(SendError::Unreadable)),
+        },
+        NOT_PROVEN => match serde_json::from_str(body).or_raise(|| SendError::Unreadable)? {
+            RequestError::NotProven { reason } => Err(Exn::new(SendError::NotProven { reason })),
+            _ => Err(Exn::new(SendError::Unreadable)),
         },
         status => Err(Exn::new(OtherStatus {
             status,
@@ -114,6 +118,8 @@ pub(crate) trait StreamEnd: std::error::Error + Clone + Send + Sync + 'static {
     fn unanswered() -> Self;
     /// The daemon and the client do not read each other.
     fn unreadable() -> Self;
+    /// The token of the client does not hold.
+    fn not_proven() -> Self;
     /// The daemon closed the stream with `code`, and said why in `reason`.
     fn closed(code: u16, reason: &str) -> Self;
 }
@@ -134,6 +140,10 @@ impl StreamEnd for StreamError {
 
     fn unreadable() -> Self {
         Self::Unreadable
+    }
+
+    fn not_proven() -> Self {
+        Self::NotProven
     }
 
     fn closed(code: u16, reason: &str) -> Self {
@@ -157,6 +167,10 @@ impl StreamEnd for SubjectStreamError {
 
     fn unreadable() -> Self {
         Self::Unreadable
+    }
+
+    fn not_proven() -> Self {
+        Self::NotProven
     }
 
     fn closed(code: u16, reason: &str) -> Self {
@@ -275,6 +289,20 @@ mod tests {
             SendError::NotServed {
                 feature: "notes",
                 operation: "add-note"
+            }
+        );
+    }
+
+    #[test]
+    fn a_token_that_does_not_hold_is_told_with_why() {
+        let body = r#"{ "error": "not-proven", "reason": "this session ended" }"#;
+
+        let error = read_reply::<AddNote>(NOT_PROVEN, body).expect_err("not proven");
+
+        assert_eq!(
+            *error,
+            SendError::NotProven {
+                reason: "this session ended".to_owned()
             }
         );
     }

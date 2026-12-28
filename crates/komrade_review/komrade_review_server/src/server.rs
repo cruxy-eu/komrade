@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use exn::OptionExt;
-use komrade_control_api::{Revision, RunId, Snapshot};
+use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
     Closing, FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
     SubjectSnapshotError,
@@ -366,7 +366,7 @@ impl SubjectServer for ReviewInboxes {
 impl FeatureServer for ReviewServer {
     type Feature = api::Review;
 
-    async fn carry_out(&self, operation: ReviewOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: ReviewOperation) -> Reply {
         match operation {
             ReviewOperation::Refresh(Refresh { repository }) => {
                 self.ask(Request::Refresh { repository }).await
@@ -1301,7 +1301,7 @@ mod tests {
         drop(task);
 
         let reply = review
-            .carry_out(ReviewOperation::Refresh(Refresh::default()))
+            .carry_out(Actor::Me, ReviewOperation::Refresh(Refresh::default()))
             .await;
         let change = ChangeName {
             repository: "example.com/acme/widgets".parse().expect("a repository"),

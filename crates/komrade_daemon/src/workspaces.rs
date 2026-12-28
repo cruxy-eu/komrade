@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use komrade_control_api::Actor;
 use komrade_control_server::FeatureServer;
 use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
 use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
@@ -204,7 +205,8 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
     fn end(&self, id: SessionId) -> Answered<'_, ()> {
         Box::pin(async {
             let end = SessionsOperation::EndSession(EndSession { id, caller: None });
-            let reply = self.carry_out(end).await;
+            // The daemon ends it by itself, for no session.
+            let reply = self.carry_out(Actor::Me, end).await;
             tracing::debug!(?reply, "a session was to end with its worktree");
         })
     }

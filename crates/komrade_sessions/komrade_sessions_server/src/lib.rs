@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use komrade_control_api::{Revision, RunId, Snapshot};
+use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{AttachError, FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
@@ -468,7 +468,7 @@ impl<C: SessionsContext> Shared<C> {
 impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
     type Feature = Sessions;
 
-    async fn carry_out(&self, operation: SessionsOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: SessionsOperation) -> Reply {
         let context = &self.shared.context;
         let reply = match operation {
             SessionsOperation::StartSession(start) => {

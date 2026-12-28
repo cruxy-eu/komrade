@@ -11,6 +11,7 @@
 //! | [`Operation`] | One request to a feature, with its answer and its error. |
 //! | [`AnyOperation`] | Any operation of one feature, as one value. |
 //! | [`OperationRequest`], [`RequestedOperation`] | A request as it travels, and the name of its operation. |
+//! | [`Actor`], [`Token`] | Who asks, and what proves it. |
 //! | [`RequestError`] | Why a request got neither the answer nor the error of its operation. |
 //! | [`StreamMessage`], [`Snapshot`], [`Change`] | The live stream of a feature, and of each of its subjects. |
 //! | [`Subject`], [`SUBJECT_NOT_KNOWN`] | One kind of thing of a feature that a client looks at closely, with what names it and its own live state. |
@@ -25,6 +26,9 @@
 //! | `GET /api/<feature>/stream`, a WebSocket | A [`StreamMessage`] per text frame. `501` with a [`RequestError`] for a feature that is not mounted. |
 //! | `GET /api/<feature>/subjects/<kind>/stream?<name>`, a WebSocket | A [`StreamMessage`] per text frame, of the [`Subject`] that the query names. `501` with a [`RequestError`] for a kind that is not served, `400` for a query that is no name of the kind, and a close frame with [`SUBJECT_NOT_KNOWN`] for a subject that the feature does not know. |
 //! | `GET /api/<feature>/subjects/<kind>/bytes?<name>`, a WebSocket | The bytes of the [`ByteSubject`] that the query names, as binary frames both ways, with a [`FollowerMessage`] or an [`AttachMessage`] per text frame. It is refused, and ends for a subject that is not known, as the stream of a [`Subject`] is. |
+//!
+//! A request that brings a [`Token`], in the header `Authorization` after `Bearer`, comes from whom the token proves. One
+//! whose token does not hold is answered with `401` and a [`RequestError`], whatever it asks. One without is mine.
 //!
 //! Every body and every text frame is the JSON form of a type of this crate, or of a feature's `api` crate.
 //! The name of a subject is the one thing that travels in a URL: it is the form that `serde_urlencoded` gives it.
@@ -78,6 +82,7 @@
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 
+mod actor;
 mod bytes;
 mod operation;
 mod request;
@@ -85,6 +90,7 @@ mod revision;
 mod stream;
 mod subject;
 
+pub use actor::{Actor, Token, TokenError};
 pub use bytes::{AttachMessage, BYTES_PER_FRAME, ByteSubject, FollowerMessage};
 pub use operation::{AnyOperation, Feature, Operation, OperationRequest, RequestedOperation};
 pub use request::RequestError;

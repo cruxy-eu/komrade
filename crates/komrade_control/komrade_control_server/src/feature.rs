@@ -1,6 +1,6 @@
 //! What a feature gives the control server to be mounted, and what it answers an operation with.
 
-use komrade_control_api::{Feature, Operation, Snapshot};
+use komrade_control_api::{Actor, Feature, Operation, Snapshot};
 
 use crate::{Publisher, SnapshotError};
 
@@ -24,10 +24,11 @@ pub trait FeatureServer: Send + Sync + 'static {
     /// The feature, as the types that travel for it.
     type Feature: Feature;
 
-    /// Carries out one operation, and answers with its answer or its error, as [`Reply::of`] writes them.
+    /// Carries out one operation that `actor` asks, and answers with its answer or its error, as [`Reply::of`] writes them.
     /// It takes as long as the operation does.
     fn carry_out(
         &self,
+        actor: Actor,
         operation: <Self::Feature as Feature>::Operation,
     ) -> impl Future<Output = Reply> + Send;
 
@@ -37,6 +38,7 @@ pub trait FeatureServer: Send + Sync + 'static {
     /// nothing of what ended carries those out here.
     fn carry_out_closed(
         &self,
+        _actor: Actor,
         _operation: <Self::Feature as Feature>::Operation,
     ) -> impl Future<Output = Reply> + Send {
         std::future::ready(Reply::unavailable())

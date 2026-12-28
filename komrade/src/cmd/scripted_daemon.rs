@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use komrade_control_api::{Feature, OperationRequest, Revision, RunId, Snapshot};
+use komrade_control_api::{Actor, Feature, OperationRequest, Revision, RunId, Snapshot};
 use komrade_control_server::{
     ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, Publisher,
     Reply, SnapshotError,
@@ -135,7 +135,7 @@ struct ScriptedSessions(Arc<Script>, Publisher<SessionListChange>);
 impl FeatureServer for ScriptedSessions {
     type Feature = Sessions;
 
-    async fn carry_out(&self, operation: SessionsOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: SessionsOperation) -> Reply {
         let session = self.0.has.session.clone();
         let of = |id: &SessionId| {
             let found = self.0.has.sessions().find(|it| it.id == *id);
@@ -237,7 +237,7 @@ struct ScriptedWorkspaces(Arc<Script>, Publisher<TreeChange>);
 impl FeatureServer for ScriptedWorkspaces {
     type Feature = Workspaces;
 
-    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
         match operation {
             WorkspacesOperation::RemoveWorkspace(remove) => {
                 self.0.ask(format!("remove `{}`", remove.workspace));
@@ -292,7 +292,7 @@ struct ScriptedFleet(Arc<Script>, Publisher<DirectoryChange>);
 impl FeatureServer for ScriptedFleet {
     type Feature = Fleet;
 
-    async fn carry_out(&self, operation: <Fleet as Feature>::Operation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: <Fleet as Feature>::Operation) -> Reply {
         panic!("the script has no answer to {operation:?}")
     }
 
@@ -317,7 +317,7 @@ struct ScriptedReview(Arc<Script>, Publisher<InboxChange>);
 impl FeatureServer for ScriptedReview {
     type Feature = Review;
 
-    async fn carry_out(&self, operation: ReviewOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: ReviewOperation) -> Reply {
         match operation {
             ReviewOperation::ReadItemText(read) => {
                 self.0

@@ -84,6 +84,13 @@ The actor is an [address](../domains/workspaces.md#address), a [free session](..
   The feature's `server` crate passes it to its core as part of the input, and the core decides what that actor may do.
 - **A request whose proof does not hold reaches no feature.**
   A token that names no session is refused by the control server, as a key that the trust list does not hold is refused by the mesh.
+  On the socket that is a `401` and a `RequestError::NotProven` with a `reason`, for an operation and for every stream, before the upgrade.
+  It never counts as me.
+- **The token travels in the header `Authorization`, as `Bearer <token>`.**
+  A request with no such header is mine, and one with another kind of proof, or with several, is refused.
+  The daemon fills the contract `Proofs`, which says whose a token is, over [the sessions](../domains/sessions.md); a control server without one refuses every token.
+- *Built today*: me and a session, free or not, for every operation.
+  A Komrade and a machine come with [C2](../plan.md#c2-who-asks), and so does handing a feature the actor of a stream: the proof of one is checked already.
 - **An actor acts as itself.**
   A session sends mail as its own address and reports on its own dispatch.
   It never acts as another address: what it may not do is an error of the operation, in the words of its feature.
@@ -287,6 +294,7 @@ The status of the response says what its body is.
 | `200 OK` | The answer of the operation, in the form of its `Answer`. An answer of `()` is `null`. |
 | `422 Unprocessable Content` | The error of the operation, in the form of its `Error`. Its `error` key names the variant. |
 | `400 Bad Request` | A `RequestError::Unreadable`: the body is too large, or it is no operation that the feature knows the shape of. |
+| `401 Unauthorized` | A `RequestError::NotProven`: the request came with a [proof](#who-asks) that does not hold. Its `reason` says why, and never repeats the token. |
 | `501 Not Implemented` | A `RequestError::NotServed`: the daemon does not mount the feature, or the feature does not serve the operation. |
 | `503 Service Unavailable` | A `RequestError::Unavailable`: the daemon mounts the feature, and the feature is not running, so it cannot answer. The operation may not have been done. |
 

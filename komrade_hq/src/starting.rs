@@ -323,7 +323,10 @@ fn may_be_done(error: &SendError) -> bool {
         SendError::Unanswered { .. } | SendError::Unreadable | SendError::Unavailable { .. } => {
             true
         }
-        SendError::Unreachable | SendError::NotServed { .. } | SendError::NotRead { .. } => false,
+        SendError::Unreachable
+        | SendError::NotServed { .. }
+        | SendError::NotRead { .. }
+        | SendError::NotProven { .. } => false,
     }
 }
 

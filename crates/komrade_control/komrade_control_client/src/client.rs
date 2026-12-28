@@ -5,9 +5,12 @@ use komrade_control_api::{ByteSubject, Feature, Operation, StreamMessage, Subjec
 use tokio::net::UnixStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
 use crate::bytes;
-use crate::exchange::{self, JSON, NOT_SERVED, StreamEnd};
+use crate::exchange::{self, JSON, NOT_PROVEN, NOT_SERVED, StreamEnd};
 use crate::{
     ByteReader, ByteWriter, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
     StreamError, SubjectStream, SubjectStreamError,
@@ -55,6 +58,7 @@ impl ControlClient {
     /// [request timeout](ControlClientConfiguration::request_timeout),
     /// [`SendError::NotServed`] when the daemon does not serve the operation yet,
     /// [`SendError::NotRead`] when it could not read the request,
+    /// [`SendError::NotProven`] when the [token](ControlClientConfiguration::token) does not hold,
     /// and [`SendError::Unreadable`] when the answer is no answer of the operation.
     pub async fn send<O: Operation>(
         &self,
@@ -66,10 +70,14 @@ impl ControlClient {
             operation: O::NAME,
         };
         let exchange = async {
-            let response = self
+            let mut request = self
                 .http
                 .post(exchange::operations_url(feature))
-                .header(reqwest::header::CONTENT_TYPE, JSON)
+                .header(reqwest::header::CONTENT_TYPE, JSON);
+            if let Some(token) = &self.configuration.token {
+                request = request.bearer_auth(token.reveal());
+            }
+            let response = request
                 .body(exchange::request_body(&operation))
                 .send()
                 .await
@@ -194,11 +202,18 @@ impl ControlClient {
         url: String,
         not_served: E,
     ) -> exn::Result<WebSocketStream<UnixStream>, E> {
+        let mut request = url.into_client_request().or_raise(E::unreadable)?;
+        if let Some(token) = &self.configuration.token {
+            let mut proof = HeaderValue::from_str(&format!("Bearer {}", token.reveal()))
+                .or_raise(E::not_proven)?;
+            proof.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, proof);
+        }
         let opening = async {
             let connection = UnixStream::connect(&self.configuration.socket)
                 .await
                 .or_raise(E::unreachable)?;
-            let (socket, _) = tokio_tungstenite::client_async(url, connection)
+            let (socket, _) = tokio_tungstenite::client_async(request, connection)
                 .await
                 .map_err(|error| refused(error, not_served))?;
             Ok(socket)
@@ -214,6 +229,9 @@ fn refused<E: StreamEnd>(error: tungstenite::Error, not_served: E) -> Exn<E> {
     let refusal = match &error {
         tungstenite::Error::Http(response) if response.status().as_u16() == NOT_SERVED => {
             not_served
+        }
+        tungstenite::Error::Http(response) if response.status().as_u16() == NOT_PROVEN => {
+            E::not_proven()
         }
         tungstenite::Error::Http(_) => E::unreadable(),
         _ => E::unanswered(),

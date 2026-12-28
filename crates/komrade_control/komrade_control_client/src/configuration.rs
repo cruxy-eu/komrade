@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use komrade_control_api::Token;
+
 /// What a [`ControlClient`](crate::ControlClient) is configured with.
 ///
 /// ```
@@ -36,6 +38,10 @@ pub struct ControlClientConfiguration {
     /// as [unreachable](crate::SubjectStreamError::Unreachable): the daemon hangs with its socket open.
     /// The daemon pings every 15 seconds by default, so a limit is longer than that.
     pub silence_limit: Option<Duration>,
+    /// Default: `None`, which asks as the user of the machine.
+    ///
+    /// What proves who asks, sent with every operation and every stream. A session asks with its own.
+    pub token: Option<Token>,
 }
 
 impl ControlClientConfiguration {
@@ -45,6 +51,7 @@ impl ControlClientConfiguration {
             socket: socket.into(),
             request_timeout: Duration::from_secs(30),
             silence_limit: None,
+            token: None,
         }
     }
 }

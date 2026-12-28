@@ -261,7 +261,7 @@ pub(crate) mod tests {
     impl FeatureServer for OlderDaemon {
         type Feature = SessionsOfBefore;
 
-        async fn carry_out(&self, operation: OperationOfBefore) -> Reply {
+        async fn carry_out(&self, _: komrade_control_api::Actor, operation: OperationOfBefore) -> Reply {
             self.asked.lock().unwrap().push(format!("{operation:?}"));
             panic!("an older daemon was asked {operation:?}")
         }

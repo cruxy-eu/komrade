@@ -40,7 +40,7 @@ pub use health::HealthServer;
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use komrade_control_api::{Revision, RunId, Snapshot};
+use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult};
 use komrade_fleet::{
     Answer, DaemonHealth, DirectoryStore, Fleet, FleetDirectory, FleetEvent, FleetStores,
@@ -174,7 +174,7 @@ impl FleetServer {
 impl FeatureServer for FleetServer {
     type Feature = komrade_fleet_api::Fleet;
 
-    async fn carry_out(&self, operation: FleetOperation) -> Reply {
+    async fn carry_out(&self, _: Actor, operation: FleetOperation) -> Reply {
         let request = match wire::asked(operation) {
             Ok(Asked::Directory(request)) => request,
             Ok(Asked::Host(request)) => return self.host.carry_out(request).await,
@@ -192,8 +192,8 @@ impl FeatureServer for FleetServer {
     }
 
     /// Pairing and the polling need no directory. What does is answered as unavailable, because its task is gone.
-    async fn carry_out_closed(&self, operation: FleetOperation) -> Reply {
-        self.carry_out(operation).await
+    async fn carry_out_closed(&self, actor: Actor, operation: FleetOperation) -> Reply {
+        self.carry_out(actor, operation).await
     }
 
     async fn snapshot(&self) -> SnapshotResult<Directory> {
