@@ -189,13 +189,21 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | Command | Does |
 |---|---|
 | `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--options <a,b,c>] [--in <safehouse>]` | Sends a message. `--body-file -` reads the standard input. |
-| `komrade radio ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
+| `komrade radio ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there, prints it and marks it read. |
 | `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Replies to a message, in its safehouse. The first answer to a question closes it. `--body-file -` reads the standard input. |
-| `komrade radio check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
+| `komrade radio check [--wait [--timeout <t>]] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
 | `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses, and marks nothing. `--address` is for me alone. |
 | `komrade radio show <safehouse>` | One safehouse, whole, also by a message in it. It marks nothing. |
 
-*Built*: all but `--wait`.
+*Built*.
+
+- **`--wait` waits as long as it takes, or as long as `--timeout` says**, such as `90s` or `5m`.
+  It goes on while the daemon starts again, and says once that it gives no answer.
+- **A command that is stopped while it waits took no mail.**
+- **The exit code is 3 when the time was over first**, 1 when something failed, and 0 when the mail is there.
+  A question stays open then, and its answer comes with the next `check`.
+- **`ask --wait -o json` prints one document**: `sent`, as `ask` answers it, and `checked`, as `check` does, with no message when the time was over.
+  What was sent is on standard error before the wait.
 
 - **A command asks as whoever runs it.**
   In a session it shows the token of that session, and in my shell it is me.
