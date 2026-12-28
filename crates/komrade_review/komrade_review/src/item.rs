@@ -111,8 +111,10 @@ pub enum LookedUp {
     KnownItem { item: ForgeItem, as_of: Timestamp },
     /// No pull request and no issue there has the number.
     Nothing,
-    /// The forge gave no answer, or was not asked, and nothing is known of the number.
+    /// The forge gave no answer, or is switched off, and nothing is known of the number.
     NotAnswered { error: FeedError },
+    /// No forge was to be asked ([`AskForge::Known`]), and nothing is known of the number.
+    NotAsked,
     /// The repository is on a host that review has no forge for.
     NoForge,
 }

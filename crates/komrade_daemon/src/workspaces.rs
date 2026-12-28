@@ -319,6 +319,9 @@ fn looked_up(found: review::LookedUp) -> LookedUp {
         review::LookedUp::NotAnswered { error } => LookedUp::NotAnswered {
             reason: error.to_string(),
         },
+        review::LookedUp::NotAsked => LookedUp::NotAnswered {
+            reason: "no forge was asked".into(),
+        },
         review::LookedUp::NoForge => LookedUp::NoForge,
     }
 }

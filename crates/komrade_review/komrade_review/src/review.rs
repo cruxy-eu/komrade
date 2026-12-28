@@ -1361,13 +1361,12 @@ impl Review {
             if !self.known.contains_key(&host) {
                 found.insert(repository, LookedUp::NoForge);
             } else if ask != AskForge::Once && self.is_off(&host) {
-                let known = self.known_item(&repository, number, FeedError::SwitchedOff);
-                found.insert(repository, known);
+                let error = FeedError::SwitchedOff;
+                let known = self.known_item(&repository, number);
+                found.insert(repository, known.unwrap_or(LookedUp::NotAnswered { error }));
             } else if ask == AskForge::Known {
-                let reason = "it was not asked".to_owned();
-                let error = FeedError::Unreachable { reason };
-                let known = self.known_item(&repository, number, error);
-                found.insert(repository, known);
+                let known = self.known_item(&repository, number);
+                found.insert(repository, known.unwrap_or(LookedUp::NotAsked));
             } else {
                 by_forge.entry(host).or_default().push(repository);
             }
@@ -1401,46 +1400,40 @@ impl Review {
         };
         if look_up.waits_for.remove(host) {
             for repository in repositories {
-                let found = match &answer {
+                let said = match &answer {
                     Ok(found) => match found.get(&repository) {
-                        Some(Some(item)) => LookedUp::Item(item.clone()),
-                        Some(None) => LookedUp::Nothing,
+                        Some(Some(item)) => Ok(LookedUp::Item(item.clone())),
+                        Some(None) => Ok(LookedUp::Nothing),
                         None => {
                             let reason = format!("it said nothing of {repository}");
-                            let error = FeedError::Unreachable { reason };
-                            self.known_item(&repository, look_up.number, error)
+                            Err(FeedError::Unreachable { reason })
                         }
                     },
-                    Err(error) => self.known_item(&repository, look_up.number, error.clone()),
+                    Err(error) => Err(error.clone()),
                 };
+                let found = said.unwrap_or_else(|error| {
+                    let known = self.known_item(&repository, look_up.number);
+                    known.unwrap_or(LookedUp::NotAnswered { error })
+                });
                 look_up.found.insert(repository, found);
             }
         }
         self.look_ups.insert(id, look_up);
     }
 
-    /// The open pull request `number` of `repository` as its forge last said it, which gives no answer now because of
-    /// `error`.
-    fn known_item(
-        &self,
-        repository: &Repository,
-        number: ItemNumber,
-        error: FeedError,
-    ) -> LookedUp {
-        let host = ForgeHost::of(repository);
-        let known = self.known.get(&host).and_then(|known| {
-            let as_of = match known.status() {
-                SourceStatus::Waiting => return None,
-                SourceStatus::Current { at } => *at,
-                SourceStatus::Old { since, .. } => *since,
-            };
-            let mut open = known.pull_requests();
-            let summary =
-                open.find(|it| it.repository == *repository && it.number.get() == number.get())?;
-            let item = ForgeItem::of(number, summary);
-            Some(LookedUp::KnownItem { item, as_of })
-        });
-        known.unwrap_or(LookedUp::NotAnswered { error })
+    /// The open pull request `number` of `repository` as its forge last said it, which gives no answer now.
+    fn known_item(&self, repository: &Repository, number: ItemNumber) -> Option<LookedUp> {
+        let known = self.known.get(&ForgeHost::of(repository))?;
+        let as_of = match known.status() {
+            SourceStatus::Waiting => return None,
+            SourceStatus::Current { at } => *at,
+            SourceStatus::Old { since, .. } => *since,
+        };
+        let mut open = known.pull_requests();
+        let summary =
+            open.find(|it| it.repository == *repository && it.number.get() == number.get())?;
+        let item = ForgeItem::of(number, summary);
+        Some(LookedUp::KnownItem { item, as_of })
     }
 
     /// Answers the look up of the number `id` once no forge is waited for any more.

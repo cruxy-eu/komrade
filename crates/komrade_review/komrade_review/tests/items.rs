@@ -167,6 +167,24 @@ fn a_forge_that_is_off_is_asked_nothing_and_an_open_pull_request_is_said_as_it_w
 }
 
 #[test]
+fn a_number_that_no_forge_is_to_be_asked_about_is_known_or_was_not_asked() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let mut look_up = |of| {
+        let asked = Input::LookUpAsked {
+            id: ID,
+            number: number(of),
+            repositories: [scene.widgets()].into(),
+            ask: AskForge::Known,
+        };
+        review.handle(asked, scene.at(3))
+    };
+
+    assert_eq!(look_up(1), said([(scene.widgets(), known(&scene))]));
+    assert_eq!(look_up(2), said([(scene.widgets(), LookedUp::NotAsked)]));
+}
+
+#[test]
 fn a_forge_that_gives_no_answer_leaves_what_it_said_before() {
     let scene = Scene::new();
     let mut review = review(&scene);
