@@ -11,7 +11,7 @@ use komrade_tmux::PopupAnswer;
 use crate::cmd::CmdError;
 use crate::cmd::end_workspace::bullets;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::ask_in_popup;
+use crate::cmd::stop_ask::{NOT_ANSWERED, ask_in_popup};
 
 /// What to do when the worktree holds work that would be lost.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +69,9 @@ pub async fn end_with_worktree(
                     Ok(PopupAnswer::No) => return Ok(Outcome::Spared),
                     Ok(PopupAnswer::NobodyToAsk) => {
                         bail!(not_agreed(&holds, "and nobody is looking to answer."))
+                    }
+                    Ok(PopupAnswer::NotAnswered) => {
+                        bail!(not_agreed(&holds, &format!("and {NOT_ANSWERED}.")))
                     }
                     Err(error) => bail!(not_agreed(
                         &holds,

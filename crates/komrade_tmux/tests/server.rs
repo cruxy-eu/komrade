@@ -14,7 +14,7 @@ use komrade_pty::{
     TypeError,
 };
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
-use komrade_tmux::{Context, TmuxConfig, TmuxPty, TmuxPtyBackend, TmuxStream};
+use komrade_tmux::{Context, PopupAnswer, TmuxConfig, TmuxPty, TmuxPtyBackend, TmuxStream};
 use tempfile::TempDir;
 
 const SIZE: PtySize = PtySize {
@@ -624,4 +624,43 @@ fn a_status_line_that_a_session_has_of_its_own_stays() {
     assert_eq!(server.status_of("fix"), ["status off"]);
     session.let_keys_in().unwrap();
     assert_eq!(server.status_of("fix"), ["status off"]);
+}
+
+#[test]
+fn a_question_over_a_client_that_shows_another_popup_has_no_answer() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let _drawn = Drawn::by(&stream);
+    until("the client is there", || {
+        !server.clients_of("fix").is_empty()
+    });
+    let ask = |command: &str| {
+        let sessions = server.sessions();
+        sessions.ask_in_popup(&PtyName::new("fix"), "ask", command, 12)
+    };
+    let (open, asked) = (
+        server.dir.path().join("open"),
+        server.dir.path().join("asked"),
+    );
+    let waits = format!(
+        "touch '{}'; read answer; exit {}",
+        open.display(),
+        PopupAnswer::NO
+    );
+    let says_yes = format!("touch '{}'; exit {}", asked.display(), PopupAnswer::YES);
+
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| ask(&waits));
+        until("the first popup is open", || open.exists());
+
+        let second = ask(&says_yes);
+        let was_asked = asked.exists();
+        stream.write(b"\r").unwrap();
+
+        assert_eq!(first.join().unwrap().unwrap(), PopupAnswer::No);
+        assert_eq!(second.unwrap(), PopupAnswer::NotAnswered);
+        assert!(!was_asked);
+    });
+
+    assert_eq!(ask(&says_yes).unwrap(), PopupAnswer::Yes);
 }

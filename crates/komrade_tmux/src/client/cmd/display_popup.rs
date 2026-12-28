@@ -4,7 +4,8 @@ use super::*;
 /// (alias: popup)
 /// Run `shell-command` in a popup over the target client, closing it when
 /// the command exits. From the command line, tmux waits for the popup and
-/// exits with the command's status.
+/// exits with the command's status. While the client shows another popup,
+/// it exits with 0 at once, and never runs the command.
 pub struct DisplayPopup<'b, B: Backend> {
     backend: &'b B,
     client: Option<String>,
@@ -65,15 +66,15 @@ impl<B: Backend> Args for DisplayPopup<'_, B> {
 }
 
 impl<B: Backend> Cmd for DisplayPopup<'_, B> {
-    /// Whether the command in the popup exited with success.
-    type Output = bool;
+    /// What tmux exited with, or none when a signal ended it. It says of the command in the popup only what tmux does
+    /// not say by itself.
+    type Output = Option<i32>;
 
-    fn handle(process: CmdProcess) -> Result<bool, TmuxError> {
-        if let Some(mut child) = process.child {
-            return Ok(child.wait()?.success());
+    fn handle(process: CmdProcess) -> Result<Option<i32>, TmuxError> {
+        match process.child {
+            Some(mut child) => Ok(child.wait()?.code()),
+            None => Ok(Some(0)),
         }
-        // MockBackend (child is None): the command succeeded.
-        Ok(true)
     }
 }
 
