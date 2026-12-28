@@ -19,7 +19,9 @@ use komrade_hq_theme::{Icon, Theme};
 #[cfg(test)]
 use komrade_hq_shell::TabsView;
 
+use super::agent::agent_icon;
 use super::factories::OnShell;
+use super::tabs::{Agents, agent_of};
 
 /// How far the mouse goes before a press on a tab is no click any more.
 const DRAGS_FROM: f64 = 6.;
@@ -251,7 +253,7 @@ pub(crate) fn line(
 }
 
 /// The tab that I drag, next to the mouse, and where it lands.
-pub(crate) fn dragged(tab: &DraggedTab<'_>, theme: &Theme) -> Div {
+pub(crate) fn dragged(tab: &DraggedTab<'_>, agents: &Agents, theme: &Theme) -> Div {
     let lands = tab.lands_at.map(|lands| match lands {
         LandsAt::Line(place) => at(place).rounded(px(1.)).bg(theme.accent),
         LandsAt::Room(place) => at(place).p(px(6.)).child(
@@ -266,14 +268,9 @@ pub(crate) fn dragged(tab: &DraggedTab<'_>, theme: &Theme) -> Div {
     let next_to_the_mouse = point(px(tab.at.x as f32 + 10.), px(tab.at.y as f32 + 8.));
     // The icon of an agent is a little smaller, in a box of its own, as it is in the list.
     let icon = match tab.tab {
-        Tab::Session(_) => div()
-            .size(px(18.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Icon::Session.in_colour(theme.muted).size(px(14.)))
-            .into_any_element(),
+        Tab::Session(_) => {
+            agent_icon(agent_of(tab.tab, agents), theme.select, theme).into_any_element()
+        }
         Tab::Changes => Icon::File
             .in_colour(theme.text)
             .size(px(16.))

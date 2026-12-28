@@ -9,7 +9,7 @@ use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, Group, Inbox, ReadState, Row, Source, SourceStatus,
 };
-use komrade_sessions_api::{Session, TerminalState};
+use komrade_sessions_api::{Agent, Session, TerminalState};
 
 use crate::adopting::Adoptions;
 use crate::apart::Apart;
@@ -17,6 +17,7 @@ use crate::arrange::{
     self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
     Section, Sessions, Show, Waiting,
 };
+use crate::signs::{self, Sign};
 use crate::state::{InboxState, LEFT_OUT, SelectedRow};
 use crate::tiles::{self, Tile, Under};
 use crate::words;
@@ -29,6 +30,8 @@ pub struct InboxView {
     pub main: Option<OpenWorkspace>,
     /// The row that each session is at, also of the ones that are not listed.
     pub sessions_at: BTreeMap<SessionId, RowId>,
+    /// What the agent of each session does, while somebody says it. A session with no agent is not here.
+    pub agents: BTreeMap<SessionId, Agent>,
     /// How many repositories the selected tile has to go through. One that is the row of the one it has counts none.
     pub repositories: usize,
     pub filter: Filter,
@@ -179,6 +182,8 @@ pub struct TileView {
     /// How it came to be under the other, and what that one is called.
     pub under: Option<UnderView>,
     pub icon: RowIcon,
+    /// The sign of its session that needs me most, which stands in the place of the icon.
+    pub sign: Option<Sign>,
     pub title: String,
     /// The dot of a tile that is unread, for the head that counts, with what is new in all of its repositories.
     pub dot: Option<Dot>,
@@ -246,6 +251,8 @@ pub struct TileSession {
     pub name: String,
     /// What it was started for, on one line, when somebody said so.
     pub about: Option<String>,
+    /// What its agent does, when it has one.
+    pub agent: Option<Agent>,
     /// How it stands, or none when the sessions of the machine do not name it, as when it is only just started.
     pub terminal: Option<TerminalView>,
 }
@@ -330,6 +337,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let view = InboxView {
         main: selected.as_ref().map(|it| main(&it.tile, listing.sessions)),
         sessions_at: BTreeMap::new(),
+        agents: agents(listing),
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
         need_me: arranged.need_me,
@@ -382,6 +390,12 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         by: inbox.selected_by(),
     });
     (view, selected)
+}
+
+fn agents(listing: Listing<'_>) -> BTreeMap<SessionId, Agent> {
+    let said = listing.said_sessions.into_iter().flatten();
+    said.filter_map(|(id, session)| Some((id.clone(), session.agent?)))
+        .collect()
 }
 
 /// The groups that are listed, with their headings and the tiles that are drawn.
@@ -586,6 +600,7 @@ fn heading_view(group: &Group, section: &Section<'_>, listing: Listing<'_>) -> O
         .flat_map(|name| name.chars())
         .find(|letter| letter.is_alphanumeric());
     let tiles = section.items.iter().flat_map(|item| tiles::of_item(item));
+    let needs_me = |item: &&Row| arrange::needs_me(item, listing.sessions);
     let is_collapsed = section.folding == Folding::Collapsed;
     let can_collapse = !section.items.is_empty() && listing.words.is_empty();
     (!path.is_empty()).then(|| HeadingView {
@@ -597,8 +612,7 @@ fn heading_view(group: &Group, section: &Section<'_>, listing: Listing<'_>) -> O
         count: tiles
             .filter(|tile| !tiles::has_no_workspace(tile.row))
             .count(),
-        dot: (is_collapsed && section.items.iter().any(|item| arrange::needs_me(item)))
-            .then_some(Dot { new: None }),
+        dot: (is_collapsed && section.items.iter().any(needs_me)).then_some(Dot { new: None }),
         starts_work: arrange::place_of(&section.heading).is_some(),
         path,
     })
@@ -681,6 +695,9 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
             RowIcon::Worktree if !tile.repositories.is_empty() => RowIcon::Branch,
             other => other,
         },
+        sign: listing
+            .said_sessions
+            .and_then(|said| signs::sign_of(arrange::sessions_of(row, said))),
         title: row.title.clone(),
         dot: unread().next().map(|_| Dot {
             new: Some(new.sum()).filter(|new| *new > 0),
@@ -763,6 +780,7 @@ pub(crate) fn tile_session(
         about: prompt
             .and_then(|prompt| prompt.lines().map(str::trim).find(|line| !line.is_empty()))
             .map(str::to_owned),
+        agent: said.and_then(|session| session.agent),
         terminal: said.map(|session| TerminalView {
             state: session.state,
             started_at: session.started_at,

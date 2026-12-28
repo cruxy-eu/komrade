@@ -5,18 +5,20 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, Div, FontWeight, IntoElement, MouseButton, ScrollHandle, SharedString, Stateful,
-    Svg, div, point, prelude::*, px,
+    AnyElement, Div, FontWeight, Hsla, IntoElement, MouseButton, ScrollHandle, SharedString,
+    Stateful, Svg, div, point, prelude::*, px,
 };
 use komrade_hq_shell::{Area, RowId, Timestamp};
-use komrade_hq_theme::bits::{kbd, letter_mark};
+use komrade_hq_theme::bits::{kbd, letter_mark, turning};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_sessions_api::TerminalState;
 
 use super::list::{ROW_HEIGHT, checks_icon, last_line, row_icon};
 use super::{Around, Run};
+use crate::signs::Sign;
 use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{
@@ -747,20 +749,63 @@ fn not_adopted(group: &str, line: &NotAdoptedView, theme: &Theme, run: &Run) -> 
 }
 
 pub(super) fn unread_dot(theme: &Theme) -> Div {
-    div()
-        .size(px(6.))
-        .flex_none()
-        .rounded_full()
-        .bg(theme.accent)
+    round(6., theme.accent)
+}
+
+/// A dot that is `size` wide.
+fn round(size: f32, colour: Hsla) -> Div {
+    div().size(px(size)).flex_none().rounded_full().bg(colour)
 }
 
 /// The first column of a line: an icon, or its room.
-fn slot_of(icon: Option<Svg>) -> Div {
-    div().w(px(14.)).flex_none().children(icon)
+fn slot_of(icon: Option<AnyElement>) -> Div {
+    div()
+        .w(px(14.))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .children(icon)
+}
+
+/// How long the ring of a workspace that works takes to turn around.
+const TURN: Duration = Duration::from_millis(1400);
+
+/// The sign of a workspace.
+fn sign_icon(sign: Sign, theme: &Theme) -> AnyElement {
+    match sign {
+        Sign::Works => {
+            let ring = Icon::Works.in_colour(theme.orange).size(px(11.));
+            turning(ring, TURN).into_any_element()
+        }
+        Sign::Waits => div()
+            .size(px(12.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border(px(1.5))
+            .border_color(theme.blue)
+            .child(round(5., theme.blue))
+            .into_any_element(),
+        Sign::Blocked => div()
+            .relative()
+            .size(px(9.))
+            .flex_none()
+            .child(
+                round(15., theme.red_soft)
+                    .absolute()
+                    .top(px(-3.))
+                    .left(px(-3.)),
+            )
+            .child(round(9., theme.red).absolute().inset_0())
+            .into_any_element(),
+        Sign::Done => Icon::Check.in_colour(theme.green).into_any_element(),
+    }
 }
 
 /// One line of a tile, after its first column.
-fn line(icon: Option<Svg>, theme: &Theme) -> Div {
+fn line(icon: Option<AnyElement>, theme: &Theme) -> Div {
     div()
         .h(px(LINE))
         .flex_none()
@@ -853,7 +898,11 @@ fn first_line(tile: &TileView, theme: &Theme) -> Div {
         Some(_) => (theme.text, FontWeight::SEMIBOLD),
         None => (theme.text_2, FontWeight::MEDIUM),
     };
-    line(row_icon(tile.icon, theme), theme)
+    let icon = match tile.sign {
+        Some(sign) => Some(sign_icon(sign, theme)),
+        None => row_icon(tile.icon, theme).map(IntoElement::into_any_element),
+    };
+    line(icon, theme)
         .child(
             div()
                 .min_w_0()
@@ -943,7 +992,8 @@ fn checks(mark: ChecksMark, theme: &Theme) -> Svg {
 fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -> AnyElement {
     let is_one_of_several = tile.lines.len() > 1;
     let is_quiet = is_one_of_several && !change.unread;
-    let drawn = line(row_icon(change.icon, theme), theme)
+    let icon = row_icon(change.icon, theme).map(IntoElement::into_any_element);
+    let drawn = line(icon, theme)
         .children(change.number.as_deref().map(number))
         .child(
             div()
@@ -976,11 +1026,31 @@ fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -
         .into_any_element()
 }
 
-/// A session of a tile: its name, what it is about, how it stands, and since when it is there while it runs.
+/// A session of a tile: its name, what it is about, how it stands, and since when: what its agent does, or that it is
+/// there while it runs.
 fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
     let quiet = |text: String| div().flex_none().child(text);
-    let terminal = session.terminal;
-    line(Some(Icon::Session.in_colour(theme.muted)), theme)
+    let TileSession {
+        agent, terminal, ..
+    } = *session;
+    let stands = terminal.and_then(|it| words::stands(agent, it.state));
+    let has_lost_its_directory = agent.is_none()
+        && terminal
+            .is_some_and(|it| matches!(it.state, TerminalState::Gone | TerminalState::Unreachable));
+    let colour = match agent.and_then(|it| Sign::of(it.status)) {
+        Some(Sign::Blocked) => theme.red,
+        Some(Sign::Waits) => theme.blue,
+        Some(Sign::Done) => theme.green,
+        Some(Sign::Works) => theme.orange,
+        None if has_lost_its_directory => theme.red,
+        None => theme.muted,
+    };
+    let runs_since = terminal
+        .filter(|terminal| terminal.state == TerminalState::Live)
+        .map(|terminal| terminal.started_at);
+    let since = agent.map(|agent| agent.since).or(runs_since);
+    let icon = Icon::Session.in_colour(theme.muted).into_any_element();
+    line(Some(icon), theme)
         .child(
             div()
                 .max_w(px(LONGEST_SESSION))
@@ -996,18 +1066,8 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
                 .truncate()
                 .children(session.about.clone()),
         )
-        .children(terminal.map(|terminal| {
-            let colour = match terminal.state {
-                TerminalState::Live | TerminalState::Down | TerminalState::Unknown => theme.muted,
-                TerminalState::Gone | TerminalState::Unreachable => theme.red,
-            };
-            quiet(words::terminal(terminal.state).to_owned()).text_color(colour)
-        }))
-        .children(
-            terminal
-                .filter(|terminal| terminal.state == TerminalState::Live)
-                .map(|terminal| quiet(words::age(terminal.started_at, now))),
-        )
+        .children(stands.map(|word| quiet(word.to_owned()).text_color(colour)))
+        .children(since.map(|since| quiet(words::age(since, now))))
 }
 
 /// How wide the name of a session may be, so that a long one leaves room for what is said of it.

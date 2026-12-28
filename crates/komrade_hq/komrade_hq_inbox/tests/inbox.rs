@@ -7,7 +7,7 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot,
     Empty, FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
     InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
-    SearchView, SelectedRow, SessionsMessage, Show, TerminalView, TileKind, TileView, Within,
+    SearchView, SelectedRow, SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Within,
     fixtures, words,
 };
 use komrade_hq_shell::{
@@ -20,7 +20,10 @@ use komrade_review_api::{
     Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, PullRequest, ReadState,
     Row, Source, SourceStatus, Timestamp,
 };
-use komrade_sessions_api::{Place, Session, SessionList, SessionListChange, TerminalState};
+use komrade_sessions_api::{
+    Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
+    TerminalState,
+};
 
 const WIDGETS: &str = "github.com/acme/widgets";
 const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
@@ -4031,4 +4034,184 @@ fn going_to_a_tile_outside_the_projects_of_the_list_says_which_project_it_is_of(
     let went = command(&mut inbox, InboxCommand::GoTo { row });
     let is_outside = |it: &InboxEvent| matches!(it, InboxEvent::WentOutside { .. });
     assert!(!went.iter().any(is_outside));
+}
+
+/// Claude, which is in `status` since the morning.
+fn claude(status: AgentState) -> Agent {
+    Agent {
+        cli: AgentCli::Claude,
+        status,
+        since: morning(),
+    }
+}
+
+const ASKED: AgentState = AgentState::Blocked {
+    on: Some(BlockedOn::Question),
+};
+const NOT_ALLOWED: AgentState = AgentState::Blocked {
+    on: Some(BlockedOn::Permission),
+};
+
+/// `row` with a session of its own, called as the row is.
+fn at_work(row: Row) -> Row {
+    let id = SessionId::from(row.id.as_str());
+    with(row, Attachment::Session { id, name: None })
+}
+
+/// The sessions of the rows that are named, each with an agent in its state.
+fn doing(revision: u64, agents: &[(&str, AgentState)]) -> InboxInput {
+    let said = agents.iter().map(|(row, status)| Session {
+        agent: Some(claude(*status)),
+        ..session(row, "claude", None)
+    });
+    InboxInput::Sessions(sessions(run(), revision, said.collect()))
+}
+
+/// A window on workspaces that are each called as what the agent in it does, the newest first.
+fn at_work_in_every_way() -> InboxState {
+    let names = [
+        "quiet", "idle", "failed", "works", "done", "asked", "blocked",
+    ];
+    let rows = names.iter().zip(0..);
+    let rows = rows.map(|(name, days)| at_work(aged(name, days, READ)));
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "widgets", rows.collect())]);
+    let agents = [
+        ("idle", AgentState::Idle),
+        ("failed", AgentState::Error),
+        ("works", AgentState::Working),
+        ("done", AgentState::Done),
+        ("asked", ASKED),
+        ("blocked", NOT_ALLOWED),
+    ];
+    inbox.handle(doing(FIRST_REVISION, &agents), morning());
+    inbox
+}
+
+#[test]
+fn a_workspace_has_the_sign_of_the_session_that_needs_me_most() {
+    let session_of = |id: &str| Attachment::Session {
+        id: SessionId::from(id),
+        name: None,
+    };
+    let three = with(
+        with(at_work(row("one")), session_of("two")),
+        session_of("three"),
+    );
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "widgets", vec![three])]);
+    let mut sign = |revision, agents: &[(&str, AgentState)]| {
+        inbox.handle(doing(revision, agents), morning());
+        tiles(inbox.view()).next().and_then(|tile| tile.sign)
+    };
+    let (works, done) = (("one", AgentState::Working), ("two", AgentState::Done));
+
+    assert_eq!(sign(1, &[("one", AgentState::Idle)]), None);
+    assert_eq!(sign(2, &[works]), Some(Sign::Works));
+    assert_eq!(sign(3, &[works, done]), Some(Sign::Done));
+    assert_eq!(sign(4, &[works, ("two", ASKED)]), Some(Sign::Waits));
+    let all = [("one", ASKED), done, ("three", NOT_ALLOWED)];
+    assert_eq!(sign(5, &all), Some(Sign::Blocked));
+
+    inbox.handle(InboxInput::SessionsEnded, morning());
+    let tile = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!(tile.sign, None, "nobody says it any more");
+    assert!(inbox.view().agents.is_empty());
+}
+
+#[test]
+fn a_session_says_what_its_agent_does_and_a_shell_only_that_it_does_not_run() {
+    let says = |status| words::stands(Some(claude(status)), TerminalState::Live);
+    assert_eq!(says(AgentState::Idle), Some("idle"));
+    assert_eq!(says(AgentState::Working), Some("works"));
+    assert_eq!(says(AgentState::Done), Some("done"));
+    assert_eq!(says(ASKED), Some("waits for you"));
+    assert_eq!(says(NOT_ALLOWED), Some("blocked"));
+    assert_eq!(says(AgentState::Blocked { on: None }), Some("blocked"));
+    assert_eq!(says(AgentState::Error), Some("failed"));
+
+    let exited = words::stands(Some(claude(AgentState::Done)), TerminalState::Down);
+    assert_eq!(exited, Some("done"), "I did not look yet");
+    assert_eq!(words::stands(None, TerminalState::Live), None);
+    assert_eq!(words::stands(None, TerminalState::Down), Some("stopped"));
+
+    let inbox = at_work_in_every_way();
+    let offers = places(&inbox, "Sessions");
+    let of = |workspace: &str| {
+        let beside = format!("in {workspace}");
+        let offer = offers.iter().find(|offer| offer.beside == beside);
+        offer.map(|offer| (offer.symbol, offer.right.as_str()))
+    };
+    assert_eq!(of("asked"), Some((Some(Symbol::Claude), "waits for you")));
+    assert_eq!(of("quiet"), Some((Some(Symbol::Session), "")));
+}
+
+#[test]
+fn what_needs_me_comes_first_then_what_is_done_then_what_works_and_then_the_newest() {
+    let mut inbox = at_work_in_every_way();
+
+    let in_order = [
+        "asked", "blocked", "done", "works", "quiet", "idle", "failed",
+    ];
+    assert_eq!(listed(inbox.view()), in_order);
+
+    inbox.handle(InboxInput::SessionsEnded, morning());
+    assert_eq!(listed(inbox.view()), in_order, "it may be back in a moment");
+}
+
+#[test]
+fn a_session_that_cannot_go_on_without_me_is_in_the_inbox_whatever_display_options_leave_out() {
+    let mut inbox = at_work_in_every_way();
+    command(
+        &mut inbox,
+        InboxCommand::ChangeIn {
+            changed_in: ChangedIn::LastDay,
+        },
+    );
+    let show = Show::WithPullRequest;
+    command(&mut inbox, InboxCommand::ShowItems { show });
+    assert_eq!(listed(inbox.view()), ["asked", "blocked"]);
+
+    let filter = Filter::Inbox;
+    let show = Show::Everything;
+    command(&mut inbox, InboxCommand::ShowItems { show });
+    command(&mut inbox, select("quiet"));
+    command(&mut inbox, InboxCommand::Show { filter });
+    assert_eq!(listed(inbox.view()), ["asked", "blocked", "quiet"]);
+    assert_eq!(inbox.view().need_me, 2, "the last one is only selected");
+    assert_eq!(inbox.view().waiting.everywhere, 2);
+
+    command(&mut inbox, toggle(&[]));
+    let has_a_dot = headings(inbox.view()).any(|heading| heading.dot.is_some());
+    assert!(has_a_dot, "one under it needs me");
+}
+
+#[test]
+fn a_workspace_that_i_looked_at_moves_with_a_message_once_i_left_it_and_never_under_a_key() {
+    let rows = vec![
+        at_work(aged("new", 0, READ)),
+        at_work(aged("done", 2, READ)),
+        at_work(aged("old", 3, READ)),
+    ];
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "widgets", rows)]);
+    inbox.handle(
+        doing(FIRST_REVISION, &[("done", AgentState::Done)]),
+        morning(),
+    );
+    let first = ["done", "new", "old"];
+    assert_eq!(listed(inbox.view()), first);
+
+    command(&mut inbox, select("done"));
+    let looked = [("done", AgentState::Idle)];
+    inbox.handle(doing(SECOND_REVISION, &looked), morning());
+    let tile = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!((tile.title.as_str(), tile.sign), ("done", None));
+
+    command(&mut inbox, select("new"));
+    assert_eq!(listed(inbox.view()), first);
+    inbox.handle(doing(THIRD_REVISION, &looked), morning());
+    assert_eq!(listed(inbox.view()), ["new", "done", "old"]);
+
+    command(&mut inbox, select("done"));
+    let works = [("done", AgentState::Working)];
+    inbox.handle(doing(FOURTH_REVISION, &works), morning());
+    assert_eq!(listed(inbox.view()), ["done", "new", "old"], "it does more");
 }

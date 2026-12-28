@@ -131,9 +131,10 @@ Each workspace is a card, always drawn as one, with a border.
   Today the ring stands still.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.
-- **A session is a line**: its name, its title, its [status](sessions.md#status) and its age.
-  A session with no agent is a plain shell, and has no status.
-  Until [B1](../plan.md#b1-hooks-and-status) the line says how its terminal stands, `runs` or `stopped`, and its age is the time since it started.
+- **A session is a line**: its name, its title, its [status](sessions.md#status) in a word, in the colour of its sign, and its age, which is the time since its agent came to that status.
+  An agent that is idle says `idle`, in grey.
+- **A session with no agent is a plain shell, and has no status**: its line has the time since it started, and no word while it runs.
+  *Assumed*: one that does not run says so, `stopped` or `directory gone`.
 - **The lines of the sessions come from the [stream of the sessions](#connection)**, joined to the card by the ID of each.
   While nobody says them, because the daemon does not serve them or the stream ended, the cards stand without them, and a line below the list says why, unless the notice of a daemon that does not answer says it already.
 - **A card under another is one step to the right, on a line that comes down from the first**, and says how it came there: `on fail-fetch` when its branch is stacked on the one of the other, and `from fail-fetch` when it was started from a session of it.
@@ -151,14 +152,15 @@ Each workspace is a card, always drawn as one, with a border.
 
 | [Status](sessions.md#status) | On the card |
 |---|---|
-| Working | A yellow ring that turns. |
+| Working | An orange ring that turns. |
 | Blocked | A red dot. |
 | Waiting | A blue dot in a blue ring. |
 | Done | A green check. |
 | Idle, or none | The sign of a branch. |
 
-The sign of a workspace is its roll-up: the status of the session that needs me most.
-Statuses come with [step B1](../plan.md#b1-hooks-and-status), and until then a card has the sign of a branch.
+The sign of a workspace is that of the session that needs me most: blocked before waiting, then done, then working.
+It is the sign of its own sessions, and a card under it has its own.
+What the sign of a turn that failed is, is [open](../open-questions.md#what-a-failed-turn-asks-of-me): until then its line says `failed` in grey, the card has the sign of a branch, and nothing else follows from it.
 
 ### The inbox is a filter
 
@@ -237,8 +239,9 @@ An item is a row of a group, a workspace of a project, with everything under it,
   The headings of a project come as [above](#headings), so the "+" of a folder is always where it was.
   This takes the place of "the project with the newest item is first" and "a folder stands where its newest item would".
 - **Under a heading, what needs me comes first**, then what is done and unread, then what works, then the rest.
-  That is the order of the [roll-up](sessions.md#status), which the inbox writes on each item.
-  It comes with [B1](../plan.md#b1-hooks-and-status), and until then the newest comes first.
+  That is the order of the [roll-up](sessions.md#status), over the sessions of the item and of everything under it.
+  An unread change or a check that failed gives an item no other place.
+  Today the app works it out, from [the stream of the sessions](#connection): the back end's inbox names a session and not its status.
 - **Among the same, the newest comes first.**
   The item that moved last is on top: the one with the newest [`changed_at`](changes.md#the-last-activity-of-an-item).
   Two that moved at the same moment are listed by their title, and an item with no moment comes last.
@@ -252,6 +255,7 @@ An item is a row of a group, a workspace of a project, with everything under it,
 - **Folding a heading does not move it**: the list scrolls only to what a key or a click selected, or when a search or a filter made it another one.
 - **My reading moves nothing.**
   Opening an item is no activity, so the list does not move while I go through it.
+  *Assumed*: an item that is done keeps its place when I look at it, for as long as it is selected, and goes to its new one with the first message after that.
 - **A dot marks an unread item**, with the number of `new` beside it when the item has one.
   An item is unread when its [`state`](changes.md#read-state) is `unread`.
   The app knows nothing of heads: it shows what the item says.
@@ -267,7 +271,7 @@ An item is a row of a group, a workspace of a project, with everything under it,
 - **Free sessions are listed apart, under the projects**, each by its name, with its agent and its status when it has one, next to the tmux sessions that komrade did not start.
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
   The lobby is not listed.
-  Today a line below the list counts and names every session of komrade that is on no card, one whose row is not there yet among them, so no card moves when one starts.
+  Today a line below the list counts and names every session of komrade that is on no card, without its status, one whose row is not there yet among them, so no card moves when one starts.
 
 ## Display options
 
@@ -305,7 +309,8 @@ What the time filter leaves out, and how the list says so:
 | What is left out | An item whose last activity is older than "Changed in" says, and an item with no moment. |
 | A stack | Listed whole or left out whole, by the newest moment of anything in it. |
 | A heading with nothing left | Not listed, as with every filter. A project that has no workspace at all keeps its heading under `Workspaces`. |
-| Unread | The time filter narrows `Inbox` as it narrows `Workspaces`: an unread item is left out like any other. An item with a session that is blocked or waits for me is never left out. |
+| Unread | The time filter narrows `Inbox` as it narrows `Workspaces`: an unread item is left out like any other. |
+| An item with a session that is blocked or waits for me | Never left out, and "Show" does not leave it out either. |
 | The item I am on | Never left out while it is selected. |
 | A search | Looks past the time filter, and marks what it found outside the window. |
 | How I see that items are left out | The last line of the list says how many are not shown, why, and how many of them are unread: `17 not shown: no change in the last week · 4 unread`. |
@@ -333,7 +338,7 @@ The main area is the open workspace, as tabs.
 
 | Tab | Shows |
 |---|---|
-| **A session** | Its [terminal](#terminal-panes). One tab for each session, called by the name of the session, with the sign of its agent. |
+| **A session** | Its [terminal](#terminal-panes). One tab for each session, called by the name of the session, with the [sign of its agent](#the-sign-of-an-agent). |
 | **Changes** | [What the workspace changed](#changes). |
 | **Walkie Talkie**, with [step B4](../plan.md#b4-the-walkie-talkie-in-hq) | The [safehouses](walkie-talkie.md) that its sessions take part in. |
 | **Tasks**, with [step D4](../plan.md#d4-the-board-in-hq) | The [tasks](orchestration.md) whose dispatches run in it, or in its child workspaces. |
@@ -363,8 +368,8 @@ The main area is the open workspace, as tabs.
   A line of [Display options](#display-options) stays where it is, so there every click counts.
 - **The menu of a session moves its tab to the right**, also into a new pane.
   *Assumed*: it names another way only when a pane is there, so that the menu stays short.
-- **Agents come with [step B1](../plan.md#b1-hooks-and-status)**.
-  Until then no menu names them.
+- **Starting an agent here comes with the rest of [step B1](../plan.md#b1-hooks-and-status)**.
+  Until then no menu offers one.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
   A tab whose session is gone is dropped when the workspace is opened.
   No daemon knows of them, so two HQs may show one workspace in two ways.
@@ -381,6 +386,20 @@ The main area is the open workspace, as tabs.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
+
+### The sign of an agent
+
+The tab of a session has the icon of what runs in it, Claude's or that of a plain shell, with its [status](sessions.md#status) on it:
+
+| Status | On the tab |
+|---|---|
+| Working | A ring around the icon that turns. |
+| Waiting | A dot in the accent colour at its corner. |
+| Blocked | A red dot there. |
+| Done, idle, or none | The icon alone, in grey. |
+
+The mouse on the tab says it in words: "Claude, waits for you".
+A session without a tab says it in the menu of the "+", with the same icon.
 
 ### Ending a session
 
@@ -648,11 +667,12 @@ The cases in which it is something else:
 
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
   A workspace that starts from a name has no such text.
-- **Agents come with [step B1](../plan.md#b1-hooks-and-status).**
-  Until then a command starts one, and komrade knows nothing of what runs there.
+- **Choosing an agent here comes with the rest of [step B1](../plan.md#b1-hooks-and-status).**
+  Until then a command starts one: `komrade agent claude` one whose status komrade knows, and `claude` one of which it knows nothing.
 - **A command is one line.**
   The dialog refuses one with a line break or another control character in it, before it makes anything.
-- **The command is not kept with the session**: one that is down starts again as a plain shell, until [step B1](../plan.md#b1-hooks-and-status).
+- **The command is not kept with the session**: one that is down starts again as a plain shell.
+  A session that komrade knows a conversation of starts again with its agent, which [goes on with it](../architecture/agents.md#resuming).
 - **A session in a workspace that is there needs no dialog**: the ["+" after its tabs](#the-tabs-of-a-workspace) starts it.
 
 ## The window as an image
@@ -822,7 +842,7 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 |---|---|
 | **Commands** | Everything that can be done now, each with its key. Later: approve, request changes, send the review to its session, and merge it. |
 | **Workspaces** | Every workspace, by its name and its address. |
-| **Sessions** | Every session, with its workspace and its status. |
+| **Sessions** | Every session, with the icon of its agent, its workspace and its status in a word. |
 | **Pull requests** | Every pull request that is known, with its repository, its number and its checks. |
 
 - **It searches by words in any order**, like the list, over what an entry says and what it is about: a workspace is found by its branch, too.

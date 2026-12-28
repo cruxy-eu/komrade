@@ -51,6 +51,10 @@ pub struct Theme {
     pub orange: Hsla,
     pub orange_soft: Hsla,
     pub yellow: Hsla,
+    /// What asked me a question.
+    pub blue: Hsla,
+    /// The ring around an agent that works, behind its part that turns.
+    pub ring: Hsla,
     pub purple: Hsla,
     pub purple_soft: Hsla,
     /// Behind an added line of a diff.
@@ -123,6 +127,8 @@ impl Theme {
             orange: solid(0xf2994a),
             orange_soft: see_through(0xf2994a24),
             yellow: solid(0xf2c94c),
+            blue: solid(0x82aaff),
+            ring: solid(0x46474f),
             purple: solid(0xa26ef0),
             purple_soft: see_through(0xa26ef024),
             added_line: see_through(0x4cb78217),

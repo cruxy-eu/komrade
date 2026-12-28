@@ -6,7 +6,7 @@ use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
     ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, ShownWorktree,
-    Timestamp, Toast, ToastSubject, UnreadCounts, WorkspaceLayout, offered,
+    Symbol, Timestamp, Toast, ToastSubject, UnreadCounts, WorkspaceLayout, offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
@@ -25,6 +25,7 @@ use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
 use crate::homes::{Homes, Settling};
 use crate::offers;
+use crate::signs::RollUps;
 use crate::tiles;
 use crate::view::{self, GroupView, HeadingView, InboxView, LineView};
 
@@ -275,6 +276,8 @@ pub struct InboxState {
     sessions: Sessions,
     /// Which state of the sessions that is, while their stream is open.
     held_sessions: Option<Held>,
+    /// The place that what those do gives each item.
+    roll_ups: RollUps,
     /// The name of the selected row: the one that the selected tile opened, which is the tile itself or one of its
     /// repositories.
     selected: Option<String>,
@@ -326,6 +329,7 @@ impl InboxState {
             held: None,
             sessions: Sessions::default(),
             held_sessions: None,
+            roll_ups: RollUps::default(),
             selected: None,
             chosen: Chosen::ByItself,
             left: None,
@@ -530,10 +534,11 @@ impl InboxState {
         offers::offers(self, page)
     }
 
-    /// How the session `id` stands, in a word, when the sessions of the machine say it.
-    pub fn stands(&self, id: &SessionId) -> Option<&'static str> {
-        let session = self.said_sessions()?.get(id)?;
-        Some(crate::words::terminal(session.state))
+    /// What a line of the palette says of the session `id`: what runs in it, and how it stands, in a word.
+    pub fn stands(&self, id: &SessionId) -> (Symbol, &'static str) {
+        let session = self.said_sessions().and_then(|said| said.get(id));
+        let word = session.and_then(|it| crate::words::stands(it.agent, it.state));
+        (offers::symbol(session), word.unwrap_or_default())
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -735,6 +740,7 @@ impl InboxState {
             changed_in: self.display.changed_in,
             words,
             sessions: &self.sessions,
+            roll_ups: &self.roll_ups,
             said_sessions: self.said_sessions(),
             selected: self.selected.as_deref(),
             collapsed: &self.collapsed,
@@ -768,6 +774,7 @@ impl InboxState {
         }
         self.settling.hear(&self.inbox.sources, self.now);
         self.take_apart();
+        self.follow_the_roll_ups();
     }
 
     /// Takes in a message of the sessions, as [`take`](Self::take) does one of review.
@@ -799,6 +806,12 @@ impl InboxState {
                 }
             }
         }
+        self.follow_the_roll_ups();
+    }
+
+    fn follow_the_roll_ups(&mut self) {
+        let selected = self.selected.as_deref();
+        self.roll_ups.follow(&self.inbox, &self.sessions, selected);
     }
 
     fn run(&mut self, command: InboxCommand, events: &mut Vec<InboxEvent>) {

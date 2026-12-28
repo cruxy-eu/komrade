@@ -921,7 +921,9 @@ impl Hq {
         for offer in &mut offers {
             offer.right = match &offer.command {
                 ShellCommand::Tabs(TabCommand::GoTo(Tab::Session(session))) => {
-                    self.inbox.stands(session).unwrap_or_default().to_owned()
+                    let (symbol, word) = self.inbox.stands(session);
+                    offer.symbol = Some(symbol);
+                    word.to_owned()
                 }
                 ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes)) => files.clone(),
                 _ => continue,

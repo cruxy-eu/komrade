@@ -122,6 +122,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | `esc` lets go of a tab that I drag, and each side of a line between two panes keeps its share of the room when the window gets another size. | [Terminal panes](domains/hq.md#terminal-panes) |
 | The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
+| A workspace that is done keeps its place in the list when I look at it, for as long as it is selected. | [The inbox list](domains/hq.md#the-inbox-list) |
+| The line of a session with no agent says how its terminal stands only when it does not run. | [Cards](domains/hq.md#cards) |
 | Headings stay in one order, by name. Under a heading the order stays: what needs me, then the newest. | [The inbox list](domains/hq.md#the-inbox-list) |
 | A folder that begins with a version starts from the branch `release/<version>`. | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |
 | Display options has no button, and opens from the palette. So does a refresh. | [Display options](domains/hq.md#display-options) |
@@ -193,7 +195,8 @@ A turn that failed is error, and the lists say `failed`.
 The mockup of HQ has no sign for it, and [the roll-up](domains/sessions.md#status) does not say where it stands.
 
 **Recommendation: a red dot, and in `Inbox` as what is done and not looked at.**
-It is due with the signs in HQ, in [step B1](plan.md#b1-hooks-and-status).
+Until it is decided HQ says the word `failed` in grey on the line of the session, and nothing else follows from it: no sign, no place in the order of the list, and nothing in `Inbox`.
+The answer has one place in HQ, `Sign::of` in `komrade_hq_inbox`.
 
 #### How a place is reached
 

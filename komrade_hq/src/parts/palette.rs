@@ -426,6 +426,7 @@ fn icon(symbol: Symbol) -> Icon {
     match symbol {
         Symbol::Workspace => Icon::Branch,
         Symbol::Session => Icon::Session,
+        Symbol::Claude => Icon::Claude,
         Symbol::PullRequest => Icon::PullRequest,
         Symbol::Draft => Icon::Draft,
         Symbol::File => Icon::File,

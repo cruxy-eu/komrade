@@ -1,6 +1,6 @@
 # Agents, hooks and status
 
-*Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list` and `komrade workspace list` are there, with [step B1](../plan.md#b1-hooks-and-status).
+*Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list` and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
 The rest is the target: the token and the address, the skill, mail, and any agent CLI but Claude Code.
 
 An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a [session](../domains/sessions.md#session).

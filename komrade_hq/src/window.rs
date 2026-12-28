@@ -32,7 +32,7 @@ use komrade_review_client::Timestamp;
 use crate::follow::{Arrived, Effects};
 use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures, repeats_when_held};
 use crate::native_key;
-use crate::parts::{self, Beside, PalettePane};
+use crate::parts::{self, Beside, PalettePane, RowOfTabs};
 use crate::recent::RecentlyOpened;
 use crate::settings::Settings;
 use crate::sides::Sides;
@@ -890,7 +890,13 @@ impl Render for HqWindow {
             let keys_in = view.keys_in;
             let tabs = {
                 let (hand, run) = (&self.hand, &run_in_the_shell);
-                parts::tabs(&view.tabs, pane, keys_in, beside, hand, &theme, run)
+                let row = RowOfTabs {
+                    view: &view.tabs,
+                    pane,
+                    agents: &view.inbox.agents,
+                    keys_in,
+                };
+                parts::tabs(row, beside, hand, &theme, run)
             };
             let notice = (is_first && is_without)
                 .then(|| komrade_hq_inbox::ui::notice(around, &theme))
@@ -1007,7 +1013,8 @@ impl Render for HqWindow {
                 view.tabs
                     .dragged
                     .as_ref()
-                    .map(|tab| parts::dragged(tab, &theme).top_0().left(px(sides.list))),
+                    .map(|tab| parts::dragged(tab, &view.inbox.agents, &theme))
+                    .map(|tab| tab.top_0().left(px(sides.list))),
             )
             .children(palette.map(|palette| {
                 self.palette

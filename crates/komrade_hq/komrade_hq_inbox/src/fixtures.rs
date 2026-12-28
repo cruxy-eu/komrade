@@ -18,7 +18,9 @@ use komrade_review_api::{
     Adoption, Attachment, ChangeSummary, Checks, Concern, Group, Inbox, PullRequest, ReadState,
     Row, Source, SourceStatus, Timestamp,
 };
-use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
+use komrade_sessions_api::{
+    Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, TerminalState,
+};
 
 use crate::arrange::{self, Attached};
 use crate::{InboxMessage, SessionsMessage};
@@ -73,7 +75,8 @@ pub fn snapshot_at(now: Timestamp) -> InboxMessage {
     })
 }
 
-/// The sessions of that machine as the first message of a stream, started so long before `now`.
+/// The sessions of that machine as the first message of a stream, started so long before `now`. The agents in them are
+/// in the states of the mockup `docs/specs/hq-main-screen.html`.
 pub fn sessions_at(now: Timestamp) -> SessionsMessage {
     let minutes = |minutes: i64| now - chrono::TimeDelta::minutes(minutes);
     let in_the_project = |id, workspace: &str, state, started_at, prompt: Option<&str>| {
@@ -131,6 +134,32 @@ pub fn sessions_at(now: Timestamp) -> SessionsMessage {
             Some("Why the check fails"),
         ),
     ];
+    let agents = [
+        ("a1b2c3d4", AgentState::Working, minutes(2)),
+        ("e5f6a7b8", AgentState::Done, minutes(20)),
+        (
+            "f7a8b9c0",
+            AgentState::Blocked {
+                on: Some(BlockedOn::Question),
+            },
+            minutes(4),
+        ),
+        (
+            "0099aabb",
+            AgentState::Blocked {
+                on: Some(BlockedOn::Permission),
+            },
+            minutes(26 * HOUR),
+        ),
+    ];
+    for session in &mut sessions {
+        let of_it = agents.iter().find(|(id, ..)| session.id.as_str() == *id);
+        session.agent = of_it.map(|(_, status, since)| Agent {
+            cli: AgentCli::Claude,
+            status: *status,
+            since: *since,
+        });
+    }
     sessions.sort_by(|one, other| one.id.as_str().cmp(other.id.as_str()));
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),

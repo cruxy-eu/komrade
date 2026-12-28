@@ -867,7 +867,7 @@ fn the_plus_has_what_can_be_opened_with_how_it_stands_and_a_search_finds_it() {
     let lines: Vec<_> = lines
         .map(|it| (it.title.as_str(), it.right.as_str()))
         .collect();
-    assert_eq!(lines[0], ("gadgets/operations", "runs"));
+    assert_eq!(lines[0], ("gadgets/operations", "works"));
     assert_eq!(lines[1], ("Plain shell", ""));
     assert_eq!(lines[2].0, "Changes");
     assert!(lines[2].1.ends_with(" files"), "{lines:?}");

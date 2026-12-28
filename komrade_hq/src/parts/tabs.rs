@@ -1,5 +1,6 @@
 //! The row of tabs over a pane of the main area, and what stands under it while no tab is open.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{
@@ -13,7 +14,9 @@ use komrade_hq_shell::{
 use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SessionId;
+use komrade_sessions_client::Agent;
 
+use super::agent::{agent_icon, says};
 use super::drag::Hand;
 use super::factories::OnShell;
 
@@ -46,16 +49,32 @@ pub(crate) struct Beside {
     pub session_menu: Option<AnyElement>,
 }
 
-/// The tabs of `pane`. The pane that I am in is underlined while the keys are in the main area.
+/// What the agent of each session does. One with no agent is not here.
+pub(crate) type Agents = BTreeMap<SessionId, Agent>;
+
+/// The tabs of one pane.
+#[derive(Clone, Copy)]
+pub(crate) struct RowOfTabs<'a> {
+    pub view: &'a TabsView<'a>,
+    pub pane: &'a PaneView<'a>,
+    pub agents: &'a Agents,
+    pub keys_in: Area,
+}
+
+/// The `row` of tabs. The pane that I am in is underlined while the keys are in the main area.
 pub(crate) fn tabs(
-    view: &TabsView<'_>,
-    pane: &PaneView<'_>,
-    keys_in: Area,
+    row: RowOfTabs<'_>,
     beside: Beside,
     hand: &Rc<Hand>,
     theme: &Theme,
     run: &OnShell,
 ) -> Div {
+    let RowOfTabs {
+        view,
+        pane,
+        agents,
+        keys_in,
+    } = row;
     let has_the_keys = pane.is_mine && keys_in == Area::Main;
     let underline = match has_the_keys {
         true => theme.accent,
@@ -83,7 +102,13 @@ pub(crate) fn tabs(
         .children(beside.before)
         .children(tabs.map(|(at, shown)| {
             let is_dragged = dragged == Some(shown.tab);
-            tab(at + 1, *shown, pane.is_mine, is_dragged, hand, theme, run)
+            let agent = agent_of(shown.tab, agents);
+            let place = Place {
+                at: at + 1,
+                is_in_my_pane: pane.is_mine,
+                is_dragged,
+            };
+            tab(place, *shown, agent, hand, theme, run)
         }))
         .children(view.is_of_a_workspace().then(|| {
             let run = Rc::clone(run);
@@ -124,12 +149,27 @@ fn session_in_front<'a>(pane: &PaneView<'a>) -> Option<(&'a SessionId, &'a str)>
     }
 }
 
-/// The tab at `place`, counted from one, with the button that closes it while it is in front or the mouse is on it.
-fn tab(
-    place: usize,
-    shown: TabView<'_>,
+/// The agent of the session that `tab` shows, when it has one.
+pub(super) fn agent_of(tab: &Tab, agents: &Agents) -> Option<Agent> {
+    match tab {
+        Tab::Session(session) => agents.get(session).copied(),
+        Tab::Changes => None,
+    }
+}
+
+/// Where a tab is.
+struct Place {
+    /// Its place in its row, counted from one.
+    at: usize,
     is_in_my_pane: bool,
     is_dragged: bool,
+}
+
+/// The tab at `place`, with the button that closes it while it is in front or the mouse is on it.
+fn tab(
+    place: Place,
+    shown: TabView<'_>,
+    agent: Option<Agent>,
     hand: &Rc<Hand>,
     theme: &Theme,
     run: &OnShell,
@@ -139,10 +179,11 @@ fn tab(
         name,
         in_front,
     } = shown;
-    let icon = match tab {
-        Tab::Session(_) => Icon::Session,
-        Tab::Changes => Icon::File,
-    };
+    let Place {
+        at: place,
+        is_in_my_pane,
+        is_dragged,
+    } = place;
     let does = |command: TabCommand| {
         let run = Rc::clone(run);
         move |window: &mut gpui::Window, cx: &mut gpui::App| {
@@ -174,6 +215,18 @@ fn tab(
         (true, false) => (theme.text_2, theme.text, Some(theme.raised)),
         (false, _) => (theme.muted, theme.text, None),
     };
+    let icon = match tab {
+        Tab::Session(_) => agent_icon(agent, behind.unwrap_or(theme.panel), theme),
+        Tab::Changes => div()
+            .size(px(18.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::File.in_colour(colour).size(px(14.))),
+    };
+    let key = (is_in_my_pane && place <= TABS_WITH_A_KEY).then(|| format!("⌘{place}"));
+    let hint: Vec<String> = agent.map(says).into_iter().chain(key).collect();
     let group = SharedString::from(format!("tab {place}"));
     let cross = div()
         .id("close")
@@ -225,8 +278,9 @@ fn tab(
         .text_color(colour)
         .hover(move |it| it.text_color(hovered))
         .when_some(behind, |it, behind| it.bg(behind))
-        .when(is_in_my_pane && place <= TABS_WITH_A_KEY, |it| {
-            it.tooltip(move |window, cx| Tooltip::new(format!("⌘{place}")).build(window, cx))
+        .when(!hint.is_empty(), |it| {
+            let hint = hint.join("  ");
+            it.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
         })
         .when(is_dragged, |it| it.opacity(0.35))
         .on_mouse_down(MouseButton::Left, move |press, window, _| {
@@ -248,15 +302,7 @@ fn tab(
             })
         })
         .child(place_of_it.absolute().inset_0())
-        .child(
-            div()
-                .size(px(18.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon.in_colour(colour).size(px(14.))),
-        )
+        .child(icon)
         .child(div().min_w_0().truncate().child(name.to_owned()))
         .child(cross)
 }

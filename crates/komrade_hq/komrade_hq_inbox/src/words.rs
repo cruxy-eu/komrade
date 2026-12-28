@@ -9,7 +9,7 @@ use komrade_hq_shell::{
     Connection, CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
 };
 use komrade_review_api::{ForgeError, Source, SourceStatus};
-use komrade_sessions_api::TerminalState;
+use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
@@ -82,7 +82,31 @@ pub fn sessions_in_no_row(terminals: &[String]) -> Option<String> {
     ))
 }
 
-/// How the terminal of a session stands. Nothing says yet whether an agent in it works or waits.
+/// What a line says of a session: what its agent does, or how its terminal stands when it does not run. A plain shell
+/// that runs has nothing to say.
+pub fn stands(agent: Option<Agent>, state: TerminalState) -> Option<&'static str> {
+    match (agent, state) {
+        (Some(agent), _) => Some(self::agent(agent.status)),
+        (None, TerminalState::Live) => None,
+        (None, state) => Some(terminal(state)),
+    }
+}
+
+/// What an agent does.
+pub fn agent(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Idle => "idle",
+        AgentState::Working => "works",
+        AgentState::Done => "done",
+        AgentState::Blocked {
+            on: Some(BlockedOn::Question),
+        } => "waits for you",
+        AgentState::Blocked { .. } => "blocked",
+        AgentState::Error => "failed",
+    }
+}
+
+/// How the terminal of a session stands.
 pub fn terminal(state: TerminalState) -> &'static str {
     match state {
         TerminalState::Live => "runs",

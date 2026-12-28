@@ -53,6 +53,7 @@ mod commands;
 pub mod fixtures;
 mod homes;
 mod offers;
+mod signs;
 mod state;
 mod tiles;
 mod view;
@@ -66,6 +67,7 @@ pub use adopting::AdoptionOutcome;
 pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show, Waiting, Within};
 pub use asked::Asked;
 pub use commands::{COMMANDS, FIELD_KEYS};
+pub use signs::Sign;
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,
     SessionsMessage,

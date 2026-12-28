@@ -42,6 +42,8 @@ impl Page {
 pub enum Symbol {
     Workspace,
     Session,
+    /// A session that Claude runs in.
+    Claude,
     PullRequest,
     Draft,
     File,

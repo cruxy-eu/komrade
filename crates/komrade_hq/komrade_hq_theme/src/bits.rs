@@ -1,6 +1,11 @@
 //! The small elements that several views share, as the mockup styles them.
 
-use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{
+    App, ClickEvent, Div, FontWeight, SharedString, Stateful, Svg, TimedTransformation,
+    Transformation, Window, div, prelude::*, px,
+};
 use gpui_component::tooltip::Tooltip;
 
 use crate::icons::Icon;
@@ -16,6 +21,15 @@ pub fn once(
             run(window, cx);
         }
     }
+}
+
+/// How often a ring that turns is drawn in a second, at most.
+const TURNS_AT: f32 = 30.;
+
+/// `icon`, which turns around once in every `turn`. The window moves what it drew, and draws nothing else for it.
+pub fn turning(icon: Svg, turn: Duration) -> Svg {
+    let round = TimedTransformation::rotation(turn, Transformation::default());
+    icon.with_timed_transformation(round.with_max_fps(TURNS_AT))
 }
 
 /// A key cap.
