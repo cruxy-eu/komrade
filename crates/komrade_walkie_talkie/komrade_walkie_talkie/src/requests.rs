@@ -11,8 +11,8 @@ use komrade_kernel::{
 
 use crate::addresses::FindAddressError;
 use crate::contracts::KeptSafehouse;
-use crate::message::{Kind, Message, MessageSummary};
-use crate::text::{Body, Options, RequestId, Subject};
+use crate::message::{Message, MessageSummary, Says};
+use crate::text::{Body, RequestId, Subject};
 
 /// Who asks, as it was proven.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,24 +57,6 @@ pub struct SendMessage {
     pub body: Body,
     /// The safehouse that the sender is in and goes on in.
     pub within: Option<SafehouseId>,
-}
-
-/// What a new message can be. An answer is a reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Says {
-    Note,
-    Question { options: Option<Options> },
-    Escalation,
-}
-
-impl From<Says> for Kind {
-    fn from(says: Says) -> Self {
-        match says {
-            Says::Note => Self::Note,
-            Says::Question { options } => Self::Question { options },
-            Says::Escalation => Self::Escalation,
-        }
-    }
 }
 
 /// A message that was kept.

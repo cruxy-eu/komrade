@@ -10,9 +10,9 @@ use std::num::NonZeroU64;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Entry, Handed, InList, KeptSafehouse, Kind, ListFilter, MailBook, MailChanges,
-    MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read, RequestId, Subject,
-    Wants, Writer,
+    Among, Body, Comes, Entry, Handed, InList, KeptSafehouse, Kind, ListFilter, MailBook,
+    MailChanges, MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read, RequestId,
+    Subject, Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -87,7 +87,7 @@ fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message 
         from: address(from),
         by: writer(from),
         to: address(to),
-        typed_to: format!("as typed: {to}"),
+        typed_to: Some(format!("as typed: {to}")),
         kind: Kind::Note,
         subject: Subject::new(&format!("Message {of}")).expect("a subject"),
         body: Body::new("One line.\n\n\t> \"Another\" one, with 'quotes' and é.\n")
@@ -175,7 +175,12 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
         ..message(1, API, ME, None)
     };
     let kinds = [
-        Kind::Answer,
+        Kind::Answer {
+            comes: Comes::First,
+        },
+        Kind::Answer {
+            comes: Comes::Later,
+        },
         Kind::Question { options: None },
         Kind::Escalation,
     ];
@@ -184,6 +189,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
         messages.push(Message {
             kind,
             body: Body::default(),
+            typed_to: None,
             ..message(of, ME, API, Some(&messages[0]))
         });
     }
@@ -204,7 +210,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let book = store.book().await.expect("the store has a book");
     let last = MailBook {
         mark: mark(),
-        last: number(4),
+        last: number(5),
     };
     assert_eq!(book, Some(last), "the book has the last number");
 }

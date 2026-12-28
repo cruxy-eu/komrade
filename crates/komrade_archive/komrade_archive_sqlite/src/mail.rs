@@ -398,7 +398,7 @@ mod tests {
                 id: "a1b2c3d4".into(),
             },
             to: "tom".parse().unwrap(),
-            typed_to: "tom".to_owned(),
+            typed_to: Some("tom".to_owned()),
             kind: Kind::Note,
             subject: Subject::new("The port").unwrap(),
             body: Body::default(),

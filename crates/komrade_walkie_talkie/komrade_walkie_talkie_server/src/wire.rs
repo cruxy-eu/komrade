@@ -151,7 +151,7 @@ fn message_to(message: mail::Message) -> wire::Message {
         } => options.iter().map(MailText::new).collect(),
         mail::Kind::Question { options: None }
         | mail::Kind::Note
-        | mail::Kind::Answer
+        | mail::Kind::Answer { .. }
         | mail::Kind::Escalation => Vec::new(),
     };
     wire::Message {
@@ -177,7 +177,7 @@ fn kind_to(kind: &mail::Kind) -> wire::Kind {
     match kind {
         mail::Kind::Note => wire::Kind::Note,
         mail::Kind::Question { .. } => wire::Kind::Question,
-        mail::Kind::Answer => wire::Kind::Answer,
+        mail::Kind::Answer { .. } => wire::Kind::Answer,
         mail::Kind::Escalation => wire::Kind::Escalation,
     }
 }

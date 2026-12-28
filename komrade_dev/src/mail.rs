@@ -109,7 +109,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
             id: seed.session.into(),
         },
         to: to.clone(),
-        typed_to: seed.to.to_owned(),
+        typed_to: Some(seed.to.to_owned()),
         kind: (seed.kind)(),
         subject: Subject::new(seed.subject).expect("a subject"),
         body: Body::new(seed.body).expect("a body"),

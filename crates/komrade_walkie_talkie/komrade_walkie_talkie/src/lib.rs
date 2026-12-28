@@ -27,11 +27,14 @@ pub use events::{Moved, MovedKind, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
-pub use message::{Kind, Message, MessageSummary, Safehouse, SafehouseError, Writer};
+pub use message::{
+    Comes, Draft, Kind, Message, MessageSummary, NotInSafehouse, Safehouse, SafehouseError, Says,
+    Writer,
+};
 pub use requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
-    ReadSafehouse, Reference, Request, Says, SendError, SendMessage, Sent, Then, Whose,
+    ReadSafehouse, Reference, Request, SendError, SendMessage, Sent, Then, Whose,
 };
 pub use text::{
     Body, BodyError, Options, OptionsError, RequestId, RequestIdError, Subject, SubjectError,

@@ -8,7 +8,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Body, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
+    Body, Comes, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,8 @@ struct KeptMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<Vec<String>>,
     subject: String,
-    typed_to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    typed_to: Option<String>,
     in_reply_to: Option<MessageId>,
     sent_at: DateTime<Utc>,
 }
@@ -71,7 +72,9 @@ struct KeptMessage {
 enum KeptKind {
     Note,
     Question,
+    /// The first one, which closes its question.
     Answer,
+    LaterAnswer,
     Escalation,
 }
 
@@ -99,7 +102,12 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
     let (kind, options) = match &message.kind {
         Kind::Note => (KeptKind::Note, None),
         Kind::Question { options } => (KeptKind::Question, options.as_ref()),
-        Kind::Answer => (KeptKind::Answer, None),
+        Kind::Answer {
+            comes: Comes::First,
+        } => (KeptKind::Answer, None),
+        Kind::Answer {
+            comes: Comes::Later,
+        } => (KeptKind::LaterAnswer, None),
         Kind::Escalation => (KeptKind::Escalation, None),
     };
     let document = KeptMessage {
@@ -171,7 +179,12 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
         kind: match document.kind {
             KeptKind::Note => Kind::Note,
             KeptKind::Question => Kind::Question { options },
-            KeptKind::Answer => Kind::Answer,
+            KeptKind::Answer => Kind::Answer {
+                comes: Comes::First,
+            },
+            KeptKind::LaterAnswer => Kind::Answer {
+                comes: Comes::Later,
+            },
             KeptKind::Escalation => Kind::Escalation,
         },
         subject: Subject::new(&document.subject).map_err(not_a_message)?,
@@ -209,7 +222,7 @@ mod tests {
                 id: "a1b2c3d4".into(),
             },
             to: "tom".parse().unwrap(),
-            typed_to: "tom".to_owned(),
+            typed_to: Some("tom".to_owned()),
             kind: Kind::Question {
                 options: Some(Options::new(&["release/0.19", "main"]).unwrap()),
             },

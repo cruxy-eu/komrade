@@ -14,7 +14,7 @@ use crate::contracts::{
 };
 use crate::events::{Moved, MovedKind, WalkieTalkieEvent};
 use crate::mailbox::{Entry, Mailbox, Read, Wants};
-use crate::message::{Kind, Message, MessageSummary, Safehouse, Writer};
+use crate::message::{Draft, Kind, Message, MessageSummary, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MyMail, MyMailError, Only, Reaches, ReadError,
@@ -558,17 +558,17 @@ impl WalkieTalkie {
         if to == from {
             return Err(SendError::ToYourself { address: to });
         }
-        let answers = match &message.within {
+        let goes_on = match &message.within {
             None => None,
             Some(id) => {
                 let last = found.within.as_ref().and_then(|safehouse| {
                     let mut messages = safehouse.messages().rev();
-                    messages.find(|it| by == Writer::Me || it.concerns(&from))
+                    let last = messages.find(|it| by == Writer::Me || it.concerns(&from))?;
+                    Some((safehouse, last.id.clone()))
                 });
-                let last = last.ok_or_else(|| SendError::NoSuchSafehouse {
+                Some(last.ok_or_else(|| SendError::NoSuchSafehouse {
                     safehouse: id.clone(),
-                })?;
-                Some(last.id.clone())
+                })?)
             }
         };
         let mut mailbox = found.mailbox.unwrap_or_else(|| Mailbox::empty(to.clone()));
@@ -598,20 +598,23 @@ impl WalkieTalkie {
                 last: NonZeroU64::MIN,
             },
         };
-        let id = MessageId::new(book.mark.clone(), book.last);
-        let message = Message {
-            safehouse: (message.within).unwrap_or_else(|| SafehouseId::opened_by(&id)),
-            id,
+        let draft = Draft {
+            id: MessageId::new(book.mark.clone(), book.last),
             from,
             by: by.clone(),
             to,
-            typed_to: message.to,
-            kind: message.says.into(),
-            subject: message.subject,
+            typed_to: Some(message.to),
             body: message.body,
-            in_reply_to: answers,
             request: message.request,
             sent_at: now,
+        };
+        let message = match goes_on {
+            None => Safehouse::open(draft, message.says, message.subject),
+            Some((safehouse, last)) => safehouse
+                .go_on(&last, draft, message.says, message.subject)
+                .map_err(|error| SendError::NoSuchSafehouse {
+                    safehouse: error.safehouse,
+                })?,
         };
         mailbox.receive(Entry {
             message: message.id.clone(),
@@ -975,7 +978,7 @@ fn recipient(
 ///
 /// The recipient is not looked up again: a short form can mean somebody else by now, or nobody.
 fn is_the_same(before: &Message, message: &SendMessage) -> bool {
-    let is_to_the_same = before.typed_to == message.to
+    let is_to_the_same = before.typed_to.as_ref() == Some(&message.to)
         || message.to.parse().is_ok_and(|to: Address| before.to == to);
     let opened = SafehouseId::opened_by(&before.id);
     before.subject == message.subject
@@ -1003,7 +1006,7 @@ fn sent(message: &Message) -> Sent {
 
 fn wants(kind: &Kind) -> Wants {
     match kind {
-        Kind::Note | Kind::Answer => Wants::Nothing,
+        Kind::Note | Kind::Answer { .. } => Wants::Nothing,
         Kind::Question { .. } => Wants::AnAnswer,
         Kind::Escalation => Wants::Action,
     }
@@ -1018,7 +1021,7 @@ fn moved(message: &Message) -> Moved {
         kind: match message.kind {
             Kind::Note => MovedKind::Note,
             Kind::Question { .. } => MovedKind::Question,
-            Kind::Answer => MovedKind::Answer,
+            Kind::Answer { .. } => MovedKind::Answer,
             Kind::Escalation => MovedKind::Escalation,
         },
         at: message.sent_at,
@@ -1056,7 +1059,7 @@ fn characters_of(handed: &HandedMessage) -> usize {
         Kind::Question {
             options: Some(options),
         } => (options.iter().map(|it| AROUND_AN_OPTION + printed(it))).sum(),
-        Kind::Question { options: None } | Kind::Note | Kind::Answer | Kind::Escalation => 0,
+        Kind::Question { options: None } | Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();
     let names = message.from.to_string().len() + message.to.to_string().len();
