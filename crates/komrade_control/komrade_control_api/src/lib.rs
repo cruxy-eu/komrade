@@ -14,6 +14,7 @@
 //! | [`RequestError`] | Why a request got neither the answer nor the error of its operation. |
 //! | [`StreamMessage`], [`Snapshot`], [`Change`] | The live stream of a feature, and of each of its subjects. |
 //! | [`Subject`], [`SUBJECT_NOT_KNOWN`] | One kind of thing of a feature that a client looks at closely, with what names it and its own live state. |
+//! | [`ByteSubject`], [`FollowerMessage`], [`AttachMessage`] | One kind of thing of a feature that a client reads bytes from and writes bytes to, and what travels next to the bytes. |
 //! | [`Revision`], [`RunId`] | Which state of a feature someone saw, and the run of the daemon that gave it. |
 //!
 //! # Over the network
@@ -23,8 +24,9 @@
 //! | `POST /api/<feature>/operations` with an [`OperationRequest`] | `200` with the answer, `422` with the error of the operation, `400` or `501` with a [`RequestError`]. |
 //! | `GET /api/<feature>/stream`, a WebSocket | A [`StreamMessage`] per text frame. `501` with a [`RequestError`] for a feature that is not mounted. |
 //! | `GET /api/<feature>/subjects/<kind>/stream?<name>`, a WebSocket | A [`StreamMessage`] per text frame, of the [`Subject`] that the query names. `501` with a [`RequestError`] for a kind that is not served, `400` for a query that is no name of the kind, and a close frame with [`SUBJECT_NOT_KNOWN`] for a subject that the feature does not know. |
+//! | `GET /api/<feature>/subjects/<kind>/bytes?<name>`, a WebSocket | The bytes of the [`ByteSubject`] that the query names, as binary frames both ways, with a [`FollowerMessage`] or an [`AttachMessage`] per text frame. It is refused, and ends for a subject that is not known, as the stream of a [`Subject`] is. |
 //!
-//! Every body and every frame is the JSON form of a type of this crate, or of a feature's `api` crate.
+//! Every body and every text frame is the JSON form of a type of this crate, or of a feature's `api` crate.
 //! The name of a subject is the one thing that travels in a URL: it is the form that `serde_urlencoded` gives it.
 //!
 //! ```
@@ -76,12 +78,14 @@
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 
+mod bytes;
 mod operation;
 mod request;
 mod revision;
 mod stream;
 mod subject;
 
+pub use bytes::{AttachMessage, BYTES_PER_FRAME, ByteSubject, FollowerMessage};
 pub use operation::{AnyOperation, Feature, Operation, OperationRequest, RequestedOperation};
 pub use request::RequestError;
 pub use revision::{Revision, RunId, RunIdError};

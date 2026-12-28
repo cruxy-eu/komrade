@@ -12,8 +12,9 @@ use crate::configuration::PingInterval;
 ///
 /// A connection can go silent without closing: the network of its client dropped, or its laptop sleeps.
 /// So the server pings the follower at an interval, and a follower that is there answers every ping.
-/// A follower that sent nothing between one ping and the next has gone silent,
+/// A follower that sent nothing between one ping and the next, and is not seen reading either, has gone silent,
 /// and so has one that takes no message for as long as an interval.
+/// A follower that the server itself holds back cannot be heard, and is not taken for silent.
 #[derive(Debug)]
 pub(crate) struct Liveness {
     interval: Duration,
@@ -22,6 +23,8 @@ pub(crate) struct Liveness {
     pinged_at: Option<Duration>,
     /// When the follower sent something last, or when its stream opened.
     heard_at: Duration,
+    /// Whether the server reads nothing from the follower now, because something else has to take what it sent first.
+    held_back: bool,
 }
 
 /// What the server does when a ping is due.
@@ -41,6 +44,7 @@ impl Liveness {
             next_ping: interval.span(),
             pinged_at: None,
             heard_at: Duration::ZERO,
+            held_back: false,
         }
     }
 
@@ -50,16 +54,29 @@ impl Liveness {
     }
 
     /// The follower sent something at `now`: the answer to a ping, or anything else.
+    /// The server reads on from here.
     pub(crate) const fn heard(&mut self, now: Duration) {
         self.heard_at = now;
+        self.held_back = false;
+    }
+
+    /// The follower read at `now`: it made room for a frame that had to wait for that.
+    /// The answer to a ping comes late from one that reads slowly, because the ping waits behind what was sent before.
+    pub(crate) const fn read(&mut self, now: Duration) {
+        self.heard_at = now;
+    }
+
+    /// The server reads nothing more from the follower until it [heard](Self::heard) it again.
+    pub(crate) const fn hold_back(&mut self) {
+        self.held_back = true;
     }
 
     /// A ping is due, and the server gets to it at `now`.
     pub(crate) fn due(&mut self, now: Duration) -> PingDue {
-        if self
+        let unanswered = self
             .pinged_at
-            .is_some_and(|pinged_at| self.heard_at < pinged_at)
-        {
+            .is_some_and(|pinged_at| self.heard_at < pinged_at);
+        if unanswered && !self.held_back {
             return PingDue::Silent;
         }
         self.pinged_at = Some(now);
@@ -114,5 +131,44 @@ mod tests {
         liveness.heard(first + INTERVAL / 2);
 
         assert_eq!(liveness.due(first + INTERVAL), PingDue::Ping);
+    }
+
+    #[test]
+    fn a_follower_that_is_held_back_is_not_silent_until_the_server_reads_on() {
+        let mut liveness = liveness();
+        let first = INTERVAL;
+        liveness.hold_back();
+        assert_eq!(liveness.due(first), PingDue::Ping);
+        assert_eq!(liveness.due(first + INTERVAL), PingDue::Ping);
+
+        liveness.heard(first + INTERVAL);
+
+        assert_eq!(liveness.due(first + INTERVAL * 2), PingDue::Ping);
+        assert_eq!(liveness.due(first + INTERVAL * 3), PingDue::Silent);
+    }
+
+    #[test]
+    fn a_follower_that_reads_slowly_is_there_before_it_answers_a_ping() {
+        let mut liveness = liveness();
+        let first = INTERVAL;
+        assert_eq!(liveness.due(first), PingDue::Ping);
+
+        liveness.read(first + INTERVAL / 2);
+
+        assert_eq!(liveness.due(first + INTERVAL), PingDue::Ping);
+        assert_eq!(liveness.due(first + INTERVAL * 2), PingDue::Silent);
+    }
+
+    #[test]
+    fn a_follower_that_reads_while_it_is_held_back_stays_held_back() {
+        let mut liveness = liveness();
+        let first = INTERVAL;
+        liveness.hold_back();
+        assert_eq!(liveness.due(first), PingDue::Ping);
+
+        liveness.read(first);
+
+        assert_eq!(liveness.due(first + INTERVAL), PingDue::Ping);
+        assert_eq!(liveness.due(first + INTERVAL * 2), PingDue::Ping);
     }
 }

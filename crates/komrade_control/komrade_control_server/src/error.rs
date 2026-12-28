@@ -45,6 +45,23 @@ pub enum SubjectSnapshotError {
     Unavailable,
 }
 
+/// Why a feature did not [attach](crate::ByteSubjectServer::attach) a follower to the bytes of one subject.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AttachError<E> {
+    /// The feature does not know the subject.
+    /// The server ends the stream with a close frame that says so.
+    #[error("the feature does not know the subject")]
+    NotKnown,
+    /// The feature knows the subject, which has no bytes any more.
+    /// The follower gets `end`, as it does when that happens while it is attached.
+    #[error("the subject has no bytes any more")]
+    Ended { end: E },
+    /// The attach failed, and `reason` says why.
+    /// The server ends the stream with `1011 Internal Error`, and logs the reason.
+    #[error("the feature cannot attach to the subject: {reason}")]
+    Unavailable { reason: String },
+}
+
 /// Why a feature gave no [snapshot](crate::FeatureServer::snapshot) of its live state.
 ///
 /// The server ends the stream with `1011 Internal Error`, and logs what caused it.

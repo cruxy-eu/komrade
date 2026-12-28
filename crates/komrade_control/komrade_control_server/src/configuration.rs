@@ -35,7 +35,15 @@ pub struct ControlServerConfiguration {
     /// How often the server pings every follower, to learn whether it is still there.
     /// A follower that answered no ping since the one before, or that takes no message for as long, has gone silent:
     /// the server ends its stream, and it no longer counts.
+    /// A follower of bytes that was told why its stream ended has as long to close the connection.
     pub ping_interval: PingInterval,
+    /// Default: 15 seconds.
+    ///
+    /// How long a new follower of the bytes of a subject may take to say its view,
+    /// and how long the feature may take after that to [attach](crate::ByteSubjectServer::attach) it.
+    /// Nothing is read from the follower while it is attached, so this is also how long an attach that hangs can
+    /// outlive a follower that went away.
+    pub attach_timeout: Duration,
     /// Default: 5 seconds.
     ///
     /// How long [`stop`](crate::ControlServer::stop) waits for the requests that are being answered.
@@ -48,6 +56,7 @@ impl Default for ControlServerConfiguration {
             backlog: StreamBacklog::DEFAULT,
             request_limit: RequestSizeLimit::DEFAULT,
             ping_interval: PingInterval::DEFAULT,
+            attach_timeout: Duration::from_secs(15),
             stop_timeout: Duration::from_secs(5),
         }
     }

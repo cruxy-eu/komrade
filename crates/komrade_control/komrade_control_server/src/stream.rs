@@ -4,6 +4,8 @@
 use std::convert::Infallible;
 use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, close_code};
@@ -26,16 +28,17 @@ use crate::{FeatureServer, PingInterval, StreamBacklog, SubjectServer, SubjectSn
 pub(crate) struct StreamContext {
     pub(crate) backlog: StreamBacklog,
     pub(crate) ping_interval: PingInterval,
+    pub(crate) attach_timeout: Duration,
     pub(crate) stopping: watch::Receiver<bool>,
     /// How many streams are open, so a stop knows when the last one ended.
     pub(crate) open: Arc<watch::Sender<usize>>,
 }
 
 /// One open stream, which counts while it lives.
-struct Open(Arc<watch::Sender<usize>>);
+pub(crate) struct Open(Arc<watch::Sender<usize>>);
 
 impl Open {
-    fn new(open: &Arc<watch::Sender<usize>>) -> Self {
+    pub(crate) fn new(open: &Arc<watch::Sender<usize>>) -> Self {
         open.send_modify(|open| *open += 1);
         Self(Arc::clone(open))
     }
@@ -63,9 +66,15 @@ pub(crate) enum End {
     NotKnown,
     /// A message has no JSON form.
     Unwritable,
+    /// The subject has no more bytes, and this is the message that tells the follower why.
+    Ended(String),
+    /// The feature attached nothing for the follower of the bytes of a subject.
+    NotAttached,
+    /// The follower sent what the server cannot read.
+    Unreadable,
 }
 
-type Sender = SplitSink<WebSocket, Message>;
+pub(crate) type Sender = SplitSink<WebSocket, Message>;
 
 /// The live state that one stream carries: the one of a feature, or the one of one of its subjects.
 pub(crate) trait Followed: Send + Sync {
@@ -216,7 +225,9 @@ impl<L: Followed> Stream<'_, L> {
                 },
                 () = &mut ping_due => {
                     match self.liveness.due(self.opened.elapsed()) {
-                        PingDue::Ping => self.deliver(sender, Message::Ping(Bytes::new())).await?,
+                        PingDue::Ping => {
+                            deliver(sender, Message::Ping(Bytes::new()), self.liveness.taking_time()).await?;
+                        }
                         PingDue::Silent => return Err(End::Silent),
                     }
                     ping_due.set(tokio::time::sleep_until(self.opened + self.liveness.next_ping()));
@@ -253,22 +264,45 @@ impl<L: Followed> Stream<'_, L> {
             tracing::error!(feature = L::FEATURE, subject = L::SUBJECT, %error, "a message of the live stream has no JSON form");
             End::Unwritable
         })?;
-        self.deliver(sender, Message::Text(text.into())).await
+        deliver(
+            sender,
+            Message::Text(text.into()),
+            self.liveness.taking_time(),
+        )
+        .await?;
+        Ok(())
     }
+}
 
-    /// Sends one frame to a follower that takes it within an interval of the pings.
-    /// One that reads nothing any more would hold the stream up for as long as its connection stays.
-    async fn deliver(&self, sender: &mut Sender, frame: Message) -> Result<(), End> {
-        tokio::select! {
-            biased;
-            sent = sender.send(frame) => sent.map_err(|_| End::Client),
-            () = tokio::time::sleep(self.liveness.taking_time()) => Err(End::Silent),
-        }
+/// How a follower took one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Taken {
+    /// The connection had room for it, which says nothing about the follower.
+    AtOnce,
+    /// The connection was full, and the follower read until there was room.
+    AfterWaiting,
+}
+
+/// Sends one frame to a follower that takes it `within` that time.
+/// One that reads nothing any more would hold the stream up for as long as its connection stays.
+pub(crate) async fn deliver(
+    sender: &mut Sender,
+    frame: Message,
+    within: Duration,
+) -> Result<Taken, End> {
+    let mut sending = pin!(sender.send(frame));
+    if let Poll::Ready(sent) = futures::poll!(&mut sending) {
+        return sent.map(|()| Taken::AtOnce).map_err(|_| End::Client);
+    }
+    tokio::select! {
+        biased;
+        sent = sending => sent.map(|()| Taken::AfterWaiting).map_err(|_| End::Client),
+        () = tokio::time::sleep(within) => Err(End::Silent),
     }
 }
 
 /// Closes the stream, with a close frame that says why when the server ends it.
-async fn close(mut sender: Sender, end: End) {
+pub(crate) async fn close(mut sender: Sender, end: End) {
     let frame = |code, reason: &str| {
         Some(CloseFrame {
             code,
@@ -286,6 +320,15 @@ async fn close(mut sender: Sender, end: End) {
             "the feature cannot give a snapshot of its live state",
         ),
         End::NotKnown => frame(SUBJECT_NOT_KNOWN, "the feature does not know the subject"),
+        End::Ended(_) => frame(close_code::NORMAL, "the subject has no more bytes"),
+        End::NotAttached => frame(
+            close_code::ERROR,
+            "the feature cannot attach to the subject",
+        ),
+        End::Unreadable => frame(
+            close_code::PROTOCOL,
+            "the daemon cannot read what the client sent",
+        ),
         End::Unwritable => frame(
             close_code::ERROR,
             "a message of the live stream has no JSON form",

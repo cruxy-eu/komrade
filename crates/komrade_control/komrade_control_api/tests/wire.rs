@@ -7,8 +7,9 @@
 use std::collections::BTreeSet;
 
 use komrade_control_api::{
-    AnyOperation, Change, Feature, Operation, OperationRequest, RequestError, RequestedOperation,
-    Revision, RunId, SUBJECT_NOT_KNOWN, Snapshot, StreamMessage, Subject,
+    AnyOperation, AttachMessage, Change, Feature, FollowerMessage, Operation, OperationRequest,
+    RequestError, RequestedOperation, Revision, RunId, SUBJECT_NOT_KNOWN, Snapshot, StreamMessage,
+    Subject,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -499,5 +500,48 @@ mod subjects {
     fn a_subject_that_is_not_known_closes_with_a_code_of_the_application() {
         assert_eq!(SUBJECT_NOT_KNOWN, 4404);
         assert!((4000..5000).contains(&SUBJECT_NOT_KNOWN));
+    }
+}
+
+mod bytes {
+    use super::*;
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Paper {
+        columns: u16,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "reason", rename_all = "kebab-case")]
+    enum LineEnd {
+        SwitchedOff,
+    }
+
+    #[test]
+    fn a_follower_says_how_it_looks_at_the_subject() {
+        let json = json!({ "message": "view", "view": { "columns": 80 } });
+        let message = FollowerMessage::View {
+            view: Paper { columns: 80 },
+        };
+
+        assert_eq!(serde_json::to_value(&message).expect("a form"), json);
+        assert_eq!(
+            serde_json::from_value::<FollowerMessage<Paper>>(json).expect("a message"),
+            message
+        );
+    }
+
+    #[test]
+    fn the_end_of_the_bytes_says_why() {
+        let json = json!({ "message": "ended", "end": { "reason": "switched-off" } });
+        let message = AttachMessage::Ended {
+            end: LineEnd::SwitchedOff,
+        };
+
+        assert_eq!(serde_json::to_value(&message).expect("a form"), json);
+        assert_eq!(
+            serde_json::from_value::<AttachMessage<LineEnd>>(json).expect("a message"),
+            message
+        );
     }
 }
