@@ -1,7 +1,9 @@
 //! The worktrees of a machine, over repositories in a temporary directory.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::{self, Permissions};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,7 @@ use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
     FoundBareClone, FoundWorktree, HeadAt, IfWorkIsLost, MadeWorktree, MakeCloneError,
     MakeWorktreeError, Nested, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError,
-    Taken, WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    Taken, WorkAt, WorkToLose, WorktreeIndex, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_git::GitCheckouts;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -2770,4 +2772,177 @@ async fn what_git_lists_without_its_git_link_stays_while_files_are_left_there() 
 
     assert!(left.join("mine").exists());
     assert!(!empty.exists() && !whole.exists());
+}
+
+/// The clone at `from`, moved to `to`. The system may still tell of what was written to an index before it is watched, and
+/// names it by where it was then: a watch at `to` hears of nothing but what is written from now on.
+fn moved(from: &Path, to: PathBuf) -> PathBuf {
+    fs::rename(from, &to).expect("moved");
+    to
+}
+
+/// Fails when the index is not told to have changed.
+async fn is_told(index: &mut impl WorktreeIndex) {
+    let told = tokio::time::timeout(Duration::from_secs(60), index.changed()).await;
+    told.expect("the index changed");
+}
+
+#[tokio::test]
+async fn the_files_of_a_worktree_are_those_in_its_index_and_a_link_is_one_of_them() {
+    let machine = Machine::new();
+    let main = machine.at("main");
+    fs::create_dir_all(main.join("src")).expect("a directory");
+    for path in [".gitignore", "src/lib.rs", "out.log", "not-added"] {
+        fs::write(main.join(path), "*.log\n").expect("written");
+    }
+    symlink("/etc", main.join("elsewhere")).expect("a link");
+    git(&main, &["add", ".gitignore", "src", "elsewhere"]);
+    let main = moved(&main, machine.at("moved"));
+
+    let mut index = GitCheckouts.index(&main).await.expect("opened");
+    let before = index.files().await.expect("read");
+    git(&main, &["add", "not-added"]);
+    is_told(&mut index).await;
+    let after = index.files().await.expect("read");
+    let nowhere = GitCheckouts.index(&machine.project).await;
+
+    assert_eq!(before.paths, [".gitignore", "elsewhere", "src/lib.rs"]);
+    assert_eq!(before.left_out, 0);
+    assert_eq!(
+        after.paths,
+        [".gitignore", "elsewhere", "not-added", "src/lib.rs"]
+    );
+    assert!(nowhere.is_err());
+}
+
+#[tokio::test]
+async fn the_index_of_a_linked_worktree_is_its_own() {
+    let machine = Machine::new();
+    let main = machine.at("main");
+    git(&main, &["worktree", "add", "--quiet", "../authz"]);
+    let authz = machine.at("authz");
+    // The index of the worktree is in the git directory of the clone.
+    let main = moved(&main, machine.at("moved"));
+    git(&main, &["worktree", "repair"]);
+    let mut index = GitCheckouts.index(&authz).await.expect("opened");
+
+    fs::write(authz.join("new.rs"), "").expect("written");
+    git(&authz, &["add", "new.rs"]);
+    is_told(&mut index).await;
+
+    let files = index.files().await.expect("read");
+    assert_eq!(files.paths, ["new.rs"]);
+}
+
+#[tokio::test]
+async fn an_index_that_is_broken_or_missing_is_not_one_without_files() {
+    let machine = Machine::new();
+    let main = machine.at("main");
+    fs::write(main.join("kept.rs"), "").expect("written");
+    git(&main, &["add", "kept.rs"]);
+    let main = moved(&main, machine.at("moved"));
+    let index_file = main.join(".git/index");
+    let whole = fs::read(&index_file).expect("read");
+    let mut index = GitCheckouts.index(&main).await.expect("opened");
+
+    // Where it was cut off decides whether git notices, or lists a name that no file has, or even the right one.
+    let mut broken = Vec::new();
+    for end in [whole.len() / 4, whole.len() / 2, whole.len() - 1] {
+        fs::write(&index_file, &whole[..end]).expect("written");
+        broken.push(index.files().await);
+    }
+    fs::remove_file(&index_file).expect("removed");
+    let missing = index.files().await;
+    is_told(&mut index).await;
+    drop(index);
+    let main = moved(&main, machine.at("moved-again"));
+    let mut index = GitCheckouts.index(&main).await.expect("opened");
+    let still_missing = index.files().await;
+    let back = main.join(".git/index.lock");
+    fs::write(&back, &whole).expect("written");
+    fs::rename(&back, main.join(".git/index")).expect("renamed");
+    is_told(&mut index).await;
+
+    assert!(broken.iter().all(Result::is_err), "{broken:?}");
+    assert!(missing.is_err(), "{missing:?}");
+    assert!(still_missing.is_err(), "{still_missing:?}");
+    assert_eq!(index.files().await.expect("read").paths, ["kept.rs"]);
+}
+
+#[tokio::test]
+async fn an_index_that_git_writes_without_a_checksum_is_whole_until_it_is_cut_off() {
+    let machine = Machine::new();
+    for setting in ["index.skipHash", "feature.manyFiles"] {
+        let clone = machine.at(setting);
+        git(&machine.project, &["init", "--quiet", setting]);
+        git(&clone, &["config", setting, "true"]);
+        fs::write(clone.join("kept.rs"), "").expect("written");
+        git(&clone, &["add", "kept.rs"]);
+        let index_file = clone.join(".git/index");
+        let whole = fs::read(&index_file).expect("read");
+        assert!(whole.ends_with(&[0; 20]), "{setting} leaves it out");
+
+        let mut index = GitCheckouts.index(&clone).await.expect("opened");
+        let files = index.files().await.expect("read");
+        fs::write(&index_file, &whole[..whole.len() / 2]).expect("written");
+        let broken = index.files().await;
+
+        assert_eq!(files.paths, ["kept.rs"], "{setting}");
+        assert!(broken.is_err(), "{setting}: {broken:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_files_of_a_repository_with_another_hash_are_listed() {
+    let machine = Machine::new();
+    let init = ["init", "--quiet", "--object-format=sha256", "sha256"];
+    git(&machine.project, &init);
+    let clone = machine.at("sha256");
+    fs::write(clone.join("kept.rs"), "").expect("written");
+    git(&clone, &["add", "kept.rs"]);
+
+    let mut index = GitCheckouts.index(&clone).await.expect("opened");
+    let files = index.files().await.expect("read");
+
+    assert_eq!(files.paths, ["kept.rs"]);
+}
+
+#[tokio::test]
+async fn a_split_or_a_sparse_index_and_a_name_that_is_no_text_leave_the_other_files_listed() {
+    let machine = Machine::new();
+    let main = machine.at("main");
+    for directory in ["docs", "src"] {
+        fs::create_dir_all(main.join(directory)).expect("a directory");
+        fs::write(main.join(directory).join("one"), "one").expect("written");
+    }
+    git(&main, &["add", "docs", "src"]);
+    git(&main, &["commit", "--quiet", "-m", "two files"]);
+    let mut index = GitCheckouts.index(&main).await.expect("opened");
+
+    git(
+        &main,
+        &["sparse-checkout", "set", "--cone", "--sparse-index", "src"],
+    );
+    assert!(!main.join("docs").exists());
+    let sparse = index.files().await.expect("read");
+    git(&main, &["sparse-checkout", "disable"]);
+    git(&main, &["update-index", "--split-index"]);
+    let split = index.files().await.expect("read");
+    // Not every disk takes such a name, and git's index does.
+    let blob = git(&main, &["hash-object", "src/one"]);
+    let entry = [format!("100644,{blob},src/").as_bytes(), b"\xff.rs"].concat();
+    let added = Command::new("git")
+        .arg("-C")
+        .arg(&main)
+        .args(["update-index", "--add", "--cacheinfo"])
+        .arg(OsStr::from_bytes(&entry))
+        .status();
+    assert!(added.expect("git runs").success());
+    let no_text = index.files().await.expect("read");
+
+    let both = ["docs/one", "src/one"];
+    assert_eq!(sparse.paths, both, "git tracks what is not checked out");
+    assert_eq!(split.paths, both);
+    assert_eq!(no_text.paths, both);
+    assert_eq!(no_text.left_out, 1);
 }

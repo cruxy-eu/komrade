@@ -7,6 +7,7 @@
 //!   removed when it is told to lose them. A whole clone goes only when that is asked for by itself, and what is lost
 //!   with it was named too.
 //! - **It cleans build directories**: those that git ignores, and has no file in.
+//! - **It says which files git tracks in a worktree**, from its index, which it watches while somebody holds a [`GitIndex`].
 //!
 //! # IO
 //!
@@ -17,6 +18,7 @@ mod build_directories;
 mod checked_out;
 mod cloning;
 mod cut_off;
+mod index;
 mod nested;
 mod partial;
 mod taking_back;
@@ -37,11 +39,13 @@ use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
     CloneToRemove, FetchBranchError, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt,
     IfWorkIsLost, LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError,
-    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, WorkAt, WorkToLose,
-    WorktreeKind, WorktreeToMake, WorktreeToRemove,
+    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, TrackedFilesError,
+    WorkAt, WorkToLose, WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::checked_out::checked_out_in;
+pub use crate::index::GitIndex;
+
 use crate::cut_off::{AtWork, Begun, CutOff, Gone, NotAdded, real, remove_all_but_its_link};
 use crate::nested::{first_not_named, read_nested, search};
 use crate::worktrees_elsewhere::worktrees_elsewhere;
@@ -51,6 +55,12 @@ use crate::worktrees_elsewhere::worktrees_elsewhere;
 pub struct GitCheckouts;
 
 impl Checkouts for GitCheckouts {
+    type Index = GitIndex;
+
+    async fn index(&self, path: &Path) -> Result<GitIndex, TrackedFilesError> {
+        GitIndex::open(path).await
+    }
+
     async fn find(&self, directory: &Path, projects: &[PathBuf]) -> FoundCheckouts {
         let (root, projects) = (directory.to_path_buf(), projects.to_vec());
         tokio::task::spawn_blocking(move || find(&root, &projects))
@@ -1018,7 +1028,7 @@ fn remove(
     none_came()?;
     let was_whole = cut_off.is_none();
     let begun = cut_off
-        .map_or_else(|| CutOff::begin_removal(&clone, path), Ok)
+        .map_or_else(|| CutOff::begin_removal(path), Ok)
         .map_err(|error| not_removed(path, error))?;
     let looked_again = || {
         if was_whole && if_work_is_lost == IfWorkIsLost::Refuse {

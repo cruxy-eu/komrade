@@ -220,8 +220,60 @@ pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> 
     Ok(commits)
 }
 
+/// Every file that git tracks in the worktree at `path`, by its path below it, as its index has them. A symbolic link is
+/// one, and a submodule is none. One in a conflict is there more than once. One that a sparse checkout leaves out is
+/// there too.
+///
+/// It fails when git cannot read the index, and in two cases that git itself does not tell: when there is none, of which
+/// it says that it tracks nothing, and when it was cut off, of which it lists what is left with names that no file has.
+pub fn tracked(path: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let asked = ["rev-parse", "--show-object-format", "--absolute-git-dir"];
+    let output = output_in(path, &asked)?;
+    let output = output.strip_suffix(b"\n").unwrap_or(&output);
+    let format_ends = output.iter().position(|byte| *byte == b'\n');
+    let (format, directory) = output.split_at(format_ends.unwrap_or(output.len()));
+    let directory = directory.strip_prefix(b"\n").unwrap_or(directory);
+    let index = Path::new(OsStr::from_bytes(directory)).join("index");
+    let read = std::fs::read(&index).map_err(|error| {
+        GitError::Other(format!("no index is read at {}: {error}", index.display()))
+    })?;
+    // The backend knows no other hash, so an index with one is taken as git reads it.
+    if format == b"sha1" && !has_its_checksum(&read) {
+        return Err(GitError::Other(format!(
+            "the index at {} is broken: its checksum is another one",
+            index.display()
+        )));
+    }
+    let index = output_in(path, &["ls-files", "--stage", "-z"])?;
+    let entries = index.split(|byte| *byte == 0);
+    let files = entries.filter(|entry| !entry.starts_with(b"160000 "));
+    let paths = files.filter_map(|entry| {
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        Some(PathBuf::from(OsStr::from_bytes(entry.get(tab + 1..)?)))
+    });
+    Ok(paths.collect())
+}
+
+/// Whether `index` ends with the checksum of the rest of it. git writes it and compares it in `git fsck` alone. With
+/// `index.skipHash` it writes zeros in its place.
+fn has_its_checksum(index: &[u8]) -> bool {
+    let kind = gix::hash::Kind::Sha1;
+    let Some(end) = index.len().checked_sub(kind.len_in_bytes()) else {
+        return false;
+    };
+    let (content, checksum) = index.split_at(end);
+    if checksum.iter().all(|byte| *byte == 0) {
+        return true;
+    }
+    let mut hasher = gix::hash::hasher(kind);
+    hasher.update(content);
+    hasher
+        .try_finalize()
+        .is_ok_and(|of_content| of_content.as_slice() == checksum)
+}
+
 /// The git directory of the checkout at `path`, with no symbolic link in it.
-fn git_directory_of(path: &Path) -> Result<PathBuf, GitError> {
+pub(crate) fn git_directory_of(path: &Path) -> Result<PathBuf, GitError> {
     let output = output_in(path, &["rev-parse", "--absolute-git-dir"])?;
     let directory = output.strip_suffix(b"\n").unwrap_or(&output);
     Ok(PathBuf::from(OsStr::from_bytes(directory)))

@@ -315,6 +315,14 @@ pub(crate) fn directories(measured: Vec<core::BuildDirectory>) -> Vec<api::Build
     each.collect()
 }
 
+/// What was read of the files of a worktree.
+pub(crate) fn files(read: Result<core::TrackedFiles, core::TrackedFilesError>) -> api::FileList {
+    match read {
+        Ok(core::TrackedFiles { paths, left_out }) => api::FileList::Listed { paths, left_out },
+        Err(core::TrackedFilesError { reason }) => api::FileList::Unavailable { reason },
+    }
+}
+
 /// `path` for somebody to read, with a mark for what is no text in it.
 pub(crate) fn readable(path: &Path) -> PathBuf {
     path.to_string_lossy().into_owned().into()

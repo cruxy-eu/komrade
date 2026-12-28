@@ -210,8 +210,16 @@ impl Sizes {
     }
 }
 
+/// Every worktree in `tree`, also those in no project.
+pub(crate) fn every_worktree_in(tree: &Tree) -> BTreeSet<PathBuf> {
+    let projects = tree.projects.iter();
+    let in_projects = projects.flat_map(|project| worktrees_in(&project.contents));
+    let outside = tree.outside.iter().map(|it| it.worktree.path.clone());
+    in_projects.chain(outside).collect()
+}
+
 /// The worktrees in `contents`, of a workspace and discovered.
-pub(crate) fn worktrees_in(contents: &Contents) -> BTreeSet<PathBuf> {
+fn worktrees_in(contents: &Contents) -> BTreeSet<PathBuf> {
     let mut worktrees = BTreeSet::new();
     let mut rest = vec![contents];
     while let Some(contents) = rest.pop() {

@@ -27,10 +27,10 @@ use komrade_workspaces::{
 use komrade_workspaces_client::{
     AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, AskForge, BuildDirectoriesIn,
     BuildDirectoriesStream, BuildSizes, CleanBuildDirectories, CleanBuildDirectoriesError, Consent,
-    EndWorkspaceError, ForgetWorkspace, MergedAt, MergedWorktree, Placement, ProjectStatus,
-    Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RenameWorkspace,
-    SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeSearch, UnfinishedWork,
-    WorkToLose, Workspace, WorkspacesClient, WorktreeKind,
+    EndWorkspaceError, FileList, FilesIn, ForgetWorkspace, MergedAt, MergedWorktree, Placement,
+    ProjectStatus, Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
+    RenameWorkspace, SessionThere, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeSearch,
+    UnfinishedWork, WorkToLose, Workspace, WorkspacesClient, WorktreeFilesStream, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -59,6 +59,8 @@ struct Disk {
     tries: Mutex<usize>,
     /// How often build directories were measured.
     measured: Mutex<usize>,
+    /// How often the files of a worktree were read anew.
+    indexes_opened: Mutex<usize>,
     /// Says that a clone was asked for.
     clone_asked: Notify,
     /// Says that a search looked in a directory.
@@ -88,6 +90,13 @@ fn of_the_platform(path: &str, branch: &str, kind: core::WorktreeKind) -> FoundW
 }
 
 impl Checkouts for Disk {
+    type Index = core::MemoryIndex;
+
+    async fn index(&self, path: &Path) -> Result<core::MemoryIndex, core::TrackedFilesError> {
+        *held(&self.indexes_opened) += 1;
+        self.checkouts.index(path).await
+    }
+
     async fn find(&self, directory: &Path, projects: &[PathBuf]) -> FoundCheckouts {
         assert!(
             !self.is_broken.load(Ordering::SeqCst),
@@ -410,6 +419,7 @@ impl Daemon {
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
         plane.mount_subject(workspaces.clone()).expect("mounted");
+        plane.mount_subject(workspaces.files()).expect("mounted");
         let server = ControlServer::start(plane, UnixListener::bind(&socket).expect("bound"));
         let control =
             ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
@@ -1543,6 +1553,50 @@ async fn build_directories_are_measured_while_somebody_looks_and_again_once_they
         .await
         .expect("followed");
     let ended = unknown.next().await.expect_err("no such project");
+    assert!(matches!(*ended, SubjectStreamError::NotKnown));
+}
+
+/// The files of a worktree once they are listed at `paths`.
+async fn files_once(stream: &mut WorktreeFilesStream, files: &mut FileList, paths: &[&str]) {
+    let becomes_it = async {
+        while !matches!(files, FileList::Listed { paths: now, left_out: 0 } if now == paths) {
+            match stream.next().await.expect("the stream goes on") {
+                StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                    *files = snapshot.state;
+                }
+                StreamMessage::Change(change) => files.apply(change.change),
+            }
+        }
+    };
+    let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_it).await;
+    assert!(in_time.is_ok(), "the files are something else: {files:?}");
+}
+
+#[tokio::test]
+async fn the_files_of_a_worktree_are_read_while_somebody_looks_and_again_when_git_writes_them() {
+    let main = Path::new("/git/kp/main");
+    let machine = Machine::default();
+    let track = |daemon: &Daemon, paths: &[&str]| {
+        let checkouts = &daemon.machine.disk.checkouts;
+        checkouts.track(main, paths.iter().map(PathBuf::from));
+    };
+    let daemon = Daemon::of_kp(machine).await;
+    track(&daemon, &["src/lib.rs", "Cargo.toml"]);
+    let of = |path: &Path| FilesIn { path: path.into() };
+
+    let while_nobody_looked = *held(&daemon.machine.disk.indexes_opened);
+    let followed = daemon.client.follow_worktree_files(&of(main)).await;
+    let mut stream = followed.expect("followed");
+    let mut files = FileList::default();
+    files_once(&mut stream, &mut files, &["Cargo.toml", "src/lib.rs"]).await;
+    track(&daemon, &["src/api.rs", "src/lib.rs"]);
+    files_once(&mut stream, &mut files, &["src/api.rs", "src/lib.rs"]).await;
+
+    assert_eq!(while_nobody_looked, 0);
+    let elsewhere = of(Path::new("/etc"));
+    let followed = daemon.client.follow_worktree_files(&elsewhere).await;
+    let mut unknown = followed.expect("followed");
+    let ended = unknown.next().await.expect_err("no worktree");
     assert!(matches!(*ended, SubjectStreamError::NotKnown));
 }
 
