@@ -1033,16 +1033,21 @@ fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -
         .into_any_element()
 }
 
-/// A session of a tile: its name, what it is about, how it stands, and since when.
-fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
-    let quiet = |text: String| div().flex_none().child(text);
-    let colour = |tone| match tone {
+/// The colour of the word that says how a session stands.
+pub(super) fn colour_of(tone: Tone, theme: &Theme) -> Hsla {
+    match tone {
         Tone::Sign(Sign::Blocked | Sign::Failed) | Tone::Lost => theme.red,
         Tone::Sign(Sign::Waits) => theme.blue,
         Tone::Sign(Sign::Done) => theme.green,
         Tone::Sign(Sign::Works) => theme.orange,
         Tone::Quiet => theme.muted,
-    };
+    }
+}
+
+/// A session of a tile: its name, what it is about, how it stands, and since when.
+fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
+    let quiet = |text: String| div().flex_none().child(text);
+    let colour = |tone| colour_of(tone, theme);
     let says = session.stands.and_then(|it| Some((it.says?, it.tone)));
     let since = session.stands.and_then(|it| it.since);
     let icon = Icon::Session.in_colour(theme.muted).into_any_element();

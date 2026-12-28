@@ -440,6 +440,27 @@ It has no key.
   *Assumed*: it goes at once, and the keys go where they go when I close a tab.
   When the session does not end, its tab comes back where it was, and a [toast](#toasts) says why.
 
+### Archiving and removing a workspace
+
+"Archive the workspace…" and "Remove the workspace…" are commands of the palette, about the open workspace.
+They have no key.
+What each does is in [the life of a workspace](workspaces.md#the-life-of-a-workspace).
+
+- **It asks first**, in a dialog: "Remove platform/0.19/links?"
+  It says what becomes of the worktrees, the branches and the record, and names each session that ends, with what its agent does.
+- **"Keep it" is the answer I am on, each time that it asks.**
+  So `⏎` alone never ends anything, and `esc` or a click beside the dialog keeps the workspace too.
+- **What would be lost is asked about once more**, with every path that the daemon named and what is there: files that are not committed, commits on no remote, another repository.
+  Nothing went by then, and no session ended.
+  The first question cannot say it: only the daemon knows what a workspace holds, and says so when it is asked to end it.
+- **HQ looks again after the second yes**, and asks once more when there is more than it listed.
+  I agree to the listed paths alone.
+- **The dialog says that it runs**, and closes when the workspace ended.
+  When I close it before that, the end goes on.
+  When work would be lost by then, nothing goes, and a [toast](#toasts) says so.
+- **A toast says why a workspace did not end**, or that it is not known, and what stays of one that ended.
+- *Assumed*: **the commands are offered for the clone of a project too**, which [is refused](workspaces.md#the-primary-workspace) with why: the list does not know which workspace is a clone.
+
 ## Terminal panes
 
 The main area is one pane, until I split it.

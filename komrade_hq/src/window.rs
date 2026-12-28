@@ -17,6 +17,7 @@ use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
+use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_shell::{
     DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, ShellCommand, ShownToast, Tab,
     TabCommand, ToastCommand, ToastTone,
@@ -59,6 +60,8 @@ pub(crate) enum Feed {
     FixturesWithoutProject,
     /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
     FixturesAdopting(fixtures::Adopting),
+    /// The inbox that the state holds itself, with this as what comes of ending a workspace.
+    FixturesEnding(fixtures::Ending),
     /// The inbox that the state holds itself, with this as what comes of creating a workspace.
     FixturesCreating(fixtures::Creating),
     /// The inbox that the state holds itself, with this as what each session shows.
@@ -302,6 +305,10 @@ impl HqWindow {
                     adopting,
                     ..Default::default()
                 },
+                Feed::FixturesEnding(ending) => fixtures::MadeUp {
+                    ending,
+                    ..Default::default()
+                },
                 Feed::FixturesCreating(creating) => fixtures::MadeUp {
                     creating,
                     ..Default::default()
@@ -346,6 +353,7 @@ impl HqWindow {
             | Feed::LargeFixtures
             | Feed::FixturesWithoutProject
             | Feed::FixturesAdopting(_)
+            | Feed::FixturesEnding(_)
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
             | Feed::FixturesOfThreeSessions => {
@@ -674,7 +682,10 @@ impl HqWindow {
         }
         // The keys of the dialog work in each of its fields, which have some of them for themselves.
         let name = keystroke.unparse(OperatingSystem::Mac);
-        if let Some(command @ Command::Start(_)) = self.hq.command_for(&name) {
+        if let Some(
+            command @ (Command::Start(_) | Command::Inbox(InboxCommand::InTheQuestion(_))),
+        ) = self.hq.command_for(&name)
+        {
             if !(self.is_held)() || repeats_when_held(&command) {
                 self.command(command, window, cx);
             }
@@ -1111,6 +1122,17 @@ impl Render for HqWindow {
                     .into_any_element();
                 parts::over(dialog, DIALOG_BELOW_THE_TOP, window, &theme, close as _)
             }))
+            .children(view.question.as_ref().map(|question| {
+                use komrade_hq_inbox::ui::{QUESTION_WIDTH, question as draw};
+                let width = parts::fitting(QUESTION_WIDTH, window);
+                let panel = draw(question, width, &theme, &run_in_the_inbox).into_any_element();
+                let run = Rc::clone(&run_in_the_inbox);
+                let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let close = InboxCommand::InTheQuestion(QuestionCommand::Close);
+                    run(close, window, cx);
+                });
+                parts::over(panel, DIALOG_BELOW_THE_TOP, window, &theme, close as _)
+            }))
             .children(view.keys.map(|keys| {
                 let close = Rc::new(move |window: &mut Window, cx: &mut App| {
                     run_in_the_shell(ShellCommand::ToggleKeys, window, cx);
@@ -1136,7 +1158,7 @@ mod tests {
         VisualTestContext, point, size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_inbox::{AdoptionOutcome, Answer, Filter, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
     use komrade_hq_theme::theme;
@@ -1197,6 +1219,38 @@ mod tests {
         cx.simulate_keystrokes("j");
         let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn the_question_whether_a_workspace_ends_has_the_keys_and_enter_keeps_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        let ask = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("cmd-k");
+            cx.simulate_input("links");
+            cx.simulate_keystrokes("enter cmd-k");
+            cx.simulate_input("remove the workspace");
+            cx.simulate_keystrokes("enter");
+        };
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let question = hq.read(cx).hq.view().question?;
+                Some(question.answers[question.at].answer)
+            })
+        };
+        ask(&mut cx);
+        assert_eq!(at(&mut cx), Some(Answer::Close));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(at(&mut cx), Some(Answer::End));
+        cx.simulate_keystrokes("tab enter");
+
+        assert_eq!(at(&mut cx), None);
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_ne!(view.focus, Focus::Menu);
+            assert!(view.toasts.is_empty(), "nothing was asked of the daemon");
+        });
     }
 
     #[gpui::test]

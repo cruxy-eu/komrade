@@ -46,6 +46,11 @@ mod mac {
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = adopting)]
         adopting: Option<komrade_hq::hq::fixtures::Adopting>,
 
+        /// With `--fixtures`, what comes of ending a workspace: `unanswered` or `holds-work`. Nothing ends otherwise
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = ending)]
+        ending: Option<komrade_hq::hq::fixtures::Ending>,
+
         /// Draw the window into this image file, with nothing on the screen, and quit
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILE")]
@@ -155,6 +160,18 @@ mod mac {
             "refused" => Ok(Adopting::Refused),
             _ => Err(format!(
                 "`{written}` is no outcome, as `unanswered` and `refused` are"
+            )),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn ending(written: &str) -> Result<komrade_hq::hq::fixtures::Ending, String> {
+        use komrade_hq::hq::fixtures::Ending;
+        match written {
+            "unanswered" => Ok(Ending::Unanswered),
+            "holds-work" => Ok(Ending::HoldsWork),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `unanswered` and `holds-work` are"
             )),
         }
     }
@@ -275,6 +292,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         let source = match args.adopting {
             Some(adopting) => Source::FixturesAdopting(adopting),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
+        let source = match args.ending {
+            Some(ending) => Source::FixturesEnding(ending),
             None => source,
         };
         #[cfg(feature = "screenshot")]

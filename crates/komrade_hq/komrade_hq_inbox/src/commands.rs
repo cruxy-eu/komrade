@@ -2,6 +2,7 @@
 
 use komrade_hq_shell::{Binding, Focus, Group, Kind, Named, Symbol, bound_to, command_for};
 
+use crate::ending::{self, WorkspaceEnd};
 use crate::state::{InboxCommand, InboxState};
 use crate::view::InboxView;
 
@@ -130,6 +131,24 @@ pub const COMMANDS: &[Named<InboxCommand, InboxState>] = &[
     .with_symbol(Symbol::Workspace)
     .with_keys("U", &["u"]),
     Named::new(
+        "Archive the workspace…",
+        Group::Workspace,
+        Kind::Acts,
+        InboxCommand::AskToEnd {
+            end: WorkspaceEnd::Archive,
+        },
+        may_end,
+    ),
+    Named::new(
+        "Remove the workspace…",
+        Group::Workspace,
+        Kind::Acts,
+        InboxCommand::AskToEnd {
+            end: WorkspaceEnd::Remove,
+        },
+        may_end,
+    ),
+    Named::new(
         "Collapse or expand the heading",
         Group::Workspace,
         Kind::Moves,
@@ -168,6 +187,10 @@ pub const FIELD_KEYS: [Binding<InboxCommand>; 3] = [
 
 fn lists_something(inbox: &InboxState) -> bool {
     !inbox.view().groups.is_empty()
+}
+
+fn may_end(inbox: &InboxState) -> bool {
+    ending::may_end(inbox).is_some()
 }
 
 fn is_at_a_heading(inbox: &InboxState) -> bool {

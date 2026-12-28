@@ -1,7 +1,7 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
 //! the fleet, how the tabs of the workspaces are laid out, the stream of each change that the window looks at, the files of each worktree that it lists and the [terminals](crate::attached) that it is
 //! attached to, send the operations of review, change the layouts, ask the sessions to start, open and end one, and ask the workspaces to
-//! adopt a worktree or to add a repository.
+//! adopt a worktree, to add a repository, or to archive or remove a workspace.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -22,9 +22,9 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{ChangeMessage, FilesMessage};
-use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage};
+use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd};
 use komrade_hq_shell::{
-    ChangeRef, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
+    ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
@@ -34,8 +34,8 @@ use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
 use komrade_workspaces_client::{
-    AddRepository, AdoptWorktree, AdoptWorktreeError, FilesIn, WorkspacesClient,
-    WorktreeFilesStream,
+    AddRepository, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError,
+    FilesIn, RemoveWorkspace, WorkspaceAddress, WorkspacesClient, WorktreeFilesStream,
 };
 use tokio::sync::{OwnedSemaphorePermit, mpsc as from_the_window};
 use tokio::task::JoinHandle;
@@ -554,6 +554,22 @@ async fn serve(
                     let _ = arrived.unbounded_send(Arrived::now(addition));
                 });
             }
+            Effect::EndWorkspace {
+                workspace,
+                end,
+                consent,
+            } => {
+                let (workspaces, socket) = (workspaces.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let outcome =
+                            end_workspace(&workspaces, &socket, &workspace, end, consent).await;
+                        tracing::info!(%workspace, "ending a workspace: {outcome:?}");
+                        Input::WorkspaceEnded { workspace, outcome }
+                    }
+                    .boxed(),
+                );
+            }
             Effect::OpenSession { session } => {
                 let (sessions, socket) = (sessions.clone(), configuration.socket.clone());
                 let open = OpenTerminal {
@@ -655,6 +671,52 @@ fn adoption_outcome(refused: &AdoptWorktreeError) -> AdoptionOutcome {
         refused => AdoptionOutcome::Refused {
             reason: refused.to_string(),
         },
+    }
+}
+
+/// Asks to end `workspace`, and to lose what `consent` names alone.
+async fn end_workspace(
+    workspaces: &WorkspacesClient,
+    socket: &Path,
+    workspace: &WorkspaceAddress,
+    end: WorkspaceEnd,
+    consent: Consent,
+) -> EndOutcome {
+    let workspace = workspace.clone();
+    let answer = match end {
+        WorkspaceEnd::Archive => {
+            let archive = ArchiveWorkspace {
+                workspace,
+                consent,
+                caller: None,
+            };
+            workspaces.archive_workspace(archive).await
+        }
+        WorkspaceEnd::Remove => {
+            let remove = RemoveWorkspace {
+                workspace,
+                consent,
+                caller: None,
+            };
+            workspaces.remove_workspace(remove).await
+        }
+    };
+    match answer {
+        Ok(Ok(ended)) => EndOutcome::Ended {
+            left: ended.left,
+            nothing_at: ended.nothing_at,
+        },
+        Ok(Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. })) => {
+            EndOutcome::Holds(to_give_up)
+        }
+        Ok(Err(EndWorkspaceError::IsClone { path, .. })) => EndOutcome::Failed(Failure::NotDone {
+            reason: format!(
+                "It is the clone {} itself, and every branch would go with it.",
+                path.display()
+            ),
+        }),
+        Ok(Err(refused)) => EndOutcome::Failed(refused_with(&refused)),
+        Err(error) => EndOutcome::Failed(failure(&error, socket, "archive or remove a workspace")),
     }
 }
 

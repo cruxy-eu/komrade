@@ -4,6 +4,7 @@
 //! the [`Run`] that the app hands in.
 
 mod list;
+mod question;
 mod tiles;
 
 use std::path::Path;
@@ -19,6 +20,7 @@ use crate::state::InboxCommand;
 use crate::view::InboxView;
 
 pub use list::{WIDTH, notice};
+pub use question::{WIDTH as QUESTION_WIDTH, question};
 pub use tiles::{BeforeACommand, InSight};
 
 /// What a click or a key of the view does: it runs a command of the inbox.

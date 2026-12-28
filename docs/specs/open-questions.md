@@ -122,6 +122,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | A session is attached to once it was in front for a quarter of a second. | [Terminal panes](domains/hq.md#terminal-panes) |
 | `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |
 | "Refresh" and "Display options" in the menu bar are grey while something is open over the window. | [The menu bar](domains/hq.md#the-menu-bar) |
+| Archiving and removing are offered for the clone of a project too, and the daemon refuses it. | [Archiving and removing a workspace](domains/hq.md#archiving-and-removing-a-workspace) |
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | "Loading the tabs…" is said after 0.3 seconds, until the daemon said how the tabs are laid out. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | What I left in front in a workspace is written after 2 seconds and when the window closes, for the last 100 workspaces. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |

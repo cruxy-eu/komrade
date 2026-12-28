@@ -19,7 +19,7 @@ use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Pro
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Effect, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
-use komrade_hq_inbox::InboxCommand;
+use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
@@ -42,10 +42,11 @@ use komrade_sessions_client::{
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    CloseTab, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState, ItemKind, LaidOut,
-    LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab, PaneTree, Placement, Proposal,
-    Proposals, ProposeWorkspace, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
-    WorkspaceLayout, WorkspaceLayouts, Workspaces, WorkspacesOperation, WorktreeFiles,
+    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState,
+    ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab, PaneTree,
+    Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
+    StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout, WorkspaceLayouts,
+    Workspaces, WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -1253,7 +1254,7 @@ async fn a_session_that_ended_is_started_again_only_when_i_ask_to_see_it_again()
 }
 
 /// Workspaces that answer every adoption with the refusal they hold, and tell the test which directory it was about.
-/// No repository joins a workspace of theirs.
+/// No repository joins a workspace of theirs, and none of them is removed.
 struct Refusing {
     refusal: AdoptWorktreeError,
     asked: tokio::sync::mpsc::UnboundedSender<AdoptWorktree>,
@@ -1272,7 +1273,10 @@ impl FeatureServer for Refusing {
             WorkspacesOperation::AddRepository(add) => {
                 Reply::of::<AddRepository>(Err(has_ended(&add)))
             }
-            other => panic!("the app only adopts and adds: {other:?}"),
+            WorkspacesOperation::RemoveWorkspace(remove) => {
+                Reply::of::<RemoveWorkspace>(Err(is_clone(&remove)))
+            }
+            other => panic!("the app only adopts, adds and removes: {other:?}"),
         }
     }
 
@@ -1382,6 +1386,48 @@ async fn a_repository_that_the_daemon_does_not_add_is_said_in_its_words() {
 
     assert_eq!(toast.tone, ToastTone::Failed);
     assert_eq!(toast.reason, has_ended(&add).to_string());
+}
+
+fn is_clone(remove: &RemoveWorkspace) -> EndWorkspaceError {
+    EndWorkspaceError::IsClone {
+        workspace: remove.workspace.clone(),
+        path: DIRECTORY.into(),
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_that_the_daemon_does_not_remove_says_why() {
+    let login = StatedRow {
+        full_title: Some("platform/login".to_owned()),
+        ..row("login")
+    };
+    let (asked, _adoptions) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane
+        .mount(Refusing {
+            refusal: AdoptWorktreeError::UnknownWorktree {
+                path: DIRECTORY.into(),
+            },
+            asked,
+            changes: Publisher::new(),
+        })
+        .unwrap();
+
+    let lists_it = |view: &View| view.inbox.groups.iter().any(|it| it.tiles().count() > 0);
+    let toast = said_over(plane, login, lists_it, |app| {
+        let end = InboxCommand::AskToEnd {
+            end: WorkspaceEnd::Remove,
+        };
+        app.take(Input::Command(Command::Inbox(end)), nine());
+        for key in ["right", "enter"] {
+            let command = app.hq.command_for(key).expect("the question has the key");
+            app.take(Input::Command(command), nine());
+        }
+    })
+    .await;
+
+    assert_eq!(toast.title, "platform/login was not removed");
+    assert!(toast.reason.contains(DIRECTORY), "{}", toast.reason);
 }
 
 #[tokio::test]

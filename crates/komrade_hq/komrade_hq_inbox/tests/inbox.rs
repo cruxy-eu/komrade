@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
-    AdditionOutcome, AdoptionOutcome, Asked, COMMANDS, ChangedIn, ChecksMark, DisplayOptions, Dot,
-    Empty, FIELD_KEYS, Filter, Folding, Hangs, HeadingId, HeadingView, InboxCommand, InboxEvent,
-    InboxInput, InboxMessage, InboxState, InboxView, LEFT_OUT, LeftOut, LineView, RowIcon,
-    SearchView, SelectedRow, SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone,
-    Within, fixtures, words,
+    AdditionOutcome, AdoptionOutcome, Answer, Asked, COMMANDS, ChangedIn, ChecksMark,
+    DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
+    HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
+    LEFT_OUT, LeftOut, LineView, QuestionCommand, RowIcon, SearchView, SelectedRow,
+    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Within, WorkspaceEnd,
+    fixtures, words,
 };
 use komrade_hq_shell::{
-    ChangeRef, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
+    ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
     SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, WorkspaceKind,
     WorkspaceLayout, bound_to, command_for,
 };
@@ -24,6 +25,7 @@ use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
     TerminalState,
 };
+use komrade_workspaces_api::{Consent, LeftBehind, ToGiveUp, WorkToLose};
 
 const WIDGETS: &str = "github.com/acme/widgets";
 const WIDGETS_GROUP: &str = "configured-project:acme/widgets";
@@ -4386,4 +4388,214 @@ fn a_workspace_whose_agent_failed_needs_me_until_i_looked_and_stays_where_i_am()
     command(&mut inbox, select("new"));
     inbox.handle(doing(THIRD_REVISION, &looked), morning());
     assert_eq!(listed(inbox.view()), ["new", "failed", "old"]);
+}
+
+fn holding_links_with_a_session() -> InboxState {
+    holding_links(links_that_can_take(&[]))
+}
+
+/// Presses `key` in the question, which has to have it.
+fn press(inbox: &mut InboxState, key: &str) -> Vec<InboxEvent> {
+    let does = inbox.command_for(key, Focus::Menu);
+    command(inbox, does.expect("the question has the key"))
+}
+
+fn ask_to(inbox: &mut InboxState, end: WorkspaceEnd) -> Vec<InboxEvent> {
+    command(inbox, InboxCommand::AskToEnd { end })
+}
+
+/// The answer that Enter chooses.
+fn answer_i_am_at(inbox: &InboxState) -> Answer {
+    let question = inbox.question().expect("it is open");
+    question.answers[question.at].answer
+}
+
+fn came_of_ending(inbox: &mut InboxState, outcome: EndOutcome) -> Vec<InboxEvent> {
+    let workspace = "platform/0.19/links".parse().unwrap();
+    let ended = InboxInput::WorkspaceEnded { workspace, outcome };
+    inbox.handle(ended, morning())
+}
+
+fn end_chosen(end: WorkspaceEnd, consent: Consent) -> InboxEvent {
+    InboxEvent::EndChosen {
+        workspace: "platform/0.19/links".parse().unwrap(),
+        end,
+        consent,
+    }
+}
+
+fn work_of(uncommitted: usize) -> ToGiveUp {
+    ToGiveUp {
+        work: vec![WorkToLose {
+            path: "/work/platform/0.19/links/gizmos".into(),
+            uncommitted,
+            unpushed: 1,
+            only_tagged: 0,
+            merged: None,
+        }],
+        ..ToGiveUp::default()
+    }
+}
+
+fn holds(uncommitted: usize) -> EndOutcome {
+    EndOutcome::Holds(Box::new(work_of(uncommitted)))
+}
+
+fn ended() -> EndOutcome {
+    EndOutcome::Ended {
+        left: None,
+        nothing_at: Vec::new(),
+    }
+}
+
+#[test]
+fn enter_in_the_question_whether_a_workspace_ends_keeps_it() {
+    for end in [WorkspaceEnd::Archive, WorkspaceEnd::Remove] {
+        let mut inbox = holding_links_with_a_session();
+
+        assert_eq!(ask_to(&mut inbox, end), [InboxEvent::QuestionOpened]);
+        let question = inbox.question().expect("it is open");
+        assert_eq!(question.sessions.len(), 1, "what ends with it is named");
+        assert_eq!(question.sessions[0].name, "claude");
+
+        assert_eq!(press(&mut inbox, "enter"), [InboxEvent::QuestionClosed]);
+        assert_eq!(inbox.question(), None);
+    }
+}
+
+#[test]
+fn a_workspace_with_nothing_to_lose_ends_after_one_yes() {
+    let mut inbox = holding_links_with_a_session();
+    ask_to(&mut inbox, WorkspaceEnd::Archive);
+    press(&mut inbox, "right");
+
+    let chosen = end_chosen(WorkspaceEnd::Archive, Consent::default());
+    assert_eq!(press(&mut inbox, "enter"), [chosen]);
+    assert_eq!(ask_to(&mut inbox, WorkspaceEnd::Remove), [], "it ends");
+
+    assert_eq!(
+        came_of_ending(&mut inbox, ended()),
+        [InboxEvent::QuestionClosed]
+    );
+}
+
+#[test]
+fn what_would_be_lost_is_listed_and_goes_only_after_a_second_yes_that_looks_again() {
+    let end = WorkspaceEnd::Remove;
+    let mut inbox = holding_links_with_a_session();
+    ask_to(&mut inbox, end);
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+
+    assert_eq!(came_of_ending(&mut inbox, holds(2)), []);
+    assert_eq!(answer_i_am_at(&inbox), Answer::Close);
+    let held = inbox.question().expect("it is open").holds;
+    assert_eq!(held[0].path, "/work/platform/0.19/links/gizmos");
+    assert_eq!(
+        held[0].what,
+        "2 files not committed · 1 commit on no remote"
+    );
+
+    // Something may have come while I read that.
+    let looks_again = end_chosen(end, Consent::default());
+    press(&mut inbox, "right");
+    assert_eq!(press(&mut inbox, "enter"), [looks_again]);
+    assert_eq!(came_of_ending(&mut inbox, holds(3)), []);
+    assert_eq!(answer_i_am_at(&inbox), Answer::Close, "I am asked again");
+
+    press(&mut inbox, "right");
+    press(&mut inbox, "enter");
+    let agreed = end_chosen(end, work_of(3).consent());
+    assert_eq!(came_of_ending(&mut inbox, holds(3)), [agreed]);
+    assert_eq!(
+        came_of_ending(&mut inbox, ended()),
+        [InboxEvent::QuestionClosed]
+    );
+}
+
+#[test]
+fn work_that_turns_up_after_i_closed_the_question_opens_nothing_and_loses_nothing() {
+    let mut inbox = holding_links_with_a_session();
+    ask_to(&mut inbox, WorkspaceEnd::Remove);
+    press(&mut inbox, "right");
+    press(&mut inbox, "enter");
+    assert_eq!(press(&mut inbox, "escape"), [InboxEvent::QuestionClosed]);
+
+    let toast = said(came_of_ending(&mut inbox, holds(1)));
+
+    assert_eq!(toast.title, "platform/0.19/links was not removed");
+    assert_eq!(inbox.question(), None);
+    assert_eq!(
+        ask_to(&mut inbox, WorkspaceEnd::Remove),
+        [InboxEvent::QuestionOpened]
+    );
+    let end = InboxCommand::InTheQuestion(QuestionCommand::ChooseAnswer(Answer::End));
+    let again = command(&mut inbox, end);
+    assert_eq!(again[0], InboxEvent::Unsay(toast.about));
+}
+
+#[test]
+fn a_workspace_that_did_not_end_says_why_and_one_whose_directory_stays_says_that() {
+    let not_done = EndOutcome::Failed(Failure::NotDone {
+        reason: "tmux does not answer".to_owned(),
+    });
+    let not_known = EndOutcome::Failed(Failure::NotKnown {
+        reason: "no answer came".to_owned(),
+    });
+    let stays = EndOutcome::Ended {
+        left: Some(LeftBehind {
+            path: "/work/platform/0.19/links".into(),
+            reason: "it holds `notes`".to_owned(),
+        }),
+        nothing_at: Vec::new(),
+    };
+    for (outcome, tone, title, reason) in [
+        (
+            not_done,
+            ToastTone::Failed,
+            "platform/0.19/links was not archived",
+            "tmux does not answer",
+        ),
+        (
+            not_known,
+            ToastTone::Failed,
+            "It is not known whether platform/0.19/links was archived",
+            "no answer came",
+        ),
+        (
+            stays,
+            ToastTone::Warning,
+            "platform/0.19/links is archived, but not all of it went",
+            "/work/platform/0.19/links stays: it holds `notes`.",
+        ),
+    ] {
+        let mut inbox = holding_links_with_a_session();
+        ask_to(&mut inbox, WorkspaceEnd::Archive);
+        press(&mut inbox, "right");
+        press(&mut inbox, "enter");
+
+        let mut events = came_of_ending(&mut inbox, outcome);
+
+        assert_eq!(events.remove(0), InboxEvent::QuestionClosed);
+        let toast = said(events);
+        assert_eq!((toast.tone, toast.title.as_str()), (tone, title));
+        assert_eq!(toast.reason, reason);
+    }
+}
+
+#[test]
+fn a_row_that_is_no_workspace_is_not_offered_to_end() {
+    let is_offered = |inbox: &InboxState| {
+        let offers = inbox.commands();
+        offers
+            .iter()
+            .any(|it| matches!(it.command, InboxCommand::AskToEnd { .. }))
+    };
+    assert!(is_offered(&holding_links_with_a_session()));
+
+    let mut not_adopted = links_that_can_take(&[]);
+    not_adopted.adoption = Some(Adoption::NotAdopted);
+    let mut inbox = holding_links(not_adopted);
+    assert!(!is_offered(&inbox));
+    assert_eq!(ask_to(&mut inbox, WorkspaceEnd::Remove), []);
 }

@@ -6,13 +6,14 @@ use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
     ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, ShownWorktree,
-    Symbol, Timestamp, Toast, ToastSubject, UnreadCounts, WorkspaceLayout, offered,
+    Symbol, Timestamp, Toast, ToastSubject, UnreadCounts, WorkspaceLayout, bound_to, offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
 };
 use komrade_review_api::{Group, Inbox, InboxChange, Row};
 use komrade_sessions_api::{SessionList, SessionListChange};
+use komrade_workspaces_api::Consent;
 
 use crate::adding::{self, AdditionOutcome, Additions};
 use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
@@ -23,6 +24,9 @@ use crate::arrange::{
 };
 use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
+use crate::ending::{
+    self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, WorkspaceEnd,
+};
 use crate::homes::{Homes, Settling};
 use crate::offers;
 use crate::signs::RollUps;
@@ -58,6 +62,11 @@ pub enum InboxInput {
         workspace: WorkspaceAddress,
         repository: Repository,
         outcome: AdditionOutcome,
+    },
+    /// What came of ending `workspace`, which [`InboxEvent::EndChosen`] said I chose.
+    WorkspaceEnded {
+        workspace: WorkspaceAddress,
+        outcome: EndOutcome,
     },
     /// `workspace` is made, or was chosen elsewhere. The selection goes to it as soon as it is in the inbox, unless I
     /// select something else, search or type in a session before.
@@ -141,6 +150,10 @@ pub enum InboxCommand {
         workspace: WorkspaceAddress,
         repository: Repository,
     },
+    /// Ask whether the open workspace ends.
+    AskToEnd { end: WorkspaceEnd },
+    /// Do something in that question while it is open.
+    InTheQuestion(QuestionCommand),
     /// Start work in the project and the folder of the line that the keys are at.
     StartWork,
     /// Start work in those of the open workspace, also while the keys are at a heading.
@@ -195,14 +208,30 @@ pub enum InboxEvent {
     /// I want to go into the selected tile.
     Entered,
     /// Open the palette on this page of the inbox, with `query` typed in it.
-    PageAsked { page: Page, query: String },
+    PageAsked {
+        page: Page,
+        query: String,
+    },
     /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
     /// it is taken in as [`InboxInput::Adoption`].
-    WorktreeChosen { row: RowId, directory: String },
+    WorktreeChosen {
+        row: RowId,
+        directory: String,
+    },
     /// I chose a repository to add to a workspace. What comes of it is taken in as [`InboxInput::Addition`].
     RepositoryChosen {
         workspace: WorkspaceAddress,
         repository: Repository,
+    },
+    /// The question whether a workspace ends is open, and has the keys until it closes.
+    QuestionOpened,
+    QuestionClosed,
+    /// I chose to end a workspace, and agreed to lose what `consent` names. What comes of it is taken in as
+    /// [`InboxInput::WorkspaceEnded`].
+    EndChosen {
+        workspace: WorkspaceAddress,
+        end: WorkspaceEnd,
+        consent: Consent,
     },
     /// I want to start work, in this place when I was at one: a project, and a folder of it or none.
     WorkAsked {
@@ -211,7 +240,9 @@ pub enum InboxEvent {
     },
     /// I went to a tile outside the projects that the list was about: one of `project`, or of none. The list is about
     /// everything until [`InboxInput::ListWithin`] says otherwise.
-    WentOutside { project: Option<ProjectName> },
+    WentOutside {
+        project: Option<ProjectName>,
+    },
     /// Say this in a toast.
     Say(Toast),
     /// What was said about this is over: take its toast away.
@@ -306,6 +337,7 @@ pub struct InboxState {
     apart: Apart,
     adoptions: Adoptions,
     additions: Additions,
+    endings: Endings,
     /// The workspace that the selection goes to once the inbox has it.
     awaited: Option<WorkspaceAddress>,
     /// The headings that I collapsed, for as long as the window is open. The selected tile may be under one.
@@ -353,6 +385,7 @@ impl InboxState {
             apart: Apart::default(),
             adoptions: Adoptions::default(),
             additions: Additions::default(),
+            endings: Endings::default(),
             awaited: None,
             collapsed: BTreeSet::new(),
             now: Timestamp::default(),
@@ -373,6 +406,7 @@ impl InboxState {
             InboxInput::Command(_)
                 | InboxInput::Adoption { .. }
                 | InboxInput::Addition { .. }
+                | InboxInput::WorkspaceEnded { .. }
                 | InboxInput::SessionsEnded
                 | InboxInput::SessionsNotServed
                 | InboxInput::TimePassed
@@ -433,6 +467,9 @@ impl InboxState {
             } => {
                 let toast = self.additions.answer(workspace, repository, outcome);
                 events.extend(toast.map(InboxEvent::Say));
+            }
+            InboxInput::WorkspaceEnded { workspace, outcome } => {
+                events.extend(self.endings.answer(workspace, outcome));
             }
             InboxInput::Adoption { row, outcome } => {
                 match self.adoptions.answer(row.as_str(), outcome) {
@@ -543,7 +580,10 @@ impl InboxState {
     /// The command that `key` runs while the keys are at `focus`. Escape runs none in the window when the inbox has
     /// nothing to close, so that something else may want it.
     pub fn command_for(&self, key: &str, focus: Focus) -> Option<InboxCommand> {
-        commands::command_in(&self.view, key, focus)
+        match self.endings.is_asking() {
+            true => bound_to(&QUESTION_KEYS, key, focus),
+            false => commands::command_in(&self.view, key, focus),
+        }
     }
 
     /// The commands of the inbox that can be done now, as the palette offers them.
@@ -551,6 +591,11 @@ impl InboxState {
         let mut commands = offered(COMMANDS, self);
         commands.extend(adding::commands(self));
         commands
+    }
+
+    /// The question whether a workspace ends, while it is open.
+    pub fn question(&self) -> Option<QuestionView> {
+        ending::view(self)
     }
 
     /// What the palette has of the inbox on `page` next to its commands: every workspace, session and pull request,
@@ -610,6 +655,10 @@ impl InboxState {
 
     pub(crate) fn additions(&self) -> &Additions {
         &self.additions
+    }
+
+    pub(crate) fn endings(&self) -> &Endings {
+        &self.endings
     }
 
     /// The row of the selected tile.
@@ -993,6 +1042,12 @@ impl InboxState {
                     });
                 }
             }
+            InboxCommand::AskToEnd { end } => {
+                if let Some(workspace) = ending::may_end(self) {
+                    events.extend(self.endings.open(workspace, end));
+                }
+            }
+            InboxCommand::InTheQuestion(command) => events.extend(self.endings.run(command)),
             InboxCommand::ShowItems { show } => {
                 if show != self.display.show {
                     self.keeping_the_selection(|inbox| inbox.display.show = show);

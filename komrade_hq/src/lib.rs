@@ -71,7 +71,7 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use crate::hq::fixtures::{Adopting, Creating, TerminalScene};
+    use crate::hq::fixtures::{Adopting, Creating, Ending, TerminalScene};
     use crate::menu_bar;
     use crate::native_motion;
     use crate::parts::top::LIGHTS;
@@ -91,6 +91,8 @@ mod app {
         FixturesWithoutProject,
         /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
         FixturesAdopting(Adopting),
+        /// The inbox that the state holds itself, with this as what comes of ending a workspace.
+        FixturesEnding(Ending),
         /// The inbox that the state holds itself, with this as what comes of creating a workspace.
         FixturesCreating(Creating),
         /// The inbox that the state holds itself, with this as what each session shows.
@@ -137,6 +139,7 @@ mod app {
             Source::LargeFixtures => Ok(Feed::LargeFixtures),
             Source::FixturesWithoutProject => Ok(Feed::FixturesWithoutProject),
             Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
+            Source::FixturesEnding(ending) => Ok(Feed::FixturesEnding(ending)),
             Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
             Source::FixturesTerminal(scene) => Ok(Feed::FixturesTerminal(scene)),
             Source::FixturesOfThreeSessions => Ok(Feed::FixturesOfThreeSessions),
