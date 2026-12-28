@@ -51,8 +51,16 @@ pub enum Moment {
     Prompt,
     /// Its tools are done, and it goes on with what they brought.
     ToolBoundary,
-    /// It is done. It is handed nothing here: this says that it read what it was given before.
+    /// It is done, and read what it was given before.
     TurnEnd,
+}
+
+/// Whether an agent reads what a [`TakeDelivery`] is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    Mail,
+    /// What its hook prints reaches nobody. It only says that the agent went on after what it was handed before.
+    Nothing,
 }
 
 /// Asks for the mail of the agent that says it.
@@ -61,6 +69,7 @@ pub struct TakeDelivery {
     pub agent: AgentProcess,
     pub turn: Turn,
     pub moment: Moment,
+    pub takes: Takes,
     /// When this was, by a clock that every process of the machine reads and that nobody sets. It names the delivery.
     pub order: u64,
     /// How much text the agent takes at once.

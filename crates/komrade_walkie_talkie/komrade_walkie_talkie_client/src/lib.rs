@@ -21,7 +21,7 @@ pub use komrade_walkie_talkie_api::{
     MessageReference, MessageReferenceError, Messages, MessagesError, MessagesOf, Moment, MyMail,
     MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
     ReadSafehouse, Reply, Rest, SafehouseId, Scope, Send, SendError, SendKind, Sent,
-    SessionAddress, SessionId, Since, TakeBack, TakeDelivery, Then, Timestamp, ToMark, Turn,
+    SessionAddress, SessionId, Since, TakeBack, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn,
     Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe,
     WorkspaceAddress, WorkspaceNotKnown, Writer,
 };

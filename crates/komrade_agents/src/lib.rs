@@ -121,8 +121,20 @@ pub enum MailMoment {
     Prompt,
     /// Its tools are done, and it goes on with what they brought.
     ToolBoundary,
-    /// Its turn ends. A hook says nothing to it here.
+    /// Its turn ends.
     TurnEnd,
+}
+
+/// What a hook may do with the mail of its agent.
+///
+/// An agent reads its hooks as it starts, and goes on with them when komrade is updated. Those of before it handed over
+/// mail throw away what they print, so a hook takes no mail unless its command says that it reaches the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailOfHook {
+    /// Hand it over: the agent reads what the hook prints, and waits for it.
+    HandOver,
+    /// Say that the agent went on after what it was handed before. What the hook prints reaches nobody.
+    Confirm,
 }
 
 /// A [`MailMoment`] in a turn of an agent.
@@ -235,10 +247,11 @@ impl AgentCli {
         }
     }
 
-    /// Whether the agent itself can be handed mail by the hook that was told `input`, or says there that it went on.
-    pub fn read_mail_moment(self, input: &str) -> Option<MailMomentOfTurn> {
+    /// The moment that the hook was told of in `input`, when the agent itself is at one at which the hook does what it
+    /// `may`.
+    pub fn read_mail_moment(self, input: &str, may: MailOfHook) -> Option<MailMomentOfTurn> {
         match self {
-            Self::Claude => claude::read_mail_moment(input),
+            Self::Claude => claude::read_mail_moment(input, may),
         }
     }
 

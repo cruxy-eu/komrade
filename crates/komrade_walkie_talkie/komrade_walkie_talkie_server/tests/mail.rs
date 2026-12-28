@@ -22,7 +22,7 @@ use komrade_walkie_talkie_client::{
     DeliveryError, DeliveryPrinted, Field, Lacking, LastMessage, ListError, ListMessages,
     ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference, MessagesError, MessagesOf,
     Moment, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope, Send, SendError,
-    SendKind, Since, TakeDelivery, Then, ToMark, Turn, Undoing, WaitForMail, Waited,
+    SendKind, Since, TakeDelivery, Takes, Then, ToMark, Turn, Undoing, WaitForMail, Waited,
     WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
@@ -893,6 +893,7 @@ impl Served {
                 prompt: "prompt-1".to_owned(),
             },
             moment: Moment::ToolBoundary,
+            takes: Takes::Mail,
             order,
             characters: 9_000,
         };

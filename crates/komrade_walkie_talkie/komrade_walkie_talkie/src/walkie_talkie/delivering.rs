@@ -10,7 +10,7 @@ use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wan
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::{
-    Delivery, DeliveryError, DeliveryPrinted, Given, Moment, Rest, Speaks, TakeDelivery, ToGive,
+    Delivery, DeliveryError, DeliveryPrinted, Given, Rest, Speaks, TakeDelivery, Takes, ToGive,
 };
 use crate::events::WalkieTalkieEvent;
 use crate::mailbox::Mailbox;
@@ -153,9 +153,9 @@ impl WalkieTalkie {
         if delivering.workspace_not_known.is_none() {
             given.keep_unread(&unread.iter().copied().collect());
         }
-        let give = match take.moment {
-            Moment::Prompt | Moment::ToolBoundary => given.to_give(&unread, &self.config.delivery),
-            Moment::TurnEnd => ToGive::default(),
+        let give = match take.takes {
+            Takes::Mail => given.to_give(&unread, &self.config.delivery),
+            Takes::Nothing => ToGive::default(),
         };
         if give.messages.is_empty() {
             return self.delivered(delivering, mailboxes, give, Vec::new(), now);

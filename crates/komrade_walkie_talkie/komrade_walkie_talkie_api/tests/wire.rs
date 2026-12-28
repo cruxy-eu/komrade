@@ -11,7 +11,7 @@ use komrade_walkie_talkie_api::{
     MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError, MessagesOf, Moment,
     MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
     ReadSafehouse, Reply, Rest, Scope, Send, SendError, SendKind, Sent, Since, TakeBack,
-    TakeDelivery, Then, Timestamp, ToMark, Turn, Undoing, WaitForMail, Waited, Waiting,
+    TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Undoing, WaitForMail, Waited, Waiting,
     WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
@@ -348,13 +348,14 @@ fn every_operation_is_its_name_and_its_keys() {
                     prompt: "550e8400".to_owned(),
                 },
                 moment: Moment::ToolBoundary,
+                takes: Takes::Mail,
                 order: 81_230_044,
                 characters: 8_000,
             }),
             json!({
                 "operation": "take-delivery", "agent": { "run": "run-1", "process": 4711 },
                 "turn": { "conversation": "7c41e0b2", "prompt": "550e8400" }, "moment": "tool-boundary",
-                "order": 81_230_044, "characters": 8_000,
+                "takes": "mail", "order": 81_230_044, "characters": 8_000,
             }),
         ),
         (

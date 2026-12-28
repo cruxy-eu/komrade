@@ -1,11 +1,11 @@
 //! How a hook hands the agent of a session its mail.
 
 use komrade_agents::{
-    AgentCli, HandedOverText, MailHandedOver, MailMoment, MailMomentOfTurn, RestOfMail,
+    AgentCli, HandedOverText, MailHandedOver, MailMoment, MailMomentOfTurn, MailOfHook, RestOfMail,
 };
 use komrade_walkie_talkie_client::{
-    AgentProcess, Delivery, DeliveryPrinted, Moment, Rest, TakeDelivery, Turn, WalkieTalkieClient,
-    WorkspaceNotKnown,
+    AgentProcess, Delivery, DeliveryPrinted, Moment, Rest, TakeDelivery, Takes, Turn,
+    WalkieTalkieClient, WorkspaceNotKnown,
 };
 
 use crate::cmd::radio::to_read;
@@ -15,23 +15,44 @@ pub struct Hook {
     pub cli: AgentCli,
     pub agent: AgentProcess,
     pub at: MailMomentOfTurn,
+    pub may: MailOfHook,
     /// When it was started, by the clock of [`now`](komrade_machine::agent_files::now).
     pub order: u64,
 }
 
+/// Mail that was printed for the agent, whole. Without [`say`](Self::say) it stays unread, and comes again.
+pub struct Printed {
+    agent: AgentProcess,
+    taken: u64,
+}
+
+impl Printed {
+    /// Tells the daemon at `order`. It is the last thing that a hook does: the agent CLI throws away what one that takes
+    /// too long has printed, and the next hook would then confirm mail that nobody saw.
+    pub async fn say(self, radio: &WalkieTalkieClient, order: u64) {
+        let Self { agent, taken } = self;
+        let printed = DeliveryPrinted {
+            agent,
+            taken,
+            order,
+        };
+        // Whether it was heard or not, there is nothing left to do.
+        let _ = radio.delivery_printed(&printed).await;
+    }
+}
+
 impl Hook {
-    /// Hands `print` what the agent is to read of its mail, when there is any, and then tells the daemon that it was
-    /// printed. `None` when anything on the way fails: what was not said to be printed stays unread, and comes again.
+    /// Hands `print` what the agent is to read of its mail. `None` when there is none, or when anything on the way fails.
     pub async fn hand_over(
         self,
         radio: &WalkieTalkieClient,
         print: impl FnOnce(&str) -> std::io::Result<()>,
-        now: impl FnOnce() -> u64,
-    ) -> Option<()> {
+    ) -> Option<Printed> {
         let Self {
             cli,
             agent,
             at,
+            may,
             order,
         } = self;
         let take = TakeDelivery {
@@ -45,27 +66,30 @@ impl Hook {
                 MailMoment::ToolBoundary => Moment::ToolBoundary,
                 MailMoment::TurnEnd => Moment::TurnEnd,
             },
+            takes: match may {
+                MailOfHook::HandOver => Takes::Mail,
+                MailOfHook::Confirm => Takes::Nothing,
+            },
             order,
             characters: cli.mail_characters(),
         };
         let delivery = radio.take_delivery(&take).await.ok()?.ok()?;
         let answer = |text: &str| cli.hook_answer(at.moment, text);
         match cli.handed_over_text(&handed_over(&delivery)) {
-            HandedOverText::Nothing => {}
-            HandedOverText::TooLong(text) => print(&answer(&text)?).ok()?,
+            HandedOverText::Nothing => None,
+            HandedOverText::TooLong(text) => {
+                print(&answer(&text)?).ok()?;
+                None
+            }
             HandedOverText::Whole(text) => {
                 print(&answer(&text)?).ok()?;
-                if !delivery.messages.is_empty() {
-                    let printed = DeliveryPrinted {
-                        agent,
-                        taken: order,
-                        order: now(),
-                    };
-                    radio.delivery_printed(&printed).await.ok()?.ok()?;
-                }
+                let printed = Printed {
+                    agent,
+                    taken: order,
+                };
+                (!delivery.messages.is_empty()).then_some(printed)
             }
         }
-        Some(())
     }
 }
 
@@ -97,7 +121,7 @@ mod tests {
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
 
-    const TAKEN: &str = r#"login@kp/main: {"agent":{"run":"one","process":31},"turn":{"conversation":"7c41e0b2","prompt":"550e8400"},"moment":"tool-boundary","order":9,"characters":7700}"#;
+    const TAKEN: &str = r#"login@kp/main: {"agent":{"run":"one","process":31},"turn":{"conversation":"7c41e0b2","prompt":"550e8400"},"moment":"tool-boundary","takes":"mail","order":9,"characters":7700}"#;
     const PRINTED: &str =
         r#"login@kp/main: {"agent":{"run":"one","process":31},"taken":9,"order":12}"#;
 
@@ -162,6 +186,10 @@ mod tests {
                 conversation: ConversationId::new("7c41e0b2").unwrap(),
                 prompt: "550e8400".to_owned(),
             },
+            may: match moment {
+                MailMoment::Prompt | MailMoment::ToolBoundary => MailOfHook::HandOver,
+                MailMoment::TurnEnd => MailOfHook::Confirm,
+            },
             order: 9,
         };
         let mut printed = None;
@@ -171,7 +199,10 @@ mod tests {
         };
         let token = Token::new(TOKEN_OF_THE_SESSION).unwrap();
         let plane = ControlPlane::showing(daemon.socket(), token).unwrap();
-        soon(hook.hand_over(&plane.walkie_talkie(), print, || 12)).await;
+        let radio = plane.walkie_talkie();
+        if let Some(whole) = soon(hook.hand_over(&radio, print)).await {
+            soon(whole.say(&radio, 12)).await;
+        }
         (printed, daemon.asked())
     }
 

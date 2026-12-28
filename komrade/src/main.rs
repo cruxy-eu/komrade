@@ -117,7 +117,7 @@ enum Commands {
         cli: cmd::AgentCliArg,
         /// What the hook may do with the mail of the agent [default: nothing]
         #[arg(long, value_enum)]
-        mail: Option<cmd::MailOfHook>,
+        mail: Option<cmd::MailOfHookArg>,
     },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]

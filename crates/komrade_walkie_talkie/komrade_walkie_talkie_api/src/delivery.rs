@@ -29,14 +29,23 @@ pub enum Moment {
     Prompt,
     /// Its tools are done, and it goes on with what they brought.
     ToolBoundary,
-    /// It is done. It is handed nothing: this says that it read what it was given before.
+    /// It is done, and read what it was given before.
     TurnEnd,
+}
+
+/// Whether an agent reads what a [`TakeDelivery`] is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Takes {
+    Mail,
+    /// What its hook prints reaches nobody. It only says that the agent went on after what it was handed before.
+    Nothing,
 }
 
 /// `take-delivery`: hands an agent its unread mail, and says that it went on after what it was handed before.
 ///
 /// `{ "operation": "take-delivery", "agent": { "run": "…", "process": 4711 }, "turn": { "conversation": "…", "prompt":
-/// "…" }, "moment": "tool-boundary", "order": 81230044, "characters": 8000 }`
+/// "…" }, "moment": "tool-boundary", "takes": "mail", "order": 81230044, "characters": 8000 }`
 ///
 /// What is handed over stays unread until a later one of the same turn, after a [`DeliveryPrinted`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +53,7 @@ pub struct TakeDelivery {
     pub agent: AgentProcess,
     pub turn: Turn,
     pub moment: Moment,
+    pub takes: Takes,
     /// When this was, by a clock that every process of the machine reads and that nobody sets. It names the delivery.
     pub order: u64,
     /// How much text the agent takes at once. At least one message is handed over, cut to it.

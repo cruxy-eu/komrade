@@ -38,6 +38,10 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Asked, Reply> {
                     wire::Moment::ToolBoundary => mail::Moment::ToolBoundary,
                     wire::Moment::TurnEnd => mail::Moment::TurnEnd,
                 },
+                takes: match take.takes {
+                    wire::Takes::Mail => mail::Takes::Mail,
+                    wire::Takes::Nothing => mail::Takes::Nothing,
+                },
                 order: take.order,
                 characters: take.characters,
             }));

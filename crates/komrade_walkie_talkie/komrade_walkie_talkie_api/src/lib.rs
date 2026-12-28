@@ -33,7 +33,7 @@ mod text;
 
 pub use asks::{Advice, Asks, Choice, Lacking, Undoing};
 pub use delivery::{
-    AgentProcess, Delivery, DeliveryError, DeliveryPrinted, Moment, Rest, TakeDelivery, Turn,
+    AgentProcess, Delivery, DeliveryError, DeliveryPrinted, Moment, Rest, TakeDelivery, Takes, Turn,
 };
 use komrade_control_api::Feature;
 /// The names that mail speaks of, which its types carry.

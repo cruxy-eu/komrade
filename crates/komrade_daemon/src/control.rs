@@ -2042,7 +2042,9 @@ pub(crate) mod tests {
         use komrade_machine::Context;
         use komrade_session::SessionsEvent;
         use komrade_sessions_client::{AgentCli, AgentEvent, AgentState, ReportAgent, Speaker};
-        use komrade_walkie_talkie::{AgentProcess, DeliveryError, Moment, TakeDelivery, Turn};
+        use komrade_walkie_talkie::{
+            AgentProcess, DeliveryError, Moment, TakeDelivery, Takes, Turn,
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let served = WithSessions::served(&dir).await;
@@ -2086,6 +2088,7 @@ pub(crate) mod tests {
                     prompt: "prompt-1".to_owned(),
                 },
                 moment: Moment::ToolBoundary,
+                takes: Takes::Mail,
                 order: order.get(),
                 characters: 9_000,
             };

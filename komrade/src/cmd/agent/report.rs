@@ -179,6 +179,28 @@ mod tests {
         assert_eq!(left.status().unwrap().state, AgentState::Working);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_report_gives_up_on_a_daemon_that_hangs_when_it_is_told_to_and_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("hangs.sock");
+        // It connects, and nobody ever answers.
+        let _hangs = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
+        let id = SessionId::from("a1b2c3d4");
+        let start = Instant::now();
+        let told_by = start + REPORTED_WITHIN / 5;
+
+        let sent = reports.send_and_tell_until(id.clone(), starts(), told_by);
+        sent.await;
+
+        let took = start.elapsed();
+        assert!(
+            took >= REPORTED_WITHIN / 5 && took < REPORTED_WITHIN / 2,
+            "{took:?}"
+        );
+        assert!(reports.files.read(&id).unwrap().is_some());
+    }
+
     #[tokio::test]
     async fn a_report_is_left_when_no_daemon_listens() {
         let dir = tempfile::tempdir().unwrap();
