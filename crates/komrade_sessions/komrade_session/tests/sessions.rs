@@ -1164,13 +1164,17 @@ fn a_restarted_terminal_whose_session_is_not_kept_says_that_it_runs() {
         now(),
     );
 
+    let running = Session {
+        terminal: Some(name("fix-login")),
+        ..session("abc123", "fix-login")
+    };
     assert_eq!(
         outputs,
         [answer(Answer::Opened(Err(
             OpenSessionError::RestartedNotKept {
                 name: name("fix-login"),
                 reason: "disk full".to_owned(),
-                session: Box::new(session("abc123", "fix-login")),
+                session: Box::new(running),
             }
         )))]
     );
