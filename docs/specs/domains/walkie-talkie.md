@@ -299,10 +299,13 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 - **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
 - **It states facts and gives no orders.**
 - **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
-  That is every character that Unicode has shown as nothing.
-  The flags of England, Scotland and Wales stay, and one variation selector after an ideograph, which says how a name is written.
-  So does a joiner between two characters that it joins, and one selector after an emoji, and never a run of them.
+  That is every character that Unicode has shown as nothing, but for the few that change how the characters around them look:
+  the flags of England, Scotland and Wales, one variation selector after an ideograph, which says how a name is written, one selector after an emoji, and one joiner between two characters that it joins, or after a letter of the Arabic script or of one of India, also at the end of a word.
+  Never does a run of them stay.
   A subject or an answer to choose from in which there is nothing to see is refused as empty.
+- **So a text can still hold something that nobody sees**, a little of it at each character that may have one: which of the 240 selectors an ideograph has says as much as a byte.
+  A text of many ideographs, emoji or such letters has room for a hidden one, and that is not prevented.
+- **A joiner in front of a word is taken out**, also where a script writes one there.
 
 ### Mail that cannot be read
 

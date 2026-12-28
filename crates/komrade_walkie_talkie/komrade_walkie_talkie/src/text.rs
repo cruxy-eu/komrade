@@ -96,7 +96,16 @@ fn changes_what_is_seen(c: char, before: &str, after: &str) -> bool {
         return is_keycap || can_be_joined(last);
     }
     let joins_the_next = next.is_some_and(can_be_joined);
-    joins_the_next && (can_be_joined(last) || is_variation_selector(last))
+    is_shaped_by_a_joiner(last)
+        || joins_the_next && (can_be_joined(last) || is_variation_selector(last))
+}
+
+/// Whether `c` is of the Arabic script or of one of India, where a joiner after a letter changes that letter also at the
+/// end of a word: an older spelling of Malayalam and an abbreviation in Persian have one there.
+fn is_shaped_by_a_joiner(c: char) -> bool {
+    let is_of_such_a_script =
+        matches!(c, '\u{600}'..='\u{6ff}' | '\u{750}'..='\u{77f}' | '\u{900}'..='\u{dff}');
+    is_of_such_a_script && can_be_joined(c)
 }
 
 /// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), which can spell a text to a
@@ -488,9 +497,14 @@ mod tests {
             "👩🏽\u{200d}🔧",
             "می\u{200c}خواهم",
             "क\u{94d}\u{200d}ष",
+            // At the end of a word: a letter of Malayalam as it was spelled before, and an abbreviation in Persian.
+            "അവന\u{d4d}\u{200d} വന്നു",
+            "سال ۱۴۰۰ ه\u{200d}.",
+            "അവന\u{d4d}\u{200d}",
         ] {
             assert_eq!(cleaned(whole), whole);
         }
+        assert_eq!(cleaned("ه\u{200d}\u{200c}\u{200d}\u{200d}"), "ه\u{200d}");
         let run = "\u{200c}\u{200d}\u{fe0e}\u{fe0f}\u{200d}\u{200d}\u{200c}".repeat(20);
         assert_eq!(cleaned(&format!("a{run}b")), "ab");
         assert_eq!(cleaned(&format!("{run}b {run}")), "b ");
