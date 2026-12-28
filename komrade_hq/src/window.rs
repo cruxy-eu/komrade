@@ -1069,8 +1069,8 @@ mod tests {
     };
     use gpui_component::Root;
     use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
-    use komrade_hq_shell::{RowId, WARNING_SHOWN_FOR};
-    use komrade_hq_start::StartView;
+    use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
+    use komrade_hq_start::{Outcome, StartView};
     use komrade_hq_theme::theme;
     use tokio::sync::Semaphore;
 
@@ -1766,7 +1766,8 @@ mod tests {
         cx.update(|_, cx| assert_eq!(hq.read(cx).hq.view().toasts, []));
     }
 
-    /// The inbox of the fixtures with a tile on top, in the group that is listed first, that it did not have.
+    /// The inbox of the fixtures with a workspace that it did not have, `gadgets/new`, in the group that is listed
+    /// first. It is the newest, and has no agent.
     fn with_a_new_tile(now: Timestamp) -> Input {
         let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot_at(now) else {
             panic!("the fixtures are a snapshot");
@@ -1778,6 +1779,8 @@ mod tests {
         let rows = &mut first.expect("the fixtures have a group").rows;
         let mut new = rows[0].clone();
         new.id = "worktree:/work/new".to_owned();
+        new.full_title = Some("gadgets/new".to_owned());
+        new.adoption = None;
         new.children.clear();
         new.folders.clear();
         new.changed_at = Some(now);
@@ -1795,7 +1798,12 @@ mod tests {
             filter: Filter::All,
         };
         cx.update(|window, cx| {
-            hq.update(cx, |hq, cx| hq.command(Command::Inbox(all), window, cx));
+            hq.update(cx, |hq, cx| {
+                hq.command(Command::Inbox(all), window, cx);
+                // Without an agent that is at work, the newest comes first.
+                let no_agents = Input::SessionsRefused(Refusal::NotServed);
+                hq.arrive(no_agents, Utc::now(), window, cx);
+            });
         });
         cx.run_until_parked();
         let in_sight = |hq: &HqWindow| hq.inbox.in_sight(hq.hq.view().inbox).tiles().to_vec();
@@ -1829,6 +1837,63 @@ mod tests {
         assert_ne!(before[0].0, at_the_top[0].0, "it is scrolled");
         assert_eq!(before[0].0, after[0].0);
         assert!((before[0].1 - after[0].1).abs() < 0.01);
+    }
+
+    #[gpui::test]
+    fn a_workspace_that_i_make_is_selected_and_in_sight_below_one_with_an_agent_at_work(
+        cx: &mut TestAppContext,
+    ) {
+        let feed = Feed::FixturesCreating(fixtures::Creating::Unanswered);
+        let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1200.), px(300.)));
+        cx.run_until_parked();
+        let new = RowId::new("worktree:/work/new");
+        let is_in_sight = |hq: &HqWindow| {
+            let in_sight = hq.inbox.in_sight(hq.hq.view().inbox);
+            in_sight.tiles().iter().any(|(id, _)| *id == new)
+        };
+        let arrive = |input: Input, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.arrive(input, Utc::now(), window, cx);
+                    is_in_sight(hq)
+                })
+            })
+        };
+        let by_another = arrive(with_a_new_tile(Utc::now()), &mut cx);
+        assert!(!by_another, "one that I did not make stays below");
+        arrive(Input::Review(fixtures::snapshot_at(Utc::now())), &mut cx);
+
+        cx.simulate_keystrokes("n");
+        cx.simulate_input("new");
+        cx.run_until_parked();
+        let effects = cx.update(|_, cx| {
+            hq.update(cx, |hq, _| {
+                let create = Command::Start(StartCommand::Create);
+                hq.hq.handle(Input::Command(create), Utc::now())
+            })
+        });
+        let question = effects.iter().find_map(|effect| match effect {
+            Effect::StartWorkspace { question, .. } => Some(*question),
+            _ => None,
+        });
+        let outcome = Outcome::Made {
+            workspace: "gadgets/new".parse().expect("an address"),
+            session: None,
+        };
+        let question = question.expect("a workspace is made");
+        arrive(Input::WorkStarted { question, outcome }, &mut cx);
+        cx.run_until_parked();
+
+        assert!(arrive(with_a_new_tile(Utc::now()), &mut cx));
+        cx.update(|_, cx| {
+            let inbox = hq.read(cx).hq.view().inbox;
+            let tiles: Vec<_> = inbox.groups.iter().flat_map(|it| it.tiles()).collect();
+            let selected = tiles.iter().position(|tile| tile.selected);
+            let selected = selected.expect("a tile is selected");
+            assert_eq!(tiles[selected].id, new);
+            assert!(selected > 0, "the agent at work comes first");
+        });
     }
 
     #[gpui::test]
