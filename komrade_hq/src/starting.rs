@@ -18,7 +18,7 @@ use komrade_sessions_client::{
     StartSessionWithAgent,
 };
 use komrade_workspaces_client::{
-    BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
+    BranchesToStartFrom, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
     StartWorkspaceError, WorkspaceAddress, WorkspacesClient,
 };
 
@@ -75,13 +75,10 @@ impl Starting {
         answered.map_err(|error| self.no_answer(&error))
     }
 
-    pub(crate) async fn proposals(
-        &self,
-        propose: ProposeWorkspace,
-    ) -> Result<Vec<Proposal>, NoAnswer> {
+    pub(crate) async fn proposals(&self, propose: ProposeWorkspace) -> Result<Proposals, NoAnswer> {
         let ask = || async {
             match self.asking.propose_workspace(propose.clone()).await {
-                Ok(Ok(proposed)) => Ok(proposed.proposals),
+                Ok(Ok(proposed)) => Ok(proposed),
                 Ok(Err(refused)) => Err(Unasked::Refused(refused)),
                 Err(error) => Err(Unasked::NotSent(error)),
             }

@@ -1637,6 +1637,18 @@ impl FeatureServer for Making {
                         refused: None,
                     }));
                 }
+                if propose.input == "panic:" {
+                    let alike = Proposal::Open {
+                        workspace: format!("{}/panic-in-the-parser", propose.project)
+                            .parse()
+                            .unwrap(),
+                        branch: None,
+                    };
+                    return Reply::of::<ProposeWorkspace>(Ok(Proposals {
+                        proposals: vec![alike],
+                        refused: Some(Box::new(StartWorkspaceError::NoName)),
+                    }));
+                }
                 let proposal = Proposal::New {
                     workspace: format!("{}/{}", propose.project, propose.input)
                         .parse()
@@ -1978,7 +1990,7 @@ fn dialog<'a>(view: &View<'a>) -> Option<&'a FormView> {
 }
 
 #[tokio::test]
-async fn a_number_that_i_type_on_from_is_never_asked_about() {
+async fn a_number_that_i_type_on_from_is_never_asked_about_and_why_words_give_no_name_is_said() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
     let (made, _) = tokio::sync::mpsc::unbounded_channel();
@@ -2017,6 +2029,20 @@ async fn a_number_that_i_type_on_from_is_never_asked_about() {
         numbers.extend(input.starts_with('#').then_some(input));
     }
     assert_eq!(numbers, ["#123"]);
+
+    // Words that give no name come with why, and what is only like them is not chosen.
+    let typed = StartCommand::Type {
+        field: Field::StartFrom,
+        text: "panic:".to_owned(),
+    };
+    app.take(Input::Command(Command::Start(typed)), nine());
+    let is_refused = |view: &View| {
+        dialog(view).is_some_and(|it| {
+            let why = "The prompt gives no name of a workspace: choose one.";
+            it.results.note.as_deref() == Some(why) && !it.results.lines[0].is_chosen
+        })
+    };
+    app.until(is_refused).await;
     server.stop().await;
 }
 

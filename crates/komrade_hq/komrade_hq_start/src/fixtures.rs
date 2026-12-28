@@ -7,8 +7,8 @@ use komrade_kernel::{
 use komrade_review_api::{ItemText, ReadItemText};
 use komrade_workspaces_api::{
     AskForge, BranchIn, BranchesToStartFrom, ForgeItem, IssueState, ItemKind, ListBranches,
-    Proposal, ProposeWorkspace, PullRequestState, RepositoryBranches, Standing, StartWorkspace,
-    StartWorkspaceError,
+    Proposal, Proposals, ProposeWorkspace, PullRequestState, RepositoryBranches, Standing,
+    StartWorkspace, StartWorkspaceError,
 };
 
 use crate::places::{Places, ProjectPlace};
@@ -151,16 +151,19 @@ pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
 /// # Errors
 ///
 /// Why nothing is proposed, as a daemon says it.
-pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, NoAnswer> {
+pub fn proposals(asked: &ProposeWorkspace) -> Result<Proposals, NoAnswer> {
     match asked.input.parse::<ItemReference>() {
-        Ok(reference) => of_items(asked, reference),
+        Ok(reference) => of_items(asked, reference).map(|proposals| Proposals {
+            proposals,
+            refused: None,
+        }),
         Err(_) => of_words(asked).map_err(|reason| NoAnswer::Refused { reason }),
     }
 }
 
 /// What `asked` is, and under it the pull requests and the issues that have every word of it in their titles: the open
 /// pull requests are known, and the issues only to the forge.
-fn of_words(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
+fn of_words(asked: &ProposeWorkspace) -> Result<Proposals, String> {
     let (mut proposals, refused) = match proposed(asked) {
         Ok(proposals) => (proposals, None),
         Err(refused) => (Vec::new(), Some(refused)),
@@ -191,7 +194,10 @@ fn of_words(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
     proposals.extend(of_items.into_iter().take(room));
     match refused {
         Some(refused) if proposals.is_empty() => Err(refused),
-        _ => Ok(proposals),
+        refused => Ok(Proposals {
+            proposals,
+            refused: refused.map(|reason| Box::new(StartWorkspaceError::NoBranchName { reason })),
+        }),
     }
 }
 

@@ -37,7 +37,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
 use komrade_workspaces_client::{
-    BranchesToStartFrom, Consent, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
+    BranchesToStartFrom, Consent, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
 };
 
 use crate::factories::{
@@ -146,7 +146,7 @@ pub enum Input {
     /// The answer to [`Effect::AskProposals`], or why there is none.
     Proposals {
         question: Question,
-        answer: Result<Vec<Proposal>, NoAnswer>,
+        answer: Result<Proposals, NoAnswer>,
     },
     /// The answer to [`Effect::ReadItemText`], or why there is none.
     ItemText {
