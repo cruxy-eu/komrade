@@ -1078,6 +1078,19 @@ where
                     Input::OccupantsRead { id, occupants }
                 });
             }
+            Output::ReadOccupantsOf { id, workspace } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let occupants = tokio::time::timeout(limit, occupants.of_workspace(&workspace))
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("there was no answer within {limit:?}");
+                            Err(ReadOccupantsError { reason })
+                        });
+                    Input::OccupantsRead { id, occupants }
+                });
+            }
             Output::EndOccupants {
                 id,
                 directory,

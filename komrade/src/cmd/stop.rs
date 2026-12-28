@@ -48,8 +48,9 @@ async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), 
         })?;
 
     if let Place::Workspace { workspace } = &session.place {
-        let how = How::Remove {
-            caller: Some(here.of_workspaces()),
+        let how = How::Stop {
+            caller: here.of_workspaces(),
+            session: session.id.clone(),
         };
         let when = if force {
             WhenSomethingIsLost::LoseIt
@@ -182,7 +183,7 @@ mod tests {
 
         stopped(&daemon).await.unwrap();
 
-        assert_eq!(daemon.asked(), ["remove `kp/login`"]);
+        assert_eq!(daemon.asked(), ["remove `kp/login`, ending `a1b2c3d4`"]);
     }
 
     #[tokio::test]
@@ -195,7 +196,10 @@ mod tests {
 
         stopped(&daemon).await.unwrap();
 
-        assert_eq!(daemon.asked(), ["remove `kp/login`", "end `a1b2c3d4`"]);
+        assert_eq!(
+            daemon.asked(),
+            ["remove `kp/login`, ending `a1b2c3d4`", "end `a1b2c3d4`"]
+        );
     }
 
     #[tokio::test]
@@ -208,7 +212,7 @@ mod tests {
         let said = stopped(&daemon).await.unwrap_err().to_string();
 
         assert!(said.contains("komrade session rm a1b2c3d4"), "{said}");
-        assert_eq!(daemon.asked(), ["remove `kp/login`"]);
+        assert_eq!(daemon.asked(), ["remove `kp/login`, ending `a1b2c3d4`"]);
     }
 
     #[tokio::test]

@@ -9,9 +9,8 @@ use komrade_sessions_client::{
 use komrade_tmux::PopupAnswer;
 
 use crate::cmd::CmdError;
-use crate::cmd::end_workspace::bullets;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::{NOT_ANSWERED, ask_in_popup};
+use crate::cmd::stop_ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
 
 /// What to do when the worktree holds work that would be lost.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +63,11 @@ pub async fn end_with_worktree(
             WhenWorkIsLost::LoseIt => {}
             WhenWorkIsLost::AskInPopup { over } => {
                 let what = format!("the session `{}`", session.terminal);
-                match ask_in_popup(over, &what, &holds) {
+                let held = Held {
+                    work: holds.clone(),
+                    ..Held::default()
+                };
+                match ask_in_popup(over, &what, &held) {
                     Ok(PopupAnswer::Yes) => {}
                     Ok(PopupAnswer::No) => return Ok(Outcome::Spared),
                     Ok(PopupAnswer::NobodyToAsk) => {

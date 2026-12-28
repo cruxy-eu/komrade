@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MachineName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
-    FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
-    HubProject, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, Layout, LeftInError,
-    MergedAt, Nested, Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError,
-    ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId,
-    TreeSearch, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace,
-    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
-    WorktreeKind, WorktreeToRemove,
+    AdoptError, AgentIs, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError,
+    FilesLeft, FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt,
+    HeldBack, HubProject, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, Layout,
+    LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree, Placement,
+    ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed,
+    Request, RequestId, TreeSearch, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const ID: RequestId = RequestId::new(1);
@@ -530,6 +530,8 @@ fn occupant(id: &str) -> Occupant {
     Occupant {
         id: id.into(),
         name: id.into(),
+        // It is held back whatever its agent does.
+        agent: AgentIs::NotWorking,
     }
 }
 

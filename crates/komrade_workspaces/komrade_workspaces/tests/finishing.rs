@@ -8,13 +8,14 @@ use komrade_kernel::{
     Address, BranchName, MachineName, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End, EndWorkspaceError,
-    FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
-    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested, Output, Placement,
-    Premises, ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
-    StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    AgentIs, Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End,
+    EndWorkspaceError, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails,
+    IfWorkIsLost, Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested,
+    Occupant, Output, Placement, Premises, ProjectUnavailable, ReadWorktreeError,
+    RemoveWorktreeError, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp,
+    Unfinished, Unknown, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -30,7 +31,21 @@ fn now() -> DateTime<Utc> {
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     let mut outputs = hub.handle(input, now());
     outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
-    outputs
+    with_nobody_there(hub, outputs)
+}
+
+/// Answers that nothing runs in the workspace, when that is all that `outputs` ask.
+fn with_nobody_there(hub: &mut Workspaces, outputs: Vec<Output>) -> Vec<Output> {
+    match outputs.as_slice() {
+        [Output::ReadOccupantsOf { id, .. }] => hears(
+            hub,
+            Input::OccupantsRead {
+                id: *id,
+                occupants: Ok(BTreeSet::new()),
+            },
+        ),
+        _ => outputs,
+    }
 }
 
 fn kp() -> ProjectName {
@@ -2059,6 +2074,34 @@ fn an_end_that_was_cut_off_once_it_was_kept_ends_what_runs_there_before_the_work
             "{removing:?}"
         );
     }
+}
+
+#[test]
+fn an_end_that_was_cut_off_is_not_my_word_that_an_agent_may_be_cut_off() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::Refuse)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    let claude = Occupant {
+        id: "claude".into(),
+        name: "claude".into(),
+        agent: AgentIs::Working,
+    };
+
+    finish(&mut hub, "kp/fix-links");
+    let work = vec![Ok(work_at_links("fix/links", 0))];
+    hub.handle(Input::WorkRead { id: ID, work }, now());
+    let there = Input::OccupantsRead {
+        id: ID,
+        occupants: Ok([claude.clone()].into()),
+    };
+    let refused = hears(&mut hub, there);
+
+    let to_give_up = ToGiveUp {
+        working: [claude].into(),
+        ..ToGiveUp::default()
+    };
+    assert_eq!(refused, [answer(Answer::Ended(Err(needs(to_give_up))))]);
 }
 
 #[test]

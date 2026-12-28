@@ -156,8 +156,8 @@ pub(super) struct Removing {
 impl Removing {
     pub(super) fn consent(&self) -> Consent {
         Consent {
-            forget: BTreeSet::new(),
             lose_work: self.lose_work.clone(),
+            ..Consent::default()
         }
     }
 
@@ -351,12 +351,11 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         resolved: &BTreeMap<PathBuf, PathBuf>,
-        now: DateTime<Utc>,
     ) -> Vec<Output> {
         let (removing, looked) = match self.take_step(id) {
             Some(Step::ResolvingCheckout(removing, looked)) => (removing, looked),
             Some(Step::Resolving(ending, looked)) => {
-                return self.go_on_ending(id, ending, looked, resolved, now);
+                return self.go_on_ending(id, ending, looked, resolved);
             }
             step => return self.not_now(id, step),
         };
@@ -432,6 +431,7 @@ impl Workspaces {
                     worktrees,
                     not_read,
                     not_found,
+                    ..ToGiveUp::default()
                 }),
             };
             return not_removed(id, error);
@@ -443,14 +443,19 @@ impl Workspaces {
         self.wait(id, Step::CheckingCheckout(removing), output)
     }
 
-    /// Removes it when nothing that komrade knows of runs there, and has what runs there end first when each may.
+    /// Removes the checkout when nothing that komrade knows of runs there, and has what runs there end first when each
+    /// may.
     pub(super) fn occupants_read(
         &mut self,
         id: RequestId,
         occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
+        now: DateTime<Utc>,
     ) -> Vec<Output> {
         let mut removing = match self.take_step(id) {
             Some(Step::CheckingCheckout(removing)) => removing,
+            Some(Step::Counting(ending, looked, merged)) => {
+                return vec![self.decide_end(id, ending, looked, merged, occupants, now)];
+            }
             Some(Step::RecountingCheckout { removing, reason }) => {
                 return vec![not_removed(id, recounted(removing, reason, occupants))];
             }

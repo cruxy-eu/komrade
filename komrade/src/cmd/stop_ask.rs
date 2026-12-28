@@ -1,5 +1,6 @@
-//! The question that `komrade stop` and `komrade workspace rm` ask in a tmux popup, which needs no terminal of their
-//! own: `! komrade stop` in an agent has none.
+//! The question whether something may end though work is lost with it, or an agent cut off. `komrade stop` and
+//! `komrade workspace archive` and `rm` ask it in a tmux popup when they have no terminal of their own: `! komrade stop`
+//! in an agent has none.
 
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
@@ -8,12 +9,45 @@ use clap::Args;
 use komrade_pty::PtyName;
 use komrade_tmux::{PopupAnswer, TmuxContext, TmuxError, TmuxPtyBackend};
 
-use crate::cmd::end_workspace::bullets;
 use crate::cmd::tmux::{quoted, quoted_text, server};
 
-/// What becomes of all that, once it is ended. The branch of a worktree stays in its clone.
-pub const WHAT_GOES: &str = "What is not committed is lost, and so is every repository inside.\n\
+/// What becomes of the work, once it is ended. The branch of a worktree stays in its clone.
+const WORK_GOES: &str = "What is not committed is lost, and so is every repository inside.\n\
      The commits of its branch stay on it: on no remote, in this clone alone.";
+
+/// What becomes of the agents.
+const AGENTS_GO: &str = "An agent that works is cut off, and its session ends.";
+
+/// What speaks against the end of something, each in words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The sessions with an agent that works, or that may.
+    pub agents: Vec<String>,
+    /// The work that would be lost.
+    pub work: Vec<String>,
+}
+
+impl Held {
+    /// All of it, as a list.
+    pub fn listed(&self) -> String {
+        let lines: Vec<_> = self.agents.iter().chain(&self.work).cloned().collect();
+        bullets(&lines)
+    }
+
+    /// What becomes of it, once it is ended.
+    pub fn what_goes(&self) -> String {
+        let agents = (!self.agents.is_empty()).then_some(AGENTS_GO);
+        let work = (!self.work.is_empty()).then_some(WORK_GOES);
+        let goes: Vec<_> = agents.into_iter().chain(work).collect();
+        goes.join("\n")
+    }
+}
+
+/// `lines` as a list.
+pub fn bullets(lines: &[String]) -> String {
+    let lines: Vec<_> = lines.iter().map(|line| format!("  · {line}")).collect();
+    lines.join("\n")
+}
 
 /// Why there is no answer to a question that somebody could have seen.
 pub const NOT_ANSWERED: &str =
@@ -25,41 +59,57 @@ pub struct StopAskArgs {
     /// What would end, as "the workspace `kp/authz`"
     pub what: String,
 
+    /// One session with an agent that works, or that may
+    #[arg(long = "agents")]
+    pub agents: Vec<String>,
+
     /// One thing that would be lost
     #[arg(long = "holds")]
     pub holds: Vec<String>,
 }
 
-/// Asks in a popup over the tmux session `over` whether `what` may end, though what it `holds` is lost with it.
+/// Asks in a popup over the tmux session `over` whether `what` may end, though what is `held` goes with it.
 pub fn ask_in_popup(
     over: &PtyName,
     what: &str,
-    holds: &[String],
+    held: &Held,
 ) -> std::result::Result<PopupAnswer, TmuxError> {
     let komrade = std::env::current_exe()?;
-    let mut command = format!("{} stop-ask", quoted(&komrade));
-    for line in holds {
-        command.push_str(&format!(" --holds={}", quoted_text(line)));
+    let command = format!("{} {}", quoted(&komrade), arguments(what, held));
+    server().ask_in_popup(over, " ☭ KOMRADE ", &command, height(held))
+}
+
+/// The arguments that have komrade ask it, as a shell reads them.
+fn arguments(what: &str, held: &Held) -> String {
+    let mut arguments = "stop-ask".to_owned();
+    for (name, lines) in [("agents", &held.agents), ("holds", &held.work)] {
+        for line in lines {
+            arguments.push_str(&format!(" --{name}={}", quoted_text(line)));
+        }
     }
-    command.push_str(&format!(" -- {}", quoted_text(what)));
-    server().ask_in_popup(over, " ☭ KOMRADE ", &command, height(holds))
+    arguments.push_str(&format!(" -- {}", quoted_text(what)));
+    arguments
 }
 
 /// How many lines the question takes with its frame. tmux makes a popup that is higher than its client smaller.
-fn height(holds: &[String]) -> u16 {
+fn height(held: &Held) -> u16 {
     let width = usize::from(TmuxPtyBackend::<TmuxContext>::POPUP_WIDTH) - 2;
-    let lines = holds
-        .iter()
-        .map(|line| (line.chars().count() + 4).div_ceil(width));
-    u16::try_from(lines.sum::<usize>() + 11).unwrap_or(u16::MAX)
+    let listed = held.agents.iter().chain(&held.work);
+    let lines = listed.map(|line| (line.chars().count() + 4).div_ceil(width));
+    let around = held.what_goes().lines().count() + 9;
+    u16::try_from(lines.sum::<usize>() + around).unwrap_or(u16::MAX)
 }
 
 /// The question in the popup, which is answered with the exit code: yes only on a `y`.
 pub fn stop_ask(args: StopAskArgs) -> ExitCode {
+    let held = Held {
+        agents: args.agents,
+        work: args.holds,
+    };
     println!();
     println!(" Komrade, {} still holds", args.what);
-    println!("{}", bullets(&args.holds));
-    for line in WHAT_GOES.lines() {
+    println!("{}", held.listed());
+    for line in held.what_goes().lines() {
         println!(" {line}");
     }
     println!();
@@ -79,9 +129,61 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
 mod tests {
     use super::*;
 
+    fn work(lines: &[&str]) -> Held {
+        Held {
+            work: lines.iter().map(ToString::to_string).collect(),
+            ..Held::default()
+        }
+    }
+
     #[test]
     fn the_popup_is_as_high_as_what_it_lists() {
-        assert_eq!(height(&["uncommitted changes".into()]), 12);
-        assert_eq!(height(&["x".repeat(71), "y".into()]), 14);
+        let of_both = Held {
+            agents: vec!["an agent".into()],
+            ..work(&["uncommitted changes"])
+        };
+
+        assert_eq!(height(&work(&["uncommitted changes"])), 12);
+        assert_eq!(height(&work(&[&"x".repeat(71), "y"])), 14);
+        assert_eq!(height(&of_both), 14);
+    }
+
+    #[test]
+    fn the_popup_is_told_of_the_agents_and_of_the_work_and_reads_the_same() {
+        #[derive(clap::Parser)]
+        struct Asked {
+            #[command(flatten)]
+            args: StopAskArgs,
+        }
+        let held = Held {
+            agents: vec!["an agent that works, in `kp/authz/claude`".into()],
+            work: vec![
+                "`/git/kp/it's` has 2 files not committed".into(),
+                "-x".into(),
+            ],
+        };
+        let line = arguments("the workspace `kp/authz`", &held);
+
+        // A shell splits it, as the one in the popup does.
+        let print = format!("printf '%s\\n' {line}");
+        let printed = std::process::Command::new("sh")
+            .args(["-c", &print])
+            .output();
+        let printed = String::from_utf8(printed.unwrap().stdout).unwrap();
+        let Asked { args } = <Asked as clap::Parser>::parse_from(printed.lines());
+
+        assert_eq!(args.what, "the workspace `kp/authz`");
+        assert_eq!((args.agents, args.holds), (held.agents, held.work));
+    }
+
+    #[test]
+    fn only_what_is_there_is_said_to_go() {
+        let agents = Held {
+            agents: vec!["an agent".into()],
+            ..Held::default()
+        };
+
+        assert_eq!(agents.what_goes(), AGENTS_GO);
+        assert_eq!(work(&["a file"]).what_goes(), WORK_GOES);
     }
 }

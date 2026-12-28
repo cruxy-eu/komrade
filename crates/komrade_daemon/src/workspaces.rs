@@ -12,12 +12,12 @@ use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
 use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
-use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
+use komrade_sessions_api::{
+    self as sessions_api, AgentState, Place, SessionList, StartSession, TerminalState,
+};
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    AskForge, BranchAt, Caller, Contents, EnrollError, Extent, FirstSession, ForgeItem, ForgeItems,
-    FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants,
-    Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree, VacateError, Workspace,
+    AgentIs, AskForge, BranchAt, Caller, Contents, EnrollError, Extent, FirstSession, ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
@@ -105,6 +105,15 @@ impl Occupants for SessionsInWorkspaces {
         })
     }
 
+    async fn of_workspace(
+        &self,
+        workspace: &WorkspaceAddress,
+    ) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
+        let list = self.listed().await;
+        let list = list.map_err(|reason| ReadOccupantsError { reason })?;
+        Ok(sessions_of(&list, workspace))
+    }
+
     async fn within(&self, directory: &Path) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
         let there = self.sessions_in(directory).await;
         there.map_err(|reason| ReadOccupantsError { reason })
@@ -152,13 +161,16 @@ fn caller_in(caller: &Caller) -> Option<sessions_api::Caller> {
 }
 
 impl SessionsInWorkspaces {
+    /// Every session, or why they are not known.
+    async fn listed(&self) -> Result<SessionList, String> {
+        let sessions = self.0.served_sessions.get().ok_or(NO_SESSIONS)?;
+        let list = sessions.list().await;
+        list.ok_or_else(|| "the sessions could not be listed".to_owned())
+    }
+
     /// The sessions in `directory`, or in one in it, or why they are not known.
     async fn sessions_in(&self, directory: &Path) -> Result<BTreeSet<Occupant>, String> {
-        let sessions = self.0.served_sessions.get().ok_or(NO_SESSIONS)?;
-        let list = sessions
-            .list()
-            .await
-            .ok_or("the sessions could not be listed")?;
+        let list = self.listed().await?;
         let directory = directory.to_path_buf();
         tokio::task::spawn_blocking(move || sessions_within(&list, &directory))
             .await
@@ -175,11 +187,42 @@ fn sessions_within(list: &SessionList, directory: &Path) -> BTreeSet<Occupant> {
         .iter()
         .filter(|session| session.state != TerminalState::Gone)
         .filter(|session| resolved(&session.directory).starts_with(&within))
-        .map(|session| Occupant {
-            id: session.id.clone(),
-            name: session.terminal.clone(),
-        })
+        .map(occupant)
         .collect()
+}
+
+/// The sessions of `list` that are part of `workspace`.
+fn sessions_of(list: &SessionList, workspace: &WorkspaceAddress) -> BTreeSet<Occupant> {
+    let place = sessions_api::Place::Workspace {
+        workspace: workspace.clone(),
+    };
+    let sessions = list.sessions.iter();
+    let of_it = sessions.filter(|session| session.place == place);
+    of_it.map(occupant).collect()
+}
+
+fn occupant(session: &sessions_api::Session) -> Occupant {
+    Occupant {
+        id: session.id.clone(),
+        name: session.terminal.clone(),
+        agent: agent_of(session),
+    }
+}
+
+/// What the agent of `session` does. The list says the same of one that exited as of one that was not heard yet: that
+/// it had a conversation once.
+fn agent_of(session: &sessions_api::Session) -> AgentIs {
+    match &session.agent {
+        Some(agent) if agent.status == AgentState::Working => AgentIs::Working,
+        Some(_) => AgentIs::NotWorking,
+        None if session.conversation.is_none() => AgentIs::NotWorking,
+        None => match session.state {
+            TerminalState::Live | TerminalState::Unknown => AgentIs::NotKnown,
+            TerminalState::Down | TerminalState::Gone | TerminalState::Unreachable => {
+                AgentIs::NotWorking
+            }
+        },
+    }
 }
 
 type Answered<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -607,5 +650,47 @@ mod tests {
             "/git/kp/login".into(),
         );
         assert_eq!(start.unwrap().directory, Path::new("/git/kp/login"));
+    }
+    #[test]
+    fn whether_an_agent_works_is_as_its_session_says_it_and_not_known_once_it_says_nothing() {
+        let conversation = sessions_api::Conversation {
+            cli: sessions_api::AgentCli::Claude,
+            id: "7c41e0b2".to_owned(),
+        };
+        let session = |state, status: Option<AgentState>, conversation| sessions_api::Session {
+            id: "a1b2c3d4".into(),
+            place: Place::Free,
+            name: "login".to_owned(),
+            terminal: "login".to_owned(),
+            state,
+            directory: "/git/login".into(),
+            branch: None,
+            prompt: None,
+            started_at: sessions_api::Timestamp::UNIX_EPOCH,
+            agent: status.map(|status| sessions_api::Agent {
+                cli: sessions_api::AgentCli::Claude,
+                status,
+                since: sessions_api::Timestamp::UNIX_EPOCH,
+            }),
+            conversation,
+        };
+        let live = |status, conversation| session(TerminalState::Live, status, conversation);
+        let spoke = || Some(conversation.clone());
+
+        let working = agent_of(&live(Some(AgentState::Working), spoke()));
+        let others = [
+            AgentState::Idle,
+            AgentState::Done,
+            AgentState::Error,
+            AgentState::Blocked { on: None },
+        ]
+        .map(|status| agent_of(&live(Some(status), spoke())));
+
+        assert_eq!(working, AgentIs::Working);
+        assert_eq!(others, [AgentIs::NotWorking; 4]);
+        assert_eq!(agent_of(&live(None, None)), AgentIs::NotWorking);
+        assert_eq!(agent_of(&live(None, spoke())), AgentIs::NotKnown);
+        let down = session(TerminalState::Down, None, spoke());
+        assert_eq!(agent_of(&down), AgentIs::NotWorking);
     }
 }

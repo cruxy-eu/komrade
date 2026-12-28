@@ -291,6 +291,13 @@ impl Occupants for Running {
         }
     }
 
+    async fn of_workspace(
+        &self,
+        _: &WorkspaceAddress,
+    ) -> Result<BTreeSet<core::Occupant>, ReadOccupantsError> {
+        Ok(BTreeSet::new())
+    }
+
     async fn within(
         &self,
         directory: &Path,
@@ -303,6 +310,7 @@ impl Occupants for Running {
             .map(|(_, name)| core::Occupant {
                 id: name.as_str().into(),
                 name: name.clone(),
+                agent: core::AgentIs::NotWorking,
             })
             .collect())
     }

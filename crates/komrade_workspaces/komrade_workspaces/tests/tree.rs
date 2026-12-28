@@ -158,6 +158,14 @@ fn work_read(uncommitted: usize) -> Input {
     }
 }
 
+/// Nothing runs in the workspace.
+fn nobody_there() -> Input {
+    Input::OccupantsRead {
+        id: ID,
+        occupants: Ok(BTreeSet::new()),
+    }
+}
+
 fn saved() -> Input {
     Input::Saved {
         id: ID,
@@ -414,6 +422,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
 
     hub.handle(ask(), now());
     hub.handle(work_read(1), now());
+    hub.handle(nobody_there(), now());
     hub.handle(saved(), now());
     let while_removing = reason(&hub);
     hub.handle(vacated(), now());
@@ -431,6 +440,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
     let failed = reason(&hub);
     hub.handle(ask(), now());
     hub.handle(work_read(1), now());
+    hub.handle(nobody_there(), now());
     hub.handle(saved(), now());
     let tried_again = reason(&hub);
 
@@ -496,6 +506,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             id: ID,
             work: vec![],
         },
+        nobody_there(),
         saved(),
         vacated(),
     ]
@@ -514,7 +525,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             })),
         }]
     );
-    let [reading, saving, vacating, removing] = removing;
+    let [reading, _, saving, vacating, removing] = removing;
     assert!(
         matches!(reading.as_slice(), [Output::ReadWork { worktrees, .. }] if worktrees.is_empty()),
         "{reading:?}"

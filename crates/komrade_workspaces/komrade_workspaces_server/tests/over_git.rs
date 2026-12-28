@@ -183,6 +183,13 @@ impl Occupants for Nobody {
         Ok(())
     }
 
+    async fn of_workspace(
+        &self,
+        _: &WorkspaceAddress,
+    ) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
+        Ok(BTreeSet::new())
+    }
+
     async fn within(&self, _: &Path) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
         Ok(BTreeSet::new())
     }
@@ -309,6 +316,7 @@ async fn remove(
     let consent = Consent {
         forget: places(forget),
         lose_work: places(lose_work),
+        ..Consent::default()
     };
     let workspace = authz().address;
     let answer = client.remove_workspace(RemoveWorkspace {

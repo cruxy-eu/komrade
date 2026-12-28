@@ -12,10 +12,10 @@ use komrade_kernel::{
 };
 
 use crate::contracts::{
-    BranchAt, Caller, EnrollError, FetchBranchError, FindOutsideError, IfOneFails, IfWorkIsLost,
-    KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt, Nested, Occupant,
-    Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
-    VacateError, WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    AgentIs, BranchAt, Caller, EnrollError, FetchBranchError, FindOutsideError, IfOneFails,
+    IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt, Nested,
+    Occupant, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError,
+    Taken, VacateError, WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
@@ -81,7 +81,8 @@ use titles::{TitleSearch, TitlesSaid};
 ///
 /// Archiving and removing first look at the work in every worktree. Where commits are on no remote, they ask whether
 /// the branch was merged at the commit that is checked out ([`Output::AskMerged`]), which makes them no work to lose.
-/// Then they keep that it was asked, then have everything
+/// Last they ask what runs there ([`Output::ReadOccupantsOf`]): an agent that works holds them back until the request
+/// names its session. Then they keep that it was asked, then have everything
 /// end that komrade runs there ([`Output::Vacate`]), and only then remove the worktrees. So what is refused before it
 /// was kept has ended nothing. When something still runs there, no worktree goes. When a worktree stays, the
 /// workspace stays too, and asking again goes on from there.
@@ -194,6 +195,8 @@ enum Step {
     Resolving(Ending, Looked),
     /// Whether the branches with commits that are on no remote were merged is asked, and nothing changed yet.
     Asking(Ending, Looked),
+    /// What is part of it is read, with what is known of its merges, and nothing changed yet.
+    Counting(Ending, Looked, BTreeMap<PathBuf, MergedAt>),
     /// That it goes is being kept.
     Marking(Ending),
     /// What komrade runs in it is ending.
@@ -281,8 +284,8 @@ enum Tried {
     Again,
 }
 
-/// What may be given up for a workspace to end, by the places of its worktrees. It counts for one try, and for no
-/// other worktree: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
+/// What may be given up for a workspace to end, by the places of its worktrees and by its sessions. It counts for one
+/// try, and for no other worktree or session: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Consent {
     /// Nothing was found there, and the worktree is forgotten. One that turns out to be there after all stays.
@@ -291,6 +294,8 @@ pub struct Consent {
     /// was told. A repository that is [nested](Nested) in a worktree goes only when its own path is here too,
     /// and so does the clone of a worktree elsewhere.
     pub lose_work: BTreeSet<PathBuf>,
+    /// The sessions that may end while their agents work. Any other ends too, once no agent that works is left out here.
+    pub end_sessions: BTreeSet<SessionId>,
 }
 
 /// The place of a worktree of which something is not known: `reason` says why.
@@ -548,8 +553,8 @@ pub enum EndWorkspaceError {
         workspace: WorkspaceAddress,
         path: PathBuf,
     },
-    /// It ends with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and `not_read`, and to
-    /// forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
+    /// It ends with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and `not_read`, to
+    /// forget each of `not_found`, and to end each of `working`: all of them, also those that were agreed to. Nothing went, and nothing that runs there ended, unless
     /// a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end: {to_give_up}")]
     ConsentNeeded {
@@ -576,6 +581,12 @@ pub enum EndWorkspaceError {
     FoundAgain {
         workspace: WorkspaceAddress,
         path: PathBuf,
+    },
+    /// Nothing changed.
+    #[error("whether an agent works in the workspace `{workspace}` is not known: {error}")]
+    OccupantsNotRead {
+        workspace: WorkspaceAddress,
+        error: ReadOccupantsError,
     },
     #[error("the end of the workspace `{workspace}` was not kept: {error}")]
     NotKept {
@@ -614,6 +625,12 @@ pub struct ToGiveUp {
     pub not_read: Vec<Unknown>,
     /// Each that was not found, and may be somewhere that cannot be read.
     pub not_found: Vec<Unknown>,
+    /// What runs in the workspace with an agent that works. Always empty for a worktree or a clone that is no workspace:
+    /// there each has to be named, whatever its agent does ([`RemoveCheckoutError::Occupied`]).
+    pub working: BTreeSet<Occupant>,
+    /// What runs there and may have an agent that works. It has to be agreed to only once that is known, so it is never
+    /// here alone.
+    pub may_work: BTreeSet<Occupant>,
 }
 
 impl fmt::Display for ToGiveUp {
@@ -650,11 +667,17 @@ impl fmt::Display for ToGiveUp {
                 it.reason
             )
         });
+        let working = self.working.iter();
+        let working = working.map(|it| format!("an agent works in `{}`", it.name));
+        let may_work = self.may_work.iter();
+        let may_work = may_work.map(|it| format!("an agent may be working in `{}`", it.name));
         let each: Vec<_> = work
             .chain(nested)
             .chain(worktrees)
             .chain(not_read)
             .chain(not_found)
+            .chain(working)
+            .chain(may_work)
             .collect();
         f.write_str(&each.join("; "))
     }
@@ -790,7 +813,7 @@ pub enum Input {
         id: RequestId,
         resolved: BTreeMap<PathBuf, PathBuf>,
     },
-    /// What runs in the directory that the request `id` asked about.
+    /// What runs in the directory, or is part of the workspace, that the request `id` asked about.
     OccupantsRead {
         id: RequestId,
         occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
@@ -917,6 +940,11 @@ pub enum Output {
     },
     /// Read what komrade runs in `directory`, and answer with [`Input::OccupantsRead`].
     ReadOccupants { id: RequestId, directory: PathBuf },
+    /// Read what is part of `workspace`, and answer with [`Input::OccupantsRead`].
+    ReadOccupantsOf {
+        id: RequestId,
+        workspace: WorkspaceAddress,
+    },
     /// End each of `named` that runs in `directory`, and answer with [`Input::OccupantsEnded`].
     EndOccupants {
         id: RequestId,
@@ -1144,13 +1172,13 @@ impl Workspaces {
             Input::TitlesFound { id, found } => self.titles_found(id, found, now),
             Input::BranchFetched { id, fetched } => self.branch_fetched(id, fetched),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
-            Input::WorkRead { id, work } => self.work_read(id, work, now),
+            Input::WorkRead { id, work } => self.work_read(id, work),
             Input::CloneRead { id, read } => self.clone_read(id, read),
-            Input::PathsResolved { id, resolved } => self.paths_resolved(id, &resolved, now),
-            Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants),
+            Input::PathsResolved { id, resolved } => self.paths_resolved(id, &resolved),
+            Input::OccupantsRead { id, occupants } => self.occupants_read(id, occupants, now),
             Input::OccupantsEnded { id, ended } => self.occupants_ended(id, ended),
             Input::CloneRemoved { id, removed } => self.clone_removed(id, removed),
-            Input::MergedTold { id, merged } => self.merged_told(id, merged, now),
+            Input::MergedTold { id, merged } => self.merged_told(id, merged),
             Input::Enrolled { id, enrolled } => self.enrolled(id, enrolled),
             Input::Vacated { id, vacated } => self.vacated(id, vacated),
             Input::WorktreesRemoved { id, failed, left } => {
@@ -1457,7 +1485,6 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         work: Vec<Result<WorkAt, ReadWorktreeError>>,
-        now: DateTime<Utc>,
     ) -> Vec<Output> {
         let mut ending = match self.take_step(id) {
             Some(Step::Reading(ending)) => ending,
@@ -1515,7 +1542,7 @@ impl Workspaces {
             not_found,
         };
         if looked.worktrees.is_empty() {
-            return self.go_on_ending(id, ending, looked, &BTreeMap::new(), now);
+            return self.go_on_ending(id, ending, looked, &BTreeMap::new());
         }
         let mut paths = looked.worktrees.clone();
         paths.extend(self.places().map(|place| place.path));
@@ -1530,14 +1557,13 @@ impl Workspaces {
         ending: Ending,
         looked: Looked,
         resolved: &BTreeMap<PathBuf, PathBuf>,
-        now: DateTime<Utc>,
     ) -> Vec<Output> {
         if let Err(error) = self.holds_no_workspace(&ending, &looked, resolved) {
             return vec![self.give_up(id, &ending.workspace.address, error)];
         }
         let (branches, merged) = to_ask(&looked.known, &ending.consent);
         if branches.is_empty() {
-            return vec![self.decide_end(id, ending, looked, merged, now)];
+            return vec![self.read_occupants_of(id, ending, looked, merged)];
         }
         let output = Output::AskMerged { id, branches };
         vec![self.wait(id, Step::Asking(ending, looked), output)]
@@ -1595,17 +1621,12 @@ impl Workspaces {
         Ok(())
     }
 
-    fn merged_told(
-        &mut self,
-        id: RequestId,
-        told: BTreeMap<PathBuf, MergedAt>,
-        now: DateTime<Utc>,
-    ) -> Vec<Output> {
+    fn merged_told(&mut self, id: RequestId, told: BTreeMap<PathBuf, MergedAt>) -> Vec<Output> {
         match self.take_step(id) {
             Some(Step::Asking(ending, looked)) => {
                 let (_, mut merged) = to_ask(&looked.known, &ending.consent);
                 merged.extend(told);
-                vec![self.decide_end(id, ending, looked, merged, now)]
+                vec![self.read_occupants_of(id, ending, looked, merged)]
             }
             Some(Step::AskingCheckout(removing, looked)) => {
                 let (_, mut merged) = to_ask(&looked.known, &removing.consent());
@@ -1616,16 +1637,48 @@ impl Workspaces {
         }
     }
 
-    /// Goes on with the end when everything that it would lose was agreed to, and refuses it otherwise.
+    /// Reads what runs in the workspace of `ending`: last, because an agent may start to work at any time.
+    fn read_occupants_of(
+        &mut self,
+        id: RequestId,
+        ending: Ending,
+        looked: Looked,
+        merged: BTreeMap<PathBuf, MergedAt>,
+    ) -> Output {
+        let workspace = ending.workspace.address.clone();
+        let output = Output::ReadOccupantsOf { id, workspace };
+        self.wait(id, Step::Counting(ending, looked, merged), output)
+    }
+
+    /// Goes on with the end when everything that it would lose or cut off was agreed to, and refuses it otherwise.
     fn decide_end(
         &mut self,
         id: RequestId,
         mut ending: Ending,
         looked: Looked,
         mut merged: BTreeMap<PathBuf, MergedAt>,
+        occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>,
         now: DateTime<Utc>,
     ) -> Output {
         let workspace = ending.workspace.address.clone();
+        let occupants = match occupants {
+            Ok(occupants) => occupants,
+            Err(error) => {
+                let error = EndWorkspaceError::OccupantsNotRead {
+                    workspace: workspace.clone(),
+                    error,
+                };
+                return self.give_up(id, &workspace, error);
+            }
+        };
+        let whose_agent = |is: AgentIs| {
+            let occupants = occupants.iter().filter(move |it| it.agent == is);
+            occupants.cloned().collect::<BTreeSet<_>>()
+        };
+        let working = whose_agent(AgentIs::Working);
+        let may_end = working
+            .iter()
+            .all(|it| ending.consent.end_sessions.contains(&it.id));
         let Looked {
             mut known,
             nested,
@@ -1653,7 +1706,8 @@ impl Workspaces {
             .chain(&of_others)
             .chain(not_read.iter().map(|it| &it.path));
         let is_agreed_to = to_lose.all(|path| ending.consent.lose_work.contains(path))
-            && ending.is_to_forget(&not_found);
+            && ending.is_to_forget(&not_found)
+            && may_end;
         let error = if !is_agreed_to {
             merged.retain(|path, _| known.iter().any(|at| at.path == *path));
             EndWorkspaceError::ConsentNeeded {
@@ -1665,6 +1719,8 @@ impl Workspaces {
                     worktrees: of_others,
                     not_read,
                     not_found,
+                    working,
+                    may_work: whose_agent(AgentIs::NotKnown),
                 }),
             }
         } else if let Some(path) = found_again {

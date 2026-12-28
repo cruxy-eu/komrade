@@ -369,6 +369,8 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
         worktrees,
         not_read,
         not_found,
+        working: _,
+        may_work: _,
     } = to_give_up;
     let held = |path: &Path, what: String| Held {
         path: path.display().to_string(),

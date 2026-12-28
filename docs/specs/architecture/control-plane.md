@@ -714,7 +714,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 | `add-repository` | Adds [another repository](../domains/workspaces.md#adding-a-repository) of the project to a workspace: a worktree next to the others, on the branch of the workspace. It answers once that is made, which takes minutes when the repository is cloned first. | `unknown-workspace`, `unreadable`, `on-other-machine`, `has-ended`, and `is-unfinished` while something else is being made there. `unknown-repository` for one that is not the project's, `has-repository`, `is-worktree` when the directory of the workspace is a worktree itself, `checked-out-at` for a branch that another worktree has, and `path-taken` when something is where the worktree goes. After `not-started` the workspace is as it was. After `not-finished` it has the repository without its worktree, and the same operation goes on with it. |
 | `adopt-worktree` | Makes a discovered worktree, by its path, a workspace, under the name I set or the proposed one. One that is not known is [looked for](../domains/workspaces.md#how-a-worktree-is-found) first, which takes as long as the search. | What cannot be adopted, and why: a name that is taken, a path that gives no name. `unknown-worktree` when there is none, and `not-read` when a directory there cannot be read. After `sessions-not-kept` the workspace is there, and it was not kept yet that its sessions are part of it. |
 | `rename-workspace` | Gives a workspace another `title`, on one line. Its name, its address and its directory stay. | `unknown-workspace`, `unreadable`, `no-title`, `title-too-long` for more than 60 characters, `control-character`, or `not-kept`. |
-| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or that holds another git repository, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone. `found-again`, or `not-ended`. |
+| `archive-workspace` | Removes the worktrees of a workspace, and keeps its branches and its record. | `consent-needed`, with each worktree that holds work that would be lost, or that holds another git repository, or whose work cannot be read, or that is not found while it is [not certain](../domains/workspaces.md#what-was-cut-off) that it is gone, and with each session whose agent works. `found-again`, or `not-ended`. |
 | `remove-workspace` | Removes the worktrees and the record. | The same. |
 | `forget-workspace` | Drops [a record that cannot be read](../domains/workspaces.md#a-record-that-cannot-be-read), and touches nothing else. | `readable` for one that can be. |
 | `remove-worktree` | Removes a [discovered](../domains/workspaces.md#removing-a-worktree) linked worktree, by its path. | `is-clone` for a clone, `is-workspace` for a workspace, `holds-workspace`, `holds-sessions`, or `consent-needed`. |
@@ -728,7 +728,8 @@ The stream carries review's state to its clients, and the bus carries what happe
 { "operation": "start-workspace", "project": "platform", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
 { "operation": "add-repository", "workspace": "platform/0.19/fix-inbox", "repository": "github.com/acme/widgets" }
 { "operation": "remove-workspace", "workspace": "platform/0.19/fix-inbox", "consent": {
-    "lose_work": ["/git/platform/0.19/fix-inbox/gizmos"], "forget": ["/git/platform/0.19/fix-inbox/docs"] } }
+    "lose_work": ["/git/platform/0.19/fix-inbox/gizmos"], "forget": ["/git/platform/0.19/fix-inbox/docs"],
+    "end_sessions": ["a1b2c3d4"] } }
 { "error": "consent-needed", "workspace": "platform/0.19/fix-inbox",
   "work": [{ "path": "/git/platform/0.19/fix-inbox/gizmos", "uncommitted": 2, "unpushed": 1, "only_tagged": 0,
              "merged": { "is": "not-answered", "reason": "the forge cannot be reached: no network" } }],
@@ -736,7 +737,9 @@ The stream carries review's state to its clients, and the bus carries what happe
              { "path": "/git/platform/0.19/fix-inbox/gizmos/target/broken", "not_read": "not a git repository" }],
   "worktrees": ["/git/platform/0.19/other-fix"],
   "not_read": [{ "path": "/git/platform/0.19/fix-inbox/web", "reason": "its clone is gone" }],
-  "not_found": [{ "path": "/git/platform/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/platform/docs`, which cannot be read" }] }
+  "not_found": [{ "path": "/git/platform/0.19/fix-inbox/docs", "reason": "its clone may be in `/git/platform/docs`, which cannot be read" }],
+  "working": [{ "id": "a1b2c3d4", "terminal": "platform/0.19/fix-inbox/claude" }],
+  "may_work": [{ "id": "e5f6a7b8", "terminal": "platform/0.19/fix-inbox/docs" }] }
 ```
 
 - **A proposal says which branch is meant, where a clone and its `origin` both have one of that name.**
@@ -750,8 +753,8 @@ The stream carries review's state to its clients, and the bus carries what happe
   One whose commits are on no remote but [were merged](../domains/workspaces.md#the-life-of-a-workspace) lists each such worktree with its pull request, as `merged`: `[{ "path": "/git/platform/0.19/fix-inbox/gizmos", "pull_request": 12 }]`.
   One whose directory stays, because something else than its worktrees is in it, says which and why, as `left`: `{ "path": "/git/platform/0.19/fix-inbox", "reason": "it holds `notes`" }`.
 - **An alias of a project finds it** wherever an operation names a project or a workspace.
-- **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one.
-  `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, and `forget` what `not_found` lists; either may be missing, and so may `consent`.
+- **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one, and by the ID of each session.
+  `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, `forget` what `not_found` lists, and `end_sessions` what `working` lists; each may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
   `worktrees` lists every worktree somewhere else that would lose its clone, because that is nested in one of these worktrees or is a submodule's.
   `only_tagged` counts the commits that only a tag holds, and that a remote may have.
@@ -759,24 +762,30 @@ The stream carries review's state to its clients, and the bus carries what happe
   It is missing when none of the worktree's own commits is in the way.
   Naming a worktree does not name what is nested in it, and what changes later in a path that was named is covered.
   Another workspace in a worktree, or among `worktrees`, is `not-ended`, whatever the consent.
+- **`working` lists the sessions of the workspace whose agents work**, and `may_work` those that had an agent of which nothing is known now.
+  Only those of `working` have to be in `end_sessions`, so `may_work` never comes alone.
+  A client that asked me about both puts both in it: then one of `may_work` that turns out to work is no news.
+  `komrade stop` puts the session that it runs in there from the start.
+  A client that does not know `working` reads `consent-needed` with nothing to agree to, or with the work alone, and its next try is refused again: nothing ends.
 - **`remove-worktree` and `remove-clone` take the paths to agree to as `lose_work`**, and answer `consent-needed` in the same form.
   For a clone `worktrees` also lists those that the clone itself has elsewhere.
   Which of the two was asked says whether a whole clone goes, and a client has me type its name first.
-- **They take the sessions that may end with it as `end_sessions`**, by their IDs.
+- **They take the sessions that may end with it as `end_sessions`**, by their IDs, and each session there has to be named, whatever its agent does.
   `holds-sessions` lists every session there, `[{ "id": "a1b2c3d4", "terminal": "by-hand" }]`, when one of them is not named, and then none ended.
   It comes after `consent-needed`, because the sessions are looked at last.
 - **`not-removed` says what happened before it**: `ended` lists the sessions that ended, in the form of `holds-sessions`, and `files` is `maybe-not-all` when some may be gone.
   Each is missing when nothing did.
 - **`not-loaded` and `unavailable` may name another project** than the one of the worktree: it may be a workspace of that one.
 - **`left` says where the rest of a clone is, and why**: `{ "path": "/git/platform/.main.cloning-x1Yz", "reason": "Permission denied" }`.
-- **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths is enough when nothing changed.
+- **`consent-needed` says everything at once**, also what was agreed to already, so one more try with its paths and its sessions is enough when nothing changed.
   A list that is empty is missing.
 - **Every worktree is looked at before anything is removed**, and one that is refused keeps the others.
-- **Neither consent stands for the other.**
+- **No consent stands for another.**
+  To lose the work is not to cut off an agent, nor the other way around.
   A worktree to `forget` that is there after all stays: the answer is `consent-needed` when it holds work, or `found-again` when it holds none.
   One in `lose_work` that is not found is not forgotten.
 - **An operation goes on when its client stops waiting**, and the live state says what comes of it.
-- **`archive-workspace` and `remove-workspace` end every session of the workspace first**, whether its agent is busy or not.
+- **`archive-workspace` and `remove-workspace` end every session of the workspace first**, one whose agent works only when `end_sessions` names it.
   After `consent-needed` and `found-again`, as those are answered before anything goes, every session still runs.
   A session that is not part of the workspace, with its directory in the workspace's, is named in `not-ended`, and then no session ended.
   When a session does not end, or not within 30 seconds, the answer is `not-ended` too, with the reason, and every worktree is still there.

@@ -45,7 +45,7 @@ enum Commands {
         #[command(flatten)]
         args: cmd::StopArgs,
     },
-    /// The question `stop` asks in a tmux popup
+    /// The question in a tmux popup before work is lost or an agent cut off
     #[command(name = "stop-ask", hide = true)]
     StopAsk {
         #[command(flatten)]

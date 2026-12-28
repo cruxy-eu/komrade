@@ -575,7 +575,7 @@ impl Operation for RemoveClone {
     type Error = RemoveWorktreeError;
 }
 
-/// A session in a worktree or a clone that is to be removed.
+/// A session in a workspace, a worktree or a clone that is to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionThere {
     pub id: SessionId,
@@ -702,11 +702,11 @@ impl fmt::Display for MergedAt {
     }
 }
 
-/// What I agree to give up for a workspace to end, by the paths of its worktrees. It counts for one try, and for no
-/// other worktree: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
+/// What I agree to give up for a workspace to end, by the paths of its worktrees and by its sessions. It counts for one
+/// try, and for no other worktree or session: what [is not agreed to](EndWorkspaceError::ConsentNeeded) stops the end before anything goes.
 ///
-/// With `serde`: `{ "forget": ["/git/gmq/fix-links/gmq"], "lose_work": ["/git/gmq/fix-links/gmq-docs"] }`, where
-/// either may be missing.
+/// With `serde`: `{ "forget": ["/git/gmq/fix-links/gmq"], "lose_work": ["/git/gmq/fix-links/gmq-docs"],
+/// "end_sessions": ["a1b2c3d4"] }`, where each may be missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Consent {
     /// Forget these, which were [not found](EndWorkspaceError::ConsentNeeded). One that is there after all stays.
@@ -716,6 +716,10 @@ pub struct Consent {
     /// was told. A [nested repository](NestedRepository) goes only when its own path is here too.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub lose_work: BTreeSet<PathBuf>,
+    /// End these sessions while their agents work. Without the ID of each that works, nothing ends. One whose agent does
+    /// not work needs no consent.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub end_sessions: BTreeSet<SessionId>,
 }
 
 impl Consent {
@@ -1071,8 +1075,8 @@ pub enum EndWorkspaceError {
         path: PathBuf,
     },
     /// Asking again ends it, with the [`Consent`] to lose what is at each path of `work`, `nested`, `worktrees` and
-    /// `not_read`, and to forget each of `not_found`: all of them, also those that were agreed to. Nothing went, and no
-    /// session ended, unless a worktree was there when all were looked at, and was not found any more when it was to go.
+    /// `not_read`, to forget each of `not_found`, and to end each of `working`: all of them, also those that were agreed
+    /// to. Nothing went, and no session ended, unless a worktree was there when all were looked at, and was not found any more when it was to go.
     #[error("the workspace `{workspace}` did not end. {to_give_up}")]
     ConsentNeeded {
         workspace: WorkspaceAddress,
@@ -1318,10 +1322,18 @@ pub struct ToGiveUp {
     /// Each that was not found, and may be somewhere that cannot be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_found: Vec<Unknown>,
+    /// Each session of the workspace whose agent works. A worktree or a clone that is no workspace has none here: its
+    /// sessions hold it back whatever they do ([`RemoveWorktreeError::HoldsSessions`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub working: Vec<SessionThere>,
+    /// Each session of the workspace that had an agent of which nothing is known now: it may work, wait, or have exited.
+    /// It is no reason to refuse, so it is never here alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_work: Vec<SessionThere>,
 }
 
 impl ToGiveUp {
-    /// The consent to lose exactly this: each path that it names, and nothing else.
+    /// The consent to lose exactly this: each path and each session that it names, and nothing else.
     pub fn consent(&self) -> Consent {
         let Self {
             work,
@@ -1329,6 +1341,8 @@ impl ToGiveUp {
             worktrees,
             not_read,
             not_found,
+            working,
+            may_work,
         } = self;
         let lose_work = work
             .iter()
@@ -1339,6 +1353,11 @@ impl ToGiveUp {
         Consent {
             lose_work: lose_work.cloned().collect(),
             forget: not_found.iter().map(|it| it.path.clone()).collect(),
+            end_sessions: working
+                .iter()
+                .chain(may_work)
+                .map(|it| it.id.clone())
+                .collect(),
         }
     }
 
@@ -1361,7 +1380,12 @@ impl ToGiveUp {
             let mut now = now.iter();
             now.all(|now| agreed.iter().any(|it| it.path == now.path))
         };
+        let sessions = now.working.iter().chain(&now.may_work).all(|now| {
+            let mut agreed = self.working.iter().chain(&self.may_work);
+            agreed.any(|it| it.id == now.id)
+        });
         work && nested
+            && sessions
             && now.worktrees.iter().all(|it| self.worktrees.contains(it))
             && among(&self.not_read, &now.not_read)
             && among(&self.not_found, &now.not_found)
@@ -1424,6 +1448,16 @@ impl fmt::Display for ToGiveUp {
         if !self.not_found.is_empty() {
             let places = each(&self.not_found);
             needed.push(format!("Agree to forget what was not found at {places}"));
+        }
+        if !self.working.is_empty() {
+            let terminals = terminals_of(&self.working);
+            needed.push(format!(
+                "Agree to cut off the agents that work in {terminals}"
+            ));
+        }
+        if !self.may_work.is_empty() {
+            let terminals = terminals_of(&self.may_work);
+            needed.push(format!("An agent may be working in {terminals} too"));
         }
         f.write_str(&needed.join(". "))
     }
@@ -1521,5 +1555,29 @@ mod tests {
         assert!(not_read.covers(&not_read));
         assert!(!read(1).covers(&not_read));
         assert!(!not_read.covers(&read(0)));
+    }
+
+    #[test]
+    fn i_agreed_to_the_sessions_that_i_was_told_of_and_to_no_other() {
+        let there = |ids: &[&str]| {
+            let ids = ids.iter().map(|id| SessionThere {
+                id: (*id).into(),
+                terminal: format!("kp/authz/{id}"),
+            });
+            ids.collect()
+        };
+        let holding = |working: &[&str], may_work: &[&str]| ToGiveUp {
+            working: there(working),
+            may_work: there(may_work),
+            ..ToGiveUp::default()
+        };
+        let agreed = holding(&["claude"], &["docs"]);
+
+        assert!(agreed.covers(&agreed));
+        assert!(agreed.covers(&holding(&["docs"], &["claude"])));
+        assert!(!agreed.covers(&holding(&["claude", "tests"], &[])));
+        assert!(!agreed.covers(&holding(&["claude"], &["tests"])));
+        let named = ["claude", "docs"].map(SessionId::from);
+        assert_eq!(agreed.consent().end_sessions, named.into());
     }
 }

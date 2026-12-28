@@ -354,6 +354,16 @@ pub trait Occupants: Send + Sync {
         caller: Option<&Caller>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
 
+    /// What is part of `workspace`: what [`vacate`](Self::vacate) ends. Nothing ends.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadOccupantsError`] when that is not known.
+    fn of_workspace(
+        &self,
+        workspace: &WorkspaceAddress,
+    ) -> impl Future<Output = Result<BTreeSet<Occupant>, ReadOccupantsError>> + Send;
+
     /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends.
     ///
     /// # Errors
@@ -400,6 +410,18 @@ pub struct Occupant {
     pub id: SessionId,
     /// What it is called.
     pub name: String,
+    pub agent: AgentIs,
+}
+
+/// What the agent of an [`Occupant`] does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AgentIs {
+    /// A turn of it runs, which is cut off when it ends.
+    Working,
+    /// It waits, or there is none.
+    NotWorking,
+    /// There was one, and nothing says whether it works, or runs at all.
+    NotKnown,
 }
 
 /// What the forges say of the branches of workspaces.
