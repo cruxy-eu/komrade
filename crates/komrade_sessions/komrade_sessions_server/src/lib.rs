@@ -50,9 +50,9 @@ use komrade_sessions_api::{
     OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
     ReadTerminalError, RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported,
     Screen, Session, SessionList, SessionListChange, Sessions, SessionsOperation, StartSession,
-    StartSessionError, StartSessionInWorktree, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
-    Terminal, TerminalEnd, TerminalName, TerminalView, WorkspaceAddress,
+    StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart,
+    TakeAgentStartError, Terminal, TerminalEnd, TerminalName, TerminalView, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -127,6 +127,20 @@ pub trait SessionsContext: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Session, StartSessionError>> + Send {
         std::future::ready(Err(StartSessionError::WorktreeNotMade {
             reason: MAKES_NO_WORKTREE.to_owned(),
+        }))
+    }
+
+    /// Starts a session whose shell runs an agent first. Nothing shows it. A context that starts no agent refuses.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`StartSessionError`] that kept it, or its agent, from being started.
+    fn start_with_agent(
+        &self,
+        _start: StartSessionWithAgent,
+    ) -> impl Future<Output = Result<Session, StartSessionError>> + Send {
+        std::future::ready(Err(StartSessionError::NotStarted {
+            reason: "no agent is started here".to_owned(),
         }))
     }
 
@@ -462,6 +476,9 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             }
             SessionsOperation::StartSessionInWorktree(start) => {
                 Reply::of::<StartSessionInWorktree>(context.start_in_worktree(start).await)
+            }
+            SessionsOperation::StartSessionWithAgent(start) => {
+                Reply::of::<StartSessionWithAgent>(context.start_with_agent(start).await)
             }
             SessionsOperation::EndSessionWithWorktree(end) => {
                 Reply::of::<EndSessionWithWorktree>(context.end_with_worktree(end).await)

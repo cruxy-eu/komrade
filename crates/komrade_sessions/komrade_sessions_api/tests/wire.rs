@@ -11,11 +11,11 @@ use komrade_sessions_api::{
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionList,
     SessionListChange, SessionTerminal, SessionTerminalName, SessionsOperation, Sizing, Speaker,
-    StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
-    StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
-    TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView, Window,
-    WorkToLose,
+    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell,
+    StartedTerminal, TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName,
+    TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView,
+    Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -26,6 +26,7 @@ fn name(operation: &SessionsOperation) -> &'static str {
     match operation {
         SessionsOperation::StartSession(_) => StartSession::NAME,
         SessionsOperation::StartSessionInWorktree(_) => StartSessionInWorktree::NAME,
+        SessionsOperation::StartSessionWithAgent(_) => StartSessionWithAgent::NAME,
         SessionsOperation::RenameSession(_) => RenameSession::NAME,
         SessionsOperation::EndSession(_) => EndSession::NAME,
         SessionsOperation::EndSessionWithWorktree(_) => EndSessionWithWorktree::NAME,
@@ -62,7 +63,19 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 name: None,
                 prompt: None,
                 command: None,
-                agent: None,
+            })),
+        ),
+        (
+            StartSessionWithAgent::NAME,
+            serde_json::to_string(&OperationRequest::new(&StartSessionWithAgent {
+                directory: "/git/komrade/main".into(),
+                place: None,
+                name: None,
+                agent: AgentToStart {
+                    cli: AgentCli::Claude,
+                    model: None,
+                    message: None,
+                },
             })),
         ),
         (
@@ -250,7 +263,6 @@ fn start_session_names_a_directory_and_what_else_is_known() {
         name: None,
         prompt: None,
         command: None,
-        agent: None,
     };
     let placed = StartSession {
         directory: "/git/komrade/fix-inbox".into(),
@@ -258,7 +270,6 @@ fn start_session_names_a_directory_and_what_else_is_known() {
         name: Some(name_of("claude")),
         prompt: Some("fix the login".to_owned()),
         command: Some(CommandLine::new("npm run dev").unwrap()),
-        agent: None,
     };
 
     assert_eq!(
@@ -290,13 +301,11 @@ fn an_agent_to_start_has_a_model_and_a_first_message_when_i_say_them() {
     let agent = agent(Some("opus"), Some("- fix\nthe \"inbox\""));
     is_written_as(agent.clone(), whole.clone());
     is_written_as(
-        StartSession {
+        StartSessionWithAgent {
             directory: "/work".into(),
             place: None,
             name: None,
-            prompt: None,
-            command: None,
-            agent: Some(agent.clone()),
+            agent: agent.clone(),
         },
         json!({ "directory": "/work", "agent": whole }),
     );

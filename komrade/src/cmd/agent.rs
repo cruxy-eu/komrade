@@ -5,6 +5,7 @@
 //! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
 //! It is no child of the agent and in no terminal, so neither has to wait for it.
 
+use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -16,13 +17,14 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use clap::Args;
 use komrade_agents::{AgentCli, AgentEvent};
+use komrade_control_client::SendError;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
 use komrade_session::{AgentReport, AgentRun};
 use komrade_sessions_client::{
-    AgentToStart, FirstMessage, ModelName, Session, SessionId, SessionList, StartSessionError,
-    StartTicket, TakeAgentStart,
+    AgentToStart, FirstMessage, ModelName, Place, Session, SessionId, SessionList, SessionName,
+    StartSession, StartSessionError, StartSessionWithAgent, StartTicket, TakeAgentStart,
 };
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
@@ -105,6 +107,7 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     let reports = Reports::to(&dirs, socket.clone());
     // Whoever asked for it hears what is in the way, so all that can be is looked at first.
     let prepared = prepare(cli, &dirs, &reports.files, &session.id).await;
+    let was_asked = args.asked.is_some();
     let arguments = if let Some(ticket) = &args.asked {
         let in_the_way = prepared.as_ref().err().map(ToString::to_string);
         match asked_for(&daemon, &session.id, ticket, cli, in_the_way).await? {
@@ -114,8 +117,28 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     } else {
         arguments(cli, &dirs.agent_plugin(cli.name()), args)
     };
-    let Prepared { runs, komrade } = prepared?;
+    let started = become_agent(cli, &session.id, socket, &reports, prepared?, arguments).await;
+    let Err(error) = started;
+    // Whoever asked was told by then that it starts, so only this terminal says it.
+    if was_asked {
+        bail!(CmdError::failed(format!(
+            "{error}. What it was to be told was not delivered, and is gone. {}",
+            by_hand(cli)
+        )));
+    }
+    Err(error)
+}
 
+/// Starts what watches the agent, and becomes the agent, so it returns only why it did not.
+async fn become_agent(
+    cli: AgentCli,
+    session: &SessionId,
+    socket: PathBuf,
+    reports: &Reports,
+    prepared: Prepared,
+    arguments: Vec<OsString>,
+) -> Result<Infallible, CmdError> {
+    let Prepared { runs, komrade } = prepared;
     let moment = now();
     let run = AgentRun::new(format!(
         "{:x}-{:x}",
@@ -129,9 +152,9 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         moment,
         event: AgentEvent::Started,
     };
-    reports.send(session.id.clone(), started).await;
+    reports.send(session.clone(), started).await;
     let watch = Command::new(&komrade)
-        .args(["agent-watch", cli.name(), "--session", session.id.as_str()])
+        .args(["agent-watch", cli.name(), "--session", session.as_str()])
         .args([
             "--run",
             run.as_str(),
@@ -151,7 +174,7 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     }
     let error = Command::new(cli.program())
         .args(arguments)
-        .env(SESSION, session.id.as_str())
+        .env(SESSION, session.as_str())
         .env(RUN, run.as_str())
         .env(PROGRAM, komrade)
         .env("KOMRADE_SOCKET", socket)
@@ -237,6 +260,34 @@ async fn asked_for(
 fn by_hand(cli: AgentCli) -> String {
     let cli = cli.name();
     format!("Start it with `komrade agent {cli} \"<what it is to do>\"` in its terminal.")
+}
+
+/// Starts a session in `directory`, called `name`, or else after its `agent` when there is one.
+pub async fn start_session(
+    daemon: &ControlPlane,
+    directory: PathBuf,
+    place: Option<Place>,
+    name: Option<SessionName>,
+    agent: Option<AgentToStart>,
+) -> Result<std::result::Result<Session, StartSessionError>, SendError> {
+    let sessions = daemon.sessions();
+    let Some(agent) = agent else {
+        let start = StartSession {
+            directory,
+            place,
+            name,
+            prompt: None,
+            command: None,
+        };
+        return sessions.start_session(start).await;
+    };
+    let start = StartSessionWithAgent {
+        directory,
+        place,
+        name,
+        agent,
+    };
+    sessions.start_session_with_agent(start).await
 }
 
 /// Why no session started, or why one is there without its agent, and what I do then.

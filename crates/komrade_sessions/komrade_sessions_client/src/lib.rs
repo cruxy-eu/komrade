@@ -34,11 +34,12 @@ pub use komrade_sessions_api::{
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
     SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions,
-    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell,
-    StartedTerminal, TakeAgentStart, TakeAgentStartError, Terminal, TerminalEnd, TerminalName,
-    TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState,
-    TerminalView, Timestamp, Window, WorkToLose, WorkspaceAddress,
+    Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
+    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
+    Terminal, TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome,
+    TerminalSize, TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
+    WorkspaceAddress,
 };
 
 /// What the terminal of a session draws, and why it ended.
@@ -97,6 +98,18 @@ impl SessionsClient {
     pub async fn start_session_in_worktree(
         &self,
         start: StartSessionInWorktree,
+    ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
+        self.control.send(start).await
+    }
+
+    /// Starts a session with an agent in a directory that is there. Nothing shows it.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn start_session_with_agent(
+        &self,
+        start: StartSessionWithAgent,
     ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
         self.control.send(start).await
     }

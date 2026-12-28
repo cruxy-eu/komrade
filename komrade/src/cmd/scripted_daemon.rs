@@ -13,8 +13,8 @@ use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
     SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError,
-    StartSessionInWorktree, TakeAgentStart, TakeAgentStartError, TerminalOf, TerminalState,
-    Timestamp, WorkToLose,
+    StartSessionInWorktree, StartSessionWithAgent, TakeAgentStart, TakeAgentStartError, TerminalOf,
+    TerminalState, Timestamp, WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
@@ -137,14 +137,23 @@ impl FeatureServer for ScriptedSessions {
             SessionsOperation::StartSession(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
                 match self.0.has.terminals {
-                    Terminals::Start => Reply::of::<StartSession>(Ok(session)),
                     Terminals::Unavailable => Reply::unavailable(),
-                    Terminals::WithoutAgent => {
-                        Reply::of::<StartSession>(Err(StartSessionError::AgentNotStarted {
+                    Terminals::Start | Terminals::WithoutAgent => {
+                        Reply::of::<StartSession>(Ok(session))
+                    }
+                }
+            }
+            SessionsOperation::StartSessionWithAgent(start) => {
+                self.0.ask(serde_json::to_string(&start).unwrap());
+                match self.0.has.terminals {
+                    Terminals::Start => Reply::of::<StartSessionWithAgent>(Ok(session)),
+                    Terminals::Unavailable => Reply::unavailable(),
+                    Terminals::WithoutAgent => Reply::of::<StartSessionWithAgent>(Err(
+                        StartSessionError::AgentNotStarted {
                             id: session.id,
                             reason: "no claude".to_owned(),
-                        }))
-                    }
+                        },
+                    )),
                 }
             }
             SessionsOperation::StartSessionInWorktree(start) => {

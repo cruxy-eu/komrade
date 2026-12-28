@@ -1,14 +1,45 @@
 //! The agent that a session starts with, and how the command that becomes it gets what it is told first.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use komrade_control_api::Operation;
 use komrade_kernel::SessionId;
 use serde::{Deserialize, Serialize};
 
-use crate::Sessions;
 use crate::agent::AgentCli;
+use crate::list::{Place, Session};
+use crate::operation::StartSessionError;
+use crate::{SessionName, Sessions};
+
+/// `start-session-with-agent`: start a session in a directory that is there, with my shell in it, which runs `agent`
+/// first. Answered with the session once the agent starts.
+///
+/// `{ "operation": "start-session-with-agent", "directory": "/git/komrade/main", "agent": { "cli": "claude" } }`
+///
+/// It is an operation of its own, because an older daemon leaves out a field without a word, and would start the shell
+/// alone. The agent is not kept, and neither is what it is told: a session that is down starts again with my shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartSessionWithAgent {
+    /// An absolute path on the machine of the daemon.
+    pub directory: PathBuf,
+    /// Where it lives, as [`StartSession`](crate::StartSession::place) says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// What to call it. When it is not there, it is called after its agent: `claude`. It gets a number when it is taken in
+    /// its place: `claude-2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<SessionName>,
+    pub agent: AgentToStart,
+}
+
+impl Operation for StartSessionWithAgent {
+    type Feature = Sessions;
+    const NAME: &'static str = "start-session-with-agent";
+    type Answer = Session;
+    type Error = StartSessionError;
+}
 
 /// An agent to start in a new session, in my shell, which stays when the agent exits.
 ///

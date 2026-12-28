@@ -624,7 +624,6 @@ mod tests {
             name: None,
             prompt: None,
             command: None,
-            agent: None,
         };
         let other = sessions.start(plain(elsewhere)).await.unwrap();
         let going = sessions

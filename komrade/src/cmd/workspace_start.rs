@@ -8,7 +8,7 @@ use clap::Args;
 use komrade_control_client::SendError;
 use komrade_fleet_client::{Directory, Project};
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{FirstMessage, Place, StartSession, StartSessionError};
+use komrade_sessions_client::{FirstMessage, Place, StartSessionError};
 use komrade_workspaces_client::{
     AskForge, BranchIn, BranchName, FolderName, ForgeItem, MachineName, Placement, ProjectName,
     Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace, StartWorkspaceError,
@@ -16,7 +16,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::not_started;
+use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::quoted;
@@ -166,18 +166,10 @@ async fn start_from(
             workspace.address
         )));
     };
-    let session = daemon
-        .sessions()
-        .start_session(StartSession {
-            directory,
-            place: Some(Place::Workspace {
-                workspace: workspace.address.clone(),
-            }),
-            name: None,
-            prompt: None,
-            command: None,
-            agent,
-        })
+    let place = Place::Workspace {
+        workspace: workspace.address.clone(),
+    };
+    let session = start_session(daemon, directory, Some(place), None, agent)
         .await
         .map_err(|error| without_terminal(&workspace.address, daemon, &error))?;
     match session {

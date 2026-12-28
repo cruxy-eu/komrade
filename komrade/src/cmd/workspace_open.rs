@@ -2,13 +2,11 @@
 
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{
-    AgentToStart, Place, Session, SessionName, StartSession, TerminalState,
-};
+use komrade_sessions_client::{AgentToStart, Place, Session, SessionName, TerminalState};
 use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::not_started;
+use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::open::show;
 use crate::cmd::workspace::{WorkspaceArg, named_in};
@@ -59,16 +57,8 @@ pub async fn started_in(
             "The workspace `{address}` has no directory on this machine"
         ))
     })?;
-    let started = daemon
-        .sessions()
-        .start_session(StartSession {
-            directory,
-            place: Some(Place::Workspace { workspace: address }),
-            name,
-            prompt: None,
-            command: None,
-            agent,
-        })
+    let place = Place::Workspace { workspace: address };
+    let started = start_session(daemon, directory, Some(place), name, agent)
         .await
         .map_err(|error| daemon.unsent(&error))?;
     match started {

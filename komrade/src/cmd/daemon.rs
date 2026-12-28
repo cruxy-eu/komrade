@@ -179,8 +179,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         Some(_) => MeshPlace::joining(),
         None => MeshPlace::local(),
     };
-    let this_komrade = this_komrade(args.socket.as_deref())?;
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
+    let this_komrade = this_komrade(&socket)?;
     let opts = ServeOpts {
         listen: args.listen,
         socket,
@@ -353,17 +353,18 @@ async fn stopped() {
     }
 }
 
-/// This program as words of my shell, which a new session runs to start its agent. One that asks a daemon which listens on
-/// a `socket` of its own is told so.
-fn this_komrade(socket: Option<&Path>) -> Result<String, CmdError> {
+/// This program as words of my shell, which a new session runs to start its agent. It asks the daemon on `socket`,
+/// whatever my shell says of another one.
+fn this_komrade(socket: &Path) -> Result<String, CmdError> {
     let komrade = std::env::current_exe()
         .or_raise(|| CmdError::failed("This program does not know where it is"))?;
-    let socket = match socket.map(std::path::absolute).transpose() {
-        Ok(None) => String::new(),
-        Ok(Some(socket)) => format!("env KOMRADE_SOCKET={} ", quoted(&socket)),
-        Err(error) => bail!(CmdError::failed(format!("The socket has no path: {error}"))),
-    };
-    Ok(format!("{socket}{}", quoted(&komrade)))
+    let socket = std::path::absolute(socket)
+        .map_err(|error| CmdError::failed(format!("The socket has no path: {error}")))?;
+    Ok(format!(
+        "env KOMRADE_SOCKET={} {}",
+        quoted(&socket),
+        quoted(&komrade)
+    ))
 }
 
 #[cfg(test)]

@@ -171,7 +171,6 @@ impl Starting {
                 SessionRuns::Shell => None,
                 SessionRuns::Command { command } => Some(command),
             },
-            agent: None,
         };
         match self.sessions.start_session(start).await {
             Ok(Ok(session)) => Outcome::Made {
@@ -212,7 +211,6 @@ impl Starting {
             name: None,
             prompt: None,
             command: None,
-            agent: None,
         };
         match self.sessions.start_session(start).await {
             Ok(Ok(session)) => Ok(session.id),

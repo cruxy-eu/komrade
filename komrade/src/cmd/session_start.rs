@@ -2,7 +2,7 @@
 //! the directory I am in. With `--name`, a session of that name in a workspace, and no worktree is made.
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::not_started;
+use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{here, short_id};
@@ -108,16 +108,7 @@ async fn start_named(
         let workspace = workspace_meant(&daemon.tree().await?, &words.join(" "), here)?;
         return started_in(daemon, workspace, name, agent).await;
     }
-    let started = daemon
-        .sessions()
-        .start_session(StartSession {
-            directory: here.to_owned(),
-            place: None,
-            name,
-            prompt: None,
-            command: None,
-            agent,
-        })
+    let started = start_session(daemon, here.to_owned(), None, name, agent)
         .await
         .map_err(|error| daemon.unsent(&error))?;
     match started {
@@ -167,7 +158,6 @@ async fn start_for(
             name: None,
             prompt,
             command: None,
-            agent: None,
         };
         sessions.start_session(start).await
     };
@@ -235,6 +225,32 @@ mod tests {
             agent: AgentArgs::default(),
             brief: None,
             switch: true,
+            daemon: at(&socket),
+        }))
+        .await;
+
+        let said = started.unwrap_err().to_string();
+        assert!(said.starts_with("The daemon is older"), "{said}");
+        assert!(older.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_older_daemon_starts_no_shell_where_an_agent_was_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let older = OlderDaemon::default();
+        let _server = older.listen(&socket);
+
+        let started = soon(session_start(SessionStartArgs {
+            description: Vec::new(),
+            branch: None,
+            name: None,
+            agent: AgentArgs {
+                agent: Some(AgentCliArg::Claude),
+                model: None,
+            },
+            brief: None,
+            switch: false,
             daemon: at(&socket),
         }))
         .await;

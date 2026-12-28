@@ -52,9 +52,9 @@ One that begins with a dash is refused too, as `--continue` is most likely an op
 
 The first ends in the same command, which asks the daemon for the model and the first message:
 
-1. Whoever starts the session hands them to the daemon with [`start-session`](control-plane.md#sessions).
+1. Whoever starts the session hands them to the daemon with [`start-session-with-agent`](control-plane.md#sessions).
    The daemon holds them in memory, for as long as that operation runs: twenty seconds or so at most.
-2. The daemon types `'/path/of/komrade' agent claude --asked <ticket>` in the shell of the new session, once that shell reads what is typed.
+2. The daemon types `env KOMRADE_SOCKET='<socket>' '/path/of/komrade' agent claude --asked <ticket>` in the shell of the new session, once that shell reads what is typed.
    The line says nothing of the message.
 3. The command looks for `claude` on the `PATH` of that shell, takes what is asked with the operation `take-agent-start`, and becomes `claude`, with the message as its last argument.
    What is taken is forgotten by the daemon, so it is taken once.
@@ -63,7 +63,7 @@ The first ends in the same command, which asks the daemon for the model and the 
 
 - **The line names the program of the daemon by its whole path**, because another komrade may be on the `PATH`.
   The path is quoted so that sh, bash, zsh and fish read the same word, whatever is in it.
-  A daemon on a socket of its own puts `env KOMRADE_SOCKET='<socket>'` in front.
+  The socket is always said, because the configuration of my shell may name that of another daemon.
 - **Only the terminal of the new session is told the ticket**, 128 random bits that are good for that start alone.
   The command also has to run in that session, as tmux tells it.
   A process of mine that reads that terminal, or the list of processes, in those seconds could take the message first: nothing tells it from the command.
@@ -72,7 +72,7 @@ The first ends in the same command, which asks the daemon for the model and the 
 - **A shell that is slow to start is waited for**, ten seconds at most, and then nothing is typed.
   The refusal says so, and `komrade` says with it how I start the agent in that terminal.
 - **A question that the configuration of my shell asks can get the line as its answer**, as with [any command that is typed](../domains/sessions.md#what-the-feature-serves).
-  The agent does not start then, and `start-session` refuses ten seconds later, saying that something else may have read the line.
+  The agent does not start then, and `start-session-with-agent` refuses ten seconds later, saying that something else may have read the line.
   When the question took its first letter alone, the shell may wait for the end of the quote: `Ctrl-C` ends that.
 
 - **The first message reaches `claude` whole**, whatever is in it: quotes, line breaks, a dash at its start.
@@ -81,8 +81,12 @@ The first ends in the same command, which asks the daemon for the model and the 
   It has 100,000 bytes at most, because Linux takes no more than 128 KiB in one argument.
 - **A first message of one word is refused before anything is made**, like such a brief, by `komrade` and by the daemon.
 - **When the agent cannot start, the session stays, with my shell.**
-  The command says why in the terminal, as that `claude` is not on the `PATH`, and `start-session` refuses with `agent-not-started` and the same words.
+  The command says why in the terminal, as that `claude` is not on the `PATH`, and `start-session-with-agent` refuses with `agent-not-started` and the same words.
   So it is too when nothing answers in the terminal within ten seconds.
+- **`start-session-with-agent` answers once the command took the message, and that is before `claude` runs.**
+  When the command then cannot start what watches the agent, or cannot become `claude`, whoever asked was told that the agent starts, and the message is gone.
+  The terminal says that it was not delivered, and how I start the agent by hand.
+  So it is too when `claude` itself stops at once, of which only `claude` says why.
 - **The model and the message are not kept.**
   A session that is started again gets a plain shell, until resuming is built.
 

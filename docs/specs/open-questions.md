@@ -166,6 +166,12 @@ It is due with [step B1](plan.md#b1-hooks-and-status), which starts the first ag
 By its documentation, Claude Code reads the instructions of a directory below the one it started in once it works on a file there, so for it the question is mostly answered.
 Codex reads those above the directory it started in, and does not.
 
+#### One word as a first message
+
+`claude update` is a command, and Claude Code does not document that `claude -- update` is a prompt.
+Until somebody tried that by hand, a first message of one word is refused before anything is made, and so is a brief of `komrade agent claude`.
+Empty lines after the word may do as well, which is to be tried in the same way.
+
 #### Blocked until a granted command ends
 
 Claude Code says when it asks for a permission, and when all the tools that it ran next to each other are through, and nothing when I grant one.

@@ -276,7 +276,7 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
 - **`open-terminal` still shows a session in my own terminal**, from the picker, from the CLI and as "Open in my terminal" in HQ.
 - **A session that starts with a command of mine runs it first**, and is my shell after that.
 - *Assumed*: **an agent that starts for an issue or a pull request gets its text as its first message**, unless I switch that off.
-  It is the first message of the agent in [`start-session`](#what-the-feature-serves), and it is not typed into a terminal.
+  It is the first message of the agent in [`start-session-with-agent`](#what-the-feature-serves), and it is not typed into a terminal.
   *Not built yet* is the text: komrade knows the title and the number, and `komrade start '#88' --agent claude` tells the agent these.
 
 ## Where the records are
@@ -316,7 +316,7 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Showing a session, or a tmux session that komrade did not start, in my terminal | The operation `open-terminal`. | Yes. |
 | Starting the tmux session of a session again, shown to nobody | `start-terminal` | Yes. |
 | Showing my shell in a directory, with no session, or starting it shown to nobody | `open-terminal`, `start-shell` | Yes. |
-| Starting a session in a place and a directory, with an agent or with none | `start-session` | Yes. |
+| Starting a session in a place and a directory, with an agent or with none | `start-session-with-agent`, `start-session` | Yes. |
 | Handing the command that becomes the agent of a new session what it starts with, once | `take-agent-start`, from `komrade agent` | Yes. |
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
@@ -350,7 +350,7 @@ Those that are built are described in [the control plane](../architecture/contro
   The session stays with its shell, and the refusal, `command-not-started`, says which session that is and why.
   So it is after ten seconds with a shell that never reads each key, such as `dash`, which has no line editor.
   So it is too when my shell is started by another one that waits for it, as `fish` at the end of a `.bashrc`, unless it is started with `exec`.
-- **`start-session` takes an agent in place of a command**: its CLI, a model, and what it is told first.
+- **`start-session-with-agent` takes an agent in place of a command**: its CLI, a model, and what it is told first.
   How that reaches the agent is in [starting an agent](../architecture/agents.md#starting-an-agent).
   A session with an agent and no name is called after its CLI, `claude`.
   The answer comes once the agent starts, and a session whose agent did not start stays with its shell, as with a command.

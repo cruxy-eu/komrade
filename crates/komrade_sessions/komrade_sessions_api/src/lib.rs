@@ -48,7 +48,7 @@ pub use agent::{
 };
 pub use agent_start::{
     AgentStartTaken, AgentToStart, FirstMessage, FirstMessageError, ModelName, ModelNameError,
-    StartTicket, TakeAgentStart, TakeAgentStartError,
+    StartSessionWithAgent, StartTicket, TakeAgentStart, TakeAgentStartError,
 };
 pub use attached::{
     SessionTerminal, SessionTerminalName, Sizing, TerminalEnd, TerminalSize, TerminalSizeError,
