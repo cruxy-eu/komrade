@@ -8,8 +8,9 @@ use common::{
 };
 use komrade_walkie_talkie::{
     Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
-    Holder, KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox, Only, Read,
-    ReadError, Reference, Request, Says, SendMessage, Stands, Then, Wants,
+    Holder, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, MailChanges, MailConfig,
+    MailStore, Mailbox, Only, Read, ReadError, Reference, Request, Says, SendMessage, Stands, Then,
+    Wants, Writer,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -215,6 +216,7 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
         message: message_id(1),
         safehouse: safehouse_id(1),
         from: API.parse().unwrap(),
+        by: Writer::Session { id: API.into() },
         position: 1,
         read: Read::Unread,
         wants: Wants::Nothing,
@@ -294,7 +296,8 @@ async fn who_has_no_address_has_no_mail() {
     mail.addresses = Err(AddressesError {
         reason: "not read".to_owned(),
     });
-    assert!(mail.check(agent(API), checking("a")).await.is_ok());
+    let checked = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(checked.workspace_not_known.as_deref(), Some("not read"));
     let mine = mail.check(Actor::Me, checking("a")).await;
     assert!(matches!(mine, Err(CheckError::AddressesNotKnown { .. })));
 }
@@ -479,6 +482,74 @@ async fn my_mail_is_what_is_left_to_do_and_the_newest_of_the_rest() {
     assert_eq!(ids, [safehouse_id(1), safehouse_id(3)]);
 }
 
+/// The workspaces of `book` were placed at the beginning of time.
+#[tokio::test]
+async fn a_question_waits_as_long_as_its_session_is_there_whatever_the_clock_says() {
+    let mut mail = Mail::new();
+    mail.now -= chrono::TimeDelta::hours(1);
+    let question = SendMessage {
+        says: Says::Question { options: None },
+        ..note("1", "tom", "Which base?")
+    };
+    mail.send(agent(API), question).await.unwrap();
+    let there = mail.mine().await.unwrap().waits.len();
+
+    // Its project was removed, which ends no session.
+    let kp = projects_of(&mut mail).remove(0);
+    let without_project = mail.mine().await.unwrap().waits.len();
+    projects_of(&mut mail).insert(0, kp);
+    let again = mail.mine().await.unwrap().waits.len();
+
+    // Its record is damaged.
+    let KnownWorkspaces::Read(workspaces) = &mut projects_of(&mut mail)[0].workspaces else {
+        panic!("the project was read")
+    };
+    workspaces[0].sessions.clear();
+    let not_read = &mut mail.addresses.as_mut().unwrap().not_read;
+    not_read.insert(API.into());
+    let damaged = mail.mine().await.unwrap().waits.len();
+
+    // It ended, and its workspace did not.
+    mail.addresses.as_mut().unwrap().not_read.clear();
+    let ended = mail.mine().await.unwrap().waits.len();
+
+    let waits = (there, without_project, again, damaged, ended);
+    assert_eq!(waits, (1, 1, 1, 1, 0));
+}
+
+#[tokio::test]
+async fn an_escalation_waits_until_it_is_read_also_when_its_session_or_its_workspace_ended() {
+    let the_session_alone = |workspaces: &mut Vec<KnownWorkspace>| workspaces[0].sessions.clear();
+    let archived = |workspaces: &mut Vec<KnownWorkspace>| {
+        workspaces[0].stands = Stands::Ended(Ended::Archived);
+    };
+    let removed = |workspaces: &mut Vec<KnownWorkspace>| drop(workspaces.remove(0));
+    for ends in [the_session_alone, archived, removed] {
+        let mut mail = Mail::new();
+        let escalation = SendMessage {
+            says: Says::Escalation,
+            ..note("1", "tom", "It is on fire")
+        };
+        mail.send(agent(API), escalation).await.unwrap();
+        let KnownWorkspaces::Read(workspaces) = &mut projects_of(&mut mail)[0].workspaces else {
+            panic!("the project was read")
+        };
+        ends(workspaces);
+
+        let mine = mail.mine().await.unwrap().waits.len();
+        let waiting = mail.list(Actor::Me, None, &[Only::Waiting]).await.unwrap();
+        let read = mail.check(Actor::Me, checking("a")).await.unwrap();
+        let after = mail.mine().await.unwrap().waits.len();
+
+        assert_eq!((mine, waiting.safehouses.len()), (1, 1));
+        assert_eq!((numbers(&read), after), (vec![1], 0));
+    }
+}
+
+fn projects_of(mail: &mut Mail) -> &mut Vec<KnownProject> {
+    &mut mail.addresses.as_mut().unwrap().projects
+}
+
 #[tokio::test]
 async fn nobody_waits_in_a_workspace_that_ended() {
     for ended in [Some(Stands::Ended(Ended::Archived)), None] {
@@ -504,5 +575,9 @@ async fn nobody_waits_in_a_workspace_that_ended() {
         let mine = mail.mine().await.unwrap();
         assert_eq!(mine.waits, []);
         assert_eq!(mine.unread, 1, "it is still there to read");
+        let waiting = mail.list(Actor::Me, None, &[Only::Waiting]).await.unwrap();
+        assert_eq!(waiting.safehouses, []);
+        let listed = mail.list(Actor::Me, None, &[]).await.unwrap();
+        assert_eq!(listed.safehouses[0].open_question, None);
     }
 }

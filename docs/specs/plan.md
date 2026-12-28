@@ -759,7 +759,7 @@ Depends on: A5, on [H4](#h4-the-dialog) and [A7](#a7-the-terminal-in-hq) for its
 Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
-  Built, for mail to a session and to me. Mail to a workspace is not.
+  Built, for mail to a session, to a workspace and to me.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list and show.
   Built, without `--wait`.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
@@ -768,6 +768,8 @@ Delivers:
   Built: a mailbox and a message name their holder by the ID of the session, so the next session with that name has nothing of it.
 - **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
   Built: `--wait` builds on it.
+- **The main session of a workspace is kept once I can name one** (`set-main-session`).
+  Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
 
 Depends on: A5.
 
@@ -777,6 +779,8 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it. An agent CLI without hooks gets one line typed into its terminal when it is idle.
 - A session with no agent keeps its mail.
+- A question to a workspace that its main session was handed, and that this session ended without answering, is handed to the next main session.
+  Until then only a list shows it.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 
 Depends on: B1 and B2, and on A7 for the typed line.

@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
-use crate::message::Holder;
+use crate::message::{Holder, Writer};
 use crate::text::RequestId;
 
 /// Whether the recipient was handed a message.
@@ -29,7 +29,9 @@ pub enum Wants {
 pub struct Entry {
     pub message: MessageId,
     pub safehouse: SafehouseId,
+    /// What whoever wrote it was called then.
     pub from: Address,
+    pub by: Writer,
     /// Where it stands among all that this daemon kept.
     pub position: u64,
     pub read: Read,
@@ -149,9 +151,9 @@ impl Mailbox {
     }
 
     /// Lets go of the messages that were read and whose sender `is_gone`, so waits for no answer any more.
-    pub(crate) fn drop_questions_of(&mut self, is_gone: impl Fn(&Address) -> bool) {
+    pub(crate) fn drop_questions_of(&mut self, is_gone: impl Fn(&Entry) -> bool) {
         self.entries
-            .retain(|entry| entry.read == Read::Unread || !is_gone(&entry.from));
+            .retain(|entry| entry.read == Read::Unread || !is_gone(entry));
     }
 
     /// Nobody waits for an answer to `question` any more. It is still read once.
@@ -164,8 +166,14 @@ impl Mailbox {
         self.entries.retain(Entry::is_left);
     }
 
-    /// Marks `messages` read, which `request` was handed.
+    /// Marks `messages` read, which `request` was handed. Some may be in another mailbox that its holder reads.
     pub(crate) fn hand_over(&mut self, request: RequestId, messages: Vec<MessageId>) {
+        self.mark_read(&messages);
+        self.remember(Handed { request, messages });
+    }
+
+    /// Marks those of `messages` read that are in this one.
+    pub(crate) fn mark_read(&mut self, messages: &[MessageId]) {
         let handed: BTreeSet<_> = messages.iter().collect();
         for entry in &mut self.entries {
             if handed.contains(&entry.message) {
@@ -173,7 +181,6 @@ impl Mailbox {
             }
         }
         self.entries.retain(Entry::is_left);
-        self.remember(Handed { request, messages });
     }
 
     fn remember(&mut self, handed: Handed) {
@@ -193,6 +200,9 @@ mod tests {
             message: format!("msg-7f3a9c-{number}").parse().unwrap(),
             safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
             from: "claude@kp/api".parse().unwrap(),
+            by: Writer::Session {
+                id: "a1b2c3d4".into(),
+            },
             position: number,
             read,
             wants,

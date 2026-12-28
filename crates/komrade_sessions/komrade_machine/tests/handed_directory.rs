@@ -8,7 +8,7 @@ use komrade_pty::{MockPtyCall, PtyName};
 use komrade_session::{
     Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn name(name: &str) -> SessionName {
@@ -273,6 +273,38 @@ async fn adopted(client: &Client<TestContext>) -> Session {
     let places = BTreeMap::from([(started.path.clone(), at_login())]);
     client.state_places(places).await.unwrap();
     started
+}
+
+#[tokio::test]
+async fn every_kept_session_is_among_the_addresses_also_one_without() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let free = started(&client, notes(&repo)).await;
+    let opts = StartInDirectoryOpts {
+        directory: repo.worktrees_dir.clone(),
+        place: at_login(),
+        name: Some(name("claude")),
+        prompt: None,
+    };
+    let at_an_address = started(&client, opts).await;
+
+    let kept = client.addresses_kept().await.unwrap();
+
+    let address = "claude@kp/login".parse().unwrap();
+    assert_eq!(
+        kept.of,
+        BTreeMap::from([
+            (free.id.clone(), None),
+            (at_an_address.id.clone(), Some(address))
+        ])
+    );
+    assert_eq!(kept.not_read, BTreeSet::new());
+
+    let store = client.context().sessions();
+    store.make_unreadable(at_an_address.id.clone());
+    let kept = client.addresses_kept().await.unwrap();
+    assert_eq!(kept.of, BTreeMap::from([(free.id, None)]));
+    assert_eq!(kept.not_read, [at_an_address.id].into());
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
+use komrade_kernel::{Address, MessageId, SafehouseId, SessionId, WorkspaceAddress};
 
 use crate::text::{Body, Options, RequestId, Subject};
 
@@ -62,7 +62,15 @@ pub enum Writer {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Holder {
     Me,
-    Session { id: SessionId },
+    Session {
+        id: SessionId,
+    },
+    /// Its main session reads its mail, and writes as itself.
+    Workspace {
+        address: WorkspaceAddress,
+        /// Another one may have the address once it is gone. None when its record does not say.
+        placed_at: Option<DateTime<Utc>>,
+    },
 }
 
 impl From<&Writer> for Holder {
@@ -79,6 +87,7 @@ impl fmt::Display for Holder {
         match self {
             Self::Me => f.write_str("the user"),
             Self::Session { id } => write!(f, "the session `{id}`"),
+            Self::Workspace { address, .. } => write!(f, "the workspace `{address}`"),
         }
     }
 }
@@ -193,24 +202,21 @@ impl Message {
 pub enum Reader {
     /// I read everything that this daemon keeps.
     Everything,
-    /// The messages that this one sent or received.
-    One(Holder),
+    /// The messages that one of these sent or received: a session, and the workspace whose main session it is.
+    These(Vec<Holder>),
 }
 
 impl Reader {
     pub fn sees(&self, message: &Message) -> bool {
+        self.sees_mail_of(&[Holder::from(&message.by), message.holder.clone()])
+    }
+
+    /// Whether they see a message of which `ends` are its writer and its holder: those of the two that are known, when it
+    /// is damaged.
+    pub fn sees_mail_of(&self, ends: &[Holder]) -> bool {
         match self {
             Self::Everything => true,
-            Self::One(holder) => message.concerns(holder),
-        }
-    }
-}
-
-impl From<&Writer> for Reader {
-    fn from(writer: &Writer) -> Self {
-        match writer {
-            Writer::Me => Self::Everything,
-            Writer::Session { .. } => Self::One(writer.into()),
+            Self::These(holders) => holders.iter().any(|it| ends.contains(it)),
         }
     }
 }
@@ -246,6 +252,9 @@ pub enum SafehouseError {
     NoQuestion { message: MessageId },
     #[error("`{message}` is not where it says that it is among the answers to its question")]
     AnswerMisplaced { message: MessageId },
+    /// It would be taken for words of whoever answered.
+    #[error("`{message}` is an answer, and has a subject")]
+    AnswerWithSubject { message: MessageId },
 }
 
 /// Why a message cannot go on in a [`Safehouse`].
@@ -339,6 +348,9 @@ impl Safehouse {
                 }
                 if comes != next_answer(&later[..at], &answered.id) {
                     return Err(SafehouseError::AnswerMisplaced { message: id });
+                }
+                if message.subject.is_some() {
+                    return Err(SafehouseError::AnswerWithSubject { message: id });
                 }
             }
             if before.insert(&message.id, message).is_some() {
@@ -534,6 +546,7 @@ mod tests {
         let answer = |number, to, comes| Message {
             kind: Kind::Answer { comes },
             by: agent.clone(),
+            subject: None,
             ..message(number, Some(to))
         };
         use Comes::{First, Later};
@@ -561,6 +574,15 @@ mod tests {
         assert_eq!(
             of(vec![answer(3, 1, First), answer(4, 2, Later)]),
             misplaced(4)
+        );
+        let with_subject = Message {
+            subject: message(1, None).subject,
+            ..answer(3, 1, First)
+        };
+        let message = with_subject.id.clone();
+        assert_eq!(
+            of(vec![with_subject]),
+            Err(SafehouseError::AnswerWithSubject { message })
         );
     }
 

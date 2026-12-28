@@ -8,7 +8,7 @@ use komrade_fleet_server::FleetServer;
 use komrade_kernel::{ProjectName, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, Ended, KnownProject, KnownWorkspace, KnownWorkspaces,
-    Stands,
+    Placed, Stands,
 };
 use komrade_workspaces_api::{
     Contents, ProjectStatus, ProjectTree, Tree, UnfinishedWork, Workspace,
@@ -41,7 +41,7 @@ impl Addresses for AddressesHere {
             None => None,
         };
         let tree = tree.ok_or_else(|| not_running("feature `workspaces`"))?;
-        let (mut known, without_address) = known_workspaces(&tree.state, sessions);
+        let (mut known, without_address) = known_workspaces(&tree.state, sessions.of);
         let projects = hub_projects(&directory).into_iter().map(|project| {
             let workspaces = known.remove(&project.name);
             KnownProject {
@@ -55,6 +55,8 @@ impl Addresses for AddressesHere {
             me: directory.me().clone(),
             projects: projects.collect(),
             without_address,
+            not_read: sessions.not_read,
+            mains: sessions.mains,
         })
     }
 }
@@ -110,13 +112,17 @@ fn list(
     known: &mut Vec<KnownWorkspace>,
 ) {
     let readable = contents.workspaces.iter();
-    let readable = readable.map(|it| (&it.address, stands(it)));
+    let readable = readable.map(|it| (&it.address, placed(it), stands(it)));
     // One whose record cannot be read keeps its address, and what runs in it goes on.
     let unreadable = contents.unreadable.iter();
-    let unreadable = unreadable.map(|it| (&it.address, Stands::Living));
-    for (address, stands) in readable.chain(unreadable) {
+    let unreadable = unreadable.map(|it| {
+        let reason = it.reason.clone();
+        (&it.address, Placed::NotRead { reason }, Stands::Living)
+    });
+    for (address, placed, stands) in readable.chain(unreadable) {
         known.push(KnownWorkspace {
             address: address.clone(),
+            placed,
             stands,
             sessions: sessions.remove(address).unwrap_or_default(),
         });
@@ -124,6 +130,10 @@ fn list(
     for folder in &contents.folders {
         list(&folder.contents, sessions, known);
     }
+}
+
+fn placed(workspace: &Workspace) -> Placed {
+    workspace.placed_at.map_or(Placed::NotSaid, Placed::At)
 }
 
 fn stands(workspace: &Workspace) -> Stands {
@@ -140,6 +150,7 @@ fn stands(workspace: &Workspace) -> Stands {
 
 #[cfg(test)]
 mod tests {
+    use chrono::DateTime;
     use serde_json::json;
 
     use super::*;
@@ -161,7 +172,9 @@ mod tests {
                     "name": "kp", "status": "ready", "discovered": [],
                     "workspaces": [
                         workspace("kp/going", json!({ "unfinished": { "work": "removing" } })),
-                        workspace("kp/new", json!({ "unfinished": { "work": "making" } })),
+                        workspace("kp/new", json!({
+                            "unfinished": { "work": "making" }, "placed_at": "1970-01-01T00:00:00Z",
+                        })),
                         workspace("kp/old", json!({ "archived_at": "2026-12-28T10:00:00Z" })),
                     ],
                     "unreadable": [{ "address": "kp/torn", "reason": "it is torn" }],
@@ -213,17 +226,51 @@ mod tests {
                 assert_eq!(id.to_string(), format!("the ID of {address}"));
             }
             let sessions: Vec<_> = it.sessions.keys().map(SessionName::as_str).collect();
-            (it.address.to_string(), it.stands, sessions.join(" "))
+            let placed = it.placed.clone();
+            (
+                it.address.to_string(),
+                placed,
+                it.stands,
+                sessions.join(" "),
+            )
         });
         let expected = [
-            ("kp/going", Stands::Ended(Ended::Removed), ""),
-            ("kp/new", Stands::Living, ""),
-            ("kp/old", Stands::Ended(Ended::Archived), ""),
-            ("kp/torn", Stands::Living, "claude"),
-            ("kp/0.19/api", Stands::Living, "claude shell"),
+            (
+                "kp/going",
+                Placed::NotSaid,
+                Stands::Ended(Ended::Removed),
+                "",
+            ),
+            (
+                "kp/new",
+                Placed::At(DateTime::UNIX_EPOCH),
+                Stands::Living,
+                "",
+            ),
+            (
+                "kp/old",
+                Placed::NotSaid,
+                Stands::Ended(Ended::Archived),
+                "",
+            ),
+            (
+                "kp/torn",
+                Placed::NotRead {
+                    reason: "it is torn".to_owned(),
+                },
+                Stands::Living,
+                "claude",
+            ),
+            (
+                "kp/0.19/api",
+                Placed::NotSaid,
+                Stands::Living,
+                "claude shell",
+            ),
         ];
-        let expected =
-            expected.map(|(address, stands, it)| (address.to_owned(), stands, it.to_owned()));
+        let expected = expected.map(|(address, placed, stands, it)| {
+            (address.to_owned(), placed, stands, it.to_owned())
+        });
         assert_eq!(said.collect::<Vec<_>>(), expected);
     }
 }

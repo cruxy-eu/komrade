@@ -11,8 +11,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, ListFilter, MailBook,
-    MailChanges, MailOf, MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read,
-    Reader, RequestId, Subject, Wants, Writer,
+    MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage,
+    Options, Read, Reader, RequestId, Subject, Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -23,6 +23,12 @@ pub trait StoreUnderTest {
     fn new() -> impl Future<Output = Self>;
 
     fn store(&self) -> &Self::Store;
+
+    /// Has what is kept of the message `id` be nothing that this build reads. Who sent and received it is known still.
+    fn damage_message(&self, id: &MessageId) -> impl Future<Output = ()>;
+
+    /// Has the mailbox that is kept of `holder` be nothing that this build reads.
+    fn damage_mailbox(&self, holder: &Holder) -> impl Future<Output = ()>;
 }
 
 /// Runs every part of the check, each on a store of its own, and panics at the first that fails.
@@ -37,6 +43,9 @@ pub async fn check<T: StoreUnderTest>() {
     a_list_has_the_newest_message_first::<T>().await;
     a_list_has_what_its_filter_lets_through::<T>().await;
     mail_is_its_holders_whatever_they_are_called::<T>().await;
+    a_workspace_holds_mail_apart_from_the_one_that_had_its_address::<T>().await;
+    a_reply_is_kept_with_both_mailboxes_or_not_at_all::<T>().await;
+    what_is_damaged_is_an_error_and_holds_up_nothing_else::<T>().await;
 }
 
 const API: &str = "claude@kp/0.19/api";
@@ -132,6 +141,7 @@ fn entry(of: &Message, read: Read, wants: Wants) -> Entry {
         message: of.id.clone(),
         safehouse: of.safehouse.clone(),
         from: of.from.clone(),
+        by: of.by.clone(),
         position: of.id.number().get(),
         read,
         wants,
@@ -140,7 +150,7 @@ fn entry(of: &Message, read: Read, wants: Wants) -> Entry {
 
 fn all_of(of: &str) -> ListFilter {
     ListFilter {
-        of: MailOf::Holder(holder(of)),
+        of: MailOf::Holders(vec![holder(of)]),
         among: Among::All,
         most: 10,
     }
@@ -243,7 +253,7 @@ async fn a_safehouse_grows_in_the_order_in_which_its_messages_are_kept<T: StoreU
     let third = message(12, API, MAIN, Some(&second));
     keep(store, &[&first, &other, &second, &third]).await;
 
-    for reader in [Reader::Everything, Reader::One(holder(MAIN))] {
+    for reader in [Reader::Everything, Reader::These(vec![holder(MAIN)])] {
         let safehouse = store.safehouse(&first.safehouse, &reader).await;
         let safehouse = safehouse.expect("the store reads it").expect("it was kept");
         assert_eq!(
@@ -261,12 +271,16 @@ async fn mail_is_there_only_for_whoever_sees_it<T: StoreUnderTest>() {
     let second = message(2, MAIN, ME, Some(&first));
     keep(store, &[&first, &second]).await;
 
-    let one = |of: &str| Reader::One(holder(of));
+    let one = |of: &str| Reader::These(vec![holder(of)]);
     let readers = [
         (Reader::Everything, [true, true]),
         (one(MAIN), [true, true]),
         (one(API), [true, false]),
         (one("claude@kp/other"), [false, false]),
+        (
+            Reader::These(vec![holder("claude@kp/other"), Holder::Me]),
+            [false, true],
+        ),
     ];
     for (reader, sees) in readers {
         for (message, sees) in [&first, &second].into_iter().zip(sees) {
@@ -499,7 +513,7 @@ async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
     };
     assert_eq!(listed(store, &all_of(API)).await, ids(&[&sent, &received]));
     assert_eq!(
-        listed(store, &of(MailOf::Holder(Holder::from(&other())))).await,
+        listed(store, &of(MailOf::Holders(vec![Holder::from(&other())]))).await,
         ids(&[&from_the_other, &to_the_other]),
         "and nothing of the one that had its address before"
     );
@@ -518,9 +532,146 @@ async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
         let holders = store.holders_at(&address(called)).await;
         holders.expect("the store looks")
     };
-    assert_eq!(holders(API).await, [holder(API), Holder::from(&other())]);
-    assert_eq!(holders(NOW).await, [holder(API)]);
-    assert_eq!(holders("nobody@kp/0.19/api").await, []);
+    let both = BTreeSet::from([holder(API), Holder::from(&other())]);
+    assert_eq!(holders(API).await, both);
+    assert_eq!(holders(NOW).await, BTreeSet::from([holder(API)]));
+    assert_eq!(holders("nobody@kp/0.19/api").await, BTreeSet::new());
+}
+
+async fn a_workspace_holds_mail_apart_from_the_one_that_had_its_address<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    const WORKSPACE: &str = "kp/0.19/main";
+    let placed = |placed_at: Option<DateTime<Utc>>| Holder::Workspace {
+        address: WORKSPACE.parse().expect("a workspace"),
+        placed_at,
+    };
+    let (before, now) = (placed(None), placed(Some(sent_at(1))));
+    let to = |of: u64, holder: &Holder| Message {
+        holder: holder.clone(),
+        ..message(of, API, WORKSPACE, None)
+    };
+    let (first, second) = (to(1, &before), to(2, &now));
+    let own = message(3, API, MAIN, None);
+    keep(store, &[&first, &second, &own]).await;
+    for (holder, message) in [(&before, &first), (&now, &second)] {
+        let entries = vec![entry(message, Read::Unread, Wants::Nothing)];
+        let mailbox = Mailbox::kept(holder.clone(), entries, Vec::new()).expect("a mailbox");
+        let changes = MailChanges {
+            sent: None,
+            mailboxes: vec![mailbox.clone()],
+        };
+        store.save(&changes).await.expect("the mailbox is kept");
+        assert_eq!(store.mailbox(holder).await, Ok(mailbox));
+        assert_eq!(
+            store.message(&message.id).await,
+            Ok(Some(message.clone())),
+            "it is kept whose it is"
+        );
+        let filter = ListFilter {
+            of: MailOf::Holders(vec![holder.clone()]),
+            ..all_of(ME)
+        };
+        let ids = [message.safehouse.clone()];
+        assert_eq!(listed(store, &filter).await, ids);
+    }
+
+    assert_eq!(
+        store.holders_at(&address(WORKSPACE)).await,
+        Ok(BTreeSet::from([before, now.clone()]))
+    );
+    let both = ListFilter {
+        of: MailOf::Holders(vec![holder(MAIN), now]),
+        ..all_of(ME)
+    };
+    assert_eq!(
+        listed(store, &both).await,
+        [own.safehouse, second.safehouse],
+        "the mail of several is listed as one"
+    );
+}
+
+async fn a_reply_is_kept_with_both_mailboxes_or_not_at_all<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let asked = message(1, API, MAIN, None);
+    let waits = vec![entry(&asked, Read::Read, Wants::AnAnswer)];
+    let waits = Mailbox::kept(holder(MAIN), waits, Vec::new()).expect("a mailbox");
+    let question = MailChanges {
+        mailboxes: vec![waits.clone()],
+        ..sending(&asked)
+    };
+    store.save(&question).await.expect("the question is kept");
+    let answering = |answer: &Message| {
+        let entries = vec![entry(answer, Read::Unread, Wants::Nothing)];
+        let asker = Mailbox::kept(holder(API), entries, Vec::new()).expect("a mailbox");
+        MailChanges {
+            mailboxes: vec![asker, Mailbox::empty(holder(MAIN))],
+            ..sending(answer)
+        }
+    };
+
+    let used = answering(&message(1, MAIN, API, None));
+    assert!(store.save(&used).await.is_err(), "its number was used");
+    assert_eq!(store.mailbox(&holder(MAIN)).await, Ok(waits));
+    let of_asker = store.mailbox(&holder(API)).await;
+    assert_eq!(of_asker, Ok(Mailbox::empty(holder(API))));
+
+    let answer = answering(&message(2, MAIN, API, Some(&asked)));
+    store.save(&answer).await.expect("the answer is kept");
+    for mailbox in &answer.mailboxes {
+        let kept = store.mailbox(mailbox.holder()).await;
+        assert_eq!(kept.as_ref(), Ok(mailbox), "each is kept with the message");
+    }
+}
+
+async fn what_is_damaged_is_an_error_and_holds_up_nothing_else<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, ME, None);
+    let second = message(2, API, ME, None);
+    let entries = vec![entry(&first, Read::Unread, Wants::Nothing)];
+    let mine = Mailbox::kept(Holder::Me, entries, Vec::new()).expect("a mailbox");
+    let with_mailbox = MailChanges {
+        mailboxes: vec![mine],
+        ..sending(&first)
+    };
+    store.save(&with_mailbox).await.expect("it is kept");
+    keep(store, &[&second]).await;
+
+    under_test.damage_message(&first.id).await;
+    under_test.damage_mailbox(&Holder::Me).await;
+
+    fn is_unreadable<A>(read: Result<A, MailStoreError>) -> bool {
+        matches!(read, Err(MailStoreError::Unreadable { .. }))
+    }
+    assert!(is_unreadable(store.message(&first.id).await));
+    assert!(is_unreadable(store.summary(&first.id).await));
+    let again = store.sent_with(&writer(API), &first.request).await;
+    assert!(is_unreadable(again), "it is not said that nothing was sent");
+    let mailbox = store.mailbox(&Holder::Me).await;
+    assert!(is_unreadable(mailbox), "it is no empty mailbox");
+    for (reader, sees) in [
+        (Reader::Everything, true),
+        (Reader::These(vec![holder(API)]), true),
+        (Reader::These(vec![holder(MAIN)]), false),
+    ] {
+        let place = store.safehouse_of(&first.id, &reader).await;
+        assert_eq!(place, Ok(sees.then(|| first.safehouse.clone())));
+        let safehouse = store.safehouse(&first.safehouse, &reader).await;
+        if sees {
+            assert!(is_unreadable(safehouse), "{reader:?}");
+        } else {
+            assert_eq!(safehouse, Ok(None), "nobody else learns that it is there");
+        }
+    }
+
+    assert_eq!(store.message(&second.id).await, Ok(Some(second.clone())));
+    let listed = store.list(&all_of(ME)).await.expect("the store lists");
+    let [InList::Safehouse(readable), InList::Unreadable { id }] = listed.as_slice() else {
+        panic!("the one that cannot be read is named: {listed:?}")
+    };
+    assert_eq!((&readable.id, id), (&second.safehouse, &first.safehouse));
 }
 
 #[cfg(test)]
@@ -540,6 +691,14 @@ mod tests {
 
         fn store(&self) -> &MemoryMailStore {
             &self.0
+        }
+
+        async fn damage_message(&self, id: &MessageId) {
+            self.0.make_unreadable(id.clone());
+        }
+
+        async fn damage_mailbox(&self, holder: &Holder) {
+            self.0.make_mailbox_unreadable(holder.clone());
         }
     }
 

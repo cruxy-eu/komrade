@@ -13,10 +13,10 @@ use komrade_kernel::{
 
 use crate::contracts::{
     AgentIs, BranchAt, Caller, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
-    IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError,
-    MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose, WorkspaceStoreError,
-    WorktreeToMake, WorktreesNotMade,
+    ForgottenClone, IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
+    MakeWorktreeError, MergedAt, Nested, Occupant, Premises, ReadOccupantsError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
+    WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
@@ -393,8 +393,8 @@ enum Kept {
         workspaces: BTreeMap<WorkspaceAddress, Workspace>,
         /// Every name that is taken by no workspace among those: of those that were removed, and of the unreadable.
         retired: BTreeSet<WorkspaceAddress>,
-        /// Those among them that one directory may have again.
-        forgotten: BTreeMap<WorkspaceAddress, PathBuf>,
+        /// Those among them that one clone may be again.
+        forgotten: BTreeMap<WorkspaceAddress, ForgottenClone>,
         unreadable: BTreeMap<WorkspaceAddress, Unreadable>,
     },
 }
@@ -1015,7 +1015,7 @@ pub enum Output {
     /// [`Input::Dropped`] once each was tried.
     Drop {
         project: ProjectName,
-        workspaces: BTreeMap<WorkspaceAddress, PathBuf>,
+        workspaces: BTreeMap<WorkspaceAddress, ForgottenClone>,
     },
     /// Ask of each of `branches` whether it was merged, all at once, and answer with [`Input::MergedTold`]. Each is
     /// named by the worktree that has it checked out.
@@ -1141,8 +1141,8 @@ impl Workspaces {
                 worktree: worktree.clone(),
                 project: name.clone(),
                 proposed: project
-                    .address_before(&worktree.path)
-                    .cloned()
+                    .workspace_before(&worktree.path)
+                    .map(|(address, _)| address.clone())
                     .or_else(|| address(name, &worktree.path, &directory, None).ok()),
             })
         })
@@ -1223,7 +1223,7 @@ impl Workspaces {
             },
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Cloned { path, cloned } => self.cloned(&path, cloned),
-            Input::TakenRead { id, taken } => self.taken_read(id, taken),
+            Input::TakenRead { id, taken } => self.taken_read(id, taken, now),
             Input::LookedUp { id, found } => self.looked_up(id, found, now),
             Input::TitlesFound { id, found } => self.titles_found(id, found, now),
             Input::BranchFetched { id, fetched } => self.branch_fetched(id, fetched),
@@ -1255,7 +1255,7 @@ impl Workspaces {
                 continue;
             }
             let output = match request {
-                Request::Adopt { path, name } => match self.adopt(&path, name) {
+                Request::Adopt { path, name } => match self.adopt(&path, name, now) {
                     Ok(workspace) => self.wait(
                         id,
                         Step::Adopting(workspace.clone()),
@@ -2254,8 +2254,13 @@ impl Workspaces {
         is_of_another || (found.kind == WorktreeKind::Clone && workspace.unfinished.is_some())
     }
 
-    /// The workspace that the worktree at `path` becomes, called `name` when one is set.
-    fn adopt(&self, path: &Path, name: Option<WorkspaceName>) -> Result<Workspace, AdoptError> {
+    /// The workspace that the worktree at `path` becomes `now`, called `name` when one is set.
+    fn adopt(
+        &self,
+        path: &Path,
+        name: Option<WorkspaceName>,
+        now: DateTime<Utc>,
+    ) -> Result<Workspace, AdoptError> {
         let (project_name, project, directory) = self
             .project_at(path)
             .ok_or_else(|| AdoptError::NoProject { path: path.into() })?;
@@ -2280,12 +2285,13 @@ impl Workspaces {
                 workspace: workspace.clone(),
             });
         }
-        let before = project.address_before(path);
+        let before = project.workspace_before(path);
         let address = match (before, name) {
-            (Some(before), None) => before.clone(),
+            (Some((before, _)), None) => before.clone(),
             (_, name) => address(project_name, path, &directory, name)?,
         };
-        let is_retired = retired.contains(&address) && before != Some(&address);
+        let again = before.filter(|(before, _)| **before == address);
+        let is_retired = retired.contains(&address) && again.is_none();
         if workspaces.contains_key(&address) || is_retired {
             return Err(AdoptError::NameTaken { workspace: address });
         }
@@ -2312,6 +2318,8 @@ impl Workspaces {
             metadata: Workspace::with_worktrees(),
             title: address.name.to_string(),
             address,
+            // It never went, so it is no other one now.
+            placed_at: again.map_or(Some(now), |(_, clone)| clone.placed_at),
             machine: self.this_machine.clone(),
             directory,
             layout: Layout::IsWorktree,
@@ -2525,15 +2533,13 @@ impl Ending {
 }
 
 impl Project {
-    /// The address that the directory at `path` had until it was forgotten as a workspace, and may have again.
-    fn address_before(&self, path: &Path) -> Option<&WorkspaceAddress> {
+    /// The workspace that the clone at `path` was until it was forgotten, and may be again.
+    fn workspace_before(&self, path: &Path) -> Option<(&WorkspaceAddress, &ForgottenClone)> {
         let Kept::Loaded { forgotten, .. } = &self.kept else {
             return None;
         };
         let mut forgotten = forgotten.iter();
-        forgotten
-            .find(|(_, directory)| *directory == path)
-            .map(|(address, _)| address)
+        forgotten.find(|(_, clone)| clone.directory == path)
     }
 
     /// Its workspaces, and the addresses that are not used again, once both what was kept and what is in its directory

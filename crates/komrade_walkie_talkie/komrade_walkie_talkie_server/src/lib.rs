@@ -35,9 +35,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMessage, LoadedSummary,
-    MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output, Reference,
-    Request, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMailbox, LoadedMessage,
+    LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output,
+    Reference, Request, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkieOperation};
@@ -95,7 +95,7 @@ impl WalkieTalkieEvents {
 enum Message {
     Request {
         actor: komrade_walkie_talkie::Actor,
-        addresses: Result<AddressBook, AddressesError>,
+        addresses: Box<Result<AddressBook, AddressesError>>,
         request: Box<Request>,
         reply: oneshot::Sender<Reply>,
     },
@@ -147,7 +147,7 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
         (server, WalkieTalkieEvents { events })
     }
 
-    /// A workspace came or went, or a project: who waits for me may be others.
+    /// A workspace came or went, or a project, or a session ended: who waits for me may be others.
     pub fn addresses_changed(&self) {
         self.look();
     }
@@ -171,7 +171,7 @@ impl<A: Addresses + 'static> FeatureServer for WalkieTalkieServer<A> {
         let (reply, answered) = oneshot::channel();
         let asked = Message::Request {
             actor: wire::actor(actor),
-            addresses: addresses_now(&*self.addresses).await,
+            addresses: Box::new(addresses_now(&*self.addresses).await),
             request,
             reply,
         };
@@ -297,7 +297,7 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
                 addresses,
                 request,
                 reply,
-            } => self.ask(actor, addresses, request, Waiting::Reply(reply)),
+            } => self.ask(actor, *addresses, request, Waiting::Reply(reply)),
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
         }
@@ -443,16 +443,24 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
-                MailOf::Holder(holder) => vec![holder],
+                MailOf::Holders(holders) => holders.into_iter().collect(),
                 MailOf::Address { address, now } => {
                     let mut holders = store.holders_at(&address).await?;
-                    holders.extend(now.filter(|now| !holders.contains(now)));
+                    holders.extend(now);
                     holders
                 }
             };
             let mut mailboxes = Vec::with_capacity(holders.len());
             for holder in holders {
-                mailboxes.push(store.mailbox(&holder).await?);
+                mailboxes.push(match store.mailbox(&holder).await {
+                    Ok(mailbox) => LoadedMailbox::Read(mailbox),
+                    Err(error @ MailStoreError::Unreadable { .. }) => {
+                        tracing::warn!(%holder, %error, "a mailbox cannot be read");
+                        let reason = error.to_string();
+                        LoadedMailbox::Unreadable { holder, reason }
+                    }
+                    Err(error @ MailStoreError::Unavailable { .. }) => return Err(error),
+                });
             }
             Loaded::Mailboxes(mailboxes)
         }

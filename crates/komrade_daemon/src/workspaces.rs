@@ -9,14 +9,13 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use komrade_control_server::FeatureServer;
 use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
-use komrade_kernel::{
-    ItemNumber, ProjectName, Repository, SessionAddress, SessionId, WorkspaceAddress,
-};
+use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{
-    EndAllError, ListSessionsError, SessionOfWorkspace, SessionsContext, SessionsServer,
+    EndAllError, ListSessionsError, SessionAddresses, SessionOfWorkspace, SessionsContext,
+    SessionsServer,
 };
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
@@ -253,10 +252,8 @@ pub(crate) trait ServedSessions: Send + Sync {
         places: BTreeMap<PathBuf, Place>,
     ) -> Answered<'a, Result<Vec<SessionOfWorkspace>, ListSessionsError>>;
 
-    /// Each session that is kept, by its ID, with the address that it has now, when it has one.
-    fn addresses(
-        &self,
-    ) -> Answered<'_, Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError>>;
+    /// What the sessions are called now.
+    fn addresses(&self) -> Answered<'_, Result<SessionAddresses, ListSessionsError>>;
 
     /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
@@ -275,9 +272,7 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
         Box::pin(self.sessions_of(workspace, places))
     }
 
-    fn addresses(
-        &self,
-    ) -> Answered<'_, Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError>> {
+    fn addresses(&self) -> Answered<'_, Result<SessionAddresses, ListSessionsError>> {
         Box::pin(self.addresses())
     }
 
@@ -586,6 +581,7 @@ mod tests {
             parent: None,
             first_session: Some(FirstSession::Shell),
             repositories: vec![],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
         };
@@ -677,6 +673,7 @@ mod tests {
             parent: None,
             first_session,
             repositories: vec![],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
         };

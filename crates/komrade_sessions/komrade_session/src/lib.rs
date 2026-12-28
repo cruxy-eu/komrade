@@ -50,8 +50,8 @@ pub use sessions::{
     FindSessionError, ForgetSessionsError, FoundTerminal, Input, KeepConversationError,
     KeepPlacesError, LiveTerminals, OpenSessionError, OpenShellError, OpenTerminalError, Opened,
     OpenedShell, OrphanSessionError, Output, PlaceNotKept, RefusedRequest, RenameSessionError,
-    Request, Sessions, SessionsEvent, Sight, StartSession, StartSessionError, TerminalState,
-    Ticket,
+    Request, SessionAddresses, Sessions, SessionsEvent, Sight, StartSession, StartSessionError,
+    TerminalState, Ticket,
 };
 pub use terminal::{ClientName, TerminalName};
 pub use token::{TokenKey, TokenRefused, proven_by};

@@ -99,6 +99,10 @@ pub struct Folder {
 pub struct Workspace {
     /// Its identity: `kp/0.19/main`.
     pub address: WorkspaceAddress,
+    /// When it was started or adopted, which tells it from one that had its address before. Missing on one that was
+    /// kept before this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placed_at: Option<Timestamp>,
     /// What it is called in a list.
     pub title: String,
     /// What it was started with. Missing on an adopted one.

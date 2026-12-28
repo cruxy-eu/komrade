@@ -744,11 +744,9 @@ impl SessionsContext for Opening {
 
     async fn addresses(
         &self,
-    ) -> Result<
-        BTreeMap<SessionId, Option<komrade_kernel::SessionAddress>>,
-        komrade_sessions_server::ListSessionsError,
-    > {
-        Ok(BTreeMap::new())
+    ) -> Result<komrade_sessions_server::SessionAddresses, komrade_sessions_server::ListSessionsError>
+    {
+        Ok(komrade_sessions_server::SessionAddresses::default())
     }
 
     async fn start(
@@ -1695,6 +1693,7 @@ impl FeatureServer for Making {
                     repositories: Vec::new(),
                     can_join: Vec::new(),
                     worktrees: Vec::new(),
+                    placed_at: None,
                     archived_at: None,
                     unfinished: None,
                 };

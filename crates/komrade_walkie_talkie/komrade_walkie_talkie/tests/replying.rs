@@ -7,9 +7,9 @@ use common::{
     replying, request_id, safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, AskQuestion, Body, Comes, Ended, FindAddressError, Kind, KnownWorkspaces, MailConfig,
-    MailStore, MessageReference, Only, Options, Question, Reaches, ReadError, Reference,
-    ReplyToMessage, Says, SendError, SendMessage, Stands,
+    Actor, AskQuestion, Body, Comes, Ended, FindAddressError, Holder, Kind, KnownWorkspaces,
+    MailConfig, MailStore, MessageReference, Only, Options, Question, Reaches, ReadError,
+    Reference, ReplyToMessage, Says, SendError, SendMessage, Stands, Wants,
 };
 
 fn question(request: &str, to: &str) -> SendMessage {
@@ -265,7 +265,9 @@ async fn an_answer_to_a_session_that_ended_closes_the_question_and_says_who_read
     assert_eq!(sent.reaches, Reaches::SessionEnded(API.parse().unwrap()));
     assert_eq!(sent.closes, Some(message_id(1)));
     assert_eq!(again, sent);
-    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+    let asked = Holder::Session { id: MAIN.into() };
+    let asked = mail.store.mailbox(&asked).await.unwrap();
+    assert_eq!(asked.entries()[0].wants, Wants::Nothing);
     let next = Actor::Session {
         id: "the next".into(),
         address: Some(API.parse().unwrap()),
@@ -339,7 +341,8 @@ async fn nothing_is_sent_to_a_workspace_that_ended_or_is_not_known_now() {
         ),
         "{not_known:?}"
     );
-    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 2);
+    let left = waiting(&mut mail, agent(MAIN)).await;
+    assert_eq!(left, 1, "nobody waits in the one that ended");
 }
 
 #[tokio::test]

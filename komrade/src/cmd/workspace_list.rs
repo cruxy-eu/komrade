@@ -481,6 +481,7 @@ pub mod tests {
                 repository: None,
                 branch: Some(format!("feat/{}", address.name).parse().unwrap()),
             }],
+            placed_at: None,
             archived_at: None,
             unfinished: None,
             address,

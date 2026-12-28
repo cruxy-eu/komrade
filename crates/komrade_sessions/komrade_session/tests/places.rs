@@ -4,13 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use komrade_agents::{AgentCli, ConversationId};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
-    Answer, Called, Caller, EndAllError, EndTerminalError, FoundTerminal, Input, KeepPlacesError,
-    LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept, RenameSessionError,
-    RenameTerminalError, Request, Runs, Session, SessionName, SessionStoreError, Sessions, Show,
-    Sight, StartSession, StartTerminal, StartedBy, TerminalName, TerminalState, TerminalWindow,
-    Ticket,
+    Answer, Called, Caller, Conversation, EndAllError, EndTerminalError, FoundTerminal, Input,
+    KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept,
+    RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
+    SessionStoreError, Sessions, Show, Sight, StartSession, StartTerminal, StartedBy, TerminalName,
+    TerminalState, TerminalWindow, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -1219,4 +1220,42 @@ fn no_two_sessions_have_one_address() {
         ),
         "{outputs:?}"
     );
+}
+
+#[test]
+fn the_main_session_of_a_workspace_is_the_first_one_that_an_agent_ran_in() {
+    let at = |id: &str, started: i64, agent: Option<&str>| Session {
+        name: Some(name(id)),
+        place: workspace("komrade/fix-inbox"),
+        created_at: DateTime::from_timestamp(started, 0).unwrap(),
+        conversation: agent.map(|id| Conversation {
+            cli: AgentCli::Claude,
+            id: ConversationId::new(id).unwrap(),
+        }),
+        ..session(id, &format!("komrade/fix-inbox/{id}"))
+    };
+    let shell = at("shell", 1, None);
+    let first = at("claude", 2, Some("5d1f0a6e-0000-4000-8000-000000000001"));
+    let second = at("claude-2", 3, Some("5d1f0a6e-0000-4000-8000-000000000002"));
+    let free = Session {
+        place: Place::Free,
+        path: "/tmp".into(),
+        ..at("free", 0, Some("5d1f0a6e-0000-4000-8000-000000000003"))
+    };
+    let main = |records: &[&Session]| {
+        let records: Vec<_> = records.iter().map(|it| (*it).clone()).collect();
+        let addresses = sessions(&records, &[]).addresses();
+        assert_eq!(addresses.of.len(), records.len(), "each one is listed");
+        let mains = addresses.mains.into_iter();
+        mains
+            .map(|(workspace, id)| format!("{id} in {workspace}"))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        main(&[&second, &free, &first, &shell]),
+        ["claude in komrade/fix-inbox"]
+    );
+    assert_eq!(main(&[&second, &shell]), ["claude-2 in komrade/fix-inbox"]);
+    assert!(main(&[&shell, &free]).is_empty());
 }

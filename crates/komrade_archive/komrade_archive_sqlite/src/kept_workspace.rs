@@ -33,6 +33,7 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
         .to_str()
         .ok_or_else(|| error("its directory is not UTF-8".into()))?;
     let document = KeptWorkspace {
+        placed_at: workspace.placed_at,
         deletion_requested_at: workspace.metadata.deletion_timestamp,
         finalizers: workspace
             .metadata
@@ -158,6 +159,7 @@ pub(crate) fn read(
                 .map(Finalizer::new)
                 .collect(),
         },
+        placed_at: document.placed_at,
         archived_at: document.archived_at,
         unfinished,
         address,
@@ -201,6 +203,8 @@ pub(crate) fn directory(document: &str) -> Option<WorkspaceDir> {
 
 #[derive(Serialize, Deserialize)]
 struct KeptWorkspace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placed_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     deletion_requested_at: Option<DateTime<Utc>>,
     finalizers: Vec<String>,
@@ -268,6 +272,7 @@ mod tests {
 
     fn document() -> Value {
         json!({
+            "placed_at": "2026-12-20T10:00:00Z",
             "deletion_requested_at": "2026-12-22T10:00:00Z",
             "finalizers": ["komrade.io/worktrees"],
             "archived_at": "2026-12-21T10:00:00Z",
@@ -348,7 +353,12 @@ mod tests {
     fn a_document_of_before_what_was_cut_off_was_kept_reads_as_finished() {
         let mut earlier = document();
         let fields = earlier.as_object_mut().expect("an object");
-        for field in ["unfinished", "deletion_requested_at", "archived_at"] {
+        for field in [
+            "unfinished",
+            "deletion_requested_at",
+            "archived_at",
+            "placed_at",
+        ] {
             fields.remove(field);
         }
 
@@ -356,6 +366,7 @@ mod tests {
         let workspace = read(at, &earlier.to_string()).expect("it reads");
 
         assert_eq!(workspace.unfinished, None);
+        assert_eq!(workspace.placed_at, None);
         assert!(!workspace.is_ending());
     }
 

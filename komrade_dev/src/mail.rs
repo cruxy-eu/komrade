@@ -96,6 +96,9 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
     let from: komrade_kernel::Address = seed.from.parse().expect("an address");
     let to: komrade_kernel::Address = seed.to.parse().expect("an address");
     let sent_at: DateTime<Utc> = seed.sent_at.parse().expect("a moment");
+    let by = Writer::Session {
+        id: seed.session.into(),
+    };
     let holder = (seed.holder)();
     let mailbox = archive
         .mail()
@@ -107,6 +110,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         message: id.clone(),
         safehouse: safehouse.clone(),
         from: from.clone(),
+        by: by.clone(),
         position: book.last.get(),
         read: Read::Unread,
         wants: seed.wants,
@@ -116,9 +120,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         id,
         safehouse,
         from,
-        by: Writer::Session {
-            id: seed.session.into(),
-        },
+        by,
         to,
         holder: holder.clone(),
         typed_to: Some(seed.to.to_owned()),

@@ -5,8 +5,8 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId, SafehouseId};
+use chrono::{DateTime, SecondsFormat, Utc};
+use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie::{
     Body, Comes, Holder, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
 };
@@ -81,31 +81,59 @@ enum KeptKind {
     Escalation,
 }
 
-/// What a column has of `holder`, and `writer` of whoever wrote a message.
+/// What a column has of `holder`.
 pub(crate) fn write_holder(holder: &Holder) -> String {
     match holder {
         Holder::Me => ME.to_owned(),
         Holder::Session { id } => format!("{SESSION}{id}"),
+        Holder::Workspace { address, placed_at } => match placed_at {
+            Some(placed_at) => {
+                let placed_at = placed_at.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+                format!("{WORKSPACE}{address}{PLACED_AT}{placed_at}")
+            }
+            None => format!("{WORKSPACE}{address}"),
+        },
     }
 }
 
 const ME: &str = "me";
 const SESSION: &str = "session:";
+const WORKSPACE: &str = "workspace:";
+/// No address of a workspace has it.
+const PLACED_AT: char = '@';
 
 /// Whom a column names, when this build knows them.
 pub(crate) fn read_holder(column: &str) -> Option<Holder> {
     if column == ME {
         return Some(Holder::Me);
     }
+    if let Some(workspace) = column.strip_prefix(WORKSPACE) {
+        let (address, placed_at) = match workspace.split_once(PLACED_AT) {
+            Some((address, placed_at)) => (address, Some(placed_at)),
+            None => (workspace, None),
+        };
+        let placed_at = placed_at.map(DateTime::parse_from_rfc3339).transpose();
+        return Some(Holder::Workspace {
+            address: address.parse::<WorkspaceAddress>().ok()?,
+            placed_at: placed_at.ok()?.map(|it| it.to_utc()),
+        });
+    }
     let id = column.strip_prefix(SESSION).filter(|id| !id.is_empty())?;
     Some(Holder::Session { id: id.into() })
 }
 
-fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
+/// The same of whoever wrote a message.
+pub(crate) fn write_writer(writer: &Writer) -> String {
+    write_holder(&Holder::from(writer))
+}
+
+pub(crate) fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
     match read_holder(column) {
         Some(Holder::Me) => Ok(Writer::Me),
         Some(Holder::Session { id }) => Ok(Writer::Session { id }),
-        None => Err(not_a_message("nobody that this build knows wrote it")),
+        Some(Holder::Workspace { .. }) | None => {
+            Err(not_a_message("nobody that this build knows wrote it"))
+        }
     }
 }
 
@@ -136,7 +164,7 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
             id: message.id.to_string(),
             safehouse: message.safehouse.to_string(),
             sender: message.from.to_string(),
-            writer: write_holder(&Holder::from(&message.by)),
+            writer: write_writer(&message.by),
             message: document.map_err(|error| KeptMessageError::NotWritten {
                 id: message.id.clone(),
                 reason: place_of(&error),
@@ -182,6 +210,10 @@ fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
 }
 
 fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary, KeptMessageError> {
+    let is_answer = matches!(document.kind, KeptKind::Answer | KeptKind::LaterAnswer);
+    if is_answer && document.subject.is_some() {
+        return Err(not_a_message("it is an answer, and has a subject"));
+    }
     let options = document.options.map(|options| Options::new(&options));
     let options = options.transpose().map_err(not_a_message)?;
     Ok(MessageSummary {
@@ -285,6 +317,29 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_that_holds_a_message_is_kept_with_when_it_was_placed() {
+        let placed_at = DateTime::from_timestamp(1_798_000_000, 120_000_000).unwrap();
+        for (placed_at, column) in [
+            (
+                Some(placed_at),
+                "workspace:kp/0.19/main@2026-12-23T04:26:40.120Z",
+            ),
+            (None, "workspace:kp/0.19/main"),
+        ] {
+            let address = "kp/0.19/main".parse().unwrap();
+            let message = Message {
+                to: "kp/0.19/main".parse().unwrap(),
+                holder: Holder::Workspace { address, placed_at },
+                ..question()
+            };
+            let row = write(&message).unwrap();
+
+            assert_eq!(row.holder, column);
+            assert_eq!(read(&row), Ok(message));
+        }
+    }
+
+    #[test]
     fn a_note_of_mine_names_no_options() {
         let note = Message {
             by: Writer::Me,
@@ -323,6 +378,21 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_with_a_subject_is_refused_also_by_itself() {
+        for comes in [Comes::First, Comes::Later] {
+            let answer = Message {
+                kind: Kind::Answer { comes },
+                ..question()
+            };
+            let row = write(&answer).unwrap();
+
+            let error = not_a_message("it is an answer, and has a subject");
+            assert_eq!(read(&row), Err(error.clone()));
+            assert_eq!(read_summary(&row.summary), Err(error));
+        }
+    }
+
+    #[test]
     fn a_document_that_is_no_message_is_refused_and_nothing_of_it_is_said() {
         let row = write(&question()).unwrap();
         let documents = [
@@ -346,7 +416,12 @@ mod tests {
             let refused = read(&row).expect_err("it is no message");
             assert!(!refused.to_string().contains("secret"), "{refused}");
         }
-        for writer in ["secret", "session:"] {
+        for writer in [
+            "secret",
+            "session:",
+            "workspace:secret",
+            "workspace:kp/a@secret",
+        ] {
             let written_by = |writer: &str| SummaryRow {
                 writer: writer.to_owned(),
                 ..row.summary.clone()

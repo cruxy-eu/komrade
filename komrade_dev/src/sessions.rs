@@ -1,7 +1,7 @@
 //! The sessions of `komrade-dev`, which run nowhere: they are listed, opening one shows nothing, and the terminal of
 //! each is made up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use komrade_control_api::{Actor, Token};
@@ -16,8 +16,8 @@ use komrade_sessions_api::{
     TerminalName, TerminalOf, TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
-    AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace, SessionsContext,
-    SessionsSeen, TerminalsSeen, WhileWorking,
+    AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses, SessionOfWorkspace,
+    SessionsContext, SessionsSeen, TerminalsSeen, WhileWorking,
 };
 
 use crate::fleet::ROOT;
@@ -188,12 +188,13 @@ impl SessionsContext for DevSessions {
         })
     }
 
-    async fn addresses(
-        &self,
-    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
-        let addresses = self.seeded.iter();
-        let addresses = addresses.map(|it| (it.id.clone(), address_of(it)));
-        Ok(addresses.collect())
+    async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
+        let of = self.seeded.iter().map(|it| (it.id.clone(), address_of(it)));
+        Ok(SessionAddresses {
+            of: of.collect(),
+            not_read: BTreeSet::new(),
+            mains: BTreeMap::new(),
+        })
     }
 
     async fn start(&self, _: StartSession) -> Result<Session, StartSessionError> {

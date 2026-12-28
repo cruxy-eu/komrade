@@ -70,27 +70,6 @@ pub(crate) async fn take_over(
     Ok(())
 }
 
-impl SqliteSessionStore {
-    /// The ID of every record that is kept, also of one that [`load`](SessionStore::load) leaves out because it cannot
-    /// be read.
-    ///
-    /// # Errors
-    ///
-    /// [`SessionStoreError`] when any of them is not known.
-    pub async fn ids(&self) -> Result<BTreeSet<SessionId>, SessionStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT id FROM sessions", ())
-            .await
-            .map_err(failed)?;
-        let mut ids = BTreeSet::new();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            ids.insert(SessionId::from(text(&row, 0)?));
-        }
-        Ok(ids)
-    }
-}
-
 impl SessionStore for SqliteSessionStore {
     async fn load(&self) -> Result<Vec<Session>, SessionStoreError> {
         let connection = self.database.connect().map_err(failed)?;
@@ -114,6 +93,19 @@ impl SessionStore for SqliteSessionStore {
         }
         sessions.sort_by_key(|session| Reverse(session.created_at));
         Ok(sessions)
+    }
+
+    async fn ids(&self) -> Result<BTreeSet<SessionId>, SessionStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let mut rows = connection
+            .query("SELECT id FROM sessions", ())
+            .await
+            .map_err(failed)?;
+        let mut ids = BTreeSet::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            ids.insert(SessionId::from(text(&row, 0)?));
+        }
+        Ok(ids)
     }
 
     async fn save(&self, session: &Session) -> Result<(), SessionStoreError> {
@@ -221,6 +213,8 @@ mod tests {
             .expect("written");
 
         assert_eq!(store.load().await, Ok(vec![session("one")]));
+        let ids = ["one", "two"].map(SessionId::from);
+        assert_eq!(store.ids().await, Ok(ids.into()));
         assert!(!store.clone().is_first_log_of("two"));
         assert!(store.is_first_log_of("one"));
         let refused = store.save_place(&"two".into(), &Place::Free, None).await;

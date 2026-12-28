@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{BranchName, ProjectName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
 
 use crate::discovered::{FoundCheckouts, OutsideWorktree};
@@ -50,7 +51,7 @@ pub trait WorkspaceStore: Send + Sync {
     fn forget(
         &self,
         address: &WorkspaceAddress,
-        directory: &Path,
+        clone: &ForgottenClone,
     ) -> impl Future<Output = Result<(), WorkspaceStoreError>> + Send;
 }
 
@@ -61,10 +62,19 @@ pub struct KeptWorkspaces {
     pub workspaces: Vec<Workspace>,
     /// The addresses of those that were removed: none is handed out again.
     pub retired: BTreeSet<WorkspaceAddress>,
-    /// Those among them whose directory stayed on this machine, and may have the name again, with that directory.
-    pub forgotten: BTreeMap<WorkspaceAddress, PathBuf>,
+    /// Those among them whose directory stayed on this machine, and may be that workspace again.
+    pub forgotten: BTreeMap<WorkspaceAddress, ForgottenClone>,
     /// Those whose records cannot be read.
     pub unreadable: Vec<UnreadableWorkspace>,
+}
+
+/// A clone whose workspace was forgotten with its project. Once it is adopted again, it is that workspace, so what names
+/// it by its address and when it was placed still means it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgottenClone {
+    pub directory: PathBuf,
+    /// As in [`Workspace::placed_at`].
+    pub placed_at: Option<DateTime<Utc>>,
 }
 
 /// A workspace whose record cannot be read. What it is called is known, and that it has the name.

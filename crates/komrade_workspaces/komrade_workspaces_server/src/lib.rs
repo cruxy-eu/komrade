@@ -1048,8 +1048,8 @@ where
             } => self.spawn_removal(async move {
                 let store = context.stores().workspaces();
                 let mut gone = Vec::new();
-                for (workspace, directory) in workspaces {
-                    match store.forget(&workspace, &directory).await {
+                for (workspace, clone) in workspaces {
+                    match store.forget(&workspace, &clone).await {
                         Ok(()) => gone.push(workspace),
                         Err(error) => {
                             tracing::error!(%workspace, %error, "the workspace is there again when its project is");

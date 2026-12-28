@@ -17,7 +17,7 @@ mod walkie_talkie;
 
 pub use addresses::{
     AddressBook, Addresses, AddressesError, Ended, FindAddressError, KnownProject, KnownWorkspace,
-    KnownWorkspaces, Stands,
+    KnownWorkspaces, Placed, Stands,
 };
 pub use contracts::{
     Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
@@ -35,13 +35,13 @@ pub use requests::{
     Actor, Answer, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage, ListError,
     ListSafehouses, ListedSafehouse, ListedSafehouses, MessageReference, MyMail, MyMailError, Only,
     Reaches, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage,
-    Sent, Then, Whose,
+    Sent, Then, WaitsForMain, Whose,
 };
 pub use text::{
     Body, BodyError, Options, OptionsError, Question, QuestionError, ReplyBody, ReplyBodyError,
     RequestId, RequestIdError, Subject, SubjectError,
 };
 pub use walkie_talkie::{
-    Input, Loaded, LoadedMessage, LoadedSummary, MailConfig, Output, Ticket, ToSend, WalkieTalkie,
-    Wanted,
+    Input, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary, MailConfig, Output, Ticket, ToSend,
+    WalkieTalkie, Wanted,
 };

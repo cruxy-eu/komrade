@@ -1,6 +1,6 @@
 //! The contracts of the sessions in memory: for tests, and for `komrade-dev`.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -24,6 +24,7 @@ use crate::token::TokenKey;
 #[derive(Debug, Default)]
 pub struct MemorySessionStore {
     sessions: Mutex<Vec<Session>>,
+    unreadable: Mutex<BTreeSet<SessionId>>,
 }
 
 impl MemorySessionStore {
@@ -35,7 +36,19 @@ impl MemorySessionStore {
     pub fn with(sessions: impl IntoIterator<Item = Session>) -> Self {
         Self {
             sessions: Mutex::new(sessions.into_iter().collect()),
+            ..Self::default()
         }
+    }
+
+    /// Has the record of `id` be nothing that this build reads from now on.
+    pub fn make_unreadable(&self, id: SessionId) {
+        self.unreadable().insert(id);
+    }
+
+    fn unreadable(&self) -> MutexGuard<'_, BTreeSet<SessionId>> {
+        self.unreadable
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn sessions(&self) -> MutexGuard<'_, Vec<Session>> {
@@ -83,8 +96,14 @@ impl TokenKeyStore for MemoryTokenKeyStore {
 impl SessionStore for MemorySessionStore {
     async fn load(&self) -> Result<Vec<Session>, SessionStoreError> {
         let mut sessions = self.sessions().clone();
+        let unreadable = self.unreadable();
+        sessions.retain(|session| !unreadable.contains(&session.id));
         sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
         Ok(sessions)
+    }
+
+    async fn ids(&self) -> Result<BTreeSet<SessionId>, SessionStoreError> {
+        Ok(self.sessions().iter().map(|it| it.id.clone()).collect())
     }
 
     async fn save(&self, session: &Session) -> Result<(), SessionStoreError> {

@@ -327,6 +327,7 @@ fn hub_with_one_on(name: &str, title: &str, on: &str) -> Workspaces {
             branches: vec![branch(on)],
             base: None,
         }],
+        placed_at: Some(moment()),
         archived_at: None,
         unfinished: None,
     };

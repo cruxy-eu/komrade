@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{
     BranchName, BranchNameError, FolderName, ItemNumber, ItemReferenceError, MachineName,
     NamedRepository, ProjectName, RemoteUrl, Repository, WorkspaceAddress, WorkspaceName,
@@ -435,6 +436,7 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         taken: Result<Taken, ReadTakenError>,
+        now: DateTime<Utc>,
     ) -> Vec<Output> {
         if let Some(proposing) = self.proposing.remove(&id) {
             return vec![self.proposed(id, proposing, taken)];
@@ -467,7 +469,8 @@ impl Workspaces {
             step => return self.not_now(id, step),
         };
         vec![match making {
-            Ok(making) => {
+            Ok(mut making) => {
+                making.workspace.placed_at = Some(now);
                 let workspace = making.workspace.clone();
                 self.begun.insert(workspace.address.clone());
                 self.wait(id, Step::Placing(making), Output::Save { id, workspace })
@@ -1201,6 +1204,7 @@ impl Workspaces {
             metadata: Workspace::with_worktrees(),
             title: title_of(&asked.prompt).unwrap_or_else(|| address.name.to_string()),
             address,
+            placed_at: None,
             machine: self.this_machine.clone(),
             directory,
             layout,

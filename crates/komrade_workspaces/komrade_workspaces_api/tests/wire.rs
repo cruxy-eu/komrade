@@ -57,6 +57,7 @@ fn authz() -> Workspace {
             WorktreeKind::Linked,
             "authz",
         )],
+        placed_at: Some("2026-12-20T09:00:00Z".parse().expect("a moment")),
         archived_at: None,
         unfinished: None,
     }
@@ -150,6 +151,7 @@ fn the_tree_is_its_projects_with_their_folders_and_what_is_outside() {
                         "name": "0.19",
                         "workspaces": [{
                             "address": "kp/0.19/authz",
+                            "placed_at": "2026-12-20T09:00:00Z",
                             "title": "Fix authz",
                             "prompt": "Fix authz",
                             "placement": "anywhere",
@@ -217,6 +219,7 @@ fn an_adopted_workspace_that_is_archived_and_unfinished_says_so() {
         written,
         json!({
             "address": "kp/0.19/authz",
+            "placed_at": "2026-12-20T09:00:00Z",
             "title": "Fix authz",
             "placement": { "machine": "laptop" },
             "machine": "laptop",

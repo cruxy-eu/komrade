@@ -10,9 +10,9 @@ use std::path::Path;
 use chrono::DateTime;
 use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
-    Direction, FirstSession, IfWorkIsLost, KeptWorkspaces, Layout, LayoutStore, Pane, PaneId,
-    PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab, Unfinished,
-    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
+    Direction, FirstSession, ForgottenClone, IfWorkIsLost, KeptWorkspaces, Layout, LayoutStore,
+    Pane, PaneId, PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab,
+    Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
 };
 
 /// The stores to check, over one place, made empty for each part of the check.
@@ -80,6 +80,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
             touches("gitlab.com/acme/tools/docs", &[]),
         ],
+        placed_at: DateTime::from_timestamp(1_800_000_000, 0),
         archived_at: None,
         unfinished: Some(Unfinished::Making),
     }
@@ -229,14 +230,26 @@ async fn a_forgotten_workspace_leaves_its_directory_too<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
     let main = workspace("kp/main", "main");
-    let directory = Path::new("/git/kp/main");
+    let clone = ForgottenClone {
+        directory: "/git/kp/main".into(),
+        placed_at: main.placed_at,
+    };
+    let of_before = ForgottenClone {
+        placed_at: None,
+        ..clone.clone()
+    };
 
     store.save(&main).await.expect("saved");
     store
-        .forget(&main.address, directory)
+        .forget(&main.address, &clone)
         .await
         .expect("forgotten");
     let forgotten = load(store).await;
+    store
+        .forget(&main.address, &of_before)
+        .await
+        .expect("forgotten again");
+    let not_said = load(store).await;
     store.save(&main).await.expect("saved again");
     let again = load(store).await;
     store.remove(&main.address).await.expect("removed");
@@ -244,10 +257,15 @@ async fn a_forgotten_workspace_leaves_its_directory_too<T: StoreUnderTest>() {
     assert_eq!(
         forgotten,
         KeptWorkspaces {
-            forgotten: [(main.address.clone(), directory.into())].into(),
+            forgotten: [(main.address.clone(), clone)].into(),
             ..kept(vec![], &["kp/main"])
         },
-        "a workspace that was forgotten leaves its address, and the directory that may have it again"
+        "a workspace that was forgotten leaves its address, and the clone that may be it again"
+    );
+    assert_eq!(
+        not_said.forgotten,
+        [(main.address.clone(), of_before)].into(),
+        "when it was placed is not made up"
     );
     assert_eq!(again, kept(vec![main], &[]), "it is a workspace again");
     assert_eq!(
@@ -327,9 +345,12 @@ async fn a_layout_goes_with_its_workspace_and_with_nothing_else<T: StoreUnderTes
     }
 
     store.save(&archived).await.expect("archived");
-    let directory = Path::new("/git/kp/forgotten");
+    let clone = ForgottenClone {
+        directory: "/git/kp/forgotten".into(),
+        placed_at: None,
+    };
     let forgotten = address("kp/forgotten");
-    store.forget(&forgotten, directory).await.expect("gone");
+    store.forget(&forgotten, &clone).await.expect("gone");
     store.remove(&address("kp/removed")).await.expect("gone");
     store
         .withdraw(&address("kp/withdrawn"))

@@ -1,0 +1,310 @@
+//! What a check hands over, and what it marks as read.
+
+use std::collections::BTreeSet;
+
+use komrade_kernel::{Address, MessageId};
+
+use super::{
+    LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
+};
+use crate::addresses::{AddressBook, AddressesError};
+use crate::contracts::{MailChanges, MailOf};
+use crate::mailbox::Mailbox;
+use crate::message::{Holder, Kind, Message, Writer};
+use crate::requests::{
+    Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, Then, WaitsForMain,
+};
+use crate::text::{RequestId, printed};
+
+/// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
+const AROUND_A_MESSAGE: usize = 400;
+
+/// The same around an answer to choose from.
+const AROUND_AN_OPTION: usize = 16;
+
+#[derive(Debug)]
+pub(super) struct Checking {
+    pub(super) check: CheckMail,
+    pub(super) address: Address,
+    pub(super) by: Writer,
+    /// Why it is not known whether they read the mail of their workspace too.
+    workspace_not_known: Option<String>,
+    /// The workspace they are in, when no main session is known there. Its mailbox is looked at and handed to nobody.
+    without_main: Option<Holder>,
+    waits_for_main: Option<WaitsForMain>,
+}
+
+impl Checking {
+    /// The mailboxes that they read, of those that were `loaded`, their own first. What is said of the others is kept
+    /// here: a damaged one never keeps them from their own.
+    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Mailboxes, CheckError> {
+        let mut loaded = loaded.into_iter();
+        let own = match loaded.next() {
+            Some(LoadedMailbox::Read(own)) => own,
+            Some(LoadedMailbox::Unreadable { reason, .. }) => {
+                return Err(CheckError::NotRead { reason });
+            }
+            None => Mailbox::empty((&self.by).into()),
+        };
+        let mut of_workspace = Vec::new();
+        for mailbox in loaded {
+            match mailbox {
+                LoadedMailbox::Read(mailbox)
+                    if self.without_main.as_ref() == Some(mailbox.holder()) =>
+                {
+                    self.waits_for_main = waits_for_main(&mailbox);
+                }
+                LoadedMailbox::Read(mailbox) => of_workspace.push(mailbox),
+                LoadedMailbox::Unreadable { reason, .. } => self.workspace_not_known = Some(reason),
+            }
+        }
+        Ok(Mailboxes { own, of_workspace })
+    }
+}
+
+fn waits_for_main(mailbox: &Mailbox) -> Option<WaitsForMain> {
+    let Holder::Workspace { address, .. } = mailbox.holder() else {
+        return None;
+    };
+    let unread = mailbox.unread().count();
+    (unread > 0).then(|| WaitsForMain {
+        workspace: address.clone(),
+        unread,
+    })
+}
+
+/// The mailboxes that one session reads.
+#[derive(Debug)]
+pub(super) struct Mailboxes {
+    /// It knows what its requests were handed, from the others too.
+    own: Mailbox,
+    of_workspace: Vec<Mailbox>,
+}
+
+impl Mailboxes {
+    /// What is unread in them, in the order in which it was kept.
+    fn unread(&self) -> Vec<&MessageId> {
+        let all = std::iter::once(&self.own).chain(&self.of_workspace);
+        let mut unread: Vec<_> = all.flat_map(Mailbox::unread).collect();
+        unread.sort_by_key(|it| it.position);
+        unread.into_iter().map(|it| &it.message).collect()
+    }
+
+    fn hand_over(mut self, request: RequestId, messages: Vec<MessageId>) -> Vec<Mailbox> {
+        for mailbox in &mut self.of_workspace {
+            mailbox.mark_read(&messages);
+        }
+        self.own.hand_over(request, messages);
+        let mut all = vec![self.own];
+        all.extend(self.of_workspace);
+        all
+    }
+}
+
+/// What one check hands over, as far as it was read.
+#[derive(Debug)]
+pub(super) struct Handing {
+    pub(super) again: Again,
+    /// The characters of the messages.
+    pub(super) taken: usize,
+    pub(super) messages: Vec<HandedMessage>,
+    pub(super) unreadable: Vec<MessageId>,
+    /// Those after them, which are read while there is room.
+    pub(super) next: Vec<MessageId>,
+}
+
+/// Whether a request was handed these messages before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Again {
+    Before,
+    New,
+}
+
+impl WalkieTalkie {
+    pub(super) fn hand_over(&self, checking: Checking, mailboxes: Mailboxes) -> Step {
+        let (ids, again) = match mailboxes.own.handed_to(&checking.check.request) {
+            Some(handed) => (handed.messages.clone(), Again::Before),
+            None => {
+                let unread = mailboxes.unread().into_iter().cloned();
+                (unread.collect(), Again::New)
+            }
+        };
+        let handing = Handing {
+            again,
+            taken: 0,
+            messages: Vec::new(),
+            unreadable: Vec::new(),
+            next: ids,
+        };
+        self.hand_over_next(checking, mailboxes, handing)
+    }
+
+    /// Reads the next messages, or answers when there are none.
+    fn hand_over_next(
+        &self,
+        checking: Checking,
+        mailboxes: Mailboxes,
+        mut handing: Handing,
+    ) -> Step {
+        if handing.next.is_empty() {
+            return self.handed_all(checking, mailboxes, handing);
+        }
+        let ids = match handing.again {
+            Again::Before => std::mem::take(&mut handing.next),
+            Again::New => {
+                // More than these are never handed over, however short they are.
+                let most = self.characters(&checking.check) / AROUND_A_MESSAGE + 1;
+                let after = handing.next.split_off(most.min(handing.next.len()));
+                std::mem::replace(&mut handing.next, after)
+            }
+        };
+        let stage = Stage::ToHandOver {
+            checking,
+            mailboxes,
+            handing,
+        };
+        Step::Load(Box::new(stage), Wanted::Messages { ids })
+    }
+
+    fn characters(&self, check: &CheckMail) -> usize {
+        check.characters.min(self.config.check_characters)
+    }
+
+    pub(super) fn handed_over(
+        &self,
+        checking: Checking,
+        mailboxes: Mailboxes,
+        mut handing: Handing,
+        loaded: Vec<LoadedMessage>,
+    ) -> Step {
+        let room = self.characters(&checking.check);
+        for loaded in loaded {
+            let message = match loaded {
+                LoadedMessage::Read(message) => *message,
+                LoadedMessage::Unreadable { id } => {
+                    handing.unreadable.push(id);
+                    continue;
+                }
+            };
+            let handed = self.shortened(message);
+            handing.taken += characters_of(&handed);
+            let is_full = handing.taken > room && !handing.messages.is_empty();
+            if handing.again == Again::New && is_full {
+                return self.handed_all(checking, mailboxes, handing);
+            }
+            handing.messages.push(handed);
+        }
+        // Those that cannot be read stay in front, and never keep the ones after them from coming.
+        self.hand_over_next(checking, mailboxes, handing)
+    }
+
+    /// Answers a check with what there is to hand over, once it was kept that it was.
+    fn handed_all(&self, checking: Checking, mailboxes: Mailboxes, handing: Handing) -> Step {
+        let Handing {
+            again,
+            messages,
+            mut unreadable,
+            ..
+        } = handing;
+        let ids: BTreeSet<_> = messages.iter().map(|it| &it.message.id).collect();
+        let unread: BTreeSet<_> = unreadable.iter().collect();
+        let is_left = |id: &MessageId| !ids.contains(id) && !unread.contains(id);
+        let left = mailboxes.unread().into_iter().filter(|it| is_left(it));
+        let left = left.count();
+        let ids: Vec<_> = messages.iter().map(|it| it.message.id.clone()).collect();
+        let named = self.config.unreadable_named;
+        let more_unreadable = unreadable.len().saturating_sub(named);
+        unreadable.truncate(named);
+        let checked = CheckedMail {
+            address: checking.address.clone(),
+            messages,
+            unreadable,
+            more_unreadable,
+            left,
+            not_marked: None,
+            workspace_not_known: checking.workspace_not_known.clone(),
+            waits_for_main: checking.waits_for_main.clone(),
+        };
+        let marks = checking.check.then == Then::MarkRead && again == Again::New;
+        if !marks || ids.is_empty() {
+            return Step::done(Answer::Checked(Ok(checked)));
+        }
+        let changes = MailChanges {
+            sent: None,
+            mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids),
+        };
+        Step::Save(
+            Box::new(Stage::KeepRead { checking, checked }),
+            Box::new(changes),
+        )
+    }
+
+    /// `message` with as much of its body as one check has of it.
+    fn shortened(&self, message: Message) -> HandedMessage {
+        let beginning = message.body.beginning(self.config.body_characters);
+        let characters = message.body.characters();
+        HandedMessage {
+            cut_of: (beginning.characters() < characters).then_some(characters),
+            message: Message {
+                body: beginning,
+                ..message
+            },
+        }
+    }
+}
+
+pub(super) fn begin_check(
+    actor: Actor,
+    addresses: Result<AddressBook, AddressesError>,
+    check: CheckMail,
+) -> Step {
+    let refused = |error| Step::done(Answer::Checked(Err(error)));
+    let address = match address_of(&actor, &addresses) {
+        Ok(address) => address,
+        Err(NoSender::NoAddress) => return refused(CheckError::NoAddress),
+        Err(NoSender::AddressesNotKnown { reason }) => {
+            return refused(CheckError::AddressesNotKnown { reason });
+        }
+    };
+    let by = writer(&actor);
+    // A session proves its own address, so it has its own mail whatever else is not known.
+    let (mut holders, workspace_not_known, without_main) = match addresses {
+        Ok(addresses) => {
+            let reads = addresses.read_by(&by);
+            match addresses.without_main(&actor) {
+                Ok(without_main) => (reads.holders, reads.not_known, without_main),
+                Err(reason) => (reads.holders, Some(reason), None),
+            }
+        }
+        Err(error) => (vec![Holder::from(&by)], Some(error.reason), None),
+    };
+    holders.extend(without_main.clone());
+    let checking = Checking {
+        check,
+        address,
+        by,
+        workspace_not_known,
+        without_main,
+        waits_for_main: None,
+    };
+    let of = MailOf::Holders(holders);
+    Step::Load(Box::new(Stage::ToCheck(checking)), Wanted::Mailboxes { of })
+}
+
+/// As many characters as a message takes at most in what is printed of a check.
+fn characters_of(handed: &HandedMessage) -> usize {
+    let message = &handed.message;
+    let options = match &message.kind {
+        Kind::Question {
+            options: Some(options),
+        } => (options.iter().map(|it| AROUND_AN_OPTION + printed(it))).sum(),
+        Kind::Question { options: None } | Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
+    };
+    let id = message.id.to_string().len();
+    let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());
+    let names = message.from.to_string().len() + message.to.to_string().len() + asked_by;
+    let subject = (message.subject.as_ref()).map_or(0, |it| printed(it.as_str()));
+    // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
+    let around = AROUND_A_MESSAGE + names + 4 * id;
+    around + subject + printed(message.body.as_str()) + options
+}

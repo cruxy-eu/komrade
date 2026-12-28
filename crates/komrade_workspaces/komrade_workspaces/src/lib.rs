@@ -51,12 +51,12 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 pub use contracts::{
     AgentIs, AtPath, BranchAt, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory,
     Caller, Checkouts, Cleaned, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
-    HeadAt, IfOneFails, IfWorkIsLost, KeptWorkspaces, LayoutStore, LayoutStoreError, LeftBehind,
-    Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested, Occupant,
-    Occupants, OutsideProjects, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace, VacateError, WorkAt,
-    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
-    WorktreesNotMade,
+    ForgottenClone, HeadAt, IfOneFails, IfWorkIsLost, KeptWorkspaces, LayoutStore,
+    LayoutStoreError, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MergedAt,
+    Merges, Nested, Occupant, Occupants, OutsideProjects, Premises, ReadOccupantsError,
+    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
+    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
+    WorkspaceStores, WorktreeToMake, WorktreesNotMade,
 };
 pub use discovered::{
     Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,

@@ -304,6 +304,7 @@ fn authz_on(repositories: &[&str]) -> core::Workspace {
         parent: None,
         first_session: None,
         repositories: repositories.collect(),
+        placed_at: None,
         archived_at: None,
         unfinished: None,
     }

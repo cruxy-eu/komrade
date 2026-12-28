@@ -2,12 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{
     Address, FolderName, KomradeName, ProjectName, SessionAddress, SessionId, SessionName,
     WorkspaceAddress, WorkspaceName,
 };
 
-use crate::message::Holder;
+use crate::mailbox::{Entry, Wants};
+use crate::message::{Holder, Reader, Writer};
+use crate::requests::{Actor, Reaches};
 
 /// Every address that this daemon knows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +19,11 @@ pub struct AddressBook {
     pub projects: Vec<KnownProject>,
     /// The sessions that are there and have no address now. Each reads its mail once it has one again.
     pub without_address: BTreeSet<SessionId>,
+    /// The sessions whose record cannot be read, so that nothing is known of them but that they did not end.
+    pub not_read: BTreeSet<SessionId>,
+    /// The main session of each workspace that has one, which reads the mail to the workspace. It is known also while the
+    /// workspaces of a project are not.
+    pub mains: BTreeMap<WorkspaceAddress, SessionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,9 +46,22 @@ pub enum KnownWorkspaces {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownWorkspace {
     pub address: WorkspaceAddress,
+    pub placed: Placed,
     pub stands: Stands,
     /// Its sessions that have an address, each by the name it has now.
     pub sessions: BTreeMap<SessionName, SessionId>,
+}
+
+/// When a workspace was placed, which tells it from another one that had its address before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placed {
+    At(DateTime<Utc>),
+    /// It was kept before its record said so.
+    NotSaid,
+    /// Its record cannot be read, so which one it is is not known now.
+    NotRead {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +84,15 @@ impl std::fmt::Display for Ended {
             Self::Removed => "removed",
         })
     }
+}
+
+/// Whose mail somebody reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// Their own first, and then that of the workspace whose main session they are.
+    pub(crate) holders: Vec<Holder>,
+    /// Why it is not known whose mail they read next to their own.
+    pub(crate) not_known: Option<String>,
 }
 
 /// Whether a session gets its mail.
@@ -249,27 +279,122 @@ impl AddressBook {
     pub fn holder_at(&self, address: &Address) -> Option<Holder> {
         match address {
             Address::Name { name } => (*name == self.me).then_some(Holder::Me),
-            Address::Workspace { .. } => None,
+            Address::Workspace { workspace } => self.living_at(workspace)?.holder().ok(),
             Address::Session { session, workspace } => {
-                let mut all = self.projects.iter().flat_map(living);
-                let found = all.find(|it| it.address == *workspace)?;
-                let id = found.sessions.get(session)?.clone();
+                let id = self.living_at(workspace)?.sessions.get(session)?.clone();
                 Some(Holder::Session { id })
             }
         }
     }
 
-    /// What `holder` is called now: nothing when it is a session that ended, or one of a workspace that did.
+    /// What `holder` is called now: nothing when it is a session or a workspace that ended, or a session of one.
     pub fn address_of(&self, holder: &Holder) -> Option<Address> {
-        let Holder::Session { id } = holder else {
-            return Some(self.my_address());
-        };
+        match holder {
+            Holder::Me => Some(self.my_address()),
+            Holder::Session { id } => self.session(id).map(Address::from),
+            Holder::Workspace { address, .. } => {
+                let found = self.living_at(address)?;
+                let is_it = found.holder().is_ok_and(|it| it == *holder);
+                is_it.then(|| found.address())
+            }
+        }
+    }
+
+    /// The address that the session `id` has now.
+    fn session(&self, id: &SessionId) -> Option<SessionAddress> {
         let mut all = self.projects.iter().flat_map(living);
         all.find_map(|workspace| {
             let mut sessions = workspace.sessions.iter();
             let (name, _) = sessions.find(|(_, it)| *it == id)?;
-            Some(at(workspace, name))
+            Some(SessionAddress {
+                session: name.clone(),
+                workspace: workspace.address.clone(),
+            })
         })
+    }
+
+    fn living_at(&self, address: &WorkspaceAddress) -> Option<&KnownWorkspace> {
+        let mut all = self.projects.iter().flat_map(living);
+        all.find(|it| it.address == *address)
+    }
+
+    /// Whose mail `writer` reads.
+    pub(crate) fn read_by(&self, writer: &Writer) -> Reads {
+        let mut reads = Reads {
+            holders: vec![Holder::from(writer)],
+            not_known: None,
+        };
+        let Writer::Session { id } = writer else {
+            return reads;
+        };
+        for (address, _) in self.mains.iter().filter(|(_, main)| *main == id) {
+            let project = self.project(&address.project);
+            match project.map(|it| &it.workspaces) {
+                Some(KnownWorkspaces::Read(_)) => {}
+                Some(KnownWorkspaces::NotRead { reason }) => {
+                    reads.not_known = Some(not_read(&address.project, reason));
+                }
+                // An adopted clone and what runs in it stay when their project is removed.
+                None => {
+                    let project = &address.project;
+                    reads.not_known = Some(format!("there is no project `{project}` now"));
+                }
+            }
+            match self.living_at(address).map(KnownWorkspace::holder) {
+                Some(Ok(holder)) => reads.holders.push(holder),
+                Some(Err(reason)) => reads.not_known = Some(reason),
+                None => {}
+            }
+        }
+        reads
+    }
+
+    /// The workspace that `actor` is in, when no main session is known there.
+    ///
+    /// # Errors
+    ///
+    /// Why it is not known which workspace that is.
+    pub(crate) fn without_main(&self, actor: &Actor) -> Result<Option<Holder>, String> {
+        let Actor::Session { id, address } = actor else {
+            return Ok(None);
+        };
+        // Its session proves where it is, also while the workspaces of the project are not read.
+        let address = self.session(id).or_else(|| address.clone());
+        let address = address.map(|it| it.workspace);
+        let Some(address) = address.filter(|it| !self.mains.contains_key(it)) else {
+            return Ok(None);
+        };
+        if let Some(KnownWorkspaces::NotRead { reason }) =
+            self.project(&address.project).map(|it| &it.workspaces)
+        {
+            return Err(not_read(&address.project, reason));
+        }
+        let workspace = self.living_at(&address);
+        workspace.map(KnownWorkspace::holder).transpose()
+    }
+
+    /// Which messages are there for `writer`.
+    pub(crate) fn reader(&self, writer: &Writer) -> Reader {
+        match writer {
+            Writer::Me => Reader::Everything,
+            Writer::Session { .. } => Reader::These(self.read_by(writer).holders),
+        }
+    }
+
+    /// Who reads mail to the workspace `holder`, which was called `address`.
+    pub(crate) fn reaches_in(&self, holder: &Holder, address: &WorkspaceAddress) -> Reaches {
+        if self.address_of(holder).is_none() {
+            let project = self.project(&address.project).map(|it| &it.workspaces);
+            let found = self.living_at(address).map(KnownWorkspace::holder);
+            return match (project, found) {
+                (Some(KnownWorkspaces::Read(_)), None | Some(Ok(_))) => Reaches::WorkspaceEnded,
+                _ => Reaches::NotKnown,
+            };
+        }
+        match self.mains.get(address) {
+            None => Reaches::NobodyYet,
+            Some(main) => (self.session(main)).map_or(Reaches::NotKnown, Reaches::Session),
+        }
     }
 
     /// What `holder` is called now, or else the address that they had `last`, when their session ended or has none
@@ -283,9 +408,20 @@ impl AddressBook {
         holder: &Holder,
         last: &Address,
     ) -> Result<Address, FindAddressError> {
-        match self.address_of(holder) {
-            Some(address) => Ok(address),
-            None => self.place(&last.to_string(), None).map(|_| last.clone()),
+        if let Some(address) = self.address_of(holder) {
+            return Ok(address);
+        }
+        let place = self.place(&last.to_string(), None)?;
+        match (holder, place) {
+            (Holder::Workspace { .. }, Place::In { workspace, .. }) => {
+                workspace.known_as(&last.to_string())?;
+                // Another one has its address.
+                Err(FindAddressError::Unknown {
+                    address: last.to_string(),
+                    nearest: Vec::new(),
+                })
+            }
+            _ => Ok(last.clone()),
         }
     }
 
@@ -297,6 +433,9 @@ impl AddressBook {
         }
         if self.without_address.contains(id) {
             return SessionStands::WithoutAddress;
+        }
+        if self.not_read.contains(id) {
+            return SessionStands::NotKnown;
         }
         // It ended for certain only when the workspace that it was in is known.
         match self.place(&last.to_string(), None) {
@@ -321,12 +460,29 @@ impl AddressBook {
         })
     }
 
-    /// The sessions of `workspace`, as many as a refusal names.
-    pub(crate) fn sessions_in(&self, workspace: &WorkspaceAddress) -> Vec<Address> {
-        let mut all = self.projects.iter().flat_map(living);
-        let found = all.find(|it| it.address == *workspace);
-        let sessions = found.into_iter().flat_map(sessions_of);
-        sessions.take(NEAREST).collect()
+    /// Whose mail is sent to `typed`, and what they are called.
+    ///
+    /// # Errors
+    ///
+    /// [`FindAddressError`] says why it means nobody that can be written to.
+    pub(crate) fn recipient(
+        &self,
+        typed: &str,
+        near: Option<&WorkspaceAddress>,
+    ) -> Result<(Holder, Address), FindAddressError> {
+        let address = self.find(typed, near)?;
+        if let Address::Workspace { workspace } = &address
+            && let Some(found) = self.living_at(workspace)
+        {
+            return Ok((found.known_as(typed)?, address));
+        }
+        match self.holder_at(&address) {
+            Some(holder) => Ok((holder, address)),
+            None => Err(FindAddressError::Unknown {
+                address: typed.to_owned(),
+                nearest: Vec::new(),
+            }),
+        }
     }
 
     pub fn my_address(&self) -> Address {
@@ -335,21 +491,28 @@ impl AddressBook {
         }
     }
 
-    /// Whether nothing will ever be sent from `address` again, because its workspace ended.
-    pub fn is_gone(&self, address: &Address) -> bool {
-        let (Address::Workspace { workspace } | Address::Session { workspace, .. }) = address
-        else {
+    /// Whether somebody waits for the recipient of `entry` to do something. A session that ended waits for no answer, and
+    /// what it wanted done is still to do.
+    pub(crate) fn waits(&self, entry: &Entry) -> bool {
+        match entry.wants {
+            Wants::AnAnswer => !self.is_gone(&entry.by, &entry.from),
+            Wants::Action | Wants::Nothing => entry.waits(),
+        }
+    }
+
+    /// Whether whoever wrote something, as `from` then, never reads an answer: their session ended, or the workspace that
+    /// it is in did.
+    pub(crate) fn is_gone(&self, by: &Writer, from: &Address) -> bool {
+        let (Writer::Session { id }, Address::Session { workspace, .. }) = (by, from) else {
             return false;
         };
-        let Some(project) = self.project(&workspace.project) else {
+        let is_there = self.session(id).is_some() || self.without_address.contains(id);
+        if is_there || self.not_read.contains(id) {
             return false;
-        };
-        let KnownWorkspaces::Read(workspaces) = &project.workspaces else {
-            return false;
-        };
-        let known = workspaces.iter().find(|it| it.address == *workspace);
-        // Whoever wrote was in a workspace once, so one that is not there any more was removed.
-        known.is_none_or(|it| it.stands != Stands::Living)
+        }
+        // A session of a project that was not read, or that was removed, is nowhere in this book while it goes on.
+        let project = self.project(&workspace.project).map(|it| &it.workspaces);
+        matches!(project, Some(KnownWorkspaces::Read(_)))
     }
 
     fn project(&self, called: &ProjectName) -> Option<&KnownProject> {
@@ -434,9 +597,7 @@ impl AddressBook {
                     .iter()
                     .map(|it| match session {
                         Some(session) => at(it, session),
-                        None => Address::Workspace {
-                            workspace: it.address.clone(),
-                        },
+                        None => it.address(),
                     })
                     .collect(),
             }),
@@ -462,11 +623,47 @@ fn read<'a>(
         KnownWorkspaces::Read(workspaces) => Ok(workspaces),
         KnownWorkspaces::NotRead { reason } => Err(FindAddressError::NotKnownNow {
             address: typed.to_owned(),
-            reason: format!(
-                "the workspaces of `{}` were not read: {reason}",
-                project.name
-            ),
+            reason: not_read(&project.name, reason),
         }),
+    }
+}
+
+fn not_read(project: &ProjectName, reason: &str) -> String {
+    format!("the workspaces of `{project}` were not read: {reason}")
+}
+
+impl KnownWorkspace {
+    fn address(&self) -> Address {
+        Address::Workspace {
+            workspace: self.address.clone(),
+        }
+    }
+
+    /// The one that has the mail to this workspace, or why it is not known which one that is.
+    fn holder(&self) -> Result<Holder, String> {
+        let placed_at = match &self.placed {
+            Placed::At(placed_at) => Some(*placed_at),
+            Placed::NotSaid => None,
+            Placed::NotRead { reason } => {
+                let address = &self.address;
+                return Err(format!(
+                    "the record of the workspace `{address}` was not read: {reason}"
+                ));
+            }
+        };
+        Ok(Holder::Workspace {
+            address: self.address.clone(),
+            placed_at,
+        })
+    }
+
+    /// The same for whoever `typed` its address.
+    fn known_as(&self, typed: &str) -> Result<Holder, FindAddressError> {
+        self.holder()
+            .map_err(|reason| FindAddressError::NotKnownNow {
+                address: typed.to_owned(),
+                reason,
+            })
     }
 }
 
@@ -489,7 +686,8 @@ fn sessions_of(workspace: &KnownWorkspace) -> impl Iterator<Item = Address> {
     workspace.sessions.keys().map(|it| at(workspace, it))
 }
 
-/// The sessions of the workspaces whose names are like `name`, those that are called `session` first.
+/// The workspaces whose names are like `name`, or the sessions in them when a `session` was typed, those that are called
+/// so first.
 fn nearest<'a>(
     workspaces: impl IntoIterator<Item = &'a KnownWorkspace>,
     name: &WorkspaceName,
@@ -506,8 +704,12 @@ fn nearest<'a>(
         })
         .filter(|(distance, _)| *distance <= 2)
         .flat_map(|(distance, it)| {
+            let Some(session) = session else {
+                return vec![(distance, false, it.address())];
+            };
             let named = it.sessions.keys();
-            named.map(move |called| (distance, Some(called) != session, at(it, called)))
+            let named = named.map(|called| (distance, called != session, at(it, called)));
+            named.collect()
         })
         .collect();
     alike.sort();

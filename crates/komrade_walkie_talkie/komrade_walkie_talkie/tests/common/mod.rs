@@ -3,18 +3,18 @@
 // Each test binary compiles this module, and none uses all of it.
 #![allow(dead_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, Answer, AskQuestion, Body, CheckError, CheckMail,
     CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
-    ListSafehouses, ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig,
-    MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference, MyMail, MyMailError,
-    Only, Output, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
-    RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
-    WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
+    MailBook, MailConfig, MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference,
+    MyMail, MyMailError, Only, Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody,
+    ReplyToMessage, Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then,
+    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -29,6 +29,7 @@ pub fn workspace(address: &str, stands: Stands, sessions: &[&str]) -> KnownWorks
     });
     KnownWorkspace {
         address: address.parse().unwrap(),
+        placed: Placed::At(DateTime::UNIX_EPOCH),
         stands,
         sessions: sessions.collect(),
     }
@@ -42,7 +43,8 @@ pub fn project(name: &str, alias: &str, workspaces: KnownWorkspaces) -> KnownPro
     }
 }
 
-/// `tom`, the projects `kp` and `gadgets`, and `far`, whose workspaces are not known.
+/// `tom`, and the projects `kp` and `gadgets`. The main session of `kp/0.19/api` and that of `kp/0.19/main` are their
+/// `claude`.
 pub fn book() -> AddressBook {
     let (living, archived, removed) = (
         Stands::Living,
@@ -74,6 +76,11 @@ pub fn book() -> AddressBook {
             ),
         ],
         without_address: BTreeSet::new(),
+        not_read: BTreeSet::new(),
+        mains: BTreeMap::from([
+            ("kp/0.19/api".parse().unwrap(), API.into()),
+            ("kp/0.19/main".parse().unwrap(), MAIN.into()),
+        ]),
     }
 }
 
@@ -329,16 +336,23 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
-                MailOf::Holder(holder) => vec![holder],
+                MailOf::Holders(holders) => holders.into_iter().collect(),
                 MailOf::Address { address, now } => {
                     let mut holders = store.holders_at(&address).await?;
-                    holders.extend(now.filter(|now| !holders.contains(now)));
+                    holders.extend(now);
                     holders
                 }
             };
             let mut mailboxes = Vec::new();
             for holder in holders {
-                mailboxes.push(store.mailbox(&holder).await?);
+                mailboxes.push(match store.mailbox(&holder).await {
+                    Ok(mailbox) => LoadedMailbox::Read(mailbox),
+                    Err(error @ MailStoreError::Unreadable { .. }) => {
+                        let reason = error.to_string();
+                        LoadedMailbox::Unreadable { holder, reason }
+                    }
+                    Err(error) => return Err(error),
+                });
             }
             Loaded::Mailboxes(mailboxes)
         }

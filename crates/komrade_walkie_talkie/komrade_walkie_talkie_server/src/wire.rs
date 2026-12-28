@@ -158,6 +158,8 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
                 wire::Reaches::SessionWithoutAddress { session }
             }
             mail::Reaches::NobodyYet => wire::Reaches::NobodyYet,
+            mail::Reaches::WorkspaceEnded => wire::Reaches::WorkspaceEnded,
+            mail::Reaches::NotKnown => wire::Reaches::NotKnown,
         },
     }
 }
@@ -176,6 +178,12 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
         more_unreadable: checked.more_unreadable,
         left: checked.left,
         not_marked: checked.not_marked.map(|reason| wire::NotMarked { reason }),
+        workspace_not_known: (checked.workspace_not_known)
+            .map(|reason| wire::WorkspaceNotKnown { reason }),
+        waits_for_main: checked.waits_for_main.map(|waits| wire::WaitsForMain {
+            workspace: waits.workspace,
+            unread: waits.unread,
+        }),
     }
 }
 
@@ -232,6 +240,8 @@ fn listed_to(listed: mail::ListedSafehouses) -> wire::ListedSafehouses {
         safehouses: listed.safehouses.into_iter().map(safehouse_to).collect(),
         unreadable: listed.unreadable,
         more: listed.more,
+        workspace_not_known: (listed.workspace_not_known)
+            .map(|reason| wire::WorkspaceNotKnown { reason }),
     }
 }
 

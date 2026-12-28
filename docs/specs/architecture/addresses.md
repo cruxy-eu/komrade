@@ -100,11 +100,12 @@ A session started as `terminal` that later runs Claude Code is still `terminal@k
 | `tom` | Me. It shows in HQ under [`Inbox`](../domains/hq.md#the-inbox-is-a-filter) and in `komrade radio check` when I run it as myself. | Always, until I read it. |
 | `yuri` | The Komrade's mailbox. It wakes the Komrade when it has a trigger on mail. | The Komrade works, is paused, or its machine is off. |
 | `claude@komrade/fix-inbox` | The mailbox of the session that has this name now, and through it whatever agent runs there. A name that nobody has now reaches nobody, also when a session had it before it was renamed. | No agent runs in the session, or the agent is blocked on a permission, or I am typing in it. |
-| `komrade/fix-inbox` | The workspace's main session. | The workspace has no session with an agent. |
+| `komrade/fix-inbox` | The workspace's main session. | No main session is known there yet. |
 
 - **The main session of a workspace** is the one its dispatch started, or else the first one that an agent ran in.
   I can name another.
-  Proposed: a message to a workspace goes to that one session, and not to every agent in it, so that one question gets one answer.
+  A message to a workspace goes to that one session, and not to every agent in it, so that one question gets one answer.
+  Built: the one that was started first, of those that an agent ran in.
 - **Nothing is ever typed into my own shell.**
   A session with no agent keeps its mail until an agent starts in it.
 - **A message is kept before it is delivered**, so waiting loses nothing.
@@ -198,9 +199,9 @@ Decided:
 - An address is a stable name that names no machine.
 - A workspace is addressable, and the project and its folders are its namespace.
 - A Komrade is addressed by its name alone, though it belongs to a factory.
+- A message to a workspace goes to its main session.
 
 Open:
 
 - *Assumed*: [an address does not name the factory](../open-questions.md#what-is-assumed-of-projects), and project names are unique in the fleet.
 - [The name of a workspace across hubs.](../open-questions.md#the-name-of-a-workspace-across-hubs)
-- Whether a message to a workspace goes to its main session, as proposed here, or to every agent in it.

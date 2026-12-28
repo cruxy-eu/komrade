@@ -502,11 +502,15 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | FleetEvent::ProjectDeclared { .. }
             | FleetEvent::ProjectChanged { .. },
         ) => {}
-        // When it is lost, the layout of its panes names a session that is not there, which no window shows.
+        // When it is lost, the layout of its panes names a session that is not there, which no window shows,
+        // and my mailbox says that it waits for my answer until it is worked out again.
         FeatureEvent::Sessions(event) => match *event {
             SessionsEvent::SessionEnded { session } => {
                 if let Some(workspaces) = mounted.workspaces.get() {
                     workspaces.session_ended(session.id);
+                }
+                if let Some(mail) = mounted.mail.get() {
+                    mail.addresses_changed();
                 }
             }
             // For whoever tells me of it: a window follows the sessions themselves.
@@ -997,10 +1001,10 @@ pub(crate) mod tests {
         async fn addresses(
             &self,
         ) -> Result<
-            BTreeMap<SessionId, Option<komrade_kernel::SessionAddress>>,
+            komrade_sessions_server::SessionAddresses,
             komrade_sessions_server::ListSessionsError,
         > {
-            Ok(BTreeMap::new())
+            Ok(komrade_sessions_server::SessionAddresses::default())
         }
 
         async fn start(
@@ -1241,9 +1245,9 @@ pub(crate) mod tests {
         async fn forget(
             &self,
             address: &komrade_kernel::WorkspaceAddress,
-            directory: &std::path::Path,
+            clone: &komrade_workspaces::ForgottenClone,
         ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
-            self.kept.workspaces().forget(address, directory).await
+            self.kept.workspaces().forget(address, clone).await
         }
     }
 
@@ -1572,6 +1576,25 @@ pub(crate) mod tests {
 
     /// The project `widgets` in `dir`, with a clone and a worktree that a session was started for before, which is
     /// alive in the terminal `by-hand`. I started the terminal `Mine` in that worktree myself.
+    #[derive(Default)]
+    struct MailInMemory(komrade_walkie_talkie::MemoryMailStore);
+
+    impl komrade_walkie_talkie::MailStores for MailInMemory {
+        type MailStore = komrade_walkie_talkie::MemoryMailStore;
+
+        fn mail(&self) -> &Self::MailStore {
+            &self.0
+        }
+    }
+
+    impl WalkieTalkieContext for MailInMemory {
+        type Stores = Self;
+
+        fn stores(&self) -> &Self {
+            self
+        }
+    }
+
     struct WithSessions {
         socket: PathBuf,
         root: PathBuf,
@@ -1668,8 +1691,10 @@ pub(crate) mod tests {
                     .with_machine_sessions(sessions)
                     .unwrap()
                     .with_session_events(events, bus.clone())
-                    .with_workspaces(in_memory, bus)
+                    .with_workspaces(in_memory, bus.clone())
                     .await
+                    .unwrap()
+                    .with_walkie_talkie(MailInMemory::default(), bus)
                     .unwrap();
             let (router, streams) = control.into_router();
             let socket = dir.path().join("daemon.sock");
@@ -1919,6 +1944,53 @@ pub(crate) mod tests {
             layout_in(removed),
             LayoutChange::LayoutRemoved { workspace }
         );
+    }
+
+    #[tokio::test]
+    async fn my_mailbox_says_that_a_question_waits_no_more_once_its_session_ends() {
+        use komrade_walkie_talkie_client::{Ask, MailText, MyMailChange, WalkieTalkieClient};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        served.adopt_by_hand().await;
+        let id = komrade_session::SessionId::from("a1b2c3d4");
+        let taken = served.sessions.take_session_token(id.clone()).await;
+        let configuration = ControlClientConfiguration::new(served.socket.clone());
+        let mine = WalkieTalkieClient::new(ControlClient::new(configuration.clone()).unwrap());
+        let agent = ControlClient::new(ControlClientConfiguration {
+            token: Some(taken.unwrap().unwrap().token),
+            ..configuration
+        });
+        let ask = Ask {
+            request: "request-1".to_owned(),
+            to: Fleet::default().me().to_string(),
+            question: MailText::new("Which base?"),
+            options: vec![],
+        };
+        let asked = WalkieTalkieClient::new(agent.unwrap()).ask(&ask).await;
+        asked.unwrap().unwrap();
+        let mut followed = mine.follow().await.unwrap();
+        let StreamMessage::Snapshot(before) = followed.next().await.unwrap() else {
+            panic!("the snapshot comes first");
+        };
+
+        let ended = komrade_sessions_client::EndSession { id, caller: None };
+        served.sessions.end_session(ended).await.unwrap().unwrap();
+        let waits_no_more = async {
+            loop {
+                let StreamMessage::Change(change) = followed.next().await.unwrap() else {
+                    panic!("only changes come after the snapshot");
+                };
+                if let MyMailChange::WaitsChanged { waits, unread } = change.change {
+                    return (waits, unread);
+                }
+            }
+        };
+        let in_time = tokio::time::timeout(LONG_ENOUGH, waits_no_more).await;
+
+        assert_eq!(before.state.waits.len(), 1);
+        let (waits, unread) = in_time.expect("it is told in time");
+        assert_eq!((waits.len(), unread), (0, 1));
     }
 
     /// Ending the session `by-hand` with its worktree, agreeing to `lose` that.

@@ -608,6 +608,7 @@ fn cut_off() -> core::Workspace {
             branches: vec!["feat/authz".parse().expect("a branch")],
             base: None,
         }],
+        placed_at: None,
         archived_at: None,
         unfinished: Some(core::Unfinished::Making),
     }
@@ -1672,6 +1673,8 @@ async fn a_clone_is_no_workspace_any_more_once_its_project_is_removed() {
     assert_eq!(contents.discovered.len(), 1, "it stays on its disk");
     let adopted_again = daemon.adopt("/git/kp/main").await.expect("adopted again");
     assert_eq!(adopted_again.address, adopted.address);
+    assert!(adopted.placed_at.is_some());
+    assert_eq!(adopted_again.placed_at, adopted.placed_at);
 }
 
 /// The build directories once they are what `is_it` looks for.

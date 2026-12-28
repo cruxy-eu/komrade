@@ -16,7 +16,8 @@ use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
     Address, Ask, Check, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses, MailReference,
     MailText, Message, MessageReference, Only, Opener, Reaches, Read, Reply, SafehouseId, Send,
-    SendError, SendKind, Sent, Then, Timestamp, WorkspaceAddress, Writer,
+    SendError, SendKind, Sent, Then, Timestamp, WaitsForMain, WorkspaceAddress, WorkspaceNotKnown,
+    Writer,
 };
 use serde::Serialize;
 
@@ -513,7 +514,10 @@ pub async fn radio_list(args: RadioListArgs) -> Result<(), CmdError> {
     if args.radio.output == RadioOutput::Json {
         return print(RadioOutput::Json, &listed, String::new);
     }
-    if listed.safehouses.is_empty() && listed.unreadable.is_empty() {
+    if listed.safehouses.is_empty()
+        && listed.unreadable.is_empty()
+        && listed.workspace_not_known.is_none()
+    {
         println!("No safehouse of {} to list.", listed.of);
         return Ok(());
     }
@@ -545,13 +549,15 @@ fn around_a_list(
         Reader::Agent | Reader::Me => None,
     };
     let ids: Vec<_> = listed.unreadable.iter().map(ToString::to_string).collect();
-    let below = (!ids.is_empty()).then(|| {
-        format!(
-            "The daemon cannot read {}. Its log says why.",
-            ids.join(", ")
-        )
-    });
-    (above, below)
+    let mut below = Vec::new();
+    if !ids.is_empty() {
+        let ids = ids.join(", ");
+        below.push(format!("The daemon cannot read {ids}. Its log says why."));
+    }
+    if let Some(WorkspaceNotKnown { reason }) = &listed.workspace_not_known {
+        below.push(workspace_not_known(reason));
+    }
+    (above, (!below.is_empty()).then(|| below.join("\n")))
 }
 
 /// How the messages of `check` come again, once they count as read.
@@ -630,12 +636,20 @@ fn sent_line(sent: &Sent) -> String {
             Reaches::SessionWithoutAddress { .. } => {
                 " That session has no address now, and finds the answer once it has one again."
             }
-            Reaches::Me | Reaches::Session { .. } | Reaches::NobodyYet | Reaches::Unknown => "",
+            Reaches::Me
+            | Reaches::Session { .. }
+            | Reaches::NobodyYet
+            | Reaches::WorkspaceEnded
+            | Reaches::NotKnown
+            | Reaches::Unknown => "",
         };
         return format!("Answered {question} with {id}, to {to}.{who_reads} Over and out.");
     }
     match reaches {
         Reaches::Me | Reaches::Unknown => format!("Sent to {to}: {id}. Over."),
+        Reaches::Session { session } if matches!(to, Address::Workspace { .. }) => {
+            format!("Sent to {to}: {id}, which {session} reads when it checks its mail. Over.")
+        }
         Reaches::Session { .. } => {
             format!("Sent to {to}: {id}, which is read when that session checks its mail. Over.")
         }
@@ -646,7 +660,17 @@ fn sent_line(sent: &Sent) -> String {
             "Sent to {to}: {id}. That session has no address now, and finds it once it has one again. Over."
         ),
         Reaches::NobodyYet => {
-            format!("Sent to {to}: {id}. Nobody works there yet, so it waits. Over.")
+            format!(
+                "Sent to {to}: {id}. No main session is known there yet, so it waits for one. Over."
+            )
+        }
+        Reaches::WorkspaceEnded => {
+            format!(
+                "Sent to {to}: {id}. That workspace ended, so the user alone can read it. Over."
+            )
+        }
+        Reaches::NotKnown => {
+            format!("Sent to {to}: {id}. Who reads mail there is not known now. Over.")
         }
     }
 }
@@ -678,6 +702,16 @@ fn checked_text(checked: &Checked, check: &Check, reader: Reader, width: LineWid
             not_marked.reason
         ));
     }
+    if let Some(WorkspaceNotKnown { reason }) = &checked.workspace_not_known {
+        notes.push(workspace_not_known(reason));
+    }
+    if let Some(WaitsForMain { workspace, unread }) = &checked.waits_for_main {
+        let count = messages(*unread);
+        let waits = if *unread == 1 { "waits" } else { "wait" };
+        notes.push(format!(
+            "{count} to {workspace} {waits} for its main session, and none is known yet."
+        ));
+    }
     if checked.left > 0 {
         notes.push(format!(
             "{} more unread: the next `komrade radio check` has them.",
@@ -704,6 +738,12 @@ fn checked_text(checked: &Checked, check: &Check, reader: Reader, width: LineWid
         return text;
     }
     format!("{text}\n\n{}", notes.join("\n"))
+}
+
+fn workspace_not_known(reason: &str) -> String {
+    format!(
+        "Whether there is mail to the workspace of this session too is not known now: {reason}."
+    )
 }
 
 fn to_read(messages: &[Message]) -> Vec<MailToRead<'_>> {
@@ -819,6 +859,7 @@ fn ago(since: chrono::TimeDelta) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::BTreeMap;
 
     use komrade_control_api::{Actor, RunId, Token};
     use komrade_control_server::{
@@ -828,7 +869,7 @@ mod tests {
     use komrade_sessions_client::Place;
     use komrade_walkie_talkie::{
         AddressBook, Addresses, AddressesError, KnownProject, KnownWorkspace, KnownWorkspaces,
-        MailStores, MemoryMailStore, Stands,
+        MailStores, MemoryMailStore, Placed, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
     use komrade_walkie_talkie_client::{Kind, ListError, NotMarked};
@@ -877,6 +918,8 @@ mod tests {
             more_unreadable: 0,
             left: 0,
             not_marked: None,
+            workspace_not_known: None,
+            waits_for_main: None,
         }
     }
 
@@ -944,7 +987,14 @@ mod tests {
         );
         assert_eq!(
             sent_line(&sent("kp/docs", Reaches::NobodyYet)),
-            "Sent to kp/docs: msg-7f3a9c-813. Nobody works there yet, so it waits. Over."
+            "Sent to kp/docs: msg-7f3a9c-813. No main session is known there yet, so it waits for one. Over."
+        );
+        let main = Reaches::Session {
+            session: "claude@kp/docs".parse().unwrap(),
+        };
+        assert_eq!(
+            sent_line(&sent("kp/docs", main)),
+            "Sent to kp/docs: msg-7f3a9c-813, which claude@kp/docs reads when it checks its mail. Over."
         );
     }
 
@@ -1045,6 +1095,27 @@ mod tests {
             ..checked(vec![message()])
         };
 
+        let without_workspace = Checked {
+            workspace_not_known: Some(WorkspaceNotKnown {
+                reason: "it is torn".to_owned(),
+            }),
+            ..checked(vec![])
+        };
+
+        let without_main = Checked {
+            waits_for_main: Some(WaitsForMain {
+                workspace: "kp/main".parse().unwrap(),
+                unread: 2,
+            }),
+            ..checked(vec![])
+        };
+
+        let waits = checked_text(&without_main, &check(), Reader::Me, LineWidth::Any);
+        assert!(!waits.contains("silence"), "{waits}");
+        let said = "2 messages to kp/main wait for its main session, and none is known yet.";
+        assert!(waits.ends_with(said), "{waits}");
+        let without = checked_text(&without_workspace, &check(), Reader::Agent, LineWidth::Any);
+        assert!(without.contains("not known now: it is torn."), "{without}");
         let torn = checked_text(&torn, &check(), Reader::Me, LineWidth::Any);
         assert!(!torn.contains("silence"), "{torn}");
         assert!(torn.contains("cannot read msg-7f3a9c-812, which"), "{torn}");
@@ -1086,6 +1157,7 @@ mod tests {
             ],
             unreadable: vec![],
             more: false,
+            workspace_not_known: None,
         };
 
         let table = table(&listed, Timestamp::UNIX_EPOCH, LineWidth::Any);
@@ -1160,6 +1232,7 @@ mod tests {
             }],
             unreadable: vec![],
             more: false,
+            workspace_not_known: None,
         };
 
         for columns in [1, 20, 47, 48, 60, 80, 100, 200] {
@@ -1185,6 +1258,7 @@ mod tests {
                 "sh-7f3a9c-812".parse().unwrap(),
             ],
             more: false,
+            workspace_not_known: None,
         };
         let some = ListedSafehouses {
             safehouses: vec![ListedSafehouse {
@@ -1456,11 +1530,14 @@ mod tests {
                     aliases: BTreeSet::new(),
                     workspaces: KnownWorkspaces::Read(vec![KnownWorkspace {
                         address: "kp/api".parse().unwrap(),
+                        placed: Placed::NotSaid,
                         stands: Stands::Living,
                         sessions: [("claude".parse().unwrap(), "a1b2c3d4".into())].into(),
                     }]),
                 }],
                 without_address: BTreeSet::new(),
+                not_read: BTreeSet::new(),
+                mains: BTreeMap::new(),
             })
         }
     }

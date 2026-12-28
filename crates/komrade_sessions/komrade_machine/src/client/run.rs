@@ -8,7 +8,8 @@ use chrono::Utc;
 use komrade_kernel::SessionAddress;
 use komrade_session::{
     Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Session,
-    SessionId, SessionStore, SessionStoreError, Sessions, Sight, Terminals, Ticket,
+    SessionAddresses, SessionId, SessionStore, SessionStoreError, Sessions, Sight, Terminals,
+    Ticket,
 };
 
 use crate::client::Context;
@@ -78,18 +79,19 @@ pub(crate) async fn session_kept<C: Context>(
     Ok(Some(KeptSession { session, address }))
 }
 
-/// Each session that is kept, by its ID, with the address that it has now, when it has one.
+/// What the sessions that are kept are called now.
 ///
 /// Neither tmux nor a disk is asked. A session whose place was not kept yet, and whose directory was named through a
 /// symbolic link, has none until it was.
 pub(crate) async fn addresses_kept<C: Context>(
     context: &C,
     places: BTreeMap<PathBuf, Place>,
-) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, SessionStoreError> {
-    let sessions = loaded(context, places).await?;
-    let records = sessions.records().iter();
-    let addresses = records.map(|it| (it.id.clone(), sessions.address_of(it)));
-    Ok(addresses.collect())
+) -> Result<SessionAddresses, SessionStoreError> {
+    let mut addresses = loaded(context, places).await?.addresses();
+    let kept = context.sessions().ids().await?;
+    let is_not_read = |id: &SessionId| !addresses.of.contains_key(id);
+    addresses.not_read = kept.into_iter().filter(is_not_read).collect();
+    Ok(addresses)
 }
 
 impl<'a, C: Context> Run<'a, C> {

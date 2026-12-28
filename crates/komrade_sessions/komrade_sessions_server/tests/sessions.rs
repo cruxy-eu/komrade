@@ -11,7 +11,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, Output,
 };
-use komrade_kernel::{SessionAddress, WorkspaceAddress};
+use komrade_kernel::WorkspaceAddress;
 use komrade_sessions_client::{
     Agent, AgentCli, AgentEvent, AgentState, Caller, ClientName, EndSession, EndSessionError,
     Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
@@ -24,9 +24,9 @@ use komrade_sessions_client::{
     Timestamp, Window,
 };
 use komrade_sessions_server::{
-    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace,
-    SessionsContext, SessionsHandle, SessionsSeen, SessionsServer, TerminalsSeen, Ticks,
-    WhileWorking,
+    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses,
+    SessionOfWorkspace, SessionsContext, SessionsHandle, SessionsSeen, SessionsServer,
+    TerminalsSeen, Ticks, WhileWorking,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -235,10 +235,8 @@ impl SessionsContext for Told {
         Ok(terminal)
     }
 
-    async fn addresses(
-        &self,
-    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
-        Ok(BTreeMap::new())
+    async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
+        Ok(SessionAddresses::default())
     }
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {

@@ -75,6 +75,7 @@ fn links(repositories: Vec<WorkspaceRepository>) -> Workspace {
         parent: None,
         first_session: Some(FirstSession::Shell),
         repositories,
+        placed_at: Some(now()),
         archived_at: None,
         unfinished: None,
     }

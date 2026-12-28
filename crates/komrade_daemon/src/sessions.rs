@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use komrade_control_api::{Actor, Token};
 use komrade_control_server::{AttachError, NotProven, Output};
-use komrade_kernel::{SessionAddress, SessionId, WorkspaceAddress};
+use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
@@ -25,7 +25,8 @@ use komrade_session::{
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
     AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
-    SessionOfWorkspace, SessionsContext, SessionsSeen, TerminalsSeen, WhileWorking,
+    SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, TerminalsSeen,
+    WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
@@ -534,13 +535,16 @@ where
         Ok(seen)
     }
 
-    async fn addresses(
-        &self,
-    ) -> Result<BTreeMap<SessionId, Option<SessionAddress>>, ListSessionsError> {
+    async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
         let kept = self.carry_out(|client| async move { client.addresses_kept().await });
         let kept = kept.await.map_err(|reason| ListSessionsError { reason })?;
-        kept.map_err(|error| ListSessionsError {
+        let kept = kept.map_err(|error| ListSessionsError {
             reason: error.reason,
+        })?;
+        Ok(SessionAddresses {
+            of: kept.of,
+            not_read: kept.not_read,
+            mains: kept.mains,
         })
     }
 

@@ -135,8 +135,12 @@ pub enum Reaches {
     SessionEnded(SessionAddress),
     /// The session that it is for has no address now, and reads its mail once it has one again.
     SessionWithoutAddress(SessionAddress),
-    /// It is for a workspace, in which no session gets its mail.
+    /// It is for a workspace that has no main session yet, so it waits for one.
     NobodyYet,
+    /// The workspace that it is for ended, so I alone can read it.
+    WorkspaceEnded,
+    /// It was sent, and who reads it is not known now.
+    NotKnown,
 }
 
 /// Why nothing was sent now.
@@ -222,6 +226,18 @@ pub struct CheckedMail {
     pub left: usize,
     /// Why the messages stay unread, when that could not be kept. They come again.
     pub not_marked: Option<String>,
+    /// Why the mail to the workspace of whoever checks is not among this, when it is not known whether they read it, or
+    /// what there is.
+    pub workspace_not_known: Option<String>,
+    /// What waits in the workspace of whoever checks for a main session, when none is known there.
+    pub waits_for_main: Option<WaitsForMain>,
+}
+
+/// Unread mail to a workspace that has no main session as far as is known, so nobody there reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitsForMain {
+    pub workspace: WorkspaceAddress,
+    pub unread: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +294,8 @@ pub struct ListedSafehouses {
     pub unreadable: Vec<SafehouseId>,
     /// Whether there are more than were asked for.
     pub more: bool,
+    /// As in [`CheckedMail`].
+    pub workspace_not_known: Option<String>,
 }
 
 /// A safehouse as one address has it.
@@ -348,8 +366,8 @@ pub struct MyMail {
     pub me: Address,
     /// How many messages to me I did not read.
     pub unread: usize,
-    /// The messages that want an answer or an action of me, the oldest first. One from a workspace that ended is not among
-    /// them: nobody waits there.
+    /// The messages that want an answer or an action of me, the oldest first. A question of a session that ended is
+    /// not among them: nobody waits for its answer.
     pub waits: Vec<MessageSummary>,
     /// Those with something unread or a question to me, and the newest of the others.
     pub safehouses: Vec<ListedSafehouse>,

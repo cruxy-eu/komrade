@@ -83,7 +83,7 @@ There is no heartbeat, because silence never proves anything: see [supervision](
 
 ## Mailbox
 
-A mailbox holds the mail of one holder, a session or me: what they received, and whether each message was read.
+A mailbox holds the mail of one holder, a session, a workspace or me: what they received, and whether each message was read.
 Each has one, and an address is what they are called now.
 
 | Address | Its mailbox lives on | Written by |
@@ -111,6 +111,23 @@ Each has one, and an address is what they are called now.
 - **A session with no agent keeps its mail.**
   The mail waits until an agent starts there, and the agent is told at its start.
   Nothing is ever typed into my own shell.
+
+### The mail of a workspace
+
+- **Its [main session](sessions.md#session) reads it**, with its own mail, in one `check`, and answers it as itself.
+  Nobody else in the workspace does.
+- **It waits while no main session is known there**, and the first one gets it.
+  A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
+- **When another session becomes the main one, that one reads it from then on.**
+  What the one before was handed counts as read.
+  It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
+- **A mailbox belongs to its workspace, and not to the address of it.**
+  A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
+- **When the workspace ends, nobody but me reads what is left.**
+  Mail to it is refused from then on, and a question that a session of it asked waits no more.
+- **When its record or its mailbox cannot be read, its mail is not known now.**
+  Its main session is told so, and is handed its own mail all the same.
+  While no main session is known there, and the workspaces of the project cannot be read, whoever checks in it is told.
 
 ## Safehouse
 
@@ -159,7 +176,12 @@ A question is open until it has an answer.
   It stays kept, for me alone to read, and whoever answered is told so.
   A session ended when its record is gone.
   One that is there and has no address at the moment is said to have none, and finds the answer once it has one again.
-  When the workspace of the asker ended, nobody waits there, and the answer is refused.
+  When the workspace of the asker ended, the answer is refused.
+- **A question waits for as long as the session that asked is there.**
+  Once that session ended, or its workspace did, the question is in no list of what waits.
+  Whoever has it can still read it.
+  A session whose record cannot be read did not end, so its question goes on waiting.
+- **An escalation waits until I read it**, also when whoever sent it ended: it wants me to act, and not to answer.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
   Answering from HQ sends an `answer` from `tom`, as any reply is sent.
@@ -252,7 +274,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | Limit | Value | Reason |
 |---|---|---|
 | Messages in a safehouse | 200 | It ends two agents that go on answering each other. |
-| What is left to do in a mailbox, but in mine | 500 messages | Questions that were read, and whose asker's workspace is archived or removed, make room first. |
+| What is left to do in a mailbox, but in mine | 500 messages | Questions that were read, and whose asker ended, make room first. |
 | What a session sends | 60 messages in 10 minutes | A loop is stopped, and a coordinator with ten workers is not. |
 | Answers to choose from | 2 to 8, of 80 characters each | |
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
@@ -299,10 +321,13 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 - **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
 - **It states facts and gives no orders.**
 - **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
-  That is every character that Unicode has shown as nothing.
-  The flags of England, Scotland and Wales stay, and one variation selector after an ideograph, which says how a name is written.
-  So does a joiner between two characters that it joins, and one selector after an emoji, and never a run of them.
+  That is every character that Unicode has shown as nothing, but for the few that change how the characters around them look:
+  the flags of England, Scotland and Wales, one variation selector after an ideograph, which says how a name is written, one selector after an emoji, and one joiner between two characters that it joins, or after a letter of the Arabic script or of one of India, also at the end of a word.
+  Never does a run of them stay.
   A subject or an answer to choose from in which there is nothing to see is refused as empty.
+- **So a text can still hold something that nobody sees**, a little of it at each character that may have one: which of the 240 selectors an ideograph has says as much as a byte.
+  A text of many ideographs, emoji or such letters has room for a hidden one, and that is not prevented.
+- **A joiner in front of a word is taken out**, also where a script writes one there.
 
 ### Mail that cannot be read
 
@@ -374,7 +399,7 @@ Nothing is ever removed.
 | | |
 |---|---|
 | **Root** | `Mailbox` |
-| **Identifier** | Its `Holder`, on the daemon that keeps it: me, or a session by its ID. |
+| **Identifier** | Its `Holder`, on the daemon that keeps it: me, a session by its ID, or a workspace by its address and when it was placed. |
 | **Entities** | An `Entry` for each message to it with which something is left to do: it is unread, or it is a question that nobody answered. |
 | **Value objects** | `Holder`, `MessageId`, `SafehouseId`, whether an entry is read, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
 
@@ -416,18 +441,18 @@ Invariants:
 
 ## What is built
 
-Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
+Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
 [Step B2](../plan.md#b2-mail) says what comes next.
 
 | Part | Today |
 |---|---|
-| `send` | A note, a question or an escalation, to a session or to me, in a new safehouse or in one that the sender is in. |
+| `send` | A note, a question or an escalation, to a session, to a workspace or to me, in a new safehouse or in one that the sender is in. |
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
-| Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
+| Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
 | `ask` | It sends the question. Waiting for the answer is not there. |
 | `mark` | Not there. |
