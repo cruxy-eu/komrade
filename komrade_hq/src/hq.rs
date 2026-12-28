@@ -19,11 +19,11 @@ use komrade_hq_inbox::{
     InboxState, InboxView, SessionsMessage,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
-    PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, SessionMenuView, SessionName,
-    Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, ShownToast, Stream, TABS_BY_PLACE,
-    Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to, command_for,
-    is_a_first_key, key_lines, offered, repeats,
+    Area, ChangeRef, Connection, Failure, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page,
+    PaletteCommand, PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, SessionMenuView,
+    SessionName, Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, ShownToast, Stream,
+    TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to,
+    command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -123,17 +123,17 @@ pub enum Input {
     /// What came of [`Effect::StartShell`]: the session that it is, or why it did not start.
     ShellAnswered {
         start: ShellStart,
-        answer: Result<SessionId, String>,
+        answer: Result<SessionId, Failure>,
     },
     /// What came of [`Effect::EndSession`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
-        answer: Result<(), String>,
+        answer: Result<(), Failure>,
     },
     /// What came of [`Effect::OpenSession`]: my terminal shows it, or why it does not.
     TerminalAnswered {
         session: SessionName,
-        answer: Result<(), String>,
+        answer: Result<(), Failure>,
     },
     /// The moment came that [`Hq::wakes_at`] named.
     TimePassed,
@@ -1227,7 +1227,7 @@ pub mod fixtures {
 
     use komrade_kernel::SessionId;
 
-    use super::{Effect, FleetMessage, Input};
+    use super::{Effect, Failure, FleetMessage, Input};
 
     /// What comes of adopting a worktree without a daemon.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1422,8 +1422,9 @@ pub mod fixtures {
     }
 
     /// Why there is nothing behind what is shown.
-    fn nothing(happens: &str) -> String {
-        format!("these are fixtures: no daemon is followed, and {happens}")
+    fn nothing(happens: &str) -> Failure {
+        let reason = format!("these are fixtures: no daemon is followed, and {happens}");
+        Failure::NotDone { reason }
     }
 
     /// The fleet as the first message of a stream: the factories and the projects that the dialog has.

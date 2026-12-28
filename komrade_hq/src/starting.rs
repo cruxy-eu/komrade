@@ -10,6 +10,7 @@ use std::time::Duration;
 use backon::{ExponentialBuilder, Retryable};
 use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
+use komrade_hq_shell::Failure;
 use komrade_hq_start::{NoAnswer, Outcome, Places, SessionRuns};
 use komrade_kernel::SessionId;
 use komrade_sessions_client::{Place, SessionsClient, StartSession, StartSessionError};
@@ -203,7 +204,7 @@ impl Starting {
     }
 
     /// Starts a plain shell in `directory`, in the place that the directory is of.
-    pub(crate) async fn shell(&self, directory: PathBuf) -> Result<SessionId, String> {
+    pub(crate) async fn shell(&self, directory: PathBuf) -> Result<SessionId, Failure> {
         let start = StartSession {
             directory,
             place: None,
@@ -213,8 +214,8 @@ impl Starting {
         };
         match self.sessions.start_session(start).await {
             Ok(Ok(session)) => Ok(session.id),
-            Ok(Err(refused)) => Err(refused.to_string()),
-            Err(error) => Err(not_answered(&error, &self.socket, "start a session")),
+            Ok(Err(refused)) => Err(refused_with(&refused)),
+            Err(error) => Err(failure(&error, &self.socket, "start a session")),
         }
     }
 }
@@ -231,6 +232,22 @@ fn is_reading(error: &Unasked) -> bool {
         error,
         Unasked::Refused(StartWorkspaceError::NotLoaded { .. })
     )
+}
+
+/// What the daemon refused to do, in its words.
+pub(crate) fn refused_with(refused: &impl std::fmt::Display) -> Failure {
+    Failure::NotDone {
+        reason: refused.to_string(),
+    }
+}
+
+/// What came of asking the daemon on `socket` to do `what` when it gave no answer of its own.
+pub(crate) fn failure(error: &SendError, socket: &Path, what: &str) -> Failure {
+    let reason = not_answered(error, socket, what);
+    match may_be_done(error) {
+        true => Failure::NotKnown { reason },
+        false => Failure::NotDone { reason },
+    }
 }
 
 /// Whether the daemon may have done what it did not answer.
@@ -271,5 +288,13 @@ mod tests {
             operation: "start-workspace",
         };
         assert!(may_be_done(&unanswered));
+
+        let socket = Path::new("/run/daemon.sock");
+        let of = |error: &SendError| failure(error, socket, "start a session");
+        assert!(matches!(of(&unanswered), Failure::NotKnown { .. }));
+        assert!(matches!(
+            of(&SendError::Unreachable),
+            Failure::NotDone { .. }
+        ));
     }
 }

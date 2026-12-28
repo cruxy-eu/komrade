@@ -1,10 +1,22 @@
 //! The small elements that several views share, as the mockup styles them.
 
-use gpui::{Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px};
 use gpui_component::tooltip::Tooltip;
 
 use crate::icons::Icon;
 use crate::theme::Theme;
+
+/// What a click does that puts something else under the mouse: the second click of a double click was not meant for that,
+/// and does nothing.
+pub fn once(
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |click, window, cx| {
+        if click.click_count() <= 1 {
+            run(window, cx);
+        }
+    }
+}
 
 /// A key cap.
 pub fn kbd(cap: &str, theme: &Theme) -> Div {

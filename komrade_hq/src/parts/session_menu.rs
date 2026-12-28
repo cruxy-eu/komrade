@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Window, div, point, prelude::*, px};
 use komrade_hq_shell::{MenuAt, MenuCommand, MenuLine, SessionMenuView, ShellCommand};
+use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::factories::OnShell;
@@ -40,7 +41,8 @@ pub(crate) fn session_menu(
             at == view.at,
             theme,
         )
-        .on_click(move |_, window, cx| choose(window, cx))
+        .debug_selector(|| format!("{:?}", line.line))
+        .on_click(once(choose))
     });
     let from = match view.opened {
         MenuAt::Button => DropsFrom::ItsRight,

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
-    Focus, MenuAt, MenuCommand, MenuLine, OpenWorkspace, Over, Page, RowId, SessionName, Shell,
-    ShellCommand, ShellEffect, ShellInput, ShellStart, TOLD_FOR, Tab, TabCommand, TabsEvent,
+    Failure, Focus, MenuAt, MenuCommand, MenuLine, OpenWorkspace, Over, Page, RowId, SessionName,
+    Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, TOLD_FOR, Tab, TabCommand, TabsEvent,
     Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
@@ -18,6 +18,16 @@ fn named(id: &str) -> SessionName {
         id: SessionId::from(id),
         name: format!("the {id}"),
     }
+}
+
+fn not_done<T>(reason: &str) -> Result<T, Failure> {
+    let reason = reason.to_owned();
+    Err(Failure::NotDone { reason })
+}
+
+fn not_known<T>() -> Result<T, Failure> {
+    let reason = "no answer came".to_owned();
+    Err(Failure::NotKnown { reason })
 }
 
 fn workspace(sessions: &[&str]) -> OpenWorkspace {
@@ -130,21 +140,83 @@ fn a_shell_stays_behind_once_i_went_elsewhere() {
         assert_eq!(shell.focus(), focus, "{input:?}");
     }
 
-    // Of two that I ask for, the last one comes to the front.
+    // Of two that I ask for, in two workspaces, the last one comes to the front.
     let mut shell = with(&["a"]);
     let first = ask_for_a_shell(&mut shell);
+    let another = |sessions: &[&str]| OpenWorkspace {
+        row: RowId::new("two"),
+        ..workspace(sessions)
+    };
+    open(&mut shell, another(&["b"]));
     let second = ask_for_a_shell(&mut shell);
-    started(&mut shell, second, "c");
-    started(&mut shell, first, "b");
-    open(&mut shell, workspace(&["a", "b", "c"]));
-    assert_eq!(tabs(&shell), "the a the b [the c]");
+    started(&mut shell, second, "d");
+    started(&mut shell, first, "c");
+    open(&mut shell, another(&["b", "d"]));
+    assert_eq!(tabs(&shell), "the b [the d]");
+}
+
+#[test]
+fn a_workspace_starts_one_shell_at_a_time_and_offers_none_until_that_is_answered() {
+    let offers_one = |shell: &Shell| {
+        let offers = shell.new_tab_offers();
+        let is_there = offers.iter().any(|it| it.title == "Plain shell");
+        assert_eq!(is_there, shell.tabs().can_start_a_shell);
+        is_there
+    };
+    let mut shell = with(&["a"]);
+    assert!(offers_one(&shell));
+    let start = ask_for_a_shell(&mut shell);
+    assert!(!offers_one(&shell));
+    let again = ShellCommand::Tabs(TabCommand::StartShell);
+    assert_eq!(run(&mut shell, again), []);
+
+    // It is about that workspace alone, also when I come back to it.
+    let another = OpenWorkspace {
+        row: RowId::new("two"),
+        ..workspace(&[])
+    };
+    open(&mut shell, another);
+    assert!(offers_one(&shell));
+    open(&mut shell, workspace(&["a"]));
+    assert!(!offers_one(&shell));
+
+    // Asking again did not make me lose the first one.
+    started(&mut shell, start, "b");
+    assert!(offers_one(&shell));
+    open(&mut shell, workspace(&["a", "b"]));
+    assert_eq!(tabs(&shell), "the a [the b]");
+}
+
+#[test]
+fn a_shell_without_an_answer_is_said_to_be_unknown_unless_its_workspace_has_another_session() {
+    let mut shell = with(&["a"]);
+    let start = ask_for_a_shell(&mut shell);
+    let answer = not_known();
+    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+    let toast = &shell.toasts()[0].toast;
+    assert_eq!(
+        toast.title,
+        "It is not known whether a shell started in one"
+    );
+    assert_eq!(
+        toast.reason,
+        "no answer came. Look at its sessions before you start another one."
+    );
+    assert!(shell.tabs().can_start_a_shell);
+
+    let mut shell = with(&["a"]);
+    let start = ask_for_a_shell(&mut shell);
+    open(&mut shell, workspace(&["a", "b"]));
+    let answer = not_known();
+    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+    assert!(shell.toasts().is_empty(), "its tab says it");
 }
 
 #[test]
 fn a_shell_that_does_not_start_is_said_and_a_pull_request_alone_starts_none() {
     let mut shell = with(&[]);
     let start = ask_for_a_shell(&mut shell);
-    let answer = Err("the directory is gone".to_owned());
+    let answer = not_done("the directory is gone");
     shell.handle(ShellInput::ShellAnswered { start, answer }, now());
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "A shell did not start in one");
@@ -247,7 +319,7 @@ fn a_session_that_i_end_leaves_at_once_and_comes_back_behind_when_it_does_not_en
     open(&mut shell, workspace(&["a", "b"]));
     assert_eq!(tabs(&shell), "[the b]");
 
-    let answer = Err("no server".to_owned());
+    let answer = not_done("no server");
     let session = named("a");
     shell.handle(ShellInput::EndAnswered { session, answer }, now());
     assert_eq!(tabs(&shell), "[the b] the a");
@@ -255,6 +327,39 @@ fn a_session_that_i_end_leaves_at_once_and_comes_back_behind_when_it_does_not_en
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "the a did not end");
     assert_eq!(toast.reason, "no server");
+}
+
+#[test]
+fn an_end_without_an_answer_is_said_to_be_unknown_unless_the_session_is_gone() {
+    let answered = |shell: &mut Shell| {
+        let (session, answer) = (named("a"), not_known());
+        shell.handle(ShellInput::EndAnswered { session, answer }, now());
+    };
+    let mut shell = with(&["a", "b"]);
+    end(&mut shell);
+    answered(&mut shell);
+    let toast = &shell.toasts()[0].toast;
+    assert_eq!(toast.title, "It is not known whether the a ended");
+    assert_eq!(tabs(&shell), "[the b] the a");
+
+    let mut shell = with(&["a", "b"]);
+    end(&mut shell);
+    open(&mut shell, workspace(&["b"]));
+    answered(&mut shell);
+    assert!(shell.toasts().is_empty(), "it did end");
+    assert_eq!(tabs(&shell), "[the b]");
+}
+
+#[test]
+fn the_menu_of_a_session_that_just_left_does_not_open_for_the_one_in_front() {
+    let mut shell = with(&["a", "b"]);
+    let front = tabs(&shell);
+    for at in [MenuAt::Button, MenuAt::Pointer { x: 400, y: 20 }] {
+        let session = SessionId::from("gone");
+        run(&mut shell, ShellCommand::OpenSessionMenu { session, at });
+        assert_eq!(shell.session_menu(), None);
+        assert_eq!(tabs(&shell), front);
+    }
 }
 
 #[test]
@@ -315,7 +420,7 @@ fn what_my_terminal_shows_is_told_for_a_moment_and_what_it_does_not_is_a_toast()
     shell.handle(ShellInput::TimePassed, over);
     assert_eq!((shell.told(over), shell.wakes_at()), (None, None));
 
-    shell.handle(answered(Err("tmux is not installed".to_owned())), now());
+    shell.handle(answered(not_done("tmux is not installed")), now());
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "the a did not open in your terminal");
 }

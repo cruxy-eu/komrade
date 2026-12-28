@@ -356,7 +356,10 @@ The main area is the open workspace, as tabs.
 - *Assumed*: **a session that I start here comes to the front with the keys**, as soon as the list has it in its workspace.
   When I went to another tab, to the list or to a text field meanwhile, it only gets its tab.
   Of two that I start, the last one comes to the front.
+  A workspace starts one at a time: until the daemon answers, a plain shell is not offered there again.
 - **What the daemon refuses is said in a [toast](#toasts)**: a shell that does not start, a session that does not end, and one that does not open in my terminal.
+  When the daemon gave no answer, the toast says that it is not known, and there is none when the list already shows how it went.
+- **The second click of a double click does nothing in a menu, in the dialog and on the buttons of a workspace with no tab**, because something else may be under the mouse by then.
 - **Agents come with [step B1](../plan.md#b1-hooks-and-status)**, and moving a tab with [step H6](../plan.md#h6-panes).
   Until then no menu names them.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.

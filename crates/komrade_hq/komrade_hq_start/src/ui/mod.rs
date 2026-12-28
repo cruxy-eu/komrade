@@ -17,6 +17,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::Timestamp;
+use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
 use crate::state::{Field, StartCommand};
@@ -248,7 +249,7 @@ fn runs(
     command: StartCommand,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + use<> {
     let run = Rc::clone(run);
-    move |_, window, cx| run(command.clone(), window, cx)
+    once(move |window, cx| run(command.clone(), window, cx))
 }
 
 fn said(line: &'static str, theme: &Theme) -> Div {

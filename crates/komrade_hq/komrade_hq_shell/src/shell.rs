@@ -11,7 +11,8 @@ use crate::names::{ChangeRef, RowId};
 use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::tabs::{
-    AllTabs, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand, TabsEvent, TabsView,
+    AllTabs, Failure, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand, TabsEvent,
+    TabsView,
 };
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
@@ -360,7 +361,7 @@ pub enum ShellInput {
     /// What came of [`TabsEvent::ShellAsked`]: the session that it is, or why it did not start.
     ShellAnswered {
         start: ShellStart,
-        answer: Result<SessionId, String>,
+        answer: Result<SessionId, Failure>,
     },
     /// This session started because I asked a feature for it. It comes to the front with the keys once the open
     /// workspace has it, unless I go elsewhere before.
@@ -368,12 +369,12 @@ pub enum ShellInput {
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
-        answer: Result<(), String>,
+        answer: Result<(), Failure>,
     },
     /// What came of [`TabsEvent::TerminalAsked`]: my terminal shows it, or why it does not.
     TerminalAnswered {
         session: SessionName,
-        answer: Result<(), String>,
+        answer: Result<(), Failure>,
     },
     /// A feature opened its dialog, which has the keys until it closes.
     DialogOpened,
@@ -530,8 +531,14 @@ impl Shell {
             ShellInput::ShellAnswered { start, answer } => {
                 let session = match answer {
                     Ok(session) => Some(session),
-                    Err(reason) => {
-                        self.toasts.say(words::no_shell(&start, reason), now);
+                    // The workspace says itself that one started after all.
+                    Err(Failure::NotKnown { .. })
+                        if self.tabs.has_another_session_since(start.id) =>
+                    {
+                        None
+                    }
+                    Err(failure) => {
+                        self.toasts.say(words::no_shell(&start, failure), now);
                         None
                     }
                 };
@@ -543,10 +550,13 @@ impl Shell {
                 self.tell(done)
             }
             ShellInput::EndAnswered { session, answer } => {
-                let Err(reason) = answer else {
+                let Err(failure) = answer else {
                     return Vec::new();
                 };
-                self.toasts.say(words::did_not_end(&session, reason), now);
+                // One that no workspace has any more did end.
+                if self.tabs.has_session(&session.id) {
+                    self.toasts.say(words::did_not_end(&session, failure), now);
+                }
                 let done = self.tabs.did_not_end(&session.id);
                 self.tell(done)
             }
@@ -556,17 +566,20 @@ impl Shell {
                         let says = words::opened_in_my_terminal(&session);
                         self.told = Some((says, now + TOLD_FOR));
                     }
-                    Err(reason) => {
-                        let toast = words::not_in_my_terminal(&session, reason);
+                    Err(failure) => {
+                        let toast = words::not_in_my_terminal(&session, failure);
                         self.toasts.say(toast, now);
                     }
                 }
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::OpenSessionMenu { session, at }) => {
-                let done = self.tabs.run(TabCommand::GoTo(Tab::Session(session)));
+                let tab = Tab::Session(session.clone());
+                let done = self.tabs.run(TabCommand::GoTo(tab));
                 let effects = self.tell(done);
-                if let Some(session) = self.session_in_front() {
+                // The one that I pressed may have left just before.
+                let front = self.session_in_front().filter(|it| it.id == session);
+                if let Some(session) = front {
                     self.open(Over::SessionMenu(SessionMenu::of(session, at)));
                 }
                 effects

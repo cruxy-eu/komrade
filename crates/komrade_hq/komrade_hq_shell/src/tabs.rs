@@ -61,6 +61,15 @@ pub struct ShellStart {
     pub directory: String,
 }
 
+/// Why something that I asked of a session did not come true.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// It was not done.
+    NotDone { reason: String },
+    /// No answer came, so it may be done, or be done still.
+    NotKnown { reason: String },
+}
+
 /// Something I did with the tabs of the open workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabCommand {
@@ -83,7 +92,7 @@ pub enum TabCommand {
     GoToTheList,
     /// Open the session in front in my terminal, or the first one of the workspace.
     OpenInMyTerminal,
-    /// Start a plain shell in the workspace. It comes to the front with the keys, unless I went elsewhere meanwhile.
+    /// Start a plain shell in the workspace, unless one that I asked for there is not answered yet. It comes to the front with the keys, unless I went elsewhere meanwhile.
     StartShell,
 }
 
@@ -117,6 +126,8 @@ pub struct TabsView<'a> {
     pub tabs: Vec<TabView<'a>>,
     /// The sessions of the workspace that have none, in the order of its card, but for those that I am ending.
     pub without_a_tab: Vec<&'a SessionName>,
+    /// Whether a plain shell can start in the workspace now: not while one that I asked for there is not answered.
+    pub can_start_a_shell: bool,
 }
 
 impl TabsView<'_> {
@@ -129,10 +140,6 @@ impl TabsView<'_> {
     pub fn is_of_a_workspace(&self) -> bool {
         let open = self.open;
         open.is_some_and(|open| open.kind == WorkspaceKind::Workspace)
-    }
-
-    pub fn can_start_a_shell(&self) -> bool {
-        self.open.is_some_and(starts_a_shell)
     }
 
     pub fn has_changes(&self) -> bool {
@@ -254,6 +261,16 @@ pub(crate) struct AllTabs {
     /// None once I did something else: what I went to stays in front.
     coming: Option<Coming>,
     last_start: StartId,
+    /// The shells that are not answered yet, by the row of their workspace.
+    starting: BTreeMap<RowId, Starting>,
+}
+
+/// A shell that I asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Starting {
+    id: StartId,
+    /// The sessions that its workspace had then.
+    beside: BTreeSet<SessionId>,
 }
 
 impl AllTabs {
@@ -340,6 +357,7 @@ impl AllTabs {
         start: StartId,
         session: Option<SessionId>,
     ) -> (Vec<TabsEvent>, KeysGo) {
+        self.starting.retain(|_, it| it.id != start);
         if self.coming != Some(Coming::Asked(start)) {
             return (Vec::new(), KeysGo::Nowhere);
         }
@@ -373,14 +391,42 @@ impl AllTabs {
         (events, keys)
     }
 
+    /// Whether the workspace of `start`, which is not answered, has a session that it had not when I asked for that.
+    pub fn has_another_session_since(&self, start: StartId) -> bool {
+        let mut starting = self.starting.iter();
+        starting
+            .find(|(_, it)| it.id == start)
+            .is_some_and(|(row, it)| !self.sessions_of(row).is_subset(&it.beside))
+    }
+
+    pub fn has_session(&self, id: &SessionId) -> bool {
+        self.sessions_at.contains_key(id)
+    }
+
+    fn sessions_of(&self, row: &RowId) -> BTreeSet<SessionId> {
+        let at = self.sessions_at.iter().filter(|(_, at)| *at == row);
+        at.map(|(id, _)| id.clone()).collect()
+    }
+
+    fn can_start_a_shell(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| {
+            open.kind == WorkspaceKind::Workspace
+                && open.directory.is_some()
+                && !self.starting.contains_key(&open.row)
+        })
+    }
+
     fn start_a_shell(&mut self) -> Option<TabsEvent> {
-        let open = self.open.as_ref().filter(|open| starts_a_shell(open))?;
+        let open = self.open.as_ref()?;
         let id = StartId(self.last_start.0 + 1);
         let start = ShellStart {
             id,
             workspace: open.name.clone(),
             directory: open.directory.clone()?,
         };
+        let row = open.row.clone();
+        let beside = self.sessions_of(&row);
+        self.starting.insert(row, Starting { id, beside });
         self.last_start = id;
         self.coming = Some(Coming::Asked(id));
         Some(TabsEvent::ShellAsked(start))
@@ -412,6 +458,10 @@ impl AllTabs {
     }
 
     pub fn run(&mut self, command: TabCommand) -> (Vec<TabsEvent>, KeysGo) {
+        // The one that I wait for still comes to the front.
+        if command == TabCommand::StartShell && !self.can_start_a_shell() {
+            return (Vec::new(), KeysGo::Nowhere);
+        }
         self.stay_here();
         let before = self.in_front();
         let mut events = Vec::new();
@@ -539,6 +589,7 @@ impl AllTabs {
                 open: None,
                 tabs: Vec::new(),
                 without_a_tab: Vec::new(),
+                can_start_a_shell: false,
             };
         };
         let view = |tab| TabView {
@@ -554,12 +605,9 @@ impl AllTabs {
             open: Some(open),
             tabs: tabs.tabs.iter().map(view).collect(),
             without_a_tab: open.sessions.iter().filter(has_no_tab).collect(),
+            can_start_a_shell: self.can_start_a_shell(),
         }
     }
-}
-
-fn starts_a_shell(open: &OpenWorkspace) -> bool {
-    open.kind == WorkspaceKind::Workspace && open.directory.is_some()
 }
 
 fn name_of<'a>(open: &'a OpenWorkspace, tab: &'a Tab) -> &'a str {

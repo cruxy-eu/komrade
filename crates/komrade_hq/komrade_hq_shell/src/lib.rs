@@ -74,8 +74,8 @@ pub use shell::{
     ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts,
 };
 pub use tabs::{
-    OpenWorkspace, SessionName, ShellStart, StartId, Tab, TabCommand, TabView, TabsEvent, TabsView,
-    WorkspaceKind,
+    Failure, OpenWorkspace, SessionName, ShellStart, StartId, Tab, TabCommand, TabView, TabsEvent,
+    TabsView, WorkspaceKind,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,

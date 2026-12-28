@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::{Area, MenuAt, Page, ShellCommand, Tab, TabCommand, TabView, TabsView};
-use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button};
+use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SessionId;
 
@@ -210,7 +210,7 @@ pub(crate) fn no_tab(view: &TabsView<'_>, theme: &Theme, run: &OnShell) -> Div {
             (format!("No tab is open in {}", open.name), Some(under))
         }
     };
-    let shell = view.can_start_a_shell().then_some((
+    let shell = view.can_start_a_shell.then_some((
         "start a shell",
         Icon::Session,
         "Plain shell",
@@ -238,9 +238,10 @@ pub(crate) fn no_tab(view: &TabsView<'_>, theme: &Theme, run: &OnShell) -> Div {
             .bg(theme.raised)
             .text_color(theme.text_2)
             .hover(move |it| it.bg(select).text_color(text))
-            .on_click(move |_, window, cx| {
+            .debug_selector(|| id.to_owned())
+            .on_click(once(move |window, cx| {
                 run(ShellCommand::Tabs(command.clone()), window, cx);
-            })
+            }))
             .child(icon.in_colour(theme.text_2))
             .child(says)
     });

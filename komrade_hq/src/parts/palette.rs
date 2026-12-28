@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
 use komrade_hq_shell::{Mark, Offer, PaletteCommand, PaletteView, Symbol};
+use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::over::{DropsFrom, dropped, fitting, heading, line_of_a_menu, over};
@@ -225,7 +226,7 @@ impl PalettePane {
             div()
                 .flex_none()
                 .children(caption)
-                .child(line.on_click(move |_, window, cx| choose(window, cx)))
+                .child(line.on_click(once(choose)))
         });
         let has_none = view.lines.is_empty();
         let list = div()
@@ -364,10 +365,10 @@ fn drawn(line: &Line, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
             true => this.bg(theme.select).text_color(theme.text),
             false => this.hover(move |style| style.bg(hover)),
         })
-        .on_click(move |_, window, cx| {
+        .on_click(once(move |window, cx| {
             let id = id.to_string();
             run(PaletteCommand::ChooseLine { id }, window, cx);
-        })
+        }))
         // Without an icon its room stays, so every title starts at one edge.
         .child(
             div()

@@ -39,7 +39,7 @@ use tokio::task::JoinHandle;
 
 use crate::attached::Attached;
 use crate::hq::{Effect, Input};
-use crate::starting::Starting;
+use crate::starting::{Starting, failure, refused_with};
 
 /// How the app reaches review.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +120,13 @@ pub struct Effects {
 }
 
 impl Effects {
+    /// An end with no tasks behind it, and what goes in.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn held() -> (Self, from_the_window::UnboundedReceiver<Effect>) {
+        let (sender, effects) = from_the_window::unbounded_channel();
+        (Self { sender }, effects)
+    }
+
     /// Hands one effect to the tasks. It never waits.
     pub fn run(&self, effect: Effect) {
         if self.sender.send(effect).is_err() {
@@ -484,11 +491,11 @@ async fn serve(
                     async move {
                         let answer = match sessions.open_terminal(open).await {
                             Ok(Ok(_)) => Ok(()),
-                            Ok(Err(refused)) => Err(refused.to_string()),
-                            Err(error) => Err(not_answered(&error, &socket, "open a session")),
+                            Ok(Err(refused)) => Err(refused_with(&refused)),
+                            Err(error) => Err(failure(&error, &socket, "open a session")),
                         };
-                        if let Err(reason) = &answer {
-                            tracing::warn!(session = %session.id, "opening a session: {reason}");
+                        if let Err(failure) = &answer {
+                            tracing::warn!(session = %session.id, "opening a session: {failure:?}");
                         }
                         Input::TerminalAnswered { session, answer }
                     }
@@ -500,10 +507,10 @@ async fn serve(
                 answer(
                     async move {
                         let answer = starting.shell(start.directory.clone().into()).await;
-                        if let Err(reason) = &answer {
+                        if let Err(failure) = &answer {
                             tracing::warn!(
                                 directory = start.directory,
-                                "starting a shell: {reason}"
+                                "starting a shell: {failure:?}"
                             );
                         }
                         Input::ShellAnswered { start, answer }
@@ -522,11 +529,11 @@ async fn serve(
                         let answer = match sessions.end_session(end).await {
                             // Whoever ended it before me did what I want.
                             Ok(Ok(_)) | Ok(Err(EndSessionError::UnknownSession)) => Ok(()),
-                            Ok(Err(refused)) => Err(refused.to_string()),
-                            Err(error) => Err(not_answered(&error, &socket, "end a session")),
+                            Ok(Err(refused)) => Err(refused_with(&refused)),
+                            Err(error) => Err(failure(&error, &socket, "end a session")),
                         };
-                        if let Err(reason) = &answer {
-                            tracing::warn!(session = %session.id, "ending a session: {reason}");
+                        if let Err(failure) = &answer {
+                            tracing::warn!(session = %session.id, "ending a session: {failure:?}");
                         }
                         Input::EndAnswered { session, answer }
                     }

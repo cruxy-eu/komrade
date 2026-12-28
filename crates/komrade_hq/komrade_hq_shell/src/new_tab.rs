@@ -36,7 +36,7 @@ pub(crate) fn offers(tabs: &TabsView<'_>) -> Vec<Offer<ShellCommand>> {
             TabCommand::GoTo(Tab::Session(session.id.clone())),
         )
     });
-    let shell = tabs.can_start_a_shell().then(|| {
+    let shell = tabs.can_start_a_shell.then(|| {
         line(
             "new-session:shell".to_owned(),
             NEW_SESSION,

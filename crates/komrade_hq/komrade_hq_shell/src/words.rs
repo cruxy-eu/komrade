@@ -5,7 +5,7 @@
 use chrono::{DateTime, FixedOffset};
 
 use crate::shell::{Connection, Timestamp};
-use crate::tabs::{SessionName, ShellStart};
+use crate::tabs::{Failure, SessionName, ShellStart};
 use crate::toasts::{Toast, ToastSubject, ToastTone};
 
 /// What the window says above an inbox that is not live, or nothing while it is.
@@ -43,23 +43,48 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
     }
 }
 
-pub(crate) fn no_shell(start: &ShellStart, reason: String) -> Toast {
+pub(crate) fn no_shell(start: &ShellStart, failure: Failure) -> Toast {
     let workspace = &start.workspace;
-    failed(
-        format!("shell:{workspace}"),
-        format!("A shell did not start in {workspace}"),
-        reason,
-    )
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("A shell did not start in {workspace}"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether a shell started in {workspace}"),
+            and_then(
+                &reason,
+                "Look at its sessions before you start another one.",
+            ),
+        ),
+    };
+    failed(format!("shell:{workspace}"), title, reason)
 }
 
-pub(crate) fn did_not_end(session: &SessionName, reason: String) -> Toast {
-    let title = format!("{} did not end", session.name);
+pub(crate) fn did_not_end(session: &SessionName, failure: Failure) -> Toast {
+    let name = &session.name;
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("{name} did not end"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {name} ended"),
+            and_then(&reason, "It has its tab for as long as it is there."),
+        ),
+    };
     failed(format!("end:{}", session.id), title, reason)
 }
 
-pub(crate) fn not_in_my_terminal(session: &SessionName, reason: String) -> Toast {
-    let title = format!("{} did not open in your terminal", session.name);
+pub(crate) fn not_in_my_terminal(session: &SessionName, failure: Failure) -> Toast {
+    let name = &session.name;
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("{name} did not open in your terminal"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {name} opened in your terminal"),
+            reason,
+        ),
+    };
     failed(format!("terminal:{}", session.id), title, reason)
+}
+
+/// `reason`, with what to do about it after it.
+fn and_then(reason: &str, what_to_do: &str) -> String {
+    format!("{}. {what_to_do}", reason.trim_end_matches('.'))
 }
 
 fn failed(about: String, title: String, reason: String) -> Toast {
