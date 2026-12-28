@@ -6,6 +6,7 @@ use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
 use komrade_review::ReviewStores;
 use komrade_session::SessionStores;
+use komrade_walkie_talkie::MailStores;
 use komrade_workspaces::WorkspaceStores;
 use turso::Database;
 
@@ -16,6 +17,7 @@ use crate::former;
 use crate::former_files::{FormerFiles, NoFormerFiles};
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::layouts::SqliteLayoutStore;
+use crate::mail::SqliteMailStore;
 use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
 use crate::schema;
@@ -26,8 +28,8 @@ use crate::workspaces::SqliteWorkspaceStore;
 /// The archive of a daemon in one SQLite database: the stores of every feature, over one file.
 ///
 /// It is an [`ArchiveContext`], so it has a store for everything a komrade keeps, and a feature takes it as
-/// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`], and the
-/// sessions as [`SessionStores`].
+/// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`], the
+/// sessions as [`SessionStores`], and the Walkie Talkie as [`MailStores`].
 /// The tables of one feature know nothing of another's: each store has its own, named after its feature.
 ///
 /// One process has the file open at a time. A clone is the same archive.
@@ -41,6 +43,7 @@ pub struct SqliteArchive {
     layouts: SqliteLayoutStore,
     sessions: SqliteSessionStore,
     token_key: SqliteTokenKeyStore,
+    mail: SqliteMailStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -182,7 +185,8 @@ impl SqliteArchive {
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
             layouts: SqliteLayoutStore::new(opened.clone()),
             sessions: SqliteSessionStore::new(opened.clone()),
-            token_key: SqliteTokenKeyStore::new(opened),
+            token_key: SqliteTokenKeyStore::new(opened.clone()),
+            mail: SqliteMailStore::new(opened),
         }
     }
 }
@@ -246,6 +250,14 @@ impl SessionStores for SqliteArchive {
 
     fn token_key(&self) -> &SqliteTokenKeyStore {
         &self.token_key
+    }
+}
+
+impl MailStores for SqliteArchive {
+    type MailStore = SqliteMailStore;
+
+    fn mail(&self) -> &SqliteMailStore {
+        &self.mail
     }
 }
 
