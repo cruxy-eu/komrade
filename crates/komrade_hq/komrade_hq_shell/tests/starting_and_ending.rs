@@ -37,6 +37,7 @@ fn not_known<T>() -> Result<T, Failure> {
 fn workspace(sessions: &[&str]) -> OpenWorkspace {
     OpenWorkspace {
         row: RowId::new("one"),
+        address: None,
         name: "one".to_owned(),
         kind: WorkspaceKind::Workspace,
         sessions: sessions.iter().map(|id| named(id)).collect(),
@@ -125,7 +126,11 @@ fn a_shell_that_i_start_comes_to_the_front_with_the_keys_whichever_says_so_first
 
     let start = ask_for_a_shell(&mut shell);
     open(&mut shell, workspace(&["a", "b", "c"]));
-    assert_eq!(tabs(&shell), "the a [the b] the c", "it may be another's");
+    assert_eq!(
+        tabs(&shell),
+        "the a [the b]",
+        "it may be the one I wait for"
+    );
     started(&mut shell, start, "c");
     assert_eq!(tabs(&shell), "the a the b [the c]");
 }
@@ -365,7 +370,7 @@ fn end(shell: &mut Shell) -> Vec<TabsEvent> {
 }
 
 #[test]
-fn a_session_that_i_end_leaves_at_once_and_comes_back_behind_when_it_does_not_end() {
+fn a_session_that_i_end_leaves_at_once_and_comes_back_to_its_place_when_it_does_not_end() {
     let mut shell = with(&["a", "b"]);
     press(&mut shell, "t");
     let events = end(&mut shell);
@@ -386,7 +391,7 @@ fn a_session_that_i_end_leaves_at_once_and_comes_back_behind_when_it_does_not_en
     let answer = not_done("no server");
     let session = named("a");
     shell.handle(ShellInput::EndAnswered { session, answer }, now());
-    assert_eq!(tabs(&shell), "[the b] the a");
+    assert_eq!(tabs(&shell), "the a [the b]");
     assert_eq!(shell.focus(), Focus::Session);
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "the a did not end");
@@ -404,7 +409,7 @@ fn an_end_without_an_answer_is_said_to_be_unknown_unless_the_session_is_gone() {
     answered(&mut shell);
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "It is not known whether the a ended");
-    assert_eq!(tabs(&shell), "[the b] the a");
+    assert_eq!(tabs(&shell), "the a [the b]");
 
     let mut shell = with(&["a", "b"]);
     end(&mut shell);

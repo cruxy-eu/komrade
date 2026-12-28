@@ -42,9 +42,10 @@ use komrade_sessions_client::{
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    FileList, FilesIn, ForgeItem, IssueState, ItemKind, ListBranches, Placement, Proposal,
+    CloseTab, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState, ItemKind, LaidOut,
+    LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab, PaneTree, Placement, Proposal,
     Proposals, ProposeWorkspace, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
-    Workspaces, WorkspacesOperation, WorktreeFiles,
+    WorkspaceLayout, WorkspaceLayouts, Workspaces, WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -1622,6 +1623,158 @@ impl SubjectServer for Listing {
     }
 
     fn followers_changed(&self, _: &FilesIn, _: usize) {}
+}
+
+/// Workspaces that keep one layout, and tell the test which tabs they are asked to close.
+#[derive(Clone)]
+struct Keeping {
+    layout: Arc<Mutex<WorkspaceLayout>>,
+    closed: tokio::sync::mpsc::UnboundedSender<CloseTab>,
+    changes: Publisher<TreeChange>,
+    layouts: SubjectPublisher<WorkspaceLayouts>,
+}
+
+impl Keeping {
+    /// Has these sessions in its one pane and those closed, and tells those who follow it.
+    fn change(&self, revision: u64, tabs: &[&SessionId], closed: &[&SessionId]) -> LaidOut {
+        let mut layout = self.layout.lock().unwrap();
+        let PaneTree::Pane(pane) = &mut layout.root else {
+            panic!("the layout is one pane");
+        };
+        pane.tabs = tabs.iter().map(|id| tab_of(id)).collect();
+        layout.closed = closed.iter().map(|id| (*id).clone()).collect();
+        let revision = Revision::new(revision);
+        let changed = LayoutChange::LayoutChanged {
+            layout: layout.clone(),
+        };
+        self.layouts.publish(&EveryWorkspace {}, revision, changed);
+        LaidOut {
+            run: RunId::from_random_bits(FIRST_RUN),
+            revision,
+            layout: layout.clone(),
+        }
+    }
+}
+
+impl FeatureServer for Keeping {
+    type Feature = Workspaces;
+
+    async fn carry_out(&self, operation: WorkspacesOperation) -> Reply {
+        let WorkspacesOperation::CloseTab(close) = operation else {
+            panic!("the app only closes a tab: {operation:?}");
+        };
+        let laid_out = self.change(2, &[&one()], &[&another()]);
+        let _ = self.closed.send(close);
+        Reply::of::<CloseTab>(Ok(laid_out))
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<Tree> {
+        panic!("the app follows no workspaces: the inbox brings what it shows");
+    }
+
+    fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+impl SubjectServer for Keeping {
+    type Subject = WorkspaceLayouts;
+
+    async fn snapshot(
+        &self,
+        _: &EveryWorkspace,
+    ) -> exn::Result<Snapshot<LayoutList>, SubjectSnapshotError> {
+        Ok(first_snapshot(LayoutList {
+            layouts: vec![self.layout.lock().unwrap().clone()],
+            not_read: None,
+        }))
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<WorkspaceLayouts> {
+        &self.layouts
+    }
+
+    fn followers_changed(&self, _: &EveryWorkspace, _: usize) {}
+}
+
+fn tab_of(id: &SessionId) -> PaneTab {
+    PaneTab::Session { id: id.clone() }
+}
+
+fn one() -> SessionId {
+    SessionId::from("a1b2c3d4")
+}
+
+fn another() -> SessionId {
+    SessionId::from(ANOTHER)
+}
+
+#[tokio::test]
+async fn the_tabs_are_laid_out_as_the_daemon_keeps_them_and_one_that_i_close_is_closed_there() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let workspace: komrade_kernel::WorkspaceAddress = "widgets/one".parse().unwrap();
+    // The inbox lists them the other way around.
+    let layout = WorkspaceLayout {
+        root: PaneTree::Pane(Pane {
+            id: PaneId(1),
+            tabs: vec![tab_of(&another()), tab_of(&one())],
+        }),
+        ..WorkspaceLayout::new(workspace.clone())
+    };
+    let (closed, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let keeping = Keeping {
+        layout: Arc::new(Mutex::new(layout)),
+        closed,
+        changes: Publisher::new(),
+        layouts: SubjectPublisher::new(),
+    };
+
+    let mut rows = stated_with(&["a1b2c3d4", ANOTHER], 0);
+    rows.rows[0].full_title = Some(workspace.to_string());
+    let memory = Memory {
+        row_sources: BTreeMap::from([(
+            SourceId::new("rows"),
+            Titled::new("Rows", MemoryRows::new(rows)),
+        )]),
+        forges: BTreeMap::new(),
+        clones: MemoryClones::default(),
+        stores: MemoryStores::new(),
+    };
+    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN));
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(review.clone()).unwrap();
+    plane.mount_subject(review.inboxes()).unwrap();
+    plane.mount(keeping.clone()).unwrap();
+    plane.mount_subject(keeping.clone()).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+
+    let mut app = App::open(&socket);
+    let shows = |ids: &[&SessionId]| {
+        let tabs: Vec<Tab> = ids.iter().map(|id| Tab::Session((*id).clone())).collect();
+        move |view: &View| {
+            let shown = view.tabs.mine().map(|pane| pane.tabs.iter());
+            shown.is_some_and(|shown| shown.map(|it| it.tab).eq(tabs.iter()))
+        }
+    };
+    app.until(shows(&[&another(), &one()])).await;
+
+    let close = ShellCommand::Tabs(TabCommand::CloseFront);
+    app.take(Input::Command(Command::Shell(close)), nine());
+    assert!(shows(&[&one()])(&app.hq.view()), "it does not wait");
+    let close = tokio::time::timeout(PATIENCE, asked.recv()).await;
+    let close = close.expect("in time").expect("the daemon is asked");
+    assert_eq!(
+        (close.workspace, close.tab),
+        (workspace, tab_of(&another()))
+    );
+
+    // Another window opens it again, at the other end.
+    keeping.change(3, &[&one(), &another()], &[]);
+    app.until(shows(&[&one(), &another()])).await;
+    server.stop().await;
 }
 
 #[tokio::test]

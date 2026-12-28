@@ -11,6 +11,7 @@ use komrade_review_api::{
 };
 use komrade_sessions_api::{Agent, Session, TerminalState};
 
+use crate::adding;
 use crate::adopting::Adoptions;
 use crate::apart::Apart;
 use crate::arrange::{
@@ -856,6 +857,7 @@ fn main(tile: &Tile<'_>, said: &Sessions) -> OpenWorkspace {
     let sessions = tile_sessions(tile.row, said).into_iter();
     OpenWorkspace {
         row: RowId::new(&tile.row.id),
+        address: adding::address_of(tile.row),
         name: tiles::called(tile.row),
         kind: match tiles::has_no_workspace(tile.row) {
             true => WorkspaceKind::PullRequestAlone,

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::factories::FactoriesCommand;
+use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
@@ -12,10 +13,10 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
-    PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal, RowId, SelectedBy,
-    SessionName, ShellCommand, ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts,
-    WorkspaceLayout, Zoom,
+    ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
+    PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
+    RowId, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand, TabsEvent,
+    Timestamp, ToastCommand, UnreadCounts, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -23,6 +24,7 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_review_client::{Attachment, Row, SourceStatus};
+use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -32,9 +34,17 @@ fn noon() -> Timestamp {
     "2026-01-01T12:00:00Z".parse().unwrap()
 }
 
+/// A window whose daemon keeps no layouts, so that it lays out the tabs itself.
+fn that_lays_out_itself() -> Hq {
+    let mut hq = Hq::new();
+    let refused = Input::LayoutsRefused(Refusal::NotServed);
+    assert_eq!(hq.handle(refused, morning()), []);
+    hq
+}
+
 /// A window over the fixtures: their inbox, and what the changes of its rows hold.
 fn over_the_fixtures() -> Hq {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     for said in fixtures::changes() {
         hq.handle(said, morning());
@@ -230,7 +240,7 @@ fn sources_that_say_how_current_they_are_answer_the_refresh_of_the_shell() {
 
 #[test]
 fn command_r_refreshes_review_and_wait_for_its_sources() {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
 
     let command = hq.command_for("cmd-r").expect("⌘R runs a command");
@@ -268,7 +278,7 @@ fn the_files_of_the_worktrees_are_followed_while_they_are_listed() {
         });
         of_files.collect()
     };
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     let arrived = follows(hq.handle(Input::Review(fixtures::snapshot()), morning()));
     let worktree = "/work/acme/gadgets/operations".to_owned();
     assert_eq!(arrived, [vec![worktree.clone()]], "a session is in front");
@@ -358,7 +368,7 @@ fn option_f_hides_and_shows_the_files_and_command_1_goes_to_the_first_tab() {
 }
 
 #[test]
-fn a_window_that_opens_follows_review_the_sessions_and_the_fleet_and_refreshes_when_it_comes_to_the_front_while_live()
+fn a_window_that_opens_follows_each_of_its_streams_and_refreshes_when_it_comes_to_the_front_while_live()
  {
     let mut hq = Hq::new();
 
@@ -370,6 +380,7 @@ fn a_window_that_opens_follows_review_the_sessions_and_the_fleet_and_refreshes_w
             },
             Effect::FollowSessions,
             Effect::FollowFleet,
+            Effect::FollowLayouts,
         ]
     );
     assert_eq!(hq.handle(Input::WindowActivated, morning()), []);
@@ -437,7 +448,7 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
 
 #[test]
 fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_selected() {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     let changes = komrade_hq_inbox::fixtures::changes();
     let named = |branch: &str| {
         changes
@@ -489,7 +500,7 @@ fn the_tasks_look_at_the_change_of_the_selected_row_and_at_none_when_no_row_is_s
 
 #[test]
 fn what_the_stream_of_the_looked_at_change_brings_is_shown_and_says_how_that_stream_stands() {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     let said = komrade_hq_change::fixtures::changes().remove(0);
     let row = komrade_hq_inbox::fixtures::changes()
@@ -677,6 +688,79 @@ fn attached(hq: &mut Hq, session: &SessionId) -> AttachId {
     *attach
 }
 
+/// `hq` over a daemon that keeps the layouts and has none yet, with the workspace `platform/login` open: it has the first
+/// session and another one.
+fn over_kept_layouts(mut hq: Hq) -> Hq {
+    let layouts = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::INITIAL,
+        state: LayoutList::default(),
+    });
+    hq.handle(Input::Layouts(layouts), morning());
+    let StreamMessage::Snapshot(mut snapshot) = with_another_session(&another_session()) else {
+        panic!("the fixtures are a snapshot");
+    };
+    let is_the_first =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    let rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+    let row = rows
+        .into_iter()
+        .find(|row| row.attachments.iter().any(is_the_first));
+    let row = row.expect("a workspace has the first session");
+    row.adoption = None;
+    row.full_title = Some("platform/login".to_owned());
+    hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), morning());
+    hq
+}
+
+#[test]
+fn a_tab_that_i_close_is_closed_by_the_daemon_that_keeps_the_layouts() {
+    let mut hq = over_kept_layouts(Hq::new());
+    let close = Command::Shell(ShellCommand::Tabs(TabCommand::CloseFront));
+    let effects = hq.handle(Input::Command(close), morning());
+    let request = LayoutRequest::Close(CloseTab {
+        workspace: "platform/login".parse().unwrap(),
+        sessions: vec![first_session(), another_session()],
+        tab: PaneTab::Session {
+            id: first_session(),
+        },
+    });
+    assert!(
+        effects.contains(&Effect::ChangeLayout(request.clone())),
+        "{effects:?}"
+    );
+    assert_eq!(
+        route(Event::Tabs(TabsEvent::LayoutAsked(request.clone()))),
+        [Routed::Task(Effect::ChangeLayout(request))]
+    );
+}
+
+#[test]
+fn the_tab_that_i_left_in_front_is_kept_once_i_stay_there_and_is_in_front_again_in_the_next_window()
+{
+    let mut hq = over_kept_layouts(Hq::new());
+    assert_eq!(hq.closes(), None, "I went to no tab");
+    press(&mut hq, "cmd-2");
+    let kept = hq.handle(Input::TimePassed, morning() + KEPT_AFTER);
+    let kept = kept.into_iter().find_map(|effect| match effect {
+        Effect::KeepInFront(left) => Some(left),
+        _ => None,
+    });
+    let left = kept.expect("what is in front is kept");
+    assert_eq!(hq.closes(), None, "it is kept already");
+
+    let mut next = over_kept_layouts(Hq::new().with_in_front(left));
+    let another = Tab::Session(another_session());
+    assert_eq!(next.view().tabs.front(), Some(&another));
+
+    // A window that closes at once still keeps where I went.
+    press(&mut next, "cmd-1");
+    let left: LeftInFront = next.closes().expect("that is something else");
+    let last = over_kept_layouts(Hq::new().with_in_front(left));
+    let first = Tab::Session(first_session());
+    assert_eq!(last.view().tabs.front(), Some(&first));
+}
+
 #[test]
 fn choosing_a_session_or_what_a_row_changes_goes_to_its_tab() {
     let session = first_session();
@@ -786,7 +870,7 @@ fn typed_to(hq: &mut Hq, text: &str) -> Option<AttachId> {
 #[test]
 fn what_i_type_right_after_going_to_another_session_goes_there_and_only_that_one_is_in_sight() {
     let another = another_session();
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(with_another_session(&another)), morning());
     has_room(&mut hq);
     let first = attached(&mut hq, &first_session());
@@ -1196,7 +1280,7 @@ fn a_window_starts_with_the_workspaces_that_were_opened_before_it() {
         .row;
     let text = format!("workspaces = [\"it is gone\", \"{known}\"]");
     let recently = RecentlyOpened::read(&text).unwrap();
-    let mut hq = Hq::new().after(recently);
+    let mut hq = that_lays_out_itself().after(recently);
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     press(&mut hq, "cmd-k");
     let lines = &palette(&hq).lines;
@@ -1386,7 +1470,7 @@ fn unread_at(pushed: &str, local: &str) -> Box<komrade_hq_change::ChangeMessage>
 fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_open_its_changes() {
     const PUSHED: &str = "1111111111111111111111111111111111111111";
     const LOCAL: &str = "2222222222222222222222222222222222222222";
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     let named = hq
         .view()
@@ -1524,7 +1608,7 @@ fn the_code_beside_a_session_has_its_keys_and_the_session_the_ones_that_both_hav
 #[test]
 fn two_sessions_beside_each_other_are_both_attached_and_what_i_type_goes_to_the_one_i_go_to() {
     let another = another_session();
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(with_another_session(&another)), morning());
     has_room(&mut hq);
     let first = attached(&mut hq, &first_session());
@@ -1556,7 +1640,7 @@ fn two_sessions_beside_each_other_are_both_attached_and_what_i_type_goes_to_the_
 
 #[test]
 fn counting_what_is_here_follows_both_streams_again_with_it_and_keeps_the_setting() {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Review(fixtures::snapshot()), morning());
     assert!(hq.view().inbox.open.is_some(), "a row is selected");
 
@@ -1636,7 +1720,7 @@ fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_s
 
 #[test]
 fn a_worktree_that_i_choose_is_adopted_and_selecting_it_then_reads_nothing() {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     let now = komrade_hq_inbox::fixtures::as_of();
     hq.handle(Input::Review(komrade_hq::hq::fixtures::snapshot()), now);
     let mut press = |key: &str| {
@@ -1667,7 +1751,7 @@ fn a_worktree_that_i_choose_is_adopted_and_selecting_it_then_reads_nothing() {
 fn a_repository_that_i_choose_is_added_by_the_workspaces_and_a_refusal_is_shown() {
     let workspace: WorkspaceAddress = "platform/login".parse().unwrap();
     let repository: Repository = "example.com/acme/docs".parse().unwrap();
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     let mut snapshot = komrade_hq::hq::fixtures::snapshot();
     let StreamMessage::Snapshot(holds) = &mut snapshot else {
         panic!("the fixtures begin with a snapshot");
@@ -1710,7 +1794,7 @@ fn a_repository_that_i_choose_is_added_by_the_workspaces_and_a_refusal_is_shown(
 fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_other_when_i_go_there()
 {
     const HEAD: &str = "1111111111111111111111111111111111111111";
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     let now = komrade_hq_inbox::fixtures::as_of();
     hq.handle(Input::Review(fixtures::snapshot()), now);
     let view = hq.view().inbox.clone();
@@ -2183,7 +2267,7 @@ fn opening_something_of_another_factory_in_the_palette_switches_there() {
 
 #[test]
 fn work_that_i_start_nowhere_starts_in_the_factory_that_the_list_is_about() {
-    let mut hq = Hq::new();
+    let mut hq = that_lays_out_itself();
     hq.handle(Input::Fleet(fixtures::fleet()), morning());
     choose_factory(&mut hq, Some("workshop"));
     let effects = press(&mut hq, "n");

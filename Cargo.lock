@@ -6541,7 +6541,9 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "komrade_agents",
+ "komrade_control_api",
  "komrade_kernel",
+ "komrade_workspaces_api",
  "thiserror 2.0.17",
 ]
 

@@ -14,6 +14,8 @@
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`], [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] | Whether a refresh that I asked for waits for the sources, and how long it shows so at most, also when it asks no forge. |
 //! | [`Tab`], [`TabCommand`], [`TabsEvent`], [`TabsView`] | A tab of the main area, what I do with the tabs, what that tells the features, and the panes with their tabs as they are drawn. |
 //! | [`PaneId`], [`Way`], [`Room`], [`PaneView`], [`PanePlace`] | What names a pane, where I go from one, how large the main area is, and a pane with its place in it. |
+//! | [`LayoutMessage`], [`LayoutRequest`], [`LayoutAnswer`], [`Loading`] | What the daemon says of how the tabs of each workspace are laid out, what I change in it, what comes of that, and whether the main area waits for the first word of it. |
+//! | [`InFront`] | The tabs that I left in front in a workspace, which this window alone remembers. |
 //! | [`OpenWorkspace`] | What the main area is about, with the sessions that have a tab there. |
 //! | [`SessionMenu`], [`MenuCommand`], [`SessionMenuView`] | The menu of the session in front, which asks before it ends it, what I do in it, and how it is drawn. |
 //! | [`NewSession`], [`SessionStart`], [`StartAnswer`] | What a session that I start from its workspace runs, such a session until it is answered, and what came of it. |
@@ -21,7 +23,7 @@
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
-//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet or a change that the window looks at, how it stands, and why it did not open. |
+//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet, the layouts or a change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`], [`ShownWorktree`], [`WorkspaceLayout`] | What names a row, a change, a pull request, a file of a change and a worktree, and how the worktrees of a workspace are in its directory, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
 //! | [`Named`], [`Group`] | A command of a feature with its name, its keys and when it can be done: the table that its keys, the palette and the list of every key are made of. |
@@ -40,13 +42,14 @@
 //! let mut shell = Shell::new();
 //! let effects = shell.handle(ShellInput::WindowOpened, now);
 //!
-//! let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet];
+//! let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet, Stream::Layouts];
 //! assert_eq!(effects, streams.map(ShellEffect::Follow));
 //! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```
 
 mod commands;
 mod keymap;
+mod layout;
 mod menu;
 mod names;
 mod new_tab;
@@ -63,6 +66,7 @@ pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
 };
 pub use keymap::{Binding, Focus, bound_to};
+pub use layout::{InFront, LayoutAnswer, LayoutMessage, LayoutRequest};
 pub use menu::{MenuAt, MenuCommand, MenuLine, MenuLineView, SessionMenu, SessionMenuView};
 pub use names::{ChangeRef, FilePath, PullRequestRef, RowId, ShownWorktree, WorkspaceLayout};
 pub use new_tab::THIS_WORKSPACE;
@@ -75,13 +79,13 @@ pub use panes::{
     Way,
 };
 pub use shell::{
-    Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR,
-    REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refreshing, Refusal, Screen, SelectedBy, Shell,
-    ShellCommand, ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp,
-    UnreadCounts,
+    Area, COMMANDS, Connection, LOADS_QUIETLY_FOR, NEXT_KEY_WITHIN, Over, PANES_BY_ARROW, Panel,
+    REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refreshing, Refusal, Screen,
+    SelectedBy, Shell, ShellCommand, ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR,
+    Timestamp, UnreadCounts,
 };
 pub use tabs::{
-    DragCommand, DraggedTab, Failure, NewSession, OpenWorkspace, PaneView, SessionName,
+    DragCommand, DraggedTab, Failure, Loading, NewSession, OpenWorkspace, PaneView, SessionName,
     SessionStart, StartAnswer, StartId, Tab, TabCommand, TabView, TabsEvent, TabsView,
     WorkspaceKind,
 };

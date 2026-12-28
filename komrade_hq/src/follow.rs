@@ -1,6 +1,6 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
-//! the fleet, the stream of each change that the window looks at, the files of each worktree that it lists and the [terminals](crate::attached) that it is
-//! attached to, send the operations of review, ask the sessions to start, open and end one, and ask the workspaces to
+//! the fleet, how the tabs of the workspaces are laid out, the stream of each change that the window looks at, the files of each worktree that it lists and the [terminals](crate::attached) that it is
+//! attached to, send the operations of review, change the layouts, ask the sessions to start, open and end one, and ask the workspaces to
 //! adopt a worktree or to add a repository.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
@@ -23,7 +23,9 @@ use komrade_control_client::{
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{ChangeMessage, FilesMessage};
 use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage};
-use komrade_hq_shell::{ChangeRef, Refusal, StartAnswer, UnreadCounts};
+use komrade_hq_shell::{
+    ChangeRef, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
+};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
@@ -219,6 +221,7 @@ async fn serve(
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
+    let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
     let mut attached = Attached::new(sessions.clone(), configuration.clone(), arrived.clone());
@@ -316,6 +319,41 @@ async fn serve(
                     arrived.clone(),
                 )));
             }
+            Effect::FollowLayouts => {
+                if let Some(stream) = following_layouts.take() {
+                    stream.abort();
+                }
+                following_layouts = Some(tokio::spawn(follow_layouts(
+                    starting.asking.clone(),
+                    configuration.clone(),
+                    arrived.clone(),
+                )));
+            }
+            Effect::ChangeLayout(request) => {
+                let (workspaces, socket) = (starting.asking.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let workspace = request.workspace().clone();
+                        let answered = match request {
+                            LayoutRequest::Place(place) => workspaces.place_tab(place).await,
+                            LayoutRequest::Close(close) => workspaces.close_tab(close).await,
+                            LayoutRequest::Share(share) => workspaces.share_split(share).await,
+                        };
+                        let answer = match answered {
+                            Ok(Ok(laid_out)) => LayoutAnswer::Changed(laid_out),
+                            Ok(Err(refused)) => LayoutAnswer::Refused(refused),
+                            Err(error) => {
+                                LayoutAnswer::Failed(failure(&error, &socket, "lay out the tabs"))
+                            }
+                        };
+                        if !matches!(answer, LayoutAnswer::Changed(_)) {
+                            tracing::warn!(%workspace, "laying out the tabs: {answer:?}");
+                        }
+                        Input::LayoutAnswered { workspace, answer }
+                    }
+                    .boxed(),
+                );
+            }
             Effect::MarkRead { change, head } => {
                 let review = review.clone();
                 tokio::spawn(async move {
@@ -364,6 +402,10 @@ async fn serve(
             Effect::KeepRecentlyOpened(_) => {
                 // The window keeps them itself.
                 tracing::error!("the tasks that reach review were handed workspaces to keep");
+            }
+            Effect::KeepInFront(_) => {
+                // The window keeps it itself.
+                tracing::error!("the tasks that reach review were handed what is in front to keep");
             }
             Effect::ShowSelected => {
                 // The window scrolls itself.
@@ -587,7 +629,12 @@ async fn serve(
             }
         }
     }
-    let one_each = [following, following_sessions, following_fleet];
+    let one_each = [
+        following,
+        following_sessions,
+        following_fleet,
+        following_layouts,
+    ];
     let one_each = one_each.into_iter().flatten();
     let of_worktrees = listing.into_values();
     for stream in one_each.chain(looking.into_values()).chain(of_worktrees) {
@@ -721,6 +768,44 @@ async fn open_change(
     let mut stream = review.follow_change(change).await?;
     let first = stream.next().await?;
     Ok((stream, first))
+}
+
+/// Opens the stream of how the tabs of the workspaces are laid out, trying until it brings its first message, and hands
+/// on every message until it ends.
+async fn follow_layouts(
+    workspaces: WorkspacesClient,
+    configuration: FollowConfiguration,
+    arrived: to_the_window::UnboundedSender<Arrived>,
+) {
+    let say = |input: Input| {
+        // A window that is gone needs no input.
+        let _ = arrived.unbounded_send(Arrived::now(input));
+    };
+    let opened = (|| async {
+        let mut stream = workspaces.follow_layouts().await?;
+        let first = stream.next().await.map_err(|error| (*error).clone())?;
+        Ok((stream, first))
+    })
+    .retry(configuration.waits())
+    .notify(|error: &SubjectStreamError, _| {
+        tracing::debug!("the layouts of the workspaces are not served: {error}");
+        say(Input::LayoutsRefused(change_refusal(error)));
+    })
+    .await;
+    let Ok((mut stream, first)) = opened else {
+        return;
+    };
+    say(Input::Layouts(first));
+    loop {
+        match stream.next().await {
+            Ok(message) => say(Input::Layouts(message)),
+            Err(error) => {
+                tracing::info!("the stream of the layouts ended: {error:?}");
+                say(Input::LayoutsEnded);
+                return;
+            }
+        }
+    }
 }
 
 /// Follows the files of the worktree at `worktree`, and opens their stream again each time it ends: a daemon that has

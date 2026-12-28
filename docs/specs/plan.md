@@ -652,15 +652,15 @@ Depends on: H4 and [P1 to P6](#projects-in-factories): the dialog it extends is 
 
 #### H6. Panes
 
-Delivers:
+Built.
+
+It delivers:
 
 - Tabs dragged into [panes](domains/hq.md#terminal-panes), the line between two of them, and their keys.
 - "Move the tab right" in the menu of a session.
 - The [layout](domains/workspaces.md#its-tabs-and-panes) of each workspace, kept by the daemon, so that every HQ shows the same: its panes, and which tabs are open.
 
-Built so far: the panes themselves, with `⌘D`, the keys of the arrows, the menu, how they fold, and dragging a tab and the line between two panes.
-The daemon keeps the layout, serves it and changes it.
-Still to come: HQ that shows and changes that one, and not its own.
+- What was in front in each workspace, remembered by each HQ for itself.
 
 Needs of the daemon: the layouts as a [subject of `workspaces`](architecture/control-plane.md#the-live-state-of-the-layouts), and the operations that change one.
 Depends on: A7.

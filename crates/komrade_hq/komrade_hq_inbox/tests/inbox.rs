@@ -1859,6 +1859,7 @@ fn the_main_area_is_about_the_selected_tile_with_its_sessions_by_name() {
     };
     let login = |session: &str| OpenWorkspace {
         row: RowId::new(LOGIN),
+        address: None,
         name: LOGIN.to_owned(),
         kind: WorkspaceKind::Workspace,
         sessions: vec![SessionName {
@@ -1871,6 +1872,22 @@ fn the_main_area_is_about_the_selected_tile_with_its_sessions_by_name() {
 
     assert_eq!(named(Some("gmq/main")), Some(login("gmq/main")));
     assert_eq!(named(None), Some(login("a1b2c3d4")));
+}
+
+#[test]
+fn the_main_area_has_the_address_of_a_workspace_and_none_for_a_worktree_that_nobody_adopted() {
+    let address = |adoption: Option<Adoption>| {
+        let login = Row {
+            full_title: Some("widgets/0.19/login".to_owned()),
+            adoption,
+            ..row(LOGIN)
+        };
+        let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![login])]);
+        let main = inbox.view().main.clone();
+        main.and_then(|main| main.address)
+    };
+    assert_eq!(address(None), Some("widgets/0.19/login".parse().unwrap()));
+    assert_eq!(address(Some(Adoption::NotAdopted)), None);
 }
 
 /// The row that the main area is about, with the names of its sessions.

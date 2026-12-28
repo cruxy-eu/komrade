@@ -380,15 +380,31 @@ The main area is the open workspace, as tabs.
   *Assumed*: it names another way only when a pane is there, so that the menu stays short.
 - **An agent that I start here starts with its own default model, and waits for my prompt.**
   When it does not start, its session is there as a plain shell and comes to the front all the same, and a toast says why, and how I start the agent there by hand.
-- *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
-  A tab whose session is gone is dropped when the workspace is opened.
-  No daemon knows of them, so two HQs may show one workspace in two ways.
+- **The tabs and the panes of a workspace are [kept by the daemon](workspaces.md#its-tabs-and-panes)**, so every HQ shows the same, and a change in one shows at once in the others.
+  HQ shows what I do at once, and asks the daemon for it.
+  When the daemon refuses, its layout is back, and a [toast](#toasts) says why.
+  A refusal because the session ended says nothing: its tab is gone anyway.
+  After HQ lost the daemon, what the daemon has counts.
+- **Until the daemon said how the tabs are laid out, none is drawn.**
+  *Assumed*: after 0.3 seconds the main area says "Loading the tabs…", and until then it is empty.
+  A daemon that keeps no layouts is no reason to wait: HQ then lays the tabs out itself, and nothing is kept.
+  The same holds for a pull request with no workspace and for a free session, which no daemon keeps a layout of.
+  A session or Changes that I go to in that moment, or a session that I started, comes to the front once the tabs are there.
+- **A worktree that is adopted while I am in it keeps the tab in front, and the keys stay there.**
+  From then on the daemon keeps its layout.
+  The panes that I made in it before and the tabs that I closed are not kept: each session has a tab again, in one pane.
+- **Each HQ remembers what I left in front**: in each workspace the tab that each pane showed, and the pane I was in.
+  That is of this HQ alone, and no daemon hears of it.
+  A tab that is gone is passed over, and then the first one of its pane is in front.
+  *Assumed*: it is written once I stayed there for 2 seconds and when the window closes, for the 100 workspaces that I was in last.
+  Two HQs share the file, and each writes only what it left in front itself.
+  Which workspace was open does not come back.
 - **A workspace that is opened for the first time has a tab for each of its sessions.**
   Changes has none until I ask for it.
   A pull request with no workspace has Changes alone, and no session can start there.
 - **A session has a tab unless I closed it.**
   One that starts later gets its tab after the others, and takes neither the front nor the keys.
-  *Assumed*: it comes into the pane I am in.
+  *Assumed*: it comes into the first pane that has a session, in every HQ, and one that I start from the "+" of a pane or into a new one comes there.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
 - *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
   A daemon that starts again says its rows one source after the other, so nothing is gone while it has not said them, nor in the first five seconds of its run.
@@ -420,7 +436,7 @@ It has no key.
   "Keep it running" is the choice I am on.
 - **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
   *Assumed*: it goes at once, and the keys go where they go when I close a tab.
-  When the session does not end, its tab comes back behind the others, and a [toast](#toasts) says why.
+  When the session does not end, its tab comes back where it was, and a [toast](#toasts) says why.
 
 ## Terminal panes
 
@@ -432,7 +448,8 @@ A pane has tabs of its own, and shows one of them.
   At the left, right or bottom edge of the whole main area it makes a pane beside all the others.
   In the middle of another pane it comes after the tabs that are there.
   The tab that I let go of is in front, and has the keys.
-  *Assumed*: `esc` lets go of it, and it stays where it was.
+  *Assumed*: `esc` lets go of it, and it stays where it was, and so does a line between two panes.
+  When another HQ changes the panes while I drag, the tab lands in those of then, or stays where it is when its place is gone.
 - **A pane is at least 320 points wide and 170 high.**
   An edge at which no pane fits offers none.
   When the window gets too small for its panes they fold into one with all the tabs, and come back when there is room.
@@ -1202,9 +1219,10 @@ Three small things outlive the window, and each is a root of its own:
 | Root | Holds | Kept by |
 |---|---|---|
 | `Settings` | The value of each setting, the lines of Display options among them. | `komrade_hq`, in `hq.toml`. It is read whole and written whole. |
-| `Layout` | Of one workspace, by its address: its panes, the tabs of each, and which is in front. | `komrade_hq`, in a file in the data directory, whole. |
+| `LeftInFront` | Of each workspace that I was in last, by its address: the tab that each pane showed, and the one I was at. | `komrade_hq`, in a file in the data directory, whole. |
 | `RecentlyOpened` | The workspaces I opened last, in order. | `komrade_hq`, in a file in the data directory, whole. |
 
+How the tabs are laid out is no root of the app: [the daemon keeps it](workspaces.md#its-tabs-and-panes).
 They are the app's own files, and no stores of the [archive](reviewing.md#the-archive): the archive belongs to a daemon, and the app reaches a daemon only through the control plane.
 The archive was called the workspace, and [was renamed](../open-questions.md#by-tom-on-2026-12-11).
 

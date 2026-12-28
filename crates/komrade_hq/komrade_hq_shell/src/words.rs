@@ -4,6 +4,7 @@
 
 use chrono::{DateTime, FixedOffset};
 use komrade_agents::AgentCli;
+use komrade_kernel::WorkspaceAddress;
 
 use crate::shell::{Connection, Timestamp};
 use crate::tabs::{Failure, NewSession, SessionName, SessionStart};
@@ -106,6 +107,40 @@ pub(crate) fn not_in_my_terminal(session: &SessionName, failure: Failure) -> Toa
         ),
     };
     failed(format!("terminal:{}", session.id), title, reason)
+}
+
+/// What I changed in the panes of `workspace` is not kept.
+pub(crate) fn not_laid_out(workspace: &WorkspaceAddress, failure: Failure) -> Toast {
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (
+            format!("The tabs of {workspace} are not kept as you left them"),
+            reason,
+        ),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether the tabs of {workspace} are kept as you left them"),
+            reason,
+        ),
+    };
+    failed(format!("layout:{workspace}"), title, reason)
+}
+
+/// What names the toast that says that the kept layouts were not read.
+pub(crate) fn layouts() -> ToastSubject {
+    ToastSubject::new("layouts".to_owned())
+}
+
+/// The daemon could not read the layouts that it kept.
+pub(crate) fn layouts_not_read(reason: &str) -> Toast {
+    Toast {
+        about: layouts(),
+        tone: ToastTone::Failed,
+        title: "How your tabs were laid out could not be read".to_owned(),
+        reason: and_then(
+            reason,
+            "It is tried again when you change something in the panes.",
+        ),
+        button: None,
+    }
 }
 
 /// `reason`, with what to do about it after it.

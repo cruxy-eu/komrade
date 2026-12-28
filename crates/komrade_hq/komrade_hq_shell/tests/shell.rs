@@ -28,7 +28,12 @@ fn a_window_that_opens_follows_the_inbox_the_sessions_and_the_fleet_and_heard_no
 
     let effects = shell.handle(ShellInput::WindowOpened, morning());
 
-    let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet];
+    let streams = [
+        Stream::Inbox,
+        Stream::Sessions,
+        Stream::Fleet,
+        Stream::Layouts,
+    ];
     assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
     assert_eq!(shell.heard_at(&Stream::Inbox), None);

@@ -129,7 +129,7 @@ impl Additions {
 }
 
 /// The address of the workspace that `row` is of. A worktree that nobody adopted has none.
-fn address_of(row: &Row) -> Option<WorkspaceAddress> {
+pub(crate) fn address_of(row: &Row) -> Option<WorkspaceAddress> {
     let address = row.full_title.as_ref().filter(|_| row.adoption.is_none())?;
     address.parse().ok()
 }

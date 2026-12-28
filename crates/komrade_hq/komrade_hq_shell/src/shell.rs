@@ -3,18 +3,21 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use komrade_kernel::SessionId;
+use komrade_control_api::StreamMessage;
+use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_workspaces_api::{ChangeLayoutError, LayoutChange};
 
 use crate::commands::{Group, KeyLine, Kind, Named, command_for};
 use crate::keymap::Focus;
+use crate::layout::{InFront, LayoutAnswer, LayoutMessage};
 use crate::menu::{Chosen, MenuAt, MenuCommand, MenuLine, SessionMenu, SessionMenuView};
 use crate::names::{ChangeRef, RowId};
 use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::panes::{PaneId, Room, Way};
 use crate::tabs::{
-    AllTabs, DragCommand, Failure, KeysGo, NewSession, OpenWorkspace, SessionName, SessionStart,
-    StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
+    AllTabs, DragCommand, Failure, KeysGo, Loading, NewSession, OpenWorkspace, SessionName,
+    SessionStart, StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
 };
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
@@ -42,6 +45,8 @@ pub enum Stream {
     Sessions,
     /// The factories of the fleet and their projects.
     Fleet,
+    /// How the tabs of each workspace are laid out in panes.
+    Layouts,
     /// A change that the window looks at: one that the open workspace names. A workspace of several repositories names
     /// several. Each is followed for as long as the window looks at it.
     Change(ChangeRef),
@@ -447,6 +452,9 @@ pub const REFRESH_WITHOUT_FORGE_SHOWN_FOR: chrono::TimeDelta =
 /// How long the window tells that something is done which happened outside it.
 pub const TOLD_FOR: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1600);
 
+/// How long the main area waits for the layouts of the workspaces before it says so.
+pub const LOADS_QUIETLY_FOR: chrono::TimeDelta = chrono::TimeDelta::milliseconds(300);
+
 /// What reaches the shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellInput {
@@ -483,6 +491,13 @@ pub enum ShellInput {
     Opened {
         open: Option<OpenWorkspace>,
         sessions_at: BTreeMap<SessionId, RowId>,
+    },
+    /// The stream of the layouts brought this. It says itself that the stream was heard.
+    Layouts(LayoutMessage),
+    /// What came of [`TabsEvent::LayoutAsked`].
+    LayoutAnswered {
+        workspace: WorkspaceAddress,
+        answer: LayoutAnswer,
     },
     /// What came of [`TabsEvent::StartAsked`].
     StartAnswered {
@@ -560,6 +575,7 @@ pub struct Shell {
     inbox: Followed,
     sessions: Followed,
     fleet: Followed,
+    layouts: Followed,
     /// The changes that the window looks at, and how the stream of each stands.
     looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
@@ -569,6 +585,8 @@ pub struct Shell {
     toasts: Toasts,
     /// What the window tells for a moment, and until when.
     told: Option<(String, Timestamp)>,
+    /// Since when the main area waits for the layout of the open workspace.
+    loading: Option<(Timestamp, Loading)>,
 }
 
 /// The first of two keys that are pressed one after the other.
@@ -604,12 +622,20 @@ impl Shell {
             inbox: OPENING,
             sessions: OPENING,
             fleet: OPENING,
+            layouts: OPENING,
             looking: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
             toasts: Toasts::default(),
             told: None,
+            loading: None,
         }
+    }
+
+    /// The same, where `fronts` was in front when the window was closed.
+    pub fn remembering(mut self, fronts: Vec<InFront>) -> Self {
+        self.tabs.remember(fronts);
+        self
     }
 
     /// A window as [`new`](Self::new) is, whose streams are followed with `counting` as the head that counts.
@@ -622,6 +648,19 @@ impl Shell {
 
     /// Takes in one input at the moment `now`, and returns what the app has to do.
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
+        let effects = self.take(input, now);
+        self.loading = self.tabs.is_loading().then(|| {
+            let since = self.loading.map_or(now, |(since, _)| since);
+            let says = match now >= since + LOADS_QUIETLY_FOR {
+                true => Loading::Aloud,
+                false => Loading::Quietly,
+            };
+            (since, says)
+        });
+        effects
+    }
+
+    fn take(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
         self.toasts.pass(now);
         self.refresh_shown_until.take_if(|until| now >= *until);
         self.told.take_if(|(_, until)| now >= *until);
@@ -660,6 +699,45 @@ impl Shell {
             }
             ShellInput::Opened { open, sessions_at } => {
                 let done = self.tabs.open(open, sessions_at);
+                self.tell(done)
+            }
+            ShellInput::Layouts(message) => {
+                self.layouts = Followed {
+                    connection: Connection::Live,
+                    heard_at: Some(now),
+                };
+                match &message {
+                    StreamMessage::Snapshot(said) | StreamMessage::Resync(said) => {
+                        match &said.state.not_read {
+                            Some(reason) => self.toasts.say(words::layouts_not_read(reason), now),
+                            None => self.toasts.unsay(&words::layouts()),
+                        }
+                    }
+                    StreamMessage::Change(said) => {
+                        if matches!(said.change, LayoutChange::LayoutsRead { .. }) {
+                            self.toasts.unsay(&words::layouts());
+                        }
+                    }
+                }
+                let done = self.tabs.hear(message);
+                self.tell(done)
+            }
+            ShellInput::LayoutAnswered { workspace, answer } => {
+                let (layout, failure) = match answer {
+                    LayoutAnswer::Changed(layout) => (Some(layout), None),
+                    // Its tab goes by itself.
+                    LayoutAnswer::Refused(ChangeLayoutError::SessionEnded { .. }) => (None, None),
+                    LayoutAnswer::Refused(error) => {
+                        let reason = error.to_string();
+                        (None, Some(Failure::NotDone { reason }))
+                    }
+                    LayoutAnswer::Failed(failure) => (None, Some(failure)),
+                };
+                if let Some(failure) = failure {
+                    let toast = words::not_laid_out(&workspace, failure);
+                    self.toasts.say(toast, now);
+                }
+                let done = self.tabs.layout_answered(&workspace, layout);
                 self.tell(done)
             }
             ShellInput::Resized(room) => {
@@ -808,6 +886,7 @@ impl Shell {
                 ShellEffect::Follow(Stream::Inbox),
                 ShellEffect::Follow(Stream::Sessions),
                 ShellEffect::Follow(Stream::Fleet),
+                ShellEffect::Follow(Stream::Layouts),
             ],
             // I did not ask for this one, so nothing says that it waits.
             ShellInput::WindowActivated => self.refresh(),
@@ -845,6 +924,10 @@ impl Shell {
                         Refusal::NotKnown => Connection::NotKnown,
                     };
                 }
+                if stream == Stream::Layouts && refusal != Refusal::Unreachable {
+                    let done = self.tabs.has_its_own();
+                    return self.tell(done);
+                }
                 Vec::new()
             }
             ShellInput::Ended(Stream::Inbox) => {
@@ -859,6 +942,10 @@ impl Shell {
             ShellInput::Ended(Stream::Fleet) => {
                 self.fleet.connection = Connection::Connecting;
                 vec![ShellEffect::Follow(Stream::Fleet)]
+            }
+            ShellInput::Ended(Stream::Layouts) => {
+                self.layouts.connection = Connection::Connecting;
+                vec![ShellEffect::Follow(Stream::Layouts)]
             }
             ShellInput::Ended(stream @ Stream::Change(_)) => {
                 // A stream that ended while the window looks at its change is opened again.
@@ -1130,7 +1217,11 @@ impl Shell {
         let toast = self.toasts.next_goes_at();
         let told = self.told.as_ref().map(|(_, until)| *until);
         let wakes = toast.into_iter().chain(self.refresh_shown_until);
-        wakes.chain(told).min()
+        let loads = match self.loading {
+            Some((since, Loading::Quietly)) => Some(since + LOADS_QUIETLY_FOR),
+            Some(_) | None => None,
+        };
+        wakes.chain(told).chain(loads).min()
     }
 
     /// What `key` does with the toasts when nothing else wants it: `escape` dismisses the newest, while the keys are
@@ -1205,7 +1296,16 @@ impl Shell {
 
     /// The tabs of the main area.
     pub fn tabs(&self) -> TabsView<'_> {
-        self.tabs.view()
+        let mut view = self.tabs.view();
+        if let Some((_, loading)) = self.loading {
+            view.loading = loading;
+        }
+        view
+    }
+
+    /// What is in front in the open workspace, for this window to remember, once I went to a tab of it.
+    pub fn in_front(&self) -> Option<InFront> {
+        self.tabs.is_in_front()
     }
 
     /// The row that each session is at, as the tabs were last told.
@@ -1243,6 +1343,7 @@ impl Shell {
             Stream::Inbox => Some(&self.inbox),
             Stream::Sessions => Some(&self.sessions),
             Stream::Fleet => Some(&self.fleet),
+            Stream::Layouts => Some(&self.layouts),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)
@@ -1255,6 +1356,7 @@ impl Shell {
             Stream::Inbox => Some(&mut self.inbox),
             Stream::Sessions => Some(&mut self.sessions),
             Stream::Fleet => Some(&mut self.fleet),
+            Stream::Layouts => Some(&mut self.layouts),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter_mut();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)
