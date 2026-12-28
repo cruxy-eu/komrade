@@ -700,12 +700,14 @@ mod tests {
         let [proposed, start, session] = &asked[..] else {
             panic!("{asked:?}")
         };
+        // Words are a name here, and what else they may be is not shown: no forge is asked which titles have them.
         assert_eq!(
             *proposed,
             json!({
                 "project": "kp",
                 "folders": ["0.19"],
                 "input": "partition metrics",
+                "ask": "known",
             })
         );
         assert_eq!(
@@ -876,6 +878,7 @@ mod tests {
                 "project": "kp",
                 "folders": ["0.19"],
                 "input": "partition metrics",
+                "ask": "known",
                 "name": "metrics",
                 "repositories": [WIDGETS],
                 "base": "release/0.19",
