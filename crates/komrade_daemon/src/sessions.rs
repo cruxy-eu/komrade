@@ -1,6 +1,6 @@
 //! The sessions of this machine, as the sessions feature of the control plane reaches them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
@@ -534,7 +534,7 @@ where
         Ok(seen)
     }
 
-    async fn addresses(&self) -> Result<BTreeSet<SessionAddress>, ListSessionsError> {
+    async fn addresses(&self) -> Result<BTreeMap<SessionAddress, SessionId>, ListSessionsError> {
         let kept = self.carry_out(|client| async move { client.addresses_kept().await });
         let kept = kept.await.map_err(|reason| ListSessionsError { reason })?;
         kept.map_err(|error| ListSessionsError {

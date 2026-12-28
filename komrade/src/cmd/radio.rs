@@ -1157,7 +1157,7 @@ mod tests {
                     workspaces: KnownWorkspaces::Read(vec![KnownWorkspace {
                         address: "kp/api".parse().unwrap(),
                         stands: Stands::Living,
-                        sessions: BTreeSet::from(["claude".parse().unwrap()]),
+                        sessions: [("claude".parse().unwrap(), "a1b2c3d4".into())].into(),
                     }]),
                 }],
             })

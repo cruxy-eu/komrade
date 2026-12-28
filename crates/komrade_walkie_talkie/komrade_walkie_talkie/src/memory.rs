@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
 use crate::contracts::{
-    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailStore, MailStoreError,
+    Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
+    MailStoreError,
 };
 use crate::mailbox::Mailbox;
-use crate::message::{Message, MessageSummary, Safehouse, Writer};
+use crate::message::{Holder, Message, MessageSummary, Safehouse, Writer};
 use crate::text::RequestId;
 
 /// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
@@ -22,7 +23,7 @@ pub struct MemoryMailStore {
 struct Mail {
     book: Option<MailBook>,
     messages: Vec<Message>,
-    mailboxes: BTreeMap<Address, Mailbox>,
+    mailboxes: BTreeMap<Holder, Mailbox>,
     unreadable: BTreeSet<MessageId>,
     saves: Saves,
 }
@@ -56,6 +57,17 @@ impl MemoryMailStore {
 
     fn mail(&self) -> MutexGuard<'_, Mail> {
         self.mail.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn is_of(message: &Message, of: &MailOf) -> bool {
+    match of {
+        MailOf::Holder(holder) => message.concerns(holder),
+        MailOf::Address { address, now } => {
+            message.from == *address
+                || message.to == *address
+                || now.as_ref().is_some_and(|holder| message.concerns(holder))
+        }
     }
 }
 
@@ -121,9 +133,23 @@ impl MailStore for MemoryMailStore {
         sent.map(|it| mail.read(it)).transpose()
     }
 
-    async fn mailbox(&self, address: &Address) -> Result<Mailbox, MailStoreError> {
-        let kept = self.mail().mailboxes.get(address).cloned();
-        Ok(kept.unwrap_or_else(|| Mailbox::empty(address.clone())))
+    async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {
+        let kept = self.mail().mailboxes.get(holder).cloned();
+        Ok(kept.unwrap_or_else(|| Mailbox::empty(holder.clone())))
+    }
+
+    async fn holders_at(&self, address: &Address) -> Result<Vec<Holder>, MailStoreError> {
+        let mail = self.mail();
+        let mut holders: Vec<Holder> = Vec::new();
+        for message in &mail.messages {
+            let sent = (message.from == *address).then(|| Holder::from(&message.by));
+            let received = (message.to == *address).then(|| message.holder.clone());
+            for holder in sent.into_iter().chain(received) {
+                holders.retain(|it| *it != holder);
+                holders.push(holder);
+            }
+        }
+        Ok(holders)
     }
 
     async fn list(&self, filter: &ListFilter) -> Result<Vec<InList>, MailStoreError> {
@@ -137,7 +163,7 @@ impl MailStore for MemoryMailStore {
                 Among::Only(ids) => ids.contains(&it.safehouse),
             })
             .map(|newest| (newest, mail.safehouse(&newest.safehouse)))
-            .filter(|(_, messages)| messages.iter().any(|it| it.concerns(&filter.of)))
+            .filter(|(_, messages)| messages.iter().any(|it| is_of(it, &filter.of)))
             .map(|(newest, messages)| {
                 let id = newest.safehouse.clone();
                 if [&newest.id, &messages[0].id]
@@ -176,8 +202,8 @@ impl MailStore for MemoryMailStore {
             mail.messages.push(sent.message.clone());
         }
         for mailbox in &changes.mailboxes {
-            let address = mailbox.address().clone();
-            mail.mailboxes.insert(address, mailbox.clone());
+            let holder = mailbox.holder().clone();
+            mail.mailboxes.insert(holder, mailbox.clone());
         }
         Ok(())
     }

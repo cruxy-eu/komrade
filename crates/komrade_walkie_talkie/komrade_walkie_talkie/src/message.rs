@@ -1,6 +1,7 @@
 //! A message, and the safehouse of those that answer one another.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+use std::fmt;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
@@ -14,10 +15,36 @@ pub enum Kind {
     Note,
     /// Something the sender needs answered, with the answers to choose from when it gives any.
     Question { options: Option<Options> },
-    /// The answer to a question.
-    Answer,
+    /// The answer to a question of somebody else.
+    Answer { comes: Comes },
     /// Something is wrong, and the recipient must act.
     Escalation,
+}
+
+/// Where an answer stands among those to its question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comes {
+    /// It closes the question.
+    First,
+    Later,
+}
+
+/// What a message can be that its sender writes as they like. An [answer](Safehouse::answer) is not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Says {
+    Note,
+    Question { options: Option<Options> },
+    Escalation,
+}
+
+impl From<Says> for Kind {
+    fn from(says: Says) -> Self {
+        match says {
+            Says::Note => Self::Note,
+            Says::Question { options } => Self::Question { options },
+            Says::Escalation => Self::Escalation,
+        }
+    }
 }
 
 /// Who wrote a message. It is kept with it, because who an address is may change later.
@@ -30,6 +57,32 @@ pub enum Writer {
     },
 }
 
+/// Whose a mailbox is. Who has an address changes: a session is renamed, and the next one gets its name. Whoever holds
+/// mail stays the same one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Holder {
+    Me,
+    Session { id: SessionId },
+}
+
+impl From<&Writer> for Holder {
+    fn from(writer: &Writer) -> Self {
+        match writer {
+            Writer::Me => Self::Me,
+            Writer::Session { id } => Self::Session { id: id.clone() },
+        }
+    }
+}
+
+impl fmt::Display for Holder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Me => f.write_str("the user"),
+            Self::Session { id } => write!(f, "the session `{id}`"),
+        }
+    }
+}
+
 /// One thing that one address says to another. It never changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -37,9 +90,13 @@ pub struct Message {
     pub safehouse: SafehouseId,
     pub from: Address,
     pub by: Writer,
+    /// What its recipient was called when it was sent.
     pub to: Address,
-    /// Whom its sender wrote it to, as they typed it. A short form can mean somebody else later.
-    pub typed_to: String,
+    /// Whose mailbox it went to.
+    pub holder: Holder,
+    /// Whom its sender wrote it to, as they typed it: a short form can mean somebody else later. None in a reply, which
+    /// goes to whoever is at the other end of what it replies to.
+    pub typed_to: Option<String>,
     pub kind: Kind,
     pub subject: Subject,
     pub body: Body,
@@ -47,6 +104,46 @@ pub struct Message {
     /// What its sender calls the request that sent it.
     pub request: RequestId,
     pub sent_at: DateTime<Utc>,
+}
+
+/// A message but for what its [`Safehouse`] says of it: where it stands, what it is about, and what kind it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub id: MessageId,
+    pub from: Address,
+    pub by: Writer,
+    pub to: Address,
+    pub holder: Holder,
+    pub typed_to: Option<String>,
+    pub body: Body,
+    pub request: RequestId,
+    pub sent_at: DateTime<Utc>,
+}
+
+impl Draft {
+    fn into_message(
+        self,
+        safehouse: SafehouseId,
+        in_reply_to: Option<MessageId>,
+        kind: Kind,
+        subject: Subject,
+    ) -> Message {
+        Message {
+            id: self.id,
+            safehouse,
+            from: self.from,
+            by: self.by,
+            to: self.to,
+            holder: self.holder,
+            typed_to: self.typed_to,
+            kind,
+            subject,
+            body: self.body,
+            in_reply_to,
+            request: self.request,
+            sent_at: self.sent_at,
+        }
+    }
 }
 
 /// What a list or a window says of a message: all but what it says at length.
@@ -74,9 +171,9 @@ impl From<&Message> for MessageSummary {
 }
 
 impl Message {
-    /// Whether `address` sent or received it.
-    pub fn concerns(&self, address: &Address) -> bool {
-        self.from == *address || self.to == *address
+    /// Whether `holder` sent or received it, whatever they were called then.
+    pub fn concerns(&self, holder: &Holder) -> bool {
+        Holder::from(&self.by) == *holder || self.holder == *holder
     }
 }
 
@@ -105,19 +202,91 @@ pub enum SafehouseError {
     Twice { message: MessageId },
     #[error("`{message}` answers no message before it")]
     AnswersNone { message: MessageId },
+    #[error("`{message}` is an answer to what is no question of somebody else")]
+    NoQuestion { message: MessageId },
+}
+
+/// Why a message cannot go on in a [`Safehouse`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{message}` is not in the safehouse `{safehouse}`")]
+pub struct NotInSafehouse {
+    pub message: MessageId,
+    pub safehouse: SafehouseId,
 }
 
 impl Safehouse {
+    /// The first message of a new safehouse.
+    pub fn open(draft: Draft, says: Says, subject: Subject) -> Message {
+        let safehouse = SafehouseId::opened_by(&draft.id);
+        draft.into_message(safehouse, None, says.into(), subject)
+    }
+
+    /// One more message in this one, after the message `last`, about whatever its sender likes.
+    ///
+    /// # Errors
+    ///
+    /// [`NotInSafehouse`] when `last` is not in it.
+    pub fn go_on(
+        &self,
+        last: &MessageId,
+        draft: Draft,
+        says: Says,
+        subject: Subject,
+    ) -> Result<Message, NotInSafehouse> {
+        self.holds(last)?;
+        let after = Some(last.clone());
+        Ok(draft.into_message(self.id().clone(), after, says.into(), subject))
+    }
+
+    /// The reply to `message`: the answer when that is a question of somebody else, and a note otherwise. It is about
+    /// what the safehouse is about.
+    ///
+    /// # Errors
+    ///
+    /// [`NotInSafehouse`] when `message` is not in it.
+    pub fn answer(&self, message: &MessageId, draft: Draft) -> Result<Message, NotInSafehouse> {
+        let replied_to = self.holds(message)?;
+        let kind = if is_question_to(replied_to, &draft.by) {
+            let mut messages = self.messages();
+            let is_answered = messages.any(|it| {
+                matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(message)
+            });
+            Kind::Answer {
+                comes: if is_answered {
+                    Comes::Later
+                } else {
+                    Comes::First
+                },
+            }
+        } else {
+            Kind::Note
+        };
+        let subject = self.subject().clone();
+        Ok(draft.into_message(self.id().clone(), Some(message.clone()), kind, subject))
+    }
+
+    fn holds(&self, message: &MessageId) -> Result<&Message, NotInSafehouse> {
+        self.message(message).ok_or_else(|| NotInSafehouse {
+            message: message.clone(),
+            safehouse: self.id().clone(),
+        })
+    }
+
+    /// The message `id`, when it is in this one.
+    pub fn message(&self, id: &MessageId) -> Option<&Message> {
+        self.messages().find(|it| it.id == *id)
+    }
+
     pub fn new(messages: Vec<Message>) -> Result<Self, SafehouseError> {
         let mut messages = messages.into_iter();
         let first = messages.next().ok_or(SafehouseError::Empty)?;
         if first.in_reply_to.is_some()
-            || first.kind == Kind::Answer
+            || matches!(first.kind, Kind::Answer { .. })
             || first.safehouse != SafehouseId::opened_by(&first.id)
         {
             return Err(SafehouseError::NotOpened { message: first.id });
         }
-        let mut before = BTreeSet::from([first.id.clone()]);
+        let mut before = BTreeMap::from([(&first.id, &first)]);
         let later: Vec<_> = messages.collect();
         for message in &later {
             let id = message.id.clone();
@@ -127,10 +296,15 @@ impl Safehouse {
                     safehouse: message.safehouse.clone(),
                 });
             }
-            if !(message.in_reply_to.as_ref()).is_some_and(|answered| before.contains(answered)) {
+            let answered = message.in_reply_to.as_ref().and_then(|it| before.get(it));
+            let Some(answered) = answered else {
                 return Err(SafehouseError::AnswersNone { message: id });
+            };
+            if matches!(message.kind, Kind::Answer { .. }) && !is_question_to(answered, &message.by)
+            {
+                return Err(SafehouseError::NoQuestion { message: id });
             }
-            if !before.insert(id.clone()) {
+            if before.insert(&message.id, message).is_some() {
                 return Err(SafehouseError::Twice { message: id });
             }
         }
@@ -156,6 +330,11 @@ impl Safehouse {
     }
 }
 
+/// Whether `message` asks something that `writer` can answer: nobody answers themselves.
+fn is_question_to(message: &Message, writer: &Writer) -> bool {
+    matches!(message.kind, Kind::Question { .. }) && message.by != *writer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,7 +347,10 @@ mod tests {
             from: "tom".parse().unwrap(),
             by: Writer::Me,
             to: "claude@kp/main".parse().unwrap(),
-            typed_to: "claude@main".to_owned(),
+            holder: Holder::Session {
+                id: "c3d4e5f6".into(),
+            },
+            typed_to: Some("claude@main".to_owned()),
             kind: Kind::Note,
             subject: Subject::new("The port").unwrap(),
             body: Body::default(),
@@ -214,6 +396,83 @@ mod tests {
         for (messages, error) in refused {
             assert_eq!(Safehouse::new(messages), Err(error));
         }
+    }
+
+    fn draft(number: u64, by: Writer) -> Draft {
+        let message = message(number, None);
+        Draft {
+            id: message.id,
+            from: message.from,
+            by,
+            to: message.to,
+            holder: message.holder,
+            typed_to: None,
+            body: Body::new("On main.").unwrap(),
+            request: message.request,
+            sent_at: message.sent_at,
+        }
+    }
+
+    #[test]
+    fn whatever_a_safehouse_makes_is_a_message_of_it() {
+        let agent = || Writer::Session {
+            id: "a1b2c3d4".into(),
+        };
+        let subject = |text: &str| Subject::new(text).unwrap();
+        let question = Says::Question { options: None };
+        let id = |number: u64| message(number, None).id;
+
+        let first = Safehouse::open(draft(1, Writer::Me), question, subject("Which base?"));
+        let mut messages = vec![first];
+        let mut grow = |number, by, replied_to: Option<u64>| {
+            let safehouse = Safehouse::new(messages.clone()).unwrap();
+            let made = match replied_to {
+                Some(replied_to) => safehouse.answer(&id(replied_to), draft(number, by)),
+                None => safehouse.go_on(&id(1), draft(number, by), Says::Note, subject("The port")),
+            };
+            let made = made.unwrap();
+            messages.push(made.clone());
+            Safehouse::new(messages.clone()).unwrap();
+            (made.kind, made.subject)
+        };
+
+        let answer = |comes| (Kind::Answer { comes }, subject("Which base?"));
+        assert_eq!(
+            grow(2, Writer::Me, Some(1)),
+            (Kind::Note, subject("Which base?")),
+            "nobody answers themselves"
+        );
+        assert_eq!(grow(3, agent(), None), (Kind::Note, subject("The port")));
+        assert_eq!(grow(4, agent(), Some(1)), answer(Comes::First));
+        assert_eq!(grow(5, agent(), Some(1)), answer(Comes::Later));
+        assert_eq!(
+            grow(6, Writer::Me, Some(4)),
+            (Kind::Note, subject("Which base?")),
+            "an answer is no question"
+        );
+        let safehouse = Safehouse::new(messages).unwrap();
+        assert_eq!(
+            safehouse.answer(&id(9), draft(7, agent())),
+            Err(NotInSafehouse {
+                message: id(9),
+                safehouse: "sh-7f3a9c-1".parse().unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_answer_to_no_question_is_refused() {
+        let answer = Message {
+            kind: Kind::Answer {
+                comes: Comes::First,
+            },
+            ..message(2, Some(1))
+        };
+
+        assert_eq!(
+            Safehouse::new(vec![message(1, None), answer.clone()]),
+            Err(SafehouseError::NoQuestion { message: answer.id })
+        );
     }
 
     #[test]

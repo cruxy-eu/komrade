@@ -7,8 +7,8 @@ use common::{
 };
 use komrade_walkie_talkie::{
     Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
-    KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox, Only, Read, ReadError,
-    Reference, Request, Says, SendMessage, Stands, Then, Wants,
+    Holder, KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox, Only, Read,
+    ReadError, Reference, Request, Says, SendMessage, Stands, Then, Wants,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -220,7 +220,7 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
     }];
     let changes = MailChanges {
         sent: None,
-        mailboxes: vec![Mailbox::kept("tom".parse().unwrap(), entries, Vec::new()).unwrap()],
+        mailboxes: vec![Mailbox::kept(Holder::Me, entries, Vec::new()).unwrap()],
     };
     mail.store.save(&changes).await.unwrap();
 

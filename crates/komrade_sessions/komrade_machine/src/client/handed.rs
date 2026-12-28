@@ -1,7 +1,7 @@
 //! The sessions of the feature `sessions`: started in a directory they are handed, renamed, and ended with their
 //! directory left as it is, one by one or all of a workspace.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use komrade_session::{
@@ -136,7 +136,8 @@ pub(in crate::client) async fn session_kept<C: Context>(
 pub(in crate::client) async fn addresses_kept<C: Context>(
     ctx: &C,
     places: Places,
-) -> Result<BTreeSet<komrade_kernel::SessionAddress>, SessionStoreError> {
+) -> Result<BTreeMap<komrade_kernel::SessionAddress, komrade_session::SessionId>, SessionStoreError>
+{
     run::addresses_kept(ctx, places).await
 }
 

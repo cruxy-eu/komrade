@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 
 use crate::mailbox::Mailbox;
-use crate::message::{Message, MessageSummary, Safehouse, Writer};
+use crate::message::{Holder, Message, MessageSummary, Safehouse, Writer};
 use crate::text::{RequestId, Subject};
 
 /// What the IDs of the messages of a daemon are made from.
@@ -46,11 +46,23 @@ pub struct MailChanges {
     pub mailboxes: Vec<Mailbox>,
 }
 
+/// Whose mail is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailOf {
+    /// What this holder sent and received, under each address that they had.
+    Holder(Holder),
+    /// What was sent from an address and to it, whoever had it then, and all that whoever has it `now` holds. It is the
+    /// mail of several, so it is for me alone.
+    Address {
+        address: Address,
+        now: Option<Holder>,
+    },
+}
+
 /// Which safehouses to list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListFilter {
-    /// Those in which this address sent or received a message.
-    pub of: Address,
+    pub of: MailOf,
     pub among: Among,
     pub most: usize,
 }
@@ -83,7 +95,7 @@ pub enum InList {
     },
 }
 
-/// Where a daemon keeps the mail of its addresses. Nothing is ever removed.
+/// Where a daemon keeps its mail. Nothing is ever removed.
 pub trait MailStore: Send + Sync {
     /// `None` before the first message.
     fn book(&self) -> impl Future<Output = Result<Option<MailBook>, MailStoreError>> + Send;
@@ -112,7 +124,7 @@ pub trait MailStore: Send + Sync {
         request: &RequestId,
     ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
 
-    /// The mailbox of `address`, an empty one when nothing was kept of it.
+    /// The mailbox of `holder`, an empty one when nothing was kept of it.
     ///
     /// # Errors
     ///
@@ -120,8 +132,14 @@ pub trait MailStore: Send + Sync {
     /// empty one, in which every message was read.
     fn mailbox(
         &self,
-        address: &Address,
+        holder: &Holder,
     ) -> impl Future<Output = Result<Mailbox, MailStoreError>> + Send;
+
+    /// Everybody who sent or received a message under `address`, the one of the newest message last.
+    fn holders_at(
+        &self,
+        address: &Address,
+    ) -> impl Future<Output = Result<Vec<Holder>, MailStoreError>> + Send;
 
     /// The safehouses that `filter` lets through, the one with the newest message first. It reads no body.
     fn list(

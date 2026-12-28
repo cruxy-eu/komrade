@@ -8,7 +8,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Body, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
+    Body, Comes, Holder, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,8 @@ pub(crate) struct MessageRow {
     /// `me`, or `session:` and its ID.
     pub(crate) writer: String,
     pub(crate) recipient: String,
+    /// Whose mailbox it went to, as `writer` has it.
+    pub(crate) holder: String,
     pub(crate) request: String,
     pub(crate) body: String,
 }
@@ -61,7 +63,8 @@ struct KeptMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<Vec<String>>,
     subject: String,
-    typed_to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    typed_to: Option<String>,
     in_reply_to: Option<MessageId>,
     sent_at: DateTime<Utc>,
 }
@@ -71,27 +74,38 @@ struct KeptMessage {
 enum KeptKind {
     Note,
     Question,
+    /// The first one, which closes its question.
     Answer,
+    LaterAnswer,
     Escalation,
 }
 
-/// What the column `writer` has of `by`.
-pub(crate) fn write_writer(by: &Writer) -> String {
-    match by {
-        Writer::Me => "me".to_owned(),
-        Writer::Session { id } => format!("{SESSION}{id}"),
+/// What a column has of `holder`, and `writer` of whoever wrote a message.
+pub(crate) fn write_holder(holder: &Holder) -> String {
+    match holder {
+        Holder::Me => ME.to_owned(),
+        Holder::Session { id } => format!("{SESSION}{id}"),
     }
 }
 
+const ME: &str = "me";
 const SESSION: &str = "session:";
 
-fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
-    if column == "me" {
-        return Ok(Writer::Me);
+/// Whom a column names, when this build knows them.
+pub(crate) fn read_holder(column: &str) -> Option<Holder> {
+    if column == ME {
+        return Some(Holder::Me);
     }
-    let id = column.strip_prefix(SESSION).filter(|id| !id.is_empty());
-    let id = id.ok_or_else(|| not_a_message("nobody that this build knows wrote it"))?;
-    Ok(Writer::Session { id: id.into() })
+    let id = column.strip_prefix(SESSION).filter(|id| !id.is_empty())?;
+    Some(Holder::Session { id: id.into() })
+}
+
+fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
+    match read_holder(column) {
+        Some(Holder::Me) => Ok(Writer::Me),
+        Some(Holder::Session { id }) => Ok(Writer::Session { id }),
+        None => Err(not_a_message("nobody that this build knows wrote it")),
+    }
 }
 
 /// The row of `message`.
@@ -99,7 +113,12 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
     let (kind, options) = match &message.kind {
         Kind::Note => (KeptKind::Note, None),
         Kind::Question { options } => (KeptKind::Question, options.as_ref()),
-        Kind::Answer => (KeptKind::Answer, None),
+        Kind::Answer {
+            comes: Comes::First,
+        } => (KeptKind::Answer, None),
+        Kind::Answer {
+            comes: Comes::Later,
+        } => (KeptKind::LaterAnswer, None),
         Kind::Escalation => (KeptKind::Escalation, None),
     };
     let document = KeptMessage {
@@ -121,8 +140,9 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
                 reason: place_of(&error),
             })?,
         },
-        writer: write_writer(&message.by),
+        writer: write_holder(&Holder::from(&message.by)),
         recipient: message.to.to_string(),
+        holder: write_holder(&message.holder),
         request: message.request.to_string(),
         body: message.body.as_str().to_owned(),
     })
@@ -139,6 +159,8 @@ pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
         from: summary.from,
         by: read_writer(&row.writer)?,
         to: row.recipient.parse::<Address>().map_err(not_a_message)?,
+        holder: read_holder(&row.holder)
+            .ok_or_else(|| not_a_message("nobody that this build knows holds it"))?,
         typed_to,
         kind: summary.kind,
         subject: summary.subject,
@@ -171,7 +193,12 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
         kind: match document.kind {
             KeptKind::Note => Kind::Note,
             KeptKind::Question => Kind::Question { options },
-            KeptKind::Answer => Kind::Answer,
+            KeptKind::Answer => Kind::Answer {
+                comes: Comes::First,
+            },
+            KeptKind::LaterAnswer => Kind::Answer {
+                comes: Comes::Later,
+            },
             KeptKind::Escalation => Kind::Escalation,
         },
         subject: Subject::new(&document.subject).map_err(not_a_message)?,
@@ -209,7 +236,8 @@ mod tests {
                 id: "a1b2c3d4".into(),
             },
             to: "tom".parse().unwrap(),
-            typed_to: "tom".to_owned(),
+            holder: Holder::Me,
+            typed_to: Some("tom".to_owned()),
             kind: Kind::Question {
                 options: Some(Options::new(&["release/0.19", "main"]).unwrap()),
             },
@@ -241,6 +269,7 @@ mod tests {
                 },
                 writer: "session:a1b2c3d4".to_owned(),
                 recipient: "tom".to_owned(),
+                holder: "me".to_owned(),
                 request: "r-8f2k1q9z".to_owned(),
                 body: "Release\nor main?".to_owned(),
             }
@@ -299,6 +328,13 @@ mod tests {
                 ..row.clone()
             };
             let refused = read(&row).expect_err("nobody wrote it");
+            assert!(!refused.to_string().contains("secret"), "{refused}");
+            let row = MessageRow {
+                writer: "me".to_owned(),
+                holder: writer.to_owned(),
+                ..row
+            };
+            let refused = read(&row).expect_err("nobody holds it");
             assert!(!refused.to_string().contains("secret"), "{refused}");
         }
     }

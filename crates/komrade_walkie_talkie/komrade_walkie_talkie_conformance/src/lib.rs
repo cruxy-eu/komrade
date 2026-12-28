@@ -10,9 +10,9 @@ use std::num::NonZeroU64;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Entry, Handed, InList, KeptSafehouse, Kind, ListFilter, MailBook, MailChanges,
-    MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read, RequestId, Subject,
-    Wants, Writer,
+    Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, ListFilter, MailBook,
+    MailChanges, MailOf, MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read,
+    RequestId, Subject, Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -35,6 +35,7 @@ pub async fn check<T: StoreUnderTest>() {
     a_save_is_kept_whole_or_not_at_all::<T>().await;
     a_list_has_the_newest_message_first::<T>().await;
     a_list_has_what_its_filter_lets_through::<T>().await;
+    mail_is_its_holders_whatever_they_are_called::<T>().await;
 }
 
 const API: &str = "claude@kp/0.19/api";
@@ -79,6 +80,11 @@ fn writer(address: &str) -> Writer {
     Writer::Session { id: address.into() }
 }
 
+/// Whoever is at `address` in these checks.
+fn holder(address: &str) -> Holder {
+    Holder::from(&writer(address))
+}
+
 /// The message with the number `of`, which opens a safehouse, or answers another one in its safehouse.
 fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message {
     Message {
@@ -87,7 +93,8 @@ fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message 
         from: address(from),
         by: writer(from),
         to: address(to),
-        typed_to: format!("as typed: {to}"),
+        holder: holder(to),
+        typed_to: Some(format!("as typed: {to}")),
         kind: Kind::Note,
         subject: Subject::new(&format!("Message {of}")).expect("a subject"),
         body: Body::new("One line.\n\n\t> \"Another\" one, with 'quotes' and é.\n")
@@ -132,7 +139,7 @@ fn entry(of: &Message, read: Read, wants: Wants) -> Entry {
 
 fn all_of(of: &str) -> ListFilter {
     ListFilter {
-        of: address(of),
+        of: MailOf::Holder(holder(of)),
         among: Among::All,
         most: 10,
     }
@@ -157,9 +164,9 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
     assert_eq!(store.safehouse(&safehouse_id(1)).await, Ok(None));
     assert_eq!(store.sent_with(&writer(ME), &request(1)).await, Ok(None));
     assert_eq!(
-        store.mailbox(&address(ME)).await,
-        Ok(Mailbox::empty(address(ME))),
-        "an address with nothing kept has an empty mailbox"
+        store.mailbox(&Holder::Me).await,
+        Ok(Mailbox::empty(Holder::Me)),
+        "whoever has nothing kept has an empty mailbox"
     );
     assert_eq!(listed(store, &all_of(ME)).await, []);
 }
@@ -175,7 +182,12 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
         ..message(1, API, ME, None)
     };
     let kinds = [
-        Kind::Answer,
+        Kind::Answer {
+            comes: Comes::First,
+        },
+        Kind::Answer {
+            comes: Comes::Later,
+        },
         Kind::Question { options: None },
         Kind::Escalation,
     ];
@@ -184,6 +196,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
         messages.push(Message {
             kind,
             body: Body::default(),
+            typed_to: None,
             ..message(of, ME, API, Some(&messages[0]))
         });
     }
@@ -204,7 +217,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let book = store.book().await.expect("the store has a book");
     let last = MailBook {
         mark: mark(),
-        last: number(4),
+        last: number(5),
     };
     assert_eq!(book, Some(last), "the book has the last number");
 }
@@ -259,7 +272,7 @@ async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
     let store = under_test.store();
     let (one, two) = (message(1, API, ME, None), message(2, MAIN, ME, None));
     let mailbox = |of: &str, entries: Vec<Entry>, checks: Vec<Handed>| {
-        Mailbox::kept(address(of), entries, checks).expect("a mailbox")
+        Mailbox::kept(holder(of), entries, checks).expect("a mailbox")
     };
     let mine = mailbox(
         ME,
@@ -286,17 +299,17 @@ async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
     };
 
     save(vec![mine.clone(), of_api.clone()]).await;
-    assert_eq!(store.mailbox(&address(ME)).await, Ok(mine));
-    assert_eq!(store.mailbox(&address(API)).await, Ok(of_api.clone()));
+    assert_eq!(store.mailbox(&Holder::Me).await, Ok(mine));
+    assert_eq!(store.mailbox(&holder(API)).await, Ok(of_api.clone()));
 
-    let read = Mailbox::empty(address(ME));
+    let read = Mailbox::empty(Holder::Me);
     save(vec![read.clone()]).await;
     assert_eq!(
-        store.mailbox(&address(ME)).await,
+        store.mailbox(&Holder::Me).await,
         Ok(read),
         "a mailbox is replaced whole"
     );
-    assert_eq!(store.mailbox(&address(API)).await, Ok(of_api));
+    assert_eq!(store.mailbox(&holder(API)).await, Ok(of_api));
     assert_eq!(store.book().await, Ok(None), "no message was kept");
 }
 
@@ -307,7 +320,7 @@ async fn a_save_is_kept_whole_or_not_at_all<T: StoreUnderTest>() {
     let with_mailbox = |message: &Message| {
         let entries = vec![entry(message, Read::Unread, Wants::Nothing)];
         MailChanges {
-            mailboxes: vec![Mailbox::kept(address(ME), entries, Vec::new()).expect("a mailbox")],
+            mailboxes: vec![Mailbox::kept(Holder::Me, entries, Vec::new()).expect("a mailbox")],
             ..sending(message)
         }
     };
@@ -319,7 +332,7 @@ async fn a_save_is_kept_whole_or_not_at_all<T: StoreUnderTest>() {
         "the message is kept with the mailbox"
     );
     assert_eq!(
-        store.mailbox(&address(ME)).await,
+        store.mailbox(&Holder::Me).await,
         Ok(both.mailboxes[0].clone())
     );
 
@@ -333,7 +346,7 @@ async fn a_save_is_kept_whole_or_not_at_all<T: StoreUnderTest>() {
 
         assert!(refused.is_err(), "a number that was used is refused");
         assert_eq!(
-            store.mailbox(&address(ME)).await,
+            store.mailbox(&Holder::Me).await,
             Ok(both.mailboxes[0].clone()),
             "nothing of a save that failed is kept"
         );
@@ -406,6 +419,63 @@ async fn a_list_has_what_its_filter_lets_through<T: StoreUnderTest>() {
         ..all_of(API)
     };
     assert_eq!(listed(store, &two).await, ids(&[&third, &second]));
+}
+
+async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    // The session of `API` is called `NOW` later, and another one gets the name it had.
+    const NOW: &str = "worker@kp/0.19/api";
+    let other = || Writer::Session { id: "other".into() };
+    let received = message(1, MAIN, API, None);
+    let sent = Message {
+        by: writer(API),
+        ..message(2, NOW, MAIN, None)
+    };
+    let to_the_other = Message {
+        holder: Holder::from(&other()),
+        ..message(3, MAIN, API, None)
+    };
+    let from_the_other = Message {
+        by: other(),
+        ..message(4, API, ME, None)
+    };
+    keep(store, &[&received, &sent, &to_the_other, &from_the_other]).await;
+
+    let ids = |messages: &[&Message]| -> Vec<SafehouseId> {
+        messages.iter().map(|it| it.safehouse.clone()).collect()
+    };
+    let of = |of: MailOf| ListFilter { of, ..all_of(ME) };
+    let at = |called: &str, now: Option<Holder>| {
+        of(MailOf::Address {
+            address: address(called),
+            now,
+        })
+    };
+    assert_eq!(listed(store, &all_of(API)).await, ids(&[&sent, &received]));
+    assert_eq!(
+        listed(store, &of(MailOf::Holder(Holder::from(&other())))).await,
+        ids(&[&from_the_other, &to_the_other]),
+        "and nothing of the one that had its address before"
+    );
+    assert_eq!(
+        listed(store, &at(API, None)).await,
+        ids(&[&from_the_other, &to_the_other, &received]),
+        "an address has the mail of everybody who had it"
+    );
+    assert_eq!(
+        listed(store, &at(NOW, Some(holder(API)))).await,
+        ids(&[&sent, &received]),
+        "and all of whoever has it now"
+    );
+
+    let holders = async |called: &str| {
+        let holders = store.holders_at(&address(called)).await;
+        holders.expect("the store looks")
+    };
+    assert_eq!(holders(API).await, [holder(API), Holder::from(&other())]);
+    assert_eq!(holders(NOW).await, [holder(API)]);
+    assert_eq!(holders("nobody@kp/0.19/api").await, []);
 }
 
 #[cfg(test)]
