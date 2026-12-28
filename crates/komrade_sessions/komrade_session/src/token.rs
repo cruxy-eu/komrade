@@ -130,7 +130,14 @@ mod tests {
 
     #[test]
     fn a_token_holds_while_its_own_session_has_a_record() {
-        let session = |id: &str| Session::builder().id(id).path("/work").build();
+        let session = |id: &str| {
+            Session::builder()
+                .id(id)
+                .path("/work")
+                .branch("")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
+                .build()
+        };
         let (its, of_another) = (session("a1b2c3d4"), session("b1b2c3d4"));
         let token = KEY.token_of(&its.id);
 

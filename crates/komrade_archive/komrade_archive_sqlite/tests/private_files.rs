@@ -6,6 +6,7 @@ use std::path::Path;
 
 use komrade_archive_sqlite::{NoFormerFiles, SqliteArchive};
 use komrade_session::{SessionStores, TokenKey, TokenKeyStore};
+use rustix::fs::Mode;
 use turso::Builder;
 
 fn mode(file: &Path) -> u32 {
@@ -55,6 +56,8 @@ async fn left_at(database: &Path) {
 
 #[tokio::test]
 async fn a_new_archive_is_for_me_alone_with_its_log_and_its_directory_is_left() {
+    // Under the umask of some machines every new file is for me alone, whoever makes it.
+    rustix::process::umask(Mode::from_raw_mode(0o022));
     let data = tempfile::tempdir().unwrap();
     fs::set_permissions(data.path(), Permissions::from_mode(0o755)).unwrap();
     let database = data.path().join("archive.db");
@@ -121,6 +124,7 @@ async fn a_database_of_before_is_for_me_alone_once_it_is_moved() {
     keep_a_key(&archive).await;
 
     assert!(!former.exists());
+    assert_ne!(fs::read_dir(&backups).unwrap().count(), 0, "it was copied");
     assert_eq!(open_to_others(data.path()), Vec::<String>::new());
     assert_eq!(open_to_others(&backups), Vec::<String>::new());
 }
