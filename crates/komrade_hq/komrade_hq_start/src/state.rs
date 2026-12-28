@@ -658,6 +658,12 @@ impl Dialog {
         self.current_one()?.item()
     }
 
+    /// Whether what is filled in is anything to ask about: not when the field is empty.
+    fn wants_a_proposal(&self) -> bool {
+        let form = self.form.as_ref();
+        form.is_some_and(|form| matches!(form.proposal(), Ok(Some(_))))
+    }
+
     fn drop_proposals(&mut self, events: &mut Vec<StartEvent>) {
         let dropped = self.asked_proposals.take();
         events.extend(dropped.map(|_| StartEvent::ProposalsDropped));
@@ -1073,6 +1079,11 @@ impl StartState {
         });
         if needs_branches {
             self.ask_branches(Duration::ZERO, events);
+        }
+        if let Some(dialog) = &mut self.dialog
+            && !dialog.wants_a_proposal()
+        {
+            dialog.drop_proposals(events);
         }
         let propose = self.dialog.as_ref().and_then(|dialog| {
             let form = dialog.form.as_ref()?;

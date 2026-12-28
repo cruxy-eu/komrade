@@ -914,6 +914,23 @@ fn a_dialog_that_i_close_asks_nothing_any_more() {
 }
 
 #[test]
+fn a_field_that_i_empty_asks_nothing_any_more_and_the_same_words_are_asked_about_again() {
+    for text in ["#12", "login"] {
+        let mut start = without_proposals();
+        let mut waits = typed(&mut start, text);
+        if text == "login" {
+            waits = answer_from_the_fixtures(&mut start, &waits);
+        }
+        let (_, propose) = asked(&waits);
+        assert_eq!(propose.ask, AskForge::IfOn);
+
+        assert_eq!(typed(&mut start, ""), [StartEvent::ProposalsDropped]);
+        assert_eq!(typed(&mut start, " "), [], "it is dropped once");
+        assert_eq!(asked(&typed(&mut start, text)).1, propose);
+    }
+}
+
+#[test]
 fn what_i_create_while_a_forge_is_asked_is_what_i_saw() {
     let mut start = without_proposals();
     let at_once = typed(&mut start, "login");

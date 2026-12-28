@@ -715,7 +715,7 @@ The cases in which it is something else:
   - The words may be in any order, in any case, and a part of a word counts.
     GitHub itself finds whole words alone, so a word that I am still typing finds only what is known.
   - Fewer than three characters are looked for in no title.
-  - The forge is not asked any more when I close the dialog or make the workspace before that.
+  - The forge is not asked any more when I empty the field, close the dialog or make the workspace before that.
   - The forge is not asked when two workspaces have the words, as the list is full then, and not for more words when it said everything it has for fewer.
   - What I see of a forge that is switched off or does not answer is what komrade knew, with as of when, and nothing else is said of it.
   - Its answer takes no line away that I went to with `↑` and `↓` or a click.
