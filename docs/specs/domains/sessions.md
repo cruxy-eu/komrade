@@ -49,6 +49,7 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
 - **A workspace has a main session**: the one its dispatch started, or else the first one that an agent ran in, unless I name another.
   It takes the mail addressed to the workspace.
   `sessions` holds which one it is, on the machine of the workspace.
+  Today it is always the one that was started first, of those that an agent ran in.
 - **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
 
 How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
@@ -486,9 +487,7 @@ Invariants:
 | The roll-up of a workspace | It is worked out from the statuses of its sessions each time, by the inbox. |
 | A tmux session that komrade did not start | It is not komrade's: it is listed, and nothing is kept of it. |
 
-## Decided and open
-
-Decided:
+## Decided
 
 - A session is a terminal, and an agent is what may run in it.
 - `sessions` is a feature of its own, next to `workspaces`, and not a part of it.
@@ -496,7 +495,3 @@ Decided:
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
 - Each session is a tmux session of its own, named after its address with the project first: `komrade/fix-inbox/claude`.
-
-Open:
-
-- [To whom mail to a workspace goes.](../open-questions.md#to-whom-mail-to-a-workspace-goes)

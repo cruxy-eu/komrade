@@ -973,7 +973,7 @@ Invariants:
 | **Root** | `Workspace`, in `komrade_workspaces`. |
 | **Identifier** | Its `ProjectName`, its folders, each a `FolderName`, and its `WorkspaceName`. |
 | **Entities** | None. |
-| **Value objects** | Its title and prompt, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and what its first session is started with: an agent CLI, a model and a brief, or nothing. |
+| **Value objects** | Its title and prompt, when it was placed at its address, which tells it from the next one there, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and what its first session is started with: an agent CLI, a model and a brief, or nothing. |
 | **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a project, save one, remove one. |
 
 Invariants:

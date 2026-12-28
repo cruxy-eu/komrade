@@ -83,7 +83,7 @@ There is no heartbeat, because silence never proves anything: see [supervision](
 
 ## Mailbox
 
-A mailbox holds the mail of one holder, a session or me: what they received, and whether each message was read.
+A mailbox holds the mail of one holder, a session, a workspace or me: what they received, and whether each message was read.
 Each has one, and an address is what they are called now.
 
 | Address | Its mailbox lives on | Written by |
@@ -111,6 +111,21 @@ Each has one, and an address is what they are called now.
 - **A session with no agent keeps its mail.**
   The mail waits until an agent starts there, and the agent is told at its start.
   Nothing is ever typed into my own shell.
+
+### The mail of a workspace
+
+- **Its [main session](sessions.md#session) reads it**, with its own mail, in one `check`, and answers it as itself.
+  Nobody else in the workspace does.
+- **It waits while no agent ran there yet**, and the first session with one gets it.
+- **When another session becomes the main one, that one reads it from then on.**
+  What the one before was handed counts as read.
+  It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
+- **A mailbox belongs to its workspace, and not to the address of it.**
+  A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
+- **When the workspace ends, nobody but me reads what is left.**
+  Mail to it is refused from then on, and a question that it asked waits for nobody.
+- **When its record cannot be read, its mail is not known now.**
+  Its main session is told so, and is handed its own mail all the same.
 
 ## Safehouse
 
@@ -377,7 +392,7 @@ Nothing is ever removed.
 | | |
 |---|---|
 | **Root** | `Mailbox` |
-| **Identifier** | Its `Holder`, on the daemon that keeps it: me, or a session by its ID. |
+| **Identifier** | Its `Holder`, on the daemon that keeps it: me, a session by its ID, or a workspace by its address and when it was placed. |
 | **Entities** | An `Entry` for each message to it with which something is left to do: it is unread, or it is a question that nobody answered. |
 | **Value objects** | `Holder`, `MessageId`, `SafehouseId`, whether an entry is read, what it wants (nothing, an action, an answer), its position among all that the daemon kept, and what the last eight `check` requests were handed. |
 
@@ -419,18 +434,18 @@ Invariants:
 
 ## What is built
 
-Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
+Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list` and `show`.
 [Step B2](../plan.md#b2-mail) says what comes next.
 
 | Part | Today |
 |---|---|
-| `send` | A note, a question or an escalation, to a session or to me, in a new safehouse or in one that the sender is in. |
+| `send` | A note, a question or an escalation, to a session, to a workspace or to me, in a new safehouse or in one that the sender is in. |
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
-| Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
+| Mail to a workspace | Whole: its main session gets it. That is the first session with an agent; I cannot name another yet. |
 | `reply` | Whole. |
 | `ask` | It sends the question. Waiting for the answer is not there. |
 | `mark` | Not there. |

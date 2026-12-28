@@ -236,15 +236,6 @@ Until then nothing is named.
 
 A hub that is lost for good is another matter: its factory is declared again on another machine, and what its machines still run is adopted there.
 
-#### To whom mail to a workspace goes
-
-`komrade/fix-inbox` is an address.
-
-**Recommendation: its main session**: the one its dispatch started, or the first that an agent ran in.
-One question then gets one answer.
-Every agent of the workspace is the other reading, and a group is what it would be called.
-See [addresses](architecture/addresses.md#what-an-address-reaches).
-
 ### About review
 
 These are from the first plan, and belong to [the review track](plan.md#the-review-track).
