@@ -10,9 +10,10 @@ use super::{
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Kind, Message, Writer};
+use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer};
 use crate::requests::{
-    Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, Then, WaitsForMain,
+    Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
+    Then, WaitsForMain,
 };
 use crate::text::{RequestId, printed};
 
@@ -122,13 +123,47 @@ pub(super) enum Again {
 
 impl WalkieTalkie {
     pub(super) fn hand_over(&self, checking: Checking, mailboxes: Mailboxes) -> Step {
-        let (ids, again) = match mailboxes.own.handed_to(&checking.check.request) {
-            Some(handed) => (handed.messages.clone(), Again::Before),
-            None => {
-                let unread = mailboxes.unread().into_iter().cloned();
-                (unread.collect(), Again::New)
+        if let Some(handed) = mailboxes.own.handed_to(&checking.check.request) {
+            let ids = handed.messages.clone();
+            return self.hand_over_these(checking, mailboxes, ids, Again::Before);
+        }
+        match &checking.check.sought {
+            Sought::Unread => {
+                let unread = mailboxes.unread().into_iter().cloned().collect();
+                self.hand_over_these(checking, mailboxes, unread, Again::New)
             }
-        };
+            Sought::AnswersTo(question) => {
+                let wanted = safehouse_of(question, &checking.by);
+                let stage = Stage::ToHandOverAnswers {
+                    question: question.clone(),
+                    checking,
+                    mailboxes,
+                };
+                Step::Load(Box::new(stage), wanted)
+            }
+        }
+    }
+
+    pub(super) fn hand_over_answers(
+        &self,
+        question: &MessageId,
+        checking: Checking,
+        mailboxes: Mailboxes,
+        safehouse: Option<&Safehouse>,
+    ) -> Step {
+        match answers_to(question, &checking.by, safehouse) {
+            Ok(answers) => self.hand_over_these(checking, mailboxes, answers, Again::New),
+            Err(refused) => Step::done(Answer::Checked(Err(refused))),
+        }
+    }
+
+    fn hand_over_these(
+        &self,
+        checking: Checking,
+        mailboxes: Mailboxes,
+        ids: Vec<MessageId>,
+        again: Again,
+    ) -> Step {
         let handing = Handing {
             again,
             taken: 0,
@@ -253,22 +288,28 @@ impl WalkieTalkie {
     }
 }
 
-pub(super) fn begin_check(
-    actor: Actor,
+/// Whoever looks at their mail.
+struct Looks {
+    address: Address,
+    by: Writer,
+    holders: Vec<Holder>,
+    /// As in [`Checking`].
+    workspace_not_known: Option<String>,
+    /// As in [`Checking`]. It is none of the `holders`.
+    without_main: Option<Holder>,
+}
+
+fn looks(
+    actor: &Actor,
     addresses: Result<AddressBook, AddressesError>,
-    check: CheckMail,
-) -> Step {
-    let refused = |error| Step::done(Answer::Checked(Err(error)));
-    let address = match address_of(&actor, &addresses) {
-        Ok(address) => address,
-        Err(NoSender::NoAddress) => return refused(CheckError::NoAddress),
-        Err(NoSender::AddressesNotKnown { reason }) => {
-            return refused(CheckError::AddressesNotKnown { reason });
-        }
-    };
-    let by = writer(&actor);
+) -> Result<Looks, CheckError> {
+    let address = address_of(actor, &addresses).map_err(|error| match error {
+        NoSender::NoAddress => CheckError::NoAddress,
+        NoSender::AddressesNotKnown { reason } => CheckError::AddressesNotKnown { reason },
+    })?;
+    let by = writer(actor);
     // A session proves its own address, so it has its own mail whatever else is not known.
-    let (mut holders, workspace_not_known, without_main) = match addresses {
+    let (holders, workspace_not_known, without_main) = match addresses {
         Ok(addresses) => {
             let reads = addresses.read_by(&by);
             match addresses.without_main(&actor) {
@@ -277,6 +318,30 @@ pub(super) fn begin_check(
             }
         }
         Err(error) => (vec![Holder::from(&by)], Some(error.reason), None),
+    };
+    Ok(Looks {
+        address,
+        by,
+        holders,
+        workspace_not_known,
+        without_main,
+    })
+}
+
+pub(super) fn begin_check(
+    actor: Actor,
+    addresses: Result<AddressBook, AddressesError>,
+    check: CheckMail,
+) -> Step {
+    let Looks {
+        address,
+        by,
+        mut holders,
+        workspace_not_known,
+        without_main,
+    } = match looks(&actor, addresses) {
+        Ok(looks) => looks,
+        Err(refused) => return Step::done(Answer::Checked(Err(refused))),
     };
     holders.extend(without_main.clone());
     let checking = Checking {
@@ -289,6 +354,84 @@ pub(super) fn begin_check(
     };
     let of = MailOf::Holders(holders);
     Step::Load(Box::new(Stage::ToCheck(checking)), Wanted::Mailboxes { of })
+}
+
+pub(super) fn begin_look(
+    actor: Actor,
+    addresses: Result<AddressBook, AddressesError>,
+    sought: Sought,
+) -> Step {
+    let Looks { by, holders, .. } = match looks(&actor, addresses) {
+        Ok(looks) => looks,
+        Err(refused) => return Step::done(Answer::LookedFor(Err(refused))),
+    };
+    match sought {
+        Sought::Unread => {
+            let of = MailOf::Holders(holders);
+            Step::Load(Box::new(Stage::ToLook), Wanted::Mailboxes { of })
+        }
+        Sought::AnswersTo(question) => {
+            let wanted = safehouse_of(&question, &by);
+            Step::Load(Box::new(Stage::ToLookForAnswers { question, by }), wanted)
+        }
+    }
+}
+
+/// Whether something is unread in the mailboxes that were `loaded`, their own first. A damaged one of the workspace
+/// brings nothing, and a check says that of it.
+pub(super) fn looked(loaded: &[LoadedMailbox]) -> Result<Arrived, CheckError> {
+    if let Some(LoadedMailbox::Unreadable { reason, .. }) = loaded.first() {
+        return Err(CheckError::NotRead {
+            reason: reason.clone(),
+        });
+    }
+    let has_unread = |it: &LoadedMailbox| match it {
+        LoadedMailbox::Read(mailbox) => mailbox.unread().next().is_some(),
+        LoadedMailbox::Unreadable { .. } => false,
+    };
+    Ok(match loaded.iter().any(has_unread) {
+        true => Arrived::Yes,
+        false => Arrived::NotYet,
+    })
+}
+
+pub(super) fn looked_for_answers(
+    question: &MessageId,
+    by: &Writer,
+    safehouse: Option<&Safehouse>,
+) -> Result<Arrived, CheckError> {
+    let answers = answers_to(question, by, safehouse)?;
+    Ok(match answers.is_empty() {
+        true => Arrived::NotYet,
+        false => Arrived::Yes,
+    })
+}
+
+/// The safehouse of a question that `by` asked.
+fn safehouse_of(question: &MessageId, by: &Writer) -> Wanted {
+    Wanted::Safehouse {
+        named: Reference::Message(question.clone()),
+        reader: Reader::These(vec![Holder::from(by)]),
+    }
+}
+
+/// The answers that `safehouse` has to a question that `by` asked, the first one first.
+fn answers_to(
+    question: &MessageId,
+    by: &Writer,
+    safehouse: Option<&Safehouse>,
+) -> Result<Vec<MessageId>, CheckError> {
+    let asked = safehouse.filter(|it| {
+        it.message(question)
+            .is_some_and(|it| it.by == *by && matches!(it.kind, Kind::Question { .. }))
+    });
+    let asked = asked.ok_or_else(|| CheckError::NoSuchQuestion {
+        question: question.clone(),
+    })?;
+    let answers = asked.messages().filter(|it| {
+        matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
+    });
+    Ok(answers.map(|it| it.id.clone()).collect())
 }
 
 /// As many characters as a message takes at most in what is printed of a check.

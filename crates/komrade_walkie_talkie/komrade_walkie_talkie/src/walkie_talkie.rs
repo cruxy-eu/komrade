@@ -20,7 +20,7 @@ use crate::requests::{
     SendError, Sent,
 };
 use crate::text::RequestId;
-use checking::{Checking, Handing, Mailboxes, begin_check};
+use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_answers};
 use listing::{Left, Listing, begin_read, list, listed, read};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
 use sending::{
@@ -231,6 +231,16 @@ enum Stage {
         mine: Mine,
     },
     ToCheck(Checking),
+    ToHandOverAnswers {
+        question: MessageId,
+        checking: Checking,
+        mailboxes: Mailboxes,
+    },
+    ToLook,
+    ToLookForAnswers {
+        question: MessageId,
+        by: Writer,
+    },
     ToHandOver {
         checking: Checking,
         mailboxes: Mailboxes,
@@ -398,6 +408,7 @@ impl WalkieTalkie {
                 addresses,
             }),
             Request::Check(check) => begin_check(actor, addresses, check),
+            Request::LookFor(sought) => begin_look(actor, addresses, sought),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Mine => begin_mine(addresses),
@@ -422,6 +433,21 @@ impl WalkieTalkie {
                     Ok(mailboxes) => self.hand_over(checking, mailboxes),
                     Err(error) => Step::done(Answer::Checked(Err(error))),
                 }
+            }
+            (
+                Stage::ToHandOverAnswers {
+                    question,
+                    checking,
+                    mailboxes,
+                },
+                Loaded::Safehouse(safehouse),
+            ) => self.hand_over_answers(&question, checking, mailboxes, safehouse.as_deref()),
+            (Stage::ToLook, Loaded::Mailboxes(mailboxes)) => {
+                Step::done(Answer::LookedFor(looked(&mailboxes)))
+            }
+            (Stage::ToLookForAnswers { question, by }, Loaded::Safehouse(safehouse)) => {
+                let looked = looked_for_answers(&question, &by, safehouse.as_deref());
+                Step::done(Answer::LookedFor(looked))
             }
             (
                 Stage::ToHandOver {
@@ -573,8 +599,12 @@ impl Stage {
             Self::KeepSent { request, .. } => {
                 Answer::Sent(Err(SendError::NotKept { request, reason }))
             }
-            Self::ToCheck(_) | Self::ToHandOver { .. } | Self::KeepRead { .. } => {
-                Answer::Checked(Err(CheckError::NotRead { reason }))
+            Self::ToCheck(_)
+            | Self::ToHandOverAnswers { .. }
+            | Self::ToHandOver { .. }
+            | Self::KeepRead { .. } => Answer::Checked(Err(CheckError::NotRead { reason })),
+            Self::ToLook | Self::ToLookForAnswers { .. } => {
+                Answer::LookedFor(Err(CheckError::NotRead { reason }))
             }
             Self::ToList(_) | Self::List { .. } => {
                 Answer::Listed(Err(ListError::NotRead { reason }))

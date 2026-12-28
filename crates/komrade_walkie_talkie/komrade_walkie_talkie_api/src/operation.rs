@@ -15,6 +15,7 @@ pub enum WalkieTalkieOperation {
     Ask(Ask),
     Reply(Reply),
     Check(Check),
+    WaitForMail(WaitForMail),
     Safehouses(ListSafehouses),
     Read(Read),
 }
@@ -25,6 +26,7 @@ impl AnyOperation for WalkieTalkieOperation {
         Ask::NAME,
         Reply::NAME,
         Check::NAME,
+        WaitForMail::NAME,
         ListSafehouses::NAME,
         Read::NAME,
     ];
@@ -286,6 +288,9 @@ pub enum Ended {
 pub struct Check {
     /// Made by the client for one check. The same one again has the same messages.
     pub request: String,
+    /// The question of whoever asks whose answers alone are handed over, also when they were read before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_to: Option<MessageId>,
     pub then: Then,
     /// How much text the reader takes. At least one message is handed over.
     pub characters: usize,
@@ -409,10 +414,39 @@ pub enum Writer {
     Unknown,
 }
 
+/// `wait-for-mail`: waits until there is mail for whoever asks, and changes nothing: a [`Check`] hands it over.
+///
+/// `{ "operation": "wait-for-mail", "answer_to": "msg-7f3a9c-820" }`
+///
+/// It is answered once there is some, or with none after 20 seconds, which is sooner than a client gives up. Whoever
+/// waits longer asks again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitForMail {
+    /// The question of whoever asks whose answer is waited for. Without it, anything unread is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_to: Option<MessageId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waited {
+    /// Whether it is there.
+    pub arrived: bool,
+}
+
+impl Operation for WaitForMail {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "wait-for-mail";
+    type Answer = Waited;
+    type Error = CheckError;
+}
+
 /// Why no mail was handed over. That is never the same as there being none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum CheckError {
+    /// Also when somebody else asked it.
+    #[error("you asked no question `{question}`")]
+    NoSuchQuestion { question: MessageId },
     #[error("this session is in no workspace, so it has no address and gets no mail")]
     NoAddress,
     #[error("the ID of the request cannot be one: {reason}")]

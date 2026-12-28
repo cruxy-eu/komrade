@@ -161,6 +161,7 @@ mod tests {
             send("dev").await;
             let check = Check {
                 request: "check-main".to_owned(),
+                answer_to: None,
                 then: Then::MarkRead,
                 characters: 24_000,
             };

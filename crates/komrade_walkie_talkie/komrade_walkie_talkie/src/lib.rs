@@ -32,10 +32,10 @@ pub use message::{
     SafehouseError, Says, Writer,
 };
 pub use requests::{
-    Actor, Answer, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage, ListError,
-    ListSafehouses, ListedSafehouse, ListedSafehouses, MessageReference, MyMail, MyMailError, Only,
-    Reaches, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage,
-    Sent, Then, WaitsForMain, Whose,
+    Actor, Answer, Arrived, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage,
+    ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, MessageReference, MyMail,
+    MyMailError, Only, Reaches, ReadError, ReadSafehouse, Reference, ReplyToMessage, Request,
+    SendError, SendMessage, Sent, Sought, Then, WaitsForMain, Whose,
 };
 pub use text::{
     Body, BodyError, Options, OptionsError, Question, QuestionError, ReplyBody, ReplyBodyError,
