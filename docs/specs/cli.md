@@ -40,7 +40,7 @@ In my own shell neither is set, also in a session, and a command there is mine.
 komrade never hands them on to a [tmux server that it starts](architecture/fleet.md#the-seam).
 The one exception is a server that an agent started itself, by typing `tmux`: its shells have the variables of that agent, and ask as it.
 
-*Built today*: `komrade whoami` alone looks at them.
+*Built today*: `komrade whoami` and `komrade radio` look at them.
 Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
 
 | Command | Does |

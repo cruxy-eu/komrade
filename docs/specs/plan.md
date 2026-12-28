@@ -784,6 +784,7 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it. An agent CLI without hooks gets one line typed into its terminal when it is idle.
 - A session with no agent keeps its mail.
+- What [the skill](architecture/agents.md#the-skill) says of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
 - A question to a workspace that its main session was handed, and that this session ended without answering, is handed to the next main session.
   Until then only a list shows it.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
