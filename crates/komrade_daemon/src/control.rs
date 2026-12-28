@@ -962,61 +962,27 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_sessions_are_served_next_to_the_paths_of_todays_api_under_the_same_name() {
+    async fn a_session_is_opened_over_the_routes_of_the_control_plane() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
         use tower::ServiceExt;
 
         let control = Control::default().with_sessions(Opening).unwrap();
-        let (control, _streams) = control.into_router();
-        // The paths of `komrade-api-server` under `/api/sessions`, which the session picker and the CLI use.
-        let today = Router::new()
-            .route("/api/sessions", axum::routing::get(|| async { "listed" }))
-            .route(
-                "/api/sessions/{id}",
-                axum::routing::delete(|| async { "removed" }),
-            )
-            .route(
-                "/api/sessions/{id}/open",
-                axum::routing::post(|| async { "opened" }),
-            );
-        let router = today.merge(control);
-        let answer = |request: Request<Body>| {
-            let router = router.clone();
-            async move { router.oneshot(request).await.unwrap() }
-        };
+        let (router, _streams) = control.into_router();
+        let request = Request::post("/api/sessions/operations")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{ "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }"#,
+            ))
+            .unwrap();
 
-        let open = answer(
-            Request::post("/api/sessions/operations")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    r#"{ "operation": "open-terminal", "of": { "kind": "session", "id": "a1b2c3d4" } }"#,
-                ))
-                .unwrap(),
-        )
-        .await;
-        let listed = answer(Request::get("/api/sessions").body(Body::empty()).unwrap()).await;
-        let removed = answer(
-            Request::delete("/api/sessions/a1b2c3d4")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        let opened = answer(
-            Request::post("/api/sessions/a1b2c3d4/open")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
+        let open = router.oneshot(request).await.unwrap();
 
         assert_eq!(open.status(), StatusCode::OK);
         let body = axum::body::to_bytes(open.into_body(), usize::MAX)
             .await
             .unwrap();
         assert_eq!(&body[..], br#""shown""#);
-        for today in [listed, removed, opened] {
-            assert_eq!(today.status(), StatusCode::OK);
-        }
     }
 
     /// The fleet of `laptop`, in memory: its first start makes a directory with no project.

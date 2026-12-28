@@ -210,6 +210,8 @@ mod tests {
             ("GET /api/review/stream", ""),
             ("POST /api/workspaces/operations", "{}"),
             ("GET /api/workspaces/stream", ""),
+            ("POST /api/sessions/operations", "{}"),
+            ("GET /api/sessions/stream", ""),
             ("GET /api/sessions/subjects/terminal/bytes?id=a1b2c3d4", ""),
             ("GET /api/machines", ""),
             ("POST /api/machines", "{}"),
@@ -219,8 +221,15 @@ mod tests {
         ] {
             assert_eq!(over_tcp(request, body).await, 404, "{request}");
         }
-        // Today's API has `DELETE /api/sessions/{id}`, so the paths of this feature exist without what it serves.
-        assert_eq!(over_tcp("POST /api/sessions/operations", "{}").await, 405);
-        assert_eq!(over_tcp("GET /api/sessions/stream", "").await, 405);
+        // What the old API served of the sessions is gone, on the socket too.
+        for request in [
+            "GET /api/sessions",
+            "POST /api/sessions/a1b2c3d4/open",
+            "DELETE /api/sessions/a1b2c3d4",
+            "GET /api/events",
+        ] {
+            assert_eq!(over_tcp(request, "").await, 404, "{request}");
+            assert_eq!(on_the_socket(request, "").await, 404, "{request}");
+        }
     }
 }

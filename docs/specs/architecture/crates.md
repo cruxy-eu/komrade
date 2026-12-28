@@ -291,7 +291,7 @@ In `crates/komrade_sessions/`, with `komrade_agents` next to it in `crates/komra
 See [sessions](../domains/sessions.md) and [agents, hooks and status](agents.md).
 
 The three crates of the feature exist, and hold the one operation that HQ needs today: opening a session.
-They stand next to `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, and hold no live state and no event yet.
+They stand next to `komrade-api-spec` and `komrade-api-server`, and hold no live state and no event yet.
 They grow into the feature of the target, and do not leave.
 
 The crates under them are cut as the [sans-IO guideline](../guidelines/sans-io.md) asks, since [step A4b](../plan.md#a4b-sessions-the-core): the decisions are in the sans-IO core `komrade_session`, the terminal runtime in `komrade_machine`, and the records in [the archive](#the-archive-context), which took over the files of `komrade_session_files`.
@@ -482,7 +482,7 @@ They keep their names until the plan removes them, in the step named.
 
 | Crate | Goes to | Step |
 |---|---|---|
-| `komrade-api-spec`, `komrade-api-server`, `komrade-api-client` | The control plane. Since [A6](../plan.md#a6-the-clients) nothing is there but the issues of the old factory, and `komrade-api-client` has no user. `GET /api/health` stays, in `komrade_daemon`. | [D6](../plan.md#d6-the-old-factory-leaves) |
+| `komrade-api-spec`, `komrade-api-server` | The control plane. Since [A6](../plan.md#a6-the-clients) nothing is there but the health, and the issues and the workflow of the old factory, and `komrade-api-client` is gone. `GET /api/health` stays, in `komrade_daemon`. | [D6](../plan.md#d6-the-old-factory-leaves) |
 | `komrade-net`, `komrade-protocol` | `komrade_mesh`, `komrade_mesh_protocol`. | [F1](../plan.md#f1-one-trust-list) |
 | `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent`, `komrade-store-sqlite` | `komrade_orchestration` and `komrade_komrades`: issues and workflows are redone as tasks and dispatches, and agent definitions are gone. | [D6](../plan.md#d6-the-old-factory-leaves) |
 

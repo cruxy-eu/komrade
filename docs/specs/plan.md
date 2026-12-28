@@ -331,7 +331,7 @@ Delivers:
   With it go the git parts of `komrade_machine` that only it and the picker used: the cache of worktrees, removing a worktree or a clone that has no session, and bringing a branch up to its remote after a merge.
   Its `BuildDirs` leaves too: the workspaces [measure and clean the build directories](domains/workspaces.md#build-directories).
   Once [`[projects]` goes](#projects-leaves), a worktree outside every factory may disappear from the clients.
-  `komrade-api-spec`, `komrade-api-server` and `komrade-api-client` keep `GET /api/health` and the issues and the workflow of the old factory, until [step D6](#d6-the-old-factory-leaves).
+  `komrade-api-spec` and `komrade-api-server` keep `GET /api/health` and the issues and the workflow of the old factory, until [step D6](#d6-the-old-factory-leaves).
   `komrade start` starts a workspace from here on, and an issue is started over `POST /api/issues/start`.
   `komrade_machine` and `komrade_session` stay.
 
@@ -369,13 +369,17 @@ Built so far, of the picker, in place of `komrade-session-picker`:
 - `m` says that merging is not there, until [step 26](#26-merging-through-a-forge).
 - The overview is gone, with its routes, the cache of pull requests over `gh`, and what only it and the picker used in `komrade_machine`.
 
+Built so far, of the old HTTP API:
+
+- `/api/sessions` and `/api/events` are gone, from the socket and from the TCP listener, and so is the crate `komrade-api-client`.
+  What is left is the health, the issues and the workflow.
+
 Built so far, of the CLI of workspaces and sessions:
 
 - [`komrade workspace start`](cli.md#workspaces), and `komrade start` for short, over `propose-workspace` and `start-workspace`.
   It starts the best of what was proposed, and nothing when that is no new workspace.
   Its first session is a terminal: `--agent` and `--model` come with [step B1](#b1-hooks-and-status), and `--label` with labels on machines.
 - `komrade start` made an issue of the old factory, with a `--description`, and no command does that any more.
-  Nothing in the workspace uses `komrade-api-client` since.
 - `komrade workspace show` and `open`.
 - [`rename-workspace`](architecture/control-plane.md#the-operations-of-workspaces), which changes the title of a workspace alone, with `komrade workspace rename` over it.
   `komrade workspace list` shows a title that is not the name; HQ and the picker show the name.
@@ -857,7 +861,7 @@ Depends on: D2 and [step 23](#23-reviews) of the review track, which depends on 
 
 Delivers:
 
-- `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, which served nothing else but the health since [step A6](#a6-the-clients).
+- `komrade-factory`, `komrade-orchestrator`, `komrade-issue`, `komrade-workflow`, `komrade-counter`, `komrade-agent` and `komrade-store-sqlite` are removed, with `--orchestrator`, `/api/issues`, and `komrade-api-spec` and `komrade-api-server`, which served nothing else but the health since [step A6](#a6-the-clients).
   `komrade_daemon` serves `GET /api/health` itself from then on.
 - The last git parts of `komrade_machine` are deleted: making a worktree for a session, and removing it with the session, which the old factory still does until here.
 - `start-session-in-worktree` and `end-session-with-worktree` are removed, with their errors, and with what the daemon does for them.

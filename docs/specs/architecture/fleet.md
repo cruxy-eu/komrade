@@ -46,7 +46,7 @@ There is one per machine and per user, so two users on one machine run two daemo
 
 - **Only the socket and the mesh prove who asks.**
   No feature is mounted on the TCP port.
-  Today the issues and the sessions of the old API are still served there, next to health, until [the old factory leaves](../plan.md#d6-the-old-factory-leaves).
+  Today the issues and the workflow of the old factory are still served there, next to health, until [the old factory leaves](../plan.md#d6-the-old-factory-leaves).
 - **`GET /api/health` is for whoever watches the daemon from outside**, such as a script or a monitor, and the socket serves it too.
   It only reads, and asking it is no activity.
   Komrade's own clients take the health from [the control plane](control-plane.md#the-health-of-the-daemon).

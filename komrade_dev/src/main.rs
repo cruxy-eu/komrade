@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 use komrade_control_server::ControlServerConfiguration;
-use komrade_daemon::{Control, CoreIssues, EventBus, Nudge, ServeOpts};
+use komrade_daemon::{Control, CoreIssues, Nudge, ServeOpts};
 use komrade_dirs::KomradeDirs;
 use komrade_events::MemoryBus;
 
@@ -42,12 +42,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
     // Dev data lives in an in-memory store, created fresh on every start.
-    let events = EventBus::new();
     let store = komrade_store_sqlite::SqliteStore::open_at(":memory:").await?;
     // No reconcile loop runs in dev, so nudges go nowhere.
-    let issues = CoreIssues::new(store, events.clone(), Nudge::new());
+    let issues = CoreIssues::new(store, Nudge::new());
     seed_issues(&issues).await;
-    let ops = Arc::new(DevServer::new(events, issues));
+    let ops = Arc::new(DevServer::new(issues));
 
     let archive = DevArchive::with(fleet::directory(), workspaces::kept());
     let workspaces = DevWorkspaces::seeded(archive.clone());
@@ -61,7 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?
     .with_fleet(DevFleet::seeded(archive), bus.clone())
     .await?
-    .with_sessions(DevSessions::seeded(dev::seeded_sessions()))?
+    .with_sessions(DevSessions::seeded())?
     .with_workspaces_and(workspaces, outside, bus)
     .await?;
 

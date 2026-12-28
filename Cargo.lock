@@ -6041,39 +6041,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade-api-client"
-version = "0.1.0"
-dependencies = [
- "axum",
- "komrade-api-spec",
- "reqwest 0.12.28",
- "serde",
- "tempfile",
- "thiserror 2.0.17",
- "tokio",
-]
-
-[[package]]
 name = "komrade-api-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "futures",
  "komrade-api-spec",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
  "tokio",
- "tokio-stream",
  "tower",
- "tracing",
 ]
 
 [[package]]
 name = "komrade-api-spec"
 version = "0.1.0"
 dependencies = [
- "komrade_kernel",
  "serde",
  "serde_json",
  "thiserror 2.0.17",

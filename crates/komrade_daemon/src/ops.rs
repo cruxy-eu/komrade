@@ -5,26 +5,21 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use kibernetika_controller_runtime::Nudge;
-use komrade_api_server::{IssuesOps, ServerError, ServerOps, SessionsOps, WorkflowOps};
-use komrade_api_spec::{self as wire, CreateIssueRequest, Event, IssueSummary, SessionSummary};
-use komrade_factory::{Command, Dispatcher};
+use komrade_api_server::{IssuesOps, ServerError, ServerOps, WorkflowOps};
+use komrade_api_spec::{self as wire, CreateIssueRequest, IssueSummary};
+use komrade_factory::{Command, Dispatcher, EventSink, UseCaseEvent};
 use komrade_issue::{DeleteOptions, IssueRepository};
-use komrade_machine::{
-    Caller, Client, ListSessionsOpts, OpenMode, OpenSessionOpts, RemoveSessionOpts, SessionEntry,
-    SessionOnMachine,
-};
+use komrade_machine::Client;
 use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use komrade_workspaces::Checkouts;
-use tokio::sync::broadcast;
 
 use crate::MachineContext;
 use crate::agents::AgentDirs;
 use crate::checkouts::{CheckoutReporter, sessions_of};
 use crate::convert::{self, issue_summary};
 use crate::error::IntoServerError;
-use crate::events::{EventBus, EventBusSink};
 use crate::health::PollingHealth;
 use crate::machines::LocalMachine;
 use crate::made_worktrees::ClientIn;
@@ -36,11 +31,10 @@ use crate::sessions::MachineSessions;
 /// builds the client, store and agent directories; this type only assembles
 /// them.
 pub struct CoreServer {
-    sessions: CoreSessions,
+    client: Arc<Client<MachineContext>>,
     issues: CoreIssues,
     workflow: CoreWorkflow,
     polling: Arc<Polling>,
-    events: EventBus,
 }
 
 impl CoreServer {
@@ -53,7 +47,6 @@ impl CoreServer {
         agents: AgentDirs,
         polling: PathBuf,
     ) -> (Self, Reconciler, CheckoutReporter) {
-        let events = EventBus::new();
         let nudge = Nudge::new();
         let client = Arc::new(client);
         let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling));
@@ -67,19 +60,15 @@ impl CoreServer {
                     machine: LocalMachine::new(Arc::clone(&client)),
                     agents,
                 },
-                EventBusSink::new(events.clone()),
+                Unheard,
             ),
             nudge: nudge.clone(),
         };
         let server = Self {
-            sessions: CoreSessions {
-                client,
-                events: events.clone(),
-            },
-            issues: CoreIssues::new(store, events.clone(), nudge),
+            client,
+            issues: CoreIssues::new(store, nudge),
             workflow: CoreWorkflow,
             polling,
-            events,
         };
         (server, reconciler, checkouts)
     }
@@ -93,7 +82,7 @@ impl CoreServer {
         client_in: ClientIn<MachineContext>,
         checkouts: K,
     ) -> MachineSessions<MachineContext, K> {
-        MachineSessions::new(Arc::clone(&self.sessions.client), client_in, checkouts)
+        MachineSessions::new(Arc::clone(&self.client), client_in, checkouts)
     }
 
     /// How this daemon is doing and what it polls, as the fleet says it on the control plane.
@@ -108,7 +97,7 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
 /// The reconcile loop over this machine: runs each issue's phase in its
 /// session, driven by a periodic sweep and nudged by board commands.
 pub struct Reconciler {
-    orchestrator: Orchestrator<OrchestratorContext, EventBusSink>,
+    orchestrator: Orchestrator<OrchestratorContext, Unheard>,
     nudge: Nudge,
 }
 
@@ -120,13 +109,8 @@ impl Reconciler {
 }
 
 impl ServerOps for CoreServer {
-    type Sessions = CoreSessions;
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
-
-    fn sessions(&self) -> &CoreSessions {
-        &self.sessions
-    }
 
     fn issues(&self) -> &CoreIssues {
         &self.issues
@@ -147,113 +131,25 @@ impl ServerOps for CoreServer {
     fn github_polling(&self) -> bool {
         self.polling.github()
     }
-
-    fn subscribe(&self) -> broadcast::Receiver<Event> {
-        self.events.subscribe()
-    }
 }
 
-/// Session operations backed by `komrade_machine`.
-pub struct CoreSessions {
-    client: Arc<Client<MachineContext>>,
-    events: EventBus,
-}
+/// Where the events of the old factory go: nothing listens to them.
+struct Unheard;
 
-impl SessionsOps for CoreSessions {
-    // `async fn` can't express the `+ Send` bound the generic handler needs.
-    #[allow(clippy::manual_async_fn)]
-    fn list(&self) -> impl Future<Output = Result<Vec<SessionSummary>, ServerError>> + Send {
-        let client = Arc::clone(&self.client);
-        async move {
-            let entries = client
-                .list_sessions(ListSessionsOpts::default())
-                .await
-                .map_err(IntoServerError::into_server_error)?;
-            Ok(entries.into_iter().map(session_summary).collect())
-        }
-    }
-
-    // `async fn` can't express the `+ Send` bound the generic handler needs.
-    #[allow(clippy::manual_async_fn)]
-    fn open(&self, id: String) -> impl Future<Output = Result<(), ServerError>> + Send {
-        let client = Arc::clone(&self.client);
-        async move {
-            // Opening shells out to tmux (blocking), so run it off the runtime.
-            tokio::task::spawn_blocking(move || {
-                let opts = OpenSessionOpts {
-                    mode: OpenMode::Switch,
-                    focus_terminal: true,
-                };
-                tokio::runtime::Handle::current()
-                    .block_on(client.open_session(&id, opts))
-                    .map(|_| ())
-                    .map_err(IntoServerError::into_server_error)
-            })
-            .await
-            .map_err(IntoServerError::into_server_error)?
-        }
-    }
-
-    #[allow(clippy::manual_async_fn)]
-    fn remove(
-        &self,
-        id: String,
-        force: bool,
-    ) -> impl Future<Output = Result<(), ServerError>> + Send {
-        let client = Arc::clone(&self.client);
-        let events = self.events.clone();
-        async move {
-            let removed_id = id.clone();
-            // remove_session touches git/registry (blocking).
-            tokio::task::spawn_blocking(move || {
-                let opts = RemoveSessionOpts {
-                    force,
-                    caller: Caller::Elsewhere,
-                };
-                tokio::runtime::Handle::current()
-                    .block_on(client.remove_session(&id, opts))
-                    .map(|_| ())
-                    .map_err(IntoServerError::into_server_error)
-            })
-            .await
-            .map_err(IntoServerError::into_server_error)??;
-
-            events.emit(Event::SessionRemoved {
-                id: removed_id.into(),
-            });
-            Ok(())
-        }
-    }
-}
-
-/// Project a core [`SessionEntry`] onto the wire [`SessionSummary`].
-fn session_summary(entry: SessionEntry) -> SessionSummary {
-    let session = entry.session;
-    SessionSummary {
-        id: session.id.clone(),
-        branch: session.branch.clone(),
-        prompt: session.prompt.clone(),
-        created_at: session.created_at.to_rfc3339(),
-        is_stale: session.is_stale(),
-    }
+impl EventSink for Unheard {
+    fn publish(&self, _: UseCaseEvent) {}
 }
 
 /// Issue operations backed by the SQLite store.
 pub struct CoreIssues {
     store: SqliteStore,
-    events: EventBus,
     nudge: Nudge,
 }
 
 impl CoreIssues {
-    /// Build a `CoreIssues` over `store`, emitting on `events` and nudging
-    /// the reconcile loop after every change.
-    pub fn new(store: SqliteStore, events: EventBus, nudge: Nudge) -> Self {
-        Self {
-            store,
-            events,
-            nudge,
-        }
+    /// Build a `CoreIssues` over `store`, nudging the reconcile loop after every change.
+    pub fn new(store: SqliteStore, nudge: Nudge) -> Self {
+        Self { store, nudge }
     }
 }
 
@@ -378,7 +274,7 @@ impl CoreIssues {
                 ProdContext {
                     store: self.store.clone(),
                 },
-                EventBusSink::new(self.events.clone()),
+                Unheard,
             ),
             nudge: self.nudge.clone(),
         }
@@ -387,7 +283,7 @@ impl CoreIssues {
 
 /// Runs board commands, nudging the reconcile loop after each change.
 struct Board {
-    dispatcher: Dispatcher<ProdContext, EventBusSink>,
+    dispatcher: Dispatcher<ProdContext, Unheard>,
     nudge: Nudge,
 }
 

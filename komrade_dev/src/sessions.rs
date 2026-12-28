@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use komrade_api_spec::SessionSummary;
 use komrade_control_server::AttachError;
 use komrade_kernel::{SessionId, WorkspaceAddress};
 use komrade_sessions_api::{
@@ -31,22 +30,27 @@ pub struct DevSessions {
 }
 
 impl DevSessions {
-    pub fn seeded(seeded: Vec<SessionSummary>) -> Self {
-        let mut seeded: Vec<Session> = seeded
-            .into_iter()
-            .map(|summary| Session {
-                place: Place::Free,
-                name: summary.id.to_string(),
-                terminal: summary.id.to_string(),
-                state: TerminalState::Live,
-                directory: format!("/dev/null/{}", summary.id).into(),
-                branch: Some(summary.branch),
-                prompt: Some(summary.prompt),
-                started_at: summary.created_at.parse().unwrap_or(Timestamp::UNIX_EPOCH),
-                id: summary.id,
-            })
-            .collect();
-        seeded.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    pub fn seeded() -> Self {
+        let seeded = vec![
+            seed(
+                "0099aabb",
+                "chore/cleanup",
+                "remove dead code",
+                "2026-06-20T11:00:00Z",
+            ),
+            seed(
+                "a1b2c3d4",
+                "feat/login",
+                "add login form",
+                "2026-06-25T14:32:00Z",
+            ),
+            seed(
+                "e5f6a7b8",
+                "fix/api-timeout",
+                "fix the api timeout",
+                "2026-06-26T09:10:00Z",
+            ),
+        ];
         let by_hand = Terminal {
             name: "notes".to_owned(),
             place: Place::Free,
@@ -73,6 +77,21 @@ impl DevSessions {
 
     fn runs(&self, terminal: &str) -> bool {
         self.by_hand.name == terminal || self.seeded.iter().any(|it| it.terminal == terminal)
+    }
+}
+
+/// A free session that is live, in a directory that is nowhere.
+fn seed(id: &str, branch: &str, prompt: &str, started_at: &str) -> Session {
+    Session {
+        id: SessionId::from(id),
+        place: Place::Free,
+        name: id.to_owned(),
+        terminal: id.to_owned(),
+        state: TerminalState::Live,
+        directory: format!("/dev/null/{id}").into(),
+        branch: Some(branch.to_owned()),
+        prompt: Some(prompt.to_owned()),
+        started_at: started_at.parse().unwrap_or(Timestamp::UNIX_EPOCH),
     }
 }
 

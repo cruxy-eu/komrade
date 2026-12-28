@@ -1,4 +1,4 @@
-//! Translation of `komrade_machine` errors into HTTP [`ServerError`]s.
+//! Translation of the errors of the old factory into HTTP [`ServerError`]s.
 //!
 //! `komrade-api-server` is core-agnostic, so the mapping lives here in the
 //! composition root.
@@ -7,8 +7,7 @@ use std::error::Error;
 
 use axum::http::StatusCode;
 use komrade_api_server::ServerError;
-use komrade_machine::{Exn, ListSessionsError, OpenSessionError, RemoveSessionError};
-use komrade_session::{FindSessionError, OpenSessionError as Refusal};
+use komrade_machine::Exn;
 
 /// The HTTP status a core error maps to.
 trait HttpError {
@@ -23,67 +22,6 @@ pub trait IntoServerError {
 impl<E: HttpError + Error + Send + Sync + 'static> IntoServerError for Exn<E> {
     fn into_server_error(self) -> ServerError {
         ServerError::new(self.status(), self.to_string())
-    }
-}
-
-/// The errors of the sessions are plain, and carry no `Exn`.
-macro_rules! plain {
-    ($($error:ty),*) => {
-        $(
-            impl IntoServerError for $error {
-                fn into_server_error(self) -> ServerError {
-                    ServerError::new(self.status(), self.to_string())
-                }
-            }
-        )*
-    };
-}
-
-plain!(ListSessionsError, OpenSessionError, RemoveSessionError);
-
-impl IntoServerError for tokio::task::JoinError {
-    fn into_server_error(self) -> ServerError {
-        ServerError::internal(self.to_string())
-    }
-}
-
-impl HttpError for RemoveSessionError {
-    fn status(&self) -> StatusCode {
-        match self {
-            Self::NotFound { .. } => StatusCode::NOT_FOUND,
-            Self::Ambiguous { .. } | Self::UncommittedChanges | Self::UnpushedCommits => {
-                StatusCode::CONFLICT
-            }
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        }
-    }
-}
-
-impl HttpError for OpenSessionError {
-    fn status(&self) -> StatusCode {
-        match self {
-            Self::Refused {
-                error:
-                    Refusal::Unmatched {
-                        error: FindSessionError::NotFound { .. },
-                    },
-            } => StatusCode::NOT_FOUND,
-            Self::Refused {
-                error:
-                    Refusal::Unmatched {
-                        error: FindSessionError::Ambiguous { .. },
-                    }
-                    | Refusal::Gone { .. }
-                    | Refusal::Unreachable { .. },
-            } => StatusCode::CONFLICT,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
-        }
-    }
-}
-
-impl HttpError for ListSessionsError {
-    fn status(&self) -> StatusCode {
-        StatusCode::INTERNAL_SERVER_ERROR
     }
 }
 

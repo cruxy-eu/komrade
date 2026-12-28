@@ -266,12 +266,10 @@ Another daemon reaches the control plane [over the mesh](#over-the-mesh), which 
 | The stream of a subject of a feature | `GET /api/<feature>/subjects/<kind>/stream`, with the name of the subject as the query, which upgrades to a WebSocket |
 | The bytes of a subject of a feature | `GET /api/<feature>/subjects/<kind>/bytes`, with the name of the subject as the query, which upgrades to a WebSocket |
 
-Today's routes of `komrade-api-server` stay next to them, on both listeners, exactly as they are.
+The routes of `komrade-api-server` stay next to them, on both listeners, until they [leave](#the-features): the health, and the issues and the workflow of the old factory.
 The control server gives the daemon its routes as one router, which the daemon merges into the router of its Unix socket.
-Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/sessions/{id}`.
+Each mounted feature is routed by its name, so its paths win over a path of `komrade-api-server` with a parameter in the same place, such as `/api/issues/{number}`.
 A feature that is not mounted is answered with `501` by a route with a parameter, unless such a path of `komrade-api-server` takes the request first.
-Today `sessions` is mounted next to `/api/sessions`, `/api/sessions/{id}` and `/api/sessions/{id}/open` of `komrade-api-server`: a session ID is never `operations` or `stream`, so the two never take each other's requests.
-The picker and the CLI use the features instead, and the routes [leave](#the-features).
 
 ### Operations over HTTP
 
@@ -949,8 +947,8 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
   Review's rows come from `workspaces` that way: a row of the inbox is a workspace.
   The sessions under a row come from `sessions` the same way.
 - **Today's API leaves.**
-  `GET /api/overview`, the polling, the machines and the pairing are gone from it: every client goes through the features.
-  What is left of `komrade-api-spec`, `komrade-api-server` and `komrade-api-client`, the issues of the old factory among it, leaves in [step D6](../plan.md#d6-the-old-factory-leaves).
+  `GET /api/overview`, the polling, the machines, the pairing, the sessions and the stream of events are gone from it: every client goes through the features.
+  What is left of `komrade-api-spec` and `komrade-api-server`, the issues of the old factory among it, leaves in [step D6](../plan.md#d6-the-old-factory-leaves).
   `GET /api/health` stays, for [whoever watches the daemon from outside](fleet.md#the-daemon).
 - **The names of operations are not final.**
   The documents of each domain hold its operations: [workspaces](../domains/workspaces.md), [sessions](../domains/sessions.md#what-the-feature-serves), [the fleet](../domains/fleet.md), [the Walkie Talkie](../domains/walkie-talkie.md), [orchestration](../domains/orchestration.md), [Komrades](../domains/komrades.md) and [the journal](../domains/journal.md).
@@ -1145,10 +1143,8 @@ The bytes that come out are what a terminal draws, and those that go in are what
   A session whose terminal is down gets the end `session-ended`, and `start-terminal` starts it again.
 - **A session that nobody knows** closes the stream with `4404`.
 
-#### Next to today's API
+#### Next to the other features
 
-- **It stands next to today's API, and replaces nothing.**
-  Its session routes leave with [the old factory](../plan.md#d6-the-old-factory-leaves). The picker and the CLI use this feature.
 - **It carries no pull requests.**
   The app gets those from review.
 - **Today `komrade_daemon` is the inbox's source of rows itself**: it states the workspaces and worktrees of the tree that `workspaces` keeps, with their sessions.
