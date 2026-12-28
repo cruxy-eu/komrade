@@ -30,6 +30,7 @@
 
 mod archive;
 mod change_marks;
+mod connection;
 mod fleet_directory;
 mod former;
 mod kept;

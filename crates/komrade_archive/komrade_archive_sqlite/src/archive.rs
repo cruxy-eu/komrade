@@ -8,6 +8,7 @@ use komrade_review::ReviewStores;
 use komrade_workspaces::WorkspaceStores;
 
 use crate::change_marks::SqliteChangeMarksStore;
+use crate::connection::SharedDatabase;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
@@ -144,7 +145,7 @@ impl SqliteArchive {
     }
 
     async fn open_looked_at(before: Before<'_>) -> Result<Self, OpenArchiveError> {
-        let opened = before.open().await?;
+        let opened = SharedDatabase::new(before.open().await?);
         Ok(Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),

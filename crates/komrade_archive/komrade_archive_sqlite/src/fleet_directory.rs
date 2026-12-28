@@ -1,8 +1,8 @@
 //! The fleet directory, in the table `fleet_directory`: one row, which is the whole directory.
 
 use komrade_fleet::{DirectoryStore, DirectoryStoreError, FleetDirectory};
-use turso::Database;
 
+use crate::connection::SharedDatabase;
 use crate::kept_directory::{self, LeftOut};
 
 /// The `id` of the row that holds the directory: a daemon holds one copy of it.
@@ -17,11 +17,11 @@ const ROW: i64 = 1;
 /// A clone is the same store.
 #[derive(Clone)]
 pub struct SqliteDirectoryStore {
-    database: Database,
+    database: SharedDatabase,
 }
 
 impl SqliteDirectoryStore {
-    pub(crate) fn new(database: Database) -> Self {
+    pub(crate) fn new(database: SharedDatabase) -> Self {
         Self { database }
     }
 }
@@ -55,7 +55,7 @@ impl DirectoryStore for SqliteDirectoryStore {
 
     async fn save(&self, directory: &FleetDirectory) -> Result<(), DirectoryStoreError> {
         let root = kept_directory::write(directory).map_err(failed)?;
-        let connection = self.database.connect().map_err(failed)?;
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
         connection
             .execute(
                 "INSERT INTO fleet_directory (id, root) VALUES (?1, ?2) \

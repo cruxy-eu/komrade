@@ -2,8 +2,9 @@
 
 use exn::{OptionExt, Result, ResultExt};
 use komrade_review::{ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError};
-use turso::{Database, Row};
+use turso::Row;
 
+use crate::connection::SharedDatabase;
 use crate::kept_marks;
 
 /// [`ChangeMarksStore`] in the database of the archive: the marks of each change, one row for each change.
@@ -12,11 +13,11 @@ use crate::kept_marks;
 /// A clone is the same store.
 #[derive(Clone)]
 pub struct SqliteChangeMarksStore {
-    database: Database,
+    database: SharedDatabase,
 }
 
 impl SqliteChangeMarksStore {
-    pub(crate) fn new(database: Database) -> Self {
+    pub(crate) fn new(database: SharedDatabase) -> Self {
         Self { database }
     }
 }
@@ -49,7 +50,7 @@ impl ChangeMarksStore for SqliteChangeMarksStore {
     async fn save(&self, marks: &ChangeMarks) -> Result<(), ChangeMarksStoreError> {
         let failed = || ChangeMarksStoreError::Failed;
         let root = kept_marks::write(marks).or_raise(failed)?;
-        let connection = self.database.connect().or_raise(failed)?;
+        let connection = self.database.connect_to_write().await.or_raise(failed)?;
         connection
             .execute(
                 "INSERT INTO review_change_marks (repository, branch, root) VALUES (?1, ?2, ?3) \
@@ -67,7 +68,7 @@ impl ChangeMarksStore for SqliteChangeMarksStore {
 
     async fn remove(&self, change: &ChangeId) -> Result<(), ChangeMarksStoreError> {
         let failed = || ChangeMarksStoreError::Failed;
-        let connection = self.database.connect().or_raise(failed)?;
+        let connection = self.database.connect_to_write().await.or_raise(failed)?;
         connection
             .execute(
                 "DELETE FROM review_change_marks WHERE repository = ?1 AND branch = ?2",
@@ -139,5 +140,33 @@ mod tests {
         let loaded = store.load().await.expect("the roots load");
 
         assert_eq!(loaded, [last]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn stores_that_write_at_once_wait_for_each_other() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let change = |nth: usize| ChangeId {
+            repository: WIDGETS.parse().expect("a repository"),
+            branch: BranchName::new(&format!("feature/{nth}")).expect("a branch"),
+        };
+
+        let saves: Vec<_> = (0..50)
+            .map(|nth| {
+                let (archive, change) = (archive.clone(), change(nth));
+                tokio::spawn(async move {
+                    let marks = ChangeMarks::new(change, None, None);
+                    archive.change_marks().save(&marks).await
+                })
+            })
+            .collect();
+        for save in saves {
+            save.await.expect("it runs").expect("it is saved");
+        }
+
+        let kept = archive.change_marks().load().await.expect("loaded");
+        assert_eq!(kept.len(), 50);
     }
 }
