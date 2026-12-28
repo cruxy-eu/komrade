@@ -82,14 +82,15 @@ pub fn sessions_in_no_row(terminals: &[String]) -> Option<String> {
     ))
 }
 
-/// What a line says of a session: what its agent does, or how its terminal stands when it does not run. A plain shell
-/// that runs has nothing to say, and neither has an agent that is idle.
+/// What a line says of a session: that its directory is gone or out of reach, or else what its agent does, or that its
+/// terminal does not run. A plain shell that runs has nothing to say, and neither has an agent that is idle.
 pub fn stands(agent: Option<Agent>, state: TerminalState) -> Option<&'static str> {
     let does = agent.and_then(|agent| self::agent(agent.status));
-    does.or_else(|| match state {
-        TerminalState::Live => None,
-        state => Some(terminal(state)),
-    })
+    match state {
+        TerminalState::Gone | TerminalState::Unreachable => Some(terminal(state)),
+        TerminalState::Live => does,
+        TerminalState::Down | TerminalState::Unknown => does.or(Some(terminal(state))),
+    }
 }
 
 /// What an agent does, or nothing for one that is idle.

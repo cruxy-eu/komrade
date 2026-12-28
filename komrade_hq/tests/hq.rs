@@ -599,8 +599,18 @@ fn the_sessions_say_what_each_session_of_the_list_is_and_their_stream_is_followe
     for session in sessions {
         assert!(session.terminal.is_some(), "`{}` is known", session.name);
     }
+    let refused = Input::SessionsRefused(Refusal::Unreachable);
+    assert_eq!(hq.handle(refused, noon()), []);
+    assert!(
+        !hq.view().inbox.agents.is_empty(),
+        "it may be back in a moment"
+    );
     let refused = Input::SessionsRefused(Refusal::NotServed);
     assert_eq!(hq.handle(refused, noon()), []);
+    assert!(
+        hq.view().inbox.agents.is_empty(),
+        "no agent is known any more"
+    );
     assert_eq!(
         hq.view().connection,
         Connection::Live,

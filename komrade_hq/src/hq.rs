@@ -764,10 +764,19 @@ impl Hq {
                 Routed::Inbox(InboxInput::Sessions(message)),
                 Routed::Start(StartInput::DaemonHeard),
             ],
-            Input::SessionsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
-                stream: Stream::Sessions,
-                refusal,
-            })],
+            Input::SessionsRefused(refusal) => {
+                let refused = Routed::Shell(ShellInput::Refused {
+                    stream: Stream::Sessions,
+                    refusal,
+                });
+                match refusal {
+                    Refusal::NotServed | Refusal::NotKnown => {
+                        vec![refused, Routed::Inbox(InboxInput::SessionsNotServed)]
+                    }
+                    // It may be back in a moment.
+                    Refusal::Unreachable => vec![refused],
+                }
+            }
             Input::SessionsEnded => vec![
                 Routed::Shell(ShellInput::Ended(Stream::Sessions)),
                 Routed::Inbox(InboxInput::SessionsEnded),

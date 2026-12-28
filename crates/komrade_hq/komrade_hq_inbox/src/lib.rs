@@ -75,6 +75,6 @@ pub use state::{
 pub use tiles::Under;
 pub use view::{
     ChangeLine, ChecksMark, Dot, Empty, GroupView, Hangs, HeadingView, InboxView, LeftOut,
-    LineView, NotAdoptedView, RowIcon, SearchView, TerminalView, TileKind, TileSession, TileView,
-    UnderView,
+    LineView, NotAdoptedView, RowIcon, SearchView, Stands, TerminalView, TileKind, TileSession,
+    TileView, Tone, UnderView,
 };

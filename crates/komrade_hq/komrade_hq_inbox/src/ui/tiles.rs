@@ -14,7 +14,6 @@ use gpui::{
 use komrade_hq_shell::{Area, RowId, Timestamp};
 use komrade_hq_theme::bits::{kbd, letter_mark, turning};
 use komrade_hq_theme::{Icon, Theme};
-use komrade_sessions_api::TerminalState;
 
 use super::list::{ROW_HEIGHT, checks_icon, last_line, row_icon};
 use super::{Around, Run};
@@ -23,7 +22,7 @@ use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{
     ChangeLine, ChecksMark, Dot, Hangs, HeadingView, InboxView, LeftOut, LineView, NotAdoptedView,
-    TileKind, TileSession, TileView, UnderView,
+    TileKind, TileSession, TileView, Tone, UnderView,
 };
 use crate::{ChangedIn, Filter, Folding, HeadingId, Show, words};
 
@@ -1026,29 +1025,18 @@ fn change_line(change: &ChangeLine, tile: &TileView, theme: &Theme, run: &Run) -
         .into_any_element()
 }
 
-/// A session of a tile: its name, what it is about, how it stands, and since when: what its agent does, or that it is
-/// there while it runs.
+/// A session of a tile: its name, what it is about, how it stands, and since when.
 fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
     let quiet = |text: String| div().flex_none().child(text);
-    let TileSession {
-        agent, terminal, ..
-    } = *session;
-    let stands = terminal.and_then(|it| words::stands(agent, it.state));
-    let has_lost_its_directory = agent.is_none()
-        && terminal
-            .is_some_and(|it| matches!(it.state, TerminalState::Gone | TerminalState::Unreachable));
-    let colour = match agent.and_then(|it| Sign::of(it.status)) {
-        Some(Sign::Blocked) => theme.red,
-        Some(Sign::Waits) => theme.blue,
-        Some(Sign::Done) => theme.green,
-        Some(Sign::Works) => theme.orange,
-        None if has_lost_its_directory => theme.red,
-        None => theme.muted,
+    let colour = |tone| match tone {
+        Tone::Sign(Sign::Blocked) | Tone::Lost => theme.red,
+        Tone::Sign(Sign::Waits) => theme.blue,
+        Tone::Sign(Sign::Done) => theme.green,
+        Tone::Sign(Sign::Works) => theme.orange,
+        Tone::Quiet => theme.muted,
     };
-    let runs_since = terminal
-        .filter(|terminal| terminal.state == TerminalState::Live)
-        .map(|terminal| terminal.started_at);
-    let since = agent.map(|agent| agent.since).or(runs_since);
+    let says = session.stands.and_then(|it| Some((it.says?, it.tone)));
+    let since = session.stands.and_then(|it| it.since);
     let icon = Icon::Session.in_colour(theme.muted).into_any_element();
     line(Some(icon), theme)
         .child(
@@ -1066,7 +1054,7 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
                 .truncate()
                 .children(session.about.clone()),
         )
-        .children(stands.map(|word| quiet(word.to_owned()).text_color(colour)))
+        .children(says.map(|(word, tone)| quiet(word.to_owned()).text_color(colour(tone))))
         .children(since.map(|since| quiet(words::age(since, now))))
 }
 

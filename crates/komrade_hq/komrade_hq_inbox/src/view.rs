@@ -251,10 +251,52 @@ pub struct TileSession {
     pub name: String,
     /// What it was started for, on one line, when somebody said so.
     pub about: Option<String>,
-    /// What its agent does, when it has one.
-    pub agent: Option<Agent>,
-    /// How it stands, or none when the sessions of the machine do not name it, as when it is only just started.
+    /// What its line says of how it stands, or none when `terminal` is none.
+    pub stands: Option<Stands>,
+    /// How its terminal stands, or none when the sessions of the machine do not name it, as when it is only just started.
     pub terminal: Option<TerminalView>,
+}
+
+/// How the line of a session says how it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stands {
+    /// In a word, or nothing for a session that runs and of which nothing is to be said.
+    pub says: Option<&'static str>,
+    pub tone: Tone,
+    /// Since when: what its agent does, or that it is there while it runs.
+    pub since: Option<Timestamp>,
+}
+
+/// What the colour of that word says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// The same as this sign of its agent.
+    Sign(Sign),
+    /// Its directory is gone, or out of reach.
+    Lost,
+    /// Nothing.
+    Quiet,
+}
+
+impl Stands {
+    fn of(session: &Session) -> Self {
+        let says = words::stands(session.agent, session.state);
+        let speaks = |agent: &Agent| words::agent(agent.status).is_some();
+        let does = session.agent.map(|agent| agent.since);
+        let sign = session.agent.and_then(|agent| Sign::of(agent.status));
+        let (tone, since) = match session.state {
+            TerminalState::Gone | TerminalState::Unreachable => (Tone::Lost, None),
+            TerminalState::Live => (
+                sign.map_or(Tone::Quiet, Tone::Sign),
+                does.or(Some(session.started_at)),
+            ),
+            TerminalState::Down | TerminalState::Unknown => {
+                let said = session.agent.filter(speaks).and(does);
+                (sign.map_or(Tone::Quiet, Tone::Sign), said)
+            }
+        };
+        Self { says, tone, since }
+    }
 }
 
 /// How the terminal of a session stands, and since when the session is there.
@@ -780,7 +822,7 @@ pub(crate) fn tile_session(
         about: prompt
             .and_then(|prompt| prompt.lines().map(str::trim).find(|line| !line.is_empty()))
             .map(str::to_owned),
-        agent: said.and_then(|session| session.agent),
+        stands: said.map(Stands::of),
         terminal: said.map(|session| TerminalView {
             state: session.state,
             started_at: session.started_at,

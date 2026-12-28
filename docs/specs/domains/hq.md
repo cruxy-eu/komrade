@@ -135,9 +135,12 @@ Each workspace is a card, always drawn as one, with a border.
 - **A session is a line**: its name, its title, its [status](sessions.md#status) in a word, in the colour of its sign, and its age, which is the time since its agent came to that status.
   An agent that is idle has no word here, only its age: the word `idle` is for the [CLI](sessions.md#status).
 - **A session with no agent is a plain shell, and has no status**: its line has the time since it started, and no word while it runs.
-  *Assumed*: one that does not run says so, `stopped` or `directory gone`.
+  *Assumed*: one that does not run says `stopped`.
+- *Assumed*: **a session whose directory is gone or out of reach says that**, whatever its agent does.
 - **The lines of the sessions come from the [stream of the sessions](#connection)**, joined to the card by the ID of each.
   While nobody says them, because the daemon does not serve them or the stream ended, the cards stand without them, and a line below the list says why, unless the notice of a daemon that does not answer says it already.
+  *Assumed*: what the agents did still counts for the order, for `Inbox` and for the dots during ten seconds after the stream ended, so no card moves when the daemon starts again.
+  After that, and at once when the daemon does not serve them, it counts for nothing.
 - **A card under another is one step to the right, on a line that comes down from the first**, and says how it came there: `on fail-fetch` when its branch is stacked on the one of the other, and `from fail-fetch` when it was started from a session of it.
   A card deeper in the tree is not further to the right: its words name the one it belongs to.
   A child workspace from another folder than its parent is under its parent.
@@ -163,6 +166,7 @@ The sign of a workspace is that of the session that needs me most: blocked befor
 It is the sign of its own sessions, and a card under it has its own.
 A ring turns without drawing a view again: the window moves it in what it drew before, and shows that again 15 times a second at most, however many turn.
 It stops when no ring is in sight, and when the window is covered, minimised or hidden.
+It stands still when macOS is set to reduce motion, which the app reads when it starts and each time that I come to its window or leave it.
 What the sign of a turn that failed is, is [open](../open-questions.md#what-a-failed-turn-asks-of-me): until then its line says `failed` in grey, the card has the sign of a branch, and nothing else follows from it.
 
 ### The inbox is a filter

@@ -279,7 +279,7 @@ pub(crate) struct Listing<'a> {
     pub(crate) changed_in: ChangedIn,
     pub(crate) words: &'a [String],
     /// The sessions as they were last said, which a search reads and which say what waits for me: nothing moves while
-    /// their stream is away for a moment.
+    /// their stream is away for a moment, and after that none has an agent.
     pub(crate) sessions: &'a Sessions,
     pub(crate) roll_ups: &'a RollUps,
     /// The same while their stream is open: without it a tile has no line of a session.

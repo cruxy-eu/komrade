@@ -124,6 +124,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | A workspace that is done keeps its place in the list when I look at it, for as long as it is selected. | [The inbox list](domains/hq.md#the-inbox-list) |
 | The line of a session with no agent says how its terminal stands only when it does not run. | [Cards](domains/hq.md#cards) |
+| A session whose directory is gone or out of reach says that, whatever its agent does. | [Cards](domains/hq.md#cards) |
+| What the agents did counts for ten seconds after the stream of the sessions ended. | [Cards](domains/hq.md#cards) |
 | Headings stay in one order, by name. Under a heading the order stays: what needs me, then the newest. | [The inbox list](domains/hq.md#the-inbox-list) |
 | A folder that begins with a version starts from the branch `release/<version>`. | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |
 | Display options has no button, and opens from the palette. So does a refresh. | [Display options](domains/hq.md#display-options) |

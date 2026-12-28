@@ -44,6 +44,8 @@ pub enum InboxInput {
     Sessions(SessionsMessage),
     /// The stream of the sessions ended: nobody says how a session stands until it brings its next snapshot.
     SessionsEnded,
+    /// The daemon that answers does not serve the sessions: what they did before is not known any more.
+    SessionsNotServed,
     /// Something I did, by a key or a click.
     Command(InboxCommand),
     /// What came of adopting the worktree of `row`, which [`InboxEvent::WorktreeChosen`] said I chose.
@@ -241,6 +243,10 @@ pub struct SelectedRow {
 /// a row that goes to another one may be gone before it is there.
 const COMES_BACK_WITHIN: TimeDelta = TimeDelta::minutes(1);
 
+/// How long after their stream ended the sessions still give the items their order and their place in `Inbox`. A daemon
+/// that starts again is back before that, so no tile moves for it.
+const SESSIONS_HOLD_FOR: TimeDelta = TimeDelta::seconds(10);
+
 /// How the selection came to the row it is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Chosen {
@@ -276,6 +282,8 @@ pub struct InboxState {
     sessions: Sessions,
     /// Which state of the sessions that is, while their stream is open.
     held_sessions: Option<Held>,
+    /// When what their agents did is dropped, unless their stream is back before.
+    agents_hold_until: Option<Timestamp>,
     /// The place that what those do gives each item.
     roll_ups: RollUps,
     /// The name of the selected row: the one that the selected tile opened, which is the tile itself or one of its
@@ -329,6 +337,7 @@ impl InboxState {
             held: None,
             sessions: Sessions::default(),
             held_sessions: None,
+            agents_hold_until: None,
             roll_ups: RollUps::default(),
             selected: None,
             chosen: Chosen::ByItself,
@@ -363,6 +372,7 @@ impl InboxState {
                 | InboxInput::Adoption { .. }
                 | InboxInput::Addition { .. }
                 | InboxInput::SessionsEnded
+                | InboxInput::SessionsNotServed
                 | InboxInput::TimePassed
         ) {
             self.keeping_the_selection(|inbox| inbox.now = now);
@@ -380,8 +390,19 @@ impl InboxState {
                 inbox.now = now;
                 inbox.take_sessions(message);
             }),
-            InboxInput::SessionsEnded => self.held_sessions = None,
+            InboxInput::SessionsEnded => {
+                if self.held_sessions.take().is_some() {
+                    self.agents_hold_until = Some(now + SESSIONS_HOLD_FOR);
+                }
+            }
+            InboxInput::SessionsNotServed => {
+                self.held_sessions = None;
+                self.keeping_the_selection(Self::drop_the_agents);
+            }
             InboxInput::TimePassed => {
+                if self.agents_hold_until.is_some_and(|at| now >= at) {
+                    self.keeping_the_selection(Self::drop_the_agents);
+                }
                 if self.rests_at().is_some_and(|at| now >= at) {
                     self.chosen = Chosen::ByMe;
                 }
@@ -494,6 +515,7 @@ impl InboxState {
         main.into_iter()
             .chain(self.homes.wakes_at(&self.settling))
             .chain(self.rests_at())
+            .chain(self.agents_hold_until)
             .min()
     }
 
@@ -783,6 +805,7 @@ impl InboxState {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 let said = snapshot.state.sessions.into_iter();
                 self.sessions = said.map(|it| (it.id.clone(), it)).collect();
+                self.agents_hold_until = None;
                 self.held_sessions = Some(Held {
                     run: snapshot.run,
                     revision: snapshot.revision,
@@ -807,6 +830,16 @@ impl InboxState {
             }
         }
         self.follow_the_roll_ups();
+    }
+
+    /// Forgets what the agent of each session did: nobody says it any more. The sessions stay, for a search and for their
+    /// names.
+    fn drop_the_agents(&mut self) {
+        self.agents_hold_until = None;
+        for session in self.sessions.values_mut() {
+            session.agent = None;
+        }
+        self.roll_ups = RollUps::default();
     }
 
     fn follow_the_roll_ups(&mut self) {
