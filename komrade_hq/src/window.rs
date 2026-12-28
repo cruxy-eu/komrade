@@ -318,7 +318,8 @@ impl HqWindow {
         }
         this.measure(window, cx);
         window.focus(&this.focus, cx);
-        this.terminal = scene.map(|scene| FixtureTerminal::new(scene, window, cx));
+        let zoom = this.hq.settings().terminal_zoom;
+        this.terminal = scene.map(|scene| FixtureTerminal::new(scene, zoom, window, cx));
         this
     }
 
@@ -541,11 +542,20 @@ impl HqWindow {
         keystroke.key == "tab"
     }
 
+    /// Tells the state the size that I chose for the text of the terminal, when I did.
+    fn terminal_zoomed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let terminal = self.terminal.as_mut();
+        if let Some(zoom) = terminal.and_then(FixtureTerminal::zoomed) {
+            self.arrive(Input::TerminalZoomed(zoom), Utc::now(), window, cx);
+        }
+    }
+
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(terminal) = &mut self.terminal
             && terminal.takes(event, window, cx)
         {
+            self.terminal_zoomed(window, cx);
             cx.notify();
             return;
         }
@@ -697,15 +707,17 @@ impl Render for HqWindow {
             let _ = this.update(cx, |this, cx| this.on_toast(id, input, window, cx));
         });
         let this = cx.weak_entity();
-        let run_in_the_terminal: komrade_hq_terminal::ui::Run = Rc::new(move |input, _, cx| {
-            // A window that is gone has no terminal.
-            let _ = this.update(cx, |this, cx| {
-                if let Some(terminal) = &mut this.terminal {
-                    terminal.handle(input, cx);
-                    cx.notify();
-                }
+        let run_in_the_terminal: komrade_hq_terminal::ui::Run =
+            Rc::new(move |input, window, cx| {
+                // A window that is gone has no terminal.
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(terminal) = &mut this.terminal {
+                        terminal.handle(input, cx);
+                        this.terminal_zoomed(window, cx);
+                        cx.notify();
+                    }
+                });
             });
-        });
         let terminal = self
             .terminal
             .as_mut()
@@ -1443,5 +1455,9 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.simulate_input("y");
         assert_eq!(line(&mut cx), "y");
+
+        cx.simulate_keystrokes("cmd-=");
+        let zoom = cx.update(|_, cx| hq.read(cx).hq.settings().terminal_zoom);
+        assert_eq!(zoom.percent(), 110);
     }
 }

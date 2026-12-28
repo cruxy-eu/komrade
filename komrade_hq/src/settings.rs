@@ -14,6 +14,9 @@
 //! files = "all-files"
 //! zoom = 110
 //!
+//! [terminal]
+//! zoom = 125
+//!
 //! [start]
 //! first_session = "command"
 //! command = "npm run dev"
@@ -39,6 +42,8 @@ pub struct Settings {
     pub display: DisplayOptions,
     /// How the files of a change are shown: with the file tree or without, one file or every file.
     pub change: ChangeOptions,
+    /// How large the text of the terminals is.
+    pub terminal_zoom: Zoom,
     /// What the dialog that starts work starts with: what I chose for the last workspace that I made.
     pub start: StartPreferences,
 }
@@ -93,6 +98,8 @@ impl Settings {
                 },
                 zoom: Zoom::try_from(kept.change.zoom).or_raise(|| SettingsError::Unreadable)?,
             },
+            terminal_zoom: Zoom::try_from(kept.terminal.zoom)
+                .or_raise(|| SettingsError::Unreadable)?,
             start: kept.start.into(),
         })
     }
@@ -132,6 +139,9 @@ impl Settings {
                 },
                 zoom: self.change.zoom.percent(),
             },
+            terminal: KeptTerminal {
+                zoom: self.terminal_zoom.percent(),
+            },
             start: KeptStart::from(&self.start),
         };
         toml::to_string(&kept).or_raise(|| SettingsError::Unwritable)
@@ -146,6 +156,7 @@ struct Kept {
     version: Option<u32>,
     display: KeptDisplay,
     change: KeptChange,
+    terminal: KeptTerminal,
     start: KeptStart,
 }
 
@@ -171,6 +182,21 @@ impl Default for KeptChange {
         Self {
             file_tree: KeptFileTree::default(),
             files: KeptFiles::default(),
+            zoom: Zoom::ACTUAL.percent(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct KeptTerminal {
+    /// How large the text is, in percent of the size of the mockup.
+    zoom: u16,
+}
+
+impl Default for KeptTerminal {
+    fn default() -> Self {
+        Self {
             zoom: Zoom::ACTUAL.percent(),
         }
     }
@@ -277,6 +303,7 @@ mod tests {
                 scope: DiffScope::AllFiles,
                 zoom: Zoom::try_from(ZOOMED).unwrap(),
             },
+            terminal_zoom: Zoom::try_from(90).unwrap(),
             start: StartPreferences {
                 session: FirstSession::None,
                 command: "npm run dev".to_owned(),
@@ -297,6 +324,7 @@ mod tests {
             text,
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
              [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nzoom = 125\n\n\
+             [terminal]\nzoom = 90\n\n\
              [start]\nfirst_session = \"none\"\ncommand = \"npm run dev\"\n"
         );
         assert_eq!(Settings::read(&text).unwrap(), settings);
@@ -320,6 +348,8 @@ mod tests {
             "a file of an earlier build shows the files as they start"
         );
         let no_size = Settings::read("[change]\nzoom = 105\n");
+        assert_eq!(no_size.err().as_deref(), Some(&SettingsError::Unreadable));
+        let no_size = Settings::read("[terminal]\nzoom = 105\n");
         assert_eq!(no_size.err().as_deref(), Some(&SettingsError::Unreadable));
         let refused = Settings::read("[display]\nunread_counts = \"somewhere\"\n");
         assert_eq!(refused.err().as_deref(), Some(&SettingsError::Unreadable));

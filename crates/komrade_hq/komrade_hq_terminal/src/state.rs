@@ -130,6 +130,8 @@ pub enum TerminalEvent {
     Copied { text: String },
     /// I want to paste: the app answers with [`TerminalInput::Paste`].
     PasteAsked,
+    /// I chose another size of the text, for every terminal of the window: the app keeps it.
+    Zoomed(Zoom),
     /// Come back with [`TerminalInput::Woke`] at this moment.
     WakeAt(Timestamp),
 }
@@ -144,6 +146,8 @@ pub struct TerminalConfig {
     pub attach_after: Duration,
     /// *Assumed*: it types the character of the keyboard by default.
     pub option_key: OptionKey,
+    /// How large the text is at the start, as it was last kept.
+    pub zoom: Zoom,
 }
 
 impl Default for TerminalConfig {
@@ -152,6 +156,7 @@ impl Default for TerminalConfig {
             palette: Palette::default(),
             attach_after: Duration::from_millis(250),
             option_key: OptionKey::default(),
+            zoom: Zoom::default(),
         }
     }
 }
@@ -335,6 +340,7 @@ impl TerminalState {
 
     pub fn with_config(config: TerminalConfig) -> Self {
         Self {
+            zoom: config.zoom,
             config,
             shown: None,
             terminals: BTreeMap::new(),
@@ -343,7 +349,6 @@ impl TerminalState {
             room: None,
             attention: Attention::default(),
             keys: KeysAt::default(),
-            zoom: Zoom::default(),
             pressed: BTreeMap::new(),
             told_mouse: None,
             view: TerminalView::default(),
@@ -751,8 +756,10 @@ impl TerminalState {
     }
 
     fn zoom_to(&mut self, zoom: Zoom) -> Vec<TerminalEvent> {
-        self.zoom = zoom;
-        Vec::new()
+        match std::mem::replace(&mut self.zoom, zoom) == zoom {
+            true => Vec::new(),
+            false => vec![TerminalEvent::Zoomed(zoom)],
+        }
     }
 
     fn look_again(&self) -> TerminalView {

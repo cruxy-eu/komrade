@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use super::drawn as colour;
-use super::lines::{self, Arms, Drawn, Part, Weight};
+use super::lines::{self, Along, Arms, Diagonal, Drawn, Part, Rail, Side, Weight};
 use super::metrics::{Metrics, plain};
 use crate::colour::Rgb;
 use crate::view::{Cell, Row, Style, Underline, UnderlineShape, Width};
@@ -269,6 +269,26 @@ fn paint_drawn(
             }
         }
         Drawn::Arms(arms) => paint_arms(cell, *arms, colour, metrics, window),
+        Drawn::Rails(rails) => paint_rails(cell, rails, colour, metrics, window),
+        Drawn::Dashes {
+            along,
+            weight,
+            many,
+        } => paint_dashes(cell, *along, *weight, *many, colour, metrics, window),
+        Drawn::Diagonals(diagonals) => {
+            for diagonal in *diagonals {
+                let (from, to) = match diagonal {
+                    Diagonal::Rising => (cell.bottom_left(), cell.top_right()),
+                    Diagonal::Falling => (cell.origin, cell.bottom_right()),
+                };
+                let mut path = PathBuilder::stroke(thickness(Weight::Light, metrics));
+                path.move_to(from);
+                path.line_to(to);
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, colour);
+                }
+            }
+        }
         Drawn::Round(arms) => paint_round(cell, *arms, colour, metrics, window),
     }
 }
@@ -321,6 +341,75 @@ fn paint_arms(
     let (x, y) = (left_of(down), top_of(left));
     arm(down, point(x, upper), point(x + down, cell.bottom()));
     arm(left, point(cell.left(), y), point(last, y + left));
+}
+
+fn paint_rails(
+    cell: Bounds<Pixels>,
+    rails: &[Rail],
+    colour: Hsla,
+    metrics: &Metrics,
+    window: &mut Window,
+) {
+    let thick = thickness(Weight::Light, metrics);
+    let square = point(
+        middle(cell.left(), cell.right(), thick * 3., metrics),
+        middle(cell.top(), cell.bottom(), thick * 3., metrics),
+    );
+    for Rail { to, across, from } in rails {
+        let start = thick * f32::from(*from);
+        let end = thick * 3. - start;
+        let at = square + point(thick, thick) * f32::from(*across);
+        let (from, to) = match to {
+            Side::Up => (point(at.x, cell.top()), point(at.x + thick, square.y + end)),
+            Side::Down => (
+                point(at.x, square.y + start),
+                point(at.x + thick, cell.bottom()),
+            ),
+            Side::Left => (
+                point(cell.left(), at.y),
+                point(square.x + end, at.y + thick),
+            ),
+            Side::Right => (
+                point(square.x + start, at.y),
+                point(cell.right(), at.y + thick),
+            ),
+        };
+        window.paint_quad(fill(Bounds::from_corners(from, to), colour));
+    }
+}
+
+/// Half of a gap is at each end of the cell, so the dashes go on evenly in the next one.
+fn paint_dashes(
+    cell: Bounds<Pixels>,
+    along: Along,
+    weight: Weight,
+    many: u8,
+    colour: Hsla,
+    metrics: &Metrics,
+    window: &mut Window,
+) {
+    let thick = thickness(weight, metrics);
+    let (start, length) = match along {
+        Along::Row => (cell.left(), cell.size.width),
+        Along::Column => (cell.top(), cell.size.height),
+    };
+    let each = length / f32::from(many);
+    let gap = each * 0.4;
+    for dash in 0..many {
+        let from = start + each * f32::from(dash) + gap / 2.;
+        let (from, to) = (metrics.snapped(from), metrics.snapped(from + each - gap));
+        let (from, to) = match along {
+            Along::Row => {
+                let y = middle(cell.top(), cell.bottom(), thick, metrics);
+                (point(from, y), point(to, y + thick))
+            }
+            Along::Column => {
+                let x = middle(cell.left(), cell.right(), thick, metrics);
+                (point(x, from), point(x + thick, to))
+            }
+        };
+        window.paint_quad(fill(Bounds::from_corners(from, to), colour));
+    }
 }
 
 fn paint_round(

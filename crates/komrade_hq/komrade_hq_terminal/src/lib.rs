@@ -10,7 +10,7 @@
 //! |---|---|
 //! | [`TerminalState`] | The state: [`TerminalState::handle`] takes a [`TerminalInput`] and returns [`TerminalEvent`]s. |
 //! | [`AttachId`], [`StreamSaid`] | One attach to a session, and what its stream says. |
-//! | [`TerminalConfig`], [`OptionKey`] | How long a session is in front before it is attached to, what the option key does, and the colours. |
+//! | [`TerminalConfig`], [`OptionKey`] | How long a session is in front before it is attached to, what the option key does, the colours, and how large the text is at the start. |
 //! | [`Palette`], [`Rgb`] | The colours that a program means by a number, and that it is told when it asks. |
 //! | [`Size`], [`SizeWeight`] | How many cells there are, and whether the session gets that size: it does while it is shown and the window is in front. |
 //! | [`KeyPress`], [`Key`], [`Modifiers`] | A key that I pressed. |

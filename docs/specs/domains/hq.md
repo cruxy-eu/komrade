@@ -402,6 +402,8 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **A terminal is drawn by a terminal emulator**, `alacritty_terminal`, as a grid that gpui draws.
   See [a terminal in HQ](../architecture/fleet.md#a-terminal-in-hq).
 - **Its text zooms with `⌘+`, `⌘−` and `⌘0`**, through the sizes of the code but apart from it, one size for every terminal of the window, and so does the room around it.
+  The size is a [setting](#settings), kept in `hq.toml`.
+- **The lines of boxes join** from cell to cell and from row to row, light, heavy, double and dashed ones: HQ draws them, and no font does.
 - **No two characters are drawn as one**, so `->` stays two characters, and the cursor is on one of them.
 - **Why a terminal is not live is said in a line over its last rows**, which has "Show again" when it ended.
   The terminal keeps its size meanwhile, and what was on it stays in sight.
@@ -942,6 +944,7 @@ The app keeps the settings in a file of its own, `hq.toml`, in komrade's configu
 | Files at the side | Shown, hidden | Shown |
 | Files | One file, every file | One file |
 | Code size | 70% to 200% of the mockup | 100% |
+| Terminal text size | The same sizes | 100% |
 | Diff | Unified, split, split when wide enough | Split when wide enough |
 | Overview | Slides over the code, replaces it | Slides over the code |
 | Opening a change marks it read | Yes, or only once every file is viewed or I marked it seen | Yes |
@@ -956,6 +959,7 @@ Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
 The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+The size of the text of the terminals is kept in the same way, as `zoom` under `[terminal]`.
 What [the dialog](#starting-a-workspace-and-a-session) starts with is what I chose for the last workspace I made, under `[start]`: `first_session = "shell" | "command" | "none"`, and the last `command`.
 The file says its `version`.
 In one that says none, `changed_in = "last-week"` counts as not chosen: the builds that wrote it started on the last week, and wrote every line when I changed one.

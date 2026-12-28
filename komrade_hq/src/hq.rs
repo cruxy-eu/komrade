@@ -21,8 +21,8 @@ use komrade_hq_inbox::{
 use komrade_hq_shell::{
     ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, Shell, ShellCommand, ShellEffect,
-    ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key,
-    key_lines, offered, repeats,
+    ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, Zoom, bound_to, command_for,
+    is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -119,6 +119,8 @@ pub enum Input {
     TimePassed,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
+    /// I chose another size for the text of the terminals.
+    TerminalZoomed(Zoom),
 }
 
 /// Something I did, as a command of the feature that runs it, or of the shell.
@@ -448,6 +450,8 @@ pub struct Hq {
     change: ChangeState,
     start: StartState,
     factories: Factories,
+    /// How large the text of the terminals is, which is kept with the settings of the features.
+    terminal_zoom: Zoom,
     /// The workspaces that I opened last.
     opening: Opening,
     /// What the window shows of the palette, while it is open.
@@ -472,6 +476,7 @@ impl Hq {
             change,
             start: StartState::preferring(settings.start),
             factories: Factories::default(),
+            terminal_zoom: settings.terminal_zoom,
             opening: Opening::default(),
             palette: None,
             last_key: LastKey::default(),
@@ -589,6 +594,10 @@ impl Hq {
                 repository,
                 outcome,
             })],
+            Input::TerminalZoomed(zoom) => {
+                self.terminal_zoom = zoom;
+                vec![Routed::Keep]
+            }
             Input::Adoption { row, outcome } => {
                 vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
             }
@@ -856,6 +865,7 @@ impl Hq {
         Settings {
             display: self.inbox.display(),
             change: self.change.options(),
+            terminal_zoom: self.terminal_zoom,
             start: self.start.preferences().clone(),
         }
     }

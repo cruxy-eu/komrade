@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_hq_shell::{Focus, Timestamp, command_for};
+use komrade_hq_shell::{Focus, Timestamp, Zoom, command_for};
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::{
     AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
@@ -919,8 +919,10 @@ fn every_terminal_of_the_window_has_the_size_of_text_that_i_chose() {
     let zoom = |window: &Window| window.shown().zoom.percent();
     assert_eq!(zoom(&window), 100);
 
-    window.take(TerminalInput::Command(named("cmd-=")));
+    let larger = window.take(TerminalInput::Command(named("cmd-=")));
     assert_eq!(zoom(&window), 110);
+    let chosen = Zoom::try_from(110).unwrap();
+    assert_eq!(larger, [TerminalEvent::Zoomed(chosen)]);
     let session = Some(SessionId::from("another"));
     window.take(TerminalInput::Show { session });
     assert_eq!(zoom(&window), 110);
@@ -930,4 +932,18 @@ fn every_terminal_of_the_window_has_the_size_of_text_that_i_chose() {
     assert_eq!(zoom(&window), 90);
     window.take(TerminalInput::Command(named("cmd-0")));
     assert_eq!(zoom(&window), 100);
+}
+
+#[test]
+fn a_window_starts_on_the_size_of_text_that_was_kept_and_says_only_another_one() {
+    let zoom = Zoom::try_from(200).unwrap();
+    let mut state = TerminalState::with_config(TerminalConfig {
+        zoom,
+        ..TerminalConfig::default()
+    });
+    state.handle(show("claude"), at(0));
+    assert_eq!(shown(&state).zoom, zoom);
+    // It is the largest.
+    let larger = TerminalInput::Command(TerminalCommand::ZoomIn);
+    assert_eq!(state.handle(larger, at(0)), []);
 }

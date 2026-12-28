@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use chrono::{DateTime, Utc};
 use gpui::{App, ClipboardItem, Div, KeyDownEvent, OperatingSystem, Window, div, prelude::*, px};
-use komrade_hq_shell::{Focus, command_for};
+use komrade_hq_shell::{Focus, Zoom, command_for};
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::ui::{Run, TerminalPane, palette};
 use komrade_hq_terminal::{
@@ -50,20 +50,24 @@ pub(crate) struct FixtureTerminal {
     pane: TerminalPane,
     /// The last moment that the state was told. It is ahead of the clock: no moment is waited for.
     at: DateTime<Utc>,
+    /// The size of the text that I chose since it was last asked for.
+    zoomed: Option<Zoom>,
 }
 
 impl FixtureTerminal {
-    pub fn new(scene: TerminalScene, window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(scene: TerminalScene, zoom: Zoom, window: &mut Window, cx: &mut App) -> Self {
         komrade_hq_terminal::ui::init(cx);
         let palette = palette(Theme::of(cx));
         let mut this = Self {
             scene,
             state: TerminalState::with_config(TerminalConfig {
                 palette,
+                zoom,
                 ..TerminalConfig::default()
             }),
             pane: TerminalPane::new(cx),
             at: Utc::now(),
+            zoomed: None,
         };
         let session = Some(scene.fixture().session());
         this.handle(TerminalInput::Show { session }, cx);
@@ -79,12 +83,19 @@ impl FixtureTerminal {
         let mut inputs = VecDeque::from([input]);
         while let Some(input) = inputs.pop_front() {
             for event in self.state.handle(input, self.at) {
-                if let TerminalEvent::WakeAt(at) = event {
-                    self.at = self.at.max(at);
+                match event {
+                    TerminalEvent::WakeAt(at) => self.at = self.at.max(at),
+                    TerminalEvent::Zoomed(zoom) => self.zoomed = Some(zoom),
+                    _ => {}
                 }
                 inputs.extend(self.answer(event, cx));
             }
         }
+    }
+
+    /// The size of the text that I chose since this was last asked, for the settings.
+    pub fn zoomed(&mut self) -> Option<Zoom> {
+        self.zoomed.take()
     }
 
     fn answer(&self, event: TerminalEvent, cx: &mut App) -> Vec<TerminalInput> {
@@ -111,7 +122,9 @@ impl FixtureTerminal {
                     .collect()
             }
             TerminalEvent::WakeAt(_) => vec![TerminalInput::Woke],
-            TerminalEvent::Write { .. } | TerminalEvent::Detach { .. } => Vec::new(),
+            TerminalEvent::Write { .. }
+            | TerminalEvent::Detach { .. }
+            | TerminalEvent::Zoomed(_) => Vec::new(),
         }
     }
 
