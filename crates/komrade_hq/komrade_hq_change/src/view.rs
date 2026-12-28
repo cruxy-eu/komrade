@@ -1,6 +1,7 @@
 //! What the window shows of a change: the files of the shown row, and the diff of the file I am at or of every
 //! file.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
@@ -8,11 +9,11 @@ use komrade_kernel::RepositoryCode;
 use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
+use crate::all_files::{AllFiles, row_at};
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
-use crate::selection::{self, CodePoint, Selection};
+use crate::selection::{self, CodePoint, Selection, SharedLine, Side};
 use crate::tree::TreeView;
-use crate::whole::WholeDiff;
 
 /// What the window shows of what the shown row changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,8 +172,90 @@ pub struct FilesView {
     pub code: Code,
     /// How many columns of its font the code is scrolled sideways: its lines are never wrapped.
     pub sideways: u32,
-    /// What I selected of the code. Laying the code out another way ends it.
+    /// What I selected of the code. Laying the code out another way ends it, and opening a file whole does not.
     pub selection: Option<Selection>,
+    /// The line that I clicked last to open a file whole or to go back to its diff.
+    pub clicked: Option<ClickedLine>,
+}
+
+/// A line of the code, in the layout that it had when I clicked it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClickedLine {
+    pub(crate) of: DiffKey,
+    pub(crate) row: usize,
+}
+
+/// The part of the code that is in sight, in points: how far it is scrolled down, and how high it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InSight {
+    pub scrolled: f32,
+    pub height: f32,
+}
+
+impl FilesView {
+    /// How far the code has to be scrolled down, in lines that are `line` high, for what I saw of `drawn` to be at the same
+    /// height. `drawn` is the code that was scrolled so far, which may be older than the one the state had before this one.
+    ///
+    /// The line that I clicked in it stays. With none it is the first line in sight, and when a file in sight was opened
+    /// whole or closed since, the first one in sight that is in both.
+    pub fn scrolled_from(&self, drawn: &Code, in_sight: InSight, line: f32) -> f32 {
+        let scrolled = in_sight.scrolled;
+        let clicked = self.clicked.filter(|it| Some(it.of) == drawn.key());
+        let clicked = clicked.and_then(|ClickedLine { row, .. }| {
+            Some((row, self.code.row_from(drawn, on_the_new_side(row))?))
+        });
+        let kept = clicked.or_else(|| {
+            let rows = in_sight.rows(line);
+            let is_opened = self.code.opens_or_closes(drawn, rows.clone());
+            is_opened.then(|| self.code.first_shared_line(drawn, rows))?
+        });
+        match (kept, &self.code, drawn) {
+            (Some((before, now)), ..) => (scrolled + line * (now as f32 - before as f32)).max(0.),
+            (None, Code::AllFiles(now), Code::AllFiles(drawn)) => {
+                now.scrolled_from(drawn, scrolled, line)
+            }
+            // I am at the start of the file, and see what comes there.
+            (None, Code::File(now), Code::File(drawn))
+                if scrolled <= 0. && now.head.extent == drawn.head.extent =>
+            {
+                0.
+            }
+            (None, now, drawn) => {
+                let first = row_at(scrolled, line);
+                let there = now.row_from(drawn, on_the_new_side(first));
+                (scrolled + line * (there.unwrap_or(first) as f32 - first as f32)).max(0.)
+            }
+        }
+    }
+}
+
+impl FilesView {
+    /// Whether a file that was in sight in `drawn` was opened whole since, or shows its diff again.
+    #[cfg(all(feature = "ui", target_os = "macos"))]
+    pub(crate) fn opens_or_closes_in_sight(
+        &self,
+        drawn: &Code,
+        in_sight: InSight,
+        line: f32,
+    ) -> bool {
+        self.code.opens_or_closes(drawn, in_sight.rows(line))
+    }
+}
+
+impl InSight {
+    /// The rows that are in sight, of lines that are `line` high.
+    pub(crate) fn rows(self, line: f32) -> Range<usize> {
+        row_at(self.scrolled, line)..row_at(self.scrolled + self.height, line)
+    }
+}
+
+/// The start of the line at `row`, on the new side.
+fn on_the_new_side(row: usize) -> CodePoint {
+    CodePoint {
+        row,
+        side: Side::New,
+        column: 0,
+    }
 }
 
 /// What the code shows of the files of a change.
@@ -181,9 +264,9 @@ pub enum Code {
     /// The change has no file.
     NoFile,
     /// The diff of the file I am at, alone. It holds the lines of a file, so it is kept apart.
-    File(Box<DiffView>),
+    File(Arc<DiffView>),
     /// The diff of every file, one after the other, laid out a file at a time as it comes in sight.
-    Whole(WholeDiff),
+    AllFiles(AllFiles),
 }
 
 impl Code {
@@ -191,15 +274,47 @@ impl Code {
     pub fn file(&self) -> Option<&DiffView> {
         match self {
             Self::File(diff) => Some(diff),
-            Self::NoFile | Self::Whole(_) => None,
+            Self::NoFile | Self::AllFiles(_) => None,
         }
     }
 
     /// The diff of every file, when the code shows them all.
-    pub fn whole(&self) -> Option<&WholeDiff> {
+    pub fn all_files(&self) -> Option<&AllFiles> {
         match self {
-            Self::Whole(whole) => Some(whole),
+            Self::AllFiles(all) => Some(all),
             Self::NoFile | Self::File(_) => None,
+        }
+    }
+
+    /// What tells it from any other that the same state laid out.
+    pub fn key(&self) -> Option<DiffKey> {
+        match self {
+            Self::NoFile => None,
+            Self::File(diff) => Some(diff.key),
+            Self::AllFiles(all) => Some(all.key()),
+        }
+    }
+
+    /// Whether a file that `rows` of `before` show was opened whole since, or shows its diff again.
+    pub(crate) fn opens_or_closes(&self, before: &Self, rows: Range<usize>) -> bool {
+        match (self, before) {
+            (Self::File(now), Self::File(before)) => now.head.extent != before.head.extent,
+            (Self::AllFiles(now), Self::AllFiles(before)) => now.opens_or_closes(before, rows),
+            _ => false,
+        }
+    }
+
+    /// The first line of `rows` of `before` that this shows too: its row there, and the one that it has here.
+    fn first_shared_line(&self, before: &Self, rows: Range<usize>) -> Option<(usize, usize)> {
+        match (self, before) {
+            (Self::File(now), Self::File(before)) => {
+                match selection::first_shared_line(before, now, rows) {
+                    SharedLine::At { before, now } => Some((before, now)),
+                    SharedLine::NoneOfThem | SharedLine::OtherLines => None,
+                }
+            }
+            (Self::AllFiles(now), Self::AllFiles(before)) => now.first_shared_line(before, rows),
+            _ => None,
         }
     }
 
@@ -207,7 +322,7 @@ impl Code {
     /// not there any more.
     pub(crate) fn row_from(&self, before: &Self, point: CodePoint) -> Option<usize> {
         match (self, before) {
-            (Self::Whole(now), Self::Whole(before)) => now
+            (Self::AllFiles(now), Self::AllFiles(before)) => now
                 .has_the_file_of(before, point.row)
                 .then(|| now.row_from(before, point.row, point.side)),
             (Self::File(now), Self::File(before))
@@ -224,7 +339,7 @@ impl Code {
         match self {
             Self::NoFile => None,
             Self::File(diff) => Some(diff.head.clone()),
-            Self::Whole(whole) => whole.head(whole.at()?),
+            Self::AllFiles(all) => all.head(all.at()?),
         }
     }
 }
@@ -288,6 +403,8 @@ pub struct FileHead {
     pub generated: bool,
     /// Whether its lines are shown.
     pub fold: Fold,
+    /// Which of its lines are shown then.
+    pub extent: Extent,
     /// Whether its code is read for the colours of its syntax.
     pub syntax: Syntax,
     /// How wide the numbers of its lines are, on each side it has.
@@ -312,6 +429,15 @@ impl Gutter {
             Layout::Split => old.max(new),
         }
     }
+}
+
+/// Which lines of a file are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    /// The ones that changed, with some around them, as its diff has them.
+    Changes,
+    /// Every line, with what changed marked among them.
+    Whole,
 }
 
 /// Whether the lines of a file are shown.
@@ -418,6 +544,7 @@ pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
         binary: file.patch.is_binary(),
         generated: file.view.generated,
         fold,
+        extent: file.extent,
         syntax: Syntax::of(file.lines),
         gutter: file.gutter,
     }

@@ -10,7 +10,7 @@ use komrade_review_diff::{FilePatch, FileStatus, Layout, Patch};
 
 use crate::generated::is_generated;
 use crate::tree::{FolderPath, FolderView, Tree, TreeRow, TreeView};
-use crate::view::{FileView, Fold, Gutter};
+use crate::view::{Extent, FileView, Fold, Gutter};
 
 /// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +107,8 @@ pub(crate) struct ReadFiles {
     widest: usize,
     /// The widest gutter of any of its files.
     widest_gutter: Gutter,
+    /// The files that show every line they have, by where each is in `listed`.
+    whole: BTreeMap<usize, Arc<FilePatch>>,
 }
 
 /// One file as it is listed.
@@ -129,6 +131,26 @@ struct Listed {
     widest: usize,
 }
 
+impl Listed {
+    /// The file `file` of the patch `patch`, whose row in the tree is `row`, as `shown` has its lines.
+    fn of(shown: &FilePatch, patch: usize, file: usize, row: usize) -> Self {
+        let rows = |layout| -> usize {
+            let hunks = shown.hunks().iter();
+            hunks.map(|hunk| 1 + hunk.row_count(layout)).sum()
+        };
+        Self {
+            patch,
+            file,
+            row,
+            lines: shown.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
+            unified: rows(Layout::Unified),
+            split: rows(Layout::Split),
+            gutter: gutter_of(shown),
+            widest: widest_of(shown),
+        }
+    }
+}
+
 impl ReadFiles {
     fn of(patch: Arc<Patch>, unseen: Vec<UnseenLines>) -> Self {
         let with_unseen: BTreeSet<&str> = unseen.iter().map(|lines| lines.path.as_str()).collect();
@@ -138,21 +160,7 @@ impl ReadFiles {
         });
         let mut listed = Vec::new();
         for &(row, at) in tree.files() {
-            let file = &patch.files()[at];
-            let rows = |layout| -> usize {
-                let hunks = file.hunks().iter();
-                hunks.map(|hunk| 1 + hunk.row_count(layout)).sum()
-            };
-            listed.push(Listed {
-                patch: 0,
-                file: at,
-                row,
-                lines: file.hunks().iter().map(|hunk| hunk.lines().len()).sum(),
-                unified: rows(Layout::Unified),
-                split: rows(Layout::Split),
-                gutter: gutter_of(file),
-                widest: widest_of(file),
-            });
+            listed.push(Listed::of(&patch.files()[at], 0, at, row));
         }
         let whole = 0..listed.len();
         Self::with(vec![patch], vec![(None, whole)], unseen, tree, listed)
@@ -222,16 +230,6 @@ impl ReadFiles {
                 by_path.entry(view.path.clone()).or_insert(position);
             }
         }
-        let widest_side = |side: fn(&Gutter) -> Option<u32>| {
-            listed
-                .iter()
-                .filter_map(|listed: &Listed| side(&listed.gutter))
-                .max()
-        };
-        let widest_gutter = Gutter {
-            old: widest_side(|gutter| gutter.old),
-            new: widest_side(|gutter| gutter.new),
-        };
         Self {
             patches,
             of_changes,
@@ -240,10 +238,28 @@ impl ReadFiles {
             added,
             removed,
             tree,
-            widest: listed.iter().map(|listed| listed.widest).max().unwrap_or(0),
-            widest_gutter,
+            widest: widest_line(&listed),
+            widest_gutter: widest_gutter(&listed),
             listed,
             by_path,
+            whole: BTreeMap::new(),
+        }
+    }
+
+    /// The same files, of which each of `whole` shows every line it has, by where it is among the listed files.
+    pub(crate) fn with_whole(&self, whole: BTreeMap<usize, Arc<FilePatch>>) -> Self {
+        let mut listed = self.listed.clone();
+        for (position, patch) in &whole {
+            if let Some(it) = listed.get_mut(*position) {
+                *it = Listed::of(patch, it.patch, it.file, it.row);
+            }
+        }
+        Self {
+            widest: widest_line(&listed),
+            widest_gutter: widest_gutter(&listed),
+            listed,
+            whole,
+            ..self.clone()
         }
     }
 
@@ -323,8 +339,13 @@ impl ReadFiles {
         let TreeRow::File(view) = &self.tree.rows()[listed.row] else {
             return None;
         };
+        let whole = self.whole.get(&position);
         Some(ListedFile {
-            patch: &self.patches[listed.patch].files()[listed.file],
+            patch: whole.map_or(&self.patches[listed.patch].files()[listed.file], |it| it),
+            extent: match whole {
+                Some(_) => Extent::Whole,
+                None => Extent::Changes,
+            },
             view,
             row: listed.row,
             lines: listed.lines,
@@ -368,11 +389,29 @@ impl ReadFiles {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ListedFile<'a> {
     pub(crate) patch: &'a FilePatch,
+    pub(crate) extent: Extent,
     pub(crate) view: &'a FileView,
     pub(crate) row: usize,
     /// How many lines its hunks have.
     pub(crate) lines: usize,
     pub(crate) gutter: Gutter,
+}
+
+/// How many characters the longest line of `listed` has.
+fn widest_line(listed: &[Listed]) -> usize {
+    listed.iter().map(|it| it.widest).max().unwrap_or(0)
+}
+
+/// The widest gutter of any of `listed`.
+fn widest_gutter(listed: &[Listed]) -> Gutter {
+    let widest = |side: fn(&Gutter) -> Option<u32>| {
+        let sides = listed.iter().filter_map(|it| side(&it.gutter));
+        sides.max()
+    };
+    Gutter {
+        old: widest(|gutter| gutter.old),
+        new: widest(|gutter| gutter.new),
+    }
 }
 
 /// How many digits the last number of a line of `file` has on each side: none on the side of a file that the

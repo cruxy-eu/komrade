@@ -650,3 +650,57 @@ index 0000000..3e75765
         );
     }
 }
+
+/// A file of eight lines after the change, whose third line is new and whose sixth replaced another one.
+const TWO_PLACES: &str = "\
+diff --git a/a.txt b/a.txt
+--- a/a.txt
++++ b/a.txt
+@@ -2,0 +3 @@
++three
+@@ -5 +6 @@
+-old six
++six
+";
+
+#[test]
+fn a_whole_file_is_one_hunk_with_every_line_and_the_changes_among_them() {
+    let patch: Patch = TWO_PLACES.parse().expect("a patch");
+    let text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+
+    let whole = patch.files()[0].whole(text).expect("the file");
+
+    let [hunk] = whole.hunks() else {
+        panic!("one hunk, and not {:?}", whole.hunks());
+    };
+    assert_eq!((hunk.old_lines().start, hunk.old_lines().count), (1, 7));
+    assert_eq!((hunk.new_lines().start, hunk.new_lines().count), (1, 8));
+    let lines: Vec<&str> = hunk.lines().iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(
+        lines,
+        [
+            "one", "two", "three", "four", "five", "old six", "six", "seven", "eight"
+        ]
+    );
+    assert_eq!((whole.added(), whole.removed()), (2, 1));
+}
+
+#[test]
+fn a_whole_file_with_the_line_ends_of_windows_fits_its_patch() {
+    let patch: Patch = TWO_PLACES.parse().expect("a patch");
+    let text = "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r";
+
+    let whole = patch.files()[0].whole(text).expect("the file");
+
+    let last = whole.hunks()[0].lines().last().expect("a line");
+    assert_eq!(last.text, "six");
+}
+
+#[test]
+fn a_text_that_is_not_the_file_of_the_patch_is_no_whole_of_it() {
+    let patch: Patch = TWO_PLACES.parse().expect("a patch");
+
+    for text in ["", "one\ntwo\n", "one\ntwo\nthree\nfour\nfive\nsicks\n"] {
+        assert!(patch.files()[0].whole(text).is_err(), "{text:?}");
+    }
+}

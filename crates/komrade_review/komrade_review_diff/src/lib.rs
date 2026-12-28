@@ -37,4 +37,6 @@ mod patch;
 mod path;
 
 pub use layout::{Cell, Layout, Row};
-pub use patch::{FilePatch, FileStatus, Hunk, Line, LineKind, LineRange, Patch, PatchError};
+pub use patch::{
+    FilePatch, FileStatus, Hunk, Line, LineKind, LineRange, NotTheFile, OnlySide, Patch, PatchError,
+};

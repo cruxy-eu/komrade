@@ -11,12 +11,13 @@ mod head;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, point,
-    prelude::*,
+    prelude::*, px,
 };
-use komrade_hq_shell::{ChangeRef, Connection, FilePath, RowId};
+use komrade_hq_shell::{ChangeRef, Connection, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
@@ -24,7 +25,7 @@ use crate::selection::CodePoint;
 use crate::side::{Listing, SideNote, SideView};
 use crate::state::ChangeCommand;
 use crate::tree::TreeRow;
-use crate::view::{ChangeHead, ChangePart, ChangeView, Code};
+use crate::view::{ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView, InSight};
 use crate::words;
 use code::Painted;
 use diff::{Drawing, ScrollTo, Sight};
@@ -69,8 +70,8 @@ pub struct ChangePane {
     code: UniformListScrollHandle,
     /// The diff that is drawn, with the colours of its syntax, for as long as the state shows that diff.
     painted: Option<Painted>,
-    /// The row, the change and the file in its repository whose diff the code shows alone.
-    reading: Option<(RowId, Option<ChangeRef>, FilePath)>,
+    /// The diff of one file that the code last showed alone.
+    reading: Option<Reading>,
     /// The row whose files the tree at the side had last, and which of them.
     listed: Option<(Option<RowId>, Listing)>,
     /// What it was last scrolled to.
@@ -81,6 +82,33 @@ pub struct ChangePane {
     left_over: Rc<Cell<f32>>,
     /// Where the selection was last told the mouse is.
     dragged_to: Rc<Cell<Option<CodePoint>>>,
+}
+
+/// The diff that the code shows alone, and whose it is.
+struct Reading {
+    row: RowId,
+    change: Option<ChangeRef>,
+    diff: Arc<DiffView>,
+}
+
+impl Reading {
+    /// The file that `files` shows alone.
+    fn of(files: &FilesView) -> Option<Self> {
+        let Code::File(diff) = &files.code else {
+            return None;
+        };
+        Some(Self {
+            row: files.row.clone(),
+            change: files.change.clone(),
+            diff: Arc::clone(diff),
+        })
+    }
+
+    /// Whether `other` is of the same file.
+    fn is_of_the_file_of(&self, other: &Self) -> bool {
+        let path = |it: &Self| it.diff.head.path_in_repository.clone();
+        self.row == other.row && self.change == other.change && path(self) == path(other)
+    }
 }
 
 /// A row of the tree at the side: the file I am at, or the collapsed folder that holds it. Files that come and go
@@ -133,40 +161,46 @@ impl ChangePane {
         }
     }
 
-    /// The code of one file
-    /// shows another file from its top, and the code of every file scrolls when the state asks it to jump, and stays at
-    /// what I look at when other rows come or go.
+    /// The code of one file shows another file from its top, and the code of every file scrolls when the state asks it to
+    /// jump. Both stay at what I look at when other rows come or go, from what they showed when
+    /// this was called last: the scroll is as of then, or as I scrolled since.
     pub fn show(&mut self, view: &ChangeView) {
         let ChangeView::Files(files) = view else {
             self.reading = None;
             self.sight.borrow_mut().leave();
             return;
         };
-        match &files.code {
-            Code::Whole(whole) => {
-                self.reading = None;
-                let handle = self.code.0.borrow().base_handle.clone();
-                let offset = handle.offset();
-                let line = diff::line_height(files);
-                match self.sight.borrow_mut().show(whole, offset.y, line) {
-                    Some(ScrollTo::Row(row)) => {
-                        self.code.scroll_to_item_strict(row, ScrollStrategy::Top);
-                    }
-                    Some(ScrollTo::Offset(y)) => handle.set_offset(point(offset.x, y)),
-                    None => {}
+        let handle = self.code.0.borrow().base_handle.clone();
+        let offset = handle.offset();
+        let line = f32::from(diff::line_height(files));
+        let in_sight = InSight {
+            scrolled: f32::from(-offset.y),
+            height: f32::from(handle.bounds().size.height),
+        };
+        if let Code::AllFiles(all) = &files.code {
+            self.reading = None;
+            match self.sight.borrow_mut().show(files, all, in_sight, line) {
+                Some(ScrollTo::Row(row)) => {
+                    self.code.scroll_to_item_strict(row, ScrollStrategy::Top);
+                }
+                Some(ScrollTo::Offset(y)) => handle.set_offset(point(offset.x, y)),
+                None => {}
+            }
+            return;
+        }
+        self.sight.borrow_mut().leave();
+        let reading = Reading::of(files);
+        let before = std::mem::replace(&mut self.reading, reading);
+        match (before, &self.reading) {
+            (Some(before), Some(now)) if before.is_of_the_file_of(now) => {
+                if before.diff.key != now.diff.key {
+                    let drawn = Code::File(before.diff);
+                    let scrolled = files.scrolled_from(&drawn, in_sight, line);
+                    handle.set_offset(point(offset.x, px(-scrolled)));
                 }
             }
-            Code::File(_) | Code::NoFile => {
-                self.sight.borrow_mut().leave();
-                let reading = files.code.file().map(|diff| {
-                    let path = diff.head.path_in_repository.clone();
-                    (files.row.clone(), files.change.clone(), path)
-                });
-                if self.reading != reading {
-                    self.reading = reading;
-                    self.code.scroll_to_item(0, ScrollStrategy::Top);
-                }
-            }
+            (None, None) => {}
+            _ => self.code.scroll_to_item(0, ScrollStrategy::Top),
         }
     }
 
@@ -197,9 +231,9 @@ impl ChangePane {
                     &self.dragged_to,
                 ));
                 match &changed.code {
-                    Code::Whole(whole) => diff::whole(
+                    Code::AllFiles(all) => diff::all_files(
                         &self.code,
-                        whole,
+                        all,
                         &self.sight,
                         &drawing,
                         &self.left_over,

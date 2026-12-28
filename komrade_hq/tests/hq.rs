@@ -1750,7 +1750,7 @@ fn hiding_the_file_tree_and_showing_every_file_keep_every_setting_and_a_window_s
         panic!("the files of the selected row");
     };
     assert_eq!(files.options, chosen);
-    assert!(files.code.whole().is_some());
+    assert!(files.code.all_files().is_some());
 }
 
 #[test]

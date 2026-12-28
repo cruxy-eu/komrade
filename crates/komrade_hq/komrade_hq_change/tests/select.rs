@@ -367,7 +367,7 @@ fn among_every_file_a_selection_runs_over_the_heads_of_files_and_a_collapsed_fil
         DiffStyle::Unified,
         message(THREE_FILES),
     );
-    let Code::Whole(whole) = &files(&change).code else {
+    let Code::AllFiles(whole) = &files(&change).code else {
         panic!("every file");
     };
     let readme_removed = whole.first_row(0).expect("the readme") + HEAD_ROWS + 1;

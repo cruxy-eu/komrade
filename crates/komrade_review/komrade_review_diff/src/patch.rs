@@ -27,6 +27,11 @@ pub enum PatchError {
     FileWithoutPath { line: usize },
 }
 
+/// The text is not the file that the patch is about, as it is after the change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the text is not the file after the change of the patch")]
+pub struct NotTheFile;
+
 /// What a change does to one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePatch {
@@ -51,6 +56,24 @@ pub enum FileStatus {
     Copied { from: String },
 }
 
+/// The one side of a change that a file is on, when it is on one alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnlySide {
+    Old,
+    New,
+}
+
+impl FileStatus {
+    /// The side that the file is on, when the other one has none. Its patch has every line of it then.
+    pub fn only_side(&self) -> Option<OnlySide> {
+        match self {
+            Self::Added => Some(OnlySide::New),
+            Self::Deleted => Some(OnlySide::Old),
+            Self::Modified | Self::Renamed { .. } | Self::Copied { .. } => None,
+        }
+    }
+}
+
 /// A run of lines of a file: where it starts, counted from 1, and how many lines it has.
 ///
 /// An empty run has no first line, and git writes its start as the line before it: 0 in a file that is not there.
@@ -58,6 +81,18 @@ pub enum FileStatus {
 pub struct LineRange {
     pub start: u32,
     pub count: u32,
+}
+
+impl LineRange {
+    /// How many lines of the file come before it.
+    fn lines_before(self) -> usize {
+        // An empty run starts at the line before it.
+        let before = match self.count {
+            0 => self.start,
+            _ => self.start.saturating_sub(1),
+        };
+        before as usize
+    }
 }
 
 /// One piece of a file that changed, with the lines around it that did not.
@@ -203,6 +238,60 @@ impl FilePatch {
         &self.hunks
     }
 
+    /// The same change with every line of the file around it: one hunk, from its first line to its last. `text` is the
+    /// whole file after the change. A file with no line in it has no hunk.
+    ///
+    /// # Errors
+    ///
+    /// [`NotTheFile`] when `text` has other lines where the patch says what they are after the change.
+    pub fn whole(&self, text: &str) -> Result<Self, NotTheFile> {
+        let file: Vec<&str> = text.lines().map(without_return).collect();
+        let mut lines = Vec::with_capacity(file.len());
+        // How many lines of the file after the change are in `lines`.
+        let mut taken = 0;
+        let context = |text: &&str| Line {
+            kind: LineKind::Context,
+            text: (*text).to_owned(),
+        };
+        for hunk in &self.hunks {
+            let first = hunk.new.lines_before();
+            let around = file.get(taken..first).ok_or(NotTheFile)?;
+            lines.extend(around.iter().map(context));
+            taken = first;
+            for line in &hunk.lines {
+                if line.kind != LineKind::Removed {
+                    if file.get(taken) != Some(&without_return(&line.text)) {
+                        return Err(NotTheFile);
+                    }
+                    taken += 1;
+                }
+                lines.push(line.clone());
+            }
+        }
+        lines.extend(file[taken..].iter().map(context));
+        let range = |other: LineKind| {
+            let count = lines.iter().filter(|line| line.kind != other).count();
+            let count = u32::try_from(count).unwrap_or(u32::MAX);
+            LineRange {
+                start: count.min(1),
+                count,
+            }
+        };
+        let hunk = Hunk {
+            old: range(LineKind::Added),
+            new: range(LineKind::Removed),
+            section: String::new(),
+            lines,
+        };
+        Ok(Self {
+            hunks: match hunk.lines.is_empty() {
+                true => Vec::new(),
+                false => vec![hunk],
+            },
+            ..self.clone()
+        })
+    }
+
     /// How many lines the change adds to the file.
     pub fn added(&self) -> u32 {
         self.hunks.iter().map(Hunk::added).sum()
@@ -249,6 +338,11 @@ impl Hunk {
         // A hunk has as many lines as its two ranges count, and each count is a `u32`.
         u32::try_from(lines.count()).unwrap_or(u32::MAX)
     }
+}
+
+/// `line` without the return that ends it in a file with the line ends of Windows: a line of a patch has none.
+fn without_return(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
 }
 
 const GIT_HEADER: &str = "diff --git ";

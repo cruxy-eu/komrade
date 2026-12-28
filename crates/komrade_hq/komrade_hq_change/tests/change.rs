@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    About, Attention, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage,
-    ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, DiffScope,
-    DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
-    HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
-    SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, WholeDiff, WholeRow, fixtures,
+    About, AllFiles, AllFilesRow, Attention, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput,
+    ChangeMessage, ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow,
+    DiffScope, DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold,
+    FolderPath, HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part,
+    Place, Press, SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, fixtures,
 };
 use komrade_hq_shell::{
     ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, Zoom, command_for,
@@ -532,7 +532,7 @@ fn caps(change: &ChangeState) -> Vec<String> {
 }
 
 /// What can be done with a file at the root whose code is at its size and has nothing selected.
-const AT_THE_ROOT: [&str; 7] = ["⌥F", "X", "⌥A", "", "⌘+", "⌘−", "⌘A"];
+const AT_THE_ROOT: [&str; 8] = ["⌥F", "X", "W", "⌥A", "", "⌘+", "⌘−", "⌘A"];
 
 #[test]
 fn the_commands_are_offered_while_the_shown_row_has_files() {
@@ -1461,10 +1461,10 @@ fn tree_folders_at_the_root(files: &FilesView) -> Vec<&str> {
 fn every_file_of_a_workspace_has_a_head_before_each_repository_and_says_which_has_no_files() {
     let change = showing_the_workspace(every_file(), "gizmos");
     let files = files(&change);
-    let whole = files.code.whole().expect("every file");
-    let rows: Vec<WholeRow> = (0..whole.rows()).filter_map(|row| whole.row(row)).collect();
+    let whole = files.code.all_files().expect("every file");
+    let rows: Vec<AllFilesRow> = (0..whole.rows()).filter_map(|row| whole.row(row)).collect();
 
-    let between: Vec<WholeRow> = rows
+    let between: Vec<AllFilesRow> = rows
         .iter()
         .copied()
         .filter(|row| row.file().is_none())
@@ -1472,12 +1472,12 @@ fn every_file_of_a_workspace_has_a_head_before_each_repository_and_says_which_ha
     assert_eq!(
         between,
         [
-            WholeRow::Change { change: 0 },
-            WholeRow::Gap,
-            WholeRow::Change { change: 1 },
-            WholeRow::NoFiles { change: 1 },
-            WholeRow::Gap,
-            WholeRow::Change { change: 2 },
+            AllFilesRow::Change { change: 0 },
+            AllFilesRow::Gap,
+            AllFilesRow::Change { change: 1 },
+            AllFilesRow::NoFiles { change: 1 },
+            AllFilesRow::Gap,
+            AllFilesRow::Change { change: 2 },
         ]
     );
     let missing: Vec<Option<Missing>> = files.parts.iter().map(|part| part.missing).collect();
@@ -1492,12 +1492,12 @@ fn going_to_a_repository_puts_what_it_changes_at_the_top_below_its_head() {
         show(&mut change, at_repository(repository));
 
         let files = files(&change);
-        let whole = files.code.whole().expect("every file");
+        let whole = files.code.all_files().expect("every file");
         let row = whole.jump().row;
         assert_eq!(whole.at(), expected);
         assert_eq!(
             whole.row(row - 1),
-            Some(WholeRow::Change { change: place }),
+            Some(AllFilesRow::Change { change: place }),
             "the head of {repository} is above it"
         );
         assert_eq!(change.on(), Some(&change_in(repository)));
@@ -1535,8 +1535,8 @@ fn scrolling_into_another_repository_says_so_once_and_reads_its_change() {
     assert_eq!(again, []);
 }
 
-fn whole(change: &ChangeState) -> WholeDiff {
-    files(change).code.whole().cloned().expect("every file")
+fn whole(change: &ChangeState) -> AllFiles {
+    files(change).code.all_files().cloned().expect("every file")
 }
 
 /// The files of the change in `repository` are those of `patch` now, or on their way.
@@ -1552,15 +1552,15 @@ fn files_changed(
 }
 
 /// The row of every file that is the line `at` of the file at `path`.
-fn row_of_line(whole: &WholeDiff, path: &str, at: usize) -> usize {
+fn row_of_line(whole: &AllFiles, path: &str, at: usize) -> usize {
     let is_it = |file: &usize| whole.head(*file).is_some_and(|it| it.path.as_str() == path);
     let file = (0..whole.count()).find(is_it).expect("a file at the path");
     whole.first_row(file).expect("its head") + HEAD_ROWS + at
 }
 
 /// The path of the file of `row`, and which part of it that is.
-fn what_is_at(whole: &WholeDiff, row: usize) -> (String, Part) {
-    let Some(WholeRow::File { file, part }) = whole.row(row) else {
+fn what_is_at(whole: &AllFiles, row: usize) -> (String, Part) {
+    let Some(AllFilesRow::File { file, part }) = whole.row(row) else {
         panic!("a row of a file, and not {:?}", whole.row(row));
     };
     (whole.head(file).expect("its head").path.to_string(), part)
@@ -1681,7 +1681,7 @@ fn the_last_one_counts_at_the_end_of_the_code_and_a_repository_without_files_can
     let code = whole(&change);
     let end = code.rows();
     let gadgets = (0..end)
-        .find(|row| code.row(*row) == Some(WholeRow::NoFiles { change: 1 }))
+        .find(|row| code.row(*row) == Some(AllFilesRow::NoFiles { change: 1 }))
         .expect("a row that says why");
 
     assert_eq!(

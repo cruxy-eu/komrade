@@ -2,19 +2,21 @@
 //!
 //! A selection is two points of the code, where I pressed and where I am, each a row of the code and a column of
 //! its line. A row is a row of the list that the code draws: of the diff of one file, the header of each hunk and
-//! then its rows; of every file, the rows of [`WholeDiff`]. Laying the code out another way makes other rows, so it
+//! then its rows; of every file, the rows of [`AllFiles`]. Laying the code out another way makes other rows, so it
 //! ends the selection; scrolling, zooming and drawing only the rows in sight change none. When the files of a change
 //! arrive, it is at the rows that hold now what it was at.
 //!
 //! A selection stays on one side of the code: in two columns, the old side or the new one, as a forge does.
 //! It holds the code of its lines alone, joined by a line break: no number, no sign and no header of a hunk.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
+use komrade_hq_shell::FilePath;
 use komrade_review_diff::Layout;
 
+use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part};
 use crate::view::{Code, CodeCell, CodeRow, DiffView};
-use crate::whole::{HEAD_ROWS, Part, WholeDiff, WholeRow};
 
 /// The side of the code that a point is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,10 +197,10 @@ impl Selection {
         match code {
             Code::NoFile => {}
             Code::File(diff) => self.lines_of(diff, 0, &mut lines),
-            Code::Whole(whole) => {
-                for file in whole.files_in(self.rows()) {
-                    let first = whole.first_row(file).map(|head| head + HEAD_ROWS);
-                    if let (Some(first), Some(diff)) = (first, whole.lay_out(file)) {
+            Code::AllFiles(all) => {
+                for file in all.files_in(self.rows()) {
+                    let first = all.first_row(file).map(|head| head + HEAD_ROWS);
+                    if let (Some(first), Some(diff)) = (first, all.lay_out(file)) {
                         self.lines_of(&diff, first, &mut lines);
                     }
                 }
@@ -253,28 +255,29 @@ pub(crate) fn line_of(code: &Code, row: usize, side: Side) -> Option<String> {
     match code {
         Code::NoFile => None,
         Code::File(diff) => text(diff, row),
-        Code::Whole(whole) => line_of_every_file(whole, row, text),
+        Code::AllFiles(all) => line_of_every_file(all, row, text),
     }
 }
 
 fn line_of_every_file(
-    whole: &WholeDiff,
+    all: &AllFiles,
     row: usize,
     text: impl Fn(&DiffView, usize) -> Option<String>,
 ) -> Option<String> {
-    let found = whole.row(row)?;
-    let WholeRow::File {
+    let found = all.row(row)?;
+    let AllFilesRow::File {
         file,
         part: Part::Line(at),
     } = found
     else {
         return None;
     };
-    text(&whole.lay_out(file)?, at)
+    text(&all.lay_out(file)?, at)
 }
 
-/// Where the line `at` of the diff `before` of a file is in `now`, another diff of that file in the same layout: the line
-/// that is the same on `side`, and the nearest one when there is none. Nothing while `now` shows no line.
+/// Where the line `at` of the diff `before` of a file is in `now`, another diff of that file: the line that is the same on
+/// `side`, and the nearest one when there is none. When only one of them is the whole file, and they are
+/// of the same lines, its number alone says which: another line may have the same text. Nothing while `now` shows no line.
 pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side) -> Option<usize> {
     // The header of a hunk is where the first line of its hunk is.
     let (skipped, was) = before
@@ -282,12 +285,19 @@ pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side
         .skip(at)
         .enumerate()
         .find_map(|(skipped, row)| Some((skipped, cell_near(row?, side)?)))?;
+    let is_by_number = before.head.extent != now.head.extent && have_the_same_lines(before, now);
     let near = |(place, row): (usize, Option<&CodeRow>)| {
-        let (old_or_new, cell) = cell_near(row?, side)?;
-        (old_or_new == was.0).then(|| {
-            let is_other = cell.text != was.1.text;
-            (is_other, cell.number.abs_diff(was.1.number), place)
-        })
+        let cell = match before.layout == now.layout {
+            true => {
+                cell_near(row?, side)
+                    .filter(|(old_or_new, _)| *old_or_new == was.0)?
+                    .1
+            }
+            // In two columns a removed line is in the row of the one that replaced it.
+            false => was.0.of(row?)?,
+        };
+        let is_other = !is_by_number && cell.text != was.1.text;
+        Some((is_other, cell.number.abs_diff(was.1.number), place))
     };
     let nearest = now.lines().enumerate().filter_map(near).min();
     let line = match nearest {
@@ -300,6 +310,78 @@ pub(crate) fn line_from(before: &DiffView, now: &DiffView, at: usize, side: Side
         Some(header) if skipped > 0 && is_a_header(header) => header,
         _ => line,
     })
+}
+
+/// A line that two diffs of one file both have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedLine {
+    /// Where it is in each.
+    At { before: usize, now: usize },
+    /// None of the lines that were looked at.
+    NoneOfThem,
+    /// The same number is another line in each, as after a push that moved the lines.
+    OtherLines,
+}
+
+/// The first line of the diff `before` among `lines` that `now`, another diff of that file, has too. A line is told by its
+/// number, on the new side when it is there, so it says nothing of two diffs of other lines.
+pub(crate) fn first_shared_line(
+    before: &DiffView,
+    now: &DiffView,
+    lines: Range<usize>,
+) -> SharedLine {
+    if !have_the_same_lines(before, now) {
+        return SharedLine::OtherLines;
+    }
+    let named = now.lines().enumerate();
+    let there: HashMap<_, _> = named
+        .filter_map(|(place, row)| Some((name_of(row?)?.0, place)))
+        .collect();
+    let mut seen = before.lines().enumerate().take(lines.end).skip(lines.start);
+    let shared = seen.find_map(|(place, row)| Some((place, *there.get(&name_of(row?)?.0)?)));
+    shared.map_or(SharedLine::NoneOfThem, |(before, now)| SharedLine::At {
+        before,
+        now,
+    })
+}
+
+/// Whether each line that both `before` and `now` have, two diffs of one file, has the same text in both. After a push
+/// that moved the lines, the same number is another line.
+fn have_the_same_lines(before: &DiffView, now: &DiffView) -> bool {
+    let there: HashMap<_, _> = now.lines().flatten().filter_map(name_of).collect();
+    let mut lines = before.lines().flatten().filter_map(name_of);
+    lines.all(|(name, text)| there.get(&name).is_none_or(|now| *now == text))
+}
+
+/// What names the line of `row` in its file, whether it is one of the new side and its number, and its text.
+fn name_of(row: &CodeRow) -> Option<((bool, u32), &str)> {
+    let (side, cell) = cell_near(row, Side::New)?;
+    Some(((side == Side::New, cell.number), &cell.text))
+}
+
+/// Whether a selection of `rows` of `code` holds the same text once the listed file `file`, at `path`, is opened whole: it
+/// holds nothing of that file, or lines of one hunk of it alone. Lines come in around each hunk.
+pub(crate) fn outlasts_the_opening(
+    code: &Code,
+    rows: Range<usize>,
+    file: usize,
+    path: &FilePath,
+) -> bool {
+    let is_in_one_hunk = |diff: &DiffView, rows: Range<usize>| {
+        let mut held = diff.lines().skip(rows.start).take(rows.len());
+        held.all(|row| row.is_some())
+    };
+    match code {
+        Code::NoFile => true,
+        Code::File(diff) => diff.head.path != *path || is_in_one_hunk(diff, rows),
+        Code::AllFiles(all) => match all.lines_in(file, &rows) {
+            None => true,
+            Some(lines) => {
+                let diff = all.lay_out(file).filter(|_| all.holds_all_of(file, &rows));
+                diff.is_some_and(|diff| !diff.hunks.is_empty() && is_in_one_hunk(&diff, lines))
+            }
+        },
+    }
 }
 
 /// The line that `row` shows on `side`, or on the other one when it has none there, with the side it is on.

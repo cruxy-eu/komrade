@@ -1,5 +1,4 @@
-//! The toasts: small cards over the window and its palette, at the bottom right, which take no room from anything and no
-//! keys.
+//! The toasts: small cards over the window and its palette, at the right, which take no room from anything and no keys.
 //!
 //! They are drawn from what their owner holds, and tell it what the mouse does with them.
 
@@ -48,12 +47,27 @@ pub enum CardInput {
 /// What an input of the card of this ID does.
 pub type OnCardInput = Rc<dyn Fn(u64, CardInput, &mut Window, &mut App)>;
 
-/// The cards above each other, the last one at the bottom, over the end of what they are in.
-pub fn toasts(cards: Vec<Card>, theme: &Theme, on: &OnCardInput) -> impl IntoElement + use<> {
+/// Where the cards are, at the right of what they are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Corner {
+    Top,
+    Bottom,
+}
+
+/// The cards above each other, the last one at the bottom, in `corner` over what they are in.
+pub fn toasts(
+    cards: Vec<Card>,
+    corner: Corner,
+    theme: &Theme,
+    on: &OnCardInput,
+) -> impl IntoElement + use<> {
     let cards = div()
         .absolute()
         .right(px(14.))
-        .bottom(px(14.))
+        .map(|it| match corner {
+            Corner::Top => it.top(px(14.)),
+            Corner::Bottom => it.bottom(px(14.)),
+        })
         .w(px(WIDTH))
         .flex()
         .flex_col()
@@ -79,6 +93,7 @@ fn card(card: Card, theme: &Theme, on: &OnCardInput) -> Stateful<Div> {
     let bright = theme.text;
     div()
         .id(("toast", id))
+        .debug_selector(move || format!("toast:{id}"))
         // What is under a card gets no click and no scroll through it, and the keys stay where they are.
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

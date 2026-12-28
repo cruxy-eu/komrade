@@ -27,7 +27,7 @@ use komrade_hq_start::ui::StartPane;
 use komrade_hq_terminal::TerminalInput;
 use komrade_hq_terminal::ui::TerminalPane;
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::toast::{self, Card, CardInput, OnCardInput, Tone};
+use komrade_hq_theme::toast::{self, Card, CardInput, Corner, OnCardInput, Tone};
 use komrade_review_client::Timestamp;
 
 use crate::follow::{Arrived, Effects};
@@ -1151,6 +1151,11 @@ impl Render for HqWindow {
             .children(says.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
+                // What a question or the dialog that starts work ends with is where the toasts are in a low window.
+                match (view.question, view.start) {
+                    (None, None) => Corner::Bottom,
+                    _ => Corner::Top,
+                },
                 &theme,
                 &on_toast,
             ))
@@ -1307,6 +1312,57 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_toast_leaves_the_end_of_an_open_dialog_and_the_answers_of_a_question_free_in_a_low_window(
+        cx: &mut TestAppContext,
+    ) {
+        let much = Feed::FixturesEnding(fixtures::Ending::HoldsMuch);
+        let (hq, mut cx) = window_over(much, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(800.), px(400.)));
+        let toast: &'static str = cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let chosen = ["u", "enter"].map(|key| {
+                    let command = hq.hq.command_for(key).expect("the key runs a command");
+                    hq.hq.handle(Input::Command(command), Utc::now())
+                });
+                let [_, asked] = chosen;
+                let [Effect::AdoptWorktree { row, .. }] = asked.as_slice() else {
+                    panic!("the worktree is adopted, and nothing else: {asked:?}");
+                };
+                let row = row.clone();
+                let reason = "git does not answer".to_owned();
+                let outcome = AdoptionOutcome::Refused { reason };
+                hq.arrive(Input::Adoption { row, outcome }, Utc::now(), window, cx);
+                let id = hq.hq.view().toasts[0].id.as_u64();
+                format!("toast:{id}").leak()
+            })
+        });
+        cx.run_until_parked();
+        let below = cx.debug_bounds(toast).expect("it is drawn");
+        assert!(below.top() > px(200.), "{below:?}");
+
+        cx.simulate_keystrokes("n");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(hq.read(cx).hq.view().start.is_some(), "it is open"));
+        let above = cx.debug_bounds(toast).expect("it is still there");
+        assert!(above.top() < px(20.), "{above:?}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds(toast), Some(below), "the dialog is closed");
+
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("links");
+        cx.simulate_keystrokes("enter cmd-k");
+        cx.simulate_input("remove the workspace");
+        cx.simulate_keystrokes("enter tab enter");
+        cx.run_until_parked();
+
+        let end = cx.debug_bounds("End").expect("it is an answer");
+        let above = cx.debug_bounds(toast).expect("it is still there");
+        assert!(above.top() < px(20.), "{above:?}");
+        assert!(!above.intersects(&end), "{above:?} is over {end:?}");
+    }
+
+    #[gpui::test]
     fn a_menu_runs_a_command_of_the_shell_and_is_grey_while_something_is_open(
         cx: &mut TestAppContext,
     ) {
@@ -1338,6 +1394,31 @@ mod tests {
             });
         });
         assert_eq!(offered(&mut cx), [false, true], "nobody can be asked");
+    }
+
+    #[gpui::test]
+    fn a_click_on_the_header_of_a_hunk_opens_the_file_whole_and_the_key_goes_back(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{ChangeView, Extent};
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("shift-cmd-d");
+        cx.run_until_parked();
+        let extent = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| match hq.read(cx).hq.view().change {
+                ChangeView::Files(files) => files.code.head().map(|head| head.extent),
+                _ => None,
+            })
+        };
+        assert_eq!(extent(&mut cx), Some(Extent::Changes));
+
+        let header = cx.debug_bounds("hunk:0").expect("the first hunk").center();
+        click(&mut cx, header, 1);
+        assert_eq!(extent(&mut cx), Some(Extent::Whole));
+
+        cx.simulate_keystrokes("w");
+        assert_eq!(extent(&mut cx), Some(Extent::Changes));
     }
 
     #[gpui::test]
@@ -1883,7 +1964,7 @@ mod tests {
 
         let fold = |cx: &mut VisualTestContext| {
             let files = files(cx);
-            let whole = files.code.whole().expect("every file");
+            let whole = files.code.all_files().expect("every file");
             whole.head(0).expect("the first file").fold
         };
         assert_eq!(fold(&mut cx), Fold::Expanded);

@@ -226,6 +226,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
 
 What goes wrong with something I did is said in a toast: a small card at the bottom right of the window, over everything, the palette too.
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
+While a question or [the dialog that starts work](#starting-a-workspace-and-a-session) is open the toasts are at the top right, as the answers and the button are at the bottom of those.
 
 - **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
 - **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then the search.
@@ -859,6 +860,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
   Anything that lays the code out another way ends it: another file alone, another layout, a file collapsed or expanded.
   A push does not: the selection stays on its lines, or on the nearest ones when its file is another one now, and ends when its file is gone.
+  It also ends when a file that it touches was [whole](#the-whole-of-a-file), as a push shows the diff of that again.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
   `--drag 600x20..1200x450` holds the mouse down at one point, moves it to another, and draws the window before it is let go.
@@ -883,6 +885,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 - **The code stays where I read it when a change moves on**, mine or that of another repository.
   The first line that I see under the head at the top stays where it is, or the nearest one when its file is another one now; when the file is gone, the next file of its change comes there.
   The files at the head before stay until the commits of the new one are there.
+  One file alone stays in the same way, and at its start when I am there.
 - **A click in the tree scrolls to the head of a file**, and the tree follows the file at the top as I scroll, or the last file once I am at the end.
   `X` shows or hides the lines of the file at the top, and the code scrolls to its head; a click on a head further down leaves the scroll where it is.
 - **Unified and split both work**, and so does split when the code is wide enough.
@@ -892,6 +895,30 @@ The choice is a [setting](#settings), kept in `hq.toml`.
   A file is laid out and coloured when a row of it comes in sight, and the code keeps the last 32 it coloured.
   Going to a file moves where I am and nothing else; a layout or a fold works out where each file starts again, which costs one step for each file and nothing for each line.
   The syntax of each file is read up to `HIGHLIGHTED_UP_TO_LINES` lines, as for one file.
+
+### The whole of a file
+
+A click on the header of a hunk, its `@@` row, shows [the whole file](changes.md#the-whole-of-one-file) in the place of its diff, and so does `W` for the file I am at.
+The same key goes back to the diff.
+*Assumed*: the key, and what is marked so below.
+
+- **The same line stays at the same height.**
+  After a click that is the first line of that hunk, and after the key it is the first line in sight that the diff and the whole file both have.
+- **What changed is marked among the other lines**, as in the diff: added and removed lines with their colours, and both numbers.
+- **The whole file is one hunk**, so it has one `@@` row, at its top, and a click on that goes back too.
+  The `@@` rows of a diff look as they did, and nothing offers to show a few lines more.
+- **It works in one column and in two, for one file and among every file**, and the head of the file says "whole file".
+- *Assumed*: **a selection within one hunk stays on its lines when a file opens.**
+  One over several hunks ends, as lines that I never selected come between them, and each ends when the file closes: the diff may not have its lines.
+- *Assumed*: **a collapsed file is expanded when I open it whole.**
+- *Assumed*: **a file stays whole** while I look at other files and other workspaces, until its change has another head.
+  Then it is its diff again, at the nearest line.
+  Of the workspaces that I do not look at, the last 16 files that I opened keep their lines, and any other is read again when I come back.
+- **A large file opens too, up to what review reads.**
+  Only the rows in sight are drawn, and over `HIGHLIGHTED_UP_TO_LINES` lines it has one colour, which its head says.
+- **When a file does not open, its diff stays and a [toast](#toasts) says why**: it is or was binary, too large, a symbolic link or a submodule, the head has no file there, review let go of the head, or the daemon is older than the app.
+  A file that the change made or deleted is not asked for: its diff has every line, and the toast says that.
+- **It is the head of the change**, so an edit that is not committed is not in it.
 
 ## The session of a change
 
@@ -1025,6 +1052,7 @@ The bindings are fixed in the first version.
 | `E` | Next repository in Changes |
 | `X` | Collapse or expand the file I am at |
 | `⇧X` | Collapse or expand its folder |
+| `W` | [The whole of the file](#the-whole-of-a-file) I am at, or its diff |
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
 | `\` | Hide or show the list |
