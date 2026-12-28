@@ -39,7 +39,7 @@ use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
-pub use mail::{LineWidth, MailToRead, MailWriter, mail_text};
+pub use mail::{LineWidth, MailToRead, MailWriter, mail_text, quoted_cell};
 
 /// An agent CLI that komrade starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

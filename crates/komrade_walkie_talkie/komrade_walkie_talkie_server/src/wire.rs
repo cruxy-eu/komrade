@@ -72,19 +72,14 @@ fn message(send: wire::Send) -> Result<mail::SendMessage, wire::SendError> {
         }
     };
     let says = match (send.kind, options) {
-        (wire::Kind::Question, options) => mail::Says::Question { options },
+        (wire::SendKind::Question, options) => mail::Says::Question { options },
         (_, Some(_)) => {
             return Err(not_valid(wire::Field::Options)(
                 "a question alone gives answers to choose from",
             ));
         }
-        (wire::Kind::Note, None) => mail::Says::Note,
-        (wire::Kind::Escalation, None) => mail::Says::Escalation,
-        (wire::Kind::Answer, None) => {
-            return Err(not_valid(wire::Field::Type)(
-                "an answer replies to a message, and this sends a new one",
-            ));
-        }
+        (wire::SendKind::Note, None) => mail::Says::Note,
+        (wire::SendKind::Escalation, None) => mail::Says::Escalation,
     };
     Ok(mail::SendMessage {
         request: mail::RequestId::new(&send.request).map_err(not_valid(wire::Field::Request))?,
@@ -166,7 +161,7 @@ fn message_to(message: mail::Message) -> wire::Message {
         from: message.from,
         written_by: match message.by {
             mail::Writer::Me => wire::Writer::User,
-            mail::Writer::Session => wire::Writer::Agent,
+            mail::Writer::Session { .. } => wire::Writer::Agent,
         },
         to: message.to,
         in_reply_to: message.in_reply_to,
@@ -191,6 +186,7 @@ fn listed_to(listed: mail::ListedSafehouses) -> wire::ListedSafehouses {
     wire::ListedSafehouses {
         of: listed.of,
         safehouses: listed.safehouses.into_iter().map(safehouse_to).collect(),
+        unreadable: listed.unreadable,
         more: listed.more,
     }
 }
@@ -238,6 +234,7 @@ pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
         unread: mine.unread,
         waits: waits.collect(),
         safehouses,
+        unreadable: mine.unreadable.into_iter().collect(),
     }
 }
 
@@ -280,6 +277,10 @@ fn send_error(error: mail::SendError) -> wire::SendError {
         mail::SendError::MailboxFull { most, .. } => wire::SendError::MailboxFull { most },
         mail::SendError::TooMany { most, again_at } => wire::SendError::TooMany { most, again_at },
         mail::SendError::NotKept { reason } => wire::SendError::NotKept { reason },
+        mail::SendError::EarlierNotRead { request, reason } => wire::SendError::EarlierNotRead {
+            request: request.to_string(),
+            reason,
+        },
     }
 }
 

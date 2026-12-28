@@ -88,7 +88,8 @@ impl Table {
                     format!("{}{}", cell, " ".repeat(padding))
                 })
                 .collect();
-            println!("{}", formatted.join("  "));
+            // Spaces up to the widest cell could go on past the edge of a terminal.
+            println!("{}", formatted.join("  ").trim_end());
         }
     }
 }

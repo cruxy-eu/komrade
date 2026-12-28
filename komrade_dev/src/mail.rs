@@ -14,6 +14,8 @@ use crate::archive::DevArchive;
 const FIRST: std::num::NonZeroU64 = std::num::NonZeroU64::MIN;
 
 struct Seed {
+    /// The seeded session that sent it.
+    session: &'static str,
     from: &'static str,
     to: &'static str,
     kind: fn() -> Kind,
@@ -25,6 +27,7 @@ struct Seed {
 
 const SEEDS: [Seed; 3] = [
     Seed {
+        session: "c3d4e5f6",
         from: "claude@widgets/auth",
         to: "claude@widgets/main",
         kind: || Kind::Note,
@@ -34,6 +37,7 @@ const SEEDS: [Seed; 3] = [
         sent_at: "2026-06-26T10:05:00Z",
     },
     Seed {
+        session: "c3d4e5f6",
         from: "claude@widgets/auth",
         to: "dev",
         kind: || Kind::Question {
@@ -45,6 +49,7 @@ const SEEDS: [Seed; 3] = [
         sent_at: "2026-06-26T10:12:00Z",
     },
     Seed {
+        session: "b7c8d9e0",
         from: "claude@widgets/main",
         to: "dev",
         kind: || Kind::Escalation,
@@ -100,7 +105,9 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         id,
         safehouse,
         from,
-        by: Writer::Session,
+        by: Writer::Session {
+            id: seed.session.into(),
+        },
         to: to.clone(),
         kind: (seed.kind)(),
         subject: Subject::new(seed.subject).expect("a subject"),

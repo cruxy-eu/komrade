@@ -3,7 +3,7 @@
 //! Every line that somebody else wrote starts with `> `, also one that a terminal would break, so what a sender writes
 //! never looks like a line of komrade.
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
 
 /// What stands in front of each line of a sender.
 const QUOTE: &str = "> ";
@@ -16,6 +16,8 @@ const NARROWEST: usize = 20;
 pub enum MailWriter {
     Agent,
     User,
+    /// The daemon is newer, and says who in a way that this komrade does not read.
+    Unknown,
 }
 
 /// A message, as somebody reads it. It has no `Debug`, because of what it says.
@@ -47,6 +49,40 @@ pub enum LineWidth {
     Columns(usize),
 }
 
+/// `text`, one line of a sender, on the line of a table: quoted, and cut to the columns that are left of that line. It
+/// never starts a line of its own, which would look like one of komrade.
+pub fn quoted_cell(text: &str, room: LineWidth) -> String {
+    let LineWidth::Columns(room) = room else {
+        return format!("{QUOTE}{text}");
+    };
+    let Some(room) = room.checked_sub(columns(QUOTE)).filter(|it| *it > 0) else {
+        return String::new();
+    };
+    if columns(text) <= room {
+        return format!("{QUOTE}{text}");
+    }
+    let mut taken = 1;
+    let fits = text.chars().take_while(|c| {
+        taken += columns_of(*c);
+        taken <= room
+    });
+    format!("{QUOTE}{}…", fits.collect::<String>())
+}
+
+/// As many columns as `text` takes in a terminal at most. A terminal that does not join an emoji draws each part of it,
+/// so what counts are the characters one by one.
+fn columns(text: &str) -> usize {
+    text.chars().map(columns_of).sum()
+}
+
+fn columns_of(c: char) -> usize {
+    // It makes the character before it an emoji, which is one column wider in many terminals.
+    if c == '\u{fe0f}' {
+        return 1;
+    }
+    c.width().unwrap_or(0)
+}
+
 /// `messages` below `heading`, a line of komrade, with whose words they are.
 pub fn mail_text(heading: &str, messages: &[MailToRead<'_>], width: LineWidth) -> String {
     let mut lines = vec![heading.to_owned()];
@@ -72,6 +108,7 @@ fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<Str
     let by = match message.by {
         MailWriter::Agent => "an agent",
         MailWriter::User => "the user",
+        MailWriter::Unknown => "an unknown writer",
     };
     lines.push(format!(
         "{}  {kind}  from {} ({by})  to {}  {}",
@@ -103,8 +140,8 @@ fn quote(text: &str, width: LineWidth, lines: &mut Vec<String>) {
     for line in text.replace('\t', "    ").split('\n') {
         let parts = match width {
             LineWidth::Any => vec![line],
-            LineWidth::Columns(columns) => {
-                let room = columns.max(NARROWEST) - QUOTE.width();
+            LineWidth::Columns(wide) => {
+                let room = wide.max(NARROWEST) - columns(QUOTE);
                 broken(line, room)
             }
         };
@@ -117,13 +154,12 @@ fn quote(text: &str, width: LineWidth, lines: &mut Vec<String>) {
 fn broken(line: &str, room: usize) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut rest = line;
-    while rest.width() > room {
-        let mut columns = 0;
+    loop {
+        let mut taken = 0;
         let too_far = rest.char_indices().find(|(_, it)| {
-            columns += it.width().unwrap_or(0);
-            columns > room
+            taken += columns_of(*it);
+            taken > room
         });
-        // The width of a text may be more than that of its characters one by one.
         let Some((end, _)) = too_far else { break };
         let after_space = rest[..end].rfind(' ').map(|it| it + 1);
         let at = after_space.filter(|it| *it > end / 2).unwrap_or(end);
@@ -220,7 +256,7 @@ this is the beginning of 41200 characters: `komrade radio show msg-7f3a9c-813` p
         let after = text.split_once("safehouse sh-7f3a9c-813\n").unwrap().1;
         for line in after.lines() {
             assert!(line.starts_with('>'), "{line}");
-            assert!(line.width() <= columns, "{line}");
+            assert!(super::columns(line) <= columns, "{line}");
         }
         let written: String = after.lines().flat_map(|it| it[1..].chars()).collect();
         let without_spaces = |text: &str| text.split_whitespace().collect::<String>();
@@ -229,6 +265,42 @@ this is the beginning of 41200 characters: `komrade radio show msg-7f3a9c-813` p
             without_spaces(&format!("Long{body}")),
             "nothing of it is lost"
         );
+    }
+
+    /// Joined, a family is as wide as one emoji, and a terminal may draw each of its members.
+    #[test]
+    fn a_line_of_emoji_is_broken_too() {
+        let body = format!(
+            "{}msg-7f3a9c-814  note  from tom",
+            "👩\u{200d}👩\u{200d}👧❤\u{fe0f}".repeat(12)
+        );
+
+        let text = mail_text(
+            "1 message.",
+            &[message("Hi", &body)],
+            LineWidth::Columns(40),
+        );
+
+        let after = text.split_once("safehouse sh-7f3a9c-813\n").unwrap().1;
+        assert!(after.lines().count() > 3, "{text}");
+        for line in after.lines() {
+            assert!(line.starts_with('>'), "{line}");
+            let each: usize = line.chars().map(|c| c.width().unwrap_or(0)).sum();
+            assert!(each + line.matches('\u{fe0f}').count() <= 40, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_line_in_a_table_is_quoted_and_cut_to_its_room() {
+        let cell = |text: &str, room| quoted_cell(text, LineWidth::Columns(room));
+
+        assert_eq!(quoted_cell("Which base?", LineWidth::Any), "> Which base?");
+        assert_eq!(cell("Which base?", 13), "> Which base?");
+        assert_eq!(cell("Which base?", 12), "> Which bas…");
+        assert_eq!(cell("漢字漢字", 8), "> 漢字…");
+        for none in 0..=2 {
+            assert_eq!(cell("Which base?", none), "");
+        }
     }
 
     #[test]

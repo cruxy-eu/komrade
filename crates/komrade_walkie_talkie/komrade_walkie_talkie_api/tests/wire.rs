@@ -7,8 +7,8 @@ use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
     Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
-    Reaches, Read, ReadError, ReadSafehouse, Send, SendError, Sent, Then, Timestamp, Waiting,
-    WalkieTalkieOperation, Writer,
+    Reaches, Read, ReadError, ReadSafehouse, Send, SendError, SendKind, Sent, Then, Timestamp,
+    Waiting, WalkieTalkieOperation, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -28,7 +28,7 @@ fn question() -> Send {
     Send {
         request: "r-8f2k1q9z".to_owned(),
         to: "claude@api".to_owned(),
-        kind: Kind::Question,
+        kind: SendKind::Question,
         subject: text("Which base?"),
         body: text("Release or main?"),
         options: vec![text("release/0.19"), text("main")],
@@ -230,11 +230,33 @@ fn a_check_is_the_messages_and_how_many_are_left() {
 }
 
 #[test]
+fn a_message_of_a_later_version_holds_up_no_other() {
+    let mut later = message_json();
+    later["type"] = json!("done");
+    later["written_by"] = json!("komrade");
+    let checked = json!({ "address": "tom", "messages": [later, message_json()], "left": 0 });
+
+    let read: Checked = serde_json::from_value(checked).expect("read");
+
+    let first = &read.messages[0];
+    assert_eq!(
+        (first.kind, first.written_by),
+        (Kind::Unknown, Writer::Unknown)
+    );
+    assert_eq!(read.messages[1], message());
+}
+
+#[test]
 fn a_list_and_a_safehouse_have_their_form() {
     let listed = ListedSafehouses {
         of: "tom".parse().unwrap(),
         safehouses: vec![safehouse(813, 2)],
+        unreadable: vec![],
         more: true,
+    };
+    let torn = ListedSafehouses {
+        unreadable: vec!["sh-7f3a9c-811".parse().unwrap()],
+        ..listed.clone()
     };
     let read = ReadSafehouse {
         id: "sh-7f3a9c-813".parse().unwrap(),
@@ -244,6 +266,12 @@ fn a_list_and_a_safehouse_have_their_form() {
     travels(
         &listed,
         json!({ "of": "tom", "safehouses": [safehouse_json()], "more": true }),
+    );
+    travels(
+        &torn,
+        json!({
+            "of": "tom", "safehouses": [safehouse_json()], "unreadable": ["sh-7f3a9c-811"], "more": true,
+        }),
     );
     travels(
         &read,
@@ -323,6 +351,13 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         json!({ "error": "not-kept", "reason": "the disk is full" }),
     );
     travels(
+        &SendError::EarlierNotRead {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "earlier-not-read", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
+    );
+    travels(
         &CheckError::NotRead { reason: reason() },
         json!({ "error": "not-read", "reason": "the disk is full" }),
     );
@@ -353,11 +388,13 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         unread: 1,
         waits: vec![waiting],
         safehouses: vec![safehouse(811, 1), safehouse(813, 2)],
+        unreadable: vec![],
     };
     let later = MyMail {
         unread: 0,
         waits: vec![],
         safehouses: vec![safehouse(812, 1), safehouse(813, 3)],
+        unreadable: vec!["sh-7f3a9c-810".parse().unwrap()],
         ..before.clone()
     };
 
@@ -368,7 +405,7 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
     }
 
     assert_eq!(brought, later);
-    assert_eq!(changes.len(), 4);
+    assert_eq!(changes.len(), 5);
     assert_eq!(later.changes_to(&later), []);
     travels(
         &MyMail {
@@ -397,6 +434,10 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
     travels(
         &changes[3],
         json!({ "change": "safehouse-left", "id": "sh-7f3a9c-811" }),
+    );
+    travels(
+        &changes[4],
+        json!({ "change": "unreadable-changed", "unreadable": ["sh-7f3a9c-810"] }),
     );
 }
 

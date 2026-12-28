@@ -25,7 +25,7 @@ pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
     Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Reaches, Read, ReadError,
-    ReadSafehouse, Send, SendError, Sent, Then, WalkieTalkieOperation, Writer,
+    ReadSafehouse, Send, SendError, SendKind, Sent, Then, WalkieTalkieOperation, Writer,
 };
 pub use text::{MailReference, MailReferenceError, MailText};
 

@@ -16,6 +16,9 @@ pub struct MyMail {
     pub waits: Vec<Waiting>,
     /// Those with something unread or a question to me, and the 50 newest of the others, by ID.
     pub safehouses: Vec<ListedSafehouse>,
+    /// Those that belong above and that the daemon cannot read, by ID. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<SafehouseId>,
 }
 
 /// A message that somebody waits for me to answer, or to act on.
@@ -47,6 +50,9 @@ pub enum MyMailChange {
     SafehouseLeft {
         id: SafehouseId,
     },
+    UnreadableChanged {
+        unreadable: Vec<SafehouseId>,
+    },
 }
 
 impl MyMail {
@@ -67,6 +73,11 @@ impl MyMail {
         let is_listed = |id: &SafehouseId| later.safehouses.iter().any(|it| it.id == *id);
         let left = self.safehouses.iter().filter(|it| !is_listed(&it.id));
         changes.extend(left.map(|it| MyMailChange::SafehouseLeft { id: it.id.clone() }));
+        if self.unreadable != later.unreadable {
+            changes.push(MyMailChange::UnreadableChanged {
+                unreadable: later.unreadable.clone(),
+            });
+        }
         changes
     }
 
@@ -86,6 +97,7 @@ impl MyMail {
                 }
             }
             MyMailChange::SafehouseLeft { id } => self.safehouses.retain(|it| it.id != id),
+            MyMailChange::UnreadableChanged { unreadable } => self.unreadable = unreadable,
         }
     }
 }

@@ -31,9 +31,8 @@ pub struct Send {
     pub request: String,
     /// The address as it was typed, a short form too.
     pub to: String,
-    /// A `note`, a `question` or an `escalation`. An answer replies to a message.
     #[serde(rename = "type")]
-    pub kind: Kind,
+    pub kind: SendKind,
     pub subject: MailText,
     #[serde(default, skip_serializing_if = "MailText::is_empty")]
     pub body: MailText,
@@ -55,6 +54,15 @@ impl Operation for Send {
     type Error = SendError;
 }
 
+/// What a new message can be. An answer replies to a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SendKind {
+    Note,
+    Question,
+    Escalation,
+}
+
 /// What a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -63,6 +71,9 @@ pub enum Kind {
     Question,
     Answer,
     Escalation,
+    /// A kind of a later version, whose message is readable all the same.
+    #[serde(other)]
+    Unknown,
 }
 
 impl fmt::Display for Kind {
@@ -72,6 +83,7 @@ impl fmt::Display for Kind {
             Self::Question => "question",
             Self::Answer => "answer",
             Self::Escalation => "escalation",
+            Self::Unknown => "unknown",
         })
     }
 }
@@ -100,7 +112,7 @@ pub enum Reaches {
     NobodyYet,
 }
 
-/// Why nothing was sent.
+/// Why nothing was sent now.
 ///
 /// `{ "error": "unknown-address", "address": "claude@apy", "nearest": ["claude@kp/0.19/api"] }`
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -150,6 +162,9 @@ pub enum SendError {
     TooMany { most: usize, again_at: Timestamp },
     #[error("it could not be kept: {reason}")]
     NotKept { reason: String },
+    /// Alone of these, an earlier try with the same request may have sent it.
+    #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
+    EarlierNotRead { request: String, reason: String },
 }
 
 /// What of a message cannot be as it is.
@@ -157,7 +172,6 @@ pub enum SendError {
 #[serde(rename_all = "kebab-case")]
 pub enum Field {
     Request,
-    Type,
     Subject,
     Body,
     Options,
@@ -167,7 +181,6 @@ impl fmt::Display for Field {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Request => "ID of the request",
-            Self::Type => "type",
             Self::Subject => "subject",
             Self::Body => "body",
             Self::Options => "answers to choose from",
@@ -268,6 +281,9 @@ pub enum Writer {
     Agent,
     /// The user of the machine.
     User,
+    /// A writer of a later version.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why no mail was handed over. That is never the same as there being none.
@@ -321,6 +337,9 @@ pub struct ListedSafehouses {
     /// Whose they are, in full.
     pub of: Address,
     pub safehouses: Vec<ListedSafehouse>,
+    /// Those among them that the daemon cannot read. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<SafehouseId>,
     /// Whether there are more than were asked for.
     pub more: bool,
 }

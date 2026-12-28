@@ -96,7 +96,7 @@ mod tests {
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_sessions_client::{SessionsClient, Token};
     use komrade_walkie_talkie_client::{
-        Check, Kind, MailText, Send, SendError, Then, WalkieTalkieClient,
+        Check, MailText, Send, SendError, SendKind, Then, WalkieTalkieClient,
     };
 
     use super::*;
@@ -137,7 +137,7 @@ mod tests {
         let note = |to: &str| Send {
             request: format!("note-to-{}", to.replace('@', "-")),
             to: to.to_owned(),
-            kind: Kind::Note,
+            kind: SendKind::Note,
             subject: MailText::new("Done"),
             body: MailText::default(),
             options: vec![],

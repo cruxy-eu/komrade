@@ -15,8 +15,8 @@ use komrade_walkie_talkie::{
     MailStores, MemoryMailStore, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Check, Field, Kind, ListError, ListSafehouses, MailText, MyMailChange, Reaches,
-    Read, ReadError, Send, SendError, Then, WalkieTalkieClient, Writer,
+    self as wire, Check, Field, ListError, ListSafehouses, MailText, MyMailChange, Reaches, Read,
+    ReadError, Send, SendError, SendKind, Then, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
@@ -139,7 +139,7 @@ impl Served {
     }
 }
 
-fn message(request: &str, to: &str, kind: Kind) -> Send {
+fn message(request: &str, to: &str, kind: SendKind) -> Send {
     Send {
         request: format!("request-{request}"),
         to: to.to_owned(),
@@ -172,7 +172,7 @@ async fn the_sender_is_whoever_shows_a_token_and_the_mail_is_read_once() {
 
     let question = Send {
         options: vec![MailText::new("release"), MailText::new("main")],
-        ..message("1", "claude@main", Kind::Question)
+        ..message("1", "claude@main", SendKind::Question)
     };
     let sent = soon(api.send(&question)).await.unwrap().unwrap();
     let again = soon(api.send(&question)).await.unwrap().unwrap();
@@ -211,18 +211,14 @@ async fn what_cannot_be_sent_is_refused_and_nothing_of_it_is_said() {
     let me = served.me();
     let secret = "secret";
     let refused = async |send: Send| soon(me.send(&send)).await.unwrap().unwrap_err();
-    let note = || message("1", API, Kind::Note);
+    let note = || message("1", API, SendKind::Note);
 
-    let unknown = refused(message("1", "claude@apj", Kind::Note)).await;
-    let to_me = refused(message("1", "tom", Kind::Note)).await;
+    let unknown = refused(message("1", "claude@apj", SendKind::Note)).await;
+    let to_me = refused(message("1", "tom", SendKind::Note)).await;
     let mut fields = Vec::new();
     for send in [
         Send {
             request: String::new(),
-            ..note()
-        },
-        Send {
-            kind: Kind::Answer,
             ..note()
         },
         Send {
@@ -248,13 +244,7 @@ async fn what_cannot_be_sent_is_refused_and_nothing_of_it_is_said() {
 
     assert!(matches!(unknown, SendError::UnknownAddress { nearest, .. } if !nearest.is_empty()));
     assert_eq!(to_me, SendError::ToYourself);
-    let every = [
-        Field::Request,
-        Field::Type,
-        Field::Subject,
-        Field::Body,
-        Field::Options,
-    ];
+    let every = [Field::Request, Field::Subject, Field::Body, Field::Options];
     assert_eq!(fields, every);
     served.store.fail_saves();
     let not_kept = refused(note()).await;
@@ -267,7 +257,7 @@ async fn what_cannot_be_sent_is_refused_and_nothing_of_it_is_said() {
 async fn an_agent_sees_its_own_mail_alone() {
     let served = Served::start();
     let (me, api, main) = (served.me(), served.agent(API), served.agent(MAIN));
-    let sent = soon(me.send(&message("1", API, Kind::Note))).await;
+    let sent = soon(me.send(&message("1", API, SendKind::Note))).await;
     let sent = sent.unwrap().unwrap();
     let list = |of: Option<&str>| ListSafehouses {
         of: of.map(str::to_owned),
@@ -313,7 +303,7 @@ async fn i_follow_my_mailbox_and_no_session_does() {
     let mut mine = snapshot.state;
     assert_eq!((mine.unread, mine.waits.len()), (0, 0));
 
-    soon(api.send(&message("1", "tom", Kind::Question)))
+    soon(api.send(&message("1", "tom", SendKind::Question)))
         .await
         .unwrap()
         .unwrap();
@@ -347,7 +337,7 @@ async fn no_address_is_known_when_the_projects_are_not() {
         reason: "the fleet does not run".to_owned(),
     });
 
-    let sent = soon(served.agent(API).send(&message("1", MAIN, Kind::Note))).await;
+    let sent = soon(served.agent(API).send(&message("1", MAIN, SendKind::Note))).await;
     let checked = soon(served.agent(API).check(&check("a"))).await;
     let mine = soon(served.me().my_mail()).await;
 

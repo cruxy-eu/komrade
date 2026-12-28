@@ -272,6 +272,12 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
   So a body cannot make a header, the end of a message or a line of mine.
 - **In a terminal a long line is broken at its width, and each part gets `> `.**
   A window that is made narrower afterwards breaks the lines again, and that is not prevented.
+  The parts of an emoji count one by one, because a terminal may draw each of them.
+- **A list has the subject on the line of its safehouse, with `> ` before it, cut to the room that is left.**
+  So a long subject never reaches a line of its own, where it would look like one of komrade.
+  An agent that lists is told that these are the words of the sender.
+- **A `check` says its request ID, before it asks and with the messages.**
+  The messages count as read once they are handed over, and with that ID they are handed over again when the output is lost.
 - **It says who wrote it as the daemon knows it**: an agent, or the user.
 - **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
 - **It states facts and gives no orders.**
@@ -383,7 +389,7 @@ Mail between the sessions of one daemon and me: the feature `walkie-talkie`, and
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address, and an address that is gone still has its mail. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
-| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others. A session that follows it is refused. No window shows it yet. |
+| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
 | Mail to a workspace | Refused, with the sessions that are there. Decided: its main session gets it. |
 | `reply`, `ask`, `mark` | Not there, so nothing closes a question yet. |

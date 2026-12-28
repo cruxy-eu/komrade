@@ -82,8 +82,6 @@ komrade_sessions_client.workspace = true
 # The records of sessions in files, for opening one.
 komrade_session_files.workspace = true
 # The mail in memory, and its client, for what is sent between the sessions of the workspaces.
-komrade_walkie_talkie = { workspace = true, features = ["memory"] }
-komrade_walkie_talkie_client.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }

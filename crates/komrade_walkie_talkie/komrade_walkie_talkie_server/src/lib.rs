@@ -5,7 +5,7 @@
 //! `komrade_walkie_talkie_api` to requests, and says who asks by the actor of the control plane alone.
 //!
 //! The live state is my own mailbox, which no session may follow. While somebody follows it, the task works it out again
-//! after each request that kept something, and when the daemon says that [addresses](WalkieTalkieServer::addresses_changed)
+//! after each request that changed something of it, and when the daemon says that [addresses](WalkieTalkieServer::addresses_changed)
 //! are others: nobody waits any more in a workspace that ended.
 //!
 //! | Type | Is |
@@ -33,9 +33,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMessage, MailBook,
-    MailConfig, MailStore, MailStoreError, MailStores, Output, Reference, Request, Ticket, ToSend,
-    WalkieTalkie, WalkieTalkieEvent, Wanted,
+    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMessage, LoadedSummary,
+    MailBook, MailConfig, MailStore, MailStoreError, MailStores, Output, Reference, Request,
+    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkieOperation};
@@ -213,11 +213,11 @@ async fn addresses_now(addresses: &impl Addresses) -> Result<AddressBook, Addres
     })
 }
 
-/// Whether carrying out a request kept anything.
+/// Whether my mail may be another one after a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kept {
-    Something,
-    Nothing,
+enum Mine {
+    Changed,
+    Untouched,
 }
 
 struct Task<C, A> {
@@ -246,10 +246,10 @@ impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
                     request,
                     reply,
                 } => {
-                    let (answer, kept) = self.ask(actor, addresses, *request).await;
+                    let (answer, my_mail) = self.ask(actor, addresses, *request).await;
                     let answer = answer.and_then(wire::answered);
                     let _ = reply.send(answer.unwrap_or_else(Reply::unavailable));
-                    if kept == Kept::Something && self.is_followed.load(Ordering::SeqCst) {
+                    if my_mail == Mine::Changed && self.is_followed.load(Ordering::SeqCst) {
                         self.look().await;
                     }
                 }
@@ -297,7 +297,7 @@ impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
         actor: komrade_walkie_talkie::Actor,
         addresses: Result<AddressBook, AddressesError>,
         request: Request,
-    ) -> (Option<Answer>, Kept) {
+    ) -> (Option<Answer>, Mine) {
         self.tickets += 1;
         let asked = Input::Asked {
             ticket: Ticket(self.tickets),
@@ -306,7 +306,7 @@ impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
             request,
         };
         let mut outputs = VecDeque::from(self.walkie_talkie.handle(asked, Utc::now()));
-        let (mut answered, mut kept) = (None, Kept::Nothing);
+        let (mut answered, mut mine) = (None, Mine::Untouched);
         while let Some(output) = outputs.pop_front() {
             let input = match output {
                 Output::Load { ticket, wanted } => Input::Loaded {
@@ -317,15 +317,18 @@ impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
                 },
                 Output::Save { ticket, changes } => {
                     let saved = self.context.stores().mail().save(&changes).await;
-                    match &saved {
-                        Ok(()) => kept = Kept::Something,
-                        Err(error) => tracing::error!(%error, "mail was not kept"),
+                    if let Err(error) = &saved {
+                        tracing::error!(%error, "mail was not kept");
                     }
                     Input::Saved { ticket, saved }
                 }
                 Output::Event(event) => {
                     // Nobody may take the events: the mail goes on.
                     let _ = self.emitted.send(event);
+                    continue;
+                }
+                Output::MyMailChanged => {
+                    mine = Mine::Changed;
                     continue;
                 }
                 Output::Answer { answer, .. } => {
@@ -335,20 +338,17 @@ impl<C: WalkieTalkieContext, A: Addresses> Task<C, A> {
             };
             outputs.extend(self.walkie_talkie.handle(input, Utc::now()));
         }
-        (answered, kept)
+        (answered, mine)
     }
 }
 
 async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
-        Wanted::ToSend {
-            from,
-            request,
-            to,
-            within,
-        } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::SentBefore { by, request } => {
+            Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
+        }
+        Wanted::ToSend { to, within } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
-            before: store.sent_with(&from, &request).await?,
             mailbox: match to {
                 Some(to) => Some(store.mailbox(&to).await?),
                 None => None,
@@ -376,6 +376,24 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
                 });
             }
             Loaded::Messages(messages)
+        }
+        Wanted::Summaries { ids } => {
+            let mut summaries = Vec::with_capacity(ids.len());
+            for id in ids {
+                summaries.push(match store.summary(&id).await {
+                    Ok(Some(summary)) => LoadedSummary::Read(summary),
+                    Ok(None) => {
+                        tracing::warn!(message = %id, "a message in a mailbox is not there");
+                        LoadedSummary::Unreadable { id }
+                    }
+                    Err(error @ MailStoreError::Unreadable { .. }) => {
+                        tracing::warn!(message = %id, %error, "a message in a mailbox cannot be read");
+                        LoadedSummary::Unreadable { id }
+                    }
+                    Err(error @ MailStoreError::Unavailable { .. }) => return Err(error),
+                });
+            }
+            Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Safehouse { named } => {
