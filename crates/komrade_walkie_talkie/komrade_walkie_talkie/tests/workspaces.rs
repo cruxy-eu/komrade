@@ -190,6 +190,25 @@ async fn while_it_is_not_known_which_workspace_it_is_nothing_is_sent_there_and_i
     );
 }
 
+/// An adopted clone keeps when it was placed while its project is not there.
+#[tokio::test]
+async fn a_workspace_that_is_back_with_its_project_has_its_mail_again() {
+    let mut mail = Mail::new();
+    mail.wait(1);
+    mail.send(agent(API), note("1", WORKSPACE, "One"))
+        .await
+        .unwrap();
+    mail.send(agent(MAIN), question("1", API)).await.unwrap();
+
+    let kp = mail.addresses.as_mut().unwrap().projects.remove(0);
+    let meanwhile = waiting(&mut mail, agent(API)).await;
+    let projects = &mut mail.addresses.as_mut().unwrap().projects;
+    projects.insert(0, kp);
+
+    assert_eq!((meanwhile, waiting(&mut mail, agent(API)).await), (1, 1));
+    assert_eq!(numbers(&checked(&mut mail, MAIN, "a").await), [1]);
+}
+
 #[tokio::test]
 async fn the_next_workspace_with_an_address_has_none_of_the_mail_of_the_one_before() {
     let mut mail = Mail::new();

@@ -2,10 +2,9 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
-use crate::message::Holder;
+use crate::message::{Holder, Writer};
 use crate::text::RequestId;
 
 /// Whether the recipient was handed a message.
@@ -30,10 +29,11 @@ pub enum Wants {
 pub struct Entry {
     pub message: MessageId,
     pub safehouse: SafehouseId,
+    /// What whoever wrote it was called then.
     pub from: Address,
+    pub by: Writer,
     /// Where it stands among all that this daemon kept.
     pub position: u64,
-    pub sent_at: DateTime<Utc>,
     pub read: Read,
     pub wants: Wants,
 }
@@ -200,8 +200,10 @@ mod tests {
             message: format!("msg-7f3a9c-{number}").parse().unwrap(),
             safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
             from: "claude@kp/api".parse().unwrap(),
+            by: Writer::Session {
+                id: "a1b2c3d4".into(),
+            },
             position: number,
-            sent_at: DateTime::UNIX_EPOCH,
             read,
             wants,
         }

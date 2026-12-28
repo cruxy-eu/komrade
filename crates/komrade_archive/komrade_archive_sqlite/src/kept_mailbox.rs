@@ -1,9 +1,10 @@
 //! What the database keeps of a mailbox, as a document of its own, and how it is read back.
 
-use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie::{Entry, Handed, Holder, Mailbox, Read, RequestId, Wants};
 use serde::{Deserialize, Serialize};
+
+use crate::kept_message::{KeptMessageError, read_writer, write_writer};
 
 /// What is kept of a holder is no mailbox that this build reads, or a mailbox could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -26,8 +27,9 @@ struct KeptEntry {
     message: MessageId,
     safehouse: SafehouseId,
     from: Address,
+    /// Whoever wrote it, as a message has it in its column.
+    by: String,
     position: u64,
-    sent_at: DateTime<Utc>,
     read: KeptRead,
     wants: KeptWants,
 }
@@ -59,8 +61,8 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
         message: entry.message.clone(),
         safehouse: entry.safehouse.clone(),
         from: entry.from.clone(),
+        by: write_writer(&entry.by),
         position: entry.position,
-        sent_at: entry.sent_at,
         read: match entry.read {
             Read::Unread => KeptRead::Unread,
             Read::Read => KeptRead::Read,
@@ -88,22 +90,26 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
 /// The mailbox of `holder` that `document` is.
 pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailboxError> {
     let document: KeptMailbox = serde_json::from_str(document).map_err(not_a_mailbox)?;
-    let entries = document.entries.into_iter().map(|entry| Entry {
-        message: entry.message,
-        safehouse: entry.safehouse,
-        from: entry.from,
-        position: entry.position,
-        sent_at: entry.sent_at,
-        read: match entry.read {
-            KeptRead::Unread => Read::Unread,
-            KeptRead::Read => Read::Read,
-        },
-        wants: match entry.wants {
-            KeptWants::Nothing => Wants::Nothing,
-            KeptWants::Action => Wants::Action,
-            KeptWants::AnAnswer => Wants::AnAnswer,
-        },
+    let entries = document.entries.into_iter().map(|entry| {
+        Ok(Entry {
+            message: entry.message,
+            safehouse: entry.safehouse,
+            from: entry.from,
+            by: read_writer(&entry.by)?,
+            position: entry.position,
+            read: match entry.read {
+                KeptRead::Unread => Read::Unread,
+                KeptRead::Read => Read::Read,
+            },
+            wants: match entry.wants {
+                KeptWants::Nothing => Wants::Nothing,
+                KeptWants::Action => Wants::Action,
+                KeptWants::AnAnswer => Wants::AnAnswer,
+            },
+        })
     });
+    let entries = entries.collect::<Result<_, KeptMessageError>>();
+    let entries = entries.map_err(not_a_mailbox)?;
     let checks = document.checks.into_iter().map(|check| {
         Ok(Handed {
             request: RequestId::new(&check.request)?,
@@ -112,7 +118,7 @@ pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailbo
     });
     let checks = checks.collect::<Result<_, komrade_walkie_talkie::RequestIdError>>();
     let checks = checks.map_err(not_a_mailbox)?;
-    Mailbox::kept(holder, entries.collect(), checks).map_err(not_a_mailbox)
+    Mailbox::kept(holder, entries, checks).map_err(not_a_mailbox)
 }
 
 fn not_a_mailbox(reason: impl ToString) -> KeptMailboxError {
@@ -123,13 +129,15 @@ fn not_a_mailbox(reason: impl ToString) -> KeptMailboxError {
 
 #[cfg(test)]
 mod tests {
+    use komrade_walkie_talkie::Writer;
+
     use super::*;
 
     const DOCUMENT: &str = concat!(
         r#"{"entries":[{"message":"msg-7f3a9c-813","safehouse":"sh-7f3a9c-813","#,
-        r#""from":"claude@kp/0.19/api","position":813,"sent_at":"1970-01-01T00:00:00Z","read":"read","wants":"an-answer"},"#,
+        r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":813,"read":"read","wants":"an-answer"},"#,
         r#"{"message":"msg-7f3a9c-815","safehouse":"sh-7f3a9c-815","#,
-        r#""from":"claude@kp/0.19/api","position":815,"sent_at":"1970-01-01T00:00:00Z","read":"unread","wants":"action"}],"#,
+        r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":815,"read":"unread","wants":"action"}],"#,
         r#""checks":[{"request":"r-0d4f7b12","messages":["msg-7f3a9c-813"]}]}"#
     );
 
@@ -139,8 +147,10 @@ mod tests {
             message: format!("msg-7f3a9c-{number}").parse().unwrap(),
             safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
             from: "claude@kp/0.19/api".parse().unwrap(),
+            by: Writer::Session {
+                id: "a1b2c3d4".into(),
+            },
             position: number,
-            sent_at: DateTime::UNIX_EPOCH,
             read,
             wants,
         };
@@ -167,6 +177,7 @@ mod tests {
             DOCUMENT.replace("an-answer", "a-reward"),
             DOCUMENT.replace(":815,", ":813,"),
             DOCUMENT.replace("r-0d4f7b12", "r"),
+            DOCUMENT.replace("session:", "workspace:"),
         ] {
             assert!(read(Holder::Me, &document).is_err(), "{document}");
         }

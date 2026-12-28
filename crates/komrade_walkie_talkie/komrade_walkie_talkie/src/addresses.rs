@@ -453,25 +453,18 @@ impl AddressBook {
         }
     }
 
-    /// Whether whoever sent something from `address` at `sent_at` never will again, because their workspace ended.
-    pub fn is_gone(&self, address: &Address, sent_at: DateTime<Utc>) -> bool {
-        let (Address::Workspace { workspace } | Address::Session { workspace, .. }) = address
-        else {
+    /// Whether whoever wrote something, as `from` then, never reads an answer: their session ended, or the workspace that
+    /// it is in did.
+    pub fn is_gone(&self, by: &Writer, from: &Address) -> bool {
+        let (Writer::Session { id }, Address::Session { workspace, .. }) = (by, from) else {
             return false;
         };
-        let Some(project) = self.project(&workspace.project) else {
+        if self.session(id).is_some() || self.without_address.contains(id) {
             return false;
-        };
-        let KnownWorkspaces::Read(workspaces) = &project.workspaces else {
-            return false;
-        };
-        let known = workspaces.iter().find(|it| it.address == *workspace);
-        // Whoever wrote was in a workspace once, so one that is not there any more was removed.
-        known.is_none_or(|it| {
-            // Another one has its address when it was placed only later.
-            let is_another = matches!(it.placed, Placed::At(placed_at) if placed_at > sent_at);
-            is_another || it.stands != Stands::Living
-        })
+        }
+        // A session of a project that was not read, or that was removed, is nowhere in this book while it goes on.
+        let project = self.project(&workspace.project).map(|it| &it.workspaces);
+        matches!(project, Some(KnownWorkspaces::Read(_)))
     }
 
     fn project(&self, called: &ProjectName) -> Option<&KnownProject> {

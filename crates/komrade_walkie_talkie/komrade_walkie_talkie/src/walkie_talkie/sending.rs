@@ -198,7 +198,7 @@ impl WalkieTalkie {
             self.check_sends(id, now)?;
             let most = self.config.entries_in_a_mailbox;
             if mailbox.entries().len() >= most {
-                mailbox.drop_questions_of(|it| addresses.is_gone(&it.from, it.sent_at));
+                mailbox.drop_questions_of(|it| addresses.is_gone(&it.by, &it.from));
             }
             let is_full = mailbox.entries().len() >= most;
             if is_full && message.holder != Holder::Me && !closes {
@@ -212,8 +212,8 @@ impl WalkieTalkie {
             message: message.id.clone(),
             safehouse: message.safehouse.clone(),
             from: message.from.clone(),
+            by: message.by.clone(),
             position: book.last.get(),
-            sent_at: message.sent_at,
             read: Read::Unread,
             wants: wants(&message.kind),
         });

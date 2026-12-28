@@ -81,7 +81,7 @@ enum KeptKind {
     Escalation,
 }
 
-/// What a column has of `holder`, and `writer` of whoever wrote a message.
+/// What a column has of `holder`.
 pub(crate) fn write_holder(holder: &Holder) -> String {
     match holder {
         Holder::Me => ME.to_owned(),
@@ -122,7 +122,12 @@ pub(crate) fn read_holder(column: &str) -> Option<Holder> {
     Some(Holder::Session { id: id.into() })
 }
 
-fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
+/// The same of whoever wrote a message.
+pub(crate) fn write_writer(writer: &Writer) -> String {
+    write_holder(&Holder::from(writer))
+}
+
+pub(crate) fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
     match read_holder(column) {
         Some(Holder::Me) => Ok(Writer::Me),
         Some(Holder::Session { id }) => Ok(Writer::Session { id }),
@@ -159,7 +164,7 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
             id: message.id.to_string(),
             safehouse: message.safehouse.to_string(),
             sender: message.from.to_string(),
-            writer: write_holder(&Holder::from(&message.by)),
+            writer: write_writer(&message.by),
             message: document.map_err(|error| KeptMessageError::NotWritten {
                 id: message.id.clone(),
                 reason: place_of(&error),

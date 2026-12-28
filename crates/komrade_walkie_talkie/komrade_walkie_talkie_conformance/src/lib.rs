@@ -141,8 +141,8 @@ fn entry(of: &Message, read: Read, wants: Wants) -> Entry {
         message: of.id.clone(),
         safehouse: of.safehouse.clone(),
         from: of.from.clone(),
+        by: of.by.clone(),
         position: of.id.number().get(),
-        sent_at: of.sent_at,
         read,
         wants,
     }

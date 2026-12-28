@@ -123,7 +123,7 @@ Each has one, and an address is what they are called now.
 - **A mailbox belongs to its workspace, and not to the address of it.**
   A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
 - **When the workspace ends, nobody but me reads what is left.**
-  Mail to it is refused from then on, and a question that it asked waits for nobody.
+  Mail to it is refused from then on, and a question that a session of it asked waits no more.
 - **When its record cannot be read, its mail is not known now.**
   Its main session is told so, and is handed its own mail all the same.
 
@@ -174,7 +174,10 @@ A question is open until it has an answer.
   It stays kept, for me alone to read, and whoever answered is told so.
   A session ended when its record is gone.
   One that is there and has no address at the moment is said to have none, and finds the answer once it has one again.
-  When the workspace of the asker ended, nobody waits there, and the answer is refused.
+  When the workspace of the asker ended, the answer is refused.
+- **A question waits for as long as the session that asked is there.**
+  Once that session ended, or its workspace did, the question is in no list of what waits.
+  Whoever has it can still read it.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
   Answering from HQ sends an `answer` from `tom`, as any reply is sent.
@@ -267,7 +270,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | Limit | Value | Reason |
 |---|---|---|
 | Messages in a safehouse | 200 | It ends two agents that go on answering each other. |
-| What is left to do in a mailbox, but in mine | 500 messages | Questions that were read, and whose asker's workspace is archived or removed, make room first. |
+| What is left to do in a mailbox, but in mine | 500 messages | Questions that were read, and whose asker ended, make room first. |
 | What a session sends | 60 messages in 10 minutes | A loop is stopped, and a coordinator with ten workers is not. |
 | Answers to choose from | 2 to 8, of 80 characters each | |
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |

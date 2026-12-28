@@ -2,15 +2,14 @@
 
 mod common;
 
-use chrono::DateTime;
 use common::{
     API, MAIN, Mail, REVIEWER, agent, book, checking, message_id, note, numbers, request_id,
     safehouse_id,
 };
 use komrade_walkie_talkie::{
     Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
-    Holder, KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox, Only, Read,
-    ReadError, Reference, Request, Says, SendMessage, Stands, Then, Wants,
+    Holder, KnownProject, KnownWorkspaces, ListError, MailChanges, MailConfig, MailStore, Mailbox,
+    Only, Read, ReadError, Reference, Request, Says, SendMessage, Stands, Then, Wants, Writer,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -216,8 +215,8 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
         message: message_id(1),
         safehouse: safehouse_id(1),
         from: API.parse().unwrap(),
+        by: Writer::Session { id: API.into() },
         position: 1,
-        sent_at: DateTime::UNIX_EPOCH,
         read: Read::Unread,
         wants: Wants::Nothing,
     }];
@@ -480,6 +479,38 @@ async fn my_mail_is_what_is_left_to_do_and_the_newest_of_the_rest() {
         .map(|it| it.safehouse.id.clone())
         .collect();
     assert_eq!(ids, [safehouse_id(1), safehouse_id(3)]);
+}
+
+/// The workspaces of `book` were placed at the beginning of time.
+#[tokio::test]
+async fn a_question_waits_as_long_as_its_session_is_there_whatever_the_clock_says() {
+    let mut mail = Mail::new();
+    mail.now -= chrono::TimeDelta::hours(1);
+    let question = SendMessage {
+        says: Says::Question { options: None },
+        ..note("1", "tom", "Which base?")
+    };
+    mail.send(agent(API), question).await.unwrap();
+    let there = mail.mine().await.unwrap().waits.len();
+
+    // Its project was removed, which ends no session.
+    let kp = projects_of(&mut mail).remove(0);
+    let without_project = mail.mine().await.unwrap().waits.len();
+    projects_of(&mut mail).insert(0, kp);
+    let again = mail.mine().await.unwrap().waits.len();
+
+    // It ended, and its workspace did not.
+    let KnownWorkspaces::Read(workspaces) = &mut projects_of(&mut mail)[0].workspaces else {
+        panic!("the project was read")
+    };
+    workspaces[0].sessions.clear();
+    let ended = mail.mine().await.unwrap().waits.len();
+
+    assert_eq!((there, without_project, again, ended), (1, 1, 1, 0));
+}
+
+fn projects_of(mail: &mut Mail) -> &mut Vec<KnownProject> {
+    &mut mail.addresses.as_mut().unwrap().projects
 }
 
 #[tokio::test]

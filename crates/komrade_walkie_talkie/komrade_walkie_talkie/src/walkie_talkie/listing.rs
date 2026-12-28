@@ -122,8 +122,8 @@ impl WalkieTalkie {
     }
 }
 
-/// What is left to do in the safehouses of `mailboxes`. Nobody waits any more in a workspace that ended, as `addresses`
-/// say.
+/// What is left to do in the safehouses of `mailboxes`. A session that ended waits for nothing any more, as
+/// `addresses` say.
 pub(super) fn left_in<'a>(
     mailboxes: impl IntoIterator<Item = &'a Mailbox>,
     addresses: Option<&AddressBook>,
@@ -132,7 +132,7 @@ pub(super) fn left_in<'a>(
     for entry in mailboxes.into_iter().flat_map(Mailbox::entries) {
         let left = left.entry(entry.safehouse.clone()).or_default();
         left.unread += usize::from(entry.read == Read::Unread);
-        if addresses.is_some_and(|it| it.is_gone(&entry.from, entry.sent_at)) {
+        if addresses.is_some_and(|it| it.is_gone(&entry.by, &entry.from)) {
             continue;
         }
         left.waits |= entry.waits();

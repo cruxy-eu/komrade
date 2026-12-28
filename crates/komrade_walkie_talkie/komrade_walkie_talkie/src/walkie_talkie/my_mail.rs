@@ -53,7 +53,7 @@ pub(super) fn begin_mine(addresses: Result<AddressBook, AddressesError>) -> Step
 
 pub(super) fn mine_that_wait(addresses: AddressBook, mailbox: Mailbox) -> Step {
     let entries = mailbox.entries().iter();
-    let waits = entries.filter(|it| it.waits() && !addresses.is_gone(&it.from, it.sent_at));
+    let waits = entries.filter(|it| it.waits() && !addresses.is_gone(&it.by, &it.from));
     let ids = waits.map(|it| it.message.clone()).collect();
     let mine = MyMailbox { addresses, mailbox };
     Step::Load(
