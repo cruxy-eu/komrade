@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use komrade_kernel::Repository;
+use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
 use crate::changes::KnownChanges;
@@ -14,6 +14,7 @@ use crate::contracts::{FeedError, FetchError};
 use crate::event::{ChangeHead, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
+use crate::item::{AskForge, ForgeItem, LookUp, LookedUp};
 use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -149,6 +150,22 @@ pub enum Input {
         branches: Vec<ChangeId>,
         answer: Result<Vec<MergedBranch>, FeedError>,
     },
+    /// Someone asks what has `number` in each of `repositories`, under a number that the
+    /// [answer](Output::AnswerLookUp) names.
+    LookUpAsked {
+        id: RequestId,
+        number: ItemNumber,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+    },
+    /// The forge of `host` answered the [question](Output::AskItems) that was asked for the request `id`, or gave no
+    /// answer in time.
+    ItemsAnswered {
+        id: RequestId,
+        host: ForgeHost,
+        repositories: Vec<Repository>,
+        answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
+    },
     /// A client asks something, under a number that its answer names.
     Requested { id: RequestId, request: Request },
 }
@@ -201,6 +218,20 @@ pub enum Output {
     },
     /// Answer the one who asked whether a commit was merged, under that number.
     AnswerMergedAt { id: RequestId, answer: MergedAt },
+    /// Ask the feed of the forge of `host` at once what has `number` in `repositories`, all of that forge, also while it
+    /// rests, for the one who asked under the number `id`, and hand the answer back as [`Input::ItemsAnswered`].
+    /// Someone waits, so the edge gives the forge a short time.
+    AskItems {
+        id: RequestId,
+        host: ForgeHost,
+        number: ItemNumber,
+        repositories: Vec<Repository>,
+    },
+    /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
+    AnswerLookUp {
+        id: RequestId,
+        answer: BTreeMap<Repository, LookedUp>,
+    },
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
     /// and for how many commits it has past `count_from`, the read mark, when there is one to count from,
     /// and hand the answer back as [`Input::Fetched`] or [`Input::FetchFailed`].
@@ -281,6 +312,8 @@ pub struct Review {
     ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
     /// Who waits for the forges to say how the pull requests of some branches stand.
     checks: BTreeMap<RequestId, Check>,
+    /// Who waits for the forges to say what has a number.
+    look_ups: BTreeMap<RequestId, LookUp>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
@@ -413,6 +446,7 @@ impl Review {
             answered: BTreeSet::new(),
             ask_merged: BTreeMap::new(),
             checks: BTreeMap::new(),
+            look_ups: BTreeMap::new(),
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
@@ -478,6 +512,21 @@ impl Review {
                 answer,
             } => {
                 self.merged_from_answered(id, &host, branches, answer, &mut outputs);
+            }
+            Input::LookUpAsked {
+                id,
+                number,
+                repositories,
+                ask,
+            } => self.asked_to_look_up(id, number, repositories, ask, &mut outputs),
+            Input::ItemsAnswered {
+                id,
+                host,
+                repositories,
+                answer,
+            } => {
+                self.items_answered(id, &host, repositories, answer);
+                self.answer_look_up(id, &mut outputs);
             }
             Input::FeedFailed { host, error } => {
                 self.told_by(&host, &mut outputs, |known| known.failed(error, now));
@@ -1192,6 +1241,110 @@ impl Review {
             return;
         }
         outputs.push(Output::AskMergedFrom { id, host, branches });
+    }
+
+    /// Asks each forge of `repositories` what has `number` in those that it has, for the one who asked under `id`.
+    /// One that is switched off is not asked.
+    fn asked_to_look_up(
+        &mut self,
+        id: RequestId,
+        number: ItemNumber,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+        outputs: &mut Vec<Output>,
+    ) {
+        let mut found = BTreeMap::new();
+        let mut by_forge: BTreeMap<ForgeHost, Vec<Repository>> = BTreeMap::new();
+        for repository in repositories {
+            let host = ForgeHost::of(&repository);
+            if !self.known.contains_key(&host) {
+                found.insert(repository, LookedUp::NoForge);
+            } else if ask == AskForge::IfOn && self.is_off(&host) {
+                let known = self.known_item(&repository, number, FeedError::SwitchedOff);
+                found.insert(repository, known);
+            } else {
+                by_forge.entry(host).or_default().push(repository);
+            }
+        }
+        let look_up = LookUp {
+            number,
+            waits_for: by_forge.keys().cloned().collect(),
+            found,
+        };
+        self.look_ups.insert(id, look_up);
+        let asked = by_forge.into_iter();
+        outputs.extend(asked.map(|(host, repositories)| Output::AskItems {
+            id,
+            host,
+            number,
+            repositories,
+        }));
+        self.answer_look_up(id, outputs);
+    }
+
+    /// What the forge of `host` answered, or what is known of the number when it gave no answer.
+    fn items_answered(
+        &mut self,
+        id: RequestId,
+        host: &ForgeHost,
+        repositories: Vec<Repository>,
+        answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
+    ) {
+        let Some(mut look_up) = self.look_ups.remove(&id) else {
+            return;
+        };
+        if look_up.waits_for.remove(host) {
+            for repository in repositories {
+                let found = match &answer {
+                    Ok(found) => match found.get(&repository) {
+                        Some(Some(item)) => LookedUp::Item(item.clone()),
+                        Some(None) => LookedUp::Nothing,
+                        None => {
+                            let reason = format!("it said nothing of {repository}");
+                            let error = FeedError::Unreachable { reason };
+                            self.known_item(&repository, look_up.number, error)
+                        }
+                    },
+                    Err(error) => self.known_item(&repository, look_up.number, error.clone()),
+                };
+                look_up.found.insert(repository, found);
+            }
+        }
+        self.look_ups.insert(id, look_up);
+    }
+
+    /// The open pull request `number` of `repository` as its forge last said it, which gives no answer now because of
+    /// `error`.
+    fn known_item(
+        &self,
+        repository: &Repository,
+        number: ItemNumber,
+        error: FeedError,
+    ) -> LookedUp {
+        let host = ForgeHost::of(repository);
+        let known = self.known.get(&host).and_then(|known| {
+            let as_of = match known.status() {
+                SourceStatus::Waiting => return None,
+                SourceStatus::Current { at } => *at,
+                SourceStatus::Old { since, .. } => *since,
+            };
+            let mut open = known.pull_requests();
+            let summary =
+                open.find(|it| it.repository == *repository && it.number.get() == number.get())?;
+            let item = ForgeItem::of(number, summary);
+            Some(LookedUp::KnownItem { item, as_of })
+        });
+        known.unwrap_or(LookedUp::NotAnswered { error })
+    }
+
+    /// Answers the look up of the number `id` once no forge is waited for any more.
+    fn answer_look_up(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+        let is_done = |look_up: &LookUp| look_up.waits_for.is_empty();
+        if self.look_ups.get(&id).is_some_and(is_done)
+            && let Some(LookUp { found: answer, .. }) = self.look_ups.remove(&id)
+        {
+            outputs.push(Output::AnswerLookUp { id, answer });
+        }
     }
 
     /// Answers the check of the number `id` once no branch is waited for any more.

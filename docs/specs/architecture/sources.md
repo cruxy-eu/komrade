@@ -276,6 +276,7 @@ A question goes to GitHub at these moments, and at no other:
 | The window of HQ comes to the front | The same. The app sends `refresh` for it. |
 | A review screen opens: a change gets its first follower | The same, unless a round runs, so that pull request arrives with every other one. Then its description, its checks one by one and its timeline. |
 | I press refresh | Everything above, for what is followed. |
+| I type a number or a link to [start a workspace](../domains/hq.md#the-smart-input) | What has that number in the repositories of the project: one query, once I stop typing. |
 
 Asking for the pull requests that concern me is one **round**, which ends with one delivery.
 A round is one GraphQL query, and one more for each further page of a list:

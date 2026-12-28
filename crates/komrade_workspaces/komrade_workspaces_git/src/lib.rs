@@ -35,10 +35,10 @@ use komrade_git::{
 use komrade_kernel::{BranchName, RemoteUrl};
 use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Checkouts, Cleaned,
-    CloneToRemove, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt, IfWorkIsLost, LeftBehind,
-    MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError, ReadWorktreeError,
-    RemoveWorktreeError, Standing, TakeBackError, Taken, WorkAt, WorkToLose, WorktreeKind,
-    WorktreeToMake, WorktreeToRemove,
+    CloneToRemove, FetchBranchError, FoundBareClone, FoundCheckouts, FoundWorktree, HeadAt,
+    IfWorkIsLost, LeftBehind, MadeWorktree, MakeCloneError, MakeWorktreeError, ReadTakenError,
+    ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken, WorkAt, WorkToLose,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove,
 };
 
 use crate::checked_out::checked_out_in;
@@ -101,6 +101,14 @@ impl Checkouts for GitCheckouts {
         } else {
             Err(MakeCloneError::PathTaken { path: path.into() })
         }
+    }
+
+    async fn fetch_branch(
+        &self,
+        clone: &Path,
+        branch: &BranchName,
+    ) -> Result<(), FetchBranchError> {
+        cloning::fetch(clone, branch).await
     }
 
     async fn make(&self, worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {

@@ -518,18 +518,17 @@ They are one input, called Project, and it holds one path, as a [heading](#headi
 
 ### The smart input
 
-It reads names and branches today, and says so when it gets a number or a link: those come with [step H5](../plan.md#h5-the-smart-input).
-Until then what it says while it is empty names neither.
-
 The input is read as I type, and shows what it understood, three at most.
-One question is with the daemon at a time, no forge is asked, and an answer for a text that I typed on from is not shown.
+One question is with the daemon at a time, and an answer for a text that I typed on from is not shown.
+A forge is asked for a number or a link alone, once for each that I finished: when I typed nothing for 600 ms.
+Its answer counts for a minute, so another name asks nothing again.
 `↑` and `↓` choose another one.
 
 | I type | It is | It makes |
 |---|---|---|
 | Nothing | — | A line that says what can be typed. |
 | `partition metrics` | A name. | A workspace `partition-metrics` with a new branch of that name, in the default set of the project. |
-| Words of something that is there | A name, and under it the workspaces, the pull requests, the issues and the branches that have every word. | What I choose of them. |
+| Words of something that is there | A name. *Not built yet*: under it the workspaces, the pull requests, the issues and the branches that have every word. | What I choose of them. |
 | `#1234`, `1234` or `gizmos#1234` | A pull request or an issue of a repository of the project. | See the next two. |
 | A pull request | | A workspace named after its title, with **its branch checked out**, in its repository alone. The base cannot be chosen: it says what it goes into. |
 | An issue | | A workspace named after its title, with a new branch `1234-<name>`. *Assumed*: in **the repository of the issue alone**. Another one [joins later](workspaces.md#adding-a-repository). |
@@ -545,10 +544,15 @@ The cases in which it is something else:
 | It has a workspace already | That it is in that workspace, by its address. | Open it: the button says "Open workspace", and nothing is made. |
 | No pull request and no issue has the number | "No #9999 in gizmos or widgets". | Use the number as the name. |
 | The forge does not answer, and komrade knows the number | What it knows, with as of when. | Go on. |
+| It is a pull request from [a fork](../open-questions.md#pull-requests-from-forks) | Its title and how it stands, and that its branch is in another repository, which komrade does not check out. | Type a name or a branch. |
 | The forge does not answer, and komrade does not | That it cannot be looked up, and that names and branches still work. | Use the number as the name. |
-| GitHub is [switched off](changes.md#a-forge-that-is-switched-off) | That the number is not known here. | "Ask once", which asks for this one and leaves GitHub off. |
+| GitHub is [switched off](changes.md#a-forge-that-is-switched-off) | What komrade knows of the number, with as of when, or that it is not known here. Nothing is asked, whatever I type. | "Ask once", which asks for this one and leaves GitHub off, and which `⏎` in the input does too. Or use the number as the name. |
 | No project has the repository of a link | "No project has acme/gizmos". | Add the repository to a project first. |
 
+- **A number is taken as the name only when I choose that line.**
+  Until I do, nothing is created.
+- **The title becomes the title of the workspace.**
+- **A branch that the clone does not have is fetched first**, when I create the workspace, and the dialog says so before.
 - **A name is made from a title**: its first words that say something, without the type in front, as `feat(fetch):`.
 - **Nothing here needs the internet but a number or a link that komrade does not know.**
 

@@ -17,7 +17,7 @@ use komrade_workspaces::{
 };
 
 use crate::control::Mounted;
-use crate::workspaces::MergesInReview;
+use crate::workspaces::ForgesInReview;
 
 /// How long a forge may take unless a test says otherwise. An end of a workspace waits as long.
 pub(crate) const MERGED_WITHIN: Duration = Duration::from_secs(5);
@@ -136,7 +136,7 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
         let holds = match self.checkouts.work_in(&path, &within).await {
             Ok(mut work) => {
                 if !covers(&agreed, &held_by(work.clone())) {
-                    let merges = MergesInReview(mounted.review.get().cloned());
+                    let merges = ForgesInReview(mounted.review.get().cloned());
                     if let Some(head) = merged_head(&merges, &work, self.merged_within).await {
                         work.work = work.work.without_commits_of(&head);
                         merged_at = Some(head.commit);
@@ -338,7 +338,7 @@ mod tests {
     use crate::control::tests::{forge, nine, review_with};
     use crate::sessions::MachineSessions;
     use crate::sessions::tests::Sessions as InTest;
-    use crate::workspaces::{MergesInReview, SessionsInWorkspaces};
+    use crate::workspaces::{ForgesInReview, SessionsInWorkspaces};
 
     fn work(uncommitted: usize, unpushed: usize, head: &str) -> api::WorkToLose {
         api::WorkToLose {
@@ -428,7 +428,7 @@ mod tests {
         let (workspaces, _) = WorkspacesServer::start(
             NoWorkspaces::default(),
             SessionsInWorkspaces(Arc::clone(&mounted)),
-            MergesInReview(None),
+            ForgesInReview(None),
             MemoryOutside::default(),
             "laptop".parse().unwrap(),
             Vec::new(),

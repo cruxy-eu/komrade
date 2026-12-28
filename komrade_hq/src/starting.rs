@@ -94,6 +94,18 @@ impl Starting {
             ) => NoAnswer::NotNow {
                 reason: refused.to_string(),
             },
+            Unasked::Refused(refused @ StartWorkspaceError::OfOtherProject { project, .. }) => {
+                NoAnswer::OfOtherProject {
+                    project: project.clone(),
+                    reason: refused.to_string(),
+                }
+            }
+            Unasked::Refused(refused @ StartWorkspaceError::OfNoProject { repository }) => {
+                NoAnswer::OfNoProject {
+                    repository: repository.clone(),
+                    reason: refused.to_string(),
+                }
+            }
             Unasked::Refused(refused) => NoAnswer::Refused {
                 reason: refused.to_string(),
             },

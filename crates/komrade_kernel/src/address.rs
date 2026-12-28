@@ -272,6 +272,30 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_the_workspace_when_it_is_last_and_a_folder_before_that() {
+        for (text, read) in [
+            ("platform/104", workspace("platform", &[], "104")),
+            ("platform/104/main", workspace("platform", &["104"], "main")),
+            ("platform/104/104", workspace("platform", &["104"], "104")),
+        ] {
+            assert_eq!(text.parse::<WorkspaceAddress>().unwrap(), read);
+            assert_eq!(read.to_string(), text);
+            assert_eq!(
+                format!("claude@{text}").parse::<Address>().unwrap(),
+                Address::Session {
+                    session: SessionName::new("claude").unwrap(),
+                    workspace: read,
+                }
+            );
+        }
+        assert!(
+            "platform/0.19".parse::<WorkspaceAddress>().is_err(),
+            "a folder alone is no address"
+        );
+        assert!("104".parse::<Address>().is_err(), "nobody is a number");
+    }
+
+    #[test]
     fn an_address_is_written_as_it_is_read() {
         for text in [
             "tom",

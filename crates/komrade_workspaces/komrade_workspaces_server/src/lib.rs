@@ -10,6 +10,7 @@
 //! It searches their directories when the state machine says so, and tells it every few minutes that a search is due.
 //! The worktrees of a workspace go once its [`Occupants`] say that nothing komrade runs there does any more.
 //! Before it refuses to lose commits that are on no remote, it asks its [`Merges`] whether their branch was merged.
+//! What a number is that I start a workspace from, it asks its [`ForgeItems`].
 //! What was cut off before the daemon started is finished after the first, once for each workspace, and how that went
 //! is logged.
 //!
@@ -47,13 +48,16 @@ use komrade_control_server::{
     FeatureServer, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
-use komrade_kernel::{MachineName, ProjectName, WorkspaceAddress};
+use komrade_kernel::{
+    BranchName, ItemNumber, MachineName, ProjectName, Repository, WorkspaceAddress,
+};
 use komrade_workspaces::{
-    Answer, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
-    EnrollError, HubProject, IfOneFails, Input, LeftInError, MadeWorktree, MergedAt, Merges,
-    Occupants, Output, OutsideProjects, ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError,
-    Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
-    Workspaces, WorkspacesEvent, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
+    EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input, LeftInError,
+    LookedUp, MadeWorktree, MergedAt, Merges, Occupants, Output, OutsideProjects,
+    ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError, Request, RequestId, TakeBackError,
+    VacateError, WorkAt, WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent,
+    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_api::{
     AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
@@ -104,6 +108,11 @@ pub trait WorkspacesContext: Send + Sync + 'static {
     fn merges_within(&self) -> Duration {
         MERGES_WITHIN
     }
+
+    /// How long the forges may take to say what has a number, before that is not known.
+    fn look_up_within(&self) -> Duration {
+        LOOK_UP_WITHIN
+    }
 }
 
 /// A search of twenty checkouts takes milliseconds, and one of a hundred and fifty a second.
@@ -117,6 +126,9 @@ const OCCUPANTS_WITHIN: Duration = Duration::from_secs(30);
 
 /// A forge answers within a second, and I wait for it.
 const MERGES_WITHIN: Duration = Duration::from_secs(5);
+
+/// Whoever fills the contract gives each forge five seconds, and says of it why it did not answer.
+const LOOK_UP_WITHIN: Duration = Duration::from_secs(8);
 
 /// The workspaces inside a daemon: the handle of the task that owns them. A clone reaches the same task.
 #[derive(Clone)]
@@ -233,7 +245,7 @@ impl WorkspacesServer {
     /// Starts the task that owns the workspaces over `context`, on the runtime that the caller runs on, for
     /// `this_machine`, the hub of `projects`: every one, because the first tree that is stated has these alone.
     ///
-    /// The `occupants`, the `merges` and what is `outside` the projects are not in the context, because other features
+    /// The `occupants`, the `forges` and what is `outside` the projects are not in the context, because other features
     /// fill them.
     ///
     /// The snapshots of its live state name `run_id`, the run of the daemon.
@@ -241,7 +253,7 @@ impl WorkspacesServer {
     pub fn start<C: WorkspacesContext>(
         context: C,
         occupants: impl Occupants + 'static,
-        merges: impl Merges + 'static,
+        forges: impl Merges + ForgeItems + 'static,
         outside: impl OutsideProjects + 'static,
         this_machine: MachineName,
         projects: Vec<HubProject>,
@@ -268,7 +280,7 @@ impl WorkspacesServer {
             workspaces: Workspaces::new(this_machine, context.branch_naming()).looking_outside(),
             context: Arc::new(context),
             occupants: Arc::new(occupants),
-            merges: Arc::new(merges),
+            forges: Arc::new(forges),
             outside: Arc::new(outside),
             work: JoinSet::new(),
             _background: background,
@@ -443,7 +455,7 @@ impl FeatureServer for WorkspacesServer {
 struct Task<C, O, M, W> {
     context: Arc<C>,
     occupants: Arc<O>,
-    merges: Arc<M>,
+    forges: Arc<M>,
     outside: Arc<W>,
     workspaces: Workspaces,
     /// What outputs asked for, each of which ends as the input that answers it, and what is done to build directories.
@@ -471,7 +483,7 @@ impl<C, O, M, W> Task<C, O, M, W>
 where
     C: WorkspacesContext,
     O: Occupants + 'static,
-    M: Merges + 'static,
+    M: Merges + ForgeItems + 'static,
     W: OutsideProjects + 'static,
 {
     /// Starts with `projects`, then takes one message or the end of one piece of work at a time until every handle is
@@ -759,6 +771,23 @@ where
                 let taken = context.checkouts().taken(&clones, &folder, &compare).await;
                 Input::TakenRead { id, taken }
             }),
+            Output::LookUp {
+                id,
+                number,
+                repositories,
+                ask,
+            } => {
+                let forges = Arc::clone(&self.forges);
+                self.spawn(async move {
+                    let limit = context.look_up_within();
+                    let found = look_up(&*forges, number, repositories, ask, limit).await;
+                    Input::LookedUp { id, found }
+                });
+            }
+            Output::FetchBranch { id, clones, branch } => self.spawn(async move {
+                let fetched = fetch_branch(context.checkouts(), &clones, &branch).await;
+                Input::BranchFetched { id, fetched }
+            }),
             Output::MakeWorktrees {
                 id,
                 worktrees,
@@ -783,7 +812,7 @@ where
                 Input::WorkRead { id, work }
             }),
             Output::AskMerged { id, branches } => {
-                let merges = Arc::clone(&self.merges);
+                let merges = Arc::clone(&self.forges);
                 self.spawn(async move {
                     let merged = ask_merged(merges, branches, context.merges_within()).await;
                     Input::MergedTold { id, merged }
@@ -1020,6 +1049,39 @@ async fn read_work(
         work.push(checkouts.work_in(path, within).await);
     }
     work
+}
+
+/// What has `number` in each of `repositories`, asked for `limit` at most.
+async fn look_up(
+    forges: &impl ForgeItems,
+    number: ItemNumber,
+    repositories: BTreeSet<Repository>,
+    ask: AskForge,
+    limit: Duration,
+) -> BTreeMap<Repository, LookedUp> {
+    let asked = tokio::time::timeout(limit, forges.look_up(number, &repositories, ask)).await;
+    let reason = match asked {
+        Ok(found) if repositories.iter().all(|it| found.contains_key(it)) => return found,
+        Ok(_) => "the forges do not say".to_owned(),
+        Err(_) => format!("there was no answer within {limit:?}"),
+    };
+    let not_answered = |repository| {
+        let reason = reason.clone();
+        (repository, LookedUp::NotAnswered { reason })
+    };
+    repositories.into_iter().map(not_answered).collect()
+}
+
+/// Fetches `branch` into each of `clones`, up to the first that fails.
+async fn fetch_branch(
+    checkouts: &impl Checkouts,
+    clones: &[PathBuf],
+    branch: &BranchName,
+) -> Result<(), FetchBranchError> {
+    for clone in clones {
+        checkouts.fetch_branch(clone, branch).await?;
+    }
+    Ok(())
 }
 
 /// Whether each of `branches` was merged, asked side by side, for `limit` at most.

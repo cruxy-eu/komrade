@@ -20,7 +20,7 @@ use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
 use komrade_hq_shell::{Connection, Toast, ToastTone};
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
-use komrade_kernel::Repository;
+use komrade_kernel::{ItemReference, Repository};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
     FetchSource, ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
@@ -967,6 +967,8 @@ impl FeatureServer for OneProject {
 /// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the
 /// test. The first question finds them still reading.
 struct Making {
+    /// What each question for proposals was about.
+    proposed: tokio::sync::mpsc::UnboundedSender<String>,
     made: tokio::sync::mpsc::UnboundedSender<StartWorkspace>,
     was_asked: std::sync::atomic::AtomicBool,
     changes: Publisher<TreeChange>,
@@ -988,6 +990,16 @@ impl FeatureServer for Making {
                 Reply::of::<ListBranches>(answer)
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
+                let _ = self.proposed.send(propose.input.clone());
+                if let Ok(ItemReference::Number { number }) = propose.input.parse() {
+                    let error = Box::new(StartWorkspaceError::NoItem {
+                        number,
+                        repositories: vec![widgets()],
+                    });
+                    return Reply::of::<ProposeWorkspace>(Ok(Proposals {
+                        proposals: vec![Proposal::NoneFound { error }],
+                    }));
+                }
                 let proposal = Proposal::New {
                     workspace: format!("{}/{}", propose.project, propose.input)
                         .parse()
@@ -1045,6 +1057,49 @@ fn dialog<'a>(view: &View<'a>) -> Option<&'a FormView> {
 }
 
 #[tokio::test]
+async fn a_number_that_i_type_on_from_is_never_asked_about() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (made, _) = tokio::sync::mpsc::unbounded_channel();
+    let (proposed, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(OneProject(Publisher::new())).unwrap();
+    plane
+        .mount(Making {
+            proposed,
+            made,
+            was_asked: false.into(),
+            changes: Publisher::new(),
+        })
+        .unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let command = app.hq.command_for("n").expect("N runs a command");
+    app.take(Input::Command(command), nine());
+    app.until(|view| dialog(view).is_some()).await;
+
+    for text in ["#1", "#12", "#123"] {
+        let typed = StartCommand::Type {
+            field: Field::StartFrom,
+            text: text.to_owned(),
+        };
+        app.take(Input::Command(Command::Start(typed)), nine());
+    }
+    let is_answered = |view: &View| {
+        let line = dialog(view).and_then(|it| it.results.lines.first());
+        line.is_some_and(|it| it.title.starts_with("No #123 "))
+    };
+    app.until(is_answered).await;
+
+    let mut numbers = Vec::new();
+    while let Ok(input) = asked.try_recv() {
+        numbers.extend(input.starts_with('#').then_some(input));
+    }
+    assert_eq!(numbers, ["#123"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_said() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
@@ -1056,6 +1111,7 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     plane.mount(OneProject(Publisher::new())).unwrap();
     plane
         .mount(Making {
+            proposed: tokio::sync::mpsc::unbounded_channel().0,
             made,
             was_asked: false.into(),
             changes: Publisher::new(),

@@ -1,0 +1,213 @@
+//! Scenarios about a pull request or an issue that somebody names by its number.
+
+#[expect(
+    dead_code,
+    reason = "the scene is shared, and these scenarios use a part of it"
+)]
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::{DEFAULT_BRANCH, Scene};
+use komrade_kernel::{ItemNumber, Repository};
+use komrade_review::{
+    AskForge, FeedError, ForgeItem, ForgeSwitch, Input, IssueState, ItemKind, LookedUp, Output,
+    PullRequestState, RequestId, Review,
+};
+
+const ID: RequestId = RequestId::new(7);
+
+fn number(number: u64) -> ItemNumber {
+    ItemNumber::new(number).unwrap()
+}
+
+/// Review whose forge delivered open pull request 1 of the widgets, a minute after the start.
+fn review(scene: &Scene) -> Review {
+    let mut review = Review::new(Scene::config());
+    let open = scene.pull_request(&scene.widgets(), 1, "feature/one", DEFAULT_BRANCH);
+    review.handle(Input::Delivered(scene.delivery(vec![open])), scene.at(1));
+    review
+}
+
+fn asked(asked: u64, repositories: &[Repository]) -> Input {
+    Input::LookUpAsked {
+        id: ID,
+        number: number(asked),
+        repositories: repositories.iter().cloned().collect(),
+        ask: AskForge::IfOn,
+    }
+}
+
+fn answered(
+    repositories: &[Repository],
+    answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
+) -> Input {
+    Input::ItemsAnswered {
+        id: ID,
+        host: Scene::host(),
+        repositories: repositories.to_vec(),
+        answer,
+    }
+}
+
+fn said(answer: impl IntoIterator<Item = (Repository, LookedUp)>) -> [Output; 1] {
+    [Output::AnswerLookUp {
+        id: ID,
+        answer: answer.into_iter().collect(),
+    }]
+}
+
+fn issue(repository: Repository, of: u64) -> ForgeItem {
+    ForgeItem {
+        repository,
+        number: number(of),
+        title: "the tail stops".into(),
+        author: "ada".into(),
+        kind: ItemKind::Issue {
+            state: IssueState::Open,
+        },
+    }
+}
+
+/// Pull request 1 of the widgets, as it was known when the forge was last heard.
+fn known(scene: &Scene) -> LookedUp {
+    let open = scene.pull_request(&scene.widgets(), 1, "feature/one", DEFAULT_BRANCH);
+    LookedUp::KnownItem {
+        item: ForgeItem {
+            repository: open.repository,
+            number: number(1),
+            title: open.title,
+            author: open.author,
+            kind: ItemKind::PullRequest {
+                state: PullRequestState::Open,
+                head: open.head,
+                base: open.base,
+                from_fork: false,
+            },
+        },
+        as_of: scene.at(1),
+    }
+}
+
+#[test]
+fn a_forge_is_asked_once_about_all_its_repositories_and_nothing_of_the_answer_is_kept() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let both = [scene.gadgets(), scene.widgets()];
+
+    let question = review.handle(asked(12, &both), scene.at(2));
+
+    let [
+        Output::AskItems {
+            id: ID,
+            host,
+            number: asked_about,
+            repositories,
+        },
+    ] = question.as_slice()
+    else {
+        panic!("one question, and not {question:?}");
+    };
+    assert_eq!((host, *asked_about), (&Scene::host(), number(12)));
+    let mut about = repositories.clone();
+    about.sort();
+    let mut expected = both.to_vec();
+    expected.sort();
+    assert_eq!(about, expected);
+
+    let found = issue(scene.widgets(), 12);
+    let answer = BTreeMap::from([
+        (scene.gadgets(), None),
+        (scene.widgets(), Some(found.clone())),
+    ]);
+    let answer = review.handle(answered(&both, Ok(answer)), scene.at(2));
+    let expected = [
+        (scene.gadgets(), LookedUp::Nothing),
+        (scene.widgets(), LookedUp::Item(found)),
+    ];
+    assert_eq!(answer, said(expected));
+
+    let again = review.handle(asked(12, &both), scene.at(3));
+    assert!(matches!(again.as_slice(), [Output::AskItems { .. }]));
+}
+
+#[test]
+fn a_forge_that_is_off_is_asked_nothing_and_an_open_pull_request_is_said_as_it_was() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let off = Input::ForgeSwitched {
+        host: Scene::host(),
+        switch: ForgeSwitch::Off,
+    };
+    review.handle(off, scene.at(2));
+
+    let first = review.handle(asked(1, &[scene.widgets()]), scene.at(3));
+    let other = review.handle(asked(2, &[scene.widgets()]), scene.at(3));
+
+    assert_eq!(first, said([(scene.widgets(), known(&scene))]));
+    let error = FeedError::SwitchedOff;
+    let not_answered = LookedUp::NotAnswered { error };
+    assert_eq!(other, said([(scene.widgets(), not_answered)]));
+
+    let once = Input::LookUpAsked {
+        id: ID,
+        number: number(2),
+        repositories: [scene.widgets()].into(),
+        ask: AskForge::Once,
+    };
+    let question = review.handle(once, scene.at(4));
+    assert!(
+        matches!(question.as_slice(), [Output::AskItems { .. }]),
+        "{question:?}"
+    );
+    let after = review.handle(Input::BringUpToDate, scene.at(5));
+    let asks = |it: &Output| matches!(it, Output::AskNow { .. } | Output::FeedWorks { .. });
+    assert!(!after.iter().any(asks), "it stays off: {after:?}");
+}
+
+#[test]
+fn a_forge_that_gives_no_answer_leaves_what_it_said_before() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let error = FeedError::NotSignedIn;
+    let both = [scene.gadgets(), scene.widgets()];
+
+    review.handle(asked(1, &both), scene.at(2));
+    let answer = review.handle(answered(&both, Err(error.clone())), scene.at(2));
+
+    let expected = [
+        (scene.gadgets(), LookedUp::NotAnswered { error }),
+        (scene.widgets(), known(&scene)),
+    ];
+    assert_eq!(answer, said(expected));
+}
+
+#[test]
+fn a_repository_that_the_forge_says_nothing_of_is_not_said_to_lack_the_number() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let gadgets = [scene.gadgets()];
+
+    review.handle(asked(12, &gadgets), scene.at(2));
+    let answer = review.handle(answered(&gadgets, Ok(BTreeMap::new())), scene.at(2));
+
+    let [Output::AnswerLookUp { answer, .. }] = answer.as_slice() else {
+        panic!("one answer, and not {answer:?}");
+    };
+    let of_gadgets = &answer[&scene.gadgets()];
+    assert!(
+        matches!(of_gadgets, LookedUp::NotAnswered { .. }),
+        "{of_gadgets:?}"
+    );
+}
+
+#[test]
+fn a_repository_of_no_forge_is_said_at_once() {
+    let scene = Scene::new();
+    let mut review = review(&scene);
+    let elsewhere: Repository = "code.example.org/acme/gears".parse().unwrap();
+
+    let answer = review.handle(asked(1, std::slice::from_ref(&elsewhere)), scene.at(2));
+
+    assert_eq!(answer, said([(elsewhere, LookedUp::NoForge)]));
+}

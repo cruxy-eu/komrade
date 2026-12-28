@@ -736,6 +736,8 @@ I switch GitHub off and on in the menu bar item, and the daemon keeps that over 
 - **Whoever needs to know hears at once that it is off**, as when it gives no answer.
   Before `M` removes worktrees the session picker says so and asks me.
   The end of a workspace refuses when only the forge could say that its commits were merged; a merge that review knows of counts.
+  A number that I type to [start a workspace](hq.md#the-smart-input) is said as review last knew it, or not to be known here.
+  "Ask once" there is the one exception: I have the forge asked for that number, once, and it stays off.
 - **Switched on, it is asked at once**, also while the daemon is [idle](../architecture/fleet.md#active-and-idle): one round then, and the daemon stays idle.
 
 ### Forgejo's feed

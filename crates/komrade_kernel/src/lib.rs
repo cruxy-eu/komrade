@@ -4,6 +4,7 @@
 
 mod address;
 mod branch;
+mod item_reference;
 mod machine;
 mod named_repository;
 mod names;
@@ -13,6 +14,7 @@ mod session;
 
 pub use address::{Address, AddressError, WorkspaceAddress};
 pub use branch::{BranchName, BranchNameError};
+pub use item_reference::{ItemNumber, ItemNumberError, ItemReference, ItemReferenceError};
 pub use machine::{MachineName, MachineNameError};
 pub use named_repository::{NamedRepository, NamedRepositoryError};
 pub use names::{

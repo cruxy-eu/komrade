@@ -24,11 +24,12 @@ The part of it that names a workspace is a `WorkspaceAddress`, which is also the
 address   = person | komrade | workspace | session
 person    = name
 komrade   = name
-workspace = project "/" { folder "/" } name
+workspace = project "/" { folder "/" } workspace-name
 session   = name "@" workspace
-short     = name "@" name            ; typed only: a session in a workspace of the sender's project
+short     = name "@" workspace-name  ; typed only: a session in a workspace of the sender's project
 project   = name                      ; unique in the fleet
 folder    = a lowercase letter or a digit, then lowercase letters, digits, hyphens and dots
+workspace-name = a lowercase letter or a digit, then lowercase letters, digits and hyphens
 name      = a lowercase letter, then lowercase letters, digits and hyphens
 ```
 

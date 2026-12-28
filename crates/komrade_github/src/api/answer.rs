@@ -119,8 +119,17 @@ struct NodeStackEntry {
 }
 
 #[derive(Deserialize)]
-struct Author {
+pub(super) struct Author {
     login: String,
+}
+
+impl Author {
+    /// The login of `author`, which GitHub does not say of an account that is gone.
+    pub(super) fn login_of(author: Option<Self>) -> String {
+        /// The login GitHub shows for such an account.
+        const GHOST: &str = "ghost";
+        author.map_or_else(|| GHOST.into(), |author| author.login)
+    }
 }
 
 #[derive(Deserialize)]
@@ -286,9 +295,6 @@ fn list_page(list: List) -> exn::Result<ListPage, UnreadableBody> {
 }
 
 fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
-    /// The login GitHub shows for an account that is gone.
-    const GHOST: &str = "ghost";
-
     let name = node.repository.name_with_owner;
     let repository = match name.split_once('/') {
         Some((owner, name)) if !owner.is_empty() && !name.is_empty() => RepositoryName {
@@ -301,9 +307,7 @@ fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
         repository,
         number: node.number,
         title: node.title,
-        author: node
-            .author
-            .map_or_else(|| GHOST.into(), |author| author.login),
+        author: Author::login_of(node.author),
         draft: node.is_draft,
         head: node.head_ref_name,
         head_commit: node.head_ref_oid,

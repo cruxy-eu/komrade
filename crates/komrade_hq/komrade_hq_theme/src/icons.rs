@@ -8,6 +8,10 @@ use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     PullRequest,
+    /// Something to do, on a forge.
+    Issue,
+    /// Something that is not there, or not known.
+    Alert,
     Draft,
     Check,
     Failed,
@@ -43,11 +47,21 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 24] = [
+const ICONS: [(Icon, &str, &[u8]); 26] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
         include_bytes!("../assets/icons/pull-request.svg"),
+    ),
+    (
+        Icon::Issue,
+        "icons/issue.svg",
+        include_bytes!("../assets/icons/issue.svg"),
+    ),
+    (
+        Icon::Alert,
+        "icons/alert.svg",
+        include_bytes!("../assets/icons/alert.svg"),
     ),
     (
         Icon::Draft,

@@ -1,11 +1,13 @@
 //! What a daemon would answer the dialog, made up, for a window that follows none.
 
 use komrade_kernel::{
-    BranchName, FactoryName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FactoryName, ItemNumber, ItemReference, ProjectName, Repository, WorkspaceAddress,
+    WorkspaceName,
 };
 use komrade_workspaces_api::{
-    BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
-    Standing, StartWorkspace,
+    AskForge, BranchIn, BranchesToStartFrom, ForgeItem, IssueState, ItemKind, ListBranches,
+    Proposal, ProposeWorkspace, PullRequestState, RepositoryBranches, Standing, StartWorkspace,
+    StartWorkspaceError,
 };
 
 use crate::places::{Places, ProjectPlace};
@@ -130,18 +132,212 @@ pub fn branches(list: &ListBranches) -> BranchesToStartFrom {
 ///
 /// Why nothing is proposed, as a daemon says it.
 pub fn proposals(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, NoAnswer> {
-    proposed(asked).map_err(|reason| NoAnswer::Refused { reason })
+    match asked.input.parse::<ItemReference>() {
+        Ok(reference) => of_items(asked, reference),
+        Err(_) => proposed(asked).map_err(|reason| NoAnswer::Refused { reason }),
+    }
+}
+
+/// The pull requests and the issues of the fixtures: `#88` is in two repositories, `#56` comes from a fork, `#61` has a
+/// workspace, `#34` is as its forge said it before, and the forge is switched off for `#77`.
+fn items() -> Vec<ForgeItem> {
+    let item = |name: &str, number: u64, title: &str, author: &str, kind: ItemKind| {
+        let as_of = (number == 34).then(|| "2026-06-12T07:40:00Z".parse().ok());
+        Some(ForgeItem {
+            repository: repository(name)?,
+            number: ItemNumber::new(number).ok()?,
+            title: title.to_owned(),
+            author: author.to_owned(),
+            kind,
+            as_of: as_of.flatten(),
+        })
+    };
+    let issue = ItemKind::Issue {
+        state: IssueState::Open,
+    };
+    let pull_request = |state, branch: &str, from_fork| {
+        Some(ItemKind::PullRequest {
+            state,
+            branch: BranchName::new(branch).ok()?,
+            base: BranchName::new("main").ok()?,
+            from_fork,
+        })
+    };
+    let draft = pull_request(PullRequestState::Draft, "fix/retry-timeout", false);
+    let open = pull_request(PullRequestState::Open, "feat/batch-spin", false);
+    let of_a_fork = pull_request(PullRequestState::Open, "main", true);
+    [
+        item(
+            "gizmos",
+            12,
+            "Live tail stops after a while",
+            "mira",
+            issue.clone(),
+        ),
+        item(
+            "gizmos",
+            61,
+            "Scratch space is never freed",
+            "ada",
+            issue.clone(),
+        ),
+        item(
+            "gizmos",
+            77,
+            "Labels fall off in the rain",
+            "jonas",
+            issue.clone(),
+        ),
+        item("gizmos", 88, "Gizmos wobble at full speed", "jonas", issue),
+        draft.and_then(|it| {
+            item(
+                "widgets",
+                34,
+                "fix(client): retry after a timeout",
+                "mira",
+                it,
+            )
+        }),
+        of_a_fork.and_then(|it| item("widgets", 56, "docs: correct the examples", "ada", it)),
+        open.and_then(|it| item("widgets", 88, "feat: spin widgets in batches", "ada", it)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn of_items(asked: &ProposeWorkspace, reference: ItemReference) -> Result<Vec<Proposal>, NoAnswer> {
+    let places = places();
+    let of_project = places
+        .project(&asked.project)
+        .map(|it| it.repositories.clone())
+        .unwrap_or_default();
+    let (number, of) = match reference {
+        ItemReference::Number { number } => (number, of_project),
+        ItemReference::InRepository { called, number } => {
+            let of = of_project.into_iter().filter(|it| it.name() == called);
+            (number, of.collect())
+        }
+        ItemReference::Link { repository, number } if of_project.contains(&repository) => {
+            (number, vec![repository])
+        }
+        ItemReference::Link { repository, .. } => {
+            let mut all = places.projects.iter();
+            return Err(match all.find(|it| it.repositories.contains(&repository)) {
+                Some(other) => NoAnswer::OfOtherProject {
+                    project: other.name.clone(),
+                    reason: format!("{repository} is in the project {}", other.name),
+                },
+                None => NoAnswer::OfNoProject {
+                    reason: format!("no project has {repository}"),
+                    repository,
+                },
+            });
+        }
+    };
+    if number.get() == 77 && asked.ask == AskForge::IfOn {
+        let host = "github.com".to_owned();
+        let error = StartWorkspaceError::ForgeSwitchedOff { number, host };
+        return as_a_name(asked, number, error);
+    }
+    let mut found = items();
+    found.retain(|it| it.number == number && of.contains(&it.repository));
+    if found.is_empty() {
+        let repositories = of;
+        let error = StartWorkspaceError::NoItem {
+            number,
+            repositories,
+        };
+        return as_a_name(asked, number, error);
+    }
+    let proposed = found.into_iter().map(|item| of_item(asked, item));
+    proposed
+        .collect::<Result<_, _>>()
+        .map_err(|reason| NoAnswer::Refused { reason })
+}
+
+/// A workspace that is called after `number`, which is nothing else because of `error`.
+fn as_a_name(
+    asked: &ProposeWorkspace,
+    number: ItemNumber,
+    error: StartWorkspaceError,
+) -> Result<Vec<Proposal>, NoAnswer> {
+    let why = Proposal::NoneFound {
+        error: Box::new(error),
+    };
+    let named = ProposeWorkspace {
+        input: number.to_string(),
+        ..asked.clone()
+    };
+    let named = proposed(&named).map_err(|reason| NoAnswer::Refused { reason })?;
+    Ok([why].into_iter().chain(named).collect())
+}
+
+fn of_item(asked: &ProposeWorkspace, item: ForgeItem) -> Result<Proposal, String> {
+    let title = item
+        .title
+        .split_once(": ")
+        .map_or(&*item.title, |(_, it)| it);
+    let words: Vec<String> = title.split_whitespace().map(str::to_lowercase).collect();
+    let words = words.join("-");
+    let named = match &asked.name {
+        Some(name) => name.clone(),
+        None => WorkspaceName::new(&words).map_err(|error| error.to_string())?,
+    };
+    let address = |name: WorkspaceName| WorkspaceAddress {
+        project: asked.project.clone(),
+        folders: asked.folders.clone(),
+        name,
+    };
+    let number = item.number;
+    let makes = match &item.kind {
+        ItemKind::PullRequest {
+            from_fork: true, ..
+        } => {
+            let error = Box::new(StartWorkspaceError::FromFork { number });
+            return Ok(Proposal::Refused { item, error });
+        }
+        ItemKind::PullRequest { branch, .. } => Proposal::Checkout {
+            workspace: address(named),
+            branch: branch.clone(),
+            repositories: vec![item.repository.clone()],
+            to_clone: Vec::new(),
+            stands: vec![BranchIn {
+                repository: item.repository.clone(),
+                branch: branch.clone(),
+                standing: match number.get() {
+                    34 => Standing::Both {
+                        ahead: 0,
+                        behind: 3,
+                    },
+                    _ => Standing::NotFetched,
+                },
+            }],
+        },
+        ItemKind::Issue { .. } if number.get() == 61 => Proposal::Open {
+            workspace: address(WorkspaceName::new("scratch").map_err(|error| error.to_string())?),
+            branch: None,
+        },
+        ItemKind::Issue { .. } => {
+            let branch = BranchName::new(&format!("{number}-{words}"));
+            Proposal::New {
+                workspace: address(named),
+                branch: match &asked.branch {
+                    Some(branch) => branch.clone(),
+                    None => branch.map_err(|error| error.to_string())?,
+                },
+                repositories: vec![item.repository.clone()],
+                to_clone: Vec::new(),
+                starts_from: Vec::new(),
+            }
+        }
+    };
+    let makes = Box::new(makes);
+    Ok(Proposal::OfItem { item, makes })
 }
 
 fn proposed(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
     let words: Vec<&str> = asked.input.split_whitespace().collect();
-    let is_number = |it: &str| {
-        let digits = it.trim_start_matches('#');
-        !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
-    };
-    if matches!(words.as_slice(), [one] if is_number(one) || one.contains("://")) {
-        return Err("numbers and links are not read yet: type a name or a branch".to_owned());
-    }
     let typed = words.join("-").to_lowercase();
     let last = typed.rsplit('/').next().unwrap_or_default().to_owned();
     let name = match &asked.name {
@@ -184,6 +380,7 @@ fn proposed(asked: &ProposeWorkspace) -> Result<Vec<Proposal>, String> {
             },
         });
         return Ok(vec![Proposal::Checkout {
+            to_clone: Vec::new(),
             stands: behind.collect(),
             workspace: address(name),
             branch,

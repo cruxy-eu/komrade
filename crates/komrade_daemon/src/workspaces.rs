@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use komrade_control_server::FeatureServer;
 use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
-use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
-use komrade_review::{ChangeId, CommitId, MergedAt as ReviewSays};
+use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
+use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{
     self as sessions_api, EndSession, Place, SessionList, SessionsOperation, StartSession,
@@ -17,18 +18,21 @@ use komrade_sessions_api::{
 };
 use komrade_sessions_server::{SessionsContext, SessionsServer};
 use komrade_workspaces::{
-    BranchAt, Caller, Contents, EnrollError, FirstSession, HubProject, MergedAt, Merges, Occupant,
-    Occupants, Premises, ReadOccupantsError, Tree, VacateError, Workspace,
+    AskForge, BranchAt, Caller, Contents, EnrollError, FirstSession, ForgeItem, ForgeItems,
+    HubProject, IssueState, ItemKind, LookedUp, MergedAt, Merges, Occupant, Occupants, Premises,
+    PullRequestState, ReadOccupantsError, Tree, VacateError, Workspace,
 };
 
 use crate::control::Mounted;
 
 /// Every project of `directory` whose factory has its hub on this machine, with its directory here.
 pub(crate) fn hub_projects(directory: &FleetDirectory) -> Vec<HubProject> {
+    let codes = directory.codes();
     directory
         .projects()
         .filter(|project| directory.hub_of(project) == Some(directory.this_machine()))
         .map(|project| HubProject {
+            codes: codes.clone(),
             name: project.name().clone(),
             aliases: project.aliases().clone(),
             directory: directory
@@ -206,10 +210,11 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
     }
 }
 
-/// Review, as what the forges say of the branches of the workspaces. Without it, no forge is known.
-pub(crate) struct MergesInReview(pub(crate) Option<ReviewServer>);
+/// Review, as what the forges say of the branches of the workspaces, and of the pull requests and issues that one may
+/// start from. Without it, no forge is known.
+pub(crate) struct ForgesInReview(pub(crate) Option<ReviewServer>);
 
-impl Merges for MergesInReview {
+impl Merges for ForgesInReview {
     async fn merged_at(&self, branch: &BranchAt) -> MergedAt {
         let Some(review) = &self.0 else {
             return MergedAt::NoForge;
@@ -241,6 +246,88 @@ impl Merges for MergesInReview {
                 reason: "review does not run any more".into(),
             },
         }
+    }
+}
+
+impl ForgeItems for ForgesInReview {
+    async fn look_up(
+        &self,
+        number: ItemNumber,
+        repositories: &BTreeSet<Repository>,
+        ask: AskForge,
+    ) -> BTreeMap<Repository, LookedUp> {
+        let in_all = |looked_up: LookedUp| {
+            let in_one = |repository: &Repository| (repository.clone(), looked_up.clone());
+            repositories.iter().map(in_one).collect()
+        };
+        let Some(review) = &self.0 else {
+            return in_all(LookedUp::NoForge);
+        };
+        let ask = match ask {
+            AskForge::IfOn => review::AskForge::IfOn,
+            AskForge::Once => review::AskForge::Once,
+        };
+        match review.look_up(number, repositories.clone(), ask).await {
+            Some(found) => found
+                .into_iter()
+                .map(|(repository, found)| (repository, looked_up(found)))
+                .collect(),
+            None => in_all(LookedUp::NotAnswered {
+                reason: "review does not run any more".into(),
+            }),
+        }
+    }
+}
+
+/// What review says of a number, as the workspaces take it.
+fn looked_up(found: review::LookedUp) -> LookedUp {
+    match found {
+        review::LookedUp::Item(item) => LookedUp::Found(forge_item(item, None)),
+        review::LookedUp::KnownItem { item, as_of } => {
+            LookedUp::Found(forge_item(item, Some(as_of)))
+        }
+        review::LookedUp::Nothing => LookedUp::Nothing,
+        review::LookedUp::NotAnswered {
+            error: FeedError::SwitchedOff,
+        } => LookedUp::SwitchedOff,
+        review::LookedUp::NotAnswered { error } => LookedUp::NotAnswered {
+            reason: error.to_string(),
+        },
+        review::LookedUp::NoForge => LookedUp::NoForge,
+    }
+}
+
+fn forge_item(item: review::ForgeItem, as_of: Option<DateTime<Utc>>) -> ForgeItem {
+    ForgeItem {
+        repository: item.repository,
+        number: item.number,
+        title: item.title,
+        author: item.author,
+        kind: match item.kind {
+            review::ItemKind::Issue { state } => ItemKind::Issue {
+                state: match state {
+                    review::IssueState::Open => IssueState::Open,
+                    review::IssueState::Closed => IssueState::Closed,
+                },
+            },
+            review::ItemKind::PullRequest {
+                state,
+                head,
+                base,
+                from_fork,
+            } => ItemKind::PullRequest {
+                state: match state {
+                    review::PullRequestState::Open => PullRequestState::Open,
+                    review::PullRequestState::Draft => PullRequestState::Draft,
+                    review::PullRequestState::Merged => PullRequestState::Merged,
+                    review::PullRequestState::Closed => PullRequestState::Closed,
+                },
+                branch: head,
+                base,
+                from_fork,
+            },
+        },
+        as_of,
     }
 }
 
@@ -358,6 +445,7 @@ mod tests {
         assert_eq!(
             stated,
             [HubProject {
+                codes: BTreeMap::new(),
                 name: ProjectName::new("kp").unwrap(),
                 aliases: BTreeSet::from([ProjectName::new("kp-too").unwrap()]),
                 directory: Some("/git/kp".into()),

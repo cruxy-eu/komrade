@@ -1,7 +1,7 @@
 //! The one task that owns review and the inbox, and the handle through which the control server and the daemon
 //! reach it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -11,12 +11,12 @@ use komrade_control_server::{
     Closing, FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
     SubjectSnapshotError,
 };
-use komrade_kernel::{Repository, RepositoryCode};
+use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError, FeedNews,
-    FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, KnownPullRequestsStore,
-    MarkError, MergedAt, MergedBranch, Output, PullRequestFeed, Request, RequestId, Review,
-    ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
+    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
+    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input,
+    KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
+    Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark, SourceId,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -83,6 +83,13 @@ enum Message {
     Merges(oneshot::Sender<Vec<MergedBranch>>),
     /// Whether a change was merged at a commit.
     MergedAt(ChangeId, CommitId, oneshot::Sender<MergedAt>),
+    /// What has a number in each of these repositories.
+    LookUp(
+        ItemNumber,
+        BTreeSet<Repository>,
+        AskForge,
+        oneshot::Sender<BTreeMap<Repository, LookedUp>>,
+    ),
 }
 
 /// When review keeps itself current: its feeds and its sources of rows work, or rest.
@@ -200,6 +207,7 @@ impl ReviewServer {
             emitted,
             pending: BTreeMap::new(),
             merged_at_pending: BTreeMap::new(),
+            look_ups_pending: BTreeMap::new(),
             next_request: 0,
             run,
             change_revisions: BTreeMap::new(),
@@ -239,8 +247,8 @@ impl ReviewServer {
         answered.await.ok()
     }
 
-    /// For how long a forge is waited for when someone asks whether a commit was merged, or how the pull requests of
-    /// some branches stand.
+    /// For how long a forge is waited for when someone asks whether a commit was merged, how the pull requests of some
+    /// branches stand, or what has a number.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
 
     /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
@@ -253,6 +261,21 @@ impl ReviewServer {
     pub async fn merged_at(&self, change: ChangeId, commit: CommitId) -> Option<MergedAt> {
         let (answer, answered) = oneshot::channel();
         self.send(Message::MergedAt(change, commit, answer));
+        answered.await.ok()
+    }
+
+    /// What has `number` in each of `repositories`: a pull request, an issue, or nothing. `None` when review is gone.
+    ///
+    /// The forge of each is asked once, unless it is switched off, also while nobody follows review, and nothing of the
+    /// answer is kept. An open pull request that review knows is the answer when its forge gives none.
+    pub async fn look_up(
+        &self,
+        number: ItemNumber,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+    ) -> Option<BTreeMap<Repository, LookedUp>> {
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::LookUp(number, repositories, ask, answer));
         answered.await.ok()
     }
 
@@ -429,6 +452,8 @@ struct Task<C> {
     pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
     /// Who waits to hear whether a commit was merged.
     merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
+    /// Who waits to hear what has a number.
+    look_ups_pending: BTreeMap<RequestId, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -531,6 +556,16 @@ impl<C: ReviewContext> Task<C> {
                     let id = self.next_request_id();
                     self.merged_at_pending.insert(id, answer);
                     Input::MergedAtAsked { id, change, commit }
+                }
+                Message::LookUp(number, repositories, ask, answer) => {
+                    let id = self.next_request_id();
+                    self.look_ups_pending.insert(id, answer);
+                    Input::LookUpAsked {
+                        id,
+                        number,
+                        repositories,
+                        ask,
+                    }
                 }
                 Message::InboxSnapshot(unread, answer) => {
                     let snapshot = self.inbox_snapshot(unread);
@@ -752,6 +787,27 @@ impl<C: ReviewContext> Task<C> {
             }
             Output::AnswerMergedAt { id, answer } => {
                 if let Some(pending) = self.merged_at_pending.remove(&id) {
+                    // Whoever asked and went away takes no answer.
+                    let _ = pending.send(answer);
+                }
+            }
+            Output::AskItems {
+                id,
+                host,
+                number,
+                repositories,
+            } => {
+                let question = LookUp {
+                    id,
+                    host,
+                    number,
+                    repositories,
+                };
+                let context = Arc::clone(&self.context);
+                tokio::spawn(ask_items(context, question, self.messages.clone()));
+            }
+            Output::AnswerLookUp { id, answer } => {
+                if let Some(pending) = self.look_ups_pending.remove(&id) {
                     // Whoever asked and went away takes no answer.
                     let _ = pending.send(answer);
                 }
@@ -993,6 +1049,55 @@ async fn ask_merged_from<C: ReviewContext>(
         tracing::warn!(%host, error = ?error, "a forge did not say what was merged from some branches");
         (*error).clone()
     }));
+}
+
+/// What a forge is asked while someone waits: what has `number`, and the number of the one who waits.
+struct LookUp {
+    id: RequestId,
+    host: ForgeHost,
+    number: ItemNumber,
+    repositories: Vec<Repository>,
+}
+
+/// Asks a forge what has a number, and hands review the answer, or that there was none in time.
+async fn ask_items<C: ReviewContext>(
+    context: Arc<C>,
+    question: LookUp,
+    messages: mpsc::WeakUnboundedSender<Message>,
+) {
+    let LookUp {
+        id,
+        host,
+        number,
+        repositories,
+    } = question;
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    let answer = match context.forges().get(&host) {
+        None => Err(FeedError::Unreachable {
+            reason: "it is no forge of this machine".into(),
+        }),
+        Some(forge) => {
+            let asked = forge.source.items(number, repositories.clone());
+            match tokio::time::timeout(limit, asked).await {
+                Ok(answered) => answered.map_err(|error| {
+                    tracing::warn!(%host, error = ?error, "a forge did not say what has a number");
+                    (*error).clone()
+                }),
+                Err(_) => Err(FeedError::Unreachable {
+                    reason: format!("it did not answer within {} seconds", limit.as_secs()),
+                }),
+            }
+        }
+    };
+    if let Some(messages) = messages.upgrade() {
+        // Review may be gone by now, and then nobody waits for the answer.
+        let _ = messages.send(Message::Input(Input::ItemsAnswered {
+            id,
+            host,
+            repositories,
+            answer,
+        }));
+    }
 }
 
 /// Hands the task what the source of rows `source` states, each time it does, until review is gone.

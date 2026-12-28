@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use komrade_hq_shell::{Focus, Toast, bound_to};
 use komrade_kernel::{
-    BranchName, FolderName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, ItemReference, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_sessions_api::{CommandLine, CommandLineError};
 use komrade_workspaces_api::{
-    BranchesToStartFrom, ListBranches, Placement, Proposal, ProposeWorkspace, RepositoryBranches,
-    StartOn, StartWorkspace,
+    AskForge, BranchesToStartFrom, ForgeItem, ListBranches, Placement, Proposal, ProposeWorkspace,
+    RepositoryBranches, StartOn, StartWorkspace, StartWorkspaceError,
 };
 
 use crate::keys::KEYS;
@@ -29,7 +29,7 @@ pub struct Question(u64);
 pub enum Field {
     /// The project and the folder in it, as one path.
     Project,
-    /// What the workspace starts from: a name, or a branch.
+    /// What the workspace starts from: a name, a branch, or the number of a pull request or an issue or a link to it.
     StartFrom,
     Base,
     Session,
@@ -105,6 +105,8 @@ pub enum StartCommand {
         at: usize,
     },
     ToggleAdvanced,
+    /// Ask the forge that is switched off for the number or the link that I typed, this once.
+    AskOnce,
     /// Go to the workspace that is there although not all of it was done.
     OpenWorkspace,
     /// Copy the command that makes a project.
@@ -155,6 +157,16 @@ pub enum Outcome {
 pub enum NoAnswer {
     /// The daemon answered that it does not do it: the same question has the same answer.
     Refused { reason: String },
+    /// The link that I typed leads to `repository`, which no project has.
+    OfNoProject {
+        repository: Repository,
+        reason: String,
+    },
+    /// The link that I typed leads to something of another project.
+    OfOtherProject {
+        project: ProjectName,
+        reason: String,
+    },
     /// The daemon is not there, or cannot say it now.
     NotNow { reason: String },
 }
@@ -162,7 +174,10 @@ pub enum NoAnswer {
 impl NoAnswer {
     pub(crate) fn reason(&self) -> &str {
         match self {
-            Self::Refused { reason } | Self::NotNow { reason } => reason,
+            Self::Refused { reason }
+            | Self::OfNoProject { reason, .. }
+            | Self::OfOtherProject { reason, .. }
+            | Self::NotNow { reason } => reason,
         }
     }
 }
@@ -296,6 +311,11 @@ impl Form {
         known.filter(|it| self.default_set.is_empty() || self.default_set.contains(&it.repository))
     }
 
+    /// Whether I typed a number or a link, which the forges are asked about.
+    pub(crate) fn names_an_item(&self) -> bool {
+        self.input.parse::<ItemReference>().is_ok()
+    }
+
     /// What the first session runs, or none when nobody starts.
     fn runs(&self) -> Result<Option<SessionRuns>, CommandLineError> {
         Ok(match self.session {
@@ -350,6 +370,7 @@ impl Form {
             // The daemon knows which ones a new name takes, and which ones have a branch that is there.
             repositories: Vec::new(),
             base: self.base(),
+            ask: AskForge::IfOn,
         }))
     }
 }
@@ -359,8 +380,66 @@ impl Form {
 pub(crate) struct Proposed {
     of: ProposeWorkspace,
     pub(crate) answer: Result<Vec<Proposal>, NoAnswer>,
-    /// Which one I am at.
-    pub(crate) at: usize,
+    /// Which one I am at. None until I choose, while several repositories have the number that I typed, or none has it.
+    pub(crate) at: Option<usize>,
+}
+
+impl Proposed {
+    pub(crate) fn count(&self) -> usize {
+        self.answer.as_ref().map_or(0, Vec::len)
+    }
+
+    /// The one that I am at.
+    pub(crate) fn one(&self) -> Option<&Proposal> {
+        self.answer.as_ref().ok()?.get(self.at?)
+    }
+
+    /// Why the number that I typed is no pull request and no issue, which is the first line then.
+    pub(crate) fn none_found(&self) -> Option<&StartWorkspaceError> {
+        self.answer.as_ref().ok().and_then(|it| none_found(it))
+    }
+
+    /// The first line that I can be at: why there is nothing is only said.
+    fn first(&self) -> usize {
+        usize::from(self.none_found().is_some())
+    }
+}
+
+fn none_found(proposals: &[Proposal]) -> Option<&StartWorkspaceError> {
+    match proposals.first()? {
+        Proposal::NoneFound { error } => Some(error),
+        _ => None,
+    }
+}
+
+/// The one of `proposals` to be at: where I was `before`, for as long as that is proposed. Otherwise the first, unless
+/// they are what several repositories have under one number, or none has it.
+fn at_first(
+    of: &ProposeWorkspace,
+    proposals: &[Proposal],
+    before: Option<&Proposed>,
+) -> Option<usize> {
+    if none_found(proposals).is_some() {
+        // Another name or base makes the same line another one.
+        let i_took_it = before.filter(|it| it.none_found().is_some() && it.of.input == of.input);
+        let at = i_took_it.and_then(|it| it.at);
+        return at.filter(|at| *at < proposals.len());
+    }
+    let before = before.and_then(Proposed::one);
+    let is_the_same = |it: &Proposal| {
+        let Some(before) = before else {
+            return false;
+        };
+        match (it.item(), before.item()) {
+            (Some(item), Some(other)) => {
+                item.repository == other.repository && item.number == other.number
+            }
+            _ => it == before,
+        }
+    };
+    let is_mine_to_choose = proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some());
+    let first = (!is_mine_to_choose).then_some(0);
+    proposals.iter().position(is_the_same).or(first)
 }
 
 /// How far the dialog is.
@@ -383,6 +462,9 @@ struct AskedProposals {
     of: ProposeWorkspace,
     after: Duration,
 }
+
+/// How long I type nothing before a number or a link counts as finished: each question about one goes to a forge.
+const FINISHED_AFTER: Duration = Duration::from_millis(600);
 
 /// The longest wait before something is asked again.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -426,10 +508,35 @@ pub(crate) struct Dialog {
 }
 
 impl Dialog {
-    /// The proposal that I am at, when it is about what is filled in now.
+    /// What is made or opened of the proposal that I am at, when that is about what is filled in now.
     pub(crate) fn chosen(&self) -> Option<&Proposal> {
+        self.current_one()?.makes()
+    }
+
+    /// The proposal that I am at, when it is about what is filled in now.
+    pub(crate) fn current_one(&self) -> Option<&Proposal> {
+        self.current()?.one()
+    }
+
+    /// The pull request or the issue that I am at, when it is about what is filled in now.
+    fn chosen_item(&self) -> Option<&ForgeItem> {
+        self.current_one()?.item()
+    }
+
+    /// What a forge that is switched off can be asked for once, when I say so.
+    pub(crate) fn can_ask_once(&self) -> Option<&ProposeWorkspace> {
         let proposed = self.current()?;
-        proposed.answer.as_ref().ok()?.get(proposed.at)
+        let is_off = matches!(
+            proposed.none_found(),
+            Some(StartWorkspaceError::ForgeSwitchedOff { .. })
+        );
+        (self.stage == Stage::Filling && is_off).then_some(&proposed.of)
+    }
+
+    /// What was proposed for what I typed, also when I changed something else since.
+    pub(crate) fn proposed_for_the_input(&self) -> Option<&Proposed> {
+        let input = self.form.as_ref()?.input.trim();
+        self.proposed.as_ref().filter(|it| it.of.input == input)
     }
 
     /// What was proposed for what is filled in now.
@@ -662,20 +769,39 @@ impl StartState {
         if !asks_it_still {
             return;
         }
-        // The one I chose stays chosen, for as long as it is proposed.
-        let before = dialog
-            .proposed
-            .take()
-            .and_then(|it| it.answer.ok()?.into_iter().nth(it.at));
-        let at = match (&answer, before) {
-            (Ok(proposals), Some(before)) => proposals.iter().position(|it| *it == before),
-            _ => None,
+        if let Err(NoAnswer::OfOtherProject { project, .. }) = &answer {
+            let places = self.places.as_ref();
+            let there = places.and_then(|it| Some(it.project(project)?.name.clone()));
+            if let Some(project) = there {
+                dialog.creates_once_proposed = false;
+                let folders = Vec::new();
+                return self.go_to(WorkPlace { project, folders });
+            }
+        }
+        let before = dialog.proposed.take();
+        let at = match &answer {
+            Ok(proposals) => at_first(&of, proposals, before.as_ref()),
+            Err(_) => None,
         };
-        dialog.proposed = Some(Proposed {
-            of,
-            answer,
-            at: at.unwrap_or(0),
-        });
+        dialog.proposed = Some(Proposed { of, answer, at });
+    }
+
+    /// Has the form at `place`, with what I typed.
+    fn go_to(&mut self, place: WorkPlace) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let Some(form) = &mut dialog.form else {
+            return;
+        };
+        let known = self.places.as_ref();
+        let project = known.and_then(|it| it.project(&place.project));
+        form.default_set = project.map_or_else(Vec::new, |it| it.default_set().to_vec());
+        form.place = place;
+        // Another place has other branches, and may start from another one.
+        form.chosen_base = None;
+        form.branches = None;
+        dialog.forget_the_branches();
     }
 
     /// Asks again for what the daemon did not answer.
@@ -739,7 +865,11 @@ impl StartState {
         if let Some(dialog) = &mut self.dialog {
             dialog.asked_proposals = Some(AskedProposals {
                 question,
-                of: propose.clone(),
+                // What I fill in after it asks nothing of a forge that is off.
+                of: ProposeWorkspace {
+                    ask: AskForge::IfOn,
+                    ..propose.clone()
+                },
                 after,
             });
             events.push(StartEvent::ProposalsAsked {
@@ -748,6 +878,23 @@ impl StartState {
                 after,
             });
         }
+    }
+
+    /// Has the forge asked that is switched off, for what I typed and for nothing else.
+    fn ask_once(&mut self, events: &mut Vec<StartEvent>) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let Some(propose) = dialog.can_ask_once().cloned() else {
+            return;
+        };
+        dialog.proposed = None;
+        dialog.creates_once_proposed = false;
+        let propose = ProposeWorkspace {
+            ask: AskForge::Once,
+            ..propose
+        };
+        self.ask_proposals(propose, Duration::ZERO, events);
     }
 
     /// Asks the daemon for what the dialog needs and has not asked for. One proposal is asked at a time, so that fast
@@ -762,17 +909,29 @@ impl StartState {
             self.ask_branches(Duration::ZERO, events);
         }
         let propose = self.dialog.as_ref().and_then(|dialog| {
-            let wanted = dialog.form.as_ref()?.proposal().ok()??;
-            // One that is only waited for does not hold up what I typed since.
+            let form = dialog.form.as_ref()?;
+            let wanted = form.proposal().ok()??;
+            // One that is only waited for does not hold up what I typed since, and neither does a slow forge.
             let is_free = match &dialog.asked_proposals {
                 None => true,
-                Some(asked) => !asked.after.is_zero() && asked.of != wanted,
+                Some(asked) => {
+                    let may_take_long =
+                        !asked.after.is_zero() || asked.of.input.parse::<ItemReference>().is_ok();
+                    may_take_long && asked.of != wanted
+                }
             };
             let asks = dialog.stage == Stage::Filling && is_free && dialog.current().is_none();
-            asks.then_some(wanted)
+            let is_looked_up = dialog
+                .proposed_for_the_input()
+                .is_some_and(|it| it.answer.is_ok());
+            let after = match form.names_an_item() && !is_looked_up {
+                true => FINISHED_AFTER,
+                false => Duration::ZERO,
+            };
+            asks.then_some((wanted, after))
         });
-        if let Some(propose) = propose {
-            self.ask_proposals(propose, Duration::ZERO, events);
+        if let Some((propose, after)) = propose {
+            self.ask_proposals(propose, after, events);
         }
     }
 
@@ -791,6 +950,15 @@ impl StartState {
                 });
             }
             StartCommand::Create => self.create(events),
+            StartCommand::AskOnce => self.ask_once(events),
+            // Nothing else is there to choose.
+            StartCommand::Enter
+                if dialog.menu.is_none()
+                    && dialog.field == Field::StartFrom
+                    && dialog.can_ask_once().is_some() =>
+            {
+                self.ask_once(events);
+            }
             StartCommand::OpenWorkspace => self.open_the_workspace(events),
             command => {
                 // What is being made is what was filled in, and what is half done is not made again.
@@ -844,9 +1012,10 @@ impl StartState {
                 }
             }
             StartCommand::ChooseProposal { at } => {
-                if let Some(proposed) = &mut dialog.proposed {
-                    let count = proposed.answer.as_ref().map_or(0, Vec::len);
-                    proposed.at = at.min(count.saturating_sub(1));
+                if let Some(proposed) = &mut dialog.proposed
+                    && (proposed.first()..proposed.count()).contains(&at)
+                {
+                    proposed.at = Some(at);
                 }
             }
             StartCommand::Type { field, text } => {
@@ -867,6 +1036,7 @@ impl StartState {
             StartCommand::Leave
             | StartCommand::Close
             | StartCommand::Create
+            | StartCommand::AskOnce
             | StartCommand::OpenWorkspace
             | StartCommand::CopyCommand => {}
         }
@@ -936,8 +1106,12 @@ impl StartState {
             }
             _ => {
                 if let Some(proposed) = &mut dialog.proposed {
-                    let count = proposed.answer.as_ref().map_or(0, Vec::len);
-                    proposed.at = to(proposed.at, count);
+                    let (first, count) = (proposed.first(), proposed.count());
+                    proposed.at = match proposed.at {
+                        _ if first >= count => None,
+                        None => Some(first),
+                        Some(at) => Some(to(at, count).max(first)),
+                    };
                 }
             }
         }
@@ -971,15 +1145,10 @@ impl StartState {
         dialog.menu = None;
         dialog.field = Field::StartFrom;
         match line.choice {
-            Choice::Place(place) if place == form.place => {}
             Choice::Place(place) => {
-                let project = places.project(&place.project);
-                form.default_set = project.map_or_else(Vec::new, |it| it.default_set().to_vec());
-                form.place = place;
-                // Another place has other branches, and may start from another one.
-                form.chosen_base = None;
-                form.branches = None;
-                dialog.forget_the_branches();
+                if place != form.place {
+                    self.go_to(place);
+                }
             }
             Choice::Base(base) => form.chosen_base = Some(base),
             Choice::Session(session) => {
@@ -1033,16 +1202,20 @@ impl StartState {
                         ..
                     } => (workspace, StartOn::Existing(branch), repositories, None),
                     Proposal::Open { .. } => return self.open_the_workspace(events),
-                    Proposal::CheckedOutAt { .. } => return,
+                    Proposal::CheckedOutAt { .. }
+                    | Proposal::OfItem { .. }
+                    | Proposal::Refused { .. }
+                    | Proposal::NoneFound { .. } => return,
                 };
                 let session = match form.runs() {
                     Ok(session) => session,
                     Err(error) => return self.ask_for_the_command(&error),
                 };
-                let input = form.input.trim();
-                let prompt = match input.is_empty() {
-                    true => workspace.name.to_string(),
-                    false => input.to_owned(),
+                // It becomes the title of the workspace.
+                let prompt = match (dialog.chosen_item(), form.input.trim()) {
+                    (Some(item), _) => item.title.clone(),
+                    (None, "") => workspace.name.to_string(),
+                    (None, input) => input.to_owned(),
                 };
                 // The name and the branch are the ones that I saw, so a second time is refused and makes no other.
                 let start = Box::new(StartWorkspace {

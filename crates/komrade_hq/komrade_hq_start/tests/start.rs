@@ -8,7 +8,7 @@ use komrade_hq_start::{
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, WorkspaceAddress};
 use komrade_sessions_api::CommandLine;
-use komrade_workspaces_api::{Proposal, ProposeWorkspace, StartOn, StartWorkspace};
+use komrade_workspaces_api::{AskForge, Proposal, ProposeWorkspace, StartOn, StartWorkspace};
 
 fn project(name: &str) -> ProjectName {
     name.parse().unwrap()
@@ -181,7 +181,10 @@ fn it_opens_at_my_place_and_says_what_it_will_make_before_i_create() {
     assert_eq!(form.base, BaseView::Chosen("release/0.19".to_owned()));
     assert_eq!(form.field, Field::StartFrom);
     assert_eq!(form.makes, None);
-    assert_eq!(form.results.hint, Some("A name or a branch"));
+    let hint =
+        "A name, a number like #1234, a branch,\nor a GitHub link to a pull request or an issue";
+    assert_eq!(form.results.hint, Some(hint));
+    assert_eq!(form.takes, "Name, #1234, branch or link");
     assert_eq!(form.button, ButtonView::Off("Create"));
 
     window.type_in(Field::StartFrom, "Partition metrics");
@@ -258,18 +261,182 @@ fn a_workspace_that_is_there_is_opened_and_another_name_is_one_line_below() {
     assert_eq!(window.start.view(), None);
 }
 
+/// The titles of the lines that my words were read as, `>` before the one that I am at.
+fn titles(form: &FormView) -> Vec<String> {
+    let lines = form.results.lines.iter();
+    lines
+        .map(|it| match it.is_chosen {
+            true => format!("> {}", it.title),
+            false => it.title.clone(),
+        })
+        .collect()
+}
+
 #[test]
-fn a_number_is_refused_with_what_the_input_takes() {
+fn a_pull_request_is_shown_with_its_state_and_its_branch_goes_into_its_base() {
     let mut window = Window::in_0_19();
-    window.type_in(Field::StartFrom, "#123");
-    let results = &window.form().results;
-    assert_eq!(results.lines, []);
-    let note = results.note.as_deref().expect("why there is nothing");
-    assert!(note.starts_with("Numbers and links"), "{note}");
+    window.type_in(Field::StartFrom, "#34");
+
+    let form = window.form();
+    assert_eq!(titles(form), ["> fix(client): retry after a timeout"]);
+    let line = &form.results.lines[0];
+    assert_eq!(line.symbol, Symbol::PullRequest);
+    assert_eq!(line.under, "Pull request widgets#34, draft, by mira");
+    assert!(line.as_of.is_some(), "its forge said so before");
+    assert_eq!(form.base, BaseView::GoesInto("main".to_owned()));
+    let makes = form.makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.19/retry-after-a-timeout");
+    assert_eq!(makes.branch, "fix/retry-timeout");
+    assert_eq!(makes.in_repositories, "checked out in widgets");
+    let behind = "your fix/retry-timeout, 3 commits behind origin";
+    assert_eq!(makes.from.as_deref(), Some(behind));
+
+    let (_, start, _) = window.create();
+    let on_it = StartOn::Existing(branch("fix/retry-timeout"));
+    assert_eq!(start.branch, Some(on_it));
+    assert_eq!(start.prompt, "fix(client): retry after a timeout");
+    assert_eq!(start.base, None);
+}
+
+#[test]
+fn an_issue_gets_its_branch_in_its_own_repository_alone() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "gizmos#12");
+
+    let line = &window.form().results.lines[0];
+    assert_eq!(line.symbol, Symbol::Issue);
+    assert_eq!(line.under, "Issue gizmos#12, open, by mira");
+    assert_eq!(line.as_of, None);
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.branch, "12-live-tail-stops-after-a-while");
+    assert_eq!(makes.in_repositories, "new in gizmos");
+
+    let (_, start, _) = window.create();
+    let repositories: Vec<&str> = start.repositories.iter().map(|it| it.name()).collect();
+    assert_eq!(repositories, ["gizmos"]);
+    assert_eq!(start.prompt, "Live tail stops after a while");
+}
+
+#[test]
+fn nothing_is_created_of_two_with_one_number_until_i_choose() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "#88");
+    assert_eq!(
+        titles(window.form()),
+        [
+            "Gizmos wobble at full speed",
+            "feat: spin widgets in batches"
+        ]
+    );
+    let which_one = Some("Two repositories have #88. Which one?");
+    assert_eq!(window.form().results.which_one.as_deref(), which_one);
+    assert_eq!(window.form().button, ButtonView::Off("Create"));
+    window.said();
+    window.press("cmd-enter");
+    assert_eq!(window.said(), []);
+
+    window.press("down");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.branch, "88-gizmos-wobble-at-full-speed");
+    window.press("down");
+    assert_eq!(window.form().results.which_one.as_deref(), which_one);
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.branch, "feat/batch-spin");
+    assert_eq!(makes.first.as_deref(), Some("The branch is fetched first."));
+
+    window.press("up");
+    window.type_in(Field::Name, "wobble");
+    let makes = window.form().makes.as_ref().expect("still the one I chose");
+    assert_eq!(makes.workspace, "platform/0.19/wobble");
+    assert_eq!(makes.in_repositories, "new in gizmos");
+}
+
+#[test]
+fn a_number_that_nothing_has_says_so_and_can_be_the_name() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "#9999");
+
+    let form = window.form();
+    assert_eq!(
+        titles(form),
+        ["No #9999 in gizmos or widgets", "New workspace “9999”"]
+    );
+    let [none, name] = form.results.lines.as_slice() else {
+        panic!("two lines: {form:?}");
+    };
+    assert_eq!(none.symbol, Symbol::Alert);
+    assert_eq!(none.under, "No pull request and no issue has this number");
+    assert_eq!(none.asks_once, None);
+    assert_eq!((none.is_dull, name.is_dull), (true, false));
+    assert_eq!(name.under, "Use the number as the name");
+    assert_eq!(form.button, ButtonView::Off("Create"), "I choose it first");
+    window.run(StartCommand::ChooseProposal { at: 0 });
+    assert_eq!(window.form().makes, None, "the first line only says it");
+
+    window.press("down");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/0.19/9999");
+    window.press("up");
+    window.type_in(Field::Name, "wobble");
+    let makes = window.form().makes.as_ref().expect("still the one I chose");
+    assert_eq!(makes.workspace, "platform/0.19/wobble");
+    let (_, start, _) = window.create();
+    assert_eq!(start.name, Some("wobble".parse().unwrap()));
+
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "#9999");
+    window.press("down");
+    window.type_in(Field::StartFrom, "#9998");
+    assert_eq!(window.form().makes, None, "I chose the other number");
+}
+
+#[test]
+fn what_no_workspace_starts_from_says_why() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "https://example.com/acme/gears/pull/1");
+    let [line] = window.form().results.lines.as_slice() else {
+        panic!("one line: {:?}", window.form());
+    };
+    assert_eq!(line.title, "No project has acme/gears");
+    assert_eq!(line.under, "Add the repository to a project first");
+    assert!(line.is_dull);
+    assert_eq!(window.form().button, ButtonView::Off("Create"));
+
+    window.type_in(Field::StartFrom, "#56");
+    assert_eq!(titles(window.form()), ["> docs: correct the examples"]);
+    let note = window.form().results.note.as_deref().expect("why");
+    assert!(note.contains("comes from a fork"), "{note}");
     assert_eq!(window.form().problem, None, "it is said once");
     window.said();
     window.press("cmd-enter");
     assert_eq!(window.said(), []);
+}
+
+#[test]
+fn an_issue_that_has_a_workspace_opens_that() {
+    let mut window = Window::in_0_19();
+    window.type_in(Field::StartFrom, "#61");
+    assert_eq!(window.form().button, ButtonView::On("Open workspace"));
+    let line = &window.form().results.lines[0];
+    assert_eq!(line.symbol, Symbol::Workspace);
+    assert_eq!(
+        line.under,
+        "Issue gizmos#61 is already in platform/0.19/scratch"
+    );
+}
+
+#[test]
+fn a_link_of_another_project_brings_the_dialog_there() {
+    let mut window = Window::default();
+    window.open(Some("gadgets"), &[]);
+    window.type_in(
+        Field::StartFrom,
+        "https://example.com/acme/gizmos/issues/12",
+    );
+
+    assert_eq!(window.form().project, "platform");
+    let makes = window.form().makes.as_ref().expect("a workspace to make");
+    assert_eq!(makes.workspace, "platform/live-tail-stops-after-a-while");
 }
 
 /// Opens the dialog with every answer but the proposals, and returns it.
@@ -303,6 +470,14 @@ fn typed(start: &mut StartState, text: &str) -> Vec<StartEvent> {
     start.handle(StartInput::Command(StartCommand::Type {
         field: Field::StartFrom,
         text: text.to_owned(),
+    }))
+}
+
+/// Sets the name of the workspace myself.
+fn named(start: &mut StartState, name: &str) -> Vec<StartEvent> {
+    start.handle(StartInput::Command(StartCommand::Type {
+        field: Field::Name,
+        text: name.to_owned(),
     }))
 }
 
@@ -345,6 +520,84 @@ fn one_proposal_is_asked_at_a_time_and_an_old_one_can_not_be_created() {
     typed(&mut start, "logins");
     assert_eq!(form(&start).results, of_login, "nothing flickers");
     assert_eq!(form(&start).button, ButtonView::Off("Create"));
+}
+
+#[test]
+fn a_number_is_asked_about_once_i_stop_typing_and_only_the_last_one_counts() {
+    let mut start = without_proposals();
+    let waits = |events: &[StartEvent]| match events {
+        [StartEvent::ProposalsAsked { after, .. }] => !after.is_zero(),
+        other => panic!("one proposal is asked for, and not {other:?}"),
+    };
+    let first = typed(&mut start, "#1");
+    let second = typed(&mut start, "#12");
+    assert!(waits(&first) && waits(&second));
+    let note = form(&start).results.note.as_deref();
+    assert_eq!(note, Some("Looking up #12…"));
+
+    let (question, propose) = asked(&first);
+    let answer = fixtures::proposals(&propose);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    let note = form(&start).results.note.as_deref();
+    assert_eq!(note, Some("Looking up #12…"), "the first is not shown");
+
+    let (question, propose) = asked(&second);
+    let answer = fixtures::proposals(&propose);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    assert_eq!(titles(form(&start)), ["> Live tail stops after a while"]);
+    assert!(!waits(&typed(&mut start, "login")), "a name needs no forge");
+}
+
+#[test]
+fn a_forge_that_is_off_is_asked_once_when_i_say_so_and_never_because_i_type() {
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, "#77"));
+    assert_eq!(propose.ask, AskForge::IfOn);
+    let answer = fixtures::proposals(&propose);
+    start.handle(StartInput::Proposals { question, answer });
+    let line = &form(&start).results.lines[0];
+    assert_eq!(line.title, "#77 is not known here");
+    assert_eq!(line.under, "GitHub is switched off");
+    assert_eq!(line.asks_once, Some("Ask once"));
+    assert_eq!(form(&start).results.lines[1].title, "New workspace “77”");
+
+    let command = start.command_for("enter").expect("it asks once");
+    let (question, once) = asked(&start.handle(StartInput::Command(command)));
+    assert_eq!((once.input.as_str(), once.ask), ("#77", AskForge::Once));
+    let note = form(&start).results.note.as_deref();
+    assert_eq!(note, Some("Looking up #77…"));
+    let again = start.handle(StartInput::Command(StartCommand::AskOnce));
+    assert_eq!(again, [], "it is asked already");
+    let answer = fixtures::proposals(&once);
+    assert_eq!(start.handle(StartInput::Proposals { question, answer }), []);
+    assert_eq!(titles(form(&start)), ["> Labels fall off in the rain"]);
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+
+    let (_, propose) = asked(&named(&mut start, "rain"));
+    assert_eq!(propose.ask, AskForge::IfOn);
+    let (_, propose) = asked(&typed(&mut start, "#7"));
+    assert_eq!(propose.ask, AskForge::IfOn);
+}
+
+#[test]
+fn a_number_that_is_slow_does_not_hold_up_a_name_that_i_type_after_it() {
+    let mut start = without_proposals();
+    let (question, propose) = asked(&typed(&mut start, "#12"));
+    let answer = fixtures::proposals(&propose);
+    start.handle(StartInput::Proposals { question, answer });
+    // This one is asked at once, and is not answered.
+    asked(&named(&mut start, "tail"));
+
+    let events = typed(&mut start, "login");
+    let (question, propose) = asked(&events);
+    assert!(
+        matches!(events.as_slice(), [StartEvent::ProposalsAsked { after, .. }] if after.is_zero()),
+        "a name is asked at once"
+    );
+    let answer = fixtures::proposals(&propose);
+    start.handle(StartInput::Proposals { question, answer });
+    assert_eq!(form(&start).button, ButtonView::On("Create"));
+    assert!(!create(&mut start).is_empty());
 }
 
 fn create(start: &mut StartState) -> Vec<StartEvent> {

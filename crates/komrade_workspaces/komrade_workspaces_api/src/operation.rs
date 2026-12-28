@@ -6,13 +6,13 @@ use std::path::PathBuf;
 
 use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{
-    BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
-    WorkspaceName,
+    BranchName, FolderName, ItemNumber, MachineName, ProjectName, Repository, SessionId,
+    WorkspaceAddress, WorkspaceName,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::Workspaces;
-use crate::tree::Workspace;
+use crate::tree::{Timestamp, Workspace};
 
 /// Every operation of workspaces, as the server reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +108,7 @@ pub struct ProposeWorkspace {
     pub project: ProjectName,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderName>,
-    /// What I typed: a name or a branch.
+    /// What I typed: a name, a branch, the number of a pull request or an issue (`#1234`, `kp#1234`), or a link to it.
     pub input: String,
     /// The name that I set myself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,6 +121,26 @@ pub struct ProposeWorkspace {
     pub repositories: Vec<Repository>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<BranchName>,
+    /// Which forges a number or a link is looked up on: `"ask": "once"` when I say so while one is off.
+    #[serde(default, skip_serializing_if = "AskForge::is_if_on")]
+    pub ask: AskForge,
+}
+
+/// Which forges a number is looked up on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AskForge {
+    /// Those that are switched on.
+    #[default]
+    IfOn,
+    /// Also those that I switched off, for this one question. They stay off.
+    Once,
+}
+
+impl AskForge {
+    fn is_if_on(&self) -> bool {
+        *self == Self::IfOn
+    }
 }
 
 impl Operation for ProposeWorkspace {
@@ -138,7 +158,7 @@ pub struct Proposals {
 
 /// One thing that my words may mean.
 ///
-/// With `serde`: `{ "kind": "open", "workspace": "kp/0.19/authz" }`. The first two are what `start-workspace` makes when it is
+/// With `serde`: `{ "kind": "open", "workspace": "kp/0.19/authz" }`. A `new` one and a `checkout` are what `start-workspace` makes when it is
 /// asked for just this name, branch and repositories.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -160,6 +180,9 @@ pub enum Proposal {
         workspace: WorkspaceAddress,
         branch: BranchName,
         repositories: Vec<Repository>,
+        /// Those of them that the machine has to clone first.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        to_clone: Vec<Repository>,
         /// How that branch stands in each of them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         stands: Vec<BranchIn>,
@@ -173,6 +196,98 @@ pub enum Proposal {
     },
     /// A worktree that is no workspace has the branch checked out: it may be adopted.
     CheckedOutAt { branch: BranchName, path: PathBuf },
+    /// What the pull request or the issue comes to that I typed the number of. When several repositories have the
+    /// number there is one for each, and I choose.
+    OfItem {
+        item: ForgeItem,
+        makes: Box<Proposal>,
+    },
+    /// A pull request or an issue that komrade starts no workspace from.
+    Refused {
+        item: ForgeItem,
+        error: Box<StartWorkspaceError>,
+    },
+    /// Why the number that I typed is no pull request and no issue, as far as is known. What follows it, if anything,
+    /// takes the number as a name.
+    NoneFound { error: Box<StartWorkspaceError> },
+}
+
+impl Proposal {
+    /// What is made or opened when I choose it. None for what komrade starts nothing from.
+    pub fn makes(&self) -> Option<&Self> {
+        match self {
+            Self::OfItem { makes, .. } => makes.makes(),
+            Self::Refused { .. } | Self::NoneFound { .. } => None,
+            Self::New { .. }
+            | Self::Checkout { .. }
+            | Self::Open { .. }
+            | Self::CheckedOutAt { .. } => Some(self),
+        }
+    }
+
+    /// The pull request or the issue that it is about.
+    pub fn item(&self) -> Option<&ForgeItem> {
+        match self {
+            Self::OfItem { item, .. } | Self::Refused { item, .. } => Some(item),
+            Self::New { .. }
+            | Self::Checkout { .. }
+            | Self::Open { .. }
+            | Self::CheckedOutAt { .. }
+            | Self::NoneFound { .. } => None,
+        }
+    }
+}
+
+/// A pull request or an issue, as its forge has it.
+///
+/// `{ "repository": "github.com/acme/widgets", "number": 88, "title": "retry failed uploads", "author": "ada", "kind": "issue", "state": "open" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeItem {
+    pub repository: Repository,
+    pub number: ItemNumber,
+    pub title: String,
+    /// The login of whoever opened it.
+    pub author: String,
+    #[serde(flatten)]
+    pub kind: ItemKind,
+    /// When its forge said so last, when that gives no answer now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ItemKind {
+    Issue {
+        state: IssueState,
+    },
+    PullRequest {
+        state: PullRequestState,
+        /// The branch it comes from.
+        branch: BranchName,
+        /// The branch it merges into.
+        base: BranchName,
+        /// Whether its branch is in another repository.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_fork: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IssueState {
+    Open,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PullRequestState {
+    Open,
+    /// Open, and not ready for a review.
+    Draft,
+    Merged,
+    Closed,
 }
 
 /// A branch in one repository.
@@ -196,6 +311,8 @@ pub enum Standing {
     NotOnOrigin,
     /// `origin` alone has it.
     OnOriginAlone,
+    /// Its forge has it, and the clone has not fetched it: that happens when the workspace is made.
+    NotFetched,
     /// `ahead` commits are on the one of the clone alone, and `behind` on the one of `origin` alone.
     Both { ahead: usize, behind: usize },
 }
@@ -644,6 +761,16 @@ pub enum NestedWork {
     NotRead { not_read: String },
 }
 
+/// `repositories` by their names: `gizmos, gadgets or widgets`.
+fn one_of(repositories: &[Repository]) -> String {
+    let names: Vec<&str> = repositories.iter().map(Repository::name).collect();
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, names)) => format!("{} or {last}", names.join(", ")),
+        None => "any repository".to_owned(),
+    }
+}
+
 /// Why a workspace was not started.
 ///
 /// With `serde`: `{ "error": "name-taken", "workspace": "komrade/fix-inbox" }`.
@@ -695,9 +822,50 @@ pub enum StartWorkspaceError {
     /// Git checks out no branch twice.
     #[error("the branch `{branch}` is checked out at `{}`", path.display())]
     CheckedOut { branch: BranchName, path: PathBuf },
-    /// Only a proposal is refused so: a prompt may hold either.
-    #[error("numbers and links are not read yet: type a name or a branch")]
-    NumberOrLink,
+    /// The machine had no such branch, and could not fetch it.
+    #[error("the branch `{branch}` could not be fetched: {reason}")]
+    NotFetched { branch: BranchName, reason: String },
+    /// Only a proposal is refused so, and so are the next ones: a prompt may hold anything.
+    #[error("{reason}")]
+    NoReference { reason: String },
+    #[error(
+        "no repository of the project `{project}` is called `{called}`, and none has that code"
+    )]
+    NoRepositoryCalled {
+        called: String,
+        project: ProjectName,
+    },
+    /// The link that I typed is one of another project, which I can go to.
+    #[error("`{repository}` is a repository of the project `{project}`")]
+    OfOtherProject {
+        repository: Repository,
+        project: ProjectName,
+    },
+    #[error("no project has {}/{}: add it to one first", repository.owner(), repository.name())]
+    OfNoProject { repository: Repository },
+    /// No pull request and no issue of `repositories` has the number.
+    #[error("there is no #{number} in {}", one_of(repositories))]
+    NoItem {
+        number: ItemNumber,
+        repositories: Vec<Repository>,
+    },
+    /// Its forge gave no answer, and komrade knows nothing of the number.
+    #[error("#{number} could not be looked up: {reason}")]
+    NotLookedUp { number: ItemNumber, reason: String },
+    /// I switched its forge off, so that is asked for nothing.
+    #[error("#{number} is not known here: {host} is switched off")]
+    ForgeSwitchedOff { number: ItemNumber, host: String },
+    #[error("komrade knows no forge that `{repository}` is on")]
+    NoForge { repository: Repository },
+    #[error(
+        "#{number} comes from a fork: its branch is in another repository, and komrade does not check that out"
+    )]
+    FromFork { number: ItemNumber },
+    #[error("#{number} is on its own branch, `{branch}`, and on no other")]
+    HasItsBranch {
+        number: ItemNumber,
+        branch: BranchName,
+    },
     /// Only a proposal is refused so: git takes no branch called what I typed.
     #[error("{reason}")]
     NoBranchName { reason: String },
@@ -782,7 +950,7 @@ pub enum AddRepositoryError {
 
 /// Why a worktree was not adopted.
 ///
-/// With `serde`: `{ "error": "no-name", "path": "/git/kp/104-control" }`.
+/// With `serde`: `{ "error": "no-name", "path": "/git/kp/___" }`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum AdoptWorktreeError {

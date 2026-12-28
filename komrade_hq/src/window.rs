@@ -763,7 +763,13 @@ impl Render for HqWindow {
             }))
             .children(view.start.map(|start| {
                 let width = parts::fitting(komrade_hq_start::ui::WIDTH, window);
-                let dialog = self.start.dialog(start, width, &theme, &run_in_the_dialog);
+                let when = komrade_hq_start::ui::Around {
+                    now: around.now,
+                    zone: around.zone,
+                };
+                let dialog = self
+                    .start
+                    .dialog(start, when, width, &theme, &run_in_the_dialog);
                 let close = Rc::new(move |window: &mut Window, cx: &mut App| {
                     run_in_the_dialog(StartCommand::Close, window, cx);
                 });

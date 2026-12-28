@@ -4,15 +4,15 @@ use komrade_control_api::{AnyOperation, OperationRequest};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
-    BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
+    AskForge, BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
     BuildSizes, Caller, CleanBuildDirectories, Cleaned, Consent, Contents, Discovered,
     EndWorkspaceError, Ended, FilesLeft, FirstSession, Folder, ForgetWorkspace,
     ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt, MergedWorktree,
     NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus, ProjectTree,
-    Proposals, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
-    SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange,
-    TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace,
-    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError,
+    Removed, SessionThere, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Tree,
+    TreeChange, TreeSearch, Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose,
+    Workspace, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -718,10 +718,10 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
     );
     assert_eq!(
         serde_json::to_value(AdoptWorktreeError::NoName {
-            path: "/git/kp/104-control".into(),
+            path: "/git/kp/___".into(),
         })
         .expect("written"),
-        json!({ "error": "no-name", "path": "/git/kp/104-control" })
+        json!({ "error": "no-name", "path": "/git/kp/___" })
     );
     assert_eq!(
         serde_json::to_value(AdoptWorktreeError::NotRead {
@@ -1075,9 +1075,17 @@ fn a_proposal_is_asked_for_and_answered_as_documented() {
     };
     assert_eq!(propose.input, "partition metrics");
     assert_eq!(
-        (propose.name, propose.branch, propose.base),
-        (None, None, None)
+        (&propose.name, &propose.branch, &propose.base),
+        (&None, &None, &None)
     );
+    assert_eq!(propose.ask, AskForge::IfOn);
+    let once = ProposeWorkspace {
+        ask: AskForge::Once,
+        ..propose.clone()
+    };
+    let written = |it: &ProposeWorkspace| serde_json::to_value(it).expect("written");
+    assert_eq!(written(&once)["ask"], json!("once"));
+    assert_eq!(written(&propose).get("ask"), None);
 
     let answer = json!({
         "proposals": [
@@ -1138,10 +1146,6 @@ fn the_branches_to_start_from_are_listed_by_repository() {
     let read: BranchesToStartFrom = serde_json::from_value(answer.clone()).expect("read");
 
     assert_eq!(serde_json::to_value(read).expect("written"), answer);
-    assert_eq!(
-        serde_json::to_value(StartWorkspaceError::NumberOrLink).expect("written"),
-        json!({ "error": "number-or-link" })
-    );
     let reason = "git takes no branch name that has `..`: `a..b`".to_owned();
     assert_eq!(
         serde_json::to_value(StartWorkspaceError::NoBranchName { reason }).expect("written"),
@@ -1150,4 +1154,86 @@ fn the_branches_to_start_from_are_listed_by_repository() {
             "reason": "git takes no branch name that has `..`: `a..b`",
         })
     );
+}
+
+#[test]
+fn what_a_number_comes_to_is_a_proposal_of_its_pull_request_or_issue() {
+    let answer = json!({ "proposals": [
+        {
+            "kind": "of-item",
+            "item": {
+                "repository": "github.com/acme/widgets",
+                "number": 88,
+                "title": "retry failed uploads",
+                "author": "ada",
+                "kind": "pull-request",
+                "state": "draft",
+                "branch": "fix/uploads",
+                "base": "main",
+                "as_of": "2027-01-15T08:00:00Z",
+            },
+            "makes": {
+                "kind": "checkout",
+                "workspace": "kp/retry-failed-uploads",
+                "branch": "fix/uploads",
+                "repositories": ["github.com/acme/widgets"],
+                "stands": [{
+                    "repository": "github.com/acme/widgets",
+                    "branch": "fix/uploads",
+                    "standing": "not-fetched",
+                }],
+            },
+        },
+        {
+            "kind": "refused",
+            "item": {
+                "repository": "github.com/acme/gizmos",
+                "number": 88,
+                "title": "spin faster",
+                "author": "ada",
+                "kind": "pull-request",
+                "state": "merged",
+                "branch": "main",
+                "base": "main",
+                "from_fork": true,
+            },
+            "error": { "error": "from-fork", "number": 88 },
+        },
+        {
+            "kind": "of-item",
+            "item": {
+                "repository": "github.com/acme/gadgets",
+                "number": 88,
+                "title": "gadgets stop",
+                "author": "ada",
+                "kind": "issue",
+                "state": "open",
+            },
+            "makes": { "kind": "open", "workspace": "kp/gadgets-stop" },
+        },
+        {
+            "kind": "none-found",
+            "error": { "error": "forge-switched-off", "number": 88, "host": "github.com" },
+        },
+    ] });
+
+    let read: Proposals = serde_json::from_value(answer.clone()).expect("read");
+
+    assert_eq!(serde_json::to_value(read).expect("written"), answer);
+}
+
+#[test]
+fn why_a_number_comes_to_nothing_is_told_apart() {
+    let refused = json!([
+        { "error": "no-item", "number": 88, "repositories": ["github.com/acme/widgets"] },
+        { "error": "not-looked-up", "number": 88, "reason": "offline" },
+        { "error": "forge-switched-off", "number": 88, "host": "github.com" },
+        { "error": "of-other-project", "repository": "github.com/acme/widgets", "project": "kp" },
+        { "error": "of-no-project", "repository": "github.com/acme/widgets" },
+        { "error": "has-its-branch", "number": 88, "branch": "fix/uploads" },
+    ]);
+
+    let read: Vec<StartWorkspaceError> = serde_json::from_value(refused.clone()).expect("read");
+
+    assert_eq!(serde_json::to_value(read).expect("written"), refused);
 }

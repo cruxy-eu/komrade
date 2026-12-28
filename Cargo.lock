@@ -6513,6 +6513,7 @@ dependencies = [
 name = "komrade_hq_start"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gpui-component",
  "gpui-pre",
  "komrade_fleet_api",

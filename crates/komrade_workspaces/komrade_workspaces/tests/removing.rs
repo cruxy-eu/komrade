@@ -88,6 +88,7 @@ fn keeps(workspaces: Vec<Workspace>) -> KeptWorkspaces {
 fn stated() -> Input {
     Input::ProjectsStated {
         projects: vec![HubProject {
+            codes: BTreeMap::new(),
             name: kp(),
             aliases: BTreeSet::new(),
             directory: Some("/git/kp".into()),
@@ -776,6 +777,7 @@ fn two_projects() -> Input {
         unreachable!("it states them");
     };
     projects.push(HubProject {
+        codes: BTreeMap::new(),
         name: docs(),
         directory: Some("/work".into()),
         ..projects[0].clone()
@@ -1277,6 +1279,7 @@ fn stated_with_notes() -> Input {
         panic!("not the projects");
     };
     projects.push(HubProject {
+        codes: BTreeMap::new(),
         name: "notes".parse().expect("a project name"),
         directory: Some("/git/notes".into()),
         ..projects[0].clone()

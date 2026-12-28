@@ -1,6 +1,6 @@
 //! Repositories that join a workspace, driven by plain function calls.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -130,6 +130,7 @@ impl Machine {
         };
         let named = WIDGETS.parse::<NamedRepository>().expect("a repository");
         let project = HubProject {
+            codes: BTreeMap::new(),
             name: kp(),
             aliases: BTreeSet::new(),
             directory: Some("/git/kp".into()),

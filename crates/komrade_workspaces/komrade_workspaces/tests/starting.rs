@@ -9,8 +9,8 @@ use komrade_kernel::{
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent, End,
-    FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
+    Answer, AskForge, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent,
+    End, FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
     IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
     MakeCloneError, MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request,
     RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken,
@@ -114,6 +114,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
         &mut hub,
         Input::ProjectsStated {
             projects: vec![HubProject {
+                codes: BTreeMap::new(),
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
@@ -1058,6 +1059,7 @@ fn kp_on(named: &[&str]) -> Input {
 
 fn kp_with(named: &[&str]) -> HubProject {
     HubProject {
+        codes: BTreeMap::new(),
         name: kp(),
         aliases: BTreeSet::new(),
         directory: Some("/git/kp".into()),
@@ -1161,6 +1163,7 @@ fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh()
             }
         });
         let other = HubProject {
+            codes: BTreeMap::new(),
             name: "other".parse().expect("a project name"),
             aliases: BTreeSet::new(),
             directory: Some("/git/other".into()),
@@ -1336,6 +1339,7 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
         &mut moved,
         Input::ProjectsStated {
             projects: vec![HubProject {
+                codes: BTreeMap::new(),
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/work".into()),
@@ -1604,6 +1608,7 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
             &mut hub,
             Input::ProjectsStated {
                 projects: vec![HubProject {
+                    codes: BTreeMap::new(),
                     name: kp(),
                     aliases: BTreeSet::new(),
                     directory: Some("/git/kp".into()),
@@ -1640,6 +1645,7 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
         &mut hub,
         Input::ProjectsStated {
             projects: vec![HubProject {
+                codes: BTreeMap::new(),
                 name: kp(),
                 aliases: BTreeSet::new(),
                 directory: Some("/git/kp".into()),
@@ -1668,6 +1674,7 @@ fn thinking_of(input: &str) -> ProposeWorkspace {
         branch: None,
         repositories: vec![],
         base: None,
+        ask: AskForge::IfOn,
     }
 }
 
@@ -1795,6 +1802,7 @@ fn a_branch_that_is_there_is_checked_out_as_it_is() {
                 workspace: at("kp/offset-overflow"),
                 branch: branch("fix/offset-overflow"),
                 repositories: vec![repository(PLATFORM)],
+                to_clone: vec![],
                 stands: vec![],
             },
             new_workspace("kp/offset-overflow-2", "fix/offset-overflow-2"),
@@ -2057,6 +2065,7 @@ fn a_proposal_says_how_the_branch_stands_that_it_starts_from_or_checks_out() {
                 workspace: at("kp/offset-a"),
                 branch: branch("fix/offset-a"),
                 repositories: vec![repository(PLATFORM)],
+                to_clone: vec![],
                 stands: vec![in_platform("fix/offset-a")],
             },
         ]
@@ -2123,6 +2132,7 @@ fn what_my_words_are_a_part_of_is_offered_up_to_three_in_all() {
                 workspace: at("kp/offset-a"),
                 branch: branch("fix/offset-a"),
                 repositories: vec![repository(PLATFORM)],
+                to_clone: vec![],
                 stands: vec![],
             },
         ]
@@ -2144,16 +2154,12 @@ fn a_name_and_a_branch_that_i_set_come_before_what_is_made_of_my_words() {
 }
 
 #[test]
-fn nothing_is_proposed_for_no_words_and_a_number_is_said_to_be_none_of_them() {
+fn nothing_is_proposed_for_no_words() {
     let mut hub = hub_with_a_clone();
 
     assert_eq!(
         proposals(&mut hub, thinking_of("  "), &["main"]),
         Ok(vec![])
-    );
-    assert_eq!(
-        proposals(&mut hub, thinking_of("#1234"), &["main"]),
-        Err(StartWorkspaceError::NumberOrLink)
     );
 }
 

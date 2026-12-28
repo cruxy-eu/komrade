@@ -3,9 +3,13 @@
 use std::path::Path;
 
 use komrade_hq_shell::{Toast, ToastSubject, ToastTone};
-use komrade_kernel::{BranchName, FactoryName, Repository, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{
+    BranchName, FactoryName, ItemNumber, Repository, WorkspaceAddress, WorkspaceName,
+};
 use komrade_sessions_api::CommandLineError;
-use komrade_workspaces_api::{BranchIn, Standing};
+use komrade_workspaces_api::{
+    BranchIn, ForgeItem, IssueState, ItemKind, PullRequestState, Standing, StartWorkspaceError,
+};
 
 use crate::menu::MenuOf;
 use crate::preferences::FirstSession;
@@ -27,10 +31,11 @@ pub(crate) const OPEN: &str = "Open workspace";
 pub(crate) const START_AGAIN: &str = "Start the session again";
 
 /// What the input takes, while it is empty.
-pub(crate) const TAKES: &str = "Name or branch";
+pub(crate) const TAKES: &str = "Name, #1234, branch or link";
 
 /// The same, below it.
-pub(crate) const HINT: &str = "A name or a branch";
+pub(crate) const HINT: &str = "A name, a number like #1234, a branch,\n\
+     or a GitHub link to a pull request or an issue";
 
 /// What the command of the first session is, while there is none.
 pub(crate) const A_COMMAND: &str = "What your shell runs first, as npm run dev";
@@ -92,14 +97,149 @@ pub(crate) fn new_branch(branch: &BranchName) -> String {
     format!("New branch {branch}")
 }
 
+/// Has a forge asked that is switched off, for one number or link.
+pub(crate) const ASK_ONCE: &str = "Ask once";
+
+/// The number or the link `input` is with the daemon.
+pub(crate) fn looking_up(input: &str) -> String {
+    match input.contains("://") {
+        true => "Looking up the link…".to_owned(),
+        false => format!("Looking up {input}…"),
+    }
+}
+
+/// Why the number that I typed is no pull request and no issue.
+pub(crate) struct NoneFound {
+    pub(crate) title: String,
+    pub(crate) under: String,
+    /// What the line leaves out.
+    pub(crate) why: Option<String>,
+}
+
+pub(crate) fn none_found(error: &StartWorkspaceError) -> NoneFound {
+    let (title, under, why) = match error {
+        StartWorkspaceError::NoItem {
+            number,
+            repositories,
+        } => {
+            let names: Vec<&str> = repositories.iter().map(Repository::name).collect();
+            (
+                format!("No #{number} in {}", names.join(" or ")),
+                "No pull request and no issue has this number".to_owned(),
+                None,
+            )
+        }
+        StartWorkspaceError::NotLookedUp { number, reason } => (
+            format!("#{number} cannot be looked up"),
+            "GitHub does not answer. Names and branches still work.".to_owned(),
+            Some(sentence(reason)),
+        ),
+        StartWorkspaceError::ForgeSwitchedOff { number, host } => (
+            format!("#{number} is not known here"),
+            format!("{} is switched off", forge(host)),
+            None,
+        ),
+        other => (
+            sentence(&other.to_string()),
+            "Names and branches still work.".to_owned(),
+            None,
+        ),
+    };
+    NoneFound { title, under, why }
+}
+
+/// What the forge on `host` is called.
+fn forge(host: &str) -> &str {
+    match host {
+        "github.com" => "GitHub",
+        other => other,
+    }
+}
+
+/// Under the workspace that is called after a number which is nothing else.
+pub(crate) const THE_NUMBER_AS_NAME: &str = "Use the number as the name";
+
+pub(crate) fn of_no_project(repository: &Repository) -> String {
+    format!(
+        "No project has {}/{}",
+        repository.owner(),
+        repository.name()
+    )
+}
+
+pub(crate) const ADD_IT_FIRST: &str = "Add the repository to a project first";
+
+/// Several repositories have the number, and I choose.
+pub(crate) fn which_one(count: usize, number: ItemNumber) -> String {
+    let count = match count {
+        2 => "Two".to_owned(),
+        3 => "Three".to_owned(),
+        _ => count.to_string(),
+    };
+    format!("{count} repositories have #{number}. Which one?")
+}
+
+/// `Pull request widgets#34`.
+fn named(item: &ForgeItem) -> String {
+    let kind = match &item.kind {
+        ItemKind::Issue { .. } => "Issue",
+        ItemKind::PullRequest { .. } => "Pull request",
+    };
+    format!("{kind} {}#{}", item.repository.name(), item.number)
+}
+
+/// What `item` is, how it stands, and whose it is.
+pub(crate) fn of_item(item: &ForgeItem) -> String {
+    let state = match &item.kind {
+        ItemKind::Issue { state } => match state {
+            IssueState::Open => "open",
+            IssueState::Closed => "closed",
+        },
+        ItemKind::PullRequest { state, .. } => match state {
+            PullRequestState::Open => "open",
+            PullRequestState::Draft => "draft",
+            PullRequestState::Merged => "merged",
+            PullRequestState::Closed => "closed",
+        },
+    };
+    format!("{}, {state}, by {}", named(item), item.author)
+}
+
+/// `workspace` is on `item` already.
+pub(crate) fn is_already_in(item: &ForgeItem, workspace: &WorkspaceAddress) -> String {
+    format!("{} is already in {workspace}", named(item))
+}
+
+/// What is done before a branch is checked out: its repository is cloned, or the branch is fetched.
+pub(crate) fn done_first(to_clone: &[Repository], stands: &[BranchIn]) -> Option<String> {
+    if !to_clone.is_empty() {
+        return Some(cloned_first(to_clone));
+    }
+    let is_missing = stands.iter().any(|it| it.standing == Standing::NotFetched);
+    is_missing.then(|| "The branch is fetched first.".to_owned())
+}
+
+/// That a branch which is checked out lacks commits that `origin` has.
+pub(crate) fn behind(stands: &[BranchIn]) -> Option<String> {
+    stands.iter().find_map(|it| match it.standing {
+        Standing::Both { behind, .. } if behind > 0 => Some(format!(
+            "your {}, {} behind origin",
+            it.branch,
+            commits(behind)
+        )),
+        _ => None,
+    })
+}
+
 /// A branch that is checked out as the clone has it, with where that is behind its remote.
 pub(crate) fn branch_in(repositories: &[Repository], stands: &[BranchIn]) -> String {
     let behind = |repository: &Repository| {
         let it = stands.iter().find(|it| it.repository == *repository)?;
         match it.standing {
-            Standing::Both { behind: 0, .. } | Standing::NotOnOrigin | Standing::OnOriginAlone => {
-                None
-            }
+            Standing::Both { behind: 0, .. }
+            | Standing::NotOnOrigin
+            | Standing::OnOriginAlone
+            | Standing::NotFetched => None,
             Standing::Both { behind, .. } => Some(format!("{} behind origin", commits(behind))),
         }
     };
@@ -155,6 +295,7 @@ fn base(of: &BranchIn) -> String {
     match of.standing {
         Standing::OnOriginAlone | Standing::Both { ahead: 0, .. } => format!("{branch} of origin"),
         Standing::NotOnOrigin => format!("your {branch}, which is not on origin"),
+        Standing::NotFetched => format!("{branch}, which is not fetched yet"),
         Standing::Both { ahead, behind: 0 } => {
             format!("your {branch}, {} ahead of origin", commits(ahead))
         }

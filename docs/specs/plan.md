@@ -403,7 +403,7 @@ What each needs from the daemon that is not there yet is named, and a step whose
 | [H3](#h3-the-files-at-the-side) | Show the changed files at the right side, and the code at its full width. | H1 |
 | [H4](#h4-the-dialog) | Start a workspace from a name or a branch, in a folder. | H1 |
 | [P1 to P7](#projects-in-factories) | Show projects in their factories, start a workspace in a project, switch between factories, and say which directory stays. | H4 |
-| [H5](#h5-the-smart-input) | Start one from a number, a title or a link. | P1 to P6 |
+| [H5](#h5-the-smart-input) | Start one from a number or a link, and later from words of a title. | P1 to P6 |
 | [A7](#a7-the-terminal-in-hq) | Show sessions as tabs, next to Changes. | H1, H3 |
 | [H6](#h6-panes) | Drag tabs into panes, and keep the layout. | A7 |
 | [H7](#h7-every-file-at-the-side) | List every file of a workspace. | H3 |
@@ -611,20 +611,22 @@ Depends on: P3.
 
 #### H5. The smart input
 
-Delivers:
+Built, but for words of a title.
 
-- [The input](domains/hq.md#the-smart-input) reads a number, words of a title, and a link, with every case of it.
+It delivers:
+
+- [The input](domains/hq.md#the-smart-input) reads a number and a link, with every case of them.
 - An issue gets its branch in its own repository alone, and [another one joins later](domains/workspaces.md#adding-a-repository).
 - What the empty input says in full: "Name, #1234, branch or link" in it, and below it "A name, a number like #1234, a branch, or a GitHub link to a pull request or an issue".
-  Until then both say names and branches alone.
+
+What is left: words of a title, which are looked up in what is known first and on the forge after that.
 
 Needs of the daemon:
 
-- To look up a pull request or an issue by its number or by words, in the repositories of a project, from what is known first and from the forge after that, with as of when.
-  komrade knows open pull requests that concern me, and [reads no issue yet](open-questions.md#issues-of-a-forge).
-- To look up one while the forge is switched off, when I say so.
+- To look up a pull request or an issue by its number, in the repositories of a project, on the forge, and from what is known when that gives no answer, with as of when.
+  [Nothing of an issue is kept.](open-questions.md#issues-of-a-forge)
+- A forge that is switched off is asked nothing, but for one number when I say so.
 
-Pull requests that review knows already can be read from the inbox, so they work first.
 Depends on: H4 and [P1 to P6](#projects-in-factories): the dialog it extends is another one after P5.
 
 #### H6. Panes

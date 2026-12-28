@@ -90,7 +90,7 @@ pub enum WorkspaceNameError {
     #[error("a workspace name is at most {longest} characters: `{name}`", longest = LONGEST)]
     TooLong { name: String },
     #[error(
-        "a workspace name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `{name}`"
+        "a workspace name starts with a lowercase letter or a digit, and goes on with lowercase letters, digits and `-`: `{name}`"
     )]
     Invalid { name: String },
 }
@@ -171,7 +171,9 @@ enum Fault {
 enum Grammar {
     /// A lowercase letter, then lowercase letters, digits and `-`.
     Name,
-    /// A lowercase letter or a digit, then those and `.`.
+    /// A lowercase letter or a digit, then those and `-`: a workspace may be called after a number.
+    Workspace,
+    /// As a workspace, and with `.`.
     Folder,
 }
 
@@ -185,6 +187,7 @@ fn check(name: &str, grammar: Grammar, longest: usize) -> Result<(), Fault> {
     let common = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     let valid = match grammar {
         Grammar::Name => first.is_ascii_lowercase() && name.chars().all(common),
+        Grammar::Workspace => first != '-' && name.chars().all(common),
         Grammar::Folder => {
             (first.is_ascii_lowercase() || first.is_ascii_digit())
                 && name.chars().all(|c| common(c) || c == '.')
@@ -259,7 +262,12 @@ macro_rules! name {
 name!(FactoryName, FactoryNameError, Grammar::Name, LONGEST);
 name!(ProjectName, ProjectNameError, Grammar::Name, LONGEST);
 name!(FolderName, FolderNameError, Grammar::Folder, LONGEST);
-name!(WorkspaceName, WorkspaceNameError, Grammar::Name, LONGEST);
+name!(
+    WorkspaceName,
+    WorkspaceNameError,
+    Grammar::Workspace,
+    LONGEST
+);
 name!(SessionName, SessionNameError, Grammar::Name, LONGEST);
 name!(KomradeName, KomradeNameError, Grammar::Name, LONGEST);
 name!(
@@ -276,7 +284,7 @@ mod tests {
     #[test]
     fn a_name_is_a_lowercase_letter_then_lowercase_letters_digits_and_hyphens() {
         for name in ["komrade", "fix-inbox", "claude-2", "a", "x1-"] {
-            assert_eq!(WorkspaceName::new(name).unwrap(), name);
+            assert_eq!(SessionName::new(name).unwrap(), name);
         }
         for name in [
             "Komrade",
@@ -290,6 +298,20 @@ mod tests {
             "fix inbox",
             "ünï",
         ] {
+            assert_eq!(
+                SessionName::new(name),
+                Err(SessionNameError::Invalid { name: name.into() }),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workspace_may_start_with_a_digit_and_holds_no_dot() {
+        for name in ["9999", "2fa", "fix-inbox"] {
+            assert_eq!(WorkspaceName::new(name).unwrap(), name);
+        }
+        for name in ["0.19", "-9", "Fix", "a/b"] {
             assert_eq!(
                 WorkspaceName::new(name),
                 Err(WorkspaceNameError::Invalid { name: name.into() }),
@@ -336,7 +358,7 @@ mod tests {
         );
         assert_eq!(
             WorkspaceName::new("Fix").unwrap_err().to_string(),
-            "a workspace name starts with a lowercase letter, and goes on with lowercase letters, digits and `-`: `Fix`"
+            "a workspace name starts with a lowercase letter or a digit, and goes on with lowercase letters, digits and `-`: `Fix`"
         );
         assert_eq!(
             SessionName::new(&"s".repeat(64)).unwrap_err().to_string(),

@@ -7,17 +7,18 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::Finalizer;
 use komrade_kernel::{
-    BranchName, MachineName, NamedRepository, ProjectName, RemoteUrl, Repository, SessionId,
-    WorkspaceAddress, WorkspaceName,
+    BranchName, ItemNumber, MachineName, NamedRepository, ProjectName, RemoteUrl, Repository,
+    RepositoryCode, SessionId, WorkspaceAddress, WorkspaceName,
 };
 
 use crate::contracts::{
-    BranchAt, Caller, EnrollError, FindOutsideError, IfOneFails, IfWorkIsLost, KeptWorkspaces,
-    LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt, Nested, Occupant, Premises,
-    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError,
-    WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    BranchAt, Caller, EnrollError, FetchBranchError, FindOutsideError, IfOneFails, IfWorkIsLost,
+    KeptWorkspaces, LeftBehind, MakeCloneError, MakeWorktreeError, MergedAt, Nested, Occupant,
+    Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken,
+    VacateError, WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
+use crate::item::{AskForge, LookedUp};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
 use crate::workspace::{
@@ -28,6 +29,7 @@ mod adding;
 mod claimed;
 mod finishing;
 mod leaving;
+mod looking_up;
 mod proposing;
 mod removing;
 mod searching;
@@ -39,6 +41,7 @@ use adding::{Joining, not_made};
 pub use claimed::{Claimed, HeldBack};
 use finishing::Resuming;
 pub use leaving::LeftInError;
+use looking_up::{Question, Remembered};
 use proposing::Proposing;
 pub use proposing::{
     BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
@@ -105,6 +108,14 @@ pub struct Workspaces {
     waiting: VecDeque<(RequestId, Request)>,
     /// What only waits until it is known which names are taken.
     proposing: BTreeMap<RequestId, Proposing>,
+    /// What waits until the forges said what has a number.
+    looking_up: BTreeMap<RequestId, (ProposeWorkspace, Question)>,
+    /// What the forges said last of a number that I typed. It is asked for again after a while.
+    remembered: Option<Remembered>,
+    /// The workspaces that wait for the branch that they check out to be fetched.
+    fetching: BTreeMap<RequestId, StartWorkspace>,
+    /// Those of them whose branch was fetched, until they are carried out.
+    was_fetched: BTreeSet<RequestId>,
     /// The clones that are being made, by their paths.
     cloning: BTreeMap<PathBuf, RemoteUrl>,
     /// The workspaces that wait for some of those.
@@ -373,6 +384,8 @@ pub struct HubProject {
     /// Those that a new workspace takes when none is named, which are its own too. All of them when there are none
     /// here.
     pub default_repositories: BTreeSet<NamedRepository>,
+    /// The short names of repositories, its own among them, which a number may have in front: `kp#12`.
+    pub codes: BTreeMap<Repository, RepositoryCode>,
 }
 
 /// What names a request, so the edge knows which answer is whose.
@@ -727,6 +740,16 @@ pub enum Input {
         id: RequestId,
         taken: Result<Taken, ReadTakenError>,
     },
+    /// What the forges have under the number that the request `id` asked about, by repository.
+    LookedUp {
+        id: RequestId,
+        found: BTreeMap<Repository, LookedUp>,
+    },
+    /// The branch that the request `id` asked for is in each of its clones, or could not be fetched.
+    BranchFetched {
+        id: RequestId,
+        fetched: Result<(), FetchBranchError>,
+    },
     /// The worktrees of the request `id` were made, or not all of them.
     WorktreesMade {
         id: RequestId,
@@ -818,6 +841,20 @@ pub enum Output {
         clones: Vec<PathBuf>,
         folder: PathBuf,
         compare: BTreeSet<BranchName>,
+    },
+    /// Ask the forges what has `number` in each of `repositories`, while everything else goes on, and answer with
+    /// [`Input::LookedUp`].
+    LookUp {
+        id: RequestId,
+        number: ItemNumber,
+        repositories: BTreeSet<Repository>,
+        ask: AskForge,
+    },
+    /// Fetch `branch` into each of `clones` while everything else goes on, and answer with [`Input::BranchFetched`].
+    FetchBranch {
+        id: RequestId,
+        clones: Vec<PathBuf>,
+        branch: BranchName,
     },
     /// Make `worktrees`, one after another up to the first that fails, do with those before it what `if_one_fails`
     /// says, and answer with [`Input::WorktreesMade`].
@@ -954,6 +991,10 @@ impl Workspaces {
             pending: None,
             waiting: VecDeque::new(),
             proposing: BTreeMap::new(),
+            looking_up: BTreeMap::new(),
+            remembered: None,
+            fetching: BTreeMap::new(),
+            was_fetched: BTreeSet::new(),
             cloning: BTreeMap::new(),
             held: Vec::new(),
             begun: BTreeSet::new(),
@@ -1056,7 +1097,7 @@ impl Workspaces {
                 self.search_all()
             }
             Input::Asked { id, request } => match self.by_name(request) {
-                Request::Propose(asked) => vec![self.propose(id, asked)],
+                Request::Propose(asked) => vec![self.propose(id, asked, now)],
                 Request::ListBranches(asked) => vec![self.list_branches(id, asked)],
                 request => {
                     if let Request::Finish { workspace } = &request {
@@ -1069,6 +1110,8 @@ impl Workspaces {
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Cloned { path, cloned } => self.cloned(&path, cloned),
             Input::TakenRead { id, taken } => self.taken_read(id, taken),
+            Input::LookedUp { id, found } => self.looked_up(id, found, now),
+            Input::BranchFetched { id, fetched } => self.branch_fetched(id, fetched),
             Input::WorktreesMade { id, made } => self.worktrees_made(id, made),
             Input::WorkRead { id, work } => self.work_read(id, work, now),
             Input::CloneRead { id, read } => self.clone_read(id, read),
@@ -1111,7 +1154,7 @@ impl Workspaces {
                     outputs.extend(self.start(id, asked));
                     continue;
                 }
-                Request::Propose(asked) => self.propose(id, asked),
+                Request::Propose(asked) => self.propose(id, asked, now),
                 Request::ListBranches(asked) => self.list_branches(id, asked),
                 Request::AddRepository(asked) => {
                     outputs.extend(self.add_repository(id, asked));

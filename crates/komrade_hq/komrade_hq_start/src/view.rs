@@ -1,11 +1,12 @@
 //! What the window shows of the dialog, as plain values.
 
-use komrade_workspaces_api::Proposal;
+use komrade_hq_shell::Timestamp;
+use komrade_workspaces_api::{ForgeItem, ItemKind, Proposal, StartWorkspaceError};
 
 use crate::menu::{self, MenuOf};
 use crate::places::Places;
 use crate::preferences::FirstSession;
-use crate::state::{Dialog, Field, Form, Outcome, Stage};
+use crate::state::{Dialog, Field, Form, NoAnswer, Outcome, Stage};
 use crate::words;
 
 /// What the dialog shows.
@@ -74,24 +75,36 @@ pub enum BaseView {
     Chosen(String),
     /// The branch is there already, and is checked out as it is.
     AsItIs,
+    /// It is the branch of a pull request, which goes into this one.
+    GoesInto(String),
 }
 
 /// What my words were read as.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResultsView {
     pub lines: Vec<ResultLine>,
-    /// Why there are none.
+    /// Why there are none, or what I should know of them.
     pub note: Option<String>,
     /// What can be typed, while nothing is.
     pub hint: Option<&'static str>,
+    /// Said above the lines when several repositories have the number that I typed.
+    pub which_one: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResultLine {
     pub symbol: Symbol,
     pub title: String,
     pub under: String,
+    /// When that was so, when it is not known how it is now.
+    pub as_of: Option<Timestamp>,
     pub is_chosen: bool,
+    /// Whether it only says something, and cannot be chosen.
+    pub is_dull: bool,
+    /// More about it, for the mouse over it.
+    pub why: Option<String>,
+    /// What its button says, which has a forge asked that is switched off.
+    pub asks_once: Option<&'static str>,
 }
 
 /// The workspace that will be made.
@@ -173,14 +186,19 @@ impl MenuLine {
 }
 
 /// What stands before a line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Symbol {
     New,
     /// A name that I typed, of a workspace or of a branch that is not there yet.
+    #[default]
     Name,
     Folder,
     Branch,
     Workspace,
+    PullRequest,
+    Issue,
+    /// Something that is not there, or not known.
+    Alert,
     Shell,
     Nothing,
 }
@@ -228,7 +246,7 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
         input: form.input.clone(),
         takes: words::TAKES,
         results,
-        makes: dialog.chosen().and_then(makes),
+        makes: dialog.current_one().and_then(makes),
         session,
         command: (form.session == FirstSession::Command).then(|| CommandView {
             command: form.command.clone(),
@@ -251,7 +269,11 @@ pub(crate) fn of(dialog: &Dialog, places: Option<&Places>) -> StartView {
 
 fn base(dialog: &Dialog, form: &Form) -> BaseView {
     if dialog.starts_on_one_that_is_there() {
-        return BaseView::AsItIs;
+        let item = dialog.current_one().and_then(Proposal::item);
+        return match item.map(|it| &it.kind) {
+            Some(ItemKind::PullRequest { base, .. }) => BaseView::GoesInto(base.to_string()),
+            _ => BaseView::AsItIs,
+        };
     }
     if form.branches.is_none() {
         return match dialog.no_branches {
@@ -280,23 +302,78 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
         }
         Ok(Some(_)) => {}
     }
+    let names_an_item = form.names_an_item();
+    if names_an_item && dialog.proposed_for_the_input().is_none() {
+        return note(words::looking_up(form.input.trim()));
+    }
     let Some(proposed) = &dialog.proposed else {
         return ResultsView::default();
     };
     match &proposed.answer {
-        Err(no_answer) => note(no_answer.reason().to_owned()),
+        // Without a daemon nothing else is proposed either.
+        Err(NoAnswer::NotNow { reason }) => note(reason.clone()),
+        Err(NoAnswer::OfNoProject { repository, .. }) => ResultsView {
+            lines: vec![ResultLine {
+                symbol: Symbol::Alert,
+                title: words::of_no_project(repository),
+                under: words::ADD_IT_FIRST.to_owned(),
+                is_dull: true,
+                ..ResultLine::default()
+            }],
+            ..ResultsView::default()
+        },
+        Err(refused) => note(refused.reason().to_owned()),
         Ok(proposals) => ResultsView {
             lines: proposals
                 .iter()
                 .enumerate()
-                .map(|(at, proposal)| line(proposal, form, at == proposed.at))
+                .map(|(at, proposal)| line(proposal, dialog, form, Some(at) == proposed.at))
                 .collect(),
-            ..ResultsView::default()
+            which_one: which_one(proposals),
+            note: proposed.one().and_then(why_not),
+            hint: None,
         },
     }
 }
 
-fn line(proposal: &Proposal, form: &Form, is_chosen: bool) -> ResultLine {
+/// The question which one I mean, when several repositories have the number that I typed.
+fn which_one(proposals: &[Proposal]) -> Option<String> {
+    let items: Vec<&ForgeItem> = proposals.iter().filter_map(Proposal::item).collect();
+    match items.as_slice() {
+        [first, _, ..] => Some(words::which_one(items.len(), first.number)),
+        _ => None,
+    }
+}
+
+/// Why nothing is made of the pull request or the issue `chosen`.
+fn why_not(chosen: &Proposal) -> Option<String> {
+    match (chosen, chosen.makes()) {
+        (Proposal::Refused { error, .. }, _) => Some(words::sentence(&error.to_string())),
+        (Proposal::OfItem { .. }, Some(Proposal::CheckedOutAt { path, .. })) => {
+            Some(words::checked_out_at(path))
+        }
+        _ => None,
+    }
+}
+
+/// What says that the number is no pull request and no issue, as far as is known.
+fn none_found(error: &StartWorkspaceError, dialog: &Dialog) -> ResultLine {
+    let said = words::none_found(error);
+    ResultLine {
+        symbol: Symbol::Alert,
+        title: said.title,
+        under: said.under,
+        why: said.why,
+        is_dull: true,
+        asks_once: dialog.can_ask_once().map(|_| words::ASK_ONCE),
+        ..ResultLine::default()
+    }
+}
+
+fn line(proposal: &Proposal, dialog: &Dialog, form: &Form, is_chosen: bool) -> ResultLine {
+    let is_the_number = dialog
+        .proposed_for_the_input()
+        .is_some_and(|it| it.none_found().is_some());
     let (symbol, title, under) = match proposal {
         // One that reads as I typed it is a branch, and any other is named after my words.
         Proposal::New { branch, .. }
@@ -311,7 +388,10 @@ fn line(proposal: &Proposal, form: &Form, is_chosen: bool) -> ResultLine {
         Proposal::New { workspace, .. } => (
             Symbol::Name,
             words::new_workspace(&workspace.name),
-            words::A_NAME.to_owned(),
+            match is_the_number {
+                true => words::THE_NUMBER_AS_NAME.to_owned(),
+                false => words::A_NAME.to_owned(),
+            },
         ),
         Proposal::Checkout {
             branch,
@@ -333,12 +413,31 @@ fn line(proposal: &Proposal, form: &Form, is_chosen: bool) -> ResultLine {
             branch.to_string(),
             words::checked_out_at(path),
         ),
+        Proposal::OfItem { item, .. } | Proposal::Refused { item, .. } => {
+            if let Some(Proposal::Open { workspace, .. }) = proposal.makes() {
+                return ResultLine {
+                    symbol: Symbol::Workspace,
+                    title: item.title.clone(),
+                    under: words::is_already_in(item, workspace),
+                    is_chosen,
+                    ..ResultLine::default()
+                };
+            }
+            let symbol = match item.kind {
+                ItemKind::PullRequest { .. } => Symbol::PullRequest,
+                ItemKind::Issue { .. } => Symbol::Issue,
+            };
+            (symbol, item.title.clone(), words::of_item(item))
+        }
+        Proposal::NoneFound { error } => return none_found(error, dialog),
     };
     ResultLine {
+        as_of: proposal.item().and_then(|item| item.as_of),
         symbol,
         title,
         under,
         is_chosen,
+        ..ResultLine::default()
     }
 }
 
@@ -361,15 +460,27 @@ fn makes(proposal: &Proposal) -> Option<MadeView> {
             workspace,
             branch,
             repositories,
-            ..
+            to_clone,
+            stands,
         } => Some(MadeView {
             workspace: workspace.to_string(),
             branch: branch.to_string(),
             in_repositories: words::checked_out_in(repositories),
             from: None,
-            first: None,
+            first: words::done_first(to_clone, stands),
         }),
-        Proposal::Open { .. } | Proposal::CheckedOutAt { .. } => None,
+        Proposal::OfItem { makes: made, .. } => {
+            let mut view = makes(made)?;
+            // Its line says what it is, and not how its branch stands.
+            if let Proposal::Checkout { stands, .. } = &**made {
+                view.from = words::behind(stands);
+            }
+            Some(view)
+        }
+        Proposal::Open { .. }
+        | Proposal::CheckedOutAt { .. }
+        | Proposal::Refused { .. }
+        | Proposal::NoneFound { .. } => None,
     }
 }
 
@@ -424,7 +535,13 @@ fn button(dialog: &Dialog) -> ButtonView {
             Some(Proposal::Open { .. }) => ButtonView::On(words::OPEN),
             Some(Proposal::New { .. } | Proposal::Checkout { .. }) => ButtonView::On(words::CREATE),
             None if dialog.creates_once_proposed => ButtonView::Off(words::CREATING),
-            Some(Proposal::CheckedOutAt { .. }) | None => ButtonView::Off(words::CREATE),
+            Some(
+                Proposal::CheckedOutAt { .. }
+                | Proposal::OfItem { .. }
+                | Proposal::Refused { .. }
+                | Proposal::NoneFound { .. },
+            )
+            | None => ButtonView::Off(words::CREATE),
         },
     }
 }

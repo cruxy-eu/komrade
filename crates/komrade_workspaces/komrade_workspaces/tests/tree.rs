@@ -56,6 +56,7 @@ fn authz() -> Workspace {
 /// `kp`, also called `platform`, at `/git/kp`.
 fn project() -> HubProject {
     HubProject {
+        codes: BTreeMap::new(),
         name: "kp".parse().expect("a project name"),
         aliases: BTreeSet::from(["platform".parse().expect("a project name")]),
         directory: Some("/git/kp".into()),
@@ -348,6 +349,7 @@ fn what_is_below_a_directory_that_cannot_be_read_stays_known_and_the_rest_is_ren
 #[test]
 fn the_first_tree_has_every_project_that_the_daemon_starts_with() {
     let docs = HubProject {
+        codes: BTreeMap::new(),
         name: "docs".parse().expect("a project name"),
         aliases: BTreeSet::new(),
         ..project()

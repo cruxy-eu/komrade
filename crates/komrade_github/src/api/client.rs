@@ -11,7 +11,8 @@ use tokio::sync::Mutex;
 
 use super::answer::Response;
 use super::{
-    AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, MergedBranch, Page, Pages, merged,
+    AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, MergedBranch, NumberIn, Page,
+    Pages, RepositoryName, items, merged,
 };
 
 /// How [`GitHubClient`] reaches GitHub.
@@ -230,5 +231,25 @@ impl GitHubApi for GitHubClient {
         let (data, messages) = self.checked(read).await?;
         self.log_once(messages);
         Ok(merged::merged(branches, data))
+    }
+
+    async fn items(
+        &self,
+        number: u64,
+        repositories: &[RepositoryName],
+    ) -> exn::Result<Vec<NumberIn>, AskError> {
+        // GitHub refuses a question about a number that it can give to nothing.
+        if repositories.is_empty() || i32::try_from(number).is_err() {
+            let nothing = |repository: &RepositoryName| NumberIn::Nothing {
+                repository: repository.clone(),
+            };
+            return Ok(repositories.iter().map(nothing).collect());
+        }
+        let response = self.post(&items::question(number, repositories)).await?;
+        let read = response.data(chrono::Utc::now(), self.config.wait_when_unsaid);
+        let (data, messages) = self.checked(read).await?;
+        // It also says so of a number that nothing has.
+        tracing::debug!(number, ?messages, "GitHub looked up a number");
+        Ok(items::found(repositories, data))
     }
 }
