@@ -4,21 +4,26 @@
 //! the [`Run`] that the app hands in.
 
 mod list;
+mod question;
 mod tiles;
 
 use std::path::Path;
 use std::rc::Rc;
 
 use chrono::FixedOffset;
-use gpui::{AnyElement, App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, AppContext, Entity, Focusable, IntoElement, Pixels, ScrollHandle, Size, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_shell::{Area, Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 
+use crate::ending::{QuestionView, Toward};
 use crate::state::InboxCommand;
 use crate::view::InboxView;
 
 pub use list::{WIDTH, notice};
+pub use question::WIDTH as QUESTION_WIDTH;
 pub use tiles::{BeforeACommand, InSight};
 
 /// What a click or a key of the view does: it runs a command of the inbox.
@@ -48,6 +53,8 @@ pub struct Around<'a> {
 pub struct InboxPane {
     search: Entity<InputState>,
     rows: ScrollHandle,
+    /// What the question whether a workspace ends says above its answers.
+    question: ScrollHandle,
 }
 
 impl InboxPane {
@@ -55,7 +62,23 @@ impl InboxPane {
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
             rows: ScrollHandle::new(),
+            question: ScrollHandle::new(),
         }
+    }
+
+    /// The question `view`, which fits `within`.
+    pub fn question(
+        &self,
+        view: &QuestionView,
+        within: Size<Pixels>,
+        theme: &Theme,
+        run: &Run,
+    ) -> impl IntoElement + use<> {
+        question::question(view, &self.question, within, theme, run)
+    }
+
+    pub fn scroll_the_question(&self, toward: Toward) {
+        question::scroll(&self.question, toward);
     }
 
     /// The search field. What happens to it is told to whoever subscribes, and [`InboxPane::command_of`] says what that

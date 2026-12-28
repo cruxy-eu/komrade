@@ -6534,6 +6534,7 @@ dependencies = [
  "komrade_kernel",
  "komrade_review_api",
  "komrade_sessions_api",
+ "komrade_workspaces_api",
 ]
 
 [[package]]

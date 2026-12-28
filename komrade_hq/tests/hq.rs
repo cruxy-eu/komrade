@@ -894,6 +894,41 @@ fn what_i_type_right_after_going_to_another_session_goes_there_and_only_that_one
 }
 
 #[test]
+fn a_workspace_that_ended_takes_its_tabs_its_terminal_and_the_keys_out_of_the_main_area() {
+    let mut hq = over_the_fixtures();
+    has_room(&mut hq);
+    let attach = attached(&mut hq, &first_session());
+    hq.handle(says(attach, StreamSaid::Opened), morning());
+    press(&mut hq, "t");
+    assert_eq!(hq.focus(), Focus::Session);
+
+    let StreamMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+        panic!("the fixtures are a snapshot");
+    };
+    let is_its_session =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    for group in &mut snapshot.state.groups {
+        let rows = &mut group.rows;
+        rows.retain(|row| !row.attachments.iter().any(is_its_session));
+    }
+    let without = Input::Review(StreamMessage::Snapshot(snapshot));
+    let mut effects = hq.handle(without, morning());
+    for _ in 0..10 {
+        let Some(at) = hq.wakes_at() else { break };
+        effects.extend(hq.handle(Input::TimePassed, at));
+    }
+
+    assert!(effects.contains(&Effect::Detach { attach }), "{effects:?}");
+    let its_tab = Tab::Session(first_session());
+    assert_ne!(hq.view().tabs.front(), Some(&its_tab));
+    assert_eq!(
+        hq.focus(),
+        Focus::Commands,
+        "what I type reaches no session"
+    );
+}
+
+#[test]
 fn a_daemon_that_starts_again_leaves_the_keys_in_the_session() {
     let mut hq = over_the_fixtures();
     has_room(&mut hq);

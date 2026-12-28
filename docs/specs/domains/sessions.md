@@ -243,7 +243,7 @@ A workspace has a **roll-up** of the statuses of its sessions, which is the dot 
 
 | Roll-up | When one of its sessions is |
 |---|---|
-| Needs me | Blocked. |
+| Needs me | Blocked, or error: its turn failed and I have not looked. |
 | Done | Done: its turn ended and I have not looked. |
 | Working | Working. |
 | Quiet | Anything else, or it has no session. |

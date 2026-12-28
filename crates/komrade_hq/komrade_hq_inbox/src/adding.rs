@@ -134,7 +134,7 @@ pub(crate) fn address_of(row: &Row) -> Option<WorkspaceAddress> {
     address.parse().ok()
 }
 
-fn row_of<'a>(inbox: &'a Inbox, workspace: &WorkspaceAddress) -> Option<&'a Row> {
+pub(crate) fn row_of<'a>(inbox: &'a Inbox, workspace: &WorkspaceAddress) -> Option<&'a Row> {
     let title = workspace.to_string();
     arrange::every_row(inbox)
         .find(|row| row.adoption.is_none() && row.full_title.as_ref() == Some(&title))

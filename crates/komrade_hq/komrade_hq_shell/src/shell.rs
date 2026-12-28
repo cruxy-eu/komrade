@@ -1166,6 +1166,14 @@ impl Shell {
         &self.over
     }
 
+    /// Whether a menu of macOS may run `command` now: it can be done, and nothing that is open over the window has the
+    /// keys.
+    pub fn offers_in_a_menu(&self, command: &ShellCommand) -> bool {
+        let mut commands = COMMANDS.iter();
+        self.over == Over::Nothing
+            && commands.any(|named| named.command == *command && (named.when)(self))
+    }
+
     /// Whether the list at the left is drawn.
     pub fn list(&self) -> Panel {
         self.list

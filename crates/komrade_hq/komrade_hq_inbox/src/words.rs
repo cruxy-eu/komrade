@@ -3,16 +3,22 @@
 //!
 //! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
 
+use std::path::{Path, PathBuf};
+
 use chrono::FixedOffset;
 use komrade_hq_shell::words::moment;
 use komrade_hq_shell::{
-    Connection, CopyButton, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
+    Connection, CopyButton, Failure, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
 };
+use komrade_kernel::WorkspaceAddress;
 use komrade_review_api::{ForgeError, Source, SourceStatus};
 use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
+use komrade_workspaces_api::{LeftBehind, NestedWork, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
+use crate::ending::{Answer, Came, Held, Stage, WorkspaceEnd};
+use crate::signs::Sign;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
 
@@ -104,6 +110,17 @@ pub fn agent(state: AgentState) -> Option<&'static str> {
         } => Some("waits for you"),
         AgentState::Blocked { .. } => Some("blocked"),
         AgentState::Error => Some("failed"),
+    }
+}
+
+/// What a sign means. A blocked agent and one that failed have the same one.
+pub fn sign(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Blocked => "blocked",
+        Sign::Waits => "waits for you",
+        Sign::Failed => "failed",
+        Sign::Done => "done",
+        Sign::Works => "works",
     }
 }
 
@@ -220,6 +237,271 @@ pub(crate) fn adopted_with_warning(about: ToastSubject, worktree: &str, warning:
         tone: ToastTone::Warning,
         title: format!("{worktree} is adopted, with a warning"),
         reason: warning.to_owned(),
+        button: None,
+    }
+}
+
+/// Whether the daemon says now what the sessions do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionsAreSaid {
+    Yes,
+    No,
+}
+
+/// The question whether `workspace` ends, or that it is being ended.
+pub(crate) fn asks(workspace: &WorkspaceAddress, stage: &Stage, end: WorkspaceEnd) -> String {
+    match (stage, end) {
+        (Stage::Asks, WorkspaceEnd::Archive) => format!("Archive {workspace}?"),
+        (Stage::Asks, WorkspaceEnd::Remove) => format!("Remove {workspace}?"),
+        (Stage::Holds(_), WorkspaceEnd::Archive) => format!("Archive {workspace}, and lose this?"),
+        (Stage::Holds(_), WorkspaceEnd::Remove) => format!("Remove {workspace}, and lose this?"),
+        (Stage::Runs, WorkspaceEnd::Archive) => format!("Archiving {workspace}…"),
+        (Stage::Runs, WorkspaceEnd::Remove) => format!("Removing {workspace}…"),
+    }
+}
+
+/// What becomes of a workspace that ends, while the daemon says what its sessions do or not.
+pub(crate) fn becomes(
+    stage: &Stage,
+    end: WorkspaceEnd,
+    sessions: SessionsAreSaid,
+) -> Vec<&'static str> {
+    let mut says = match (stage, end) {
+        (Stage::Runs, _) => return vec!["It goes on when you close this."],
+        (Stage::Holds(holding), _) if holding.is_more_than_agreed() => vec![
+            "More came since you agreed, so it did not end. What is new is marked, and all of this would go with it.",
+        ],
+        (Stage::Holds(_), _) => {
+            vec!["It did not end yet. This would go with it."]
+        }
+        (Stage::Asks, WorkspaceEnd::Archive) => vec![
+            "Its worktrees go, with the files that git ignores. Its branches stay, and komrade keeps its record.",
+            "When work would be lost, you are asked about that before anything goes.",
+        ],
+        (Stage::Asks, WorkspaceEnd::Remove) => vec![
+            "Its worktrees go, with the files that git ignores, and so does its record. Its branches stay, and its \
+             name stays taken.",
+            "When work would be lost, you are asked about that before anything goes.",
+        ],
+    };
+    if sessions == SessionsAreSaid::No {
+        says.push("What its sessions do is not known now. They end too.");
+    }
+    says
+}
+
+/// What the question says over the sessions of the workspace.
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub(crate) const SESSIONS_END: &str = "These sessions end, and what runs in them stops";
+
+/// Why a workspace does not end that is the clone at `path` itself.
+pub fn is_the_clone(path: &Path) -> String {
+    format!(
+        "It is the clone {} itself, and every branch would go with it.",
+        path.display()
+    )
+}
+
+/// What `answer` is called, while `holds` paths would be lost.
+pub(crate) fn answer(answer: Answer, stage: &Stage, end: WorkspaceEnd, holds: usize) -> String {
+    let ends = match end {
+        WorkspaceEnd::Archive => "Archive",
+        WorkspaceEnd::Remove => "Remove",
+    };
+    match (answer, stage) {
+        (Answer::Close, Stage::Runs) => "Close".to_owned(),
+        (Answer::Close, Stage::Asks | Stage::Holds(_)) => "Keep it".to_owned(),
+        (Answer::End, Stage::Holds(_)) if holds > 1 => format!("{ends} and lose all {holds}"),
+        (Answer::End, Stage::Holds(_)) => format!("{ends} and lose this"),
+        (Answer::End, Stage::Asks | Stage::Runs) => ends.to_owned(),
+    }
+}
+
+/// What the question says over `holds`: how many there are, and how many of them are new.
+pub(crate) fn loses(holds: &[Held]) -> Option<String> {
+    let paths = count(holds.len(), "path", "paths");
+    let new = holds.iter().filter(|it| it.came == Came::Since).count();
+    match (holds.len(), new) {
+        (0, _) => None,
+        (_, 0) => Some(format!("What would be lost, at {paths}")),
+        (_, new) => Some(format!("What would be lost, at {paths}, {new} new")),
+    }
+}
+
+/// What marks a path that came since I agreed.
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub(crate) const NEW: &str = "new";
+
+/// `1 commit`, `2 commits`.
+fn count(many: usize, one: &str, several: &str) -> String {
+    match many {
+        1 => format!("1 {one}"),
+        many => format!("{many} {several}"),
+    }
+}
+
+/// `2 files not committed · 1 commit on no remote`.
+fn work(uncommitted: usize, unpushed: usize, only_tagged: usize) -> String {
+    let parts = [
+        (uncommitted, "file", "files", "not committed"),
+        (unpushed, "commit", "commits", "on no remote"),
+        (only_tagged, "commit", "commits", "that only a tag holds"),
+    ];
+    let parts = parts.into_iter().filter(|(many, ..)| *many > 0);
+    let parts: Vec<_> = parts
+        .map(|(many, one, several, how)| format!("{} {how}", count(many, one, several)))
+        .collect();
+    parts.join(" · ")
+}
+
+/// `words` with a capital.
+fn sentence(words: &str) -> String {
+    let mut rest = words.chars();
+    let first = rest.next().map(char::to_uppercase);
+    first.into_iter().flatten().chain(rest).collect()
+}
+
+/// Each path of `to_give_up`, with what would be lost there and when it `came`.
+pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
+    let ToGiveUp {
+        work: of_worktrees,
+        nested,
+        worktrees,
+        not_read,
+        not_found,
+    } = to_give_up;
+    let held = |path: &Path, what: String| Held {
+        path: path.display().to_string(),
+        what,
+        merged: None,
+        came,
+    };
+    let of_worktrees = of_worktrees.iter().map(|it| Held {
+        merged: it.merged.as_ref().map(|it| sentence(&it.to_string())),
+        ..held(&it.path, work(it.uncommitted, it.unpushed, it.only_tagged))
+    });
+    let nested = nested.iter().map(|it| {
+        let what = match &it.work {
+            NestedWork::Read {
+                uncommitted: 0,
+                unpushed: 0,
+                only_tagged: 0,
+            } => "Another repository, with nothing to lose in it".to_owned(),
+            NestedWork::Read {
+                uncommitted,
+                unpushed,
+                only_tagged,
+            } => format!(
+                "Another repository, with {}",
+                work(*uncommitted, *unpushed, *only_tagged)
+            ),
+            NestedWork::NotRead { not_read } => {
+                format!("Another repository, which cannot be read: {not_read}")
+            }
+        };
+        held(&it.path, what)
+    });
+    let worktrees = worktrees.iter().map(|path| {
+        let what = "A worktree that loses its clone: its files stay, and git cannot read them";
+        held(path, what.to_owned())
+    });
+    let not_read = not_read
+        .iter()
+        .map(|it| held(&it.path, format!("Cannot be read: {}", it.reason)));
+    let not_found = not_found.iter().map(|it| {
+        let what = format!("Was not found, and is forgotten: {}", it.reason);
+        held(&it.path, what)
+    });
+    of_worktrees
+        .chain(nested)
+        .chain(worktrees)
+        .chain(not_read)
+        .chain(not_found)
+        .collect()
+}
+
+/// As in "was not removed".
+fn done(end: WorkspaceEnd) -> &'static str {
+    match end {
+        WorkspaceEnd::Archive => "archived",
+        WorkspaceEnd::Remove => "removed",
+    }
+}
+
+/// What is said when `workspace` holds work, and the question is closed.
+pub(crate) fn holds_work(
+    about: ToastSubject,
+    workspace: &WorkspaceAddress,
+    end: WorkspaceEnd,
+) -> Toast {
+    let reason = "It holds work that would be lost. Ask for it again to see what.".to_owned();
+    did_not_end(about, workspace, end, Failure::NotDone { reason })
+}
+
+/// What is said when `workspace` did not end, or when nobody knows whether it did.
+pub(crate) fn did_not_end(
+    about: ToastSubject,
+    workspace: &WorkspaceAddress,
+    end: WorkspaceEnd,
+    failure: Failure,
+) -> Toast {
+    let done = done(end);
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => (format!("{workspace} was not {done}"), reason),
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {workspace} was {done}"),
+            reason,
+        ),
+    };
+    Toast {
+        about,
+        tone: ToastTone::Failed,
+        title,
+        reason,
+        button: None,
+    }
+}
+
+/// What may still be there of a workspace that ended, or nothing.
+pub(crate) fn what_stays(left: Option<&LeftBehind>, nothing_at: &[PathBuf]) -> Option<String> {
+    let left = left.map(|left| format!("{} stays: {}.", left.path.display(), left.reason));
+    let nothing_at = nothing_at.iter().map(|path| {
+        format!(
+            "Nothing was found at {}, though it may be somewhere that cannot be read.",
+            path.display()
+        )
+    });
+    let says: Vec<String> = left.into_iter().chain(nothing_at).collect();
+    (!says.is_empty()).then(|| says.join(" "))
+}
+
+/// What is said when `workspace` ended after I closed the question.
+pub(crate) fn ended(about: ToastSubject, workspace: &WorkspaceAddress, end: WorkspaceEnd) -> Toast {
+    let reason = match end {
+        WorkspaceEnd::Archive => "Its branches stay, and komrade keeps its record.",
+        WorkspaceEnd::Remove => "Its branches stay.",
+    };
+    Toast {
+        about,
+        tone: ToastTone::Done,
+        title: format!("{workspace} is {}", done(end)),
+        reason: reason.to_owned(),
+        button: None,
+    }
+}
+
+/// What is said when `workspace` ended, and something of it may still be there.
+pub(crate) fn ended_but(
+    about: ToastSubject,
+    workspace: &WorkspaceAddress,
+    end: WorkspaceEnd,
+    what_stays: String,
+) -> Toast {
+    Toast {
+        about,
+        tone: ToastTone::Warning,
+        title: format!("{workspace} is {}, but not all of it went", done(end)),
+        reason: what_stays,
         button: None,
     }
 }

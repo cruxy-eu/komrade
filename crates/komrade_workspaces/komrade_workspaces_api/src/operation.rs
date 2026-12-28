@@ -1318,6 +1318,80 @@ pub struct ToGiveUp {
     pub not_found: Vec<Unknown>,
 }
 
+impl ToGiveUp {
+    /// The consent to lose exactly this: each path that it names, and nothing else.
+    pub fn consent(&self) -> Consent {
+        let Self {
+            work,
+            nested,
+            worktrees,
+            not_read,
+            not_found,
+        } = self;
+        let lose_work = work
+            .iter()
+            .map(|it| &it.path)
+            .chain(nested.iter().map(|it| &it.path))
+            .chain(worktrees)
+            .chain(not_read.iter().map(|it| &it.path));
+        Consent {
+            lose_work: lose_work.cloned().collect(),
+            forget: not_found.iter().map(|it| it.path.clone()).collect(),
+        }
+    }
+
+    /// Whether everything that a workspace has to give up `now` is among this, which I agreed to. Files and commits are
+    /// only counted. A [`Consent`] names paths and not what is there, so whoever asks me looks again before they send one.
+    pub fn covers(&self, now: &Self) -> bool {
+        let work = now.work.iter().all(|now| {
+            self.work.iter().any(|it| {
+                it.path == now.path
+                    && now.uncommitted <= it.uncommitted
+                    && now.unpushed <= it.unpushed
+                    && now.only_tagged <= it.only_tagged
+            })
+        });
+        let nested = now.nested.iter().all(|now| {
+            let mut mine = self.nested.iter();
+            mine.any(|it| it.path == now.path && it.work.covers(&now.work))
+        });
+        let among = |agreed: &[Unknown], now: &[Unknown]| {
+            let mut now = now.iter();
+            now.all(|now| agreed.iter().any(|it| it.path == now.path))
+        };
+        work && nested
+            && now.worktrees.iter().all(|it| self.worktrees.contains(it))
+            && among(&self.not_read, &now.not_read)
+            && among(&self.not_found, &now.not_found)
+    }
+}
+
+impl NestedWork {
+    fn covers(&self, now: &Self) -> bool {
+        match (self, now) {
+            (
+                Self::Read {
+                    uncommitted,
+                    unpushed,
+                    only_tagged,
+                },
+                Self::Read {
+                    uncommitted: uncommitted_now,
+                    unpushed: unpushed_now,
+                    only_tagged: only_tagged_now,
+                },
+            ) => {
+                uncommitted_now <= uncommitted
+                    && unpushed_now <= unpushed
+                    && only_tagged_now <= only_tagged
+            }
+            (Self::NotRead { .. }, Self::NotRead { .. }) => true,
+            (Self::Read { .. }, Self::NotRead { .. })
+            | (Self::NotRead { .. }, Self::Read { .. }) => false,
+        }
+    }
+}
+
 impl fmt::Display for ToGiveUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let each = |unknown: &[Unknown]| {
@@ -1394,4 +1468,56 @@ fn of_nested(nested: &[NestedRepository]) -> String {
         "Agree to lose these nested git repositories: {}",
         held.join("; ")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn holding(uncommitted: usize, unpushed: usize) -> ToGiveUp {
+        ToGiveUp {
+            work: vec![WorkToLose {
+                path: "/git/kp/authz".into(),
+                uncommitted,
+                unpushed,
+                only_tagged: 0,
+                merged: None,
+            }],
+            ..ToGiveUp::default()
+        }
+    }
+
+    #[test]
+    fn what_came_while_i_was_asked_is_not_agreed_to() {
+        let agreed = holding(2, 1);
+        let vendor = |work| ToGiveUp {
+            nested: vec![NestedRepository {
+                path: "/git/kp/authz/vendor".into(),
+                work,
+            }],
+            ..ToGiveUp::default()
+        };
+        let read = |unpushed| {
+            vendor(NestedWork::Read {
+                uncommitted: 0,
+                unpushed,
+                only_tagged: 0,
+            })
+        };
+        let not_read = vendor(NestedWork::NotRead {
+            not_read: "denied".into(),
+        });
+
+        assert!(agreed.covers(&agreed));
+        assert!(agreed.covers(&holding(1, 1)));
+        assert!(agreed.covers(&ToGiveUp::default()));
+        assert!(!agreed.covers(&holding(7, 1)));
+        assert!(!agreed.covers(&holding(2, 2)));
+        assert!(!agreed.covers(&read(0)));
+        assert!(read(1).covers(&read(1)));
+        assert!(!read(1).covers(&read(2)));
+        assert!(not_read.covers(&not_read));
+        assert!(!read(1).covers(&not_read));
+        assert!(!not_read.covers(&read(0)));
+    }
 }

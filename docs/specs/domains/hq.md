@@ -159,15 +159,17 @@ Each workspace is a card, always drawn as one, with a border.
 | Working | An orange ring that turns. |
 | Blocked | A red dot. |
 | Waiting | A blue dot in a blue ring. |
+| Error | A red dot, as for blocked: the word `failed` on the line of its session tells them apart, and the tooltip of the dot. |
 | Done | A green check. |
 | Idle, or none | The sign of a branch. |
 
-The sign of a workspace is that of the session that needs me most: blocked before waiting, then done, then working.
+The sign of a workspace is that of the session that needs me most: blocked before waiting, then failed, then done, then working.
 It is the sign of its own sessions, and a card under it has its own.
 A ring turns without drawing a view again: the window moves it in what it drew before, and shows that again 15 times a second at most, however many turn.
 It stops when no ring is in sight, and when the window is covered, minimised or hidden.
 It stands still when macOS is set to reduce motion, which the app reads when it starts and each time that I come to its window or leave it.
-What the sign of a turn that failed is, is [open](../open-questions.md#what-a-failed-turn-asks-of-me): until then its line says `failed` in grey, the card has the sign of a branch, and nothing else follows from it.
+A turn that failed asks for me until I [looked at its session](../architecture/agents.md#status), which the daemon says.
+The card that I am on keeps its place in the list when I looked at what failed or is done in it, until I leave it.
 
 ### The inbox is a filter
 
@@ -179,7 +181,7 @@ What the sign of a turn that failed is, is [open](../open-questions.md#what-a-fa
   | From | It keeps a card with |
   |---|---|
   | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
-  | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me. |
+  | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me, or whose turn failed and I did not look since. |
   | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
 
@@ -232,6 +234,7 @@ It takes no room, so nothing moves when it comes or goes, and it takes no keys.
   An older failure waits, and comes back when there is room.
 - **A toast about the same thing takes the place of the old one.**
 - **What went well needs none**: I see it happen.
+  The end of a workspace whose question I closed has one, which goes by itself as a warning does.
 
 The shell holds the toasts, and any feature can say one, as an event.
 Today the adoption of a worktree alone does.
@@ -421,7 +424,7 @@ The tab of a session has the icon of what runs in it, Claude's or that of a plai
 |---|---|
 | Working | A ring around the icon that turns. |
 | Waiting | A dot in the accent colour at its corner. |
-| Blocked | A red dot there. |
+| Blocked, or error | A red dot there. |
 | Done, idle, or none | The icon alone, in grey. |
 
 The mouse on the tab says it in words: "Claude, waits for you", or "Claude" alone for one that is idle.
@@ -437,6 +440,34 @@ It has no key.
 - **Its tab goes with it**, and the workspace, its worktrees and its other sessions stay.
   *Assumed*: it goes at once, and the keys go where they go when I close a tab.
   When the session does not end, its tab comes back where it was, and a [toast](#toasts) says why.
+
+### Archiving and removing a workspace
+
+"Archive the workspace…" and "Remove the workspace…" are commands of the palette, about the open workspace.
+They have no key.
+What each does is in [the life of a workspace](workspaces.md#the-life-of-a-workspace).
+
+- **It asks first**, in a dialog: "Remove platform/0.19/links?"
+  It says what becomes of the worktrees, the branches and the record, and names each session that ends, with what its agent does.
+- **"Keep it" is the answer I am on, each time that it asks.**
+  So `⏎` alone never ends anything, and `esc` or a click beside the dialog keeps the workspace too.
+- **What would be lost is asked about once more**, with every path that the daemon named and what is there: files that are not committed, commits on no remote, another repository.
+  Nothing went by then, and no session ended.
+  The first question cannot say it: only the daemon knows what a workspace holds, and says so when it is asked to end it.
+  The question says at how many paths, and so does its answer: "Remove and lose all 12".
+- **`↑` and `↓` scroll what stands above the answers**, and `⇥` goes to the other answer.
+  The title and the answers stay in sight in a low window, and a shade and a bar show that there is more.
+- **HQ looks again after the second yes**, and asks once more when there is more than it listed.
+  It says then that more came, and what is new is marked and stands first.
+  I agree to the listed paths alone.
+- **The dialog says that it runs**, and closes when the workspace ended.
+  When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
+  After the first yes I agreed to lose nothing: when it holds work, nothing goes, and a toast says so.
+  After the second yes what I agreed to lose goes, and nothing does when more came since.
+- **`⌘Q` right after the second yes leaves the workspace**: HQ looks again first, and is gone before it asks for the end.
+- **The tabs of a workspace that ended go as those of any other that [leaves the list](#terminal-panes)**: HQ lets go of its terminals, and the keys go to the list.
+- **A toast says why a workspace did not end**, or that it is not known, and what stays of one that ended.
+- *Assumed*: **the commands are offered for the clone of a project too**, which [is refused](workspaces.md#the-primary-workspace) with why: the list does not know which workspace is a clone.
 
 ## Terminal panes
 
@@ -1013,6 +1044,21 @@ These come with what they are about, and are not on the main screen yet:
 | `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
 | `M` | Write a message |
 | `G` `W` | Go from a place to the workspace it is about |
+
+### The menu bar
+
+The app has two menus in the menu bar of macOS.
+
+| Menu | Has |
+|---|---|
+| Its own | The services of macOS, "Hide komrade HQ" `⌘H`, "Hide Others" `⌥⌘H`, "Show All" and "Quit komrade HQ" `⌘Q` |
+| View | "Refresh" `⌘R` and "Display options", and what macOS adds, such as full screen |
+
+- **`⌘Q` quits at once and asks nothing.**
+  [It ends no session](#terminal-panes), and what each workspace had in front is kept first.
+- **A menu takes no key from the window**: macOS offers it a key only when the window did nothing with it.
+  So `⌘W`, `⌘C`, `⌘V` and every key in a session do what they did.
+- *Assumed*: **"Refresh" and "Display options" are grey while something is open over the window**, such as the palette or a dialog, and "Refresh" also while [review does not answer](#connection).
 
 ## Undo and redo
 

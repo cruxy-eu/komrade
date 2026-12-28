@@ -29,6 +29,8 @@ pub enum ToastTone {
     Failed,
     /// Something was done, but not all of it. It goes by itself after [`WARNING_SHOWN_FOR`], unless the mouse is on it.
     Warning,
+    /// Something that I no longer looked at was done. It goes by itself as a warning does.
+    Done,
 }
 
 /// The one button of a toast, which copies a text.
@@ -164,6 +166,6 @@ impl Toasts {
 fn goes_at(tone: ToastTone, now: Timestamp) -> Option<Timestamp> {
     match tone {
         ToastTone::Failed => None,
-        ToastTone::Warning => Some(now + WARNING_SHOWN_FOR),
+        ToastTone::Warning | ToastTone::Done => Some(now + WARNING_SHOWN_FOR),
     }
 }

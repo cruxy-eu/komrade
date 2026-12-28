@@ -796,7 +796,7 @@ fn change_line(row: &Row, tile: &Tile<'_>, opened: Option<&Row>) -> ChangeLine {
 }
 
 /// The lines of the sessions of `row`, with what `said` says of each.
-fn tile_sessions(row: &Row, said: &Sessions) -> Vec<TileSession> {
+pub(crate) fn tile_sessions(row: &Row, said: &Sessions) -> Vec<TileSession> {
     let line = |(id, name): (&SessionId, Option<&str>)| tile_session(row, id, name, said.get(id));
     row.sessions().map(line).collect()
 }

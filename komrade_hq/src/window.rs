@@ -11,12 +11,13 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, SharedString, Subscription, Task,
-    Window, div, font, prelude::*, px, relative,
+    Window, div, font, prelude::*, px, relative, size,
 };
 use gpui_component::input::{InputEvent, InputState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
+use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_shell::{
     DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, ShellCommand, ShownToast, Tab,
     TabCommand, ToastCommand, ToastTone,
@@ -32,6 +33,7 @@ use komrade_review_client::Timestamp;
 use crate::follow::{Arrived, Effects};
 use crate::fronts::LeftInFront;
 use crate::hq::{Command, Effect, Hq, Input, Pressed, fixtures, repeats_when_held};
+use crate::menu_bar;
 use crate::native_key;
 use crate::parts::{self, Beside, PalettePane, RowOfTabs};
 use crate::recent::RecentlyOpened;
@@ -58,6 +60,8 @@ pub(crate) enum Feed {
     FixturesWithoutProject,
     /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
     FixturesAdopting(fixtures::Adopting),
+    /// The inbox that the state holds itself, with this as what comes of ending a workspace.
+    FixturesEnding(fixtures::Ending),
     /// The inbox that the state holds itself, with this as what comes of creating a workspace.
     FixturesCreating(fixtures::Creating),
     /// The inbox that the state holds itself, with this as what each session shows.
@@ -301,6 +305,10 @@ impl HqWindow {
                     adopting,
                     ..Default::default()
                 },
+                Feed::FixturesEnding(ending) => fixtures::MadeUp {
+                    ending,
+                    ..Default::default()
+                },
                 Feed::FixturesCreating(creating) => fixtures::MadeUp {
                     creating,
                     ..Default::default()
@@ -345,6 +353,7 @@ impl HqWindow {
             | Feed::LargeFixtures
             | Feed::FixturesWithoutProject
             | Feed::FixturesAdopting(_)
+            | Feed::FixturesEnding(_)
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
             | Feed::FixturesOfThreeSessions => {
@@ -522,6 +531,7 @@ impl HqWindow {
                         self.take_in(Input::Terminal(TerminalInput::Paste { text }), at, cx);
                     }
                 }
+                Effect::ScrollQuestion(toward) => self.inbox.scroll_the_question(toward),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
@@ -673,7 +683,10 @@ impl HqWindow {
         }
         // The keys of the dialog work in each of its fields, which have some of them for themselves.
         let name = keystroke.unparse(OperatingSystem::Mac);
-        if let Some(command @ Command::Start(_)) = self.hq.command_for(&name) {
+        if let Some(
+            command @ (Command::Start(_) | Command::Inbox(InboxCommand::InTheQuestion(_))),
+        ) = self.hq.command_for(&name)
+        {
             if !(self.is_held)() || repeats_when_held(&command) {
                 self.command(command, window, cx);
             }
@@ -832,6 +845,11 @@ fn zone() -> FixedOffset {
     Local::now().offset().fix()
 }
 
+/// How high a dialog is at most, so that all of it is in the window.
+fn dialog_at_most(window: &Window) -> Pixels {
+    window.viewport_size().height * (1. - DIALOG_BELOW_THE_TOP) - DIALOG_ABOVE_THE_BOTTOM
+}
+
 /// A toast as it is drawn.
 fn card(shown: &ShownToast) -> Card {
     let toast = &shown.toast;
@@ -840,6 +858,7 @@ fn card(shown: &ShownToast) -> Card {
         tone: match toast.tone {
             ToastTone::Failed => Tone::Failed,
             ToastTone::Warning => Tone::Warning,
+            ToastTone::Done => Tone::Done,
         },
         title: toast.title.clone().into(),
         reason: toast.reason.clone().into(),
@@ -1007,6 +1026,16 @@ impl Render for HqWindow {
             .line_height(relative(1.45))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .map(|it| {
+                let items = menu_bar::of_the_shell().into_iter();
+                let offered = items.filter(|(_, command)| self.hq.offers_in_a_menu(command));
+                offered.fold(it, |it, (item, command)| {
+                    let run = Rc::clone(&run_in_the_shell);
+                    it.on_boxed_action(&*item, move |_, window, cx| {
+                        run(command.clone(), window, cx);
+                    })
+                })
+            })
             .child(parts::follow_the_mouse(
                 &self.hand,
                 sides.list,
@@ -1089,16 +1118,29 @@ impl Render for HqWindow {
                 let close = Rc::new(move |window: &mut Window, cx: &mut App| {
                     run_in_the_dialog(StartCommand::Close, window, cx);
                 });
-                let free = 1. - DIALOG_BELOW_THE_TOP;
                 // In a low window it is scrolled.
                 let dialog = div()
                     .id("dialog")
-                    .max_h(window.viewport_size().height * free - DIALOG_ABOVE_THE_BOTTOM)
+                    .max_h(dialog_at_most(window))
                     .overflow_y_scroll()
                     .track_scroll(self.start.scrolled())
                     .child(dialog)
                     .into_any_element();
                 parts::over(dialog, DIALOG_BELOW_THE_TOP, window, &theme, close as _)
+            }))
+            .children(view.question.as_ref().map(|question| {
+                let width = parts::fitting(komrade_hq_inbox::ui::QUESTION_WIDTH, window);
+                let within = size(width, dialog_at_most(window));
+                let panel = self
+                    .inbox
+                    .question(question, within, &theme, &run_in_the_inbox)
+                    .into_any_element();
+                let run = Rc::clone(&run_in_the_inbox);
+                let close = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let close = InboxCommand::InTheQuestion(QuestionCommand::Close);
+                    run(close, window, cx);
+                });
+                parts::over(panel, DIALOG_BELOW_THE_TOP, window, &theme, close as _)
             }))
             .children(view.keys.map(|keys| {
                 let close = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -1125,7 +1167,7 @@ mod tests {
         VisualTestContext, point, size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_inbox::{AdoptionOutcome, Answer, Filter, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
     use komrade_hq_theme::theme;
@@ -1186,6 +1228,116 @@ mod tests {
         cx.simulate_keystrokes("j");
         let after = cx.update(|_, cx| list(hq.read(cx)));
         assert_ne!(before, after, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn the_question_whether_a_workspace_ends_has_the_keys_and_enter_keeps_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        let ask = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("cmd-k");
+            cx.simulate_input("links");
+            cx.simulate_keystrokes("enter cmd-k");
+            cx.simulate_input("remove the workspace");
+            cx.simulate_keystrokes("enter");
+        };
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let question = hq.read(cx).hq.view().question?;
+                Some(question.answers[question.at].answer)
+            })
+        };
+        ask(&mut cx);
+        assert_eq!(at(&mut cx), Some(Answer::Close));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(at(&mut cx), Some(Answer::End));
+        cx.simulate_keystrokes("tab enter");
+
+        assert_eq!(at(&mut cx), None);
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_ne!(view.focus, Focus::Menu);
+            assert!(view.toasts.is_empty(), "nothing was asked of the daemon");
+        });
+    }
+
+    #[gpui::test]
+    fn a_long_question_scrolls_by_the_arrows_with_its_answers_in_sight_in_a_low_window(
+        cx: &mut TestAppContext,
+    ) {
+        let much = Feed::FixturesEnding(fixtures::Ending::HoldsMuch);
+        let (hq, mut cx) = window_over(much, KeptIn::Nowhere, cx);
+        let height = px(400.);
+        cx.simulate_resize(size(px(1200.), height));
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("links");
+        cx.simulate_keystrokes("enter cmd-k");
+        cx.simulate_input("remove the workspace");
+        cx.simulate_keystrokes("enter tab enter");
+        cx.run_until_parked();
+        let last = cx.update(|_, cx| {
+            let question = hq.read(cx).hq.view().question.expect("it asks again");
+            assert_eq!(question.answers[1].title, "Remove and lose all 12");
+            question.holds.len() - 1
+        });
+        let last: &'static str = format!("held:{last}").leak();
+        let is_in_sight = |cx: &mut VisualTestContext, name| {
+            let says = cx.debug_bounds("what it says").expect("it is drawn");
+            let held = cx.debug_bounds(name).expect("it is drawn");
+            held.top() >= says.top() && held.bottom() <= says.bottom()
+        };
+        let end = cx.debug_bounds("End").expect("it is an answer");
+        assert!(end.bottom() < height, "{end:?}");
+        assert!(!is_in_sight(&mut cx, last));
+
+        for _ in 0..30 {
+            cx.simulate_keystrokes("down");
+        }
+        assert!(is_in_sight(&mut cx, last));
+        cx.update(|_, cx| {
+            let question = hq.read(cx).hq.view().question.expect("it is open");
+            assert_eq!(question.answers[question.at].answer, Answer::Close);
+        });
+
+        for _ in 0..30 {
+            cx.simulate_keystrokes("up");
+        }
+        assert!(!is_in_sight(&mut cx, last));
+    }
+
+    #[gpui::test]
+    fn a_menu_runs_a_command_of_the_shell_and_is_grey_while_something_is_open(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.update(|_, cx| menu_bar::install(cx));
+        let offered = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                [
+                    window.is_action_available(&menu_bar::Refresh, cx),
+                    window.is_action_available(&menu_bar::DisplayOptions, cx),
+                ]
+            })
+        };
+        assert_eq!(offered(&mut cx), [true, true]);
+
+        cx.dispatch_action(menu_bar::DisplayOptions);
+        cx.update(|_, cx| {
+            let palette = hq.read(cx).hq.view().palette.expect("it is open");
+            assert_eq!(palette.page, Page::DISPLAY_OPTIONS);
+        });
+        assert_eq!(offered(&mut cx), [false, false]);
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(offered(&mut cx), [true, true]);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                hq.arrive(Input::StreamEnded, Utc::now(), window, cx);
+            });
+        });
+        assert_eq!(offered(&mut cx), [false, true], "nobody can be asked");
     }
 
     #[gpui::test]

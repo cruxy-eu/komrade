@@ -5,7 +5,7 @@ use komrade_machine::prelude::*;
 use komrade_tmux::PopupAnswer;
 use komrade_workspaces_client::{
     ArchiveWorkspace, Caller, Consent, EndWorkspaceError, Ended, LeftBehind, NestedWork,
-    RemoveWorkspace, ToGiveUp, Unknown, WorkspaceAddress,
+    RemoveWorkspace, ToGiveUp, WorkspaceAddress,
 };
 
 use crate::cmd::CmdError;
@@ -88,12 +88,12 @@ pub async fn end_workspace(
             // Consent names paths and not what is there, so what came while I read the question is looked for first.
             match send(daemon, workspace, how, Consent::default()).await? {
                 Said::Is(outcome) => return Ok(outcome),
-                Said::Holds(now) if covers(&to_give_up, &now) => break,
+                Said::Holds(now) if to_give_up.covers(&now) => break,
                 Said::Holds(now) => to_give_up = now,
             }
         }
     }
-    match send(daemon, workspace, how, consent_to(&to_give_up)).await? {
+    match send(daemon, workspace, how, to_give_up.consent()).await? {
         Said::Is(outcome) => Ok(outcome),
         Said::Holds(to_give_up) => bail!(CmdError::failed(format!(
             "The workspace `{workspace}` is not {}: something else turned up meanwhile. It holds\n{}",
@@ -132,51 +132,6 @@ fn is_agreed(
         WhenSomethingIsLost::Refuse => "there is no terminal to ask in".to_owned(),
     };
     bail!(unasked(workspace, how, holds, &why_not))
-}
-
-/// Whether everything that a workspace holds `now` is among what I `agreed` to. Files and commits are only counted.
-fn covers(agreed: &ToGiveUp, now: &ToGiveUp) -> bool {
-    let work = now.work.iter().all(|now| {
-        agreed.work.iter().any(|it| {
-            it.path == now.path
-                && now.uncommitted <= it.uncommitted
-                && now.unpushed <= it.unpushed
-                && now.only_tagged <= it.only_tagged
-        })
-    });
-    let nested = now.nested.iter().all(|now| {
-        agreed.nested.iter().any(|it| {
-            it.path == now.path
-                && match (&it.work, &now.work) {
-                    (
-                        NestedWork::Read {
-                            uncommitted,
-                            unpushed,
-                            only_tagged,
-                        },
-                        NestedWork::Read {
-                            uncommitted: uncommitted_now,
-                            unpushed: unpushed_now,
-                            only_tagged: only_tagged_now,
-                        },
-                    ) => {
-                        uncommitted_now <= uncommitted
-                            && unpushed_now <= unpushed
-                            && only_tagged_now <= only_tagged
-                    }
-                    (NestedWork::NotRead { .. }, NestedWork::NotRead { .. }) => true,
-                    _ => false,
-                }
-        })
-    });
-    let among = |agreed: &[Unknown], now: &[Unknown]| {
-        let mut now = now.iter();
-        now.all(|now| agreed.iter().any(|it| it.path == now.path))
-    };
-    work && nested
-        && now.worktrees.iter().all(|it| agreed.worktrees.contains(it))
-        && among(&agreed.not_read, &now.not_read)
-        && among(&agreed.not_found, &now.not_found)
 }
 
 /// What the daemon said to a request to end a workspace.
@@ -313,30 +268,9 @@ fn losses(to_give_up: &ToGiveUp) -> Vec<String> {
         .collect()
 }
 
-/// The consent that covers each path of `to_give_up`, and nothing else.
-fn consent_to(to_give_up: &ToGiveUp) -> Consent {
-    let ToGiveUp {
-        work,
-        nested,
-        worktrees,
-        not_read,
-        not_found,
-    } = to_give_up;
-    let lose_work = work
-        .iter()
-        .map(|it| &it.path)
-        .chain(nested.iter().map(|it| &it.path))
-        .chain(worktrees)
-        .chain(not_read.iter().map(|it| &it.path));
-    Consent {
-        lose_work: lose_work.cloned().collect(),
-        forget: not_found.iter().map(|it| it.path.clone()).collect(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use komrade_workspaces_client::{NestedRepository, WorkToLose};
+    use komrade_workspaces_client::{NestedRepository, Unknown, WorkToLose};
 
     use super::*;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
@@ -351,53 +285,6 @@ mod tests {
             directory_stays(&left),
             "The directory `/git/kp/links` stays: it holds `notes` and `spike`."
         );
-    }
-
-    fn holding(uncommitted: usize, unpushed: usize) -> ToGiveUp {
-        ToGiveUp {
-            work: vec![WorkToLose {
-                path: "/git/kp/authz".into(),
-                uncommitted,
-                unpushed,
-                only_tagged: 0,
-                merged: None,
-            }],
-            ..ToGiveUp::default()
-        }
-    }
-
-    #[test]
-    fn what_came_while_i_was_asked_is_not_agreed_to() {
-        let agreed = holding(2, 1);
-        let vendor = |work| ToGiveUp {
-            nested: vec![NestedRepository {
-                path: "/git/kp/authz/vendor".into(),
-                work,
-            }],
-            ..ToGiveUp::default()
-        };
-        let read = |unpushed| {
-            vendor(NestedWork::Read {
-                uncommitted: 0,
-                unpushed,
-                only_tagged: 0,
-            })
-        };
-        let not_read = vendor(NestedWork::NotRead {
-            not_read: "denied".into(),
-        });
-
-        assert!(covers(&agreed, &agreed));
-        assert!(covers(&agreed, &holding(1, 1)));
-        assert!(covers(&agreed, &ToGiveUp::default()));
-        assert!(!covers(&agreed, &holding(7, 1)));
-        assert!(!covers(&agreed, &holding(2, 2)));
-        assert!(!covers(&agreed, &read(0)));
-        assert!(covers(&read(1), &read(1)));
-        assert!(!covers(&read(1), &read(2)));
-        assert!(covers(&not_read, &not_read));
-        assert!(!covers(&read(1), &not_read));
-        assert!(!covers(&not_read, &read(0)));
     }
 
     #[tokio::test]
@@ -451,7 +338,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            consent_to(&to_give_up),
+            to_give_up.consent(),
             Consent {
                 lose_work: [
                     "/git/kp/authz",

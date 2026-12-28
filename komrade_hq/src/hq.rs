@@ -15,8 +15,8 @@ use komrade_hq_change::{
     ChangeView, FileTree, FilesMessage, SideView, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
-    AdditionOutcome, AdoptionOutcome, Asked, InboxCommand, InboxEvent, InboxInput, InboxMessage,
-    InboxState, InboxView, SessionsMessage,
+    AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, Failure, Focus, KeyLine, LayoutAnswer, LayoutMessage,
@@ -37,7 +37,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_review_client::{ItemText, ReadItemText};
 use komrade_workspaces_client::{
-    BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
+    BranchesToStartFrom, Consent, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
 };
 
 use crate::factories::{
@@ -115,6 +115,11 @@ pub enum Input {
         workspace: WorkspaceAddress,
         repository: Repository,
         outcome: AdditionOutcome,
+    },
+    /// What came of ending `workspace`, which [`Effect::EndWorkspace`] asked for.
+    WorkspaceEnded {
+        workspace: WorkspaceAddress,
+        outcome: EndOutcome,
     },
     /// What came of adopting the worktree of `row`, which [`Effect::AdoptWorktree`] asked for.
     Adoption {
@@ -290,6 +295,13 @@ pub enum Effect {
         workspace: WorkspaceAddress,
         repository: Repository,
     },
+    /// Ask the workspaces to end `workspace`, and to lose what `consent` names alone. What comes of it comes back as
+    /// [`Input::WorkspaceEnded`].
+    EndWorkspace {
+        workspace: WorkspaceAddress,
+        end: WorkspaceEnd,
+        consent: Consent,
+    },
     /// Ask the workspaces to adopt the worktree at `directory`, under the name that they give it. What comes of it
     /// comes back as [`Input::Adoption`] of `row`.
     AdoptWorktree { row: RowId, directory: String },
@@ -330,6 +342,8 @@ pub enum Effect {
     },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
+    /// Scroll what the question whether a workspace ends says above its answers.
+    ScrollQuestion(Toward),
 }
 
 /// What a feature said happened.
@@ -420,8 +434,22 @@ pub fn route(event: Event) -> Vec<Routed> {
             workspace,
             repository,
         })],
+        Event::Inbox(InboxEvent::QuestionOpened) => vec![Routed::Shell(ShellInput::DialogOpened)],
+        Event::Inbox(InboxEvent::QuestionClosed) => vec![Routed::Shell(ShellInput::DialogClosed)],
+        Event::Inbox(InboxEvent::EndChosen {
+            workspace,
+            end,
+            consent,
+        }) => vec![Routed::Task(Effect::EndWorkspace {
+            workspace,
+            end,
+            consent,
+        })],
         Event::Inbox(InboxEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
         Event::Inbox(InboxEvent::Unsay(about)) => vec![Routed::Shell(ShellInput::Unsay(about))],
+        Event::Inbox(InboxEvent::QuestionScrolled(toward)) => {
+            vec![Routed::Task(Effect::ScrollQuestion(toward))]
+        }
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
@@ -650,6 +678,8 @@ pub struct View<'a> {
     pub session_menu: Option<SessionMenuView>,
     /// The dialog that starts work, while it is open.
     pub start: Option<&'a StartView>,
+    /// The question whether a workspace ends, while it is open.
+    pub question: Option<QuestionView>,
     /// Every key of the app, while their list is open: the ones of one group are together.
     pub keys: Option<Vec<KeyLine>>,
 }
@@ -910,6 +940,12 @@ impl Hq {
                 repository,
                 outcome,
             })],
+            Input::WorkspaceEnded { workspace, outcome } => {
+                vec![Routed::Inbox(InboxInput::WorkspaceEnded {
+                    workspace,
+                    outcome,
+                })]
+            }
             Input::Adoption { row, outcome } => {
                 vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
             }
@@ -1201,6 +1237,7 @@ impl Hq {
             palette: self.palette.as_ref(),
             session_menu: self.shell.session_menu(),
             start: self.start.view(),
+            question: self.inbox.question(),
             keys: matches!(self.shell.over(), Over::Keys).then(every_key),
         }
     }
@@ -1219,7 +1256,9 @@ impl Hq {
                 .or_else(|| bound_to(&PALETTE_KEYS, key, focus).map(Command::Palette));
         }
         if matches!(self.shell.over(), Over::Dialog) {
-            return self.start.command_for(key).map(Command::Start);
+            let of_the_question = || self.inbox.command_for(key, focus).map(Command::Inbox);
+            let of_the_start = self.start.command_for(key).map(Command::Start);
+            return of_the_start.or_else(of_the_question);
         }
         self.shell
             .command_for(key)
@@ -1283,6 +1322,11 @@ impl Hq {
         Pressed::Nothing
     }
 
+    /// Whether a menu of macOS may run `command` now.
+    pub fn offers_in_a_menu(&self, command: &ShellCommand) -> bool {
+        self.shell.offers_in_a_menu(command)
+    }
+
     /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
         let wakes = [
@@ -1338,6 +1382,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
     match command {
         Command::Shell(ShellCommand::Menu(command)) => command.repeats(),
         Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
+        Command::Inbox(InboxCommand::InTheQuestion(command)) => command.repeats(),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
@@ -1372,7 +1417,7 @@ pub mod fixtures {
 
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
-    use komrade_hq_inbox::{AdoptionOutcome, InboxMessage, SessionsMessage};
+    use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_shell::ChangeRef;
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
@@ -1384,6 +1429,7 @@ pub mod fixtures {
 
     use komrade_kernel::SessionId;
     use komrade_review_client::Attachment;
+    use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
     use super::{Effect, Failure, FleetMessage, Input};
 
@@ -1414,10 +1460,81 @@ pub mod fixtures {
         }
     }
 
+    /// What comes of ending a workspace without a daemon.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum Ending {
+        /// Nothing ends.
+        #[default]
+        Nothing,
+        /// Nothing yet, as while a daemon ends its sessions.
+        Unanswered,
+        /// It holds work, for as long as I did not agree to lose that.
+        HoldsWork,
+        /// It holds work at more paths than a low window shows.
+        HoldsMuch,
+        /// It holds work, and at all those paths once I agreed to lose the first.
+        HoldsMore,
+    }
+
+    impl Ending {
+        /// What is answered, or none while nothing is.
+        pub fn outcome(self) -> Option<EndOutcome> {
+            let work = |path: &str, uncommitted, unpushed, merged| WorkToLose {
+                path: path.into(),
+                uncommitted,
+                unpushed,
+                only_tagged: 0,
+                merged,
+            };
+            let nested = |name: &str| NestedRepository {
+                path: format!("/work/platform/0.19/fix-links/widgets/.claude/worktrees/{name}")
+                    .into(),
+                work: NestedWork::Read {
+                    uncommitted: 0,
+                    unpushed: 1,
+                    only_tagged: 0,
+                },
+            };
+            let names: &[&str] = match self {
+                Self::Nothing => {
+                    return Some(EndOutcome::Failed(nothing("no workspace ends")));
+                }
+                Self::Unanswered => return None,
+                Self::HoldsWork | Self::HoldsMore => &["retry"],
+                Self::HoldsMuch => &[
+                    "retry", "backoff", "limits", "parser", "offsets", "batches", "timeouts",
+                    "headers", "schemas", "metrics",
+                ],
+            };
+            Some(EndOutcome::Holds(Box::new(ToGiveUp {
+                work: vec![
+                    work(
+                        "/work/platform/0.19/fix-links/widgets",
+                        3,
+                        2,
+                        Some(MergedAt::NoForge),
+                    ),
+                    work("/work/platform/0.19/fix-links/gadgets", 1, 0, None),
+                ],
+                nested: names.iter().map(|name| nested(name)).collect(),
+                ..ToGiveUp::default()
+            })))
+        }
+
+        /// What comes of asking once more.
+        fn next(self) -> Self {
+            match self {
+                Self::HoldsMore => Self::HoldsMuch,
+                other => other,
+            }
+        }
+    }
+
     /// The answers of a daemon that is not there.
     #[derive(Debug, Clone, Default, PartialEq, Eq)]
     pub struct MadeUp {
         pub adopting: Adopting,
+        pub ending: Ending,
         pub creating: Creating,
         pub projects: Projects,
         pub terminal: TerminalScene,
@@ -1570,12 +1687,17 @@ pub mod fixtures {
             }
         }
 
-        fn answer(&self, effect: Effect) -> Option<Input> {
+        fn answer(&mut self, effect: Effect) -> Option<Input> {
             use komrade_hq_start::fixtures;
             match effect {
                 Effect::AdoptWorktree { row, .. } => {
                     let outcome = self.adopting.outcome()?;
                     Some(Input::Adoption { row, outcome })
+                }
+                Effect::EndWorkspace { workspace, .. } => {
+                    let outcome = self.ending.outcome()?;
+                    self.ending = self.ending.next();
+                    Some(Input::WorkspaceEnded { workspace, outcome })
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,

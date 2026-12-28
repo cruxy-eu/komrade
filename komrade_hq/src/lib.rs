@@ -20,6 +20,7 @@
 //! | [`typed`] | The names of a key on a keyboard that has the characters elsewhere. |
 //! | `window`, `parts` | The window, its title bar, its tabs, the command palette and the list of every key, on macOS. |
 //! | `native_key` | What macOS knows of a pressed key and gpui does not say. |
+//! | `menu_bar` | The menus of the app in the menu bar of macOS. |
 //! | `draw` | The window drawn into an image with nothing on the screen, on macOS, behind the feature `screenshot`. |
 //!
 //! # IO
@@ -40,6 +41,8 @@ pub mod settings;
 mod starting;
 pub mod typed;
 
+#[cfg(target_os = "macos")]
+mod menu_bar;
 #[cfg(target_os = "macos")]
 mod native_key;
 #[cfg(target_os = "macos")]
@@ -68,7 +71,8 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use crate::hq::fixtures::{Adopting, Creating, TerminalScene};
+    use crate::hq::fixtures::{Adopting, Creating, Ending, TerminalScene};
+    use crate::menu_bar;
     use crate::native_motion;
     use crate::parts::top::LIGHTS;
     use crate::window::{Feed, HqWindow, KeptIn};
@@ -87,6 +91,8 @@ mod app {
         FixturesWithoutProject,
         /// The inbox that the state holds itself, with this as what comes of adopting a worktree.
         FixturesAdopting(Adopting),
+        /// The inbox that the state holds itself, with this as what comes of ending a workspace.
+        FixturesEnding(Ending),
         /// The inbox that the state holds itself, with this as what comes of creating a workspace.
         FixturesCreating(Creating),
         /// The inbox that the state holds itself, with this as what each session shows.
@@ -116,6 +122,7 @@ mod app {
                 gpui_component::init(cx);
                 theme::init(cx);
                 cx.set_reduce_motion(native_motion::is_reduced());
+                menu_bar::install(cx);
                 cx.on_window_closed(|cx, _| cx.quit()).detach();
                 match open(feed, kept, cx) {
                     Some(_) => cx.activate(true),
@@ -132,6 +139,7 @@ mod app {
             Source::LargeFixtures => Ok(Feed::LargeFixtures),
             Source::FixturesWithoutProject => Ok(Feed::FixturesWithoutProject),
             Source::FixturesAdopting(adopting) => Ok(Feed::FixturesAdopting(adopting)),
+            Source::FixturesEnding(ending) => Ok(Feed::FixturesEnding(ending)),
             Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
             Source::FixturesTerminal(scene) => Ok(Feed::FixturesTerminal(scene)),
             Source::FixturesOfThreeSessions => Ok(Feed::FixturesOfThreeSessions),
