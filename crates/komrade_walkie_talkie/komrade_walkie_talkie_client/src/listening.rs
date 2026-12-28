@@ -31,11 +31,14 @@ enum Contact {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Heard {
-    /// Where the newest message is, as a stream says when it opens, when it fell behind, and for each message.
+    /// Where the newest message is as a new stream opens: later than all that was heard before.
+    Opened(Option<u64>),
+    /// The same from a stream that is open already, for each message and when it fell behind. An answer may have had later
+    /// messages since.
     Newest(Option<u64>),
     /// The answer to a [`Step::Ask`].
     Messages(Box<ListedMessages>),
-    /// The stream ended, or an answer did not come. The next thing to hear is what a new stream starts with.
+    /// The stream ended, or an answer did not come. The next thing to hear is that a new stream opened.
     Lost { reason: String },
 }
 
@@ -85,7 +88,9 @@ impl Listening {
 
     pub fn handle(&mut self, heard: Heard) -> Vec<Step> {
         match heard {
-            Heard::Newest(newest) => self.newest(newest.unwrap_or(0)),
+            Heard::Opened(newest) => self.opened(newest.unwrap_or(0)),
+            Heard::Newest(newest) if newest > Some(self.shown) => vec![self.ask()],
+            Heard::Newest(_) => Vec::new(),
             Heard::Messages(messages) => self.messages(*messages),
             Heard::Lost { reason } => match std::mem::replace(&mut self.contact, Contact::Lost) {
                 Contact::There => vec![Step::Say(Notice::Lost { reason })],
@@ -94,7 +99,7 @@ impl Listening {
         }
     }
 
-    fn newest(&mut self, newest: u64) -> Vec<Step> {
+    fn opened(&mut self, newest: u64) -> Vec<Step> {
         if newest > self.shown {
             return vec![self.ask()];
         }
@@ -219,7 +224,7 @@ mod tests {
         assert_eq!(steps, [shows(5), shows(9)]);
 
         // One was sent before the stream opened.
-        assert_eq!(listening.handle(Heard::Newest(Some(12))), [asks_after(9)]);
+        assert_eq!(listening.handle(Heard::Opened(Some(12))), [asks_after(9)]);
         let came = answered(9, &[12, 13], 0, Some(13));
         assert_eq!(listening.handle(came), [shows(12), shows(13)]);
 
@@ -229,10 +234,24 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_is_shown_once_though_the_stream_says_each_of_it_later() {
+        let mut listening = started_after(11);
+
+        assert_eq!(listening.handle(Heard::Newest(Some(12))), [asks_after(11)]);
+        let came = answered(11, &[12, 13, 14], 0, Some(14));
+        assert_eq!(listening.handle(came), [shows(12), shows(13), shows(14)]);
+
+        for late in [13, 14] {
+            assert_eq!(listening.handle(Heard::Newest(Some(late))), []);
+        }
+        assert_eq!(listening.handle(Heard::Newest(Some(15))), [asks_after(14)]);
+    }
+
+    #[test]
     fn the_first_message_ever_is_shown() {
         let mut listening = started_after(0);
 
-        assert_eq!(listening.handle(Heard::Newest(None)), []);
+        assert_eq!(listening.handle(Heard::Opened(None)), []);
         assert_eq!(listening.handle(Heard::Newest(Some(1))), [asks_after(0)]);
         let came = answered(0, &[1], 0, Some(1));
         assert_eq!(listening.handle(came), [shows(1)]);
@@ -255,10 +274,10 @@ mod tests {
 
         let said = listening.handle(lost());
         let again = listening.handle(lost());
-        let back = listening.handle(Heard::Newest(Some(12)));
+        let back = listening.handle(Heard::Opened(Some(12)));
         // It goes away again before it answers.
         let away = listening.handle(lost());
-        let back_again = listening.handle(Heard::Newest(Some(12)));
+        let back_again = listening.handle(Heard::Opened(Some(12)));
         let came = listening.handle(answered(9, &[10], 2, Some(12)));
 
         let reason = "it stopped".to_owned();
@@ -277,7 +296,7 @@ mod tests {
         let mut listening = started_after(9);
         listening.handle(lost());
 
-        let back = listening.handle(Heard::Newest(Some(9)));
+        let back = listening.handle(Heard::Opened(Some(9)));
 
         assert_eq!(back, [Step::Say(Notice::Back { came: 0 })]);
         assert_eq!(listening.handle(Heard::Newest(Some(9))), []);
@@ -288,7 +307,7 @@ mod tests {
         let mut listening = started_after(9);
         listening.handle(lost());
 
-        let back = listening.handle(Heard::Newest(Some(4)));
+        let back = listening.handle(Heard::Opened(Some(4)));
 
         let steps = [Notice::Back { came: 0 }, Notice::Older].map(Step::Say);
         assert_eq!(back, steps);

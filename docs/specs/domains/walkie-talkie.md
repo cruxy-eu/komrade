@@ -347,7 +347,8 @@ I can follow every message as it is sent, with [`komrade radio listen`](../cli.m
   Whoever listens asks for everything after the last message that they have, whenever the newest is a later one.
 - **So there is one way to miss nothing**, whatever happened: a message that came before the stream opened, a stream that fell behind, a daemon that started again.
   A position is the number in the ID of a message, and messages are never taken away.
-- **An archive of before is seen by its newest message**, which is before the last one that was shown.
+- **An archive of before is seen by its newest message** as a stream opens or an answer comes: it is before the last one that was shown.
+  An earlier position in a stream that is open is one that an answer was faster than.
   One that was put back, and got as many new messages before it was listened to again, is not told from the one it replaced.
 - **It is for me alone.**
   An agent reads what was sent to it, and nothing of what others say: the operation answers a session `not-yours`, and the stream is refused.
@@ -361,6 +362,7 @@ I can follow every message as it is sent, with [`komrade radio listen`](../cli.m
   So a body cannot make a header, the end of a message or a line of mine.
 - **In a terminal a long line is broken at its width, and each part gets `> `.**
   A window that is made narrower afterwards breaks the lines again, and that is not prevented.
+  `komrade radio listen` breaks each message at the width that the window has as it comes, so only what stands there already is broken again.
   The parts of an emoji count one by one, because a terminal may draw each of them.
 - **A list has the subject on the line of its safehouse, with `> ` before it, cut to the room that is left.**
   So a long subject never reaches a line of its own, where it would look like one of komrade.

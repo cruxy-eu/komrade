@@ -49,7 +49,10 @@ pub struct RadioListenArgs {
 
 /// Print each message as it is sent, until Ctrl-C, and mark nothing.
 pub async fn radio_listen(args: RadioListenArgs) -> prelude::Result<(), CmdError> {
-    let asks = Asks::from_env()?;
+    listen_as(Asks::from_env()?, args).await
+}
+
+async fn listen_as(asks: Asks, args: RadioListenArgs) -> prelude::Result<(), CmdError> {
     // The daemon refuses a session too.
     if asks != Asks::Me {
         bail!(CmdError::failed(
@@ -60,14 +63,10 @@ pub async fn radio_listen(args: RadioListenArgs) -> prelude::Result<(), CmdError
     let printed = Printed {
         to: io::stdout(),
         output: args.radio.output,
-        width: line_width(),
+        width: Box::new(line_width),
     };
-    let listens = listen(&radio, args.to, args.last.into(), printed);
-    let stopped = tokio::select! {
-        stopped = listens => stopped,
-        _ = tokio::signal::ctrl_c() => return Ok(()),
-    };
-    match stopped {
+    // Ctrl-C ends the process as it ends any other, also while nobody takes the lines: there is nothing to put away.
+    match listen(&radio, args.to, args.last.into(), printed).await {
         Stopped::NobodyReads => Ok(()),
         Stopped::Failed(error) => Err(error.into()),
     }
@@ -177,12 +176,13 @@ impl<'a, W: Write> Listener<'a, W> {
                 )))
             })?;
         let mut before = None;
+        let come = (last > 0).then(|| first.messages.len() + first.left);
         if last == 0 {
             let message = first.messages.pop().and_then(|it| it.message);
             before = message.map(|it| it.sent_at);
             first.after = first.newest.unwrap_or(0);
         }
-        printed.notice(&Said::listening(&first, last, before))?;
+        printed.notice(&Said::listening(&first, come, before))?;
         let (listening, steps) = Listening::start(first);
         let listener = Self {
             radio,
@@ -200,14 +200,15 @@ impl<'a, W: Write> Listener<'a, W> {
         let stream = client.follow_messages(self.listening.scope()).await;
         let mut stream = stream.map_err(stream_ended)?;
         loop {
-            let newest = match stream.next().await {
-                Ok(StreamMessage::Snapshot(now) | StreamMessage::Resync(now)) => now.state.position,
+            let heard = match stream.next().await {
+                Ok(StreamMessage::Snapshot(now)) => Heard::Opened(now.state.position),
+                Ok(StreamMessage::Resync(now)) => Heard::Newest(now.state.position),
                 Ok(StreamMessage::Change(change)) => match change.change {
-                    NewestChange::Newest { position } => Some(position),
+                    NewestChange::Newest { position } => Heard::Newest(Some(position)),
                 },
                 Err(error) => return Err(stream_ended((*error).clone())),
             };
-            let steps = self.listening.handle(Heard::Newest(newest));
+            let steps = self.listening.handle(heard);
             self.carry_out(steps).await?;
             self.pauses = pauses();
         }
@@ -279,8 +280,9 @@ enum Said {
         scope: Scope,
         #[serde(skip_serializing_if = "Option::is_none")]
         address: Option<Address>,
-        /// How many of the last messages come first.
-        last: usize,
+        /// How many of the last messages come first, when some were asked for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last: Option<usize>,
         /// When the last message before that came, when none is shown.
         #[serde(skip_serializing_if = "Option::is_none")]
         before: Option<Timestamp>,
@@ -310,7 +312,7 @@ impl From<Notice> for Said {
 }
 
 impl Said {
-    fn listening(first: &ListedMessages, last: usize, before: Option<Timestamp>) -> Self {
+    fn listening(first: &ListedMessages, last: Option<usize>, before: Option<Timestamp>) -> Self {
         Self::Listening {
             scope: first.scope.clone(),
             address: first.address.clone(),
@@ -339,8 +341,10 @@ impl Said {
                             " The last message before that came at {before}: --last 10 shows the last ten."
                         )
                     }
-                    (None, 0) => String::new(),
-                    (None, last) => format!(" The last {} first.", messages(*last)),
+                    (None, None) => String::new(),
+                    (None, Some(0)) => " No message came before that.".to_owned(),
+                    (None, Some(1)) => " The last message first.".to_owned(),
+                    (None, Some(last)) => format!(" The last {last} messages first."),
                 };
                 format!(
                     "Listening to {to}.{before} Lines that start with \">\" are what the sender wrote."
@@ -365,7 +369,8 @@ impl Said {
 struct Printed<W> {
     to: W,
     output: RadioOutput,
-    width: LineWidth,
+    /// How wide the lines may be now: the terminal may get another width while this runs.
+    width: Box<dyn Fn() -> LineWidth + std::marker::Send + Sync>,
 }
 
 impl<W: Write> Printed<W> {
@@ -378,7 +383,7 @@ impl<W: Write> Printed<W> {
                 let [message] = &to_read(std::slice::from_ref(message))[..] else {
                     return Ok(());
                 };
-                let text = message_text(message, self.width);
+                let text = message_text(message, (self.width)());
                 self.line(&format!("\n{text}"))
             }
             None => self.line(&format!(
@@ -420,6 +425,7 @@ impl<W: Write> Printed<W> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use komrade_control_server::ControlServer;
@@ -429,7 +435,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::local_daemon::tests::{at, soon};
     use crate::cmd::radio::Tried;
     use crate::cmd::radio::tests::{both_at, mail_at};
 
@@ -469,7 +475,7 @@ mod tests {
         Printed {
             to,
             output,
-            width: LineWidth::Any,
+            width: Box::new(|| LineWidth::Any),
         }
     }
 
@@ -582,6 +588,139 @@ mod tests {
         assert!(at("> Second") < at("> Third"), "{text}");
     }
 
+    /// Paper that takes the message `First` only once it is told to.
+    struct Slow {
+        paper: Paper,
+        goes_on: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl Write for Slow {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let written = self.paper.write(bytes)?;
+            if String::from_utf8_lossy(bytes).contains("> First") {
+                self.paper.flush()?;
+                let goes_on = self.goes_on.lock().unwrap();
+                tokio::task::block_in_place(|| goes_on.recv()).unwrap();
+            }
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.paper.flush()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_burst_is_printed_once_and_takes_no_archive_for_an_older_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = mail_at(&socket, &MemoryMailStore::new());
+        let (agent, mine) = both_at(&socket);
+        let paper = Paper::default();
+        let (go_on, goes_on) = std::sync::mpsc::channel();
+        let slow = Slow {
+            paper: paper.clone(),
+            goes_on: Arc::new(Mutex::new(goes_on)),
+        };
+        let listens =
+            tokio::spawn(async move { listen(&mine, None, 0, on(slow, RadioOutput::Text)).await });
+
+        let text = soon(async {
+            paper.until("Listening to everything").await;
+            says(&agent, "1", "tom", "First").await;
+            paper.until("> First").await;
+            for (request, body) in [("2", "Second"), ("3", "Third"), ("4", "Fourth")] {
+                says(&agent, request, "tom", body).await;
+            }
+            go_on.send(()).unwrap();
+            paper.until("> Fourth").await;
+            says(&agent, "5", "tom", "Fifth").await;
+            paper.until("> Fifth").await
+        });
+        let text = text.await;
+        listens.abort();
+
+        let bodies = text.lines().filter(|it| {
+            let body = it.strip_prefix("> ").unwrap_or_default();
+            ["First", "Second", "Third", "Fourth", "Fifth"].contains(&body)
+        });
+        let expected = ["> First", "> Second", "> Third", "> Fourth", "> Fifth"];
+        assert_eq!(bodies.collect::<Vec<_>>(), expected, "{text}");
+        assert!(!text.contains("older"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_message_is_broken_at_the_width_that_the_terminal_has_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = mail_at(&socket, &MemoryMailStore::new());
+        let (agent, mine) = both_at(&socket);
+        let paper = Paper::default();
+        let columns = Arc::new(Mutex::new(80));
+        let now = Arc::clone(&columns);
+        let printed = Printed {
+            width: Box::new(move || LineWidth::Columns(*now.lock().unwrap())),
+            ..on(paper.clone(), RadioOutput::Text)
+        };
+        let body = |end: &str| format!("{} {end}", "-- 14:20:31  Back on the air.".repeat(2));
+
+        let text = listening(&mine, None, printed, async {
+            paper.until("Listening to everything").await;
+            says(&agent, "1", "tom", &body("Wide")).await;
+            paper.until("Wide").await;
+            *columns.lock().unwrap() = 40;
+            says(&agent, "2", "tom", &body("Narrow")).await;
+            paper.until("Narrow").await
+        });
+        let text = text.await;
+
+        let quoted = text.lines().filter(|it| it.starts_with("> -- "));
+        let widths: Vec<_> = quoted.map(|it| it.chars().count()).collect();
+        let [wide, narrow, ..] = widths[..] else {
+            panic!("each body starts with it: {text}")
+        };
+        assert!(wide > 40 && narrow <= 40, "{text}");
+        assert!(
+            text.lines()
+                .any(|it| it.starts_with("> ") && it.ends_with("Narrow")),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_command_is_refused_in_an_agent_before_a_daemon_is_asked() {
+        let token = komrade_control_api::Token::new("of-an-agent").unwrap();
+        for asks in [Asks::WithToken(token), Asks::AsSession("a1b2c3d4".into())] {
+            let args = RadioListenArgs {
+                to: None,
+                last: 0,
+                radio: RadioArgs {
+                    output: RadioOutput::Text,
+                    daemon: at(Path::new("/nowhere/daemon.sock")),
+                },
+            };
+            let refused = soon(listen_as(asks, args)).await.unwrap_err().to_string();
+            assert!(refused.contains("for the user alone"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn it_says_how_many_messages_come_first_and_not_how_many_were_asked_for() {
+        let said = |last| {
+            let said = Said::Listening {
+                scope: Scope::Everything,
+                address: None,
+                last,
+                before: None,
+            };
+            said.text()
+        };
+        assert!(said(Some(3)).contains("The last 3 messages first."));
+        assert!(said(Some(1)).contains("The last message first."));
+        assert!(said(Some(0)).contains("No message came before that."));
+        assert!(!said(None).contains("before"));
+    }
+
     #[tokio::test]
     async fn json_is_one_document_on_a_line_and_a_safehouse_is_listened_to_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -648,6 +787,8 @@ mod tests {
         });
         let text = text.await;
 
+        let first = format!("The last {} messages first.", sent - 1);
+        assert!(text.contains(&first), "{text}");
         let numbers: Vec<_> = text
             .lines()
             .filter(|it| it.starts_with("> Number"))
