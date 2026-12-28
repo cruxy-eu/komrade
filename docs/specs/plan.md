@@ -369,13 +369,17 @@ Built so far, of the picker, in place of `komrade-session-picker`:
 - `m` says that merging is not there, until [step 26](#26-merging-through-a-forge).
 - The overview is gone, with its routes, the cache of pull requests over `gh`, and what only it and the picker used in `komrade_machine`.
 
-Built so far, of the CLI of workspaces:
+Built so far, of the CLI of workspaces and sessions:
 
 - [`komrade workspace start`](cli.md#workspaces), and `komrade start` for short, over `propose-workspace` and `start-workspace`.
   It starts the best of what was proposed, and nothing when that is no new workspace.
   Its first session is a terminal: `--agent` and `--model` come with [step B1](#b1-hooks-and-status), and `--label` with labels on machines.
 - `komrade start` made an issue of the old factory, with a `--description`, and no command does that any more.
   Nothing in the workspace uses `komrade-api-client` since.
+- `komrade workspace show` and `open`.
+  `komrade workspace rename` waits for an operation that changes the title of a workspace, which the daemon does not have.
+- [`komrade session end`, `rename` and `read`](cli.md#sessions), `komrade attach`, which reaches this machine alone until [step F6](#f6-attach-from-anywhere), and `komrade pick`.
+  `komrade session open`, `rm` and `pick` stay as they were.
 
 Built so far, of the inbox:
 

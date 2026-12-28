@@ -8,7 +8,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
 use komrade_machine::prelude::*;
-use komrade_review_client::ReviewClient;
+use komrade_review_client::{Inbox, Review, ReviewClient};
 use komrade_sessions_client::{SessionList, SessionsClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
@@ -145,6 +145,12 @@ impl ControlPlane {
     pub async fn tree(&self) -> Result<Tree, CmdError> {
         let tree = self.workspaces().tree().await;
         tree.map_err(|error| self.unread(&error).into())
+    }
+
+    /// The inbox, as it is now. Review asks the forges when somebody begins to follow it, and what they say comes later.
+    pub async fn inbox(&self) -> Result<Inbox, CmdError> {
+        let inbox = self.control.snapshot::<Review>().await;
+        inbox.map_err(|error| self.unread(&error).into())
     }
 
     /// Why the daemon gave no answer of its own, in words.

@@ -39,7 +39,17 @@ komrade session start --switch
 komrade session open login-bug
 
 # Pick a session or worktree to open, or start one, from a terminal UI
+# (`komrade pick` for short)
 komrade session pick
+
+# Show a workspace, or go to the session of it that was started last
+komrade workspace show login-bug
+komrade workspace open login-bug
+
+# Rename a session, print what is on its screen, or end it and keep its worktree
+komrade session rename terminal@login-bug claude
+komrade session read claude@login-bug --lines 20
+komrade session end claude@login-bug
 
 # Run the daemon as a service that starts at login (launchd on macOS, a
 # systemd user unit on Linux). The picker, HQ and most commands need it

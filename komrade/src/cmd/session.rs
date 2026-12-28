@@ -1,0 +1,349 @@
+//! `komrade session end`, `rename` and `read`: one operation each, on a session that I name.
+
+use std::io::IsTerminal;
+use std::path::Path;
+
+use clap::Args;
+use komrade_machine::prelude::*;
+use komrade_sessions_client::{
+    EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, TerminalName,
+};
+
+use crate::cmd::CmdError;
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::sessions::{Named, address, here, named};
+use crate::cmd::tmux::Here;
+use crate::prompt;
+
+/// Which session a command is about.
+#[derive(Args)]
+pub struct SessionArg {
+    /// The session: its address, as `claude@kp/authz`, `claude@authz` or `claude@.`, its ID, the name of one in no
+    /// workspace, or its directory, its branch or a word of its prompt
+    pub session: String,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Arguments for `komrade session end`.
+#[derive(Args)]
+pub struct SessionEndArgs {
+    #[command(flatten)]
+    pub session: SessionArg,
+}
+
+/// Arguments for `komrade session rename`.
+#[derive(Args)]
+pub struct SessionRenameArgs {
+    #[command(flatten)]
+    pub session: SessionArg,
+
+    /// What to call it in its workspace, or on this machine
+    pub name: SessionName,
+}
+
+/// Arguments for `komrade session read`.
+#[derive(Args)]
+pub struct SessionReadArgs {
+    #[command(flatten)]
+    pub session: SessionArg,
+
+    /// Only this many lines, the last ones [default: the whole screen]
+    #[arg(long)]
+    pub lines: Option<usize>,
+}
+
+/// End a session, and leave its directory.
+pub async fn session_end(args: SessionEndArgs) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(args.session.daemon)?;
+    let agree: Option<Agree> = std::io::stdin().is_terminal().then_some(&prompt::confirm);
+    end(&daemon, &args.session.session, &here()?, agree).await
+}
+
+/// Asks a question, and says whether the answer was yes.
+type Agree<'a> = &'a dyn Fn(&str) -> bool;
+
+/// Ends the session that `query` means in `here`. There is no `agree` where nobody can be asked.
+async fn end(
+    daemon: &ControlPlane,
+    query: &str,
+    here: &Path,
+    agree: Option<Agree<'_>>,
+) -> Result<(), CmdError> {
+    let session = match named(daemon, query, here).await? {
+        Named::Exactly(session) => session,
+        // What runs in it is lost, so a guess is asked about first.
+        Named::Loosely(session) => {
+            let address = address(&session);
+            let Some(agree) = agree else {
+                bail!(CmdError::failed(format!(
+                    "`{query}` means `{address}`: name it so, as there is no terminal to ask in."
+                )));
+            };
+            if !agree(&format!("`{query}` is `{address}`. Is it to end?")) {
+                println!("Aborted.");
+                return Ok(());
+            }
+            session
+        }
+    };
+    let caller = Here::find().map(|here| here.of_sessions()).transpose()?;
+    let ended = daemon
+        .sessions()
+        .end_session(EndSession {
+            id: session.id,
+            caller,
+        })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    match ended {
+        Ok(ended) => println!(
+            "Ended `{}`. Its directory stays: {}",
+            address(&ended),
+            ended.directory.display()
+        ),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
+    Ok(())
+}
+
+/// Give a session another name.
+pub async fn session_rename(args: SessionRenameArgs) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(args.session.daemon)?;
+    let session = named(&daemon, &args.session.session, &here()?)
+        .await?
+        .session();
+    let renamed = daemon
+        .sessions()
+        .rename_session(RenameSession {
+            id: session.id.clone(),
+            name: args.name,
+        })
+        .await
+        .map_err(|error| daemon.unsent(&error))?;
+    match renamed {
+        Ok(renamed) => println!(
+            "`{}` is `{}` now, in the tmux session `{}`.",
+            address(&session),
+            address(&renamed),
+            renamed.terminal
+        ),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
+    Ok(())
+}
+
+/// Print what is on the screen of a session.
+pub async fn session_read(args: SessionReadArgs) -> Result<(), CmdError> {
+    let daemon = ControlPlane::at(args.session.daemon)?;
+    let session = named(&daemon, &args.session.session, &here()?)
+        .await?
+        .session();
+    let terminal = TerminalName::new(session.terminal.as_str())
+        .or_raise(|| CmdError::failed("The tmux session of the session has no usable name"))?;
+    let read = daemon
+        .sessions()
+        .read_terminal(ReadTerminal { terminal })
+        .await
+        .map_err(|error| daemon.unread_answer(&error))?;
+    match read {
+        Ok(screen) => {
+            for line in last_lines(&screen.text, args.lines) {
+                println!("{line}");
+            }
+        }
+        Err(ReadTerminalError::UnknownTerminal) => bail!(CmdError::failed(format!(
+            "`{}` does not run, so there is nothing on its screen. `komrade session open` starts it again.",
+            address(&session)
+        ))),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
+    Ok(())
+}
+
+/// The last `count` lines of `screen`, or all of them, without the empty ones below the last that says something.
+fn last_lines(screen: &str, count: Option<usize>) -> Vec<&str> {
+    let lines: Vec<&str> = screen.trim_end().lines().collect();
+    let skipped = count.map_or(0, |count| lines.len().saturating_sub(count));
+    lines[skipped..].to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use komrade_fleet_client::{Directory, Project};
+    use komrade_sessions_client::{Place, Session};
+
+    use super::*;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, empty_fleet, session_in};
+    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+
+    fn daemon() -> ScriptedDaemon {
+        let workspace = "kp/login".parse().unwrap();
+        ScriptedDaemon::start(session_in(Place::Workspace { workspace }), [], [])
+    }
+
+    fn of(daemon: &ScriptedDaemon, session: &str) -> SessionArg {
+        SessionArg {
+            session: session.to_owned(),
+            daemon: daemon.socket(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_ends_alone_and_its_worktree_stays() {
+        let daemon = daemon();
+        let session = of(&daemon, "login@kp/login");
+
+        let ended = soon(session_end(SessionEndArgs { session })).await;
+
+        assert!(ended.is_ok(), "{ended:?}");
+        assert_eq!(daemon.asked(), ["end `a1b2c3d4`"]);
+    }
+
+    /// Two workspaces called `main`, one of them in the project `kp` at `/git/kp`, and the free session `a`. The IDs of
+    /// two of the sessions start with an `a`.
+    fn daemon_with_several() -> ScriptedDaemon {
+        let of = |id: &str, name: &str, place: Place| Session {
+            id: id.into(),
+            name: name.to_owned(),
+            directory: format!("/git/{id}").into(),
+            branch: None,
+            ..session_in(place)
+        };
+        let in_workspace = |id: &str, workspace: &str| {
+            let workspace = workspace.parse().unwrap();
+            of(id, "claude", Place::Workspace { workspace })
+        };
+        ScriptedDaemon::with(Scripted {
+            session: in_workspace("a1b2c3d4", "kp/main"),
+            others: vec![
+                in_workspace("b1b2c3d4", "web/main"),
+                in_workspace("c1b2c3d4", "kp/authz"),
+                of("d1b2c3d4", "a", Place::Free),
+            ],
+            fleet: Directory {
+                projects: vec![Project {
+                    name: "kp".parse().unwrap(),
+                    factory: "acme".parse().unwrap(),
+                    aliases: vec![],
+                    repositories: vec![],
+                    default_repositories: vec![],
+                    codes: Default::default(),
+                    directory: Some("/git/kp".into()),
+                }],
+                ..empty_fleet()
+            },
+            tree: tree_of(vec![workspace("kp/main"), workspace("kp/authz")]),
+            ..Scripted::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn the_session_that_ends_is_the_one_that_was_named_and_nobody_is_asked() {
+        let never = |question: &str| -> bool { panic!("asked: {question}") };
+        for (query, here, ended) in [
+            ("a", "/", "end `d1b2c3d4`"),
+            ("a1b2c3d4", "/", "end `a1b2c3d4`"),
+            ("claude@web/main", "/", "end `b1b2c3d4`"),
+            ("claude@authz", "/", "end `c1b2c3d4`"),
+            ("claude@.", "/git/kp/authz/src", "end `c1b2c3d4`"),
+        ] {
+            let daemon = daemon_with_several();
+
+            let done = soon(end(&daemon.plane, query, Path::new(here), Some(&never))).await;
+
+            assert!(done.is_ok(), "{query}: {done:?}");
+            assert_eq!(daemon.asked(), [ended], "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_was_named_loosely_ends_only_when_i_agree() {
+        for (query, here, meant, ended) in [
+            ("a1b2", "/", "claude@kp/main", "end `a1b2c3d4`"),
+            (
+                "claude@main",
+                "/git/kp/authz",
+                "claude@kp/main",
+                "end `a1b2c3d4`",
+            ),
+        ] {
+            let daemon = daemon_with_several();
+            let here = Path::new(here);
+            let question = RefCell::new(String::new());
+            let answers = |yes: bool| {
+                let question = &question;
+                move |asked: &str| {
+                    question.replace(asked.to_owned());
+                    yes
+                }
+            };
+
+            let nobody = soon(end(&daemon.plane, query, here, None)).await;
+            let refused = soon(end(&daemon.plane, query, here, Some(&answers(false)))).await;
+            let before = daemon.asked();
+            let agreed = soon(end(&daemon.plane, query, here, Some(&answers(true)))).await;
+
+            let said = nobody.unwrap_err().to_string();
+            assert!(said.contains(&format!("means `{meant}`")), "{said}");
+            assert!(refused.is_ok() && agreed.is_ok(), "{refused:?} {agreed:?}");
+            assert!(before.is_empty(), "{before:?}");
+            assert!(question.borrow().contains(meant), "{question:?}");
+            assert_eq!(daemon.asked(), [ended]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_short_address_of_several_is_refused_outside_their_projects() {
+        let daemon = daemon_with_several();
+        let agree = |_: &str| true;
+
+        let done = soon(end(
+            &daemon.plane,
+            "claude@main",
+            Path::new("/"),
+            Some(&agree),
+        ))
+        .await;
+
+        let said = done.unwrap_err().to_string();
+        assert!(said.starts_with("Several workspaces have"), "{said}");
+        assert!(daemon.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_is_renamed_and_read_by_its_short_address() {
+        let daemon = daemon();
+
+        let renamed = soon(session_rename(SessionRenameArgs {
+            session: of(&daemon, "login@login"),
+            name: "claude".parse().unwrap(),
+        }))
+        .await;
+        let read = soon(session_read(SessionReadArgs {
+            session: of(&daemon, "login@login"),
+            lines: None,
+        }))
+        .await;
+
+        assert!(renamed.is_ok() && read.is_ok(), "{renamed:?} {read:?}");
+        assert_eq!(
+            daemon.asked(),
+            ["rename `a1b2c3d4` to `claude`", "read `login`"]
+        );
+    }
+
+    #[test]
+    fn the_last_lines_are_those_that_say_something() {
+        let screen = "one\n\ntwo\nthree\n\n\n";
+
+        assert_eq!(last_lines(screen, None), ["one", "", "two", "three"]);
+        assert_eq!(last_lines(screen, Some(2)), ["two", "three"]);
+        assert_eq!(last_lines(screen, Some(9)), ["one", "", "two", "three"]);
+        assert!(last_lines("\n\n", Some(2)).is_empty());
+    }
+}

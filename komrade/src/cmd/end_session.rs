@@ -214,8 +214,8 @@ mod tests {
             ]
         );
     }
-    const ASKED: &str = "end the session and its worktree, losing 0";
-    const AGREED: &str = "end the session and its worktree, losing 2";
+    const ASKED: &str = "end `a1b2c3d4` and its worktree, losing 0";
+    const AGREED: &str = "end `a1b2c3d4` and its worktree, losing 2";
 
     async fn ended(daemon: &ScriptedDaemon, when: WhenWorkIsLost) -> Result<Outcome, CmdError> {
         let session = session_in(Place::Free);
@@ -276,6 +276,6 @@ mod tests {
             matches!(&outcome, Ok(Outcome::WorktreeStays { reason }) if reason == "somebody locked it"),
             "{outcome:?}"
         );
-        assert_eq!(forced.asked(), [ASKED, "end the session"]);
+        assert_eq!(forced.asked(), [ASKED, "end `a1b2c3d4`"]);
     }
 }

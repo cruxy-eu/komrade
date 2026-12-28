@@ -15,7 +15,7 @@ Three kinds of user type them: me, a script, and an agent in a session.
 | A factory | Its name or an alias. No address names one. | `acme` |
 | A project | Its name or an alias. | `komrade`, `platform` |
 | A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection` |
-| A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
+| A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Any: its ID, or the 8 characters of it that komrade prints. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
 | A machine | Its name. Only where a machine is the subject. | `minipc` |
@@ -75,8 +75,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade workspace start [<project>[/<folder>]] <prompt>... [--name <n>] [--repo <r>]... [--base <branch>] [--parent <workspace>] [--on <machine> \| --label <l>] [--agent <cli> \| --terminal] [--model <m>]` | Makes a workspace from a prompt: a name, a branch, a worktree for each repository, and a first session. The repositories are the [default set](domains/workspaces.md#the-default-set) of the project unless `--repo` names others. The project and the folder are those of the directory I am in when none is named. It is placed anywhere unless `--on` or `--label` says otherwise. `--parent` stacks it on another workspace. |
 | `komrade workspace adopt [<path>] [--name <n>]` | Takes a worktree I made by hand, the one around the path, or around the directory I am in, as a workspace of the project whose directory it is below. It prints the address, the directory and the branch of the workspace. Its name is made from its directory unless `--name` says one; a name that is taken is refused. |
 | `komrade workspace add-repo <workspace> <repo>` | Adds [another repository](domains/workspaces.md#adding-a-repository) of its project to a workspace, on the branch of the workspace: `komrade workspace add-repo . widgets`. The repository is named by its name, with its owner, by its [code](domains/workspaces.md#a-code-for-a-repository), or in full. A word that is the code of one and the name of another is refused, with both. An agent uses it for its own workspace. It is refused when the directory of the workspace is a worktree itself. |
-| `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. |
-| `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. |
+| `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. Outside tmux it attaches. The last is the one that was started last, one that runs before one that does not: komrade does not know which one I used last. |
+| `komrade workspace rename <workspace> --title <t>` | Changes what it is shown as. Its name stays. *Not built yet*: the daemon has no operation for it. |
 | `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
 | `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
 | `komrade workspace forget <workspace>` | Drops the record of a workspace that [cannot be read](domains/workspaces.md#a-record-that-cannot-be-read), by its address. Nothing on a disk changes. |
@@ -97,6 +97,8 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 - *Not built yet*: `--agent`, `--model` and `--terminal`, which come with [step B1](plan.md#b1-hooks-and-status), and `--label`.
   Until then the first session is a terminal.
 
+- **`show` reads the pull requests from the inbox**, and says so when a forge has said nothing yet, or cannot be asked.
+  Review asks the forges when somebody begins to look, so a second try a moment later may say more.
 - **`archive` and `rm` first ask komrade to end the workspace with no consent.**
   When work would be lost, or a worktree was not found, komrade answers with each of them, and nothing is removed.
 - **Then they show what would be lost and what was not found, and ask me.**
@@ -119,7 +121,15 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
 | `komrade session rename <session> <name>` | Renames it. |
 | `komrade session end <session>` | Ends it. Its workspace, or its directory, stays. |
-| `komrade session read <session> [--lines <n>]` | Prints what is on its screen. |
+| `komrade session read <session> [--lines <n>]` | Prints what is on its screen, or the last lines of that. |
+
+- **`session end` asks first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal it is refused.
+  By its address, its ID or the name of a free one, it ends at once.
+- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and `session end` asks first then too.
+  `session rm` does not look where I am, and refuses.
+- **`attach` does what `session open` does**, until the sessions of other machines can be reached, in [step F6](plan.md#f6-attach-from-anywhere).
+- **`pick` and `session pick` are one command**, and `--new` opens it on the dialog that starts a session for now.
+- *Not built yet*: leaving the session out inside a session.
 
 ## The Walkie Talkie
 

@@ -10,9 +10,9 @@ use komrade_control_server::{
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_sessions_api::{
-    EndSession, EndSessionError, EndSessionWithWorktree, Place, Session, SessionList,
-    SessionListChange, Sessions, SessionsOperation, StartSession, TerminalState, Timestamp,
-    WorkToLose,
+    EndSession, EndSessionError, EndSessionWithWorktree, Place, ReadTerminal, RenameSession,
+    Screen, Session, SessionId, SessionList, SessionListChange, Sessions, SessionsOperation,
+    StartSession, TerminalState, Timestamp, WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
@@ -20,8 +20,8 @@ use komrade_workspaces_api::{
 };
 use tokio::net::UnixListener;
 
-use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::local_daemon::tests::at;
+use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 
 /// The session of the daemon, which lives in `place`, in a worktree that was made for it.
 pub fn session_in(place: Place) -> Session {
@@ -63,6 +63,8 @@ pub fn empty_fleet() -> Directory {
 /// What a daemon has, and what it answers to whoever starts a workspace.
 pub struct Scripted {
     pub session: Session,
+    /// The sessions next to that one.
+    pub others: Vec<Session>,
     pub fleet: Directory,
     pub tree: Tree,
     pub proposed: Result<Proposals, StartWorkspaceError>,
@@ -83,12 +85,19 @@ impl Default for Scripted {
     fn default() -> Self {
         Self {
             session: session_in(Place::Free),
+            others: Vec::new(),
             fleet: empty_fleet(),
             tree: Tree::default(),
             proposed: Ok(Proposals::default()),
             started: None,
             terminals: Terminals::Start,
         }
+    }
+}
+
+impl Scripted {
+    fn sessions(&self) -> impl Iterator<Item = &Session> {
+        std::iter::once(&self.session).chain(&self.others)
     }
 }
 
@@ -113,6 +122,10 @@ impl FeatureServer for ScriptedSessions {
 
     async fn carry_out(&self, operation: SessionsOperation) -> Reply {
         let session = self.0.has.session.clone();
+        let of = |id: &SessionId| {
+            let found = self.0.has.sessions().find(|it| it.id == *id);
+            found.expect("a session of the script").clone()
+        };
         match operation {
             SessionsOperation::StartSession(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
@@ -121,14 +134,27 @@ impl FeatureServer for ScriptedSessions {
                     Terminals::Unavailable => Reply::unavailable(),
                 }
             }
-            SessionsOperation::EndSession(_) => {
-                self.0.ask("end the session");
-                Reply::of::<EndSession>(Ok(session))
+            SessionsOperation::RenameSession(rename) => {
+                self.0
+                    .ask(format!("rename `{}` to `{}`", rename.id, rename.name));
+                Reply::of::<RenameSession>(Ok(Session {
+                    name: rename.name.to_string(),
+                    ..of(&rename.id)
+                }))
+            }
+            SessionsOperation::ReadTerminal(read) => {
+                self.0.ask(format!("read `{}`", read.terminal.as_str()));
+                let text = "one\ntwo\nthree\n\n".to_owned();
+                Reply::of::<ReadTerminal>(Ok(Screen { text }))
+            }
+            SessionsOperation::EndSession(end) => {
+                self.0.ask(format!("end `{}`", end.id));
+                Reply::of::<EndSession>(Ok(of(&end.id)))
             }
             SessionsOperation::EndSessionWithWorktree(end) => {
                 let lose = end.lose.map_or(0, |lose| lose.uncommitted);
                 self.0
-                    .ask(format!("end the session and its worktree, losing {lose}"));
+                    .ask(format!("end `{}` and its worktree, losing {lose}", end.id));
                 let answer = self.0.with_worktree.lock().unwrap().pop_front();
                 Reply::of::<EndSessionWithWorktree>(
                     answer.expect("an answer in the script").map(|()| session),
@@ -143,7 +169,7 @@ impl FeatureServer for ScriptedSessions {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
             state: SessionList {
-                sessions: vec![self.0.has.session.clone()],
+                sessions: self.0.has.sessions().cloned().collect(),
                 terminals: Vec::new(),
             },
         })
@@ -226,7 +252,7 @@ pub struct ScriptedDaemon {
     pub plane: ControlPlane,
     script: Arc<Script>,
     _server: ControlServer,
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
 }
 
 impl ScriptedDaemon {
@@ -274,8 +300,13 @@ impl ScriptedDaemon {
             plane: ControlPlane::at(at(&socket)).unwrap(),
             script,
             _server: ControlServer::start(served, UnixListener::bind(&socket).unwrap()),
-            _directory: directory,
+            directory,
         }
+    }
+
+    /// Where it listens, for a command that is run whole.
+    pub fn socket(&self) -> SocketArgs {
+        at(&self.directory.path().join("daemon.sock"))
     }
 
     /// What it was asked to do, in order.
