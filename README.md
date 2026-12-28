@@ -6,7 +6,15 @@ Git worktree manager with smart branch naming and tmux integration.
 
 ```bash
 cargo install --path komrade
+
+# macOS: komrade HQ, the desktop app, which `komrade hq` opens
+cargo install --path komrade_hq
 ```
+
+A release has an archive for each system, with `komrade` in it, and `komrade_hq` in the two for macOS.
+Put both in one directory on your `PATH`: `komrade hq` opens the `komrade_hq` next to it.
+The binaries are not signed or notarised by Apple, so macOS refuses them when a browser downloaded the archive.
+`xattr -d com.apple.quarantine komrade komrade_hq` lets them run.
 
 ## Usage
 
@@ -60,6 +68,9 @@ komrade daemon install
 
 # Stop the service and remove it
 komrade daemon uninstall
+
+# macOS: open komrade HQ, the desktop app (needs `komrade_hq` next to `komrade`)
+komrade hq
 
 # macOS: show in the menu bar whether the daemon is active, idle or not
 # running, from login on (needs `cargo install --path komrade_menubar`).

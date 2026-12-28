@@ -151,12 +151,12 @@ Delivers:
 
 - A release workflow, after the one of `tomverelst/jot`: a tag `v<version>` on `main` starts it.
   A gate checks that the tag is the version of the Cargo workspace, that the commit is on `main`, and that CI passed on it.
-  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, [the checks of komrade HQ](architecture/crates.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
+  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` for macOS, [the checks of komrade HQ](architecture/crates.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
   A manual run is a dry run: it checks the gate without stopping, runs `cargo-deny`, builds and checks komrade HQ, and publishes nothing.
 - `just version` and `just release-gate`, which the workflow runs, and the workflow declared in `xtask` as one that is no check.
 - `v0.1.0`: komrade as it is today, as the first release.
 
-`komrade_hq` joins the release in [step A6](#a6-the-clients), and the menu bar item when it can be built on a runner.
+`komrade_hq` joined the release in [step A6](#a6-the-clients), and the menu bar item is in no archive yet.
 
 Depends on: nothing.
 
@@ -381,6 +381,8 @@ Built so far, of the CLI of workspaces and sessions:
   `komrade workspace list` shows a title that is not the name; HQ and the picker show the name.
 - [`komrade session end`, `rename` and `read`](cli.md#sessions), `komrade attach`, which reaches this machine alone until [step F6](#f6-attach-from-anywhere), and `komrade pick`.
   `komrade session open`, `rm` and `pick` stay as they were.
+- [`komrade hq`](cli.md#the-daemon-and-its-clients), and `komrade_hq` in the archives of a release for macOS.
+  It is a plain binary, with no signature or notarisation by Apple.
 
 Built so far, of the inbox:
 

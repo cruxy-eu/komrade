@@ -5,7 +5,7 @@ name: Release
 #   gate     `just release-gate`: the tag is `v<version>` of the workspace, the commit is on `main`, and the latest
 #            `CI` check run on it concluded `success`
 #   deny     `just deny`, cargo-deny (an advisory can appear after CI ran)
-#   build    `komrade` for each target, from the tagged commit with the toolchain that rust-toolchain.toml pins, on a
+#   build    `komrade` for each target, with `komrade_hq` next to it for macOS, from the tagged commit with the toolchain that rust-toolchain.toml pins, on a
 #            runner of its own system; `komrade-<target>.tar.gz`
 #   hq       `just hq-checks` on the tagged commit: `CI` may have passed without it, see the job `hq` of ci.yml
 #   package  SHA256SUMS over the archives, in a job with no permissions
@@ -88,13 +88,13 @@ jobs:
   # Every target builds on a runner of its own system: the x86_64 macOS build is a target added on the arm64 runner
   # (Apple's linker covers both), and the Linux builds run on Ubuntu 22.04, so the binaries need glibc 2.35 and
   # OpenSSL 3, not what the newest runner has.
-  # `komrade` alone: `komrade_hq` and `komrade_menubar` join when they can be built on a runner, and the console that
-  # the feature `embed-console` embeds is being removed.
+  # `komrade_hq` is for macOS alone, and is built without its feature `screenshot`. `komrade_menubar` is in no archive yet.
   build:
     name: Build (${{ matrix.target }})
     needs: gate
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # The app and what draws its window take much longer than `komrade` alone.
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
@@ -102,13 +102,19 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-latest
+            binaries: komrade komrade_hq
           - target: x86_64-apple-darwin
             runner: macos-latest
+            binaries: komrade komrade_hq
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
+            binaries: komrade
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
+            binaries: komrade
     env:
+      # Each is a package with one binary of the same name.
+      BINARIES: ${{ matrix.binaries }}
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
@@ -131,22 +137,32 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
-      - run: cargo build --release --locked --package komrade --bin komrade --target "$TARGET"
-      - name: The binary runs and reports the release version
-        # The x86_64 macOS binary runs on the arm64 runner through Rosetta.
+      # One build each, so that no binary gets the features that another one asks of a shared crate.
+      - name: Build
         run: |
-          reported="$("target/$TARGET/release/komrade" --version)"
-          echo "$reported"
-          if [ "$reported" != "komrade $VERSION" ]; then
-            echo "::error::expected \`komrade $VERSION\`, got \`$reported\`"
-            exit 1
-          fi
+          for binary in $BINARIES; do
+            cargo build --release --locked --package "$binary" --bin "$binary" --target "$TARGET"
+          done
+      - name: Each binary runs and reports the release version
+        # The x86_64 macOS binaries run on the arm64 runner through Rosetta. With `--version` the app opens no window.
+        run: |
+          for binary in $BINARIES; do
+            reported="$("target/$TARGET/release/$binary" --version)"
+            echo "$reported"
+            if [ "$reported" != "$binary $VERSION" ]; then
+              echo "::error::expected \`$binary $VERSION\`, got \`$reported\`"
+              exit 1
+            fi
+          done
       - name: Archive
         run: |
           # No version in the name, so `releases/latest/download/` links stay put.
           name="komrade-$TARGET"
           mkdir -p "dist/$name"
-          cp "target/$TARGET/release/komrade" README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
+          for binary in $BINARIES; do
+            cp "target/$TARGET/release/$binary" "dist/$name/"
+          done
+          cp README.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

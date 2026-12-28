@@ -206,7 +206,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 | `komrade daemon` | Runs the daemon. |
 | `komrade daemon install`, `komrade daemon uninstall` | Runs it as a service of my user, or stops doing so. |
 | `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
-| `komrade hq` | Opens komrade HQ, the app `komrade_hq`, on macOS. It says so when the app is not installed. |
+| `komrade hq` | Opens komrade HQ, the `komrade_hq` next to `komrade`, on macOS, and leaves it running: closing the terminal does not close it, and what it logs goes to `hq.log` in the data directory. It says so when the app is not installed, and how to get it. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
 | `komrade skill install [<agent-cli>]` | Puts komrade's skill where an agent CLI finds it, for agents I start by hand. |
 
