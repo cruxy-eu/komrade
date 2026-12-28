@@ -204,6 +204,25 @@ fn height_of(change: &ChangeState, number: u32, scrolled: f32) -> f32 {
     row_of(&files(change).code, number) as f32 * LINE - scrolled
 }
 
+/// [`PATCH`] after a push that puts two lines above line 9.
+fn with_two_lines_above() -> String {
+    PATCH
+        .replace("@@ -9,3 +9,3 @@\n", "@@ -9,3 +9,5 @@\n+one\n+two\n")
+        .replace("+30,3 @@", "+32,3 @@")
+}
+
+/// Selects the line `number` after the change of the file at `path`, and copies it.
+fn copy_line(change: &mut ChangeState, path: &str, number: u32) -> Vec<ChangeEvent> {
+    let at = CodePoint {
+        row: row_in(&files(change).code, path, number),
+        side: Side::Unified,
+        column: 0,
+    };
+    let press = Press::Line;
+    command(change, ChangeCommand::Press { at, press });
+    command(change, ChangeCommand::Copy)
+}
+
 fn toast(events: Vec<ChangeEvent>) -> Toast {
     match <[ChangeEvent; 1]>::try_from(events) {
         Ok([ChangeEvent::Say(toast)]) => toast,
@@ -477,9 +496,7 @@ fn the_line_that_i_clicked_stays_when_something_else_is_said_before_the_next_fra
 
 #[test]
 fn what_i_read_of_one_file_stays_after_a_push() {
-    let longer = PATCH
-        .replace("@@ -9,3 +9,3 @@\n", "@@ -9,3 +9,5 @@\n+one\n+two\n")
-        .replace("+30,3 @@", "+32,3 @@");
+    let longer = with_two_lines_above();
     let mut change = one_file();
     let diff = drawn(&change);
     let start = row_of(&diff, 30) as f32 * LINE;
@@ -602,4 +619,78 @@ fn a_file_that_i_opened_long_ago_is_read_again_when_i_come_back() {
     assert_eq!(extent(&change), Extent::Changes, "its text is on its way");
     reads(&mut change, 0);
     assert_eq!(extent(&change), Extent::Whole);
+}
+
+#[test]
+fn a_replaced_line_at_the_top_stays_there_in_two_columns() {
+    // The other hunk removes a line that nothing replaces.
+    let patch = PATCH.replace(
+        "@@ -30,2 +30,3 @@ section\n line 30\n+line 31\n",
+        "@@ -30,3 +30,2 @@ section\n line 30\n-line gone\n",
+    );
+    assert_ne!(patch, PATCH);
+    let mut change = one_file();
+    says(&mut change, message(&patch, "1111"));
+    let diff = drawn(&change);
+    // The removed line stands above the one that replaced it.
+    let start = (row_of(&diff, 10) - 1) as f32 * LINE;
+
+    let style = DiffStyle::Split;
+    command(&mut change, ChangeCommand::LayOut { style });
+
+    let now = scrolled(&change, &diff, start);
+    assert_eq!(height_of(&change, 10, now), 0.);
+}
+
+#[test]
+fn a_push_that_closes_a_file_ends_what_i_selected_of_it() {
+    for scope in [DiffScope::OneFile, DiffScope::AllFiles] {
+        let mut change = showing(scope, DiffStyle::Unified);
+        open_by(&mut change, ChangeCommand::ToggleWhole);
+        let text = "line 20".to_owned();
+        assert_eq!(
+            copy_line(&mut change, NOTES, 20),
+            [ChangeEvent::Copied { text }]
+        );
+
+        says(&mut change, message(PATCH, "2222"));
+
+        assert_eq!(files(&change).selection, None, "{scope:?}");
+        assert_eq!(command(&mut change, ChangeCommand::Copy), []);
+    }
+}
+
+#[test]
+fn a_push_that_closes_a_file_and_moves_its_lines_stays_at_the_line_and_not_at_its_number() {
+    for scope in [DiffScope::OneFile, DiffScope::AllFiles] {
+        let mut change = showing(scope, DiffStyle::Unified);
+        open_by(&mut change, ChangeCommand::ToggleWhole);
+        let whole = drawn(&change);
+        let hidden = match scope {
+            DiffScope::OneFile => 0,
+            DiffScope::AllFiles => HEAD_ROWS,
+        } as f32
+            * LINE;
+        let start = row_of(&whole, 30) as f32 * LINE - hidden;
+
+        says(&mut change, message(&with_two_lines_above(), "2222"));
+
+        // Line 32 was in sight too, and is another line now.
+        let now = scrolled(&change, &whole, start);
+        assert_eq!(height_of(&change, 32, now), hidden, "{scope:?}");
+    }
+}
+
+#[test]
+fn a_file_that_opens_while_i_am_at_another_one_leaves_my_selection() {
+    let mut change = one_file();
+    command(&mut change, ChangeCommand::ToggleWhole);
+    go_to(&mut change, MADE);
+    command(&mut change, ChangeCommand::SelectAll);
+    let copied = command(&mut change, ChangeCommand::Copy);
+    assert!(matches!(copied[..], [ChangeEvent::Copied { .. }]));
+
+    answers(&mut change, "1111", Ok(text()));
+
+    assert_eq!(command(&mut change, ChangeCommand::Copy), copied);
 }

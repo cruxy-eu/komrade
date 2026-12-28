@@ -1091,7 +1091,10 @@ impl ChangeState {
                 all.keep_the_jump_of(before);
             }
             let moved = |point| code.row_from(&before.code, point);
-            before.selection?.moved(moved)
+            // The diff of a file that was whole may not have the lines that I selected of it.
+            let selection = before.selection;
+            let selection = selection.filter(|it| !code.opens_or_closes(&before.code, it.rows()));
+            selection?.moved(moved)
         });
         self.view = ChangeView::Files(Box::new(FilesView {
             change: self.on.clone(),
@@ -1323,6 +1326,9 @@ impl ChangeState {
         let Ok(read) = self.read_the_shown() else {
             return;
         };
+        let Some(path) = read.file(position).map(|file| file.view.path.clone()) else {
+            return;
+        };
         self.shown = Some(read);
         let (at, mut code) = self.lay_out();
         let ChangeView::Files(files) = &mut self.view else {
@@ -1335,7 +1341,7 @@ impl ChangeState {
         files.selection = match extent {
             Extent::Whole => files
                 .selection
-                .filter(|it| outlasts_the_opening(&before, it.rows(), position))
+                .filter(|it| outlasts_the_opening(&before, it.rows(), position, &path))
                 .and_then(|it| it.moved(|point| files.code.row_from(&before, point))),
             Extent::Changes => None,
         };

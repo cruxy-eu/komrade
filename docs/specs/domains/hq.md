@@ -860,6 +860,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
   Anything that lays the code out another way ends it: another file alone, another layout, a file collapsed or expanded.
   A push does not: the selection stays on its lines, or on the nearest ones when its file is another one now, and ends when its file is gone.
+  It also ends when a file that it touches was [whole](#the-whole-of-a-file), as a push shows the diff of that again.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
   `--drag 600x20..1200x450` holds the mouse down at one point, moves it to another, and draws the window before it is let go.

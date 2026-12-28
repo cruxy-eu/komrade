@@ -12,9 +12,7 @@ use komrade_hq_shell::ChangeRef;
 use komrade_review_diff::Layout;
 
 use crate::files::ReadFiles;
-use crate::selection::{
-    Side, first_shared_line as line_that_both_have, have_the_same_lines, line_from,
-};
+use crate::selection::{SharedLine, Side, first_shared_line as line_that_both_have, line_from};
 use crate::view::{self, DiffKey, DiffView, FileHead, Fold};
 
 /// The diff of every file of a change, one after the other, each under its head.
@@ -337,11 +335,15 @@ impl AllFiles {
             let from = hidden.saturating_sub(lines);
             let to = rows.end.saturating_sub(lines);
             let (was, now) = (before.lay_out(file)?, self.lay_out(there)?);
-            if was.hunks.is_empty() || !have_the_same_lines(&was, &now) {
+            if was.hunks.is_empty() {
                 return None;
             }
-            if let Some((was, now)) = line_that_both_have(&was, &now, from..to) {
-                return Some((lines + was, first_now + HEAD_ROWS + now));
+            match line_that_both_have(&was, &now, from..to) {
+                SharedLine::At { before, now } => {
+                    return Some((lines + before, first_now + HEAD_ROWS + now));
+                }
+                SharedLine::NoneOfThem => {}
+                SharedLine::OtherLines => return None,
             }
         }
         None

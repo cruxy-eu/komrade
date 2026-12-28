@@ -12,7 +12,7 @@ use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 use crate::all_files::{AllFiles, row_at};
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
-use crate::selection::{self, CodePoint, Selection, Side};
+use crate::selection::{self, CodePoint, Selection, SharedLine, Side};
 use crate::tree::TreeView;
 
 /// What the window shows of what the shown row changes.
@@ -296,7 +296,7 @@ impl Code {
     }
 
     /// Whether a file that `rows` of `before` show was opened whole since, or shows its diff again.
-    fn opens_or_closes(&self, before: &Self, rows: Range<usize>) -> bool {
+    pub(crate) fn opens_or_closes(&self, before: &Self, rows: Range<usize>) -> bool {
         match (self, before) {
             (Self::File(now), Self::File(before)) => now.head.extent != before.head.extent,
             (Self::AllFiles(now), Self::AllFiles(before)) => now.opens_or_closes(before, rows),
@@ -308,7 +308,10 @@ impl Code {
     fn first_shared_line(&self, before: &Self, rows: Range<usize>) -> Option<(usize, usize)> {
         match (self, before) {
             (Self::File(now), Self::File(before)) => {
-                selection::first_shared_line(before, now, rows)
+                match selection::first_shared_line(before, now, rows) {
+                    SharedLine::At { before, now } => Some((before, now)),
+                    SharedLine::NoneOfThem | SharedLine::OtherLines => None,
+                }
             }
             (Self::AllFiles(now), Self::AllFiles(before)) => now.first_shared_line(before, rows),
             _ => None,
