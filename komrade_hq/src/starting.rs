@@ -10,10 +10,12 @@ use std::time::Duration;
 use backon::{ExponentialBuilder, Retryable};
 use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::FleetClient;
-use komrade_hq_shell::Failure;
+use komrade_hq_shell::{Failure, NewSession, StartAnswer};
 use komrade_hq_start::{NoAnswer, Outcome, Places, SessionRuns};
-use komrade_kernel::SessionId;
-use komrade_sessions_client::{Place, SessionsClient, StartSession, StartSessionError};
+use komrade_sessions_client::{
+    AgentCli, AgentToStart, Place, Session, SessionsClient, StartSession, StartSessionError,
+    StartSessionWithAgent,
+};
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, StartWorkspace,
     StartWorkspaceError, WorkspaceAddress, WorkspacesClient,
@@ -160,19 +162,11 @@ impl Starting {
         directory: PathBuf,
         runs: SessionRuns,
     ) -> Outcome {
-        let start = StartSession {
-            directory: directory.clone(),
-            place: Some(Place::Workspace {
-                workspace: workspace.clone(),
-            }),
-            name: None,
-            prompt: None,
-            command: match runs {
-                SessionRuns::Shell => None,
-                SessionRuns::Command { command } => Some(command),
-            },
+        let place = Place::Workspace {
+            workspace: workspace.clone(),
         };
-        match self.sessions.start_session(start).await {
+        let what = what_starts(&runs);
+        match self.start(directory.clone(), Some(place), runs).await {
             Ok(Ok(session)) => Outcome::Made {
                 workspace,
                 session: Some(session.id),
@@ -184,13 +178,20 @@ impl Starting {
                     reason,
                 }
             }
+            Ok(Err(StartSessionError::AgentNotStarted { id, reason })) => {
+                Outcome::AgentNotStarted {
+                    workspace,
+                    session: id,
+                    reason,
+                }
+            }
             Ok(Err(refused)) => Outcome::SessionNotStarted {
                 workspace,
                 directory: Some(directory),
                 reason: refused.to_string(),
             },
             Err(error) => {
-                let reason = not_answered(&error, &self.socket, "start a session");
+                let reason = not_answered(&error, &self.socket, what);
                 match may_be_done(&error) {
                     true => Outcome::SessionNotAnswered { workspace, reason },
                     false => Outcome::SessionNotStarted {
@@ -203,20 +204,67 @@ impl Starting {
         }
     }
 
-    /// Starts a plain shell in `directory`, in the place that the directory is of.
-    pub(crate) async fn shell(&self, directory: PathBuf) -> Result<SessionId, Failure> {
+    /// Starts a session in `directory`, in the place that the directory is of.
+    pub(crate) async fn in_place(&self, directory: PathBuf, runs: NewSession) -> StartAnswer {
+        let runs = match runs {
+            NewSession::Claude => SessionRuns::Agent {
+                agent: AgentToStart {
+                    cli: AgentCli::Claude,
+                    model: None,
+                    message: None,
+                },
+            },
+            NewSession::Shell => SessionRuns::Shell,
+        };
+        let what = what_starts(&runs);
+        match self.start(directory, None, runs).await {
+            Ok(Ok(session)) => StartAnswer::Started(session.id),
+            Ok(Err(StartSessionError::AgentNotStarted { id, reason })) => {
+                StartAnswer::WithoutItsAgent {
+                    session: id,
+                    reason,
+                }
+            }
+            Ok(Err(refused)) => StartAnswer::Failed(refused_with(&refused)),
+            Err(error) => StartAnswer::Failed(failure(&error, &self.socket, what)),
+        }
+    }
+
+    async fn start(
+        &self,
+        directory: PathBuf,
+        place: Option<Place>,
+        runs: SessionRuns,
+    ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
+        let command = match runs {
+            SessionRuns::Shell => None,
+            SessionRuns::Command { command } => Some(command),
+            SessionRuns::Agent { agent } => {
+                let start = StartSessionWithAgent {
+                    directory,
+                    place,
+                    name: None,
+                    agent,
+                };
+                return self.sessions.start_session_with_agent(start).await;
+            }
+        };
         let start = StartSession {
             directory,
-            place: None,
+            place,
             name: None,
             prompt: None,
-            command: None,
+            command,
         };
-        match self.sessions.start_session(start).await {
-            Ok(Ok(session)) => Ok(session.id),
-            Ok(Err(refused)) => Err(refused_with(&refused)),
-            Err(error) => Err(failure(&error, &self.socket, "start a session")),
-        }
+        self.sessions.start_session(start).await
+    }
+}
+
+/// What a daemon that is too old for it cannot do.
+fn what_starts(runs: &SessionRuns) -> &'static str {
+    match runs {
+        SessionRuns::Shell | SessionRuns::Command { .. } => "start a session",
+        SessionRuns::Agent { .. } => "start an agent",
     }
 }
 

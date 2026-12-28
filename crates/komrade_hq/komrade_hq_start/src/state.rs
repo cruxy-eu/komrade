@@ -8,16 +8,16 @@ use komrade_kernel::{
     BranchName, FolderName, ItemReference, ProjectName, Repository, SessionId, WorkspaceAddress,
     WorkspaceName,
 };
-use komrade_sessions_api::{CommandLine, CommandLineError};
 use komrade_workspaces_api::{
     AskForge, BranchesToStartFrom, ForgeItem, ListBranches, Placement, Proposal, ProposeWorkspace,
     RepositoryBranches, StartOn, StartWorkspace, StartWorkspaceError,
 };
 
-use crate::keys::KEYS;
-use crate::menu::{self, Choice, Menu, MenuOf};
+use crate::keys::{KEYS, SIDE_KEYS};
+use crate::menu::{self, Choice, List, ListOf, Menu, MenuOf};
 use crate::places::{Places, WorkPlace};
-use crate::preferences::{FirstSession, SessionRuns, StartPreferences};
+use crate::preferences::{FirstSession, Model, SessionRuns, Setting, StartPreferences, Told};
+use crate::sessions::{self, InSessions, Unfit};
 use crate::view::{self, StartView};
 use crate::words;
 
@@ -33,9 +33,8 @@ pub enum Field {
     /// What the workspace starts from: a name, a branch, or the number of a pull request or an issue or a link to it.
     StartFrom,
     Base,
+    /// Who starts first, and with what.
     Session,
-    /// What the first session runs.
-    Command,
     /// The line that shows the name and the branch, or hides them.
     Advanced,
     Name,
@@ -49,7 +48,7 @@ impl Field {
             Self::Project => Some(MenuOf::Project),
             Self::Base => Some(MenuOf::Base),
             Self::Session => Some(MenuOf::Session),
-            Self::StartFrom | Self::Command | Self::Advanced | Self::Name | Self::Branch => None,
+            Self::StartFrom | Self::Advanced | Self::Name | Self::Branch => None,
         }
     }
 }
@@ -101,6 +100,22 @@ pub enum StartCommand {
     ChooseLine {
         at: usize,
     },
+    /// Have this one start first.
+    ChooseSession {
+        session: FirstSession,
+    },
+    /// Have the agent start with this.
+    Set(Setting),
+    /// The text of the command that a plain shell runs first is another one.
+    TypeCommand {
+        text: String,
+    },
+    /// Go to that command.
+    GoToCommand,
+    /// In the open list of the sessions: go to what the one I am at starts with.
+    GoToSettings,
+    /// And back to the sessions.
+    GoToSessions,
     /// Make this one of what my words were read as.
     ChooseProposal {
         at: usize,
@@ -146,6 +161,12 @@ pub enum Outcome {
     },
     /// The workspace is made and its session runs, and its command was not started in it.
     CommandNotStarted {
+        workspace: WorkspaceAddress,
+        session: SessionId,
+        reason: String,
+    },
+    /// The workspace is made and its session runs, and its agent did not start in it.
+    AgentNotStarted {
         workspace: WorkspaceAddress,
         session: SessionId,
         reason: String,
@@ -287,7 +308,10 @@ pub(crate) struct Form {
     /// None until the daemon said them for this place.
     pub(crate) branches: Option<BranchesToStartFrom>,
     pub(crate) session: FirstSession,
-    /// What the first session runs, when that is a command.
+    /// What an agent starts with.
+    pub(crate) model: Model,
+    pub(crate) told: Told,
+    /// What a plain shell runs first, or nothing.
     pub(crate) command: String,
 }
 
@@ -302,6 +326,8 @@ impl Form {
             chosen_base: None,
             branches: None,
             session: preferences.session,
+            model: preferences.model,
+            told: preferences.told,
             command: preferences.command.clone(),
         }
     }
@@ -315,17 +341,6 @@ impl Form {
     /// Whether I typed a number or a link, which the forges are asked about.
     pub(crate) fn names_an_item(&self) -> bool {
         self.input.parse::<ItemReference>().is_ok()
-    }
-
-    /// What the first session runs, or none when nobody starts.
-    fn runs(&self) -> Result<Option<SessionRuns>, CommandLineError> {
-        Ok(match self.session {
-            FirstSession::Shell => Some(SessionRuns::Shell),
-            FirstSession::Command => Some(SessionRuns::Command {
-                command: CommandLine::new(&self.command)?,
-            }),
-            FirstSession::None => None,
-        })
     }
 
     /// The branch that a new one starts from, or none for the default branch.
@@ -502,6 +517,8 @@ pub(crate) struct Dialog {
     pub(crate) problem: Option<String>,
     /// Whether I asked to create what is filled in before it was proposed.
     pub(crate) creates_once_proposed: bool,
+    /// What the first session runs of the workspace that I last asked for, or none.
+    asked_to_run: Option<SessionRuns>,
     pub(crate) stage: Stage,
     pub(crate) field: Field,
     pub(crate) menu: Option<Menu>,
@@ -520,7 +537,7 @@ impl Dialog {
     }
 
     /// The pull request or the issue that I am at, when it is about what is filled in now.
-    fn chosen_item(&self) -> Option<&ForgeItem> {
+    pub(crate) fn chosen_item(&self) -> Option<&ForgeItem> {
         self.current_one()?.item()
     }
 
@@ -553,13 +570,6 @@ impl Dialog {
             Field::StartFrom,
             Field::Session,
         ];
-        if self
-            .form
-            .as_ref()
-            .is_some_and(|it| it.session == FirstSession::Command)
-        {
-            fields.push(Field::Command);
-        }
         fields.push(Field::Advanced);
         if self.shows_advanced {
             fields.extend([Field::Name, Field::Branch]);
@@ -622,8 +632,15 @@ impl StartState {
 
     /// What `key` does in the dialog, while it is open.
     pub fn command_for(&self, key: &str) -> Option<StartCommand> {
-        self.dialog.as_ref()?;
-        bound_to(&KEYS, key, Focus::Menu)
+        let dialog = self.dialog.as_ref()?;
+        let in_the_sessions = match dialog.menu {
+            Some(Menu::Sessions(at)) => at != InSessions::Command,
+            Some(Menu::List(_)) | None => false,
+        };
+        let of_the_sides = in_the_sessions.then(|| bound_to(&SIDE_KEYS, key, Focus::Menu));
+        of_the_sides
+            .flatten()
+            .or_else(|| bound_to(&KEYS, key, Focus::Menu))
     }
 
     /// What the next dialog starts with: what I chose for the last workspace that I made.
@@ -658,6 +675,7 @@ impl StartState {
             proposed: None,
             problem: None,
             creates_once_proposed: false,
+            asked_to_run: None,
             stage: Stage::Filling,
             field: Field::StartFrom,
             menu: None,
@@ -983,9 +1001,17 @@ impl StartState {
         };
         match command {
             StartCommand::Enter => match (&dialog.menu, dialog.field) {
-                (Some(menu), _) => {
-                    let at = menu.at;
+                (Some(Menu::List(list)), _) => {
+                    let at = list.at;
                     self.choose_line(at);
+                }
+                (Some(Menu::Sessions(InSessions::Settings { at })), _) => {
+                    if let Some(setting) = Setting::all().nth(*at) {
+                        self.set(setting);
+                    }
+                }
+                (Some(Menu::Sessions(InSessions::Sessions | InSessions::Command)), _) => {
+                    dialog.menu = None;
                 }
                 (None, Field::Advanced) => self.toggle_advanced(),
                 (None, field) => self.open_menu_of(field),
@@ -1001,17 +1027,53 @@ impl StartState {
             }
             StartCommand::ToggleMenu { of } => {
                 dialog.field = of.field();
-                match dialog.menu.take() {
-                    Some(open) if open.of == of => {}
-                    Some(_) | None => self.open_menu_of(of.field()),
+                let was_open = match dialog.menu.take() {
+                    Some(Menu::List(list)) => match list.of {
+                        ListOf::Project => of == MenuOf::Project,
+                        ListOf::Base => of == MenuOf::Base,
+                    },
+                    Some(Menu::Sessions(_)) => of == MenuOf::Session,
+                    None => false,
+                };
+                if !was_open {
+                    self.open_menu_of(of.field());
                 }
             }
             StartCommand::Search { query } => {
-                if let Some(menu) = &mut dialog.menu {
-                    menu.query = query;
-                    menu.at = 0;
+                if let Some(Menu::List(list)) = &mut dialog.menu {
+                    list.query = query;
+                    list.at = 0;
                 }
             }
+            StartCommand::ChooseSession { session } => {
+                dialog.go_in_the_sessions(InSessions::Sessions);
+                if let Some(form) = &mut dialog.form {
+                    form.session = session;
+                    dialog.problem = None;
+                }
+            }
+            StartCommand::Set(setting) => self.set(setting),
+            StartCommand::TypeCommand { text } => {
+                if let Some(form) = &mut dialog.form
+                    && form.command != text
+                {
+                    form.command = text;
+                    dialog.problem = None;
+                }
+            }
+            StartCommand::GoToCommand => {
+                if dialog.starts(FirstSession::Shell) {
+                    dialog.go_in_the_sessions(InSessions::Command);
+                }
+            }
+            StartCommand::GoToSettings => {
+                if dialog.starts(FirstSession::Claude) {
+                    dialog.go_in_the_sessions(InSessions::Settings { at: 0 });
+                } else if dialog.starts(FirstSession::Shell) {
+                    dialog.go_in_the_sessions(InSessions::Command);
+                }
+            }
+            StartCommand::GoToSessions => dialog.go_in_the_sessions(InSessions::Sessions),
             StartCommand::ChooseProposal { at } => {
                 if let Some(proposed) = &mut dialog.proposed
                     && (proposed.first()..proposed.count()).contains(&at)
@@ -1024,7 +1086,6 @@ impl StartState {
                     let typed = match field {
                         Field::Name => &mut form.name,
                         Field::Branch => &mut form.branch,
-                        Field::Command => &mut form.command,
                         _ => &mut form.input,
                     };
                     if *typed != text {
@@ -1040,6 +1101,23 @@ impl StartState {
             | StartCommand::AskOnce
             | StartCommand::OpenWorkspace
             | StartCommand::CopyCommand => {}
+        }
+    }
+
+    /// Has the agent start with `setting`, and goes to its line.
+    fn set(&mut self, setting: Setting) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        if let Some(form) = &mut dialog.form {
+            match setting {
+                Setting::Model(model) => form.model = model,
+                Setting::Told(told) => form.told = told,
+            }
+            dialog.problem = None;
+        }
+        if let Some(at) = Setting::all().position(|it| it == setting) {
+            dialog.go_in_the_sessions(InSessions::Settings { at });
         }
     }
 
@@ -1072,10 +1150,16 @@ impl StartState {
         let (Some(of), Some(form)) = (field.menu(), &dialog.form) else {
             return;
         };
-        if of == MenuOf::Base && dialog.starts_on_one_that_is_there() {
-            return;
-        }
-        let mut menu = Menu {
+        let of = match of {
+            MenuOf::Project => ListOf::Project,
+            MenuOf::Base if dialog.starts_on_one_that_is_there() => return,
+            MenuOf::Base => ListOf::Base,
+            MenuOf::Session => {
+                dialog.menu = Some(Menu::Sessions(InSessions::Sessions));
+                return;
+            }
+        };
+        let mut menu = List {
             of,
             query: String::new(),
             at: 0,
@@ -1085,7 +1169,7 @@ impl StartState {
             .iter()
             .position(|line| line.shown.is_chosen)
             .unwrap_or(0);
-        dialog.menu = Some(menu);
+        dialog.menu = Some(Menu::List(menu));
     }
 
     /// Goes `by` lines on in the open list, or among what was proposed.
@@ -1096,10 +1180,25 @@ impl StartState {
         };
         let to =
             |at: usize, count: usize| at.saturating_add_signed(by).min(count.saturating_sub(1));
-        match (&mut dialog.menu, &dialog.form) {
-            (Some(menu), Some(form)) => {
-                let count = menu::lines(menu, form, &places).0.len();
-                menu.at = to(menu.at, count);
+        // The list of the sessions goes round.
+        let round = |at: usize, count: usize| {
+            let to = at as isize + by;
+            to.rem_euclid(count as isize) as usize
+        };
+        match (&mut dialog.menu, &mut dialog.form) {
+            (Some(Menu::List(list)), Some(form)) => {
+                let count = menu::lines(list, form, &places).0.len();
+                list.at = to(list.at, count);
+            }
+            (Some(Menu::Sessions(InSessions::Settings { at })), _) => {
+                *at = round(*at, Setting::all().count());
+            }
+            (Some(Menu::Sessions(at)), Some(form)) => {
+                *at = InSessions::Sessions;
+                let all = FirstSession::ALL;
+                let now = all.iter().position(|it| *it == form.session);
+                form.session = all[round(now.unwrap_or(0), all.len())];
+                dialog.problem = None;
             }
             _ if dialog.field.menu().is_some() => {
                 let field = dialog.field;
@@ -1135,7 +1234,7 @@ impl StartState {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let (Some(menu), Some(form)) = (&dialog.menu, &mut dialog.form) else {
+        let (Some(Menu::List(menu)), Some(form)) = (&dialog.menu, &mut dialog.form) else {
             return;
         };
         let Some(line) = menu::lines(menu, form, &places).0.into_iter().nth(at) else {
@@ -1152,12 +1251,6 @@ impl StartState {
                 }
             }
             Choice::Base(base) => form.chosen_base = Some(base),
-            Choice::Session(session) => {
-                form.session = session;
-                if session == FirstSession::Command {
-                    dialog.field = Field::Command;
-                }
-            }
         }
     }
 
@@ -1173,8 +1266,7 @@ impl StartState {
                 ..
             }) => {
                 let (workspace, directory) = (workspace.clone(), directory.clone());
-                // It was a command when the workspace was made, and nothing was filled in since.
-                let runs = dialog.form.as_ref().and_then(|it| it.runs().ok()?);
+                let runs = dialog.asked_to_run.clone();
                 let question = self.ask();
                 self.make(question, workspace.clone());
                 events.push(StartEvent::SessionAsked {
@@ -1208,9 +1300,9 @@ impl StartState {
                     | Proposal::Refused { .. }
                     | Proposal::NoneFound { .. } => return,
                 };
-                let session = match form.runs() {
+                let session = match sessions::runs(form, dialog.chosen_item()) {
                     Ok(session) => session,
-                    Err(error) => return self.ask_for_the_command(&error),
+                    Err(why) => return self.say_what_is_unfit(&why),
                 };
                 // It becomes the title of the workspace.
                 let prompt = match (dialog.chosen_item(), form.input.trim()) {
@@ -1233,6 +1325,9 @@ impl StartState {
                 });
                 self.prefer_what_is_filled_in(events);
                 let question = self.ask();
+                if let Some(dialog) = &mut self.dialog {
+                    dialog.asked_to_run.clone_from(&session);
+                }
                 self.make(question, workspace);
                 events.push(StartEvent::WorkspaceAsked {
                     question,
@@ -1256,9 +1351,9 @@ impl StartState {
         if !is_filled_in || is_answered {
             return;
         }
-        match form.runs() {
+        match sessions::runs(form, None) {
             Ok(_) => dialog.creates_once_proposed = true,
-            Err(error) => self.ask_for_the_command(&error),
+            Err(why) => self.say_what_is_unfit(&why),
         }
     }
 
@@ -1276,12 +1371,17 @@ impl StartState {
         }
     }
 
-    /// Says why what I typed is no command, and goes where I type it.
-    fn ask_for_the_command(&mut self, error: &CommandLineError) {
+    /// Says why the first session cannot start with what I typed, and goes where I type it.
+    fn say_what_is_unfit(&mut self, why: &Unfit) {
         if let Some(dialog) = &mut self.dialog {
-            dialog.menu = None;
-            dialog.field = Field::Command;
-            dialog.problem = Some(words::no_command(error));
+            match why {
+                Unfit::Command(_) => dialog.go_in_the_sessions(InSessions::Command),
+                Unfit::Message(_) => {
+                    dialog.menu = None;
+                    dialog.field = Field::StartFrom;
+                }
+            }
+            dialog.problem = Some(words::unfit(why));
         }
     }
 
@@ -1290,10 +1390,15 @@ impl StartState {
         let Some(form) = self.dialog.as_ref().and_then(|it| it.form.as_ref()) else {
             return;
         };
-        let mut preferences = self.preferences.clone();
-        preferences.session = form.session;
-        if let Ok(Some(SessionRuns::Command { command })) = form.runs() {
-            preferences.command = command.to_string();
+        let mut preferences = StartPreferences {
+            session: form.session,
+            model: form.model,
+            told: form.told,
+            command: self.preferences.command.clone(),
+        };
+        // One that I typed and did not run is not the last one.
+        if form.session == FirstSession::Shell {
+            preferences.command = form.command.trim().to_owned();
         }
         if preferences != self.preferences {
             self.preferences = preferences;
@@ -1319,9 +1424,14 @@ impl StartState {
         };
         let (workspace, session) = match (&dialog.stage, dialog.chosen()) {
             (
-                Stage::HalfWay(Outcome::CommandNotStarted {
-                    workspace, session, ..
-                }),
+                Stage::HalfWay(
+                    Outcome::CommandNotStarted {
+                        workspace, session, ..
+                    }
+                    | Outcome::AgentNotStarted {
+                        workspace, session, ..
+                    },
+                ),
                 _,
             ) => (workspace.clone(), Some(session.clone())),
             (
@@ -1386,6 +1496,16 @@ impl Dialog {
         self.stage = Stage::Filling;
         self.problem = Some(problem);
         self.proposed = None;
+    }
+
+    fn starts(&self, session: FirstSession) -> bool {
+        self.form.as_ref().is_some_and(|it| it.session == session)
+    }
+
+    /// Goes to this place in the list of the sessions, which is open then.
+    fn go_in_the_sessions(&mut self, at: InSessions) {
+        self.field = Field::Session;
+        self.menu = Some(Menu::Sessions(at));
     }
 
     /// Has the branches of another place asked for.

@@ -16,7 +16,7 @@
 //! | [`PaneId`], [`Way`], [`Room`], [`PaneView`], [`PanePlace`] | What names a pane, where I go from one, how large the main area is, and a pane with its place in it. |
 //! | [`OpenWorkspace`] | What the main area is about, with the sessions that have a tab there. |
 //! | [`SessionMenu`], [`MenuCommand`], [`SessionMenuView`] | The menu of the session in front, which asks before it ends it, what I do in it, and how it is drawn. |
-//! | [`ShellStart`] | A plain shell that I asked for, until it is answered. |
+//! | [`NewSession`], [`SessionStart`], [`StartAnswer`] | What a session that I start from its workspace runs, such a session until it is answered, and what came of it. |
 //! | [`Area`] | The part of the window that the keys are in. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
@@ -81,8 +81,9 @@ pub use shell::{
     UnreadCounts,
 };
 pub use tabs::{
-    DragCommand, DraggedTab, Failure, OpenWorkspace, PaneView, SessionName, ShellStart, StartId,
-    Tab, TabCommand, TabView, TabsEvent, TabsView, WorkspaceKind,
+    DragCommand, DraggedTab, Failure, NewSession, OpenWorkspace, PaneView, SessionName,
+    SessionStart, StartAnswer, StartId, Tab, TabCommand, TabView, TabsEvent, TabsView,
+    WorkspaceKind,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,

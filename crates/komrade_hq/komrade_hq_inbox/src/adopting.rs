@@ -169,7 +169,12 @@ impl Adoptions {
         }
     }
 
-    /// I selected something else: no adoption takes the selection from there.
+    /// Whether an adoption selects its row once that is a workspace.
+    pub(crate) fn are_to_select(&self) -> bool {
+        self.to_select.is_some()
+    }
+
+    /// I selected something else, or type somewhere: no adoption takes the selection from there.
     pub(crate) fn leave_the_selection(&mut self) {
         self.to_select = None;
     }

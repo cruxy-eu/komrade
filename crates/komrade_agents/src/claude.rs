@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{AgentEvent, AgentState, BlockedOn, ConversationId, PluginFile, Speaker};
+use crate::{AgentEvent, AgentState, BlockedOn, ConversationId, ModelSize, PluginFile, Speaker};
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for. It
 /// holds a hook in the background to no `timeout`, so those name none: `komrade hook` ends itself.
@@ -26,6 +26,15 @@ pub fn arguments(plugin: &Path) -> Vec<OsString> {
     let mut argument = OsString::from("--plugin-dir=");
     argument.push(plugin);
     vec![argument]
+}
+
+/// The [aliases](https://code.claude.com/docs/en/model-config) of Claude Code. `fable` is larger than `opus`, and may ask
+/// for credits before it begins, or be refused to an organization.
+pub const fn model(size: ModelSize) -> &'static str {
+    match size {
+        ModelSize::Largest => "opus",
+        ModelSize::Fastest => "haiku",
+    }
 }
 
 /// What follows two dashes is no option of Claude Code. A word that [may be a command](may_be_a_command) is refused

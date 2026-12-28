@@ -1,8 +1,8 @@
 //! What a daemon would answer the dialog, made up, for a window that follows none.
 
 use komrade_kernel::{
-    BranchName, FactoryName, ItemNumber, ItemReference, ProjectName, Repository, WorkspaceAddress,
-    WorkspaceName,
+    BranchName, FactoryName, ItemNumber, ItemReference, ProjectName, Repository, SessionId,
+    WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces_api::{
     AskForge, BranchIn, BranchesToStartFrom, ForgeItem, IssueState, ItemKind, ListBranches,
@@ -24,6 +24,8 @@ pub enum Creating {
     Unanswered,
     /// The workspace is there, and its session did not start.
     SessionNotStarted,
+    /// The workspace is there with its session, and Claude did not start in it.
+    AgentNotStarted,
 }
 
 impl Creating {
@@ -32,18 +34,27 @@ impl Creating {
         let nothing = Outcome::NotMade {
             reason: "these are fixtures: no daemon is followed, and nothing is made".to_owned(),
         };
-        match (self, session, &start.name) {
+        let workspace = start.name.clone().map(|name| WorkspaceAddress {
+            project: start.project.clone(),
+            folders: start.folders.clone(),
+            name,
+        });
+        match (self, session, workspace) {
             (Self::Unanswered, _, _) => None,
-            (Self::SessionNotStarted, Some(_), Some(name)) => {
-                let workspace = WorkspaceAddress {
-                    project: start.project.clone(),
-                    folders: start.folders.clone(),
-                    name: name.clone(),
-                };
+            (Self::SessionNotStarted, Some(_), Some(workspace)) => {
                 Some(Outcome::SessionNotStarted {
                     directory: Some(format!("/work/{workspace}").into()),
                     workspace,
                     reason: "the session did not start: tmux is not installed".to_owned(),
+                })
+            }
+            (Self::AgentNotStarted, Some(SessionRuns::Agent { .. }), Some(workspace)) => {
+                Some(Outcome::AgentNotStarted {
+                    workspace,
+                    session: SessionId::from("a1b2c3d4"),
+                    reason: "`claude` is not on the PATH of this shell. Install it, or add its directory \
+                             to your PATH."
+                        .to_owned(),
                 })
             }
             _ => Some(nothing),

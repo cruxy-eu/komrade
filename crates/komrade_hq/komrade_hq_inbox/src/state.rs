@@ -60,8 +60,10 @@ pub enum InboxInput {
         outcome: AdditionOutcome,
     },
     /// `workspace` is made, or was chosen elsewhere. The selection goes to it as soon as it is in the inbox, unless I
-    /// select something else before.
+    /// select something else, search or type in a session before.
     WorkspaceMade { workspace: WorkspaceAddress },
+    /// I typed in a session: the selection stays at its workspace, whatever I asked for before.
+    TypedInASession,
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
     CameTo { change: ChangeRef },
@@ -422,6 +424,7 @@ impl InboxState {
                     .take_if(|query| arrange::words(query).is_empty());
             }
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
+            InboxInput::TypedInASession => self.stay_where_i_go(),
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Addition {
                 workspace,
@@ -890,6 +893,10 @@ impl InboxState {
                 if self.search.is_none() {
                     events.push(InboxEvent::SearchEntered);
                 }
+                // The field also says what the state has put in it.
+                if self.search.as_ref() != Some(&query) {
+                    self.stay_where_i_go();
+                }
                 self.search_for(Some(query));
             }
             InboxCommand::KeepSearch => {
@@ -1191,7 +1198,12 @@ impl InboxState {
         }
     }
 
-    /// I went somewhere myself: nothing that comes later takes the selection from there.
+    /// Whether the selection goes by itself to a workspace that I asked for, once the inbox has it.
+    pub fn is_to_select(&self) -> bool {
+        self.awaited.is_some() || self.adoptions.are_to_select()
+    }
+
+    /// I went somewhere myself, or type there: nothing that comes later takes the selection from there.
     fn stay_where_i_go(&mut self) {
         self.adoptions.leave_the_selection();
         self.awaited = None;

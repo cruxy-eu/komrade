@@ -21,7 +21,7 @@ use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
 use crate::state::{Field, StartCommand};
-use crate::view::{NoProjectView, StartView};
+use crate::view::{BesideView, CommandView, FormView, NoProjectView, StartView};
 
 /// The width of the dialog of the mockup.
 pub const WIDTH: f32 = 560.;
@@ -102,8 +102,15 @@ impl StartPane {
         let (field, input, held) = if of == self.start_from.entity_id() {
             (Field::StartFrom, &self.start_from, form.input.as_str())
         } else if of == self.command.entity_id() {
-            let view = form.command.as_ref()?;
-            (Field::Command, &self.command, view.command.as_str())
+            let shown = command(form)?;
+            return match event {
+                InputEvent::Change => {
+                    let text = self.command.read(cx).value().to_string();
+                    (text != shown.command).then_some(StartCommand::TypeCommand { text })
+                }
+                InputEvent::Focus if !shown.has_the_keys => Some(StartCommand::GoToCommand),
+                _ => None,
+            };
         } else {
             let advanced = form.advanced.as_ref()?;
             if of == self.name.entity_id() {
@@ -135,11 +142,15 @@ impl StartPane {
         if form.menu.is_some() {
             return Some(&self.search);
         }
+        if form.sessions.is_some() {
+            return command(form)
+                .filter(|it| it.has_the_keys)
+                .map(|_| &self.command);
+        }
         match form.field {
             Field::StartFrom => Some(&self.start_from),
             Field::Name => Some(&self.name),
             Field::Branch => Some(&self.branch),
-            Field::Command => Some(&self.command),
             Field::Project | Field::Base | Field::Session | Field::Advanced => None,
         }
     }
@@ -162,7 +173,7 @@ impl StartPane {
             });
         };
         put(&self.start_from, &form.input, form.takes);
-        if let Some(view) = &form.command {
+        if let Some(view) = command(form) {
             put(&self.command, &view.command, view.takes);
         }
         if let Some(advanced) = &form.advanced {
@@ -183,7 +194,7 @@ impl StartPane {
             Field::Project | Field::Base | Field::StartFrom => {
                 self.scrolled.set_offset(point(px(0.), px(0.)))
             }
-            Field::Session | Field::Command | Field::Advanced | Field::Name | Field::Branch => {
+            Field::Session | Field::Advanced | Field::Name | Field::Branch => {
                 self.scrolled.scroll_to_bottom();
             }
         }
@@ -240,6 +251,14 @@ impl StartPane {
             )
             .child(rest)
             .into_any_element()
+    }
+}
+
+/// The command that a plain shell runs first, while the open list shows it.
+fn command(form: &FormView) -> Option<&CommandView> {
+    match &form.sessions.as_ref()?.beside {
+        BesideView::Command(command) => Some(command),
+        BesideView::Agent(_) | BesideView::Nothing(_) => None,
     }
 }
 

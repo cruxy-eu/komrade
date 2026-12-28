@@ -23,7 +23,7 @@ use komrade_control_client::{
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{ChangeMessage, FilesMessage};
 use komrade_hq_inbox::{AdditionOutcome, AdoptionOutcome, InboxMessage};
-use komrade_hq_shell::{ChangeRef, Refusal, UnreadCounts};
+use komrade_hq_shell::{ChangeRef, Refusal, StartAnswer, UnreadCounts};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, Refresh, ReviewClient, Timestamp,
     Unread,
@@ -523,18 +523,20 @@ async fn serve(
                     .boxed(),
                 );
             }
-            Effect::StartShell(start) => {
+            Effect::StartInTabs(start) => {
                 let starting = starting.clone();
                 answer(
                     async move {
-                        let answer = starting.shell(start.directory.clone().into()).await;
-                        if let Err(failure) = &answer {
+                        let directory = start.directory.clone().into();
+                        let answer = starting.in_place(directory, start.runs).await;
+                        if !matches!(answer, StartAnswer::Started(_)) {
                             tracing::warn!(
                                 directory = start.directory,
-                                "starting a shell: {failure:?}"
+                                runs = ?start.runs,
+                                "starting a session: {answer:?}"
                             );
                         }
-                        Input::ShellAnswered { start, answer }
+                        Input::StartAnswered { start, answer }
                     }
                     .boxed(),
                 );

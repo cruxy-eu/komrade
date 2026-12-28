@@ -2,8 +2,8 @@
 
 use komrade_hq_shell::{
     Direction, DragCommand, Focus, LandsAt, MenuAt, OpenWorkspace, PaneId, PanePlace, Pointer,
-    Room, RowId, SessionName, Shell, ShellCommand, ShellEffect, ShellInput, ShellStart, Tab,
-    TabCommand, TabPlace, TabsEvent, Timestamp, WorkspaceKind,
+    Room, RowId, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
+    StartAnswer, Tab, TabCommand, TabPlace, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -603,16 +603,16 @@ fn the_line_that_i_drag_is_the_one_that_moves() {
 }
 
 /// Asks for a plain shell beside me, and returns what is to be started.
-fn ask_beside(shell: &mut Shell) -> ShellStart {
+fn ask_beside(shell: &mut Shell) -> SessionStart {
     match press(shell, "cmd-d").as_slice() {
-        [TabsEvent::ShellAsked(start)] => start.clone(),
+        [TabsEvent::StartAsked(start)] => start.clone(),
         other => panic!("a shell is asked for, and nothing else: {other:?}"),
     }
 }
 
-fn started(shell: &mut Shell, start: ShellStart, session: &str) {
-    let answer = Ok(SessionId::from(session));
-    shell.handle(ShellInput::ShellAnswered { start, answer }, now());
+fn started(shell: &mut Shell, start: SessionStart, session: &str) {
+    let answer = StartAnswer::Started(SessionId::from(session));
+    shell.handle(ShellInput::StartAnswered { start, answer }, now());
 }
 
 #[test]

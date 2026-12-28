@@ -9,5 +9,6 @@ description = "What every feature of komrade HQ shares: where the keys are, how 
 
 [dependencies]
 chrono.workspace = true
+komrade_agents.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true

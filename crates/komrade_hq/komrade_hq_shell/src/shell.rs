@@ -13,8 +13,8 @@ use crate::new_tab;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::panes::{PaneId, Room, Way};
 use crate::tabs::{
-    AllTabs, DragCommand, Failure, KeysGo, OpenWorkspace, SessionName, ShellStart, Tab, TabCommand,
-    TabsEvent, TabsView,
+    AllTabs, DragCommand, Failure, KeysGo, NewSession, OpenWorkspace, SessionName, SessionStart,
+    StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
 };
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
@@ -267,7 +267,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Tabs,
         Kind::Acts,
         ShellCommand::Tabs(TabCommand::StartShellBeside),
-        |shell: &Shell| shell.tabs().can_start_a_shell,
+        |shell: &Shell| shell.tabs().can_start_a_session,
     )
     .with_symbol(Symbol::Pane)
     .with_keys("⌘D", &["cmd-d"])
@@ -484,14 +484,17 @@ pub enum ShellInput {
         open: Option<OpenWorkspace>,
         sessions_at: BTreeMap<SessionId, RowId>,
     },
-    /// What came of [`TabsEvent::ShellAsked`]: the session that it is, or why it did not start.
-    ShellAnswered {
-        start: ShellStart,
-        answer: Result<SessionId, Failure>,
+    /// What came of [`TabsEvent::StartAsked`].
+    StartAnswered {
+        start: SessionStart,
+        answer: StartAnswer,
     },
     /// This session started because I asked a feature for it. It comes to the front with the keys once the open
-    /// workspace has it, unless I go elsewhere before.
+    /// workspace has it, unless I go elsewhere or type in another session before.
     SessionComes(SessionId),
+    /// I typed in the session in front. One that I started before does not come to the front any more: it would get the
+    /// rest of what I type.
+    TypedInASession,
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
@@ -667,22 +670,31 @@ impl Shell {
                 self.tabs.stay_here();
                 self.tell((Vec::new(), KeysGo::ToTheList))
             }
-            ShellInput::ShellAnswered { start, answer } => {
+            ShellInput::StartAnswered { start, answer } => {
                 let session = match answer {
-                    Ok(session) => Some(session),
-                    // The workspace says itself that one started after all.
-                    Err(Failure::NotKnown { .. })
-                        if self.tabs.has_another_session_since(start.id) =>
+                    StartAnswer::Started(session) => Some(session),
+                    StartAnswer::WithoutItsAgent { session, reason } => {
+                        self.toasts.say(words::no_agent(&start, &reason), now);
+                        Some(session)
+                    }
+                    // The workspace says itself that one started after all, and not whether an agent did in it.
+                    StartAnswer::Failed(Failure::NotKnown { .. })
+                        if start.runs == NewSession::Shell
+                            && self.tabs.has_another_session_since(start.id) =>
                     {
                         None
                     }
-                    Err(failure) => {
-                        self.toasts.say(words::no_shell(&start, failure), now);
+                    StartAnswer::Failed(failure) => {
+                        self.toasts.say(words::no_session(&start, failure), now);
                         None
                     }
                 };
-                let done = self.tabs.shell_answered(start.id, session);
+                let done = self.tabs.start_answered(start.id, session);
                 self.tell(done)
+            }
+            ShellInput::TypedInASession => {
+                self.tabs.stay_here();
+                Vec::new()
             }
             ShellInput::SessionComes(session) => {
                 let done = self.tabs.comes(session);

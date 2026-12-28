@@ -2,7 +2,7 @@
 
 use crate::palette::{Offer, Symbol, Then};
 use crate::shell::ShellCommand;
-use crate::tabs::{Tab, TabCommand, TabsView};
+use crate::tabs::{NewSession, Tab, TabCommand, TabsView};
 
 /// The captions of the lines, in their order. The feature that adds a repository has its lines under the last one.
 const WITHOUT_A_TAB: &str = "Runs without a tab";
@@ -36,14 +36,14 @@ pub(crate) fn offers(tabs: &TabsView<'_>) -> Vec<Offer<ShellCommand>> {
             TabCommand::GoTo(Tab::Session(session.id.clone())),
         )
     });
-    let shell = tabs.can_start_a_shell.then(|| {
-        line(
-            "new-session:shell".to_owned(),
-            NEW_SESSION,
-            Symbol::Session,
-            "Plain shell",
-            TabCommand::StartShell,
-        )
+    let new = [
+        ("claude", Symbol::Claude, "Claude", NewSession::Claude),
+        ("shell", Symbol::Session, "Plain shell", NewSession::Shell),
+    ];
+    let new = new.into_iter().filter(|_| tabs.can_start_a_session);
+    let new = new.map(|(id, symbol, title, runs)| {
+        let id = format!("new-session:{id}");
+        line(id, NEW_SESSION, symbol, title, TabCommand::Start(runs))
     });
     let changes = tabs.has_changes().then(|| {
         line(
@@ -54,5 +54,5 @@ pub(crate) fn offers(tabs: &TabsView<'_>) -> Vec<Offer<ShellCommand>> {
             TabCommand::GoTo(Tab::Changes),
         )
     });
-    sessions.chain(shell).chain(changes).collect()
+    sessions.chain(new).chain(changes).collect()
 }

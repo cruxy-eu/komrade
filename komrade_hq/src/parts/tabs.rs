@@ -9,7 +9,8 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::{
-    Area, MenuAt, PaneView, ShellCommand, TABS_HEIGHT, Tab, TabCommand, TabView, TabsView,
+    Area, MenuAt, NewSession, PaneView, ShellCommand, TABS_HEIGHT, Tab, TabCommand, TabView,
+    TabsView,
 };
 use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
@@ -319,19 +320,28 @@ pub(crate) fn no_tab(view: &TabsView<'_>, theme: &Theme, run: &OnShell) -> Div {
             (format!("No tab is open in {}", open.name), Some(under))
         }
     };
-    let shell = view.can_start_a_shell.then_some((
-        "start a shell",
-        Icon::Session,
-        "Plain shell",
-        TabCommand::StartShell,
-    ));
+    let sessions = [
+        (
+            "start Claude",
+            Icon::Claude,
+            "Claude",
+            TabCommand::Start(NewSession::Claude),
+        ),
+        (
+            "start a shell",
+            Icon::Session,
+            "Plain shell",
+            TabCommand::Start(NewSession::Shell),
+        ),
+    ];
+    let sessions = sessions.into_iter().filter(|_| view.can_start_a_session);
     let changes = view.has_changes().then_some((
         "open Changes",
         Icon::File,
         "Changes",
         TabCommand::GoTo(Tab::Changes),
     ));
-    let buttons = shell.into_iter().chain(changes);
+    let buttons = sessions.chain(changes);
     let buttons = buttons.map(|(id, icon, says, command)| {
         let run = Rc::clone(run);
         let (select, text) = (theme.select, theme.text);

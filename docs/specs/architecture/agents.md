@@ -43,6 +43,7 @@ An agent is started in one of two ways, and only these two give it hooks, and th
   `komrade agent claude --model opus "fix the inbox"` is the same as starting a session with that agent, in a session that already exists.
 
 Both are built, for Claude Code.
+The CLI starts the first with `--agent claude`, and HQ from [the dialog](../domains/hq.md#the-first-session) and from the ["+" after the tabs](../domains/hq.md#the-tabs-of-a-workspace).
 The second is `komrade agent claude [<brief>] [--model <m>] [-- <arguments>...]`.
 It needs a daemon, refuses outside a session of komrade's, and refuses while an agent that it started runs in the session.
 What follows `--` goes on to `claude` as it is.

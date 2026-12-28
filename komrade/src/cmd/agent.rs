@@ -152,7 +152,7 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     if was_asked {
         bail!(CmdError::failed(format!(
             "{error}. What it was to be told was not delivered, and is gone. {}",
-            by_hand(cli)
+            cli.by_hand()
         )));
     }
     Err(error)
@@ -309,17 +309,11 @@ async fn asked_for(
             bail!(CmdError::failed(format!(
                 "{refused}: it was started before, or this shell was not ready in time, and then what it was to be \
                  told is gone. {}{}",
-                by_hand(cli),
+                cli.by_hand(),
                 too.unwrap_or_default()
             )))
         }
     }
-}
-
-/// How an agent gets into a terminal that is there without one.
-fn by_hand(cli: AgentCli) -> String {
-    let cli = cli.name();
-    format!("Start it with `komrade agent {cli} \"<what it is to do>\"` in its terminal.")
 }
 
 /// Starts a session in `directory`, called `name`, or else after its `agent` when there is one.
@@ -354,7 +348,7 @@ pub async fn start_session(
 pub fn not_started(refused: &StartSessionError) -> CmdError {
     CmdError::failed(match refused {
         StartSessionError::AgentNotStarted { .. } => {
-            format!("{refused}. {}", by_hand(AgentCli::Claude))
+            format!("{refused}. {}", AgentCli::Claude.by_hand())
         }
         _ => refused.to_string(),
     })

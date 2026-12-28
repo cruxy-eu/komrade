@@ -739,15 +739,15 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 
 ### B1. Hooks and status
 
-*Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, starting an agent with a session in the daemon and the CLI, resuming its conversation when the terminal starts again, and in HQ the signs, the order of the list and `Inbox`.
-What is left comes in this order: the signs in the picker, starting an agent from HQ, the text of the issue or the pull request in the first message, and Codex.
+*Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, starting an agent with a session in the daemon and the CLI, resuming its conversation when the terminal starts again, and in HQ the signs, the order of the list, `Inbox`, and starting Claude from the dialog and from the "+" after the tabs.
+What is left comes in this order: the signs in the picker, the text of the issue or the pull request in the first message, and Codex.
 komrade's skill comes with [B2](#b2-mail), which is the first to need it.
 
 Delivers:
 
 - `komrade_agents`: Claude Code and Codex as data, used by `komrade_session`, `komrade_machine`, the daemon and the CLI.
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
-  The list in the dialog becomes the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
+  The list in the dialog is the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`, which says what the agent does with the operation `report-agent`: an agent started by komrade has its hooks, and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, `komrade workspace list --needs-me`, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.
 

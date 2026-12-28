@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use clap::Args;
+use komrade_agents::first_message;
 use komrade_control_client::SendError;
 use komrade_fleet_client::{Directory, Project};
 use komrade_machine::prelude::*;
@@ -125,7 +126,12 @@ async fn start_from(
         )));
     }
     // Before anything is made: a message that no agent takes makes no workspace either.
-    let agent = match first_message(&input, chosen.item) {
+    let item = chosen.item.map(|item| komrade_agents::ForgeItem {
+        repository: item.repository.to_string(),
+        number: item.number.get(),
+        title: item.title.clone(),
+    });
+    let agent = match first_message(&input, item) {
         Some(message) if args.agent.agent.is_some() => {
             let message = FirstMessage::new(message);
             let message = message.map_err(|error| CmdError::failed(error.to_string()))?;
@@ -187,21 +193,6 @@ async fn start_from(
         ))),
     }
     Ok(())
-}
-
-/// What the agent of a workspace is told first: my words, or which pull request or issue the workspace is for. A name or
-/// a branch alone says nothing to do.
-fn first_message(input: &str, item: Option<&ForgeItem>) -> Option<String> {
-    match item {
-        Some(item) => Some(format!(
-            "{}#{}: {}",
-            item.repository, item.number, item.title
-        )),
-        None => input
-            .trim()
-            .contains(char::is_whitespace)
-            .then(|| input.to_owned()),
-    }
 }
 
 /// That the workspace at `address` is there, though the daemon gave no answer about its terminal.

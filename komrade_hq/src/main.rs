@@ -66,7 +66,8 @@ mod mac {
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
         inbox: Option<komrade_hq_inbox::Filter>,
 
-        /// What comes of creating a workspace over the fixtures: `unanswered` or `session-not-started`
+        /// What comes of creating a workspace over the fixtures: `unanswered`, `session-not-started` or
+        /// `agent-not-started`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "OUTCOME", requires = "screenshot", requires = "fixtures", value_parser = creating)]
         creating: Option<komrade_hq::hq::fixtures::Creating>,
@@ -164,8 +165,9 @@ mod mac {
         match written {
             "unanswered" => Ok(Creating::Unanswered),
             "session-not-started" => Ok(Creating::SessionNotStarted),
+            "agent-not-started" => Ok(Creating::AgentNotStarted),
             _ => Err(format!(
-                "`{written}` is no outcome, as `unanswered` and `session-not-started` are"
+                "`{written}` is no outcome, as `unanswered`, `session-not-started` and `agent-not-started` are"
             )),
         }
     }

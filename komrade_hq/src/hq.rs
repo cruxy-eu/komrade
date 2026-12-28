@@ -21,9 +21,10 @@ use komrade_hq_inbox::{
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, Failure, Focus, KeyLine, Offer, Over, PALETTE_KEYS,
     PANES_BY_ARROW, Page, PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId,
-    SelectedBy, SessionMenuView, SessionName, Shell, ShellCommand, ShellEffect, ShellInput,
-    ShellStart, ShownToast, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp,
-    UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered, repeats,
+    SelectedBy, SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect,
+    ShellInput, ShownToast, StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent,
+    TabsView, Timestamp, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered,
+    repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -127,10 +128,10 @@ pub enum Input {
         question: Question,
         outcome: Outcome,
     },
-    /// What came of [`Effect::StartShell`]: the session that it is, or why it did not start.
-    ShellAnswered {
-        start: ShellStart,
-        answer: Result<SessionId, Failure>,
+    /// What came of [`Effect::StartInTabs`].
+    StartAnswered {
+        start: SessionStart,
+        answer: StartAnswer,
     },
     /// What came of [`Effect::EndSession`]: it ended, or why it did not.
     EndAnswered {
@@ -235,8 +236,8 @@ pub enum Effect {
     /// Show `session` in my terminal, and bring the terminal to the front. What comes of it comes back as
     /// [`Input::TerminalAnswered`].
     OpenSession { session: SessionName },
-    /// Start a plain shell in a workspace. What comes of it comes back as [`Input::ShellAnswered`].
-    StartShell(ShellStart),
+    /// Start a session in a workspace that is there. What comes of it comes back as [`Input::StartAnswered`].
+    StartInTabs(SessionStart),
     /// End `session`, and what runs in it. What comes of it comes back as [`Input::EndAnswered`].
     EndSession { session: SessionName },
     /// Follow the terminal of `session` until [`Effect::Detach`], and open its stream again when it breaks off. What it
@@ -438,7 +439,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Tabs(TabsEvent::TerminalAsked(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
         }
-        Event::Tabs(TabsEvent::ShellAsked(start)) => vec![Routed::Task(Effect::StartShell(start))],
+        Event::Tabs(TabsEvent::StartAsked(start)) => {
+            vec![Routed::Task(Effect::StartInTabs(start))]
+        }
         Event::Tabs(TabsEvent::EndAsked(session)) => {
             vec![Routed::Task(Effect::EndSession { session })]
         }
@@ -736,7 +739,20 @@ impl Hq {
             Input::Command(Command::Terminal(command)) => {
                 vec![Routed::Terminal(TerminalInput::Command(command))]
             }
-            Input::Terminal(input) => vec![Routed::Terminal(input)],
+            Input::Terminal(input) => {
+                let is_typed = matches!(
+                    input,
+                    TerminalInput::Key(_)
+                        | TerminalInput::Typed { .. }
+                        | TerminalInput::Paste { .. }
+                );
+                let typed = is_typed.then_some(Routed::Shell(ShellInput::TypedInASession));
+                // The inbox works its view out again for each input, so it only hears of a key that matters to it.
+                let stays = is_typed && self.inbox.is_to_select();
+                let stays = stays.then_some(Routed::Inbox(InboxInput::TypedInASession));
+                let input = Routed::Terminal(input);
+                typed.into_iter().chain(stays).chain([input]).collect()
+            }
             Input::Command(Command::Factories(command)) => vec![
                 Routed::Shell(ShellInput::FactoriesClosed),
                 Routed::Factories(FactoriesInput::Command(command)),
@@ -842,8 +858,8 @@ impl Hq {
             Input::WorkStarted { question, outcome } => {
                 vec![Routed::Start(StartInput::Ended { question, outcome })]
             }
-            Input::ShellAnswered { start, answer } => {
-                vec![Routed::Shell(ShellInput::ShellAnswered { start, answer })]
+            Input::StartAnswered { start, answer } => {
+                vec![Routed::Shell(ShellInput::StartAnswered { start, answer })]
             }
             Input::EndAnswered { session, answer } => {
                 vec![Routed::Shell(ShellInput::EndAnswered { session, answer })]
@@ -1456,9 +1472,9 @@ pub mod fixtures {
                     let answer = Err(nothing("no terminal shows it"));
                     vec![Input::TerminalAnswered { session, answer }]
                 }
-                Effect::StartShell(start) => {
-                    let answer = Err(nothing("nothing starts"));
-                    vec![Input::ShellAnswered { start, answer }]
+                Effect::StartInTabs(start) => {
+                    let answer = komrade_hq_shell::StartAnswer::Failed(nothing("nothing starts"));
+                    vec![Input::StartAnswered { start, answer }]
                 }
                 Effect::EndSession { session } => {
                     let answer = Err(nothing("nothing ends"));

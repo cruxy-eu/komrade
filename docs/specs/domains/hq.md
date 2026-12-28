@@ -205,7 +205,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
 - **Nothing is marked read or selected by opening it or moving through it.**
 - **Choosing a worktree adopts it**, under the name that komrade proposes, as `komrade workspace adopt` does without `--name`.
   The line says so while it runs, "96 not adopted · adopting 0.19/fix_retry…".
-- **Once it is adopted, the card of the workspace is there and selected**, unless I selected another one meanwhile.
+- **Once it is adopted, the card of the workspace is there and selected**, unless I selected another one, or typed in a session or in the search, meanwhile.
   The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
   Adopting is not reading.
 - **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the list.
@@ -364,20 +364,22 @@ The main area is the open workspace, as tabs.
   The menu of the "+" brings it back.
   [Ending a session](#ending-a-session) is a command of its own.
 - **A session has a menu**, behind the `…` at the right of the tabs or with a right click on its tab: open it in my terminal, move its tab, close its tab, and end it.
-- **A workspace with no tab says so**, and offers an agent, a plain shell, and Changes when it has any.
+- **A workspace with no tab says so**, and offers Claude, a plain shell, and Changes when it has any.
   Opening a workspace starts nothing by itself.
 - *Assumed*: **a session that I start here comes to the front with the keys**, as soon as the list has it in its workspace.
   When I went to another tab, to the list or to a text field meanwhile, it only gets its tab.
+  The same when I typed in a session meanwhile: the rest of my line, and its `⏎`, would answer what Claude asks when it starts.
   Of two that I start, the last one comes to the front.
-  A workspace starts one at a time: until the daemon answers, a plain shell is not offered there again.
-- **What the daemon refuses is said in a [toast](#toasts)**: a shell that does not start, a session that does not end, and one that does not open in my terminal.
+  A workspace starts one at a time: until the daemon answers, none is offered there again.
+- **What the daemon refuses is said in a [toast](#toasts)**: a session that does not start, a session that does not end, and one that does not open in my terminal.
   When the daemon gave no answer, the toast says that it is not known, and there is none when the list already shows how it went.
+  A session that is there does not show whether Claude started in it, so then the toast stays.
 - **The second click of a double click does nothing in a menu, in the dialog and on the buttons of a workspace with no tab**, because something else may be under the mouse by then.
   A line of [Display options](#display-options) stays where it is, so there every click counts.
 - **The menu of a session moves its tab to the right**, also into a new pane.
   *Assumed*: it names another way only when a pane is there, so that the menu stays short.
-- **Starting an agent here comes with the rest of [step B1](../plan.md#b1-hooks-and-status)**.
-  Until then no menu offers one.
+- **An agent that I start here starts with its own default model, and waits for my prompt.**
+  When it does not start, its session is there as a plain shell and comes to the front all the same, and a toast says why, and how I start the agent there by hand.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.
   A tab whose session is gone is dropped when the workspace is opened.
   No daemon knows of them, so two HQs may show one workspace in two ways.
@@ -575,14 +577,14 @@ One dialog starts a workspace.
 | Runs on | [Placement](workspaces.md#placement): anywhere, or a machine, each with whether it answers. | This machine, while it is the only one. |
 | Start from | One [input](#the-smart-input) for a name, a number, a branch or a link. | Empty, with the keys. |
 | Base branch | The branch that a new one starts from. | *Assumed*: in a folder that begins with a version, `release/<version>` when the repositories have that branch, and otherwise the default branch. |
-| First session | [Who starts in it](#the-first-session), and the command it runs when I want one. | What the last workspace I made started with, its command too. |
+| First session | [Who starts in it](#the-first-session), and with what. | What the last workspace I made started with. The first time, Claude. |
 | Advanced | The name of the workspace, and its branch, when I want others than komrade proposes. | Closed. |
 
 - **Project, Runs on and Base branch are lists that I search by typing.**
 - **It asks for no repository.**
   A new name takes the [default set](workspaces.md#the-default-set) of the project, and a pull request, an issue or a branch that exists starts in its own repository.
   Another one [joins later](workspaces.md#adding-a-repository), when the work turns out to touch it.
-- **What I chose is remembered once I create**: the first session and its command.
+- **What I chose is remembered once I create**: the first session, the model and the first message of an agent, and the last command of a plain shell.
   A dialog that I close leaves nothing behind.
 - **The dialog shows what it will make before I say so**: the address of the workspace, its branch, and in which repositories that is new.
   Under "From" it says what the base branch above does not: that a new one starts from my own branch, with commits that `origin` does not have, or from another branch in each repository.
@@ -597,16 +599,19 @@ One dialog starts a workspace.
   While it is not known which branch a new one starts from, the dialog says so and creates nothing.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
+  When I typed in a session or in the search before the list had it, only its card comes, and the selection and the keys stay where I am.
 - **`esc` closes it while it works, and the work goes on.**
   It takes minutes when a repository is cloned first.
   When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.
 - **What is done half stays, and the dialog says what is there.**
   When the workspace is made and its session did not start, the button starts the session again, and another one goes to the workspace.
   When the session runs and [its command](sessions.md#what-the-feature-serves) could not be typed in it, the dialog says so, and the session is there as a plain shell.
+  The same goes for [an agent that did not start](../architecture/agents.md#starting-an-agent): the dialog says why, and how I start it there by hand, in the words that the CLI uses, and its button goes to that session.
   When it is not known whether the session started, only the workspace is offered: a second try could make two.
 - **Runs on names a machine only when I choose one.**
   It is drawn once there is a second machine, with [step F3](../plan.md#f3-machines-report-and-reconcile).
 - **The keys**: `⇥` and `⇧⇥` go from field to field, `↑` and `↓` through the lines of a list or of what the input was read as, `⏎` chooses the line or opens the list, and `esc` closes the list, and then the dialog.
+  In the list of [the first session](#the-first-session), `↑` and `↓` choose who starts, `→` goes to what it starts with, and `←` comes back.
 - **Without a project there is nowhere to make a workspace**, so the dialog says what a project is, and the command that declares one, to copy.
   `N`, `⌘N` and the "+" above the list open it as always.
   The headings of the entries of `[projects]` and of repositories have no "+": they are no project of the fleet.
@@ -668,15 +673,19 @@ The cases in which it is something else:
 
 | Choice | Is started with |
 |---|---|
-| An agent CLI, such as Claude or Codex | Its model: its default, the largest or the fastest. Its first message. |
-| Plain shell | Nothing. |
-| Command | A command that my shell runs first, as if I typed it, so my `PATH` and my aliases apply. The shell stays when the command ends. |
+| An agent CLI: Claude today | Its model: its default, the largest or the fastest. Its first message. |
+| Plain shell | A command that it runs first, if I want one, as if I typed it, so my `PATH` and my aliases apply. The shell stays when the command ends. |
 | No session | Nothing: only the workspace is made. |
 
+- **They are one list**: who can start at its left, and what the one that is chosen starts with at its right.
+- **Codex is not in it** until komrade [can start it](../plan.md#b1-hooks-and-status).
+- *Assumed*: **the largest and the fastest model are the names that the agent CLI itself has for them**, so they do not go stale: `opus` and `haiku` for Claude.
+  Its default is no name at all: the agent CLI takes what I configured there.
 - *Assumed*: **an agent gets the text of the issue or the pull request as its first message**, and "Nothing" switches that off.
-  A workspace that starts from a name has no such text.
-- **Choosing an agent here comes with the rest of [step B1](../plan.md#b1-hooks-and-status).**
-  Until then a command starts one: `komrade agent claude` one whose status komrade knows, and `claude` one of which it knows nothing.
+  *Partly built*: it gets the repository, the number and the title, as `acme/widgets#34: fix(client): retry after a timeout`, and the dialog says that it is the title.
+- *Assumed*: **when I start from my own words, those are the first message.**
+  A name or a branch of one word says nothing to do, so the agent gets nothing and waits for my prompt, and the list says "only a name".
+  `komrade workspace start --agent` does the same.
 - **A command is one line.**
   The dialog refuses one with a line break or another control character in it, before it makes anything.
 - **The command is not kept with the session**: one that is down starts again as a plain shell.
@@ -1039,7 +1048,7 @@ A value in it that is none of its setting counts as the default, and the others 
 | Changed in | The last day, the last week, the last month, any time | Any time |
 | Unread counts | What is pushed, what is here | What is pushed |
 | Show | Everything, only with a pull request | Everything |
-| First session | Plain shell, a command, no session | Plain shell |
+| First session | Claude with its model and its first message, a plain shell with a command, no session | Claude, with its default model and a first message |
 | `undo_depth` | How many steps the undo history holds | 100 |
 | Colours of the syntax | Up to how many lines the diff of one file is read for them | 5000 |
 
@@ -1048,7 +1057,7 @@ Review knows none of them: the app turns "opening marks it read" into the operat
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
 The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
 The size of the text of the terminals is kept in the same way, as `zoom` under `[terminal]`.
-What [the dialog](#starting-a-workspace-and-a-session) starts with is what I chose for the last workspace I made, under `[start]`: `first_session = "shell" | "command" | "none"`, and the last `command`.
+What [the dialog](#starting-a-workspace-and-a-session) starts with is what I chose for the last workspace I made, under `[start]`: `first_session = "claude" | "shell" | "none"`, `model = "default" | "largest" | "fastest"`, `first_message = "what-it-starts-from" | "nothing"`, and the last `command`.
 The file says its `version`.
 In one that says none, `changed_in = "last-week"` counts as not chosen: the builds that wrote it started on the last week, and wrote every line when I changed one.
 Review keeps none of them either: it hears which head counts with each follow, and never hears of the window of time.
