@@ -68,6 +68,15 @@ pub struct Scripted {
     pub proposed: Result<Proposals, StartWorkspaceError>,
     /// None when no workspace is to be started.
     pub started: Option<Result<Workspace, StartWorkspaceError>>,
+    pub terminals: Terminals,
+}
+
+/// Whether the daemon starts sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminals {
+    Start,
+    /// It says that its sessions do not run.
+    Unavailable,
 }
 
 impl Default for Scripted {
@@ -78,6 +87,7 @@ impl Default for Scripted {
             tree: Tree::default(),
             proposed: Ok(Proposals::default()),
             started: None,
+            terminals: Terminals::Start,
         }
     }
 }
@@ -105,9 +115,11 @@ impl FeatureServer for ScriptedSessions {
         let session = self.0.has.session.clone();
         match operation {
             SessionsOperation::StartSession(start) => {
-                let directory = start.directory.display();
-                self.0.ask(format!("start a session in `{directory}`"));
-                Reply::of::<StartSession>(Ok(session))
+                self.0.ask(serde_json::to_string(&start).unwrap());
+                match self.0.has.terminals {
+                    Terminals::Start => Reply::of::<StartSession>(Ok(session)),
+                    Terminals::Unavailable => Reply::unavailable(),
+                }
             }
             SessionsOperation::EndSession(_) => {
                 self.0.ask("end the session");
@@ -157,7 +169,7 @@ impl FeatureServer for ScriptedWorkspaces {
                 Reply::of::<RemoveWorkspace>(answer.expect("an answer in the script"))
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
-                self.0.ask(format!("propose `{}`", propose.input));
+                self.0.ask(serde_json::to_string(&propose).unwrap());
                 Reply::of::<ProposeWorkspace>(self.0.has.proposed.clone())
             }
             WorkspacesOperation::StartWorkspace(start) => {

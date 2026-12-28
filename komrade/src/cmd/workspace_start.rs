@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use clap::Args;
+use komrade_control_client::SendError;
 use komrade_fleet_client::{Directory, Project};
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, StartSession};
@@ -103,7 +104,11 @@ async fn start_from(
         .await
         .map_err(|error| daemon.unread_answer(&error))?;
     let proposals = match proposed {
-        Ok(proposed) => proposed.proposals,
+        // The rest is only like my words, and here nobody asks me whether I mean it.
+        Ok(proposed) => match proposed.refused {
+            Some(refused) => bail!(CmdError::failed(refusal(&refused))),
+            None => proposed.proposals,
+        },
         Err(refused) => bail!(CmdError::failed(refusal(&refused))),
     };
     let chosen = Chosen::of(&proposals)?;
@@ -112,8 +117,7 @@ async fn start_from(
             "The branch `{branch}` is there already, so it starts from nothing else: leave out `--base`."
         )));
     }
-    let stacked_on = parent.filter(|_| args.base.is_none());
-    for line in chosen.lines(stacked_on) {
+    for line in chosen.lines(parent, args.base.as_ref()) {
         println!("{line}");
     }
 
@@ -158,7 +162,7 @@ async fn start_from(
             command: None,
         })
         .await
-        .map_err(|error| daemon.unsent(&error))?;
+        .map_err(|error| without_terminal(&workspace.address, daemon, &error))?;
     match session {
         Ok(session) => println!("tmux session: {}", session.terminal),
         Err(refused) => bail!(CmdError::failed(format!(
@@ -167,6 +171,22 @@ async fn start_from(
         ))),
     }
     Ok(())
+}
+
+/// That the workspace at `address` is there, though the daemon gave no answer about its terminal.
+fn without_terminal(
+    address: &WorkspaceAddress,
+    daemon: &ControlPlane,
+    error: &SendError,
+) -> CmdError {
+    let stands = match error {
+        SendError::Unanswered { .. } => "whether it has a terminal is not known",
+        _ => "it has no terminal",
+    };
+    let CmdError::Failed(reason) = daemon.unsent(error);
+    CmdError::failed(format!(
+        "The workspace `{address}` is there, and {stands}. {reason}"
+    ))
 }
 
 /// Where a new workspace goes.
@@ -389,9 +409,10 @@ impl<'a> Chosen<'a> {
         }
     }
 
-    /// What is about to be made: where, on which branch, and what that starts from in each repository. The daemon
-    /// proposed it without the workspace that a new branch is `stacked_on`.
-    fn lines(&self, stacked_on: Option<&Workspace>) -> Vec<String> {
+    /// What is about to be made: where, on which branch, under which `parent`, and what the branch starts from in each
+    /// repository. The daemon proposed it without the parent, which a new branch is stacked on when there is no `base`.
+    fn lines(&self, parent: Option<&Workspace>, base: Option<&BranchName>) -> Vec<String> {
+        let stacked_on = parent.filter(|_| base.is_none());
         let mut lines = Vec::new();
         lines.extend(self.item.map(said));
         lines.push(match &self.on {
@@ -403,6 +424,8 @@ impl<'a> Chosen<'a> {
                 self.workspace
             ),
         });
+        // Words may have named it, so I see which one was meant.
+        lines.extend(parent.map(|it| format!("  under the workspace `{}`", it.address)));
         lines.extend(self.repositories.iter().map(|repository| {
             let of = self.branches.iter().find(|it| it.repository == *repository);
             let parent = stacked_on.and_then(|parent| {
@@ -485,7 +508,7 @@ mod tests {
 
     use super::*;
     use crate::cmd::local_daemon::tests::{at, soon};
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, empty_fleet};
+    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, Terminals, empty_fleet};
     use crate::cmd::workspace_list::tests::{tree_of, workspace};
 
     const GIZMOS: &str = "github.com/acme/gizmos";
@@ -546,15 +569,31 @@ mod tests {
     async fn started(
         proposals: Vec<Proposal>,
         args: WorkspaceStartArgs,
-    ) -> (Vec<String>, Result<(), CmdError>) {
+    ) -> (Vec<Value>, Result<(), CmdError>) {
+        let proposed = Proposals {
+            proposals,
+            refused: None,
+        };
+        started_of(proposed, Terminals::Start, args).await
+    }
+
+    async fn started_of(
+        proposed: Proposals,
+        terminals: Terminals,
+        args: WorkspaceStartArgs,
+    ) -> (Vec<Value>, Result<(), CmdError>) {
         let daemon = ScriptedDaemon::with(Scripted {
             fleet: fleet(),
-            proposed: Ok(Proposals { proposals }),
+            proposed: Ok(proposed),
             started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
+            tree: tree_of(vec![workspace("kp/0.19/authz")]),
+            terminals,
             ..Scripted::default()
         });
         let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
-        (daemon.asked(), done)
+        let asked = daemon.asked();
+        let asked = asked.iter().map(|it| serde_json::from_str(it).unwrap());
+        (asked.collect(), done)
     }
 
     #[tokio::test]
@@ -568,9 +607,16 @@ mod tests {
         let [proposed, start, session] = &asked[..] else {
             panic!("{asked:?}")
         };
-        assert_eq!(proposed, "propose `partition metrics`");
         assert_eq!(
-            serde_json::from_str::<Value>(start).unwrap(),
+            *proposed,
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "input": "partition metrics",
+            })
+        );
+        assert_eq!(
+            *start,
             json!({
                 "project": "kp",
                 "folders": ["0.19"],
@@ -582,8 +628,97 @@ mod tests {
             })
         );
         assert_eq!(
-            session,
-            "start a session in `/git/kp/0.19/partition-metrics`"
+            *session,
+            json!({
+                "directory": "/git/kp/0.19/partition-metrics",
+                "place": { "kind": "workspace", "workspace": "kp/0.19/partition-metrics" },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn what_i_set_is_proposed_and_started_with() {
+        let args = WorkspaceStartArgs {
+            name: Some("metrics".parse().unwrap()),
+            repositories: vec!["w".to_owned()],
+            base: Some("release/0.19".parse().unwrap()),
+            parent: Some("authz".to_owned()),
+            on: Some("minipc".parse().unwrap()),
+            ..args(&["kp/0.19", "partition", "metrics"])
+        };
+
+        let (asked, done) = started(vec![new("kp/0.19/metrics")], args).await;
+
+        assert!(done.is_ok(), "{done:?}");
+        assert_eq!(
+            asked[0],
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "input": "partition metrics",
+                "name": "metrics",
+                "repositories": [WIDGETS],
+                "base": "release/0.19",
+            })
+        );
+        assert_eq!(
+            asked[1],
+            json!({
+                "project": "kp",
+                "folders": ["0.19"],
+                "prompt": "partition metrics",
+                "name": "metrics",
+                "branch": { "new": "partition-metrics" },
+                "repositories": [WIDGETS],
+                "base": "release/0.19",
+                "parent": "kp/0.19/authz",
+                "placement": { "machine": "minipc" },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_only_like_my_words_is_not_started() {
+        let like = Proposal::Checkout {
+            workspace: "kp/offset".parse().unwrap(),
+            branch: "hotfix/offset".parse().unwrap(),
+            repositories: vec![WIDGETS.parse().unwrap()],
+            to_clone: vec![],
+            stands: vec![],
+        };
+        let refused = StartWorkspaceError::BranchInTheWay {
+            branch: "fix/offset".parse().unwrap(),
+            other: "fix".parse().unwrap(),
+        };
+        let proposed = Proposals {
+            proposals: vec![like],
+            refused: Some(Box::new(refused.clone())),
+        };
+
+        let (asked, done) =
+            started_of(proposed, Terminals::Start, args(&["kp", "fix/offset"])).await;
+
+        let said = done.unwrap_err().to_string();
+        assert!(said.contains(&refused.to_string()), "{said}");
+        assert_eq!(asked.len(), 1, "nothing is started: {asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_workspace_whose_terminal_was_not_started_is_named() {
+        let proposed = Proposals {
+            proposals: vec![new("kp/0.19/partition-metrics")],
+            refused: None,
+        };
+        let args = args(&["kp", "partition", "metrics"]);
+
+        let (_, done) = started_of(proposed, Terminals::Unavailable, args).await;
+
+        let said = done.unwrap_err().to_string();
+        assert!(
+            said.starts_with(
+                "The workspace `kp/0.19/partition-metrics` is there, and it has no terminal. "
+            ),
+            "{said}"
         );
     }
 
@@ -597,8 +732,7 @@ mod tests {
         let (asked, done) = started(vec![proposal], args(&["kp", "#88"])).await;
 
         assert!(done.is_ok(), "{done:?}");
-        let start: Value = serde_json::from_str(&asked[1]).unwrap();
-        assert_eq!(start["prompt"], "retry failed uploads");
+        assert_eq!(asked[1]["prompt"], "retry failed uploads");
     }
 
     #[tokio::test]
@@ -649,7 +783,7 @@ mod tests {
 
             let said = done.unwrap_err().to_string();
             assert!(said.contains(reason), "{said}");
-            assert_eq!(asked, ["propose `#88`"]);
+            assert_eq!(asked, [json!({ "project": "kp", "input": "#88" })]);
         }
     }
 
@@ -757,7 +891,7 @@ mod tests {
         let proposals = [proposal];
 
         assert_eq!(
-            Chosen::of(&proposals).unwrap().lines(None),
+            Chosen::of(&proposals).unwrap().lines(None, None),
             [
                 "Making `kp/0.19/authz` on the new branch `authz`",
                 "  github.com/acme/gizmos  from your `release/0.19`, 2 ahead of origin and 1 behind",
@@ -777,12 +911,21 @@ mod tests {
         });
         let proposals = [new("kp/partition-metrics")];
 
-        let lines = Chosen::of(&proposals).unwrap().lines(Some(&parent));
+        let chosen = Chosen::of(&proposals).unwrap();
+        let base = "release/0.19".parse().unwrap();
 
+        let stacked = chosen.lines(Some(&parent), None);
+        let on_a_base = chosen.lines(Some(&parent), Some(&base));
+
+        let under = "  under the workspace `kp/authz`";
         assert_eq!(
-            lines[1],
-            "  github.com/acme/widgets  from `authz-roles` of `kp/authz`"
+            stacked[1..],
+            [
+                under,
+                "  github.com/acme/widgets  from `authz-roles` of `kp/authz`"
+            ]
         );
+        assert_eq!(on_a_base[1], under);
     }
 
     #[tokio::test]

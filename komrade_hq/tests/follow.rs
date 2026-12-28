@@ -1404,6 +1404,7 @@ impl FeatureServer for Making {
                     });
                     return Reply::of::<ProposeWorkspace>(Ok(Proposals {
                         proposals: vec![Proposal::NoneFound { error }],
+                        refused: None,
                     }));
                 }
                 let proposal = Proposal::New {
@@ -1417,6 +1418,7 @@ impl FeatureServer for Making {
                 };
                 Reply::of::<ProposeWorkspace>(Ok(Proposals {
                     proposals: vec![proposal],
+                    refused: None,
                 }))
             }
             WorkspacesOperation::StartWorkspace(start) => {

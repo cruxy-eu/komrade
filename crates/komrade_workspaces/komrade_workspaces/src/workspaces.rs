@@ -44,7 +44,8 @@ pub use leaving::LeftInError;
 use looking_up::{Question, Remembered};
 use proposing::Proposing;
 pub use proposing::{
-    BranchIn, BranchesToStartFrom, ListBranches, Proposal, ProposeWorkspace, RepositoryBranches,
+    BranchIn, BranchesToStartFrom, ListBranches, Proposal, Proposals, ProposeWorkspace,
+    RepositoryBranches,
 };
 use removing::Removing;
 pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatToRemove};
@@ -451,8 +452,7 @@ pub enum Answer {
     Adopted(Result<Workspace, AdoptError>),
     /// The workspace, with its worktrees made.
     Started(Result<Workspace, StartWorkspaceError>),
-    /// The best first. None when nothing was asked for.
-    Proposed(Result<Vec<Proposal>, StartWorkspaceError>),
+    Proposed(Result<Proposals, StartWorkspaceError>),
     Branches(Result<BranchesToStartFrom, StartWorkspaceError>),
     /// The workspace, with the worktree of its new repository made.
     RepositoryAdded(Result<Workspace, AddRepositoryError>),

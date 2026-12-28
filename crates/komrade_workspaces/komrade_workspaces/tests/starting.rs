@@ -12,9 +12,9 @@ use komrade_workspaces::{
     Answer, AskForge, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent,
     End, FirstSession, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, IfOneFails,
     IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
-    MakeCloneError, MakeWorktreeError, Output, Placement, Proposal, ProposeWorkspace, Request,
-    RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TakeBackError, Taken,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    MakeCloneError, MakeWorktreeError, Output, Placement, Proposal, Proposals, ProposeWorkspace,
+    Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TakeBackError,
+    Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
     WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
     WorktreeToRemove, WorktreesNotMade,
 };
@@ -1679,11 +1679,11 @@ fn thinking_of(input: &str) -> ProposeWorkspace {
 }
 
 /// What `asked` is answered with, with `branches` in the clone at `/git/kp/main`.
-fn proposals(
+fn answered(
     hub: &mut Workspaces,
     asked: ProposeWorkspace,
     branches: &[&str],
-) -> Result<Vec<Proposal>, StartWorkspaceError> {
+) -> Result<Proposals, StartWorkspaceError> {
     let request = Request::Propose(asked);
     let mut outputs = hears(hub, Input::Asked { id: ID, request });
     // Once more when one is found that is to be compared.
@@ -1699,6 +1699,15 @@ fn proposals(
         ] => proposed.clone(),
         other => panic!("nothing proposed: {other:?}"),
     }
+}
+
+/// The proposals alone of what `asked` is answered with.
+fn proposals(
+    hub: &mut Workspaces,
+    asked: ProposeWorkspace,
+    branches: &[&str],
+) -> Result<Vec<Proposal>, StartWorkspaceError> {
+    answered(hub, asked, branches).map(|it| it.proposals)
 }
 
 fn new_workspace(address: &str, on: &str) -> Proposal {
@@ -1982,7 +1991,7 @@ fn a_branch_that_git_has_checked_out_anywhere_is_not_checked_out_once_more() {
         panic!("nothing proposed: {proposed:?}");
     };
     assert_eq!(
-        proposed[0],
+        proposed.proposals[0],
         Proposal::CheckedOutAt {
             branch: branch("feat/away"),
             path: "/home/me/away".into(),
@@ -2052,7 +2061,7 @@ fn a_proposal_says_how_the_branch_stands_that_it_starts_from_or_checks_out() {
         ]
     );
     assert_eq!(
-        *proposed,
+        proposed.proposals,
         [
             Proposal::New {
                 workspace: at("kp/offset"),
@@ -2137,6 +2146,55 @@ fn what_my_words_are_a_part_of_is_offered_up_to_three_in_all() {
             },
         ]
     );
+}
+
+#[test]
+fn what_is_only_like_my_words_comes_with_why_those_come_to_nothing() {
+    let like = Proposal::Checkout {
+        workspace: at("kp/offset"),
+        branch: branch("hotfix/offset"),
+        repositories: vec![repository(PLATFORM)],
+        to_clone: vec![],
+        stands: vec![],
+    };
+    let in_the_way = StartWorkspaceError::BranchInTheWay {
+        branch: branch("fix/offset"),
+        other: branch("fix"),
+    };
+    let there = kept("kp/offset-reset", "offset-reset", &["offset-reset"]);
+    let on_a_typo = ProposeWorkspace {
+        base: Some(branch("relase/0.19")),
+        ..thinking_of("offset")
+    };
+
+    let of_a_branch = answered(
+        &mut hub_with_a_clone(),
+        thinking_of("fix/offset"),
+        &["main", "fix", "hotfix/offset"],
+    );
+    let of_a_base = answered(
+        &mut hub(vec![there], &[], vec![clone("/git/kp/main", PLATFORM)]),
+        on_a_typo,
+        &["main"],
+    )
+    .expect("proposed");
+    let of_a_new_one = answered(
+        &mut hub_with_a_clone(),
+        thinking_of("offset"),
+        &["main", "hotfix/offset"],
+    )
+    .expect("proposed");
+
+    assert_eq!(
+        of_a_branch,
+        Ok(Proposals {
+            proposals: vec![like],
+            refused: Some(Box::new(in_the_way)),
+        })
+    );
+    assert_eq!(of_a_base.proposals, [open("kp/offset-reset")]);
+    assert!(of_a_base.refused.is_some());
+    assert_eq!(of_a_new_one.refused, None);
 }
 
 #[test]

@@ -212,7 +212,7 @@ fn proposed(
                     answer: Answer::Proposed(proposed),
                     ..
                 },
-            ] => return (asked_about, proposed.clone()),
+            ] => return (asked_about, proposed.clone().map(|it| it.proposals)),
             other => panic!("nothing proposed: {other:?}"),
         };
         outputs = hears(hub, input);
@@ -516,7 +516,7 @@ fn refused_when(looked_up: &LookedUp) -> StartWorkspaceError {
                 ..
             },
         ] => {
-            let (why, name) = why_and_name(proposed.clone());
+            let (why, name) = why_and_name(proposed.clone().map(|it| it.proposals));
             assert_eq!(name.as_deref(), Some("kp/88"));
             why
         }
@@ -614,7 +614,7 @@ fn a_forge_that_is_off_is_asked_once_when_i_say_so_and_what_it_said_stays() {
                     answer: Answer::Proposed(proposed),
                     ..
                 },
-            ] => (how, proposed.clone()),
+            ] => (how, proposed.clone().map(|it| it.proposals)),
             other => panic!("not answered: {other:?}"),
         }
     };
