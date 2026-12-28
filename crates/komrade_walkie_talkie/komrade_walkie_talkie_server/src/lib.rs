@@ -22,7 +22,7 @@
 
 mod wire;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,7 +95,7 @@ impl WalkieTalkieEvents {
 enum Message {
     Request {
         actor: komrade_walkie_talkie::Actor,
-        addresses: Result<AddressBook, AddressesError>,
+        addresses: Box<Result<AddressBook, AddressesError>>,
         request: Box<Request>,
         reply: oneshot::Sender<Reply>,
     },
@@ -171,7 +171,7 @@ impl<A: Addresses + 'static> FeatureServer for WalkieTalkieServer<A> {
         let (reply, answered) = oneshot::channel();
         let asked = Message::Request {
             actor: wire::actor(actor),
-            addresses: addresses_now(&*self.addresses).await,
+            addresses: Box::new(addresses_now(&*self.addresses).await),
             request,
             reply,
         };
@@ -297,7 +297,7 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
                 addresses,
                 request,
                 reply,
-            } => self.ask(actor, addresses, request, Waiting::Reply(reply)),
+            } => self.ask(actor, *addresses, request, Waiting::Reply(reply)),
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
         }
@@ -443,7 +443,7 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
-                MailOf::Holder(holder) => BTreeSet::from([holder]),
+                MailOf::Holders(holders) => holders.into_iter().collect(),
                 MailOf::Address { address, now } => {
                     let mut holders = store.holders_at(&address).await?;
                     holders.extend(now);

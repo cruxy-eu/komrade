@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
+use komrade_kernel::{Address, MessageId, SafehouseId, SessionId, WorkspaceAddress};
 
 use crate::text::{Body, Options, RequestId, Subject};
 
@@ -62,7 +62,15 @@ pub enum Writer {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Holder {
     Me,
-    Session { id: SessionId },
+    Session {
+        id: SessionId,
+    },
+    /// Its main session reads its mail, and writes as itself.
+    Workspace {
+        address: WorkspaceAddress,
+        /// Another one may have the address once it is gone. None when its record does not say.
+        placed_at: Option<DateTime<Utc>>,
+    },
 }
 
 impl From<&Writer> for Holder {
@@ -79,6 +87,7 @@ impl fmt::Display for Holder {
         match self {
             Self::Me => f.write_str("the user"),
             Self::Session { id } => write!(f, "the session `{id}`"),
+            Self::Workspace { address, .. } => write!(f, "the workspace `{address}`"),
         }
     }
 }
@@ -193,8 +202,8 @@ impl Message {
 pub enum Reader {
     /// I read everything that this daemon keeps.
     Everything,
-    /// The messages that this one sent or received.
-    One(Holder),
+    /// The messages that one of these sent or received: a session, and the workspace whose main session it is.
+    These(Vec<Holder>),
 }
 
 impl Reader {
@@ -207,16 +216,7 @@ impl Reader {
     pub fn sees_mail_of(&self, ends: &[Holder]) -> bool {
         match self {
             Self::Everything => true,
-            Self::One(holder) => ends.contains(holder),
-        }
-    }
-}
-
-impl From<&Writer> for Reader {
-    fn from(writer: &Writer) -> Self {
-        match writer {
-            Writer::Me => Self::Everything,
-            Writer::Session { .. } => Self::One(writer.into()),
+            Self::These(holders) => holders.iter().any(|it| ends.contains(it)),
         }
     }
 }

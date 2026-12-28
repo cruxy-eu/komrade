@@ -339,7 +339,8 @@ async fn nothing_is_sent_to_a_workspace_that_ended_or_is_not_known_now() {
         ),
         "{not_known:?}"
     );
-    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 2);
+    let left = waiting(&mut mail, agent(MAIN)).await;
+    assert_eq!(left, 1, "nobody waits in the one that ended");
 }
 
 #[tokio::test]

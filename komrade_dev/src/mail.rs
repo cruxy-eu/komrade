@@ -108,6 +108,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         safehouse: safehouse.clone(),
         from: from.clone(),
         position: book.last.get(),
+        sent_at,
         read: Read::Unread,
         wants: seed.wants,
     });

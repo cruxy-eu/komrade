@@ -170,8 +170,12 @@ pub enum Reaches {
     SessionWithoutAddress {
         session: SessionAddress,
     },
-    /// It is for a workspace in which no session gets its mail yet, so it waits.
+    /// It is for a workspace in which no agent ran yet, so it waits for the first session with one.
     NobodyYet,
+    /// The workspace that it is for ended, so the user alone can read it.
+    WorkspaceEnded,
+    /// It was sent, and who reads it is not known now.
+    NotKnown,
     /// Somebody that a later version tells of. The message was sent all the same.
     #[serde(other)]
     Unknown,
@@ -318,6 +322,15 @@ pub struct Checked {
     /// Missing when the messages count as read, or were to stay unread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_marked: Option<NotMarked>,
+    /// Missing when it is known whether whoever checks reads the mail to their workspace too: that is among this then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_not_known: Option<WorkspaceNotKnown>,
+}
+
+/// Why the mail to the workspace of a session, which its main session reads, is not there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceNotKnown {
+    pub reason: String,
 }
 
 fn is_none_more(count: &usize) -> bool {
@@ -442,6 +455,9 @@ pub struct ListedSafehouses {
     pub unreadable: Vec<SafehouseId>,
     /// Whether there are more than were asked for.
     pub more: bool,
+    /// As in [`Checked`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_not_known: Option<WorkspaceNotKnown>,
 }
 
 /// A safehouse as one address has it.

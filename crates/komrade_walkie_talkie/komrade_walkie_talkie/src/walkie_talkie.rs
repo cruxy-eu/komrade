@@ -20,7 +20,7 @@ use crate::requests::{
     SendError, Sent,
 };
 use crate::text::RequestId;
-use checking::{Checking, Handing, begin_check};
+use checking::{Checking, Handing, Mailboxes, begin_check};
 use listing::{Left, Listing, begin_read, list, listed, read};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
 use sending::{
@@ -222,7 +222,7 @@ enum Stage {
     ToCheck(Checking),
     ToHandOver {
         checking: Checking,
-        mailbox: Mailbox,
+        mailboxes: Mailboxes,
         handing: Handing,
     },
     KeepRead {
@@ -238,6 +238,8 @@ enum Stage {
     ToRead {
         named: Reference,
         reader: Reader,
+        /// Why more may be there for the one who reads.
+        not_known: Option<String>,
     },
     ToMine {
         addresses: AddressBook,
@@ -404,17 +406,18 @@ impl WalkieTalkie {
                 let step = self.send(sending, *found, now);
                 step.unwrap_or_else(refused)
             }
-            (Stage::ToCheck(checking), Loaded::Mailbox(mailbox)) => {
-                self.hand_over(checking, mailbox)
+            (Stage::ToCheck(checking), Loaded::Mailboxes(mailboxes)) => {
+                let mailboxes = Mailboxes::new(&checking.by, mailboxes);
+                self.hand_over(checking, mailboxes)
             }
             (
                 Stage::ToHandOver {
                     checking,
-                    mailbox,
+                    mailboxes,
                     handing,
                 },
                 Loaded::Messages(messages),
-            ) => self.handed_over(checking, mailbox, handing, messages),
+            ) => self.handed_over(checking, mailboxes, handing, messages),
             (Stage::ToList(listing), Loaded::Mailboxes(mailboxes)) => list(listing, &mailboxes),
             (
                 Stage::List {
@@ -424,11 +427,22 @@ impl WalkieTalkie {
                 },
                 Loaded::Safehouses(safehouses),
             ) => Step::done(Answer::Listed(listed(listing, &left, &among, safehouses))),
-            (Stage::ToRead { named, reader }, Loaded::Safehouse(safehouse)) => {
-                Step::done(Answer::Read(read(&named, &reader, safehouse)))
+            (
+                Stage::ToRead {
+                    named,
+                    reader,
+                    not_known,
+                },
+                Loaded::Safehouse(safehouse),
+            ) => {
+                let read = read(&named, &reader, safehouse);
+                Step::done(Answer::Read(read.map_err(|error| match not_known {
+                    Some(reason) => ReadError::AddressesNotKnown { reason },
+                    None => error,
+                })))
             }
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
-                mine_that_wait(&addresses, mailbox)
+                mine_that_wait(addresses, mailbox)
             }
             (Stage::MineThatWait { mine }, Loaded::Summaries(summaries)) => {
                 mine_to_do(mine, summaries)
@@ -476,9 +490,9 @@ impl WalkieTalkie {
                 Step::Done(Answer::Sent(Ok(sent)), said)
             }
             (Stage::KeepRead { checking, checked }, Ok(())) => {
-                let session = match &checking.holder {
-                    Holder::Me => None,
-                    Holder::Session { id } => Some(id),
+                let session = match &checking.by {
+                    Writer::Me => None,
+                    Writer::Session { id } => Some(id),
                 };
                 let events = checked.messages.iter();
                 let events = events.map(|handed| {
@@ -490,7 +504,7 @@ impl WalkieTalkie {
                     })
                 });
                 let mut said: Vec<_> = events.collect();
-                if checking.holder == Holder::Me {
+                if checking.by == Writer::Me {
                     said.push(Output::MyMailChanged);
                 }
                 Step::Done(Answer::Checked(Ok(checked)), said)
@@ -573,8 +587,4 @@ fn address_of(
             }),
         },
     }
-}
-
-fn holder(actor: &Actor) -> Holder {
-    Holder::from(&writer(actor))
 }

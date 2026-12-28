@@ -1,6 +1,6 @@
 //! The mail on a control server of its own, spoken to through its client, as the CLI does.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use komrade_control_server::{
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, Ended, KnownProject, KnownWorkspace, KnownWorkspaces,
-    MailStores, MemoryMailStore, Stands, WalkieTalkieEvent,
+    MailStores, MemoryMailStore, Placed, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, Ask, Check, Field, ListError, ListSafehouses, MailText, MessageReference,
@@ -66,6 +66,7 @@ impl Addresses for Told {
 fn workspace(address: &str) -> KnownWorkspace {
     KnownWorkspace {
         address: address.parse().unwrap(),
+        placed: Placed::NotSaid,
         stands: Stands::Living,
         // The token of a session is its address, and so is its ID.
         sessions: [(
@@ -85,6 +86,7 @@ fn book() -> AddressBook {
             workspaces: KnownWorkspaces::Read(vec![workspace("kp/api"), workspace("kp/main")]),
         }],
         without_address: BTreeSet::new(),
+        mains: BTreeMap::from([("kp/main".parse().unwrap(), MAIN.into())]),
     }
 }
 
@@ -501,6 +503,22 @@ async fn a_look_at_my_mailbox_that_waits_holds_up_no_request() {
 }
 
 #[tokio::test]
+async fn mail_to_a_workspace_goes_to_its_main_session() {
+    let served = Served::start();
+    let (api, main) = (served.agent(API), served.agent(MAIN));
+
+    let sent = soon(api.send(&message("1", "kp/main", SendKind::Note))).await;
+    let waits = soon(main.send(&message("1", "kp/api", SendKind::Note))).await;
+    let checked = soon(main.check(&check("a"))).await.unwrap().unwrap();
+
+    let session = MAIN.parse().unwrap();
+    assert_eq!(sent.unwrap().unwrap().reaches, Reaches::Session { session });
+    assert_eq!(waits.unwrap().unwrap().reaches, Reaches::NobodyYet);
+    assert_eq!(checked.messages.len(), 1);
+    assert_eq!(checked.messages[0].to.to_string(), "kp/main");
+}
+
+#[tokio::test]
 async fn no_address_is_known_when_the_projects_are_not() {
     let served = Served::start();
     *served.addresses.book.lock().unwrap() = Err(AddressesError {
@@ -515,7 +533,9 @@ async fn no_address_is_known_when_the_projects_are_not() {
         sent.unwrap(),
         Err(SendError::AddressesNotKnown { .. })
     ));
-    assert!(checked.unwrap().is_ok(), "a session knows its own address");
+    let checked = checked.unwrap().expect("a session knows its own address");
+    let not_known = checked.workspace_not_known.unwrap();
+    assert_eq!(not_known.reason, "the fleet does not run");
     assert!(mine.is_err());
 }
 

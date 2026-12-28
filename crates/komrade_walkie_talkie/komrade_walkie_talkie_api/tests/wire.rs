@@ -8,7 +8,7 @@ use komrade_walkie_talkie_api::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
     Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
-    Timestamp, Waiting, WalkieTalkieOperation, Writer,
+    Timestamp, Waiting, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -227,6 +227,14 @@ fn an_answer_has_the_whole_address_and_who_reads_it() {
         json("kp/api", json!({ "state": "nobody-yet" })),
     );
     travels(
+        &sent("kp/api", Reaches::WorkspaceEnded),
+        json("kp/api", json!({ "state": "workspace-ended" })),
+    );
+    travels(
+        &sent("kp/api", Reaches::NotKnown),
+        json("kp/api", json!({ "state": "not-known" })),
+    );
+    travels(
         &sent(
             "claude@kp/api",
             Reaches::SessionWithoutAddress {
@@ -269,6 +277,9 @@ fn a_check_is_the_messages_and_how_many_are_left() {
         not_marked: Some(NotMarked {
             reason: "the disk is full".to_owned(),
         }),
+        workspace_not_known: Some(WorkspaceNotKnown {
+            reason: "it is torn".to_owned(),
+        }),
     };
     let none = Checked {
         messages: vec![],
@@ -276,6 +287,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
         more_unreadable: 0,
         left: 0,
         not_marked: None,
+        workspace_not_known: None,
         ..checked.clone()
     };
 
@@ -285,6 +297,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
             "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"],
             "more_unreadable": 2, "left": 3,
             "not_marked": { "reason": "the disk is full" },
+            "workspace_not_known": { "reason": "it is torn" },
         }),
     );
     travels(
@@ -342,6 +355,7 @@ fn a_list_and_a_safehouse_have_their_form() {
         safehouses: vec![safehouse(813, 2)],
         unreadable: vec![],
         more: true,
+        workspace_not_known: None,
     };
     let torn = ListedSafehouses {
         unreadable: vec!["sh-7f3a9c-811".parse().unwrap()],

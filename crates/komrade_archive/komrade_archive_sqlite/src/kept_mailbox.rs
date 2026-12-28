@@ -1,5 +1,6 @@
 //! What the database keeps of a mailbox, as a document of its own, and how it is read back.
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie::{Entry, Handed, Holder, Mailbox, Read, RequestId, Wants};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ struct KeptEntry {
     safehouse: SafehouseId,
     from: Address,
     position: u64,
+    sent_at: DateTime<Utc>,
     read: KeptRead,
     wants: KeptWants,
 }
@@ -58,6 +60,7 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
         safehouse: entry.safehouse.clone(),
         from: entry.from.clone(),
         position: entry.position,
+        sent_at: entry.sent_at,
         read: match entry.read {
             Read::Unread => KeptRead::Unread,
             Read::Read => KeptRead::Read,
@@ -90,6 +93,7 @@ pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailbo
         safehouse: entry.safehouse,
         from: entry.from,
         position: entry.position,
+        sent_at: entry.sent_at,
         read: match entry.read {
             KeptRead::Unread => Read::Unread,
             KeptRead::Read => Read::Read,
@@ -123,9 +127,9 @@ mod tests {
 
     const DOCUMENT: &str = concat!(
         r#"{"entries":[{"message":"msg-7f3a9c-813","safehouse":"sh-7f3a9c-813","#,
-        r#""from":"claude@kp/0.19/api","position":813,"read":"read","wants":"an-answer"},"#,
+        r#""from":"claude@kp/0.19/api","position":813,"sent_at":"1970-01-01T00:00:00Z","read":"read","wants":"an-answer"},"#,
         r#"{"message":"msg-7f3a9c-815","safehouse":"sh-7f3a9c-815","#,
-        r#""from":"claude@kp/0.19/api","position":815,"read":"unread","wants":"action"}],"#,
+        r#""from":"claude@kp/0.19/api","position":815,"sent_at":"1970-01-01T00:00:00Z","read":"unread","wants":"action"}],"#,
         r#""checks":[{"request":"r-0d4f7b12","messages":["msg-7f3a9c-813"]}]}"#
     );
 
@@ -136,6 +140,7 @@ mod tests {
             safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
             from: "claude@kp/0.19/api".parse().unwrap(),
             position: number,
+            sent_at: DateTime::UNIX_EPOCH,
             read,
             wants,
         };
@@ -160,7 +165,7 @@ mod tests {
             String::new(),
             DOCUMENT.replace("an-answer", "nothing"),
             DOCUMENT.replace("an-answer", "a-reward"),
-            DOCUMENT.replace(":815", ":813"),
+            DOCUMENT.replace(":815,", ":813,"),
             DOCUMENT.replace("r-0d4f7b12", "r"),
         ] {
             assert!(read(Holder::Me, &document).is_err(), "{document}");

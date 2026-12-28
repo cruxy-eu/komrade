@@ -49,8 +49,8 @@ pub struct MailChanges {
 /// Whose mail is meant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MailOf {
-    /// What this holder sent and received, under each address that they had.
-    Holder(Holder),
+    /// What these sent and received, under each address that they had: one of them, and the workspace whose mail they read.
+    Holders(Vec<Holder>),
     /// What was sent from an address and to it, whoever had it then, and all that whoever has it `now` holds. It is the
     /// mail of several, so it is for me alone.
     Address {

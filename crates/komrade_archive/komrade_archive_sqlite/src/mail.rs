@@ -376,19 +376,18 @@ struct Spans {
 
 /// The safehouses with mail that is `of` somebody, the one with the newest message first.
 async fn safehouses_of(connection: &Connection, of: &MailOf) -> Result<Vec<Spans>, MailStoreError> {
-    let (address, holder) = match of {
-        MailOf::Holder(holder) => (None, Some(holder)),
-        MailOf::Address { address, now } => (Some(address), now.as_ref()),
+    let (address, holders) = match of {
+        MailOf::Holders(holders) => (None, holders.iter().collect::<Vec<_>>()),
+        MailOf::Address { address, now } => (Some(address), now.iter().collect()),
     };
-    let named = [
-        ("sender", address.map(ToString::to_string)),
-        ("recipient", address.map(ToString::to_string)),
-        ("writer", holder.map(kept_message::write_holder)),
-        ("holder", holder.map(kept_message::write_holder)),
-    ];
+    let address = address
+        .into_iter()
+        .flat_map(|address| ["sender", "recipient"].map(|column| (column, address.to_string())));
+    let holders = holders.into_iter().flat_map(|holder| {
+        ["writer", "holder"].map(|column| (column, kept_message::write_holder(holder)))
+    });
     let (mut among, mut values) = (Vec::new(), Vec::new());
-    for (column, value) in named {
-        let Some(value) = value else { continue };
+    for (column, value) in address.chain(holders) {
         values.push(value);
         among.push(format!(
             "SELECT safehouse FROM mail_messages WHERE {column} = ?{}",
@@ -526,6 +525,8 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use komrade_walkie_talkie::{Body, Kind, MailStores, Subject, Writer};
+    use komrade_walkie_talkie_conformance::StoreUnderTest;
+    use tempfile::TempDir;
 
     use super::*;
     use crate::SqliteArchive;
@@ -607,68 +608,51 @@ mod tests {
         store.save(&note(2)).await.expect("its number is free");
     }
 
-    #[tokio::test]
-    async fn what_cannot_be_read_is_an_error_and_holds_up_nothing_else() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let archive = SqliteArchive::open(directory.path().join("archive.db"))
-            .await
-            .expect("it opens");
-        let store = archive.mail();
-        for number in [1, 2] {
-            store.save(&note(number)).await.expect("kept");
+    /// An archive in a temporary directory of its own.
+    struct InArchive {
+        archive: SqliteArchive,
+        _directory: TempDir,
+    }
+
+    impl StoreUnderTest for InArchive {
+        type Store = SqliteMailStore;
+
+        async fn new() -> Self {
+            let directory = tempfile::tempdir().expect("a temporary directory");
+            let archive = SqliteArchive::open(directory.path().join("archive.db"))
+                .await
+                .expect("it opens");
+            Self {
+                archive,
+                _directory: directory,
+            }
         }
-        write(
-            store,
-            "UPDATE mail_messages SET message = '{}' WHERE position = 1",
-        )
-        .await;
-        write(
-            store,
-            "INSERT INTO mailboxes (holder, mailbox) VALUES ('me', '{}')",
-        )
-        .await;
-        let is_unreadable = |error: Option<MailStoreError>| {
-            matches!(error, Some(MailStoreError::Unreadable { .. }))
-        };
 
-        let message = store.message(&"msg-7f3a9c-1".parse().unwrap()).await;
-        let id = "sh-7f3a9c-1".parse().unwrap();
-        let safehouse = store.safehouse(&id, &Reader::Everything).await;
-        let sender = Holder::Session {
-            id: "a1b2c3d4".into(),
-        };
-        let its_own = store.safehouse(&id, &Reader::One(sender)).await;
-        let another = Reader::One(Holder::Session { id: "other".into() });
-        let of_another = store.safehouse(&id, &another).await;
-        let message_id = "msg-7f3a9c-1".parse().unwrap();
-        let place_for_another = store.safehouse_of(&message_id, &another).await;
-        let mailbox = store.mailbox(&Holder::Me).await;
-        let listed = store
-            .list(&ListFilter {
-                of: MailOf::Holder(Holder::Me),
-                among: Among::All,
-                most: 10,
-            })
-            .await
-            .expect("it lists");
+        fn store(&self) -> &SqliteMailStore {
+            self.archive.mail()
+        }
 
-        assert!(is_unreadable(message.err()));
-        assert!(is_unreadable(safehouse.err()));
-        assert!(is_unreadable(its_own.err()));
-        assert_eq!(of_another, Ok(None), "nobody else learns that it is there");
-        assert_eq!(place_for_another, Ok(None));
-        assert!(is_unreadable(mailbox.err()), "it is no empty mailbox");
-        let [InList::Safehouse(second), InList::Unreadable { id }] = listed.as_slice() else {
-            panic!("the one that cannot be read is named: {listed:?}")
-        };
-        assert_eq!(second.id.to_string(), "sh-7f3a9c-2");
-        assert_eq!(id.to_string(), "sh-7f3a9c-1");
+        async fn damage_message(&self, id: &MessageId) {
+            let damage = format!("UPDATE mail_messages SET message = '{{}}' WHERE id = '{id}'");
+            write(self.store(), &damage).await;
+        }
+
+        async fn damage_mailbox(&self, holder: &Holder) {
+            let holder = kept_message::write_holder(holder);
+            let damage = format!("UPDATE mailboxes SET mailbox = '{{}}' WHERE holder = '{holder}'");
+            write(self.store(), &damage).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_mail_in_the_archive_passes_what_every_store_of_it_does() {
+        komrade_walkie_talkie_conformance::check::<InArchive>().await;
     }
 
     #[tokio::test]
     async fn a_column_that_is_no_text_is_damage_of_its_message_alone() {
-        let me = Reader::from(&Writer::Me);
-        let stranger = Reader::from(&Writer::Session { id: "other".into() });
+        let me = Reader::Everything;
+        let stranger = Reader::These(vec![Holder::Session { id: "other".into() }]);
         let (first, second): (MessageId, MessageId) = (
             "msg-7f3a9c-1".parse().unwrap(),
             "msg-7f3a9c-2".parse().unwrap(),

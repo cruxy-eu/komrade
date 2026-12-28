@@ -2,6 +2,7 @@
 
 mod common;
 
+use chrono::DateTime;
 use common::{
     API, MAIN, Mail, REVIEWER, agent, book, checking, message_id, note, numbers, request_id,
     safehouse_id,
@@ -216,6 +217,7 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
         safehouse: safehouse_id(1),
         from: API.parse().unwrap(),
         position: 1,
+        sent_at: DateTime::UNIX_EPOCH,
         read: Read::Unread,
         wants: Wants::Nothing,
     }];
@@ -294,7 +296,8 @@ async fn who_has_no_address_has_no_mail() {
     mail.addresses = Err(AddressesError {
         reason: "not read".to_owned(),
     });
-    assert!(mail.check(agent(API), checking("a")).await.is_ok());
+    let checked = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(checked.workspace_not_known.as_deref(), Some("not read"));
     let mine = mail.check(Actor::Me, checking("a")).await;
     assert!(matches!(mine, Err(CheckError::AddressesNotKnown { .. })));
 }
@@ -504,5 +507,9 @@ async fn nobody_waits_in_a_workspace_that_ended() {
         let mine = mail.mine().await.unwrap();
         assert_eq!(mine.waits, []);
         assert_eq!(mine.unread, 1, "it is still there to read");
+        let waiting = mail.list(Actor::Me, None, &[Only::Waiting]).await.unwrap();
+        assert_eq!(waiting.safehouses, []);
+        let listed = mail.list(Actor::Me, None, &[]).await.unwrap();
+        assert_eq!(listed.safehouses[0].open_question, None);
     }
 }

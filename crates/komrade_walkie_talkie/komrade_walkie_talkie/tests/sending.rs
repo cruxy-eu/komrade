@@ -342,15 +342,14 @@ async fn who_has_no_address_sends_nothing() {
 }
 
 #[tokio::test]
-async fn nothing_is_sent_to_oneself_to_nobody_or_to_a_workspace() {
+async fn nothing_is_sent_to_oneself_or_to_nobody() {
     let mut mail = Mail::new();
 
     let myself = mail.send(Actor::Me, note("1", "tom", "Hello")).await;
     let itself = mail.send(agent(API), note("1", "claude@.", "Hello")).await;
     let nobody = mail.send(agent(API), note("2", "yuri", "Hello")).await;
-    let workspace = mail
-        .send(agent(API), note("3", "kp/0.19/main", "Hello"))
-        .await;
+    let mistyped = mail.send(agent(API), note("3", "kp/0.19/mian", "Hello"));
+    let mistyped = mistyped.await;
 
     let to_yourself = |address: &str| SendError::ToYourself {
         address: address.parse().unwrap(),
@@ -364,7 +363,8 @@ async fn nothing_is_sent_to_oneself_to_nobody_or_to_a_workspace() {
     assert_eq!(myself, Err(to_yourself("tom")));
     assert_eq!(itself, Err(to_yourself(API)));
     assert_eq!(nobody, Err(unknown("yuri", &[])));
-    assert_eq!(workspace, Err(unknown("kp/0.19/main", &[MAIN, REVIEWER])));
+    let nearest = ["kp/0.19/main", "kp/0.20/main"];
+    assert_eq!(mistyped, Err(unknown("kp/0.19/mian", &nearest)));
     assert_eq!(mail.store.book().await, Ok(None), "nothing was kept");
 }
 

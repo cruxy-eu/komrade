@@ -25,6 +25,7 @@ struct Mail {
     messages: Vec<Message>,
     mailboxes: BTreeMap<Holder, Mailbox>,
     unreadable: BTreeSet<MessageId>,
+    unreadable_mailboxes: BTreeSet<Holder>,
     saves: Saves,
 }
 
@@ -55,6 +56,11 @@ impl MemoryMailStore {
         self.mail().unreadable.insert(message);
     }
 
+    /// Has the mailbox of `holder` be nothing that this build reads from now on.
+    pub fn make_mailbox_unreadable(&self, holder: Holder) {
+        self.mail().unreadable_mailboxes.insert(holder);
+    }
+
     fn mail(&self) -> MutexGuard<'_, Mail> {
         self.mail.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -62,7 +68,7 @@ impl MemoryMailStore {
 
 fn is_of(message: &Message, of: &MailOf) -> bool {
     match of {
-        MailOf::Holder(holder) => message.concerns(holder),
+        MailOf::Holders(holders) => holders.iter().any(|it| message.concerns(it)),
         MailOf::Address { address, now } => {
             message.from == *address
                 || message.to == *address
@@ -150,6 +156,12 @@ impl MailStore for MemoryMailStore {
     }
 
     async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {
+        if self.mail().unreadable_mailboxes.contains(holder) {
+            return Err(MailStoreError::Unreadable {
+                what: format!("the mailbox of {holder}"),
+                reason: "a test made it so".to_owned(),
+            });
+        }
         let kept = self.mail().mailboxes.get(holder).cloned();
         Ok(kept.unwrap_or_else(|| Mailbox::empty(holder.clone())))
     }

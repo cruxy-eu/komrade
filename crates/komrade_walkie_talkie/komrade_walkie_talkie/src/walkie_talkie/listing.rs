@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
 use super::sending::workspace_of;
-use super::{NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, holder};
+use super::{NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
 use crate::contracts::{Among, InList, KeptSafehouse, ListFilter, MailOf};
 use crate::mailbox::{Mailbox, Read, Wants};
-use crate::message::{Holder, Reader, Safehouse};
+use crate::message::{Holder, Reader, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, Only, ReadError,
     ReadSafehouse, Reference, Whose,
@@ -35,6 +35,9 @@ pub(super) struct Listing {
     pub(super) most: usize,
     /// Why nobody has the address now. It may have mail all the same.
     pub(super) missing: Option<FindAddressError>,
+    /// Whether the one who asked still waits is found in it, when it is known.
+    addresses: Option<AddressBook>,
+    workspace_not_known: Option<String>,
 }
 
 impl WalkieTalkie {
@@ -63,13 +66,23 @@ impl WalkieTalkie {
             NoSender::NoAddress => ListError::NoAddress,
             NoSender::AddressesNotKnown { reason } => ListError::AddressesNotKnown { reason },
         })?;
-        let holder = holder(&actor);
+        let by = writer(&actor);
+        // A session proves its own address, so it has its own mail whatever else is not known.
+        let (holders, workspace_not_known) = match &addresses {
+            Ok(book) => {
+                let reads = book.read_by(&by);
+                (reads.holders, reads.not_known)
+            }
+            Err(error) => (vec![Holder::from(&by)], Some(error.reason.clone())),
+        };
         let (address, of, missing) = match list.of {
-            Whose::Own => (own, MailOf::Holder(holder), None),
+            Whose::Own => (own, MailOf::Holders(holders), None),
             Whose::Of { address, near } => {
-                let book = addresses.map_err(|error| ListError::AddressesNotKnown {
-                    reason: error.reason,
-                })?;
+                let book = addresses
+                    .as_ref()
+                    .map_err(|error| ListError::AddressesNotKnown {
+                        reason: error.reason.clone(),
+                    })?;
                 let near = workspace_of(&own).or(near);
                 let (address, missing) = match book.find(&address, near.as_ref()) {
                     Ok(address) => (address, None),
@@ -78,15 +91,20 @@ impl WalkieTalkie {
                         None => return Err(ListError::Address { error }),
                     },
                 };
+                let now = book.holder_at(&address);
                 if address == own {
-                    (address, MailOf::Holder(holder), None)
-                } else if holder == Holder::Me {
-                    let now = book.holder_at(&address);
+                    (address, MailOf::Holders(holders), None)
+                } else if let Some(now) = now.as_ref().filter(|it| holders.contains(it)) {
+                    // The workspace whose main session asks.
+                    (address, MailOf::Holders(vec![now.clone()]), None)
+                } else if by == Writer::Me {
                     let of = MailOf::Address {
                         address: address.clone(),
                         now,
                     };
                     (address, of, missing)
+                } else if let Some(reason) = workspace_not_known {
+                    return Err(ListError::AddressesNotKnown { reason });
                 } else {
                     return Err(ListError::NotYours { address });
                 }
@@ -98,16 +116,25 @@ impl WalkieTalkie {
             only: list.only,
             most: list.most.min(self.config.listed),
             missing,
+            addresses: addresses.ok(),
+            workspace_not_known,
         })
     }
 }
 
-/// What is left to do in the safehouses of `mailboxes`.
-pub(super) fn left_in<'a>(mailboxes: impl IntoIterator<Item = &'a Mailbox>) -> Left {
+/// What is left to do in the safehouses of `mailboxes`. Nobody waits any more in a workspace that ended, as `addresses`
+/// say.
+pub(super) fn left_in<'a>(
+    mailboxes: impl IntoIterator<Item = &'a Mailbox>,
+    addresses: Option<&AddressBook>,
+) -> Left {
     let mut left = Left::new();
     for entry in mailboxes.into_iter().flat_map(Mailbox::entries) {
         let left = left.entry(entry.safehouse.clone()).or_default();
         left.unread += usize::from(entry.read == Read::Unread);
+        if addresses.is_some_and(|it| it.is_gone(&entry.from, entry.sent_at)) {
+            continue;
+        }
         left.waits |= entry.waits();
         let is_older = (left.open_question.as_ref()).is_none_or(|(at, _)| entry.position < *at);
         if entry.wants == Wants::AnAnswer && is_older {
@@ -118,7 +145,7 @@ pub(super) fn left_in<'a>(mailboxes: impl IntoIterator<Item = &'a Mailbox>) -> L
 }
 
 pub(super) fn list(listing: Listing, mailboxes: &[Mailbox]) -> Step {
-    let left = left_in(mailboxes);
+    let left = left_in(mailboxes, listing.addresses.as_ref());
     let holds = |only: &Only, left: &LeftIn| match only {
         Only::Unread => left.unread > 0,
         Only::Waiting => left.waits,
@@ -186,6 +213,7 @@ pub(super) fn listed(
         safehouses,
         unreadable,
         more,
+        workspace_not_known: listing.workspace_not_known,
     })
 }
 
@@ -212,22 +240,24 @@ pub(super) fn begin_read(
     addresses: Result<AddressBook, AddressesError>,
     named: Reference,
 ) -> Step {
-    let reader = match actor {
-        Actor::Me => Reader::Everything,
-        Actor::Session { .. } => match address_of(&actor, &addresses) {
-            Ok(_) => Reader::One(holder(&actor)),
-            Err(NoSender::NoAddress) => {
-                return Step::done(Answer::Read(Err(ReadError::NoAddress)));
-            }
-            Err(NoSender::AddressesNotKnown { reason }) => {
-                let error = ReadError::AddressesNotKnown { reason };
-                return Step::done(Answer::Read(Err(error)));
-            }
-        },
+    let (reader, not_known) = match (&actor, addresses) {
+        (Actor::Me, _) => (Reader::Everything, None),
+        (Actor::Session { address: None, .. }, _) => {
+            return Step::done(Answer::Read(Err(ReadError::NoAddress)));
+        }
+        (Actor::Session { .. }, Ok(addresses)) => {
+            let reads = addresses.read_by(&writer(&actor));
+            (Reader::These(reads.holders), reads.not_known)
+        }
+        (Actor::Session { .. }, Err(error)) => {
+            let own = Holder::from(&writer(&actor));
+            (Reader::These(vec![own]), Some(error.reason))
+        }
     };
     let stage = Stage::ToRead {
         named: named.clone(),
         reader: reader.clone(),
+        not_known,
     };
     Step::Load(Box::new(stage), Wanted::Safehouse { named, reader })
 }

@@ -8,12 +8,12 @@ use komrade_kernel::{
 };
 
 use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_of};
-use crate::addresses::{AddressBook, AddressesError, FindAddressError, SessionStands};
+use crate::addresses::{AddressBook, AddressesError, SessionStands};
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::{Moved, MovedKind};
 use crate::mailbox::{Entry, Read, Wants};
 use crate::message::{
-    Comes, Draft, Holder, Kind, Message, Reader, Safehouse, Says, Writer, is_question_to,
+    Comes, Draft, Holder, Kind, Message, Safehouse, Says, Writer, is_question_to,
 };
 use crate::requests::{
     Actor, Answer, AskQuestion, Reaches, ReplyToMessage, SendError, SendMessage, Sent,
@@ -105,8 +105,8 @@ impl WalkieTalkie {
             to,
             addresses,
         } = sending;
-        let sender = Holder::from(&by);
-        if to.holder == sender {
+        let reader = addresses.reader(&by);
+        if addresses.read_by(&by).holders.contains(&to.holder) {
             return Err(SendError::ToYourself {
                 address: to.address,
             });
@@ -117,10 +117,7 @@ impl WalkieTalkie {
                     None => None,
                     Some(id) => {
                         let last = found.within.and_then(|safehouse| {
-                            let last = safehouse
-                                .messages()
-                                .rev()
-                                .find(|it| Reader::from(&by).sees(it));
+                            let last = safehouse.messages().rev().find(|it| reader.sees(it));
                             let last = last?.id.clone();
                             Some((safehouse, last))
                         });
@@ -141,7 +138,7 @@ impl WalkieTalkie {
         let within = goes_on.as_ref().map(|(safehouse, _)| safehouse);
         let mut mailbox = found.mailbox;
         let before = within.map_or(0, Safehouse::count);
-        let is_mine = sender == Holder::Me
+        let is_mine = by == Writer::Me
             || to.holder == Holder::Me
             || within
                 .is_some_and(|safehouse| safehouse.messages().any(|it| it.concerns(&Holder::Me)));
@@ -201,7 +198,7 @@ impl WalkieTalkie {
             self.check_sends(id, now)?;
             let most = self.config.entries_in_a_mailbox;
             if mailbox.entries().len() >= most {
-                mailbox.drop_questions_of(|asker| addresses.is_gone(asker));
+                mailbox.drop_questions_of(|it| addresses.is_gone(&it.from, it.sent_at));
             }
             let is_full = mailbox.entries().len() >= most;
             if is_full && message.holder != Holder::Me && !closes {
@@ -216,6 +213,7 @@ impl WalkieTalkie {
             safehouse: message.safehouse.clone(),
             from: message.from.clone(),
             position: book.last.get(),
+            sent_at: message.sent_at,
             read: Read::Unread,
             wants: wants(&message.kind),
         });
@@ -342,7 +340,7 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
         Writes::Reply(reply) => {
             let wanted = Wanted::Safehouse {
                 named: reply.message.clone().into(),
-                reader: Reader::from(&by),
+                reader: addresses.reader(&by),
             };
             let replying = Replying {
                 reply,
@@ -354,13 +352,14 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
         }
     };
     let near = workspace_of(&from).or_else(|| message.near.clone());
-    let to = recipient(&addresses, &message.to, near.as_ref())
+    let (holder, address) = addresses
+        .recipient(&message.to, near.as_ref())
         .map_err(|error| SendError::Address { error })?;
     Ok(load_to_send(Sending {
         written: Written::Message(message),
         from,
         by,
-        to,
+        to: Recipient { holder, address },
         addresses,
     }))
 }
@@ -376,11 +375,14 @@ pub(super) fn reply_in(
         by,
         addresses,
     } = replying;
-    let no_such_message = || SendError::NoSuchMessage {
-        message: reply.message.clone(),
+    let no_such_message = || match addresses.read_by(&by).not_known {
+        Some(reason) => SendError::AddressesNotKnown { reason },
+        None => SendError::NoSuchMessage {
+            message: reply.message.clone(),
+        },
     };
     let safehouse = safehouse.ok_or_else(no_such_message)?;
-    let reader = Reader::from(&by);
+    let reader = addresses.reader(&by);
     let message = (safehouse.messages())
         .find(|it| reply.message.names(&it.id) && reader.sees(it))
         .ok_or_else(no_such_message)?;
@@ -417,27 +419,9 @@ fn load_to_send(sending: Sending) -> Step {
         to: sending.to.holder.clone(),
         asked,
         within,
-        reader: Reader::from(&sending.by),
+        reader: sending.addresses.reader(&sending.by),
     };
     Step::Load(Box::new(Stage::ToSend(sending)), wanted)
-}
-
-/// Whom mail to `typed` is for. A workspace has no session yet that gets its mail.
-fn recipient(
-    addresses: &AddressBook,
-    typed: &str,
-    near: Option<&WorkspaceAddress>,
-) -> Result<Recipient, FindAddressError> {
-    let address = addresses.find(typed, near)?;
-    match addresses.holder_at(&address) {
-        Some(holder) => Ok(Recipient { holder, address }),
-        None => Err(FindAddressError::Unknown {
-            address: typed.to_owned(),
-            nearest: workspace_of(&address)
-                .map(|workspace| addresses.sessions_in(&workspace))
-                .unwrap_or_default(),
-        }),
-    }
 }
 
 /// Whether `message` is the one that was sent `before` with the same request.
@@ -467,17 +451,25 @@ fn is_the_same_reply(before: &Message, reply: &ReplyToMessage) -> bool {
 
 /// What is answered about `message`, by the `addresses` of now.
 fn sent(message: &Message, addresses: &AddressBook) -> Sent {
-    let sent = sent_to_whoever_was_there(message);
-    let (Reaches::Session(session), Holder::Session { id }) = (&sent.reaches, &message.holder)
-    else {
-        return sent;
+    let reaches = match (&message.holder, &message.to) {
+        (Holder::Session { id }, Address::Session { session, workspace }) => {
+            let session = SessionAddress {
+                session: session.clone(),
+                workspace: workspace.clone(),
+            };
+            match addresses.standing_of(id, &session) {
+                SessionStands::AtAnAddress | SessionStands::NotKnown => Reaches::Session(session),
+                SessionStands::WithoutAddress => Reaches::SessionWithoutAddress(session),
+                SessionStands::Ended => Reaches::SessionEnded(session),
+            }
+        }
+        (holder @ Holder::Workspace { address, .. }, _) => addresses.reaches_in(holder, address),
+        _ => return sent_to_whoever_was_there(message),
     };
-    let reaches = match addresses.standing_of(id, session) {
-        SessionStands::AtAnAddress | SessionStands::NotKnown => return sent,
-        SessionStands::WithoutAddress => Reaches::SessionWithoutAddress(session.clone()),
-        SessionStands::Ended => Reaches::SessionEnded(session.clone()),
-    };
-    Sent { reaches, ..sent }
+    Sent {
+        reaches,
+        ..sent_to_whoever_was_there(message)
+    }
 }
 
 /// What is answered about `message` when nobody knows whether its recipient is still there.
@@ -492,13 +484,16 @@ fn sent_to_whoever_was_there(message: &Message) -> Sent {
         id: message.id.clone(),
         safehouse: message.safehouse.clone(),
         to: message.to.clone(),
-        reaches: match &message.to {
-            Address::Name { .. } => Reaches::Me,
-            Address::Session { session, workspace } => Reaches::Session(SessionAddress {
-                session: session.clone(),
-                workspace: workspace.clone(),
-            }),
-            Address::Workspace { .. } => Reaches::NobodyYet,
+        reaches: match (&message.holder, &message.to) {
+            (Holder::Me, _) => Reaches::Me,
+            (Holder::Session { .. }, Address::Session { session, workspace }) => {
+                Reaches::Session(SessionAddress {
+                    session: session.clone(),
+                    workspace: workspace.clone(),
+                })
+            }
+            // Which session reads the mail of a workspace changes.
+            _ => Reaches::NotKnown,
         },
     }
 }

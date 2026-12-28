@@ -3,7 +3,7 @@
 // Each test binary compiles this module, and none uses all of it.
 #![allow(dead_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
@@ -12,7 +12,7 @@ use komrade_walkie_talkie::{
     CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
     ListSafehouses, ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig,
     MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference, MyMail, MyMailError,
-    Only, Output, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
+    Only, Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
     RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
     WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
@@ -29,6 +29,7 @@ pub fn workspace(address: &str, stands: Stands, sessions: &[&str]) -> KnownWorks
     });
     KnownWorkspace {
         address: address.parse().unwrap(),
+        placed: Placed::At(DateTime::UNIX_EPOCH),
         stands,
         sessions: sessions.collect(),
     }
@@ -42,7 +43,8 @@ pub fn project(name: &str, alias: &str, workspaces: KnownWorkspaces) -> KnownPro
     }
 }
 
-/// `tom`, the projects `kp` and `gadgets`, and `far`, whose workspaces are not known.
+/// `tom`, and the projects `kp` and `gadgets`. The main session of `kp/0.19/api` and that of `kp/0.19/main` are their
+/// `claude`.
 pub fn book() -> AddressBook {
     let (living, archived, removed) = (
         Stands::Living,
@@ -74,6 +76,10 @@ pub fn book() -> AddressBook {
             ),
         ],
         without_address: BTreeSet::new(),
+        mains: BTreeMap::from([
+            ("kp/0.19/api".parse().unwrap(), API.into()),
+            ("kp/0.19/main".parse().unwrap(), MAIN.into()),
+        ]),
     }
 }
 
@@ -329,7 +335,7 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::Mailbox { holder } => Loaded::Mailbox(store.mailbox(&holder).await?),
         Wanted::Mailboxes { of } => {
             let holders = match of {
-                MailOf::Holder(holder) => BTreeSet::from([holder]),
+                MailOf::Holders(holders) => holders.into_iter().collect(),
                 MailOf::Address { address, now } => {
                     let mut holders = store.holders_at(&address).await?;
                     holders.extend(now);

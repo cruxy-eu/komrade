@@ -17,7 +17,7 @@ mod walkie_talkie;
 
 pub use addresses::{
     AddressBook, Addresses, AddressesError, Ended, FindAddressError, KnownProject, KnownWorkspace,
-    KnownWorkspaces, Stands,
+    KnownWorkspaces, Placed, Stands,
 };
 pub use contracts::{
     Among, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,

@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use komrade_kernel::{Address, MessageId};
 
-use super::{LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, holder};
+use super::{LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError};
-use crate::contracts::MailChanges;
+use crate::contracts::{MailChanges, MailOf};
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Kind, Message};
+use crate::message::{Holder, Kind, Message, Writer};
 use crate::requests::{Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, Then};
-use crate::text::printed;
+use crate::text::{RequestId, printed};
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;
@@ -22,7 +22,47 @@ const AROUND_AN_OPTION: usize = 16;
 pub(super) struct Checking {
     pub(super) check: CheckMail,
     pub(super) address: Address,
-    pub(super) holder: Holder,
+    pub(super) by: Writer,
+    /// Why it is not known whether they read the mail of their workspace too.
+    workspace_not_known: Option<String>,
+}
+
+/// The mailboxes that one session reads.
+#[derive(Debug)]
+pub(super) struct Mailboxes {
+    /// It knows what its requests were handed, from the others too.
+    own: Mailbox,
+    of_workspace: Vec<Mailbox>,
+}
+
+impl Mailboxes {
+    /// Those of `by`, whose own comes first.
+    pub(super) fn new(by: &Writer, mailboxes: Vec<Mailbox>) -> Self {
+        let mut mailboxes = mailboxes.into_iter();
+        let own = mailboxes.next();
+        Self {
+            own: own.unwrap_or_else(|| Mailbox::empty(by.into())),
+            of_workspace: mailboxes.collect(),
+        }
+    }
+
+    /// What is unread in them, in the order in which it was kept.
+    fn unread(&self) -> Vec<&MessageId> {
+        let all = std::iter::once(&self.own).chain(&self.of_workspace);
+        let mut unread: Vec<_> = all.flat_map(Mailbox::unread).collect();
+        unread.sort_by_key(|it| it.position);
+        unread.into_iter().map(|it| &it.message).collect()
+    }
+
+    fn hand_over(mut self, request: RequestId, messages: Vec<MessageId>) -> Vec<Mailbox> {
+        for mailbox in &mut self.of_workspace {
+            mailbox.mark_read(&messages);
+        }
+        self.own.hand_over(request, messages);
+        let mut all = vec![self.own];
+        all.extend(self.of_workspace);
+        all
+    }
 }
 
 /// What one check hands over, as far as it was read.
@@ -45,11 +85,11 @@ pub(super) enum Again {
 }
 
 impl WalkieTalkie {
-    pub(super) fn hand_over(&self, checking: Checking, mailbox: Mailbox) -> Step {
-        let (ids, again) = match mailbox.handed_to(&checking.check.request) {
+    pub(super) fn hand_over(&self, checking: Checking, mailboxes: Mailboxes) -> Step {
+        let (ids, again) = match mailboxes.own.handed_to(&checking.check.request) {
             Some(handed) => (handed.messages.clone(), Again::Before),
             None => {
-                let unread = mailbox.unread().map(|it| it.message.clone());
+                let unread = mailboxes.unread().into_iter().cloned();
                 (unread.collect(), Again::New)
             }
         };
@@ -60,13 +100,18 @@ impl WalkieTalkie {
             unreadable: Vec::new(),
             next: ids,
         };
-        self.hand_over_next(checking, mailbox, handing)
+        self.hand_over_next(checking, mailboxes, handing)
     }
 
     /// Reads the next messages, or answers when there are none.
-    fn hand_over_next(&self, checking: Checking, mailbox: Mailbox, mut handing: Handing) -> Step {
+    fn hand_over_next(
+        &self,
+        checking: Checking,
+        mailboxes: Mailboxes,
+        mut handing: Handing,
+    ) -> Step {
         if handing.next.is_empty() {
-            return self.handed_all(checking, mailbox, handing);
+            return self.handed_all(checking, mailboxes, handing);
         }
         let ids = match handing.again {
             Again::Before => std::mem::take(&mut handing.next),
@@ -79,7 +124,7 @@ impl WalkieTalkie {
         };
         let stage = Stage::ToHandOver {
             checking,
-            mailbox,
+            mailboxes,
             handing,
         };
         Step::Load(Box::new(stage), Wanted::Messages { ids })
@@ -92,7 +137,7 @@ impl WalkieTalkie {
     pub(super) fn handed_over(
         &self,
         checking: Checking,
-        mailbox: Mailbox,
+        mailboxes: Mailboxes,
         mut handing: Handing,
         loaded: Vec<LoadedMessage>,
     ) -> Step {
@@ -109,16 +154,16 @@ impl WalkieTalkie {
             handing.taken += characters_of(&handed);
             let is_full = handing.taken > room && !handing.messages.is_empty();
             if handing.again == Again::New && is_full {
-                return self.handed_all(checking, mailbox, handing);
+                return self.handed_all(checking, mailboxes, handing);
             }
             handing.messages.push(handed);
         }
         // Those that cannot be read stay in front, and never keep the ones after them from coming.
-        self.hand_over_next(checking, mailbox, handing)
+        self.hand_over_next(checking, mailboxes, handing)
     }
 
     /// Answers a check with what there is to hand over, once it was kept that it was.
-    fn handed_all(&self, checking: Checking, mut mailbox: Mailbox, handing: Handing) -> Step {
+    fn handed_all(&self, checking: Checking, mailboxes: Mailboxes, handing: Handing) -> Step {
         let Handing {
             again,
             messages,
@@ -128,7 +173,8 @@ impl WalkieTalkie {
         let ids: BTreeSet<_> = messages.iter().map(|it| &it.message.id).collect();
         let unread: BTreeSet<_> = unreadable.iter().collect();
         let is_left = |id: &MessageId| !ids.contains(id) && !unread.contains(id);
-        let left = mailbox.unread().filter(|it| is_left(&it.message)).count();
+        let left = mailboxes.unread().into_iter().filter(|it| is_left(it));
+        let left = left.count();
         let ids: Vec<_> = messages.iter().map(|it| it.message.id.clone()).collect();
         let named = self.config.unreadable_named;
         let more_unreadable = unreadable.len().saturating_sub(named);
@@ -140,15 +186,15 @@ impl WalkieTalkie {
             more_unreadable,
             left,
             not_marked: None,
+            workspace_not_known: checking.workspace_not_known.clone(),
         };
         let marks = checking.check.then == Then::MarkRead && again == Again::New;
         if !marks || ids.is_empty() {
             return Step::done(Answer::Checked(Ok(checked)));
         }
-        mailbox.hand_over(checking.check.request.clone(), ids);
         let changes = MailChanges {
             sent: None,
-            mailboxes: vec![mailbox],
+            mailboxes: mailboxes.hand_over(checking.check.request.clone(), ids),
         };
         Step::Save(
             Box::new(Stage::KeepRead { checking, checked }),
@@ -183,16 +229,23 @@ pub(super) fn begin_check(
             return refused(CheckError::AddressesNotKnown { reason });
         }
     };
-    let holder = holder(&actor);
+    let by = writer(&actor);
+    // A session proves its own address, so it has its own mail whatever else is not known.
+    let (holders, workspace_not_known) = match addresses {
+        Ok(addresses) => {
+            let reads = addresses.read_by(&by);
+            (reads.holders, reads.not_known)
+        }
+        Err(error) => (vec![Holder::from(&by)], Some(error.reason)),
+    };
     let checking = Checking {
         check,
         address,
-        holder: holder.clone(),
+        by,
+        workspace_not_known,
     };
-    Step::Load(
-        Box::new(Stage::ToCheck(checking)),
-        Wanted::Mailbox { holder },
-    )
+    let of = MailOf::Holders(holders);
+    Step::Load(Box::new(Stage::ToCheck(checking)), Wanted::Mailboxes { of })
 }
 
 /// As many characters as a message takes at most in what is printed of a check.
