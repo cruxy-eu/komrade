@@ -9,6 +9,7 @@
 //! | [`SessionsOperation`] | Every operation of the sessions, as one value. |
 //! | [`StartSession`], [`RenameSession`], [`EndSession`], [`PruneSessions`] | The operations on sessions. |
 //! | [`StartTerminal`], [`OpenTerminal`], [`ReadTerminal`] | The operations on the terminal of a session, or on one that I started by hand. |
+//! | [`SessionTerminal`], [`TerminalView`], [`TerminalEnd`] | The terminal of one session, whose stream carries bytes both ways, how a follower looks at it, and why it ended. |
 //! | [`SessionList`], [`SessionListChange`] | The live state, and what one part of it is now. |
 //! | [`Session`], [`Terminal`], [`Place`] | A session, a terminal that I started by hand, and where either lives. |
 //!
@@ -26,6 +27,7 @@
 //! # Ok::<(), serde_json::Error>(())
 //! ```
 
+mod attached;
 mod command_line;
 mod list;
 mod made_worktree;
@@ -36,6 +38,10 @@ use komrade_control_api::Feature;
 /// The names that the sessions speak of, which their types carry.
 pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
+pub use attached::{
+    SessionTerminal, SessionTerminalName, Sizing, TerminalEnd, TerminalSize, TerminalSizeError,
+    TerminalView,
+};
 pub use command_line::{CommandLine, CommandLineError};
 pub use list::{
     Place, Session, SessionList, SessionListChange, StartedBy, Terminal, TerminalState, Timestamp,
@@ -53,7 +59,8 @@ pub use operation::{
     TerminalOutcome,
 };
 
-/// The sessions, as a feature of the control plane: `/api/sessions/operations` and `/api/sessions/stream`.
+/// The sessions, as a feature of the control plane: `/api/sessions/operations` and `/api/sessions/stream`, and next to
+/// them the [terminal of each](SessionTerminal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sessions;
 

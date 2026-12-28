@@ -265,7 +265,8 @@ impl Control {
         Ok(self)
     }
 
-    /// The same control plane, which also mounts the sessions over `sessions`, and tells them of the workspaces.
+    /// The same control plane, which also mounts the sessions over `sessions`, with the terminal of each, and tells
+    /// them of the workspaces.
     ///
     /// The sessions state no event yet, so nothing of them goes on the bus.
     ///
@@ -282,7 +283,10 @@ impl Control {
         let sessions = SessionsServer::new(sessions, self.run);
         let handle = sessions.handle();
         let served = Box::new(sessions.clone());
-        self.plane.mount(sessions).or_raise(not_mounted)?;
+        self.plane.mount(sessions.clone()).or_raise(not_mounted)?;
+        self.plane
+            .mount_byte_subject(sessions)
+            .or_raise(not_mounted)?;
         self.mounted.sessions.get_or_init(|| handle);
         self.mounted.served_sessions.get_or_init(|| served);
         Ok(self)
@@ -824,7 +828,35 @@ pub(crate) mod tests {
     /// Sessions that open every one they are asked to, and have none in a workspace.
     struct Opening;
 
+    /// No session has a terminal here, so none is ever attached.
+    enum NoTerminal {}
+
+    impl komrade_sessions_server::AttachedTerminal for NoTerminal {
+        async fn next(&self) -> komrade_control_server::Output<komrade_sessions_api::TerminalEnd> {
+            match *self {}
+        }
+
+        async fn type_bytes(&self, _: Vec<u8>) {}
+
+        async fn resize(&self, _: komrade_sessions_api::TerminalSize) {}
+
+        async fn set_sizing(&self, _: komrade_sessions_api::Sizing) {}
+    }
+
     impl SessionsContext for Opening {
+        type Attached = NoTerminal;
+
+        async fn attach(
+            &self,
+            _: komrade_kernel::SessionId,
+            _: komrade_sessions_api::TerminalView,
+        ) -> Result<
+            NoTerminal,
+            komrade_control_server::AttachError<komrade_sessions_api::TerminalEnd>,
+        > {
+            Err(komrade_control_server::AttachError::NotKnown)
+        }
+
         async fn list(
             &self,
         ) -> Result<komrade_sessions_server::SessionsSeen, komrade_sessions_server::ListSessionsError>
@@ -1639,6 +1671,39 @@ pub(crate) mod tests {
             caller: None,
             lose,
         }
+    }
+
+    #[tokio::test]
+    async fn the_terminal_of_a_session_is_followed_on_the_socket_until_its_follower_leaves() {
+        use komrade_sessions_client::{Received, Sizing, TerminalSize, TerminalView};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let name = komrade_pty::PtyName::from("by-hand");
+        let pty = served.machine.pty().unwrap();
+        let attached = async |count: usize| {
+            let so_many = async {
+                while pty.open_streams(&name) != count {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            let in_time = tokio::time::timeout(LONG_ENOUGH, so_many).await;
+            in_time.expect("so many followers are attached");
+        };
+        let front = TerminalView {
+            size: TerminalSize::new(120, 40).unwrap(),
+            sizing: Sizing::Fits,
+        };
+
+        let following = served.sessions.follow_terminal("a1b2c3d4".into(), front);
+        let (mut reader, writer) = following.await.unwrap();
+        attached(1).await;
+        pty.print(&name, b"$ ");
+        let drawn = tokio::time::timeout(LONG_ENOUGH, reader.next()).await;
+        drop((reader, writer));
+        attached(0).await;
+
+        assert_eq!(drawn.unwrap().unwrap(), Received::Bytes(b"$ ".to_vec()));
     }
 
     #[tokio::test]

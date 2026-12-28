@@ -352,12 +352,11 @@ A client opens the bytes of one subject with `GET /api/<feature>/subjects/<kind>
 
 ```json
 { "message": "view", "view": { "columns": 120, "rows": 40, "sizing": "fits" } }
-{ "message": "ended", "end": { "reason": "session-ended" } }
+{ "message": "ended", "end": { "kind": "session-ended" } }
 ```
 
 What is in `view` and in `end` is a type of the feature.
-For a terminal the view is the size of the pane, and whether the session [fits it or gives way](fleet.md#a-terminal-in-hq).
-The names in the example are not final.
+For a terminal the view is the size of the pane, and whether the session [fits it or gives way](fleet.md#a-terminal-in-hq): see [the terminal of a session](#the-terminal-of-a-session).
 
 - **A request is refused as one for the stream of a subject is**: `501` for a kind that has no bytes, and `400` for a query that is no name.
 - **The server closes** with `1000` after an end, `4404` for a subject that the feature does not know, `1002` when it cannot read what the client sent, `1011` when the attach failed, and `1001` when the daemon stops.
@@ -964,7 +963,7 @@ It is a feature of the target in its own right, next to `workspaces`: its crates
 | Starting, renaming and ending a session, and forgetting those whose directory is gone | The operations `start-session`, `rename-session`, `end-session` and `prune-sessions`. | Yes. |
 | Starting the tmux session of a session again, and showing and reading any tmux session | The operations `start-terminal`, `start-shell`, `open-terminal` and `read-terminal`. | Yes. |
 | Starting an agent in one, what a hook reports | Operations. | Not yet. |
-| The terminal of one session | The subject `terminal`, a [byte stream](#byte-streams). | Not yet: the control plane carries one, and `sessions` mounts none. |
+| The terminal of one session | The subject `terminal`, a [byte stream](#byte-streams). | Yes: see [the terminal of a session](#the-terminal-of-a-session). |
 
 The live state is the sessions of the machine, sorted by ID, and next to them every tmux session that komrade did not start, by name, but never the lobby:
 
@@ -1124,6 +1123,26 @@ Any that tmux lists is one, `v0.13` and `n:1` among them, and it means the sessi
 The name of a tmux client is not empty, and has no `:`, no space and no control character.
 
 Which session works on a row, and what its tmux session is called, the app reads from review: a row has the session [attached](#the-live-state-of-review), `{ "kind": "session", "id": "a1b2c3d4", "name": "widgets/one" }`.
+
+#### The terminal of a session
+
+The terminal of a session is a subject whose stream is [bytes](#a-byte-stream-over-a-websocket): `GET /api/sessions/subjects/terminal/bytes?id=a1b2c3d4`.
+The bytes that come out are what a terminal draws, and those that go in are what one sends for my keys.
+
+| | Holds |
+|---|---|
+| The view | The `columns` and the `rows`, at least one of each, and the `sizing`: `fits`, or `gives-way` to my terminal windows. |
+| The end | Its `kind`: `session-ended`, `detached` when the session goes on without this follower, or `not-shown` with a `reason`. |
+
+- **A new view tells the terminal what is news.**
+  With `fits`, another size takes the size back from the client that I used since, because tmux takes a client that is resized for the one I use.
+  The same view said once more does so too.
+  So a window that I am not in says `gives-way`.
+- **Following starts no terminal.**
+  A session whose terminal is down gets the end `session-ended`, and `start-terminal` starts it again.
+- **A session that nobody knows** closes the stream with `4404`.
+
+#### Next to today's API
 
 - **It stands next to today's API, and replaces nothing.**
   Its session routes leave with [the old factory](../plan.md#d6-the-old-factory-leaves). The picker and the CLI use this feature.

@@ -1,4 +1,5 @@
-//! A typed client of the sessions on the control plane: one method for each operation, and the live state.
+//! A typed client of the sessions on the control plane: one method for each operation, the live state,
+//! and the terminal of a session.
 //!
 //! It re-exports the types of `komrade_sessions_api` that its methods name, so its callers depend on it alone.
 //!
@@ -19,19 +20,30 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
-use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
+use komrade_control_client::{
+    ByteReader, ByteWriter, ControlClient, LiveStream, SendError, StreamError,
+};
 
 pub use komrade_control_api::StreamMessage;
+pub use komrade_control_client::{Received, SubjectStreamError, WriteError};
 pub use komrade_sessions_api::{
     Caller, ClientName, ClientNameError, CommandLine, CommandLineError, EndSession,
     EndSessionError, EndSessionWithWorktree, KomradeName, Lobby, NestedRepository, OpenTerminal,
     OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
     ReadTerminalError, RenameSession, RenameSessionError, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionName, Sessions, StartSession, StartSessionError,
-    StartSessionInWorktree, StartShell, StartShellError, StartTerminal, StartTerminalError,
-    StartedBy, StartedShell, StartedTerminal, Terminal, TerminalName, TerminalNameError,
-    TerminalOf, TerminalOutcome, TerminalState, Timestamp, Window, WorkToLose, WorkspaceAddress,
+    SessionListChange, SessionName, SessionTerminal, SessionTerminalName, Sessions, Sizing,
+    StartSession, StartSessionError, StartSessionInWorktree, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal, Terminal,
+    TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize,
+    TerminalSizeError, TerminalState, TerminalView, Timestamp, Window, WorkToLose,
+    WorkspaceAddress,
 };
+
+/// What the terminal of a session draws, and why it ended.
+pub type TerminalReader = ByteReader<SessionTerminal>;
+
+/// What I type in the terminal of a session, and how large it is drawn.
+pub type TerminalWriter = ByteWriter<SessionTerminal>;
 
 /// A client of the sessions, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
@@ -183,5 +195,26 @@ impl SessionsClient {
         read: ReadTerminal,
     ) -> exn::Result<Result<Screen, ReadTerminalError>, SendError> {
         self.control.send(read).await
+    }
+
+    /// Attaches to the terminal of the session `id`, which is drawn as `view` says, and returns once the daemon took the
+    /// stream. The whole screen comes first.
+    ///
+    /// The attach itself comes after that. When there is none, the reader says why:
+    /// [`TerminalEnd::SessionEnded`] when the terminal does not run, which [`start_terminal`](Self::start_terminal)
+    /// starts again, [`TerminalEnd::NotShown`] with a reason, or [`SubjectStreamError::NotKnown`] when there is no such
+    /// session. Every other error is a stream that broke off, and following again draws the screen anew.
+    /// Dropping both halves lets go of the terminal, and ends nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`ControlClient::follow_bytes`] says.
+    pub async fn follow_terminal(
+        &self,
+        id: SessionId,
+        view: TerminalView,
+    ) -> exn::Result<(TerminalReader, TerminalWriter), SubjectStreamError> {
+        let name = SessionTerminalName { id };
+        self.control.follow_bytes(&name, &view).await
     }
 }

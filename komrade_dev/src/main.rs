@@ -13,6 +13,7 @@ mod dev;
 mod fleet;
 mod review;
 mod sessions;
+mod terminal;
 mod workspaces;
 
 use archive::DevArchive;
