@@ -226,8 +226,18 @@ pub struct CheckedMail {
     pub left: usize,
     /// Why the messages stay unread, when that could not be kept. They come again.
     pub not_marked: Option<String>,
-    /// Why the mail to the workspace of whoever checks is not among this, when it is not known whether they read it.
+    /// Why the mail to the workspace of whoever checks is not among this, when it is not known whether they read it, or
+    /// what there is.
     pub workspace_not_known: Option<String>,
+    /// What waits in the workspace of whoever checks for a main session, when none is known there.
+    pub waits_for_main: Option<WaitsForMain>,
+}
+
+/// Unread mail to a workspace that has no main session as far as is known, so nobody there reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitsForMain {
+    pub workspace: WorkspaceAddress,
+    pub unread: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

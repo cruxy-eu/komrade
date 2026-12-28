@@ -8,7 +8,7 @@ use komrade_walkie_talkie_api::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
     Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
-    Timestamp, Waiting, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    Timestamp, Waiting, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -280,6 +280,10 @@ fn a_check_is_the_messages_and_how_many_are_left() {
         workspace_not_known: Some(WorkspaceNotKnown {
             reason: "it is torn".to_owned(),
         }),
+        waits_for_main: Some(WaitsForMain {
+            workspace: "kp/docs".parse().unwrap(),
+            unread: 2,
+        }),
     };
     let none = Checked {
         messages: vec![],
@@ -288,6 +292,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
         left: 0,
         not_marked: None,
         workspace_not_known: None,
+        waits_for_main: None,
         ..checked.clone()
     };
 
@@ -298,6 +303,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
             "more_unreadable": 2, "left": 3,
             "not_marked": { "reason": "the disk is full" },
             "workspace_not_known": { "reason": "it is torn" },
+            "waits_for_main": { "workspace": "kp/docs", "unread": 2 },
         }),
     );
     travels(

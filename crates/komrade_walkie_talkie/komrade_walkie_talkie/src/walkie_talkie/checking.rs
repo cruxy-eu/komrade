@@ -4,12 +4,16 @@ use std::collections::BTreeSet;
 
 use komrade_kernel::{Address, MessageId};
 
-use super::{LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
+use super::{
+    LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
+};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Kind, Message, Writer};
-use crate::requests::{Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, Then};
+use crate::requests::{
+    Actor, Answer, CheckError, CheckMail, CheckedMail, HandedMessage, Then, WaitsForMain,
+};
 use crate::text::{RequestId, printed};
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
@@ -25,6 +29,48 @@ pub(super) struct Checking {
     pub(super) by: Writer,
     /// Why it is not known whether they read the mail of their workspace too.
     workspace_not_known: Option<String>,
+    /// The workspace they are in, when no main session is known there. Its mailbox is looked at and handed to nobody.
+    without_main: Option<Holder>,
+    waits_for_main: Option<WaitsForMain>,
+}
+
+impl Checking {
+    /// The mailboxes that they read, of those that were `loaded`, their own first. What is said of the others is kept
+    /// here: a damaged one never keeps them from their own.
+    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Mailboxes, CheckError> {
+        let mut loaded = loaded.into_iter();
+        let own = match loaded.next() {
+            Some(LoadedMailbox::Read(own)) => own,
+            Some(LoadedMailbox::Unreadable { reason, .. }) => {
+                return Err(CheckError::NotRead { reason });
+            }
+            None => Mailbox::empty((&self.by).into()),
+        };
+        let mut of_workspace = Vec::new();
+        for mailbox in loaded {
+            match mailbox {
+                LoadedMailbox::Read(mailbox)
+                    if self.without_main.as_ref() == Some(mailbox.holder()) =>
+                {
+                    self.waits_for_main = waits_for_main(&mailbox);
+                }
+                LoadedMailbox::Read(mailbox) => of_workspace.push(mailbox),
+                LoadedMailbox::Unreadable { reason, .. } => self.workspace_not_known = Some(reason),
+            }
+        }
+        Ok(Mailboxes { own, of_workspace })
+    }
+}
+
+fn waits_for_main(mailbox: &Mailbox) -> Option<WaitsForMain> {
+    let Holder::Workspace { address, .. } = mailbox.holder() else {
+        return None;
+    };
+    let unread = mailbox.unread().count();
+    (unread > 0).then(|| WaitsForMain {
+        workspace: address.clone(),
+        unread,
+    })
 }
 
 /// The mailboxes that one session reads.
@@ -36,16 +82,6 @@ pub(super) struct Mailboxes {
 }
 
 impl Mailboxes {
-    /// Those of `by`, whose own comes first.
-    pub(super) fn new(by: &Writer, mailboxes: Vec<Mailbox>) -> Self {
-        let mut mailboxes = mailboxes.into_iter();
-        let own = mailboxes.next();
-        Self {
-            own: own.unwrap_or_else(|| Mailbox::empty(by.into())),
-            of_workspace: mailboxes.collect(),
-        }
-    }
-
     /// What is unread in them, in the order in which it was kept.
     fn unread(&self) -> Vec<&MessageId> {
         let all = std::iter::once(&self.own).chain(&self.of_workspace);
@@ -187,6 +223,7 @@ impl WalkieTalkie {
             left,
             not_marked: None,
             workspace_not_known: checking.workspace_not_known.clone(),
+            waits_for_main: checking.waits_for_main.clone(),
         };
         let marks = checking.check.then == Then::MarkRead && again == Again::New;
         if !marks || ids.is_empty() {
@@ -231,18 +268,24 @@ pub(super) fn begin_check(
     };
     let by = writer(&actor);
     // A session proves its own address, so it has its own mail whatever else is not known.
-    let (holders, workspace_not_known) = match addresses {
+    let (mut holders, workspace_not_known, without_main) = match addresses {
         Ok(addresses) => {
             let reads = addresses.read_by(&by);
-            (reads.holders, reads.not_known)
+            match addresses.without_main(&by) {
+                Ok(without_main) => (reads.holders, reads.not_known, without_main),
+                Err(reason) => (reads.holders, Some(reason), None),
+            }
         }
-        Err(error) => (vec![Holder::from(&by)], Some(error.reason)),
+        Err(error) => (vec![Holder::from(&by)], Some(error.reason), None),
     };
+    holders.extend(without_main.clone());
     let checking = Checking {
         check,
         address,
         by,
         workspace_not_known,
+        without_main,
+        waits_for_main: None,
     };
     let of = MailOf::Holders(holders);
     Step::Load(Box::new(Stage::ToCheck(checking)), Wanted::Mailboxes { of })

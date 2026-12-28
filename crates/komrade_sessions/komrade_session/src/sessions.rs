@@ -882,8 +882,8 @@ impl Sessions {
         )
     }
 
-    /// What every session is called now, and which one is the main one of each workspace: the first that an agent ran in,
-    /// among those that have an address there.
+    /// What every session is called now, and which one is the main one of each workspace: the one that was started first,
+    /// of those with an address there that an agent ran in.
     pub fn addresses(&self) -> SessionAddresses {
         let mut addresses = SessionAddresses::default();
         let mut in_order: Vec<_> = self.records.iter().collect();

@@ -106,7 +106,8 @@ impl WalkieTalkie {
             addresses,
         } = sending;
         let reader = addresses.reader(&by);
-        if addresses.read_by(&by).holders.contains(&to.holder) {
+        let reads = addresses.read_by(&by);
+        if reads.holders.contains(&to.holder) {
             return Err(SendError::ToYourself {
                 address: to.address,
             });
@@ -121,8 +122,11 @@ impl WalkieTalkie {
                             let last = last?.id.clone();
                             Some((safehouse, last))
                         });
-                        Some(last.ok_or_else(|| SendError::NoSuchSafehouse {
-                            safehouse: id.clone(),
+                        Some(last.ok_or_else(|| match reads.not_known {
+                            Some(reason) => SendError::AddressesNotKnown { reason },
+                            None => SendError::NoSuchSafehouse {
+                                safehouse: id.clone(),
+                            },
                         })?)
                     }
                 };

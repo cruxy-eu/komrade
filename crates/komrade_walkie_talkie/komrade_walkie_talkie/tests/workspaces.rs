@@ -6,8 +6,9 @@ use common::{
     API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, CheckedMail, FindAddressError, KnownWorkspace, KnownWorkspaces, ListError, Only, Placed,
-    Reaches, ReadError, Reference, Says, SendError, SendMessage, Stands,
+    Actor, CheckError, CheckedMail, FindAddressError, Holder, KnownWorkspace, KnownWorkspaces,
+    ListError, Only, Placed, Reaches, ReadError, Reference, Says, SendError, SendMessage, Stands,
+    WaitsForMain,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -89,12 +90,22 @@ async fn mail_to_a_workspace_waits_for_its_first_main_session_and_goes_to_the_on
     let mut mail = Mail::new();
     let sent = mail.send(agent(API), note("1", DOCS, "One")).await.unwrap();
     assert_eq!(sent.reaches, Reaches::NobodyYet);
-    assert_eq!(numbers(&checked(&mut mail, WRITER, "a").await), []);
+    let without_main = checked(&mut mail, WRITER, "a").await;
+    assert_eq!(numbers(&without_main), []);
+    let waits = WaitsForMain {
+        workspace: DOCS.parse().unwrap(),
+        unread: 1,
+    };
+    assert_eq!(without_main.waits_for_main, Some(waits));
+    let elsewhere = checked(&mut mail, API, "a").await;
+    assert_eq!(elsewhere.waits_for_main, None);
 
     make_main(&mut mail, DOCS, WRITER);
     let again = mail.send(agent(API), note("1", DOCS, "One")).await.unwrap();
     assert_eq!(again.reaches, Reaches::Session(WRITER.parse().unwrap()));
-    assert_eq!(numbers(&checked(&mut mail, WRITER, "b").await), [1]);
+    let now_main = checked(&mut mail, WRITER, "b").await;
+    assert_eq!(numbers(&now_main), [1]);
+    assert_eq!(now_main.waits_for_main, None);
 
     mail.send(agent(API), note("2", DOCS, "Two")).await.unwrap();
     let docs = known(&mut mail, DOCS);
@@ -202,11 +213,78 @@ async fn a_workspace_that_is_back_with_its_project_has_its_mail_again() {
 
     let kp = mail.addresses.as_mut().unwrap().projects.remove(0);
     let meanwhile = waiting(&mut mail, agent(API)).await;
+    let without = checked(&mut mail, MAIN, "without").await;
+    assert_eq!(numbers(&without), []);
+    assert!(
+        without.workspace_not_known.is_some(),
+        "it is not said to have none"
+    );
     let projects = &mut mail.addresses.as_mut().unwrap().projects;
     projects.insert(0, kp);
 
     assert_eq!((meanwhile, waiting(&mut mail, agent(API)).await), (1, 1));
     assert_eq!(numbers(&checked(&mut mail, MAIN, "a").await), [1]);
+}
+
+#[tokio::test]
+async fn a_damaged_mailbox_of_the_workspace_is_said_and_keeps_nobody_from_their_own_mail() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", WORKSPACE, "One"))
+        .await
+        .unwrap();
+    mail.send(agent(API), note("2", MAIN, "Two")).await.unwrap();
+    mail.store.make_mailbox_unreadable(mail_holder(WORKSPACE));
+
+    let first = checked(&mut mail, MAIN, "a").await;
+    let again = checked(&mut mail, MAIN, "b").await;
+    let listed = mail.list(agent(MAIN), None, &[]).await.unwrap();
+    let that_one = mail.list(agent(MAIN), Some(WORKSPACE), &[]).await;
+
+    assert_eq!((numbers(&first), numbers(&again)), (vec![2], vec![]));
+    assert!(first.workspace_not_known.is_some());
+    assert!(again.workspace_not_known.is_some(), "it is no silence");
+    assert_eq!(listed.safehouses.len(), 1);
+    assert!(listed.workspace_not_known.is_some());
+    assert!(
+        matches!(that_one, Err(ListError::NotRead { .. })),
+        "{that_one:?}"
+    );
+
+    mail.store.make_mailbox_unreadable(mail_holder(MAIN));
+    let own = mail.check(agent(MAIN), checking("c")).await;
+    assert!(matches!(own, Err(CheckError::NotRead { .. })), "{own:?}");
+}
+
+/// Whose mail is sent to `address`.
+fn mail_holder(address: &str) -> Holder {
+    let holder = common::book().holder_at(&address.parse().unwrap());
+    holder.unwrap()
+}
+
+#[tokio::test]
+async fn a_message_in_a_safehouse_of_a_workspace_that_is_not_known_now_is_refused_as_that() {
+    let mut mail = Mail::new();
+    let sent = mail.send(agent(API), note("1", WORKSPACE, "One")).await;
+    let safehouse = sent.unwrap().safehouse;
+    let within = |request: &str| SendMessage {
+        within: Some(safehouse.clone()),
+        ..note(request, API, "And?")
+    };
+    known(&mut mail, WORKSPACE).placed = Placed::NotRead {
+        reason: "it is torn".to_owned(),
+    };
+
+    let main = mail.send(agent(MAIN), within("1")).await;
+    let other = mail.send(agent(REVIEWER), within("1")).await;
+
+    assert!(
+        matches!(main, Err(SendError::AddressesNotKnown { .. })),
+        "{main:?}"
+    );
+    assert!(
+        matches!(other, Err(SendError::NoSuchSafehouse { .. })),
+        "{other:?}"
+    );
 }
 
 #[tokio::test]

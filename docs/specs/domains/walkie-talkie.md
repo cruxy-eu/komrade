@@ -116,7 +116,8 @@ Each has one, and an address is what they are called now.
 
 - **Its [main session](sessions.md#session) reads it**, with its own mail, in one `check`, and answers it as itself.
   Nobody else in the workspace does.
-- **It waits while no agent ran there yet**, and the first session with one gets it.
+- **It waits while no main session is known there**, and the first one gets it.
+  A `check` of any other session in the workspace says how much waits for that, and hands none of it over.
 - **When another session becomes the main one, that one reads it from then on.**
   What the one before was handed counts as read.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
@@ -124,7 +125,7 @@ Each has one, and an address is what they are called now.
   A workspace is known by its address and by when it was placed there, so the next one with that address has none of its mail.
 - **When the workspace ends, nobody but me reads what is left.**
   Mail to it is refused from then on, and a question that a session of it asked waits no more.
-- **When its record cannot be read, its mail is not known now.**
+- **When its record or its mailbox cannot be read, its mail is not known now.**
   Its main session is told so, and is handed its own mail all the same.
 
 ## Safehouse
@@ -448,7 +449,7 @@ Mail between the sessions and the workspaces of one daemon and me: the feature `
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
-| Mail to a workspace | Whole: its main session gets it. That is the first session with an agent; I cannot name another yet. |
+| Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
 | `ask` | It sends the question. Waiting for the answer is not there. |
 | `mark` | Not there. |

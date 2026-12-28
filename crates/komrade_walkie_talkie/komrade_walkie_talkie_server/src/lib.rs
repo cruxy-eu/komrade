@@ -35,9 +35,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMessage, LoadedSummary,
-    MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output, Reference,
-    Request, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMailbox, LoadedMessage,
+    LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output,
+    Reference, Request, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkieOperation};
@@ -452,7 +452,15 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
             };
             let mut mailboxes = Vec::with_capacity(holders.len());
             for holder in holders {
-                mailboxes.push(store.mailbox(&holder).await?);
+                mailboxes.push(match store.mailbox(&holder).await {
+                    Ok(mailbox) => LoadedMailbox::Read(mailbox),
+                    Err(error @ MailStoreError::Unreadable { .. }) => {
+                        tracing::warn!(%holder, %error, "a mailbox cannot be read");
+                        let reason = error.to_string();
+                        LoadedMailbox::Unreadable { holder, reason }
+                    }
+                    Err(error @ MailStoreError::Unavailable { .. }) => return Err(error),
+                });
             }
             Loaded::Mailboxes(mailboxes)
         }

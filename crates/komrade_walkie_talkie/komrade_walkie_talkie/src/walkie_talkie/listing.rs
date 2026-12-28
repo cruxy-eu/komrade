@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
 use super::sending::workspace_of;
-use super::{NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
+use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
 use crate::contracts::{Among, InList, KeptSafehouse, ListFilter, MailOf};
 use crate::mailbox::{Mailbox, Read, Wants};
@@ -38,6 +38,27 @@ pub(super) struct Listing {
     /// Whether the one who asked still waits is found in it, when it is known.
     addresses: Option<AddressBook>,
     workspace_not_known: Option<String>,
+}
+
+impl Listing {
+    /// The mailboxes that were `loaded`, but a damaged one of the workspace of whoever lists their own: that one is said.
+    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Vec<Mailbox>, ListError> {
+        let mut mailboxes = Vec::new();
+        for (at, mailbox) in loaded.into_iter().enumerate() {
+            match (mailbox, &mut self.of) {
+                (LoadedMailbox::Read(mailbox), _) => mailboxes.push(mailbox),
+                // Their own is the first of these.
+                (LoadedMailbox::Unreadable { holder, reason }, MailOf::Holders(of)) if at > 0 => {
+                    of.retain(|it| *it != holder);
+                    self.workspace_not_known = Some(reason);
+                }
+                (LoadedMailbox::Unreadable { reason, .. }, _) => {
+                    return Err(ListError::NotRead { reason });
+                }
+            }
+        }
+        Ok(mailboxes)
+    }
 }
 
 impl WalkieTalkie {

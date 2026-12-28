@@ -180,6 +180,10 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
         not_marked: checked.not_marked.map(|reason| wire::NotMarked { reason }),
         workspace_not_known: (checked.workspace_not_known)
             .map(|reason| wire::WorkspaceNotKnown { reason }),
+        waits_for_main: checked.waits_for_main.map(|waits| wire::WaitsForMain {
+            workspace: waits.workspace,
+            unread: waits.unread,
+        }),
     }
 }
 

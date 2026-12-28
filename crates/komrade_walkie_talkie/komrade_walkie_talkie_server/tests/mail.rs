@@ -11,8 +11,8 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Ended, KnownProject, KnownWorkspace, KnownWorkspaces,
-    MailStores, MemoryMailStore, Placed, Stands, WalkieTalkieEvent,
+    AddressBook, Addresses, AddressesError, Ended, Holder, KnownProject, KnownWorkspace,
+    KnownWorkspaces, MailStores, MemoryMailStore, Placed, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, Ask, Check, Field, ListError, ListSafehouses, MailText, MessageReference,
@@ -516,6 +516,31 @@ async fn mail_to_a_workspace_goes_to_its_main_session() {
     assert_eq!(waits.unwrap().unwrap().reaches, Reaches::NobodyYet);
     assert_eq!(checked.messages.len(), 1);
     assert_eq!(checked.messages[0].to.to_string(), "kp/main");
+}
+
+#[tokio::test]
+async fn a_damaged_mailbox_of_a_workspace_is_said_and_the_rest_is_handed_over() {
+    let served = Served::start();
+    let (api, main) = (served.agent(API), served.agent(MAIN));
+    let own = soon(api.send(&message("1", MAIN, SendKind::Note))).await;
+    own.unwrap().unwrap();
+    let docs = soon(main.send(&message("1", "kp/api", SendKind::Note))).await;
+    docs.unwrap().unwrap();
+    served.store.make_mailbox_unreadable(Holder::Workspace {
+        address: "kp/main".parse().unwrap(),
+        placed_at: None,
+    });
+
+    let checked = soon(main.check(&check("a"))).await.unwrap().unwrap();
+    let without_main = soon(api.check(&check("a"))).await.unwrap().unwrap();
+
+    assert_eq!(checked.messages.len(), 1);
+    assert!(checked.workspace_not_known.is_some());
+    let waits = without_main.waits_for_main.unwrap();
+    assert_eq!(
+        (waits.workspace.to_string(), waits.unread),
+        ("kp/api".to_owned(), 1)
+    );
 }
 
 #[tokio::test]

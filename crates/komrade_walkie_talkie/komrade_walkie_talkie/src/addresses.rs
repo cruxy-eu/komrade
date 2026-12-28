@@ -326,8 +326,16 @@ impl AddressBook {
         };
         for (address, _) in self.mains.iter().filter(|(_, main)| *main == id) {
             let project = self.project(&address.project);
-            if let Some(KnownWorkspaces::NotRead { reason }) = project.map(|it| &it.workspaces) {
-                reads.not_known = Some(not_read(&address.project, reason));
+            match project.map(|it| &it.workspaces) {
+                Some(KnownWorkspaces::Read(_)) => {}
+                Some(KnownWorkspaces::NotRead { reason }) => {
+                    reads.not_known = Some(not_read(&address.project, reason));
+                }
+                // An adopted clone and what runs in it stay when their project is removed.
+                None => {
+                    let project = &address.project;
+                    reads.not_known = Some(format!("there is no project `{project}` now"));
+                }
             }
             match self.living_at(address).map(KnownWorkspace::holder) {
                 Some(Ok(holder)) => reads.holders.push(holder),
@@ -336,6 +344,21 @@ impl AddressBook {
             }
         }
         reads
+    }
+
+    /// The workspace that `writer` is in, when no main session is known there.
+    ///
+    /// # Errors
+    ///
+    /// Why it is not known which workspace that is.
+    pub(crate) fn without_main(&self, writer: &Writer) -> Result<Option<Holder>, String> {
+        let Writer::Session { id } = writer else {
+            return Ok(None);
+        };
+        let address = self.session(id).map(|it| it.workspace);
+        let address = address.filter(|it| !self.mains.contains_key(it));
+        let workspace = address.and_then(|it| self.living_at(&it));
+        workspace.map(KnownWorkspace::holder).transpose()
     }
 
     /// Which messages are there for `writer`.

@@ -10,11 +10,11 @@ use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, Answer, AskQuestion, Body, CheckError, CheckMail,
     CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
-    ListSafehouses, ListedSafehouses, Loaded, LoadedMessage, LoadedSummary, MailBook, MailConfig,
-    MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference, MyMail, MyMailError,
-    Only, Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
-    RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then, Ticket, ToSend,
-    WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
+    MailBook, MailConfig, MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference,
+    MyMail, MyMailError, Only, Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody,
+    ReplyToMessage, Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then,
+    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -344,7 +344,14 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
             };
             let mut mailboxes = Vec::new();
             for holder in holders {
-                mailboxes.push(store.mailbox(&holder).await?);
+                mailboxes.push(match store.mailbox(&holder).await {
+                    Ok(mailbox) => LoadedMailbox::Read(mailbox),
+                    Err(error @ MailStoreError::Unreadable { .. }) => {
+                        let reason = error.to_string();
+                        LoadedMailbox::Unreadable { holder, reason }
+                    }
+                    Err(error) => return Err(error),
+                });
             }
             Loaded::Mailboxes(mailboxes)
         }

@@ -16,7 +16,8 @@ use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
     Address, Ask, Check, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses, MailReference,
     MailText, Message, MessageReference, Only, Opener, Reaches, Read, Reply, SafehouseId, Send,
-    SendError, SendKind, Sent, Then, Timestamp, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    SendError, SendKind, Sent, Then, Timestamp, WaitsForMain, WorkspaceAddress, WorkspaceNotKnown,
+    Writer,
 };
 use serde::Serialize;
 
@@ -660,7 +661,7 @@ fn sent_line(sent: &Sent) -> String {
         ),
         Reaches::NobodyYet => {
             format!(
-                "Sent to {to}: {id}. No agent ran there yet, so it waits for the first one. Over."
+                "Sent to {to}: {id}. No main session is known there yet, so it waits for one. Over."
             )
         }
         Reaches::WorkspaceEnded => {
@@ -703,6 +704,13 @@ fn checked_text(checked: &Checked, check: &Check, reader: Reader, width: LineWid
     }
     if let Some(WorkspaceNotKnown { reason }) = &checked.workspace_not_known {
         notes.push(workspace_not_known(reason));
+    }
+    if let Some(WaitsForMain { workspace, unread }) = &checked.waits_for_main {
+        let count = messages(*unread);
+        let waits = if *unread == 1 { "waits" } else { "wait" };
+        notes.push(format!(
+            "{count} to {workspace} {waits} for its main session, and none is known yet."
+        ));
     }
     if checked.left > 0 {
         notes.push(format!(
@@ -911,6 +919,7 @@ mod tests {
             left: 0,
             not_marked: None,
             workspace_not_known: None,
+            waits_for_main: None,
         }
     }
 
@@ -978,7 +987,7 @@ mod tests {
         );
         assert_eq!(
             sent_line(&sent("kp/docs", Reaches::NobodyYet)),
-            "Sent to kp/docs: msg-7f3a9c-813. No agent ran there yet, so it waits for the first one. Over."
+            "Sent to kp/docs: msg-7f3a9c-813. No main session is known there yet, so it waits for one. Over."
         );
         let main = Reaches::Session {
             session: "claude@kp/docs".parse().unwrap(),
@@ -1093,6 +1102,18 @@ mod tests {
             ..checked(vec![])
         };
 
+        let without_main = Checked {
+            waits_for_main: Some(WaitsForMain {
+                workspace: "kp/main".parse().unwrap(),
+                unread: 2,
+            }),
+            ..checked(vec![])
+        };
+
+        let waits = checked_text(&without_main, &check(), Reader::Me, LineWidth::Any);
+        assert!(!waits.contains("silence"), "{waits}");
+        let said = "2 messages to kp/main wait for its main session, and none is known yet.";
+        assert!(waits.ends_with(said), "{waits}");
         let without = checked_text(&without_workspace, &check(), Reader::Agent, LineWidth::Any);
         assert!(without.contains("not known now: it is torn."), "{without}");
         let torn = checked_text(&torn, &check(), Reader::Me, LineWidth::Any);

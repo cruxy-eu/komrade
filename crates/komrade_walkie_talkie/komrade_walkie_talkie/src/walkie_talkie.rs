@@ -147,7 +147,8 @@ pub enum Loaded {
     SentBefore(Option<Box<Message>>),
     ToSend(Box<ToSend>),
     Mailbox(Mailbox),
-    Mailboxes(Vec<Mailbox>),
+    /// In the order in which they were asked for.
+    Mailboxes(Vec<LoadedMailbox>),
     Messages(Vec<LoadedMessage>),
     Summaries(Vec<LoadedSummary>),
     Safehouses(Vec<InList>),
@@ -161,6 +162,16 @@ pub struct ToSend {
     pub mailbox: Mailbox,
     pub asked: Option<Mailbox>,
     pub within: Option<Safehouse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadedMailbox {
+    Read(Mailbox),
+    /// It is nothing that this build reads.
+    Unreadable {
+        holder: Holder,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -406,9 +417,11 @@ impl WalkieTalkie {
                 let step = self.send(sending, *found, now);
                 step.unwrap_or_else(refused)
             }
-            (Stage::ToCheck(checking), Loaded::Mailboxes(mailboxes)) => {
-                let mailboxes = Mailboxes::new(&checking.by, mailboxes);
-                self.hand_over(checking, mailboxes)
+            (Stage::ToCheck(mut checking), Loaded::Mailboxes(mailboxes)) => {
+                match checking.take(mailboxes) {
+                    Ok(mailboxes) => self.hand_over(checking, mailboxes),
+                    Err(error) => Step::done(Answer::Checked(Err(error))),
+                }
             }
             (
                 Stage::ToHandOver {
@@ -418,7 +431,12 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.handed_over(checking, mailboxes, handing, messages),
-            (Stage::ToList(listing), Loaded::Mailboxes(mailboxes)) => list(listing, &mailboxes),
+            (Stage::ToList(mut listing), Loaded::Mailboxes(mailboxes)) => {
+                match listing.take(mailboxes) {
+                    Ok(mailboxes) => list(listing, &mailboxes),
+                    Err(error) => Step::done(Answer::Listed(Err(error))),
+                }
+            }
             (
                 Stage::List {
                     listing,

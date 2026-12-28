@@ -170,7 +170,7 @@ pub enum Reaches {
     SessionWithoutAddress {
         session: SessionAddress,
     },
-    /// It is for a workspace in which no agent ran yet, so it waits for the first session with one.
+    /// It is for a workspace in which no main session is known yet, so it waits for one.
     NobodyYet,
     /// The workspace that it is for ended, so the user alone can read it.
     WorkspaceEnded,
@@ -325,6 +325,16 @@ pub struct Checked {
     /// Missing when it is known whether whoever checks reads the mail to their workspace too: that is among this then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_not_known: Option<WorkspaceNotKnown>,
+    /// Missing when a main session is known in the workspace of whoever checks, and when nothing waits for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for_main: Option<WaitsForMain>,
+}
+
+/// Unread mail to a workspace that has no main session as far as the daemon knows, so nobody there reads it yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitsForMain {
+    pub workspace: WorkspaceAddress,
+    pub unread: usize,
 }
 
 /// Why the mail to the workspace of a session, which its main session reads, is not there.
