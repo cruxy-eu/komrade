@@ -5,7 +5,7 @@ mod listing;
 mod my_mail;
 mod sending;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId, SessionId};
@@ -20,7 +20,7 @@ use crate::requests::{
     SendError, Sent,
 };
 use crate::text::RequestId;
-use checking::{Checking, Handing, Mailboxes, begin_check};
+use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_answers};
 use listing::{Left, Listing, begin_read, list, listed, read};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
 use sending::{
@@ -231,6 +231,16 @@ enum Stage {
         mine: Mine,
     },
     ToCheck(Checking),
+    ToHandOverAnswers {
+        question: MessageId,
+        checking: Checking,
+        mailboxes: Mailboxes,
+    },
+    ToLook,
+    ToLookForAnswers {
+        question: MessageId,
+        by: Writer,
+    },
     ToHandOver {
         checking: Checking,
         mailboxes: Mailboxes,
@@ -239,6 +249,8 @@ enum Stage {
     KeepRead {
         checking: Checking,
         checked: CheckedMail,
+        /// Those that were unread: an answer may have been read before.
+        first: BTreeSet<MessageId>,
     },
     ToList(Listing),
     List {
@@ -398,6 +410,7 @@ impl WalkieTalkie {
                 addresses,
             }),
             Request::Check(check) => begin_check(actor, addresses, check),
+            Request::LookFor(sought) => begin_look(actor, addresses, sought),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Mine => begin_mine(addresses),
@@ -422,6 +435,21 @@ impl WalkieTalkie {
                     Ok(mailboxes) => self.hand_over(checking, mailboxes),
                     Err(error) => Step::done(Answer::Checked(Err(error))),
                 }
+            }
+            (
+                Stage::ToHandOverAnswers {
+                    question,
+                    checking,
+                    mailboxes,
+                },
+                Loaded::Safehouse(safehouse),
+            ) => self.hand_over_answers(&question, checking, mailboxes, safehouse.as_deref()),
+            (Stage::ToLook, Loaded::Mailboxes(mailboxes)) => {
+                Step::done(Answer::LookedFor(looked(&mailboxes)))
+            }
+            (Stage::ToLookForAnswers { question, by }, Loaded::Safehouse(safehouse)) => {
+                let looked = looked_for_answers(&question, &by, safehouse.as_deref());
+                Step::done(Answer::LookedFor(looked))
             }
             (
                 Stage::ToHandOver {
@@ -507,12 +535,20 @@ impl WalkieTalkie {
                 }
                 Step::Done(Answer::Sent(Ok(sent)), said)
             }
-            (Stage::KeepRead { checking, checked }, Ok(())) => {
+            (
+                Stage::KeepRead {
+                    checking,
+                    checked,
+                    first,
+                },
+                Ok(()),
+            ) => {
                 let session = match &checking.by {
                     Writer::Me => None,
                     Writer::Session { id } => Some(id),
                 };
                 let events = checked.messages.iter();
+                let events = events.filter(|handed| first.contains(&handed.message.id));
                 let events = events.map(|handed| {
                     Output::Event(WalkieTalkieEvent::MessageHandedOver {
                         message: handed.message.id.clone(),
@@ -552,6 +588,10 @@ impl Stage {
             MailStoreError::Unreadable { .. } => SendError::NotRead { reason },
             MailStoreError::Unavailable { .. } => SendError::NotKept { request, reason },
         };
+        let not_checked = |reason| match error {
+            MailStoreError::Unreadable { .. } => CheckError::NotRead { reason },
+            MailStoreError::Unavailable { .. } => CheckError::NotReadNow { reason },
+        };
         match self {
             Self::BeforeSending(Unsent { writes, .. }) => {
                 let request = writes.request().clone();
@@ -573,8 +613,12 @@ impl Stage {
             Self::KeepSent { request, .. } => {
                 Answer::Sent(Err(SendError::NotKept { request, reason }))
             }
-            Self::ToCheck(_) | Self::ToHandOver { .. } | Self::KeepRead { .. } => {
-                Answer::Checked(Err(CheckError::NotRead { reason }))
+            Self::ToCheck(_)
+            | Self::ToHandOverAnswers { .. }
+            | Self::ToHandOver { .. }
+            | Self::KeepRead { .. } => Answer::Checked(Err(not_checked(reason))),
+            Self::ToLook | Self::ToLookForAnswers { .. } => {
+                Answer::LookedFor(Err(not_checked(reason)))
             }
             Self::ToList(_) | Self::List { .. } => {
                 Answer::Listed(Err(ListError::NotRead { reason }))

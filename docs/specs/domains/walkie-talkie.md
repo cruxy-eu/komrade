@@ -298,10 +298,29 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `send` | Sends a new message, which opens a safehouse. | Any address, as itself. |
 | `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
+| `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
 | `ask` | Sends a question. Its first line is the subject, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `mark` | Marks a message or a safehouse read or unread. | Me. |
+
+### Waiting for mail
+
+A command can [wait](../cli.md#the-walkie-talkie) for mail, or for the answer to the question that it asks.
+
+- **A wait takes nothing.**
+  It says that mail is there, and a `check` hands it over.
+  So nothing is lost with a command that was stopped, or whose agent went on.
+- **Whoever waits asks again** when the 20 seconds are over, and when the daemon starts again.
+  The daemon keeps nothing of it.
+- **Whoever waits for an answer is handed the answers to that question alone.**
+  The other mail stays unread, and how much there is of it is said.
+  An answer that another command of the same session took meanwhile is handed over all the same.
+- **Mail that cannot be read ends a wait too**, because it is there, and more waiting does not mend it.
+  Mail that cannot be read now, or addresses that are not known now, end none: the daemon is asked again.
+- **A read that failed is never said to be no mail.**
+  A command says that it is not known whether mail came.
+- **What a wait does not hear of is said before it**: that the mail of the workspace is not known now, or waits for a main session.
 
 ### The text around a message
 
@@ -454,7 +473,8 @@ Mail between the sessions and the workspaces of one daemon and me: the feature `
 | A safehouse as a subject | Not there. |
 | Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
-| `ask` | It sends the question. Waiting for the answer is not there. |
+| `ask` | Whole. |
+| `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
 | `mark` | Not there. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |

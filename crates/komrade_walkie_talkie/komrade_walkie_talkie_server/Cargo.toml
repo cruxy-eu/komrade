@@ -18,7 +18,7 @@ komrade_control_server.workspace = true
 komrade_kernel.workspace = true
 komrade_walkie_talkie.workspace = true
 komrade_walkie_talkie_api.workspace = true
-tokio = { workspace = true, features = ["sync", "rt"] }
+tokio = { workspace = true, features = ["macros", "sync", "rt", "time"] }
 tracing.workspace = true
 
 [dev-dependencies]

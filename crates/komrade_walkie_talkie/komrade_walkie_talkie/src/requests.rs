@@ -32,6 +32,8 @@ pub enum Request {
     Ask(Box<AskQuestion>),
     Reply(Box<ReplyToMessage>),
     Check(CheckMail),
+    /// Whether that mail is there. It changes nothing, so whoever waits for mail and leaves took none.
+    LookFor(Sought),
     List(ListSafehouses),
     Read(Reference),
     /// What of my mail is left to do, and what is new in it. It is the same whoever asks.
@@ -42,6 +44,7 @@ pub enum Request {
 pub enum Answer {
     Sent(Result<Sent, SendError>),
     Checked(Result<CheckedMail, CheckError>),
+    LookedFor(Result<Arrived, CheckError>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Mine(Result<MyMail, MyMailError>),
@@ -197,10 +200,26 @@ pub enum SendError {
     NotRead { reason: String },
 }
 
-/// Hands over the unread mail of whoever asks.
+/// Which mail of whoever asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sought {
+    /// Everything that is unread.
+    Unread,
+    /// The answers to a question that they asked, also when they were read before.
+    AnswersTo(MessageId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arrived {
+    Yes,
+    NotYet,
+}
+
+/// Hands over mail of whoever asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckMail {
     pub request: RequestId,
+    pub sought: Sought,
     pub then: Then,
     /// How much text the reader takes. One message is always handed over.
     pub characters: usize,
@@ -251,12 +270,19 @@ pub struct HandedMessage {
 /// Why no mail was handed over. That is never the same as there being none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
+    /// Also when somebody else asked it.
+    #[error("you asked no question `{question}`")]
+    NoSuchQuestion { question: MessageId },
     #[error("this session is in no workspace, so it has no address and gets no mail")]
     NoAddress,
     #[error("which addresses there are is not known now: {reason}")]
     AddressesNotKnown { reason: String },
+    /// What is kept is damaged, and is so the next time too.
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
+    /// Where it is kept could not be read, which may be over the next time.
+    #[error("the mail cannot be read now: {reason}")]
+    NotReadNow { reason: String },
 }
 
 /// Lists the safehouses of an address, the one with the newest message first.

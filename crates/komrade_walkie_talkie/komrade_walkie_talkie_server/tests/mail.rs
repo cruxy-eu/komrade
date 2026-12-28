@@ -16,18 +16,20 @@ use komrade_walkie_talkie::{
 };
 use komrade_walkie_talkie_client::{
     self as wire, Ask, Check, Field, ListError, ListSafehouses, MailText, MessageReference,
-    MyMailChange, Reaches, Read, ReadError, Reply, Send, SendError, SendKind, Then,
-    WalkieTalkieClient, Writer,
+    MyMailChange, Reaches, Read, ReadError, Reply, Send, SendError, SendKind, Then, WaitForMail,
+    Waited, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 
 const API: &str = "claude@kp/api";
 const MAIN: &str = "claude@kp/main";
 
-struct InMemory(MemoryMailStore);
+/// With how long one request waits for mail.
+struct InMemory(MemoryMailStore, Duration);
 
 impl MailStores for InMemory {
     type MailStore = MemoryMailStore;
@@ -43,6 +45,10 @@ impl WalkieTalkieContext for InMemory {
     fn stores(&self) -> &Self {
         self
     }
+
+    fn waits_within(&self) -> Duration {
+        self.1
+    }
 }
 
 /// Addresses that a test changes while the mail has them.
@@ -51,10 +57,13 @@ struct Told {
     book: Arc<Mutex<Result<AddressBook, AddressesError>>>,
     /// Whoever asks next waits for this.
     held: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
+    /// How often they were asked for.
+    asked: Arc<watch::Sender<usize>>,
 }
 
 impl Addresses for Told {
     async fn now(&self) -> Result<AddressBook, AddressesError> {
+        self.asked.send_modify(|asked| *asked += 1);
         let held = self.held.lock().unwrap().take();
         if let Some(held) = held {
             held.await.unwrap();
@@ -117,13 +126,19 @@ struct Served {
 
 impl Served {
     fn start() -> Self {
+        // Longer than a test waits: an answer that comes was not the end of the time.
+        Self::start_waiting(Duration::from_secs(60))
+    }
+
+    fn start_waiting(within: Duration) -> Self {
         let store = MemoryMailStore::new();
         let addresses = Told {
             book: Arc::new(Mutex::new(Ok(book()))),
             held: Arc::default(),
+            asked: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
-            InMemory(store.clone()),
+            InMemory(store.clone(), within),
             addresses.clone(),
             MailMark::new("7f3a9c").unwrap(),
             RunId::from_random_bits(1),
@@ -177,6 +192,7 @@ fn message(request: &str, to: &str, kind: SendKind) -> Send {
 fn check(request: &str) -> Check {
     Check {
         request: format!("request-{request}"),
+        answer_to: None,
         then: Then::MarkRead,
         characters: 24_000,
     }
@@ -501,6 +517,118 @@ async fn a_look_at_my_mailbox_that_waits_holds_up_no_request() {
 
     let change = soon(stream.next()).await;
     assert!(matches!(change, Ok(StreamMessage::Change(_))), "{change:?}");
+}
+
+impl Served {
+    /// Has `client` wait for what `wait` says, and returns once the daemon began to look for it.
+    async fn waiting(&self, client: &WalkieTalkieClient, wait: WaitForMail) -> JoinHandle<Waited> {
+        let mut asked = self.addresses.asked.subscribe();
+        asked.mark_unchanged();
+        let client = client.clone();
+        let waiting = async move { client.wait_for_mail(&wait).await.unwrap().unwrap() };
+        let waiting = tokio::spawn(waiting);
+        soon(asked.changed()).await.unwrap();
+        waiting
+    }
+}
+
+const ANYTHING: WaitForMail = WaitForMail { answer_to: None };
+const ARRIVED: Waited = Waited { arrived: true };
+
+#[tokio::test]
+async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let ask = Ask {
+        request: "request-1".to_owned(),
+        to: "tom".to_owned(),
+        question: MailText::new("Which base?"),
+        options: vec![],
+    };
+    let asked = soon(api.ask(&ask)).await.unwrap().unwrap();
+    let answer_to = Some(asked.id.clone());
+    let for_answer = WaitForMail {
+        answer_to: answer_to.clone(),
+    };
+    let anything = served.waiting(&api, ANYTHING).await;
+    soon(me.send(&message("1", API, SendKind::Note)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(soon(anything).await.unwrap(), ARRIVED);
+
+    let answer = served.waiting(&api, for_answer).await;
+    // Each note asks for the addresses once, and so does whoever waits as they look again. Nobody would look after the
+    // second note if the first one had ended the wait.
+    for request in ["2", "3"] {
+        let mut asked = served.addresses.asked.subscribe();
+        let before = *asked.borrow_and_update();
+        soon(me.send(&message(request, API, SendKind::Note)))
+            .await
+            .unwrap()
+            .unwrap();
+        let looked_again = asked.wait_for(|asked| *asked >= before + 2);
+        soon(looked_again).await.expect("a note is no answer");
+    }
+    let reply = Reply {
+        request: "request-4".to_owned(),
+        message: MessageReference::Id(asked.id),
+        body: MailText::new("main"),
+    };
+    soon(me.reply(&reply)).await.unwrap().unwrap();
+    assert_eq!(soon(answer).await.unwrap(), ARRIVED);
+
+    let the_answer = Check {
+        answer_to,
+        ..check("a")
+    };
+    let checked = soon(api.check(&the_answer)).await.unwrap().unwrap();
+    assert_eq!(checked.messages.len(), 1);
+    assert_eq!(checked.messages[0].body.as_str(), "main");
+    assert_eq!(checked.left, 3);
+}
+
+#[tokio::test]
+async fn whoever_becomes_the_main_session_while_it_waits_hears_of_the_mail_of_its_workspace() {
+    let served = Served::start();
+    let (api, main) = (served.agent(API), served.agent(MAIN));
+    soon(main.send(&message("1", "kp/api", SendKind::Note)))
+        .await
+        .unwrap()
+        .unwrap();
+    let waiting = served.waiting(&api, ANYTHING).await;
+
+    if let Ok(book) = &mut *served.addresses.book.lock().unwrap() {
+        book.mains.insert("kp/api".parse().unwrap(), API.into());
+    }
+    served.mail.addresses_changed();
+
+    assert_eq!(soon(waiting).await.unwrap(), ARRIVED);
+}
+
+#[tokio::test]
+async fn a_wait_ends_by_itself_when_nothing_comes() {
+    let served = Served::start_waiting(Duration::from_millis(50));
+
+    let over = soon(served.agent(API).wait_for_mail(&ANYTHING)).await;
+
+    assert_eq!(over.unwrap(), Ok(Waited { arrived: false }));
+}
+
+#[tokio::test]
+async fn whoever_stops_waiting_took_nothing() {
+    let served = Served::start();
+    let (api, main) = (served.agent(API), served.agent(MAIN));
+    let waiting = served.waiting(&api, ANYTHING).await;
+    waiting.abort();
+
+    soon(main.send(&message("1", API, SendKind::Note)))
+        .await
+        .unwrap()
+        .unwrap();
+    let checked = soon(api.check(&check("a"))).await.unwrap().unwrap();
+
+    assert_eq!(checked.messages.len(), 1);
 }
 
 #[tokio::test]

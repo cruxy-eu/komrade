@@ -761,13 +761,17 @@ Delivers:
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
   Built, for mail to a session, to a workspace and to me.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list and show.
-  Built, without `--wait`.
+  Built.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
 
 - **Mail follows a session that is renamed.**
   Built: a mailbox and a message name their holder by the ID of the session, so the next session with that name has nothing of it.
 - **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
-  Built: `--wait` builds on it.
+  Built. A wait is none of them: it looks, and looks again when something arrived.
+- **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
+  Until then every message wakes everybody who waits, and each of them has the addresses worked out again.
+- **An archive that is damaged for good is told from one that cannot be read now.**
+  Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
 

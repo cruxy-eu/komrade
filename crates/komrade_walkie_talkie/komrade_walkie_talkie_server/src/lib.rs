@@ -35,13 +35,15 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Answer, Input, Loaded, LoadedMailbox, LoadedMessage,
-    LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output,
-    Reference, Request, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    AddressBook, Addresses, AddressesError, Answer, Arrived, Input, Loaded, LoadedMailbox,
+    LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MailStores, Output, Reference, Request, Sought, Ticket, ToSend, WalkieTalkie,
+    WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkieOperation};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 /// How long the other features have to say which addresses there are.
 const ADDRESSES_WITHIN: Duration = Duration::from_secs(5);
@@ -56,6 +58,11 @@ pub trait WalkieTalkieContext: Send + Sync + 'static {
     fn config(&self) -> MailConfig {
         MailConfig::default()
     }
+
+    /// How long one request waits for mail at most. A client asks again, and gives up a request after 30 seconds.
+    fn waits_within(&self) -> Duration {
+        Duration::from_secs(20)
+    }
 }
 
 /// The mail inside a daemon: the handle of the task that owns it. A clone reaches the same task.
@@ -64,6 +71,9 @@ pub struct WalkieTalkieServer<A> {
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
     addresses: Arc<A>,
+    /// Changes when somebody who waits for mail has to look again. It ends with the task.
+    news: watch::Receiver<()>,
+    waits_within: Duration,
 }
 
 impl<A> Clone for WalkieTalkieServer<A> {
@@ -73,6 +83,8 @@ impl<A> Clone for WalkieTalkieServer<A> {
             publisher: Arc::clone(&self.publisher),
             is_followed: Arc::clone(&self.is_followed),
             addresses: Arc::clone(&self.addresses),
+            news: self.news.clone(),
+            waits_within: self.waits_within,
         }
     }
 }
@@ -97,11 +109,13 @@ enum Message {
         actor: komrade_walkie_talkie::Actor,
         addresses: Box<Result<AddressBook, AddressesError>>,
         request: Box<Request>,
-        reply: oneshot::Sender<Reply>,
+        reply: oneshot::Sender<Answer>,
     },
     Snapshot(SnapshotWanted),
     /// My mailbox may be another one.
     Look,
+    /// Who reads what may be another one.
+    AddressesChanged,
 }
 
 type SnapshotWanted = oneshot::Sender<Option<Snapshot<MyMail>>>;
@@ -122,11 +136,14 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
         let publisher = Arc::new(Publisher::new());
         let is_followed = Arc::new(AtomicBool::new(false));
         let addresses = Arc::new(addresses);
+        let (tells, news) = watch::channel(());
+        let waits_within = context.waits_within();
         let task = Task {
             walkie_talkie: WalkieTalkie::new(context.config(), fresh),
             context: Arc::new(context),
             addresses: Arc::clone(&addresses),
             emitted,
+            tells,
             publisher: Arc::clone(&publisher),
             is_followed: Arc::clone(&is_followed),
             run,
@@ -143,19 +160,61 @@ impl<A: Addresses + 'static> WalkieTalkieServer<A> {
             publisher,
             is_followed,
             addresses,
+            news,
+            waits_within,
         };
         (server, WalkieTalkieEvents { events })
     }
 
-    /// A workspace came or went, or a project, or a session ended: who waits for me may be others.
+    /// A workspace came or went, or a project, or a session ended: who waits for me may be others, and who reads the mail of
+    /// a workspace.
     pub fn addresses_changed(&self) {
-        self.look();
+        // The task is gone when it failed, and then nobody waits.
+        let _ = self.messages.send(Message::AddressesChanged);
     }
 
     fn look(&self) {
         if self.is_followed.load(Ordering::SeqCst) {
             // The task is gone when it failed, and then the publisher is closed.
             let _ = self.messages.send(Message::Look);
+        }
+    }
+
+    /// The answer to `request`, which is none when the task is gone.
+    async fn ask(&self, actor: komrade_walkie_talkie::Actor, request: Request) -> Option<Answer> {
+        let (reply, answered) = oneshot::channel();
+        let asked = Message::Request {
+            actor,
+            addresses: Box::new(addresses_now(&*self.addresses).await),
+            request: Box::new(request),
+            reply,
+        };
+        self.messages.send(asked).ok()?;
+        answered.await.ok()
+    }
+
+    /// Looks for mail until it is there or the time is over. It takes none, so nothing is lost with whoever left.
+    async fn wait_for(
+        &self,
+        actor: komrade_walkie_talkie::Actor,
+        sought: Sought,
+    ) -> Option<Answer> {
+        let over = Instant::now() + self.waits_within;
+        let mut news = self.news.clone();
+        loop {
+            // What comes while it looks has it look again.
+            news.mark_unchanged();
+            let looked = self
+                .ask(actor.clone(), Request::LookFor(sought.clone()))
+                .await?;
+            if !matches!(looked, Answer::LookedFor(Ok(Arrived::NotYet))) {
+                return Some(looked);
+            }
+            match tokio::time::timeout_at(over, news.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return None,
+                Err(_) => return Some(looked),
+            }
         }
     }
 }
@@ -165,20 +224,16 @@ impl<A: Addresses + 'static> FeatureServer for WalkieTalkieServer<A> {
 
     async fn carry_out(&self, actor: Actor, operation: WalkieTalkieOperation) -> Reply {
         let request = match wire::asked(operation) {
-            Ok(request) => Box::new(request),
+            Ok(request) => request,
             Err(refused) => return refused,
         };
-        let (reply, answered) = oneshot::channel();
-        let asked = Message::Request {
-            actor: wire::actor(actor),
-            addresses: Box::new(addresses_now(&*self.addresses).await),
-            request,
-            reply,
+        let actor = wire::actor(actor);
+        let answer = match request {
+            Request::LookFor(sought) => self.wait_for(actor, sought).await,
+            request => self.ask(actor, request).await,
         };
-        if self.messages.send(asked).is_err() {
-            return Reply::unavailable();
-        }
-        answered.await.unwrap_or_else(|_| Reply::unavailable())
+        let reply = answer.and_then(wire::answered);
+        reply.unwrap_or_else(Reply::unavailable)
     }
 
     /// It is my mailbox, and what an agent may know of it is what it sent.
@@ -235,7 +290,7 @@ async fn done<T>(work: &mut Option<Work<T>>) -> T {
 
 /// Who waits for the answer to a ticket.
 enum Waiting {
-    Reply(oneshot::Sender<Reply>),
+    Reply(oneshot::Sender<Answer>),
     /// My mailbox is worked out, for the live state and for these.
     Snapshots(Vec<SnapshotWanted>),
 }
@@ -257,6 +312,7 @@ struct Task<C, A> {
     context: Arc<C>,
     addresses: Arc<A>,
     emitted: mpsc::UnboundedSender<WalkieTalkieEvent>,
+    tells: watch::Sender<()>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
     run: RunId,
@@ -300,6 +356,12 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
             } => self.ask(actor, *addresses, request, Waiting::Reply(reply)),
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
+            Message::AddressesChanged => {
+                self.tells.send_replace(());
+                if self.is_followed.load(Ordering::SeqCst) {
+                    self.look(None);
+                }
+            }
         }
     }
 
@@ -367,6 +429,9 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
                     }));
                 }
                 Output::Event(event) => {
+                    if matches!(event, WalkieTalkieEvent::MessageArrived(_)) {
+                        self.tells.send_replace(());
+                    }
                     // Nobody may take the events: the mail goes on.
                     let _ = self.emitted.send(event);
                 }
@@ -377,7 +442,7 @@ impl<C: WalkieTalkieContext, A: Addresses + 'static> Task<C, A> {
                 }
                 Output::Answer { ticket, answer } => match self.waiting.remove(&ticket) {
                     Some(Waiting::Reply(reply)) => {
-                        let answer = wire::answered(answer).unwrap_or_else(Reply::unavailable);
+                        // Whoever asked may have left.
                         let _ = reply.send(answer);
                     }
                     Some(Waiting::Snapshots(wanted)) => self.looked(answer, wanted),

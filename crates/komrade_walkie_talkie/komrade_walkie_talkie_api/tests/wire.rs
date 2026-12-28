@@ -8,7 +8,8 @@ use komrade_walkie_talkie_api::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailText, Message, MyMail, MyMailChange, NotMarked, Only,
     Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
-    Timestamp, Waiting, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    Timestamp, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation,
+    WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -97,6 +98,7 @@ fn name(operation: &WalkieTalkieOperation) -> &'static str {
         WalkieTalkieOperation::Ask(_) => Ask::NAME,
         WalkieTalkieOperation::Reply(_) => Reply::NAME,
         WalkieTalkieOperation::Check(_) => Check::NAME,
+        WalkieTalkieOperation::WaitForMail(_) => WaitForMail::NAME,
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
     }
@@ -147,10 +149,33 @@ fn every_operation_is_its_name_and_its_keys() {
         (
             request(&Check {
                 request: "r-0d4f7b12".to_owned(),
+                answer_to: None,
                 then: Then::MarkRead,
                 characters: 24_000,
             }),
             json!({ "operation": "check", "request": "r-0d4f7b12", "then": "mark-read", "characters": 24_000 }),
+        ),
+        (
+            request(&Check {
+                request: "r-0d4f7b12".to_owned(),
+                answer_to: Some("msg-7f3a9c-820".parse().unwrap()),
+                then: Then::LeaveUnread,
+                characters: 24_000,
+            }),
+            json!({
+                "operation": "check", "request": "r-0d4f7b12", "answer_to": "msg-7f3a9c-820",
+                "then": "leave-unread", "characters": 24_000,
+            }),
+        ),
+        (
+            request(&WaitForMail { answer_to: None }),
+            json!({ "operation": "wait-for-mail" }),
+        ),
+        (
+            request(&WaitForMail {
+                answer_to: Some("msg-7f3a9c-820".parse().unwrap()),
+            }),
+            json!({ "operation": "wait-for-mail", "answer_to": "msg-7f3a9c-820" }),
         ),
         (
             request(&list),
@@ -487,9 +512,20 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         &SendError::NotRead { reason: reason() },
         json!({ "error": "not-read", "reason": "the disk is full" }),
     );
+    travels(&Waited { arrived: true }, json!({ "arrived": true }));
+    travels(
+        &CheckError::NoSuchQuestion {
+            question: "msg-7f3a9c-820".parse().unwrap(),
+        },
+        json!({ "error": "no-such-question", "question": "msg-7f3a9c-820" }),
+    );
     travels(
         &CheckError::NotRead { reason: reason() },
         json!({ "error": "not-read", "reason": "the disk is full" }),
+    );
+    travels(
+        &CheckError::NotReadNow { reason: reason() },
+        json!({ "error": "not-read-now", "reason": "the disk is full" }),
     );
     travels(
         &ListError::NotYours { address: api() },

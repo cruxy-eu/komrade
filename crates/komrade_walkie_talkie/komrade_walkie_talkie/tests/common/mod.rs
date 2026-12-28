@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Actor, AddressBook, AddressesError, Answer, AskQuestion, Body, CheckError, CheckMail,
+    Actor, AddressBook, AddressesError, Answer, Arrived, AskQuestion, Body, CheckError, CheckMail,
     CheckedMail, Ended, Input, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
     ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
     MailBook, MailConfig, MailOf, MailStore, MailStoreError, MemoryMailStore, MessageReference,
     MyMail, MyMailError, Only, Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody,
-    ReplyToMessage, Request, RequestId, Says, SendError, SendMessage, Sent, Stands, Subject, Then,
-    Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    ReplyToMessage, Request, RequestId, Says, SendError, SendMessage, Sent, Sought, Stands,
+    Subject, Then, Ticket, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -125,6 +125,7 @@ pub fn replying(request: &str, to: u64, body: &str) -> ReplyToMessage {
 pub fn checking(request: &str) -> CheckMail {
     CheckMail {
         request: request_id(request),
+        sought: Sought::Unread,
         then: Then::MarkRead,
         characters: 24_000,
     }
@@ -268,6 +269,13 @@ impl Mail {
     ) -> Result<CheckedMail, CheckError> {
         match self.ask(actor, Request::Check(check)).await {
             Answer::Checked(checked) => checked,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn look_for(&mut self, actor: Actor, sought: Sought) -> Result<Arrived, CheckError> {
+        match self.ask(actor, Request::LookFor(sought)).await {
+            Answer::LookedFor(looked) => looked,
             other => panic!("another answer: {other:?}"),
         }
     }

@@ -16,8 +16,8 @@ pub use komrade_walkie_talkie_api::{
     ListedSafehouse, ListedSafehouses, MailReference, MailReferenceError, MailText, Message,
     MessageId, MessageReference, MessageReferenceError, MyMail, MyMailChange, NotMarked, Only,
     Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Send, SendError, SendKind,
-    Sent, SessionAddress, Then, Timestamp, Waiting, WaitsForMain, WalkieTalkie, WorkspaceAddress,
-    WorkspaceNotKnown, Writer,
+    Sent, SessionAddress, Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain,
+    WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
@@ -66,6 +66,18 @@ impl WalkieTalkieClient {
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
     pub async fn check(&self, check: &Check) -> Result<Result<Checked, CheckError>, Unsent> {
         self.carry_out(check).await
+    }
+
+    /// Waits until there is mail for whoever asks, for some 20 seconds, and marks nothing. Who gives up took none.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn wait_for_mail(
+        &self,
+        wait: &WaitForMail,
+    ) -> Result<Result<Waited, CheckError>, Unsent> {
+        self.carry_out(wait).await
     }
 
     /// Lists safehouses, and marks nothing.

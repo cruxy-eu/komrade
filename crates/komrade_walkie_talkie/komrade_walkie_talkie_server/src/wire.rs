@@ -5,7 +5,7 @@ use komrade_control_server::Reply;
 use komrade_walkie_talkie as mail;
 use komrade_walkie_talkie_api as wire;
 use mail::{Answer, FindAddressError, Request};
-use wire::{MailReference, MailText, WalkieTalkieOperation};
+use wire::{MailReference, MailText, MessageId, WalkieTalkieOperation};
 
 /// Who asks, as the control plane proved it.
 pub(crate) fn actor(actor: Actor) -> mail::Actor {
@@ -35,6 +35,7 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
             })?;
             Ok(Request::Check(mail::CheckMail {
                 request,
+                sought: sought(check.answer_to),
                 then: match check.then {
                     wire::Then::MarkRead => mail::Then::MarkRead,
                     wire::Then::LeaveUnread => mail::Then::LeaveUnread,
@@ -42,6 +43,7 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
                 characters: check.characters,
             }))
         }
+        WalkieTalkieOperation::WaitForMail(wait) => Ok(Request::LookFor(sought(wait.answer_to))),
         WalkieTalkieOperation::Safehouses(list) => Ok(Request::List(mail::ListSafehouses {
             of: match list.of {
                 None => mail::Whose::Own,
@@ -59,6 +61,10 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
             MailReference::Number(number) => mail::Reference::Number(number),
         })),
     }
+}
+
+fn sought(answer_to: Option<MessageId>) -> mail::Sought {
+    answer_to.map_or(mail::Sought::Unread, mail::Sought::AnswersTo)
 }
 
 fn only(only: wire::Only) -> mail::Only {
@@ -135,6 +141,12 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
         Answer::Sent(sent) => Reply::of::<wire::Send>(sent.map(sent_to).map_err(send_error)),
         Answer::Checked(checked) => {
             Reply::of::<wire::Check>(checked.map(checked_to).map_err(check_error))
+        }
+        Answer::LookedFor(looked) => {
+            let waited = looked.map(|arrived| wire::Waited {
+                arrived: arrived == mail::Arrived::Yes,
+            });
+            Reply::of::<wire::WaitForMail>(waited.map_err(check_error))
         }
         Answer::Listed(listed) => {
             Reply::of::<wire::ListSafehouses>(listed.map(listed_to).map_err(list_error))
@@ -361,11 +373,15 @@ fn send_error(error: mail::SendError) -> wire::SendError {
 
 fn check_error(error: mail::CheckError) -> wire::CheckError {
     match error {
+        mail::CheckError::NoSuchQuestion { question } => {
+            wire::CheckError::NoSuchQuestion { question }
+        }
         mail::CheckError::NoAddress => wire::CheckError::NoAddress,
         mail::CheckError::AddressesNotKnown { reason } => {
             wire::CheckError::AddressesNotKnown { reason }
         }
         mail::CheckError::NotRead { reason } => wire::CheckError::NotRead { reason },
+        mail::CheckError::NotReadNow { reason } => wire::CheckError::NotReadNow { reason },
     }
 }
 

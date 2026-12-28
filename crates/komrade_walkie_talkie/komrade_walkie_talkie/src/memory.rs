@@ -27,6 +27,7 @@ struct Mail {
     unreadable: BTreeSet<MessageId>,
     unreadable_mailboxes: BTreeSet<Holder>,
     saves: Saves,
+    mailboxes_read: MailboxesRead,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,6 +35,13 @@ enum Saves {
     #[default]
     Kept,
     Failing,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum MailboxesRead {
+    #[default]
+    Whole,
+    NotNow,
 }
 
 impl MemoryMailStore {
@@ -49,6 +57,16 @@ impl MemoryMailStore {
     /// Keeps what is saved again.
     pub fn keep_saves(&self) {
         self.mail().saves = Saves::Kept;
+    }
+
+    /// Fails each read of a mailbox from now on.
+    pub fn fail_mailboxes(&self) {
+        self.mail().mailboxes_read = MailboxesRead::NotNow;
+    }
+
+    /// Reads mailboxes again.
+    pub fn read_mailboxes(&self) {
+        self.mail().mailboxes_read = MailboxesRead::Whole;
     }
 
     /// Has `message` be nothing that this build reads from now on.
@@ -156,6 +174,11 @@ impl MailStore for MemoryMailStore {
     }
 
     async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {
+        if self.mail().mailboxes_read == MailboxesRead::NotNow {
+            return Err(MailStoreError::Unavailable {
+                reason: "the disk is gone".to_owned(),
+            });
+        }
         if self.mail().unreadable_mailboxes.contains(holder) {
             return Err(MailStoreError::Unreadable {
                 what: format!("the mailbox of {holder}"),

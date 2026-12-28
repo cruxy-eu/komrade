@@ -142,7 +142,7 @@ enum RadioCommands {
         #[command(flatten)]
         args: cmd::RadioSendArgs,
     },
-    /// Ask a session or the user something, and go on: `check` has the answer once it is there
+    /// Ask a session or the user something. Without `--wait` it goes on, and `check` has the answer once it is there
     Ask {
         #[command(flatten)]
         args: cmd::RadioAskArgs,
@@ -409,6 +409,17 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
     }
 }
 
+/// As [`run`], with a code of its own for a wait that ended with nothing, so that a script can tell it from a failure.
+fn run_waiting(
+    result: std::result::Result<cmd::Heard, komrade_machine::prelude::Exn<CmdError>>,
+) -> ExitCode {
+    const NOTHING_IN_TIME: u8 = 3;
+    match result {
+        Ok(cmd::Heard::NothingInTime) => ExitCode::from(NOTHING_IN_TIME),
+        result => run(result.map(|_| ())),
+    }
+}
+
 /// How long work on a disk may go on once the command or the daemon is done: a read of a disk that does not answer
 /// has no end.
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -460,9 +471,9 @@ async fn carry_out(cli: Cli) -> ExitCode {
         Commands::Whoami { args } => run(cmd::whoami(args).await),
         Commands::Radio { command } => match command {
             RadioCommands::Send { args } => run(cmd::radio_send(args).await),
-            RadioCommands::Ask { args } => run(cmd::radio_ask(args).await),
+            RadioCommands::Ask { args } => run_waiting(cmd::radio_ask(args).await),
             RadioCommands::Reply { args } => run(cmd::radio_reply(args).await),
-            RadioCommands::Check { args } => run(cmd::radio_check(args).await),
+            RadioCommands::Check { args } => run_waiting(cmd::radio_check(args).await),
             RadioCommands::List { args } => run(cmd::radio_list(args).await),
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
@@ -519,6 +530,18 @@ async fn carry_out(cli: Cli) -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+    use komrade_machine::prelude::Exn;
+
+    #[test]
+    fn a_wait_that_ended_with_nothing_has_an_exit_code_of_its_own() {
+        // An exit code can be compared as it is printed alone.
+        let code = |result| format!("{:?}", run_waiting(result));
+        let is = |code: u8| format!("{:?}", ExitCode::from(code));
+
+        assert_eq!(code(Ok(cmd::Heard::Done)), is(0));
+        assert_eq!(code(Err(Exn::from(CmdError::failed("no daemon")))), is(1));
+        assert_eq!(code(Ok(cmd::Heard::NothingInTime)), is(3));
+    }
 
     #[test]
     fn stop_is_listed_and_its_popup_question_is_not() {

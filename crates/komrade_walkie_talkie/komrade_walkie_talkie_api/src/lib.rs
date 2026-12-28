@@ -11,6 +11,7 @@
 //! | [`Ask`] | Sends a question as an agent asks it, answered as [`Send`] is. |
 //! | [`Reply`] | Replies to a message, answered as [`Send`] is. |
 //! | [`Check`] | Hands over the unread mail of whoever asks, answered with [`Checked`]. |
+//! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
 //! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
@@ -27,7 +28,7 @@ pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
     ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Opener, Reaches, Read, ReadError,
-    ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then, WaitsForMain,
+    ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then, WaitForMail, Waited, WaitsForMain,
     WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 pub use text::{

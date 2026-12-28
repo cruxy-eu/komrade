@@ -477,7 +477,7 @@ impl FeatureServer for ScriptedMail {
                 ask(serde_json::to_string(&list).unwrap());
                 Reply::of::<ListSafehouses>(mail.listed.clone())
             }
-            other @ WalkieTalkieOperation::Read(_) => {
+            other @ (WalkieTalkieOperation::Read(_) | WalkieTalkieOperation::WaitForMail(_)) => {
                 panic!("the script has no answer to {other:?}")
             }
         }
