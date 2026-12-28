@@ -1,4 +1,5 @@
-//! What every [`WorkspaceStore`] does, as one check: the store in memory and the archive on SQLite both pass it.
+//! What every [`WorkspaceStore`] does, with the [`LayoutStore`] next to it, as one check: the stores in memory and the
+//! archive on SQLite both pass it.
 //!
 //! ```ignore
 //! komrade_workspaces_conformance::check::<MyStoreUnderTest>().await;
@@ -9,18 +10,22 @@ use std::path::Path;
 use chrono::DateTime;
 use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
-    FirstSession, IfWorkIsLost, KeptWorkspaces, Layout, Placement, Unfinished, Workspace,
-    WorkspaceDir, WorkspaceRepository, WorkspaceStore,
+    Direction, FirstSession, IfWorkIsLost, KeptWorkspaces, Layout, LayoutStore, Pane, PaneId,
+    PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab, Unfinished,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
 };
 
-/// A store to check, made empty for each part of the check.
+/// The stores to check, over one place, made empty for each part of the check.
 pub trait StoreUnderTest {
     type Store: WorkspaceStore;
+    type Layouts: LayoutStore;
 
     /// A new store that has kept nothing, with whatever it needs to live.
     fn new() -> impl Future<Output = Self>;
 
     fn store(&self) -> &Self::Store;
+
+    fn layouts(&self) -> &Self::Layouts;
 }
 
 /// Runs every part of the check, each on a store of its own, and panics at the first that fails.
@@ -32,6 +37,9 @@ pub async fn check<T: StoreUnderTest>() {
     a_removed_workspace_leaves_its_address::<T>().await;
     a_forgotten_workspace_leaves_its_directory_too::<T>().await;
     a_withdrawn_workspace_leaves_nothing::<T>().await;
+    a_layout_is_loaded_whole_and_replaces_the_one_before::<T>().await;
+    a_layout_goes_with_its_workspace_and_with_nothing_else::<T>().await;
+    a_layout_of_no_workspace_is_not_kept::<T>().await;
 }
 
 fn kp() -> ProjectName {
@@ -249,6 +257,110 @@ async fn a_forgotten_workspace_leaves_its_directory_too<T: StoreUnderTest>() {
     );
 }
 
+/// The workspace at `at`, laid out in two panes, the upper one with a session and the changes.
+fn layout(at: &str) -> PaneLayout {
+    let session = |id: &str| Tab::Session { id: id.into() };
+    let parts = PaneLayoutParts {
+        workspace: address(at),
+        root: PaneTree::Split(Box::new(Split {
+            id: SplitId(3),
+            direction: Direction::Down,
+            share: Share::new(300_000).expect("a share"),
+            first: PaneTree::Pane(Pane {
+                id: PaneId(1),
+                tabs: vec![session("a1b2c3d4"), Tab::Changes],
+            }),
+            second: PaneTree::Pane(Pane {
+                id: PaneId(2),
+                tabs: vec![session("e5f6a7b8")],
+            }),
+        })),
+        closed: ["c9d0e1f2".into()].into(),
+        next: 9,
+    };
+    PaneLayout::from_parts(parts).expect("a layout")
+}
+
+async fn layouts<S: LayoutStore>(store: &S) -> Vec<PaneLayout> {
+    let mut loaded = store.load().await.expect("loaded");
+    loaded.sort_by(|one, other| one.workspace().cmp(other.workspace()));
+    loaded
+}
+
+async fn a_layout_is_loaded_whole_and_replaces_the_one_before<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let (store, kept) = (under_test.store(), under_test.layouts());
+    let (main, docs) = (layout("kp/main"), layout("kp-docs/main"));
+    for at in ["kp/main", "kp-docs/main"] {
+        store.save(&workspace(at, "main")).await.expect("saved");
+    }
+
+    let before = layouts(kept).await;
+    kept.save(&PaneLayout::new(address("kp/main")))
+        .await
+        .expect("saved");
+    kept.save(&main).await.expect("saved again");
+    kept.save(&docs).await.expect("saved");
+
+    let mut expected = vec![main, docs];
+    expected.sort_by(|one, other| one.workspace().cmp(other.workspace()));
+    assert_eq!(before, [], "an empty store holds no layout");
+    assert_eq!(
+        layouts(kept).await,
+        expected,
+        "the layouts of every project are loaded whole, each as it was last saved"
+    );
+}
+
+async fn a_layout_goes_with_its_workspace_and_with_nothing_else<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let (store, kept) = (under_test.store(), under_test.layouts());
+    let archived = Workspace {
+        archived_at: Some(DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")),
+        repositories: vec![],
+        ..workspace("kp/archived", "archived")
+    };
+    for name in ["archived", "forgotten", "removed", "withdrawn"] {
+        let at = format!("kp/{name}");
+        store.save(&workspace(&at, name)).await.expect("saved");
+        kept.save(&layout(&at)).await.expect("saved");
+    }
+
+    store.save(&archived).await.expect("archived");
+    let directory = Path::new("/git/kp/forgotten");
+    let forgotten = address("kp/forgotten");
+    store.forget(&forgotten, directory).await.expect("gone");
+    store.remove(&address("kp/removed")).await.expect("gone");
+    store
+        .withdraw(&address("kp/withdrawn"))
+        .await
+        .expect("gone");
+
+    assert_eq!(
+        layouts(kept).await,
+        [layout("kp/archived")],
+        "the layout of a workspace that is still kept stays, and no other"
+    );
+}
+
+async fn a_layout_of_no_workspace_is_not_kept<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let (store, kept) = (under_test.store(), under_test.layouts());
+    let main = workspace("kp/main", "main");
+
+    store.save(&main).await.expect("saved");
+    store.remove(&main.address).await.expect("removed");
+    for at in ["kp/main", "kp/never"] {
+        kept.save(&layout(at)).await.expect("nothing to do");
+    }
+
+    assert_eq!(
+        layouts(kept).await,
+        [],
+        "a layout that is saved late does not come back without its workspace"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use komrade_workspaces::MemoryWorkspaceStore;
@@ -259,12 +371,17 @@ mod tests {
 
     impl StoreUnderTest for InMemory {
         type Store = MemoryWorkspaceStore;
+        type Layouts = MemoryWorkspaceStore;
 
         async fn new() -> Self {
             Self(MemoryWorkspaceStore::new())
         }
 
         fn store(&self) -> &MemoryWorkspaceStore {
+            &self.0
+        }
+
+        fn layouts(&self) -> &MemoryWorkspaceStore {
             &self.0
         }
     }

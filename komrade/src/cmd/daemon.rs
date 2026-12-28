@@ -203,7 +203,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         },
     )
     .await?;
-    let client = Client::from_config(config, archive.sessions().clone());
+    let (told, session_events) = tokio::sync::mpsc::unbounded_channel();
+    let client = Client::from_config(config, archive.sessions().clone()).telling(told);
     // The repository's agents override the user's.
     let mut agent_dirs = vec![dirs.agents()];
     if let Ok(root) = client
@@ -258,6 +259,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             .starting_agents_with(&this_komrade),
     )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
+    .with_session_events(session_events, bus.clone())
     .with_workspaces(workspaces, bus)
     .await
     .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?;

@@ -33,6 +33,10 @@ pub(crate) const STEPS: &[Step] = &[
         version: POLLING_SINCE,
         statements: &[POLLING],
     },
+    Step {
+        version: 4,
+        statements: &[WORKSPACE_LAYOUTS],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -92,6 +96,13 @@ const SESSIONS: &str = "CREATE TABLE sessions (
 /// The document of what the daemon was last told to poll, in one row.
 const POLLING: &str = "CREATE TABLE polling (
     id INTEGER PRIMARY KEY,
+    root TEXT NOT NULL
+)";
+
+/// The document of how the panes of each workspace are laid out, under its address. A row goes in one transaction with
+/// what `workspaces` holds of that workspace.
+const WORKSPACE_LAYOUTS: &str = "CREATE TABLE workspace_layouts (
+    address TEXT PRIMARY KEY,
     root TEXT NOT NULL
 )";
 

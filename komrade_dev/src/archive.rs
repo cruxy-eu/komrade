@@ -69,9 +69,14 @@ impl FleetStores for DevArchive {
 
 impl WorkspaceStores for DevArchive {
     type WorkspaceStore = MemoryWorkspaceStore;
+    type LayoutStore = MemoryWorkspaceStore;
 
     fn workspaces(&self) -> &MemoryWorkspaceStore {
         self.workspaces.workspaces()
+    }
+
+    fn layouts(&self) -> &MemoryWorkspaceStore {
+        self.workspaces.layouts()
     }
 }
 

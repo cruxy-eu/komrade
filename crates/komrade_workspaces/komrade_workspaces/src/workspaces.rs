@@ -29,6 +29,7 @@ mod adding;
 mod claimed;
 mod finishing;
 mod leaving;
+mod looking;
 mod looking_up;
 mod proposing;
 mod removing;
@@ -42,6 +43,7 @@ use adding::{Joining, not_made};
 pub use claimed::{Claimed, HeldBack};
 use finishing::Resuming;
 pub use leaving::LeftInError;
+pub use looking::NoSuchWorkspace;
 use looking_up::{Question, Remembered};
 use proposing::Proposing;
 pub use proposing::{

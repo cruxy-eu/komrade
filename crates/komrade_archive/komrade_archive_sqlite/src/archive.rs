@@ -15,6 +15,7 @@ use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::former_files::{FormerFiles, NoFormerFiles};
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
+use crate::layouts::SqliteLayoutStore;
 use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
 use crate::schema;
@@ -36,6 +37,7 @@ pub struct SqliteArchive {
     directory: SqliteDirectoryStore,
     polling: SqlitePollingStore,
     workspaces: SqliteWorkspaceStore,
+    layouts: SqliteLayoutStore,
     sessions: SqliteSessionStore,
 }
 
@@ -173,6 +175,7 @@ impl SqliteArchive {
             directory: SqliteDirectoryStore::new(opened.clone()),
             polling: SqlitePollingStore::new(opened.clone()),
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
+            layouts: SqliteLayoutStore::new(opened.clone()),
             sessions: SqliteSessionStore::new(opened),
         }
     }
@@ -216,9 +219,14 @@ impl FleetStores for SqliteArchive {
 
 impl WorkspaceStores for SqliteArchive {
     type WorkspaceStore = SqliteWorkspaceStore;
+    type LayoutStore = SqliteLayoutStore;
 
     fn workspaces(&self) -> &SqliteWorkspaceStore {
         &self.workspaces
+    }
+
+    fn layouts(&self) -> &SqliteLayoutStore {
+        &self.layouts
     }
 }
 

@@ -1294,6 +1294,8 @@ pub(crate) mod tests {
         pub(crate) pty: MockPtyBackend,
         /// The repository that worktrees are made in.
         pub(crate) git: Option<GitoxideBackend>,
+        /// Who is told what happened to a session.
+        pub(crate) told: Option<tokio::sync::mpsc::UnboundedSender<komrade_session::SessionsEvent>>,
     }
 
     /// There is no repository to make a worktree in.
@@ -1324,6 +1326,12 @@ pub(crate) mod tests {
 
         fn pty(&self) -> Option<&MockPtyBackend> {
             Some(&self.pty)
+        }
+
+        fn tell(&self, event: komrade_session::SessionsEvent) {
+            if let Some(told) = &self.told {
+                told.send(event).unwrap();
+            }
         }
 
         fn worktrees(
@@ -1361,6 +1369,7 @@ pub(crate) mod tests {
             registry,
             pty,
             git: None,
+            told: None,
         };
         let client = Arc::new(Client::new(context));
         MachineSessions::new(client, in_no_repository(), MemoryCheckouts::default())

@@ -16,6 +16,9 @@
 //! | [`Tree`] | Everything that is known of them, whole: stated each time it is another one. |
 //! | [`FoundWorktree`], [`Discovered`] | A worktree on this machine, and one below the directory of a project that no workspace has. |
 //! | [`WorkspaceStore`], [`WorkspaceStores`] | Where workspaces are kept: the contract, and every store of the feature as one trait. |
+//! | [`PaneLayout`] | The second aggregate root: the tabs of a workspace and the panes they are in, under the same address. |
+//! | [`Layouts`] | The state machine over those, next to [`Workspaces`]. |
+//! | [`LayoutStore`] | Where they are kept: the contract. One goes with the record of its workspace. |
 //! | [`UnreadableWorkspace`] | One whose record cannot be read: its name is taken, and nothing of it is touched. |
 //! | [`Checkouts`] | The worktrees of this machine: the contract, which finds, makes and removes them, makes and removes the clones they share, and cleans their build directories. |
 //! | [`OutsideProjects`] | The worktrees of this machine that are in no project: the contract. It leaves with `[projects]`. |
@@ -33,9 +36,11 @@ mod contracts;
 mod discovered;
 mod files;
 mod item;
+mod layouts;
 #[cfg(feature = "memory")]
 mod memory;
 mod naming;
+mod panes;
 mod tree;
 mod workspace;
 mod workspaces;
@@ -46,11 +51,12 @@ pub use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 pub use contracts::{
     AtPath, BranchAt, BranchOfMade, BranchStart, BuildDirectoriesError, BuildDirectory, Caller,
     Checkouts, Cleaned, EnrollError, FetchBranchError, FindOutsideError, HeadAt, IfOneFails,
-    IfWorkIsLost, KeptWorkspaces, LeftBehind, Lobby, MadeWorktree, MakeCloneError,
-    MakeWorktreeError, MergedAt, Merges, Nested, Occupant, Occupants, OutsideProjects, Premises,
-    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing,
-    TakeBackError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore,
-    WorkspaceStoreError, WorkspaceStores, WorktreeToMake, WorktreesNotMade,
+    IfWorkIsLost, KeptWorkspaces, LayoutStore, LayoutStoreError, LeftBehind, Lobby, MadeWorktree,
+    MakeCloneError, MakeWorktreeError, MergedAt, Merges, Nested, Occupant, Occupants,
+    OutsideProjects, Premises, ReadOccupantsError, ReadTakenError, ReadWorktreeError,
+    RemoveWorktreeError, Standing, TakeBackError, Taken, UnreadableWorkspace, VacateError, WorkAt,
+    WorkToLose, WorkspaceStore, WorkspaceStoreError, WorkspaceStores, WorktreeToMake,
+    WorktreesNotMade,
 };
 pub use discovered::{
     Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,
@@ -58,11 +64,17 @@ pub use discovered::{
 };
 pub use files::{BYTES_LISTED, FILES_LISTED, TrackedFiles, TrackedFilesError, WorktreeIndex};
 pub use item::{AskForge, ForgeItem, ForgeItems, IssueState, ItemKind, LookedUp, PullRequestState};
+pub use layouts::{ChangePanes, ChangePanesError, Layouts, LayoutsOutput};
 #[cfg(feature = "memory")]
 pub use memory::{
     MemoryCheckouts, MemoryIndex, MemoryOutside, MemoryWorkspaceStore, MemoryWorkspaceStores,
 };
 pub use naming::{BranchNaming, PromptWords};
+pub use panes::{
+    Direction, LONGEST_SESSION_ID, MOST_PANES, MOST_TABS, Pane, PaneId, PaneLayout,
+    PaneLayoutError, PaneLayoutParts, PaneTree, PanesError, Share, ShareError, Split, SplitId, Tab,
+    TabPlace, Way,
+};
 pub use tree::{
     Contents, Folder, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
     TreeSearch,
@@ -74,8 +86,8 @@ pub use workspace::{
 pub use workspaces::{
     AddRepository, AddRepositoryError, AdoptError, Answer, BranchIn, BranchesToStartFrom, Claimed,
     CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft, ForgetWorkspaceError, HeldBack,
-    HubProject, Input, LeftInError, ListBranches, Output, ProjectUnavailable, Proposal, Proposals,
-    ProposeWorkspace, RemoveCheckoutError, Removed, RenameWorkspaceError, RepositoryBranches,
-    Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp, Unknown,
-    WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
+    HubProject, Input, LeftInError, ListBranches, NoSuchWorkspace, Output, ProjectUnavailable,
+    Proposal, Proposals, ProposeWorkspace, RemoveCheckoutError, Removed, RenameWorkspaceError,
+    RepositoryBranches, Request, RequestId, StartOn, StartWorkspace, StartWorkspaceError, ToGiveUp,
+    Unknown, WhatToRemove, Workspaces, WorkspacesEvent, WorktreeToRemove,
 };

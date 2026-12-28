@@ -10,6 +10,7 @@ use komrade_fleet::{FleetStores, PollingChoice, PollingStore};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
 use komrade_session::{Session, SessionStore, SessionStores};
 use komrade_session_files::read_left_in;
+use komrade_workspaces::{LayoutStore, PaneLayout, WorkspaceStores};
 use tempfile::TempDir;
 use turso::{Builder, Connection};
 
@@ -441,6 +442,7 @@ async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
     let without = [
         "DROP TABLE sessions",
         "DROP TABLE polling",
+        "DROP TABLE workspace_layouts",
         "PRAGMA user_version = 1",
     ];
     write_to_the_file(&data.file("archive.db"), &without).await;
@@ -474,7 +476,11 @@ async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_
     let data = Data::new();
     data.left_sessions_of_v0_1_0();
     drop(data.open().await.expect("the archive opens"));
-    let without = ["DROP TABLE polling", "PRAGMA user_version = 2"];
+    let without = [
+        "DROP TABLE polling",
+        "DROP TABLE workspace_layouts",
+        "PRAGMA user_version = 2",
+    ];
     write_to_the_file(&data.file("archive.db"), &without).await;
     data.left_polling("stopped");
 
@@ -487,6 +493,29 @@ async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_
 
     let archive = data.open().await.expect("the archive opens again");
     assert_eq!(archive.polling().load().await, Ok(Some(STOPPED)));
+}
+
+#[tokio::test]
+async fn an_archive_of_before_panes_were_laid_out_is_copied_and_keeps_layouts_from_then_on() {
+    let data = Data::new();
+    drop(data.open().await.expect("the archive opens"));
+    let without = [
+        "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', '{}')",
+        "DROP TABLE workspace_layouts",
+        "PRAGMA user_version = 3",
+    ];
+    write_to_the_file(&data.file("archive.db"), &without).await;
+
+    let archive = data.open().await.expect("the archive opens");
+    let layout = PaneLayout::new("kp/main".parse().expect("an address"));
+    let before = archive.layouts().load().await;
+    archive.layouts().save(&layout).await.expect("saved");
+    drop(archive);
+    let again = data.open().await.expect("the archive opens again");
+
+    assert_eq!(before, Ok(vec![]));
+    assert_eq!(again.layouts().load().await, Ok(vec![layout]));
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-3.db")]);
 }
 
 #[tokio::test]

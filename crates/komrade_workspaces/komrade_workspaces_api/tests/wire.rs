@@ -5,15 +5,17 @@ use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,
     AskForge, BranchesToStartFrom, BuildDirectoriesIn, BuildDirectory, BuildSize, BuildSizeChange,
-    BuildSizes, Caller, CleanBuildDirectories, Cleaned, Consent, Contents, Discovered,
-    EndWorkspaceError, Ended, FileList, FileListChange, FilesIn, FilesLeft, FirstSession, Folder,
-    ForgetWorkspace, ForgetWorkspaceError, InConfiguredProject, LeftBehind, Lobby, MergedAt,
-    MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Placement, ProjectStatus,
-    ProjectTree, Proposals, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
-    RemoveWorktreeError, Removed, RenameWorkspace, RenameWorkspaceError, SessionThere, StartOn,
-    StartWorkspace, StartWorkspaceError, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedWork, Unknown, UnreadableWorkspace, WorkToLose, Workspace, WorkspaceRepository,
-    WorkspacesOperation, Worktree, WorktreeKind,
+    BuildSizes, Caller, ChangeLayoutError, CleanBuildDirectories, Cleaned, CloseTab, Consent,
+    Contents, Direction, Discovered, EndWorkspaceError, Ended, EveryWorkspace, FileList,
+    FileListChange, FilesIn, FilesLeft, FirstSession, Folder, ForgetWorkspace,
+    ForgetWorkspaceError, InConfiguredProject, LayoutChange, LayoutList, LeftBehind, Lobby,
+    MergedAt, MergedWorktree, NestedRepository, NestedWork, OutsideWorktree, Pane, PaneId, PaneTab,
+    PaneTree, PlaceTab, Placement, ProjectStatus, ProjectTree, Proposals, ProposeWorkspace,
+    RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed, RenameWorkspace,
+    RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn, StartWorkspace,
+    StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
+    UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace, WorkspaceLayout,
+    WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -504,6 +506,9 @@ fn the_operations_are_read_by_their_name() {
             "remove-worktree",
             "remove-clone",
             "clean-build-directories",
+            "place-tab",
+            "close-tab",
+            "share-split",
         ]
     );
 }
@@ -1332,4 +1337,210 @@ fn the_files_of_a_worktree_travel_whole_once_and_then_as_what_came_and_went() {
         assert_eq!(&held, now);
         assert_eq!(held.change_to(now), None);
     }
+}
+
+fn session_tab(id: &str) -> PaneTab {
+    PaneTab::Session { id: id.into() }
+}
+
+fn laid_out() -> WorkspaceLayout {
+    let pane = |id, tabs| {
+        PaneTree::Pane(Pane {
+            id: PaneId(id),
+            tabs,
+        })
+    };
+    WorkspaceLayout {
+        workspace: "kp/0.19/authz".parse().expect("an address"),
+        root: PaneTree::Split(Box::new(Split {
+            id: SplitId(3),
+            direction: Direction::Across,
+            share: 500_000,
+            first: pane(1, vec![session_tab("a1b2c3d4")]),
+            second: pane(2, vec![PaneTab::Changes]),
+        })),
+        closed: ["e5f6a7b8".into()].into(),
+    }
+}
+
+#[test]
+fn the_layout_of_panes_travels_whole() {
+    let written = json!({
+        "workspace": "kp/0.19/authz",
+        "root": { "split": {
+            "id": 3,
+            "direction": "across",
+            "share": 500_000,
+            "first": { "pane": { "id": 1, "tabs": [{ "tab": "session", "id": "a1b2c3d4" }] } },
+            "second": { "pane": { "id": 2, "tabs": [{ "tab": "changes" }] } },
+        } },
+        "closed": ["e5f6a7b8"],
+    });
+    let changed = LayoutChange::LayoutChanged { layout: laid_out() };
+    let removed = LayoutChange::LayoutRemoved {
+        workspace: laid_out().workspace,
+    };
+    let new = WorkspaceLayout::new("kp/main".parse().expect("an address"));
+
+    let mut held = LayoutList::default();
+    held.apply(LayoutChange::LayoutChanged {
+        layout: new.clone(),
+    });
+    held.apply(changed.clone());
+    let both = held.clone();
+    held.apply(removed.clone());
+
+    let json = |value: &LayoutChange| serde_json::to_value(value).expect("written");
+    assert_eq!(
+        json(&changed),
+        json!({ "change": "layout-changed", "layout": written })
+    );
+    assert_eq!(
+        json(&removed),
+        json!({ "change": "layout-removed", "workspace": "kp/0.19/authz" })
+    );
+    let read: LayoutChange = serde_json::from_value(json(&changed)).expect("read");
+    assert_eq!(read, changed);
+    assert_eq!(both.layouts, [new.clone(), laid_out()]);
+    assert_eq!(held.layouts, std::slice::from_ref(&new));
+    assert_eq!(
+        serde_json::to_value(&held).expect("written"),
+        json!({ "layouts": [
+            { "workspace": "kp/main", "root": { "pane": { "id": 1, "tabs": [] } } },
+        ] })
+    );
+    let every = serde_json::to_value(EveryWorkspace {}).expect("written");
+    assert_eq!(every, json!({}));
+}
+
+#[test]
+fn a_kind_of_tab_that_a_later_komrade_has_is_read_as_unknown() {
+    let written = json!({ "id": 1, "tabs": [
+        { "tab": "file", "repository": "github.com/acme/kp", "path": "README.md" },
+        { "tab": "changes" },
+    ] });
+
+    let read: Pane = serde_json::from_value(written).expect("read");
+
+    assert_eq!(read.tabs, [PaneTab::Unknown, PaneTab::Changes]);
+}
+
+#[test]
+fn the_deepest_layout_there_is_can_be_read() {
+    let mut root = WorkspaceLayout::new("kp/main".parse().expect("an address")).root;
+    for id in 0..31 {
+        root = PaneTree::Split(Box::new(Split {
+            id: SplitId(100 + id),
+            direction: Direction::Down,
+            share: 1,
+            first: root.clone(),
+            second: PaneTree::Pane(Pane {
+                id: PaneId(200 + id),
+                tabs: vec![PaneTab::Changes],
+            }),
+        }));
+    }
+    let layout = WorkspaceLayout { root, ..laid_out() };
+    let changed = LayoutChange::LayoutChanged { layout };
+
+    let text = serde_json::to_string(&changed).expect("written");
+
+    let read: LayoutChange = serde_json::from_str(&text).expect("read");
+    assert_eq!(read, changed);
+}
+
+#[test]
+fn the_operations_on_a_layout_say_one_change_each() {
+    let workspace = laid_out().workspace;
+    let place = |tab, at| {
+        WorkspacesOperation::PlaceTab(PlaceTab {
+            workspace: workspace.clone(),
+            sessions: vec!["a1b2c3d4".into()],
+            tab,
+            at,
+        })
+    };
+    let pane = PaneId(1);
+    let before = Some(PaneTab::Changes);
+    let in_front = TabPlace::In { pane, before };
+    let last = TabPlace::In { pane, before: None };
+    let way = Way::Right;
+    let operations = [
+        (
+            place(session_tab("a1b2c3d4"), in_front),
+            json!({
+                "operation": "place-tab",
+                "workspace": "kp/0.19/authz",
+                "sessions": ["a1b2c3d4"],
+                "tab": { "tab": "session", "id": "a1b2c3d4" },
+                "at": { "in": { "pane": 1, "before": { "tab": "changes" } } },
+            }),
+        ),
+        (
+            place(PaneTab::Changes, last),
+            json!({
+                "operation": "place-tab",
+                "workspace": "kp/0.19/authz",
+                "sessions": ["a1b2c3d4"],
+                "tab": { "tab": "changes" },
+                "at": { "in": { "pane": 1 } },
+            }),
+        ),
+        (
+            place(PaneTab::Changes, TabPlace::Beside { pane, way }),
+            json!({
+                "operation": "place-tab",
+                "workspace": "kp/0.19/authz",
+                "sessions": ["a1b2c3d4"],
+                "tab": { "tab": "changes" },
+                "at": { "beside": { "pane": 1, "way": "right" } },
+            }),
+        ),
+        (
+            place(PaneTab::Changes, TabPlace::BesideAll { way: Way::Down }),
+            json!({
+                "operation": "place-tab",
+                "workspace": "kp/0.19/authz",
+                "sessions": ["a1b2c3d4"],
+                "tab": { "tab": "changes" },
+                "at": { "beside-all": { "way": "down" } },
+            }),
+        ),
+        (
+            WorkspacesOperation::CloseTab(CloseTab {
+                workspace: workspace.clone(),
+                sessions: vec![],
+                tab: PaneTab::Changes,
+            }),
+            json!({
+                "operation": "close-tab",
+                "workspace": "kp/0.19/authz",
+                "tab": { "tab": "changes" },
+            }),
+        ),
+        (
+            WorkspacesOperation::ShareSplit(ShareSplit {
+                workspace: workspace.clone(),
+                split: SplitId(3),
+                share: 300_000,
+            }),
+            json!({
+                "operation": "share-split",
+                "workspace": "kp/0.19/authz",
+                "split": 3,
+                "share": 300_000,
+            }),
+        ),
+    ];
+
+    for (operation, written) in operations {
+        assert_eq!(serde_json::to_value(&operation).expect("written"), written);
+        let read: WorkspacesOperation = serde_json::from_value(written).expect("read");
+        assert_eq!(read, operation);
+    }
+    let error = ChangeLayoutError::UnknownSplit { split: SplitId(3) };
+    assert_eq!(
+        serde_json::to_value(&error).expect("written"),
+        json!({ "error": "unknown-split", "split": 3 })
+    );
 }

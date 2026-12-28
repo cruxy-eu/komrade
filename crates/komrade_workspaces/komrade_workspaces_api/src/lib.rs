@@ -13,6 +13,8 @@
 //! | [`RemoveWorktree`], [`RemoveClone`] | Remove a worktree, or a whole clone, that is no workspace. |
 //! | [`CleanBuildDirectories`], [`BuildDirectories`] | Removes the build directories of a worktree, and the subject that says how much disk they take. |
 //! | [`WorktreeFiles`] | The subject that says which files git tracks in a worktree. |
+//! | [`PlaceTab`], [`CloseTab`], [`ShareSplit`] | Change how the tabs of a workspace are laid out in panes, each answered with its [`WorkspaceLayout`]. |
+//! | [`WorkspaceLayouts`] | The subject that says how those of every workspace are laid out. |
 //! | [`Tree`], [`TreeChange`] | The live state, and what one part of it is now. |
 //!
 //! ```
@@ -35,6 +37,7 @@
 
 mod build;
 mod files;
+mod layout;
 mod operation;
 mod tree;
 
@@ -46,7 +49,13 @@ pub use build::{
 pub use files::{FileList, FileListChange, FilesIn, WorktreeFiles};
 /// The names that workspaces speak of, which their types carry.
 pub use komrade_kernel::{
-    BranchName, FolderName, MachineName, ProjectName, Repository, WorkspaceAddress, WorkspaceName,
+    BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
+    WorkspaceName,
+};
+pub use layout::{
+    ChangeLayoutError, CloseTab, Direction, EveryWorkspace, LayoutChange, LayoutList, Pane, PaneId,
+    PaneTab, PaneTree, PlaceTab, ShareSplit, Split, SplitId, TabPlace, Way, WorkspaceLayout,
+    WorkspaceLayouts,
 };
 pub use operation::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace,

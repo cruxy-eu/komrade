@@ -710,6 +710,9 @@ The stream carries review's state to its clients, and the bus carries what happe
 | `remove-worktree` | Removes a [discovered](../domains/workspaces.md#removing-a-worktree) linked worktree, by its path. | `is-clone` for a clone, `is-workspace` for a workspace, `holds-workspace`, `holds-sessions`, or `consent-needed`. |
 | `remove-clone` | Removes a whole discovered clone, with every branch in it. It answers with what is `left` when not all of it could be deleted. | The same, and `is-no-clone` for anything else. |
 | `clean-build-directories` | Removes the [build directories](../domains/workspaces.md#build-directories) of a worktree that is in the tree, by its path, and answers with how many `bytes` went, and which were `kept` because a repository is in them. | `unknown-worktree`, or `not-cleaned` with why. |
+| `place-tab` | Opens a tab of a workspace in a pane, opens one again that was closed, or moves one: `in` a pane, in front of the tab `before` or last, or into a new pane `beside` one or `beside-all`, on the `way` it says. Like the two below, it answers with [the layout](#the-live-state-of-the-layouts) as it is then and waits for no other request, and `sessions` says which sessions of the workspace the client knows of. | `unknown-workspace`, `not-loaded`, `unavailable`, `unknown-pane`, `session-ended`, `unknown-tab` for a kind that the daemon does not know, `too-many-panes`, `too-many-tabs`, `session-id-too-long`, and `not-read` when what was kept of the layouts cannot be read. |
+| `close-tab` | Closes a tab. A session runs on without it. | As `place-tab`. |
+| `share-split` | Gives the first side of a split another share of it, in millionths. | As `place-tab`, `unknown-split`, and `bad-share` for nothing or all of it. |
 
 ```json
 { "operation": "start-workspace", "project": "platform", "folders": ["0.19"], "prompt": "Fix the inbox", "placement": "anywhere" }
@@ -775,7 +778,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`not-ended` lists the `worktrees` that were not removed**, when one of them stayed after the sessions had ended: that one, and those after it, which were not tried.
   It is missing when something else kept the workspace from ending.
 - **`komrade workspace rename`, `archive`, `rm` and `forget` call `rename-workspace`, `archive-workspace`, `remove-workspace` and `forget-workspace`**, and `komrade stop` calls `remove-workspace`.
-  No client calls `remove-worktree`, `remove-clone` and `clean-build-directories` yet.
+  No client calls `place-tab`, `close-tab` and `share-split` yet, nor `remove-worktree`, `remove-clone` and `clean-build-directories` yet.
 - **A daemon whose fleet does not run answers `503`** to each of them: which projects there are is not known.
   It logs why, and serves everything else.
 
@@ -848,6 +851,32 @@ Its state is what the build directories of each worktree take, together and each
 
 - **They are measured only while somebody follows**, so a client follows while I can see the sizes, and stops after.
 - **They are no part of the tree**, because measuring takes long and reads every build directory from the disk.
+
+### The live state of the layouts
+
+`layouts` is a subject of `workspaces`, and there is one for all of them: `GET /api/workspaces/subjects/layouts/stream`.
+Its state is [how the tabs of each workspace are laid out](../domains/workspaces.md#its-tabs-and-panes), for those that somebody laid out.
+
+```json
+{ "layouts": [{ "workspace": "platform/0.19/authz",
+    "root": { "split": { "id": 3, "direction": "across", "share": 500000,
+      "first": { "pane": { "id": 1, "tabs": [{ "tab": "session", "id": "a1b2c3d4" }] } },
+      "second": { "pane": { "id": 2, "tabs": [{ "tab": "changes" }] } } } },
+    "closed": ["e5f6a7b8"] }] }
+```
+
+| Message | Says |
+|---|---|
+| `layout-changed` | The whole `layout` of one workspace, as it is now. |
+| `layout-removed` | The `workspace` was removed, and its layout with it. |
+
+- **A workspace that is missing has the default one**: one pane, `1`, which names no tab.
+- **A `share` is what the `first` side takes, in millionths.**
+- **A session that is neither named nor `closed` is shown where the daemon will place it**: the client works that out with the rule in `komrade_workspaces_api`.
+- **A client shows no tab for a session that it does not have**, nor for a kind of `tab` that it does not know, and no pane with nothing else.
+- **The snapshot comes once what was kept was read.**
+- **A daemon that is older serves no such subject.**
+  The client then keeps its layouts to itself, for as long as it runs.
 
 ### The live state of the files of a worktree
 
@@ -972,7 +1001,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, the projects, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `declare-project`, `change-project`, `remove-project`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
-| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree` |
+| `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. `layouts`: [how the tabs are laid out](#the-live-state-of-the-layouts) in every workspace. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree`, `place-tab`, `close-tab`, `share-split` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | The mailbox of the actor who follows: for me, what waits for me. | `safehouse`: one safehouse, with its messages. | `send`, `reply`, `check`, `ask` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
