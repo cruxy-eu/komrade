@@ -775,6 +775,7 @@ Delivers:
   Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
+  So does another session while the record of the main one cannot be read.
 
 Depends on: A5.
 

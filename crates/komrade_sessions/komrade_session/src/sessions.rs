@@ -885,8 +885,9 @@ impl Sessions {
     }
 
     /// What every session is called now, and which one is the main one of each workspace: the one that was started first,
-    /// of those with an address there that an agent ran in.
-    pub fn addresses(&self) -> SessionAddresses {
+    /// of those with an address there that an agent ran in. Those of the `kept` that are not among the records could not
+    /// be read.
+    pub fn addresses(&self, mut kept: BTreeSet<SessionId>) -> SessionAddresses {
         let mut addresses = SessionAddresses::default();
         let mut in_order: Vec<_> = self.records.iter().collect();
         in_order.sort_by_key(|it| (it.created_at, &it.id));
@@ -900,8 +901,10 @@ impl Sessions {
                     .entry(address.workspace.clone())
                     .or_insert_with(|| session.id.clone());
             }
+            kept.remove(&session.id);
             addresses.of.insert(session.id.clone(), address);
         }
+        addresses.not_read = kept;
         addresses
     }
 

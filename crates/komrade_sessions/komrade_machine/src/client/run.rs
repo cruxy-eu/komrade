@@ -87,11 +87,9 @@ pub(crate) async fn addresses_kept<C: Context>(
     context: &C,
     places: BTreeMap<PathBuf, Place>,
 ) -> Result<SessionAddresses, SessionStoreError> {
-    let mut addresses = loaded(context, places).await?.addresses();
+    let sessions = loaded(context, places).await?;
     let kept = context.sessions().ids().await?;
-    let is_not_read = |id: &SessionId| !addresses.of.contains_key(id);
-    addresses.not_read = kept.into_iter().filter(is_not_read).collect();
-    Ok(addresses)
+    Ok(sessions.addresses(kept))
 }
 
 impl<'a, C: Context> Run<'a, C> {

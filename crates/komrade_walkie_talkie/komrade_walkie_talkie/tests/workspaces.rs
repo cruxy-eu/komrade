@@ -229,7 +229,10 @@ async fn a_workspace_that_is_back_with_its_project_has_its_mail_again() {
         .unwrap();
     mail.send(agent(MAIN), question("1", API)).await.unwrap();
 
-    let kp = mail.addresses.as_mut().unwrap().projects.remove(0);
+    // Its sessions go on, with no address meanwhile.
+    let addresses = mail.addresses.as_mut().unwrap();
+    let kp = addresses.projects.remove(0);
+    addresses.without_address = [API.into(), MAIN.into()].into();
     let meanwhile = waiting(&mut mail, agent(API)).await;
     let without = checked(&mut mail, MAIN, "without").await;
     assert_eq!(numbers(&without), []);
@@ -237,8 +240,9 @@ async fn a_workspace_that_is_back_with_its_project_has_its_mail_again() {
         without.workspace_not_known.is_some(),
         "it is not said to have none"
     );
-    let projects = &mut mail.addresses.as_mut().unwrap().projects;
-    projects.insert(0, kp);
+    let addresses = mail.addresses.as_mut().unwrap();
+    addresses.projects.insert(0, kp);
+    addresses.without_address.clear();
 
     assert_eq!((meanwhile, waiting(&mut mail, agent(API)).await), (1, 1));
     assert_eq!(numbers(&checked(&mut mail, MAIN, "a").await), [1]);

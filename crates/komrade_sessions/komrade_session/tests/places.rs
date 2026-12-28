@@ -1244,8 +1244,11 @@ fn the_main_session_of_a_workspace_is_the_first_one_that_an_agent_ran_in() {
     };
     let main = |records: &[&Session]| {
         let records: Vec<_> = records.iter().map(|it| (*it).clone()).collect();
-        let addresses = sessions(&records, &[]).addresses();
+        let mut kept: BTreeSet<_> = records.iter().map(|it| it.id.clone()).collect();
+        kept.insert("damaged".into());
+        let addresses = sessions(&records, &[]).addresses(kept);
         assert_eq!(addresses.of.len(), records.len(), "each one is listed");
+        assert_eq!(addresses.not_read, ["damaged".into()].into());
         let mains = addresses.mains.into_iter();
         mains
             .map(|(workspace, id)| format!("{id} in {workspace}"))
