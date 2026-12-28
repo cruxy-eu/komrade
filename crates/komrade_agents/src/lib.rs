@@ -103,6 +103,22 @@ pub enum AgentEvent {
     Ended,
 }
 
+impl AgentEvent {
+    /// What happened instead of this end of a turn when the agent goes on with what its hook said there.
+    pub fn held(self) -> Self {
+        match self {
+            Self::Became {
+                state: AgentState::Done,
+                who,
+            } => Self::Became {
+                state: AgentState::Working,
+                who,
+            },
+            other => other,
+        }
+    }
+}
+
 /// Whose state an [`AgentEvent`] says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Speaker {
@@ -133,7 +149,8 @@ pub enum MailMoment {
 pub enum MailOfHook {
     /// Hand it over: the agent reads what the hook prints, and waits for it.
     HandOver,
-    /// Say that the agent went on after what it was handed before. What the hook prints reaches nobody.
+    /// Say that the agent went on after what it was handed before, and hand over nothing. So does the end of a turn that
+    /// was held already, and that of an agent whose hook prints for nobody.
     Confirm,
 }
 
@@ -141,6 +158,8 @@ pub enum MailOfHook {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailMomentOfTurn {
     pub moment: MailMoment,
+    /// No more than the command of the hook lets it do.
+    pub does: MailOfHook,
     pub conversation: ConversationId,
     /// What the agent CLI calls the prompt that began the turn.
     pub prompt: String,
@@ -247,8 +266,8 @@ impl AgentCli {
         }
     }
 
-    /// The moment that the hook was told of in `input`, when the agent itself is at one at which the hook does what it
-    /// `may`.
+    /// The moment that the hook was told of in `input`, when the agent itself is at one, with what the hook does there of
+    /// what it `may`.
     pub fn read_mail_moment(self, input: &str, may: MailOfHook) -> Option<MailMomentOfTurn> {
         match self {
             Self::Claude => claude::read_mail_moment(input, may),

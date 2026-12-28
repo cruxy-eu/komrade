@@ -166,7 +166,7 @@ pub fn process() -> AgentProcess {
     }
 }
 
-/// A hook of the agent, `order` after it started, in the turn of `prompt`.
+/// A hook that takes the mail of the agent, `order` after it started, in the turn of `prompt`.
 pub fn at(moment: Moment, prompt: &str, order: u64) -> TakeDelivery {
     TakeDelivery {
         agent: process(),
@@ -175,10 +175,7 @@ pub fn at(moment: Moment, prompt: &str, order: u64) -> TakeDelivery {
             prompt: prompt.to_owned(),
         },
         moment,
-        takes: match moment {
-            Moment::Prompt | Moment::ToolBoundary => Takes::Mail,
-            Moment::TurnEnd => Takes::Nothing,
-        },
+        takes: Takes::Mail,
         order,
         characters: 9_000,
     }

@@ -47,7 +47,7 @@ komrade radio check
 ```
 
 It prints your unread messages and marks them read.
-While you work, komrade hands you your mail by itself, with a prompt or after your tools, as a text that begins with `From komrade`.
+While you work, komrade hands you your mail by itself, with a prompt, after your tools or when you are about to end your turn, as a text that begins with `From komrade`.
 What stands there needs no check.
 Nothing reaches you once your turn has ended, so check before you end it.
 Do not check in a loop.

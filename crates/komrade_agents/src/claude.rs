@@ -92,6 +92,9 @@ struct Told {
     notification_type: Option<String>,
     /// How a session started.
     source: Option<String>,
+    /// Whether the agent went on after the end of its turn already, because a hook said something there. That of
+    /// another plugin counts too.
+    stop_hook_active: Option<bool>,
     /// What runs on when a turn ends.
     background_tasks: Option<Vec<Task>>,
     /// Why a turn failed.
@@ -167,15 +170,11 @@ pub fn is_seen_whole(text: &str) -> bool {
     text.encode_utf16().count() <= MOST_HANDED_OVER
 }
 
-/// The hooks that speak of mail, as `hooks.json` has them. Claude Code waits for those that hand it over.
-const MAIL_HOOKS: [(&str, MailMoment, MailOfHook); 3] = [
-    ("UserPromptSubmit", MailMoment::Prompt, MailOfHook::HandOver),
-    (
-        "PostToolBatch",
-        MailMoment::ToolBoundary,
-        MailOfHook::HandOver,
-    ),
-    ("Stop", MailMoment::TurnEnd, MailOfHook::Confirm),
+/// The hooks that hand over mail, as `hooks.json` has them. Claude Code waits for them.
+const MAIL_HOOKS: [(&str, MailMoment); 3] = [
+    ("UserPromptSubmit", MailMoment::Prompt),
+    ("PostToolBatch", MailMoment::ToolBoundary),
+    ("Stop", MailMoment::TurnEnd),
 ];
 
 /// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it too
@@ -186,20 +185,26 @@ pub fn read_mail_moment(input: &str, may: MailOfHook) -> Option<MailMomentOfTurn
         return None;
     }
     let mut hooks = MAIL_HOOKS.into_iter();
-    let (_, moment, _) =
-        hooks.find(|(event, _, does)| *event == told.hook_event_name && *does == may)?;
+    let (_, moment) = hooks.find(|(event, _)| *event == told.hook_event_name)?;
+    // What a hook says at the end of a turn makes the agent go on, so mail that keeps coming would never let it end.
+    let does = match told.stop_hook_active {
+        Some(true) => MailOfHook::Confirm,
+        Some(false) | None => may,
+    };
     Some(MailMomentOfTurn {
         moment,
+        does,
         conversation: ConversationId::new(&told.session_id?).ok()?,
         prompt: told.prompt_id.filter(|id| !id.is_empty())?,
     })
 }
 
-/// It says something to the agent, and does nothing else: it allows no tool, and stops nothing. The user sees nothing of
-/// it. A line for them would be a `systemMessage` next to it.
+/// It says something to the agent, and does nothing else: it allows no tool, and stops nothing. At the end of a turn the
+/// agent goes on with it, and Claude Code shows it to the user too, as what a hook says. They see nothing of it
+/// elsewhere. A line for them would be a `systemMessage` next to it.
 pub fn hook_answer(moment: MailMoment, text: &str) -> Option<String> {
     let mut hooks = MAIL_HOOKS.into_iter();
-    let (event, ..) = hooks.find(|(_, at, does)| *at == moment && *does == MailOfHook::HandOver)?;
+    let (event, _) = hooks.find(|(_, at)| *at == moment)?;
     let answer = serde_json::json!({
         "hookSpecificOutput": { "hookEventName": event, "additionalContext": text },
     });
@@ -559,16 +564,16 @@ mod tests {
             may.map(|may| read_mail_moment(&input, may))
         };
         let prompt = r#", "prompt_id": "550e8400""#;
-        for (event, moment, does) in MAIL_HOOKS {
-            let of_turn = MailMomentOfTurn {
-                moment,
-                conversation: ConversationId::new("7c41e0b2").unwrap(),
-                prompt: "550e8400".to_owned(),
+        for (event, moment) in MAIL_HOOKS {
+            let of_turn = |does| {
+                Some(MailMomentOfTurn {
+                    moment,
+                    does,
+                    conversation: ConversationId::new("7c41e0b2").unwrap(),
+                    prompt: "550e8400".to_owned(),
+                })
             };
-            let expected = match does {
-                MailOfHook::HandOver => [Some(of_turn), None],
-                MailOfHook::Confirm => [None, Some(of_turn)],
-            };
+            let expected = [MailOfHook::HandOver, MailOfHook::Confirm].map(of_turn);
             assert_eq!(read(event, prompt), expected, "{event}");
             assert_eq!(read(event, ""), [None, None], "{event} of no prompt");
             let of_a_subagent = format!(r#"{prompt}, "agent_id": "a7""#);
@@ -580,6 +585,21 @@ mod tests {
         }
         for event in ["PostToolUse", "SubagentStop", "StopFailure", "Interrupt"] {
             assert_eq!(read(event, prompt), [None, None], "{event}");
+        }
+    }
+
+    #[test]
+    fn a_turn_that_a_hook_made_go_on_is_not_held_again() {
+        let does = |active: &str| {
+            let input = format!(
+                r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400"{active} }}"#
+            );
+            read_mail_moment(&input, MailOfHook::HandOver).map(|it| it.does)
+        };
+        let held = does(r#", "stop_hook_active": true"#);
+        assert_eq!(held, Some(MailOfHook::Confirm));
+        for not_held in [r#", "stop_hook_active": false"#, ""] {
+            assert_eq!(does(not_held), Some(MailOfHook::HandOver), "{not_held}");
         }
     }
 
@@ -598,6 +618,7 @@ mod tests {
         for (moment, event) in [
             (MailMoment::Prompt, "UserPromptSubmit"),
             (MailMoment::ToolBoundary, "PostToolBatch"),
+            (MailMoment::TurnEnd, "Stop"),
         ] {
             let answer = hook_answer(moment, text).unwrap();
             let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
@@ -606,7 +627,6 @@ mod tests {
             });
             assert_eq!(answer, expected);
         }
-        assert_eq!(hook_answer(MailMoment::TurnEnd, text), None);
     }
 
     #[test]
@@ -621,15 +641,9 @@ mod tests {
             }) {
                 let command = hook["command"].as_str().unwrap();
                 // What it prints elsewhere is thrown away: Claude Code would show it to me, or to the agent.
-                let mail_hook = MAIL_HOOKS.iter().find(|(name, ..)| name == event);
-                let expected = match mail_hook.map(|(.., does)| does) {
-                    Some(MailOfHook::HandOver) => {
-                        r#""$KOMRADE_BIN" hook claude --mail hand-over 2>/dev/null || true"#
-                    }
-                    Some(MailOfHook::Confirm) => {
-                        r#""$KOMRADE_BIN" hook claude --mail confirm >/dev/null 2>&1 || true"#
-                    }
-                    None => r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#,
+                let expected = match MAIL_HOOKS.iter().any(|(name, _)| name == event) {
+                    true => r#""$KOMRADE_BIN" hook claude --mail hand-over 2>/dev/null || true"#,
+                    false => r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#,
                 };
                 assert_eq!(command, expected, "{event}");
                 let is_waited_for = hook["async"] != true;
@@ -639,9 +653,8 @@ mod tests {
                 }
             }
         }
-        let hand_over = MAIL_HOOKS.iter();
-        let hand_over = hand_over.filter(|(.., does)| *does == MailOfHook::HandOver);
-        let expected = hand_over.map(|(event, ..)| *event).chain(["Interrupt"]);
+        let expected = MAIL_HOOKS.iter().map(|(event, _)| *event);
+        let expected = expected.chain(["Interrupt"]);
         assert_eq!(waited_for, expected.collect());
         assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], ASKS_ME);
     }

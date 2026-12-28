@@ -15,9 +15,15 @@ pub struct Hook {
     pub cli: AgentCli,
     pub agent: AgentProcess,
     pub at: MailMomentOfTurn,
-    pub may: MailOfHook,
     /// When it was started, by the clock of [`now`](komrade_machine::agent_files::now).
     pub order: u64,
+}
+
+/// What was printed for the agent.
+pub enum Handed {
+    Mail(Printed),
+    /// That there is mail, and none of it whole.
+    Note,
 }
 
 /// Mail that was printed for the agent, whole. Without [`say`](Self::say) it stays unread, and comes again.
@@ -47,12 +53,11 @@ impl Hook {
         self,
         radio: &WalkieTalkieClient,
         print: impl FnOnce(&str) -> std::io::Result<()>,
-    ) -> Option<Printed> {
+    ) -> Option<Handed> {
         let Self {
             cli,
             agent,
             at,
-            may,
             order,
         } = self;
         let take = TakeDelivery {
@@ -66,7 +71,7 @@ impl Hook {
                 MailMoment::ToolBoundary => Moment::ToolBoundary,
                 MailMoment::TurnEnd => Moment::TurnEnd,
             },
-            takes: match may {
+            takes: match at.does {
                 MailOfHook::HandOver => Takes::Mail,
                 MailOfHook::Confirm => Takes::Nothing,
             },
@@ -74,12 +79,15 @@ impl Hook {
             characters: cli.mail_characters(),
         };
         let delivery = radio.take_delivery(&take).await.ok()?.ok()?;
+        if take.takes == Takes::Nothing {
+            return None;
+        }
         let answer = |text: &str| cli.hook_answer(at.moment, text);
         match cli.handed_over_text(&handed_over(&delivery)) {
             HandedOverText::Nothing => None,
             HandedOverText::TooLong(text) => {
                 print(&answer(&text)?).ok()?;
-                None
+                Some(Handed::Note)
             }
             HandedOverText::Whole(text) => {
                 print(&answer(&text)?).ok()?;
@@ -87,7 +95,10 @@ impl Hook {
                     agent,
                     taken: order,
                 };
-                (!delivery.messages.is_empty()).then_some(printed)
+                Some(match delivery.messages.is_empty() {
+                    true => Handed::Note,
+                    false => Handed::Mail(printed),
+                })
             }
         }
     }
@@ -159,9 +170,9 @@ mod tests {
         }
     }
 
-    /// What a hook at `moment` prints when the daemon answers `delivered`, and what it asked the daemon.
+    /// What a hook at `moment` that `does` this prints when the daemon answers `delivered`, and what it asked the daemon.
     async fn handed(
-        moment: MailMoment,
+        (moment, does): (MailMoment, MailOfHook),
         delivered: Result<Delivery, DeliveryError>,
         prints: fn(&str) -> std::io::Result<()>,
     ) -> (Option<String>, Vec<String>) {
@@ -183,12 +194,9 @@ mod tests {
             },
             at: MailMomentOfTurn {
                 moment,
+                does,
                 conversation: ConversationId::new("7c41e0b2").unwrap(),
                 prompt: "550e8400".to_owned(),
-            },
-            may: match moment {
-                MailMoment::Prompt | MailMoment::ToolBoundary => MailOfHook::HandOver,
-                MailMoment::TurnEnd => MailOfHook::Confirm,
             },
             order: 9,
         };
@@ -200,20 +208,38 @@ mod tests {
         let token = Token::new(TOKEN_OF_THE_SESSION).unwrap();
         let plane = ControlPlane::showing(daemon.socket(), token).unwrap();
         let radio = plane.walkie_talkie();
-        if let Some(whole) = soon(hook.hand_over(&radio, print)).await {
+        if let Some(Handed::Mail(whole)) = soon(hook.hand_over(&radio, print)).await {
             soon(whole.say(&radio, 12)).await;
         }
         (printed, daemon.asked())
     }
 
+    const AT_A_PROMPT: (MailMoment, MailOfHook) = (MailMoment::Prompt, MailOfHook::HandOver);
+    const AFTER_TOOLS: (MailMoment, MailOfHook) = (MailMoment::ToolBoundary, MailOfHook::HandOver);
+
+    #[tokio::test]
+    async fn mail_at_the_end_of_a_turn_is_printed_unless_the_hook_only_confirms() {
+        let ends = |does| {
+            let mail = Ok(delivery("Since noon."));
+            handed((MailMoment::TurnEnd, does), mail, |_| Ok(()))
+        };
+
+        let (printed, asked) = ends(MailOfHook::HandOver).await;
+        let printed = printed.unwrap();
+        assert!(
+            printed.contains(r#""hookEventName":"Stop""#) && printed.contains("Since noon."),
+            "{printed}"
+        );
+        assert_eq!(asked.len(), 2);
+
+        let (printed, asked) = ends(MailOfHook::Confirm).await;
+        assert_eq!((printed, asked.len()), (None, 1));
+        assert!(asked[0].contains(r#""takes":"nothing""#), "{asked:?}");
+    }
+
     #[tokio::test]
     async fn mail_is_printed_for_the_agent_and_then_said_to_be() {
-        let (printed, asked) = handed(
-            MailMoment::ToolBoundary,
-            Ok(delivery("Since noon.")),
-            |_| Ok(()),
-        )
-        .await;
+        let (printed, asked) = handed(AFTER_TOOLS, Ok(delivery("Since noon.")), |_| Ok(())).await;
 
         let printed = printed.unwrap();
         assert!(
@@ -225,26 +251,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_agent_without_mail_and_one_that_ends_its_turn_get_nothing_to_read() {
-        let (printed, asked) = handed(MailMoment::ToolBoundary, Ok(nothing()), |_| Ok(())).await;
+    async fn an_agent_without_mail_and_one_that_is_refused_get_nothing_to_read() {
+        let (printed, asked) = handed(AFTER_TOOLS, Ok(nothing()), |_| Ok(())).await;
         assert_eq!((printed, asked.len()), (None, 1));
 
         let refused = Err(DeliveryError::NotItsAgent);
-        let (printed, asked) = handed(MailMoment::ToolBoundary, refused, |_| Ok(())).await;
-        assert_eq!((printed, asked.len()), (None, 1));
-
-        let (printed, asked) = handed(MailMoment::TurnEnd, Ok(delivery("Hi")), |_| Ok(())).await;
+        let (printed, asked) = handed(AFTER_TOOLS, refused, |_| Ok(())).await;
         assert_eq!((printed, asked.len()), (None, 1));
     }
 
     #[tokio::test]
     async fn mail_that_the_agent_did_not_get_whole_is_not_said_to_be_printed() {
         let failed = |_: &str| Err(std::io::ErrorKind::BrokenPipe.into());
-        let (_, asked) = handed(MailMoment::Prompt, Ok(delivery("Hi")), failed).await;
+        let (_, asked) = handed(AT_A_PROMPT, Ok(delivery("Hi")), failed).await;
         assert_eq!(asked.len(), 1);
 
         let long = "x".repeat(9_000);
-        let (printed, asked) = handed(MailMoment::Prompt, Ok(delivery(&long)), |_| Ok(())).await;
+        let (printed, asked) = handed(AT_A_PROMPT, Ok(delivery(&long)), |_| Ok(())).await;
         assert!(printed.unwrap().contains("komrade radio check"));
         assert_eq!(asked.len(), 1);
     }

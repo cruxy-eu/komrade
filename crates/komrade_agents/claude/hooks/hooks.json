@@ -118,8 +118,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude --mail confirm >/dev/null 2>&1 || true",
-            "async": true
+            "command": "\"$KOMRADE_BIN\" hook claude --mail hand-over 2>/dev/null || true",
+            "timeout": 2
           }
         ]
       }

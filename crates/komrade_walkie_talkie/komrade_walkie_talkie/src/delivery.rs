@@ -51,7 +51,7 @@ pub enum Moment {
     Prompt,
     /// Its tools are done, and it goes on with what they brought.
     ToolBoundary,
-    /// It is done, and read what it was given before.
+    /// It is done, and read what it was given before. It goes on when it is given something.
     TurnEnd,
 }
 
@@ -59,7 +59,8 @@ pub enum Moment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Takes {
     Mail,
-    /// What its hook prints reaches nobody. It only says that the agent went on after what it was handed before.
+    /// It only says that the agent went on after what it was handed before: what its hook prints reaches nobody, or its
+    /// turn was held already.
     Nothing,
 }
 

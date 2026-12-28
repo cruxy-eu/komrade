@@ -10,7 +10,8 @@ use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wan
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::{
-    Delivery, DeliveryError, DeliveryPrinted, Given, Rest, Speaks, TakeDelivery, Takes, ToGive,
+    Delivery, DeliveryError, DeliveryPrinted, Given, Moment, Rest, Speaks, TakeDelivery, Takes,
+    ToGive,
 };
 use crate::events::WalkieTalkieEvent;
 use crate::mailbox::Mailbox;
@@ -219,6 +220,10 @@ impl WalkieTalkie {
                 messages: next + waiting,
             },
         };
+        // An agent is kept from ending its turn for a message, and not for a word about one: its next prompt has that.
+        if delivering.take.moment == Moment::TurnEnd && delivery.messages.is_empty() {
+            delivery = Delivery::nothing(delivery.address);
+        }
         let Some(given) = self.given.get_mut(&delivering.session) else {
             return Step::done(Answer::Delivered(Ok(delivery)));
         };
