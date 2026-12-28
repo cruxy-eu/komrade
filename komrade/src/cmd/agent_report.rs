@@ -59,6 +59,7 @@ fn as_told(session: SessionId, report: AgentReport) -> ReportAgent {
         process: report.process,
         at: report.moment.at,
         order: report.moment.order,
+        conversation: report.conversation.map(|id| id.as_str().to_owned()),
         event: match report.event {
             AgentEvent::Started => wire::AgentEvent::Started,
             AgentEvent::Became { state, who } => wire::AgentEvent::Became {
@@ -120,6 +121,7 @@ mod tests {
                 at: "2026-12-28T09:15:00Z".parse().unwrap(),
                 order: 9,
             },
+            conversation: None,
             event: AgentEvent::Became {
                 state: AgentState::Working,
                 who: Speaker::Agent,
@@ -134,6 +136,7 @@ mod tests {
                 at: "2026-12-28T09:14:00Z".parse().unwrap(),
                 order: 8,
             },
+            conversation: None,
             event: AgentEvent::Started,
             ..works()
         }

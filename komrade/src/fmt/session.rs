@@ -242,6 +242,7 @@ mod tests {
                     status: AgentState::Working,
                     since: "2026-06-25T14:33:00Z".parse().unwrap(),
                 }),
+                conversation: None,
             }],
             checks: Checks::Shown,
             names: Names::Shown,

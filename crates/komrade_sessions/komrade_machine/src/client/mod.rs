@@ -42,6 +42,8 @@ pub use list::{ListSessionsError, ListSessionsOpts, ListSessionsOutput, SessionE
 mod windows;
 pub use windows::SessionWindowError;
 
+mod conversation;
+pub use conversation::KeepConversationError;
 mod orphan;
 pub use orphan::OrphanSessionError;
 
@@ -494,6 +496,24 @@ impl<C: Context> Client<C> {
         to: &str,
     ) -> std::result::Result<(), SessionWindowError> {
         windows::rename(&self.context, session, window, to)
+    }
+
+    /// Keep with the session `id` which conversation its agent was in last.
+    pub async fn keep_conversation(
+        &self,
+        id: SessionId,
+        conversation: komrade_session::Conversation,
+    ) -> std::result::Result<(), KeepConversationError> {
+        conversation::keep(&self.context, id, conversation).await
+    }
+
+    /// Show `lines` on the status line of the terminal that is called `name`, in place of what it shows.
+    pub async fn announce(
+        &self,
+        name: &komrade_session::TerminalName,
+        lines: &[String],
+    ) -> std::result::Result<(), komrade_session::AnnounceError> {
+        terminal::announce(&self.context, name, lines).await
     }
 
     /// Orphan `session`: clear its owner, so it lives on as a plain session

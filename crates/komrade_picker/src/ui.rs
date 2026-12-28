@@ -1174,6 +1174,7 @@ mod tests {
             prompt: None,
             started_at: Default::default(),
             agent: None,
+            conversation: None,
         }
     }
 

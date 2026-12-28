@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
 use clap::Args;
-use komrade_agents::{AgentCli, AgentEvent};
+use komrade_agents::{AgentCli, AgentEvent, ConversationId};
 use komrade_control_client::SendError;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
@@ -58,13 +58,17 @@ pub struct AgentClaudeArgs {
     #[arg(long)]
     pub model: Option<String>,
 
+    /// Go on with the last conversation of this session
+    #[arg(long)]
+    pub resume: bool,
+
     /// More arguments for `claude`, as they are
     #[arg(last = true)]
     pub arguments: Vec<OsString>,
 
     /// Start with what the daemon was asked to start this session with. It types this into a new session, with a ticket
     /// that is good for that start alone
-    #[arg(long, value_name = "TICKET", hide = true, conflicts_with_all = ["brief", "model", "arguments"])]
+    #[arg(long, value_name = "TICKET", hide = true, conflicts_with_all = ["brief", "model", "resume", "arguments"])]
     pub asked: Option<String>,
 
     #[command(flatten)]
@@ -108,6 +112,11 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
     // Whoever asked for it hears what is in the way, so all that can be is looked at first.
     let prepared = prepare(cli, &dirs, &reports.files, &session.id).await;
     let was_asked = args.asked.is_some();
+    let conversation = if args.resume {
+        Some(last_conversation(cli, &session)?)
+    } else {
+        None
+    };
     let arguments = if let Some(ticket) = &args.asked {
         let in_the_way = prepared.as_ref().err().map(ToString::to_string);
         match asked_for(&daemon, &session.id, ticket, cli, in_the_way).await? {
@@ -115,9 +124,22 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
             None => Vec::new(),
         }
     } else {
-        arguments(cli, &dirs.agent_plugin(cli.name()), args)
+        arguments(
+            cli,
+            &dirs.agent_plugin(cli.name()),
+            conversation.as_ref(),
+            args,
+        )
     };
-    let started = become_agent(cli, &session.id, socket, &reports, prepared?, arguments).await;
+    let prepared = prepared?;
+    if let Some(conversation) = conversation {
+        // When it is gone, the agent CLI says that itself and exits, so what to do then is said before.
+        println!(
+            "Going on with the conversation {conversation}. `komrade agent {}` starts a new one.",
+            cli.name()
+        );
+    }
+    let started = become_agent(cli, &session.id, socket, &reports, prepared, arguments).await;
     let Err(error) = started;
     // Whoever asked was told by then that it starts, so only this terminal says it.
     if was_asked {
@@ -127,6 +149,19 @@ pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
         )));
     }
     Err(error)
+}
+
+/// The conversation that `cli` goes on with in `session`.
+fn last_conversation(cli: AgentCli, session: &Session) -> Result<ConversationId, CmdError> {
+    let last = session.conversation.as_ref();
+    last.filter(|last| last.cli == cli_as_told(cli))
+        .and_then(|last| ConversationId::new(&last.id).ok())
+        .ok_or_raise(|| {
+            CmdError::failed(format!(
+                "No conversation of `{cli}` is known in this session. `komrade agent {cli}` starts one.",
+                cli = cli.name()
+            ))
+        })
 }
 
 /// Starts what watches the agent, and becomes the agent, so it returns only why it did not.
@@ -150,6 +185,7 @@ async fn become_agent(
         run: run.clone(),
         process: None,
         moment,
+        conversation: None,
         event: AgentEvent::Started,
     };
     reports.send(session.clone(), started).await;
@@ -353,6 +389,7 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
         run: AgentRun::new(args.run),
         process: None,
         moment: now(),
+        conversation: None,
         event: AgentEvent::Ended,
     };
     reports.send(SessionId::from(args.session), ended).await;
@@ -374,14 +411,25 @@ async fn exit_of(process: u32) {
 }
 
 /// The arguments of the agent. The brief comes last, where it is never read as an option or as the value of one.
-fn arguments(cli: AgentCli, plugin: &Path, args: AgentClaudeArgs) -> Vec<OsString> {
+fn arguments(
+    cli: AgentCli,
+    plugin: &Path,
+    conversation: Option<&ConversationId>,
+    args: AgentClaudeArgs,
+) -> Vec<OsString> {
     let AgentClaudeArgs {
         brief,
         model,
         arguments,
         ..
     } = args;
-    arguments_of(cli, plugin, model.as_deref(), arguments, brief.as_deref())
+    let mine = conversation
+        .map(|conversation| cli.resume(conversation))
+        .into_iter()
+        .flatten()
+        .chain(arguments)
+        .collect();
+    arguments_of(cli, plugin, model.as_deref(), mine, brief.as_deref())
 }
 
 /// The same for an agent that a session starts with.
@@ -476,22 +524,45 @@ mod tests {
             brief: Some("--bg: fix it".to_owned()),
             model: Some("opus".to_owned()),
             arguments: vec!["--allowedTools".into(), "Bash".into()],
+            resume: true,
             asked: None,
             daemon: SocketArgs::default(),
         };
+        let last = ConversationId::new("7c41e0b2").unwrap();
 
         assert_eq!(
-            arguments(AgentCli::Claude, Path::new("/k"), args),
+            arguments(AgentCli::Claude, Path::new("/k"), Some(&last), args),
             [
                 "--plugin-dir=/k",
                 "--model",
                 "opus",
+                "--resume",
+                "7c41e0b2",
                 "--allowedTools",
                 "Bash",
                 "--",
                 "--bg: fix it"
             ]
         );
+    }
+
+    #[test]
+    fn an_agent_goes_on_only_with_a_conversation_that_is_known() {
+        let mut session = session_of(Place::Free);
+        let last = |session: &Session| last_conversation(AgentCli::Claude, session);
+        let refused = last(&session).unwrap_err().to_string();
+        assert!(
+            refused.contains("`komrade agent claude` starts one"),
+            "{refused}"
+        );
+
+        for (id, is_one) in [("7c41e0b2", true), ("--bg", false)] {
+            session.conversation = Some(komrade_sessions_client::Conversation {
+                cli: komrade_sessions_client::AgentCli::Claude,
+                id: id.to_owned(),
+            });
+            assert_eq!(last(&session).is_ok(), is_one, "{id}");
+        }
     }
 
     #[test]

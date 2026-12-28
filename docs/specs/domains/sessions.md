@@ -203,7 +203,9 @@ It is the session's occupant, or the session has none.
 - **When the agent exits, the session stays**, at the shell prompt.
   Its status becomes none, but done and error stay until I looked, and an agent can be started in it again.
 - **An agent is resumed where its CLI can resume.**
-  `komrade agent <cli>` in a session whose last agent ran that CLI offers to resume its conversation.
+  When the terminal of a session starts again, its agent goes on with the last conversation, over my shell.
+  `komrade agent <cli> --resume` does the same in a terminal that runs.
+  What happens when it cannot is in [resuming](../architecture/agents.md#resuming).
 - **Nothing is ever typed into my own shell.**
   Mail to a session with no agent waits until one starts there.
 
@@ -355,7 +357,7 @@ Those that are built are described in [the control plane](../architecture/contro
   A session with an agent and no name is called after its CLI, `claude`.
   The answer comes once the agent starts, and a session whose agent did not start stays with its shell, as with a command.
 - **The command is not kept**: a session that is started again gets a plain shell.
-  [Step B1](../plan.md#b1-hooks-and-status) changes that for an agent, which goes on where it was.
+  An agent goes on [where it was](../architecture/agents.md#resuming).
 - **Until the old factory leaves, a session can have a worktree made for it, which goes with it.**
   `komrade session start` asks for one in a repository, also below the directory of a project: the worktree is listed there as discovered, and I may adopt it.
   It is made next to the checkout around the directory I am in.

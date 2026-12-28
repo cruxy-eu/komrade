@@ -46,6 +46,7 @@ fn session(id: &str, name: &str) -> Session {
         prompt: None,
         started_at: Timestamp::UNIX_EPOCH,
         agent: None,
+        conversation: None,
     }
 }
 
@@ -703,6 +704,7 @@ async fn what_an_agent_does_is_published_when_it_is_news_and_looked_at_only_then
         process: None,
         at: Timestamp::UNIX_EPOCH,
         order: 1,
+        conversation: None,
         event: AgentEvent::Became {
             status: AgentState::Working,
             who: Speaker::Agent,

@@ -4,7 +4,7 @@
 //!
 //! | File | Is |
 //! |---|---|
-//! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said. It is replaced whole. |
+//! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said: which conversation it was in is an ID. It is replaced whole. |
 //! | `<id>.running` | Empty. Whoever watches the agent holds a lock on it while the agent runs, which the system lets go of however that process ends. |
 //!
 //! It is no state that komrade keeps: it lies in the runtime directory, goes with its session, and says nothing once
@@ -18,10 +18,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use chrono::{DateTime, Utc};
-use komrade_agents::{AgentCli, AgentState, BlockedOn};
+use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId};
 use komrade_kernel::SessionId;
 use komrade_session::{
-    AgentReport, AgentRun, AgentStanding, AgentStatus, HelperBlocked, HelperStanding, Moment,
+    AgentReport, AgentRun, AgentStanding, AgentStatus, Conversation, HelperBlocked, HelperStanding,
+    Moment,
 };
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
@@ -300,6 +301,15 @@ struct Written {
     own: Option<WrittenStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     helpers: BTreeMap<String, WrittenHelper>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conversation: Option<WrittenConversation>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WrittenConversation {
+    cli: WrittenCli,
+    id: String,
+    named: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -353,9 +363,7 @@ struct WrittenBlocked {
 impl From<&AgentStanding> for Written {
     fn from(standing: &AgentStanding) -> Self {
         Self {
-            cli: match standing.cli {
-                AgentCli::Claude => WrittenCli::Claude,
-            },
+            cli: cli_to(standing.cli),
             run: standing.run.as_str().to_owned(),
             process: standing.process,
             heard: standing.heard,
@@ -386,16 +394,31 @@ impl From<&AgentStanding> for Written {
                     (id.clone(), written)
                 })
                 .collect(),
+            conversation: standing
+                .conversation
+                .as_ref()
+                .map(|conversation| WrittenConversation {
+                    cli: cli_to(conversation.cli),
+                    id: conversation.id.as_str().to_owned(),
+                    named: standing.conversed,
+                }),
         }
     }
 }
 
 impl From<Written> for AgentStanding {
     fn from(written: Written) -> Self {
+        let conversed = written.conversation.as_ref().map_or(0, |it| it.named);
+        let conversation = written.conversation.and_then(|it| {
+            Some(Conversation {
+                cli: cli_from(it.cli),
+                id: ConversationId::new(&it.id).ok()?,
+            })
+        });
         Self {
-            cli: match written.cli {
-                WrittenCli::Claude => AgentCli::Claude,
-            },
+            conversation,
+            conversed,
+            cli: cli_from(written.cli),
             run: AgentRun::new(written.run),
             process: written.process,
             heard: written.heard,
@@ -429,6 +452,18 @@ impl From<Written> for AgentStanding {
                 })
                 .collect(),
         }
+    }
+}
+
+fn cli_to(cli: AgentCli) -> WrittenCli {
+    match cli {
+        AgentCli::Claude => WrittenCli::Claude,
+    }
+}
+
+fn cli_from(cli: WrittenCli) -> AgentCli {
+    match cli {
+        WrittenCli::Claude => AgentCli::Claude,
     }
 }
 
@@ -469,6 +504,7 @@ mod tests {
                 at: DateTime::from_timestamp(second.into(), 123_456_789).unwrap(),
                 order: second.into(),
             },
+            conversation: ConversationId::new(&format!("c{second}")).ok(),
             event,
         }
     }

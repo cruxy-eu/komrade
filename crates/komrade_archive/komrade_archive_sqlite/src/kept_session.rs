@@ -5,8 +5,9 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use komrade_agents::{AgentCli, ConversationId};
 use komrade_kernel::{Address, SessionName};
-use komrade_session::{Owner, Place, Session, SessionId, TerminalName};
+use komrade_session::{Conversation, Owner, Place, Session, SessionId, TerminalName};
 use serde::{Deserialize, Serialize};
 
 /// What is kept under an ID is no session that this build reads, or a session could not be written.
@@ -33,6 +34,44 @@ struct KeptSession {
     place: Option<Address>,
     name: Option<SessionName>,
     owner: Option<String>,
+    /// The last conversation of its agent. A document from before there was one does not name it.
+    conversation: Option<KeptConversation>,
+}
+
+/// Which conversation it was, and nothing that was said in it.
+#[derive(Serialize, Deserialize)]
+struct KeptConversation {
+    cli: KeptCli,
+    id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptCli {
+    Claude,
+}
+
+impl From<&Conversation> for KeptConversation {
+    fn from(conversation: &Conversation) -> Self {
+        Self {
+            cli: match conversation.cli {
+                AgentCli::Claude => KeptCli::Claude,
+            },
+            id: conversation.id.as_str().to_owned(),
+        }
+    }
+}
+
+impl KeptConversation {
+    /// `None` when its ID is none: the session is worth more than its conversation.
+    fn read(self) -> Option<Conversation> {
+        Some(Conversation {
+            cli: match self.cli {
+                KeptCli::Claude => AgentCli::Claude,
+            },
+            id: ConversationId::new(&self.id).ok()?,
+        })
+    }
 }
 
 /// The document of `session`.
@@ -51,6 +90,7 @@ pub(crate) fn write(session: &Session) -> Result<String, KeptSessionError> {
         place: address_of(&session.place),
         name: session.name.clone(),
         owner: session.owner.clone().map(String::from),
+        conversation: session.conversation.as_ref().map(KeptConversation::from),
     };
     serde_json::to_string(&document).map_err(|error| KeptSessionError::NotWritten {
         id: session.id.clone(),
@@ -83,6 +123,7 @@ pub(crate) fn read(id: &str, document: &str) -> Result<Session, KeptSessionError
         place,
         name: document.name,
         owner: document.owner.map(Owner::from),
+        conversation: document.conversation.and_then(KeptConversation::read),
     })
 }
 
@@ -112,6 +153,10 @@ mod tests {
             place,
             name: Some("claude".parse().expect("a name")),
             owner: Some("issue/42".into()),
+            conversation: Some(Conversation {
+                cli: AgentCli::Claude,
+                id: ConversationId::new("7c41e0b2").expect("an ID"),
+            }),
             ..handed()
         }
     }
@@ -153,6 +198,7 @@ mod tests {
                 "place": "acme/login",
                 "name": "claude",
                 "owner": "issue/42",
+                "conversation": { "cli": "claude", "id": "7c41e0b2" },
             })
         );
         assert_eq!(written(&at_home)["place"], json!("yuri"));
@@ -161,6 +207,17 @@ mod tests {
             let document = written(&session).to_string();
             assert_eq!(read("a1b2c3d4", &document), Ok(session));
         }
+    }
+
+    #[test]
+    fn a_document_from_before_there_were_conversations_is_read() {
+        let mut document = written(&handed());
+        document
+            .as_object_mut()
+            .expect("an object")
+            .remove("conversation");
+
+        assert_eq!(read("a1b2c3d4", &document.to_string()), Ok(handed()));
     }
 
     #[test]

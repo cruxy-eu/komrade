@@ -4,6 +4,7 @@
 //! |---|---|
 //! | [`AgentCli`] | An agent CLI, with its [program](AgentCli::program), its [arguments](AgentCli::arguments) and the [files](AgentCli::plugin) that hand it komrade's hooks. |
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
+//! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
 //!
 //! It starts no process and writes no file.
@@ -23,8 +24,11 @@
 //! ```
 
 mod claude;
+mod conversation;
 
 use std::path::Path;
+
+pub use conversation::{ConversationId, ConversationIdError};
 
 /// An agent CLI that komrade starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,10 +149,25 @@ impl AgentCli {
         }
     }
 
+    /// What makes it go on with `conversation`, as it was. Without such a conversation it says so and exits.
+    pub fn resume(self, conversation: &ConversationId) -> Vec<std::ffi::OsString> {
+        match self {
+            Self::Claude => claude::resume(conversation),
+        }
+    }
+
     /// Whether it may take `brief` for a command of its own, and not for a prompt.
     pub fn may_be_a_command(self, brief: &str) -> bool {
         match self {
             Self::Claude => claude::may_be_a_command(brief),
+        }
+    }
+
+    /// The conversation that a hook of it was told of in `input`, once something was said in it. `None` when a helper of
+    /// the agent speaks.
+    pub fn read_conversation(self, input: &str) -> Option<ConversationId> {
+        match self {
+            Self::Claude => claude::read_conversation(input),
         }
     }
 

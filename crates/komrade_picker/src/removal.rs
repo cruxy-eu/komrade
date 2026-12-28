@@ -356,6 +356,7 @@ mod tests {
             prompt: None,
             started_at: Timestamp::default(),
             agent: None,
+            conversation: None,
         }
     }
 

@@ -23,7 +23,8 @@ mod sessions;
 mod terminal;
 
 pub use agent::{
-    AgentReport, AgentRun, AgentStanding, AgentStatus, HelperBlocked, HelperStanding, Moment,
+    AgentReport, AgentRun, AgentStanding, AgentStatus, Conversation, HelperBlocked, HelperStanding,
+    Moment,
 };
 pub use contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
@@ -42,9 +43,10 @@ pub use place::Place;
 pub use session::{Session, SessionBuilder};
 pub use sessions::{
     Answer, Called, Caller, EndAllError, EndSessionError, EndShellsError, EnterLobby,
-    FindSessionError, ForgetSessionsError, FoundTerminal, Input, KeepPlacesError, LiveTerminals,
-    OpenSessionError, OpenShellError, OpenTerminalError, Opened, OpenedShell, OrphanSessionError,
-    Output, PlaceNotKept, RefusedRequest, RenameSessionError, Request, Sessions, SessionsEvent,
-    Sight, StartSession, StartSessionError, TerminalState, Ticket,
+    FindSessionError, ForgetSessionsError, FoundTerminal, Input, KeepConversationError,
+    KeepPlacesError, LiveTerminals, OpenSessionError, OpenShellError, OpenTerminalError, Opened,
+    OpenedShell, OrphanSessionError, Output, PlaceNotKept, RefusedRequest, RenameSessionError,
+    Request, Sessions, SessionsEvent, Sight, StartSession, StartSessionError, TerminalState,
+    Ticket,
 };
 pub use terminal::{ClientName, TerminalName};

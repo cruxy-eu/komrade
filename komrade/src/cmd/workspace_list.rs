@@ -482,12 +482,14 @@ pub mod tests {
                 },
                 since: "2026-12-23T09:20:00Z".parse().unwrap(),
             }),
+            conversation: None,
         };
         let shell = Session {
             id: "e5f6a7b8".into(),
             name: "shell".into(),
             terminal: "kp/main/shell".into(),
             agent: None,
+            conversation: None,
             ..session.clone()
         };
 

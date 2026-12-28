@@ -2,7 +2,8 @@
 
 mod common;
 
-use komrade_session::Opened;
+use komrade_agents::{AgentCli, ConversationId};
+use komrade_session::{Conversation, Opened};
 
 use komrade_machine::SessionOnMachine;
 
@@ -99,6 +100,36 @@ async fn open_in_attach_mode_attaches() {
     let pty = client.pty().unwrap();
     assert_eq!(pty.attaches(), vec![session.pty()]);
     assert!(pty.switches().is_empty());
+}
+
+#[tokio::test]
+async fn a_session_that_starts_again_still_knows_the_conversation_of_its_agent() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let session = client
+        .start_session("conversation test", StartSessionOpts::default())
+        .await
+        .expect("Failed to start session")
+        .session;
+    let conversation = Conversation {
+        cli: AgentCli::Claude,
+        id: ConversationId::new("7c41e0b2").unwrap(),
+    };
+
+    client
+        .keep_conversation(session.id.clone(), conversation.clone())
+        .await
+        .expect("the conversation is kept");
+    client.pty().unwrap().mark_dead(&session.pty());
+    let opened = client
+        .open_session(session.id.as_str(), OpenSessionOpts::default())
+        .await
+        .expect("open should succeed by restarting");
+
+    let Opened::Restarted { session } = opened else {
+        panic!("its terminal ran: {opened:?}");
+    };
+    assert_eq!(session.conversation, Some(conversation));
 }
 
 #[tokio::test]

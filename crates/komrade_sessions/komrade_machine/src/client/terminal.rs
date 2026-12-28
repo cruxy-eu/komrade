@@ -6,7 +6,7 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use komrade_pty::{Pty, PtyBackend, TypeError};
 use komrade_session::{
-    Answer, AttachTerminalError, ClientName, EndShellsError as ShellsLeft,
+    AnnounceError, Answer, AttachTerminalError, ClientName, EndShellsError as ShellsLeft,
     OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened, OpenedShell,
     ReadTerminalError, Request, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize,
     Terminals,
@@ -270,6 +270,14 @@ pub(in crate::client) async fn attach_terminal<C: Context>(
     PtyTerminals::new(ctx.pty())
         .attach(name, size, sizing)
         .await
+}
+
+pub(in crate::client) async fn announce<C: Context>(
+    ctx: &C,
+    name: &TerminalName,
+    lines: &[String],
+) -> Result<(), AnnounceError> {
+    PtyTerminals::new(ctx.pty()).announce(name, lines).await
 }
 
 /// Its pane is found once, so that the line goes nowhere else while the shell starts.

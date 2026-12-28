@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use komrade_kernel::{KomradeName, SessionId, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::Agent;
+use crate::agent::{Agent, Conversation};
 
 /// The sessions of the machine of the daemon that serves it.
 ///
@@ -48,6 +48,10 @@ pub struct Session {
     /// answer of an operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<Agent>,
+    /// The last conversation of an agent in it, also once that exited. Its agent goes on with it when the terminal of the
+    /// session starts again. A session that had none has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Conversation>,
 }
 
 /// A moment, in UTC: `2026-12-23T09:15:00Z`.

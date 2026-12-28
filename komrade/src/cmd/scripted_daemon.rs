@@ -40,6 +40,7 @@ pub fn session_in(place: Place) -> Session {
         prompt: None,
         started_at: Timestamp::UNIX_EPOCH,
         agent: None,
+        conversation: None,
     }
 }
 
