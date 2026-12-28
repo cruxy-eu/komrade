@@ -117,6 +117,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | An issue gets a branch in its own repository alone. | [The smart input](domains/hq.md#the-smart-input) |
 | An agent gets the text of the issue or the pull request as its first message, and I can switch that off. | [The first session](domains/hq.md#the-first-session) |
 | A change is read only once Changes is in sight, and not while I work in a session of its workspace. | [Changes](domains/hq.md#changes) |
+| A session is attached to once it was in front for a quarter of a second. | [Terminal panes](domains/hq.md#terminal-panes) |
+| `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | Headings stay in one order, by name. Under a heading the order stays: what needs me, then the newest. | [The inbox list](domains/hq.md#the-inbox-list) |
@@ -176,15 +178,6 @@ Review is what speaks to the forges already, with their hosts, their access and 
 An issue is then looked up when I type it, and is not known without its forge.
 A task that is linked to an issue stays the matter of orchestration.
 It is built so with [step H5](plan.md#h5-the-smart-input).
-
-#### The terminal emulator
-
-A tab of HQ that shows a session needs a terminal emulator: bytes in, a grid out.
-
-**Recommendation: `alacritty_terminal`, with a gpui element of komrade's own that draws its grid.**
-It is the emulator of Alacritty as a library, it is what Zed's terminal is built on, and its core is a state machine that fits a sans-IO crate.
-Its licence is Apache-2.0, which `deny.toml` allows, as of version 0.26.0.
-The choice, the licences of what it brings along, and its fit with the version of gpui that HQ uses are open, and settled before [step A7](plan.md#a7-the-terminal-in-hq) starts.
 
 #### The name of a workspace across hubs
 
@@ -325,6 +318,14 @@ A small receiver at home that is always on would lose none, and is worth buildin
 It is due with [step 28](plan.md#28-forgejo).
 
 ## Settled
+
+### By Tom, on 2026-12-28
+
+| Decision | Reason | Spec |
+|---|---|---|
+| `alacritty_terminal` is the terminal emulator of HQ, and gpui draws its grid with an element of komrade's own. | Its core is a state machine that fits a sans-IO crate, and its licence is Apache-2.0. | [A terminal in HQ](architecture/fleet.md#a-terminal-in-hq) |
+| The window I am in always fits: a session has the size of its tab while HQ is in front, and HQ gives up its say when it is behind. | Tom decided. | [Terminal panes](domains/hq.md#terminal-panes) |
+| tmux's status line is shown in the tab for now. | Tom decided. | [Terminal panes](domains/hq.md#terminal-panes) |
 
 ### By Tom, on 2026-12-27
 
