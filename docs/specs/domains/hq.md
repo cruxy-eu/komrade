@@ -501,13 +501,21 @@ Every session and every tab has them next to it.
 - **`Files` shows every file of its worktrees, and `Changed` only the ones that changed**, with their number.
   A file that changed has a mark in both: `M`, `A`, or `D` for one that is gone, whose name is struck through.
 - **It opens on `Changed` when Changes is in front**, and on `Files` otherwise.
+  "List only the changed files" in the [palette](#command-palette) goes from one to the other, and shows the files when they are hidden.
+  *Assumed*: what I choose holds until Changes comes to the front or leaves it, or I open another workspace, and a click on a changed file that opens Changes leaves the list as it is.
+- **A workspace in which nothing changed has `Files` alone, and a change that has no worktree has `Changed` alone.**
+- *Assumed*: **in `Files` a folder is expanded when something in it changed**, and collapsed otherwise, until I collapse or expand it.
+  In `Changed` every folder starts expanded, and a folder that I collapsed or expanded is so in both.
 - **A workspace of several repositories has each as a folder at the top.**
-  *Assumed*: in a project of several repositories a workspace with one of them has that folder too, as it has on the disk.
+  *Assumed*: in a project of several repositories a workspace with one of them has that folder too, as it has on the disk, and a worktree that I adopted there has none.
 - **A click on a file that changed goes to it in Changes**, and opens that tab when it is not there.
   A click on any other file selects it and opens nothing: HQ shows no file that did not change.
 - **It hides with `⌥F`** or with its button, and the choice is a [setting](#settings).
   While they are hidden, the head of Changes has the button that brings them back.
-- **Until a daemon [lists every file](../plan.md#h7-every-file-at-the-side), it has the changed ones alone**, with no switch between the two.
+- **The files are the ones that [git tracks](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree)**, as the daemon lists them.
+  A file that changed is there also when git does not track it in the worktree.
+  A line under the tree says when the daemon has not read them yet, cannot read them, or leaves some out, and the changed ones are there all the same.
+  When the daemon is gone the files that it listed last stay, and the line says that first.
 
 ## Places
 
@@ -696,7 +704,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **The folders nest**, each under the folder that holds it, as in an editor.
   A folder that holds one folder and no file is one row with it, as on a forge: `api/src` is one row while `api` holds nothing else, and two rows once it does.
   Within a folder, its folders and files are in the order the patch first names each.
-  *Assumed*: once the tree also has [files that no patch names](../plan.md#h7-every-file-at-the-side), folders come first and then files, each by name.
+  *Assumed*: in `Files`, which also has files that no patch names, folders come first and then files, each by name.
 - **A folder collapses and expands** with a click on its row, and `⇧X` collapses the folder of the file I am at, or expands the collapsed folder that holds it.
   A collapsed folder stays as I left it while I look at other changes and when another repository joins the workspace, and is not kept when the app quits.
   The file I am at in a collapsed folder marks that folder.
@@ -1026,6 +1034,7 @@ Review's are the first two kinds:
 |---|---|---|
 | [The inbox](../architecture/control-plane.md#the-live-state-of-the-inbox), for the head that "Unread counts" names | While the app has a window on the screen. | Someone looks: the feeds work. This head counts as unread. |
 | [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its workspace is open: its card, the files at the side and Changes are about it. | I look at this change: read its content, fetch its head, keep its pull request current. |
+| [The files of a worktree](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) | While `Files` lists them. One that ends is opened again, also when the daemon does not know the worktree yet, and every few seconds when it serves no such stream: a newer daemon may take its place. | Nothing: it is no stream of review. |
 | [The sessions](../architecture/control-plane.md#sessions) of its machine | While the app has a window on the screen. | Nothing: it is no stream of review. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**

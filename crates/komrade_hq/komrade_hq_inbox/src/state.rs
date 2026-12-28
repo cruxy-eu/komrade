@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, Timestamp, Toast,
-    ToastSubject, UnreadCounts, offered,
+    ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, ShownWorktree,
+    Timestamp, Toast, ToastSubject, UnreadCounts, WorkspaceLayout, offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
@@ -227,6 +227,10 @@ pub struct SelectedRow {
     /// The change it names, when a branch is attached to it: the repository and the branch, as review states them.
     /// What review knows of that change, its pull request among it, is what the stream of the change says.
     pub change: Option<ChangeRef>,
+    /// Whether those have a folder each in the workspace.
+    pub layout: WorkspaceLayout,
+    /// The worktree of each repository of the tile that has one, in the order of the tile.
+    pub worktrees: Vec<ShownWorktree>,
     /// The code of each repository of the tile that has one, as its pull request says it.
     pub codes: BTreeMap<Repository, RepositoryCode>,
     pub by: SelectedBy,

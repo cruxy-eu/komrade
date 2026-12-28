@@ -255,7 +255,7 @@ fn file_rows(files: &FilesView) -> Vec<&FileView> {
         .iter()
         .filter_map(|row| match row {
             TreeRow::File(file) => Some(file),
-            TreeRow::Folder(_) => None,
+            TreeRow::Folder(_) | TreeRow::Unchanged(_) => None,
         })
         .collect()
 }
@@ -431,6 +431,7 @@ fn files_are_listed_under_their_folders_in_the_order_the_patch_first_names_each(
         .map(|row| match row {
             TreeRow::File(file) => (file.depth, file.path.as_str()),
             TreeRow::Folder(folder) => (folder.depth, folder.path.as_str()),
+            TreeRow::Unchanged(file) => (file.depth, file.path.as_str()),
         })
         .collect();
     assert_eq!(
@@ -1138,11 +1139,11 @@ fn a_diff_is_read_for_its_colours_up_to_a_number_of_lines_and_is_plain_beyond() 
 /// Each row of the file tree in sight, as `depth name`, with `v` before an expanded folder and `>` before a
 /// collapsed one, and `*` before the row I am at.
 fn tree(change: &ChangeState) -> Vec<String> {
-    let files = files(change);
-    let at = files.at.and_then(|at| files.tree.sight_of(at));
-    (0..files.tree.shown.len())
+    let side = change.side();
+    let at = side.at.and_then(|at| side.tree.sight_of(at));
+    (0..side.tree.shown.len())
         .filter_map(|sight| {
-            let (row, fold) = files.tree.in_sight(sight)?;
+            let (row, fold) = side.tree.in_sight(sight)?;
             let mark = if at == Some(sight) { "*" } else { "" };
             Some(match row {
                 TreeRow::Folder(folder) => {
@@ -1153,6 +1154,9 @@ fn tree(change: &ChangeState) -> Vec<String> {
                     format!("{mark}{} {sign} {}", folder.depth, folder.name)
                 }
                 TreeRow::File(file) => format!("{mark}{} {}", file.depth, file.name),
+                TreeRow::Unchanged(file) => {
+                    format!("{mark}{} {} as it was", file.depth, file.name)
+                }
             })
         })
         .collect()
@@ -1448,7 +1452,7 @@ fn tree_folders_at_the_root(files: &FilesView) -> Vec<&str> {
     let rows = files.tree.rows.iter();
     rows.filter_map(|row| match row {
         TreeRow::Folder(folder) if folder.depth == 0 => Some(folder.name.as_str()),
-        TreeRow::Folder(_) | TreeRow::File(_) => None,
+        TreeRow::Folder(_) | TreeRow::File(_) | TreeRow::Unchanged(_) => None,
     })
     .collect()
 }

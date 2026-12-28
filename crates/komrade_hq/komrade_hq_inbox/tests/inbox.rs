@@ -12,8 +12,8 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_shell::{
     ChangeRef, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
-    SessionName, Symbol, Then, Toast, ToastTone, UnreadCounts, WorkspaceKind, bound_to,
-    command_for,
+    SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, WorkspaceKind,
+    WorkspaceLayout, bound_to, command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -148,6 +148,8 @@ fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
         tile: RowId::new(row),
         changes: Vec::new(),
         change: None,
+        layout: WorkspaceLayout::IsWorktree,
+        worktrees: Vec::new(),
         codes: BTreeMap::new(),
         by,
     }))
@@ -1366,6 +1368,8 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
             tile: RowId::new(LOGIN),
             changes: vec![change_ref("feat/login")],
             change: Some(change_ref("feat/login")),
+            layout: WorkspaceLayout::IsWorktree,
+            worktrees: Vec::new(),
             codes: BTreeMap::new(),
             by: SelectedBy::Me,
         }))
@@ -1419,6 +1423,8 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
             tile: RowId::new(SCRATCH),
             changes: vec![change_ref("feat/scratch")],
             change: Some(change_ref("feat/scratch")),
+            layout: WorkspaceLayout::IsWorktree,
+            worktrees: Vec::new(),
             codes: BTreeMap::new(),
             by: SelectedBy::Itself,
         }))]
@@ -1680,6 +1686,8 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
                 tile: RowId::new("has one under it"),
                 changes: Vec::new(),
                 change: None,
+                layout: WorkspaceLayout::IsWorktree,
+                worktrees: Vec::new(),
                 codes: BTreeMap::new(),
                 by: SelectedBy::Itself,
             })),
@@ -2863,6 +2871,8 @@ fn a_selected_repository_is_said_with_its_tile_and_every_change_of_it() {
         tile: RowId::new("links"),
         changes: vec![change_of_links("gizmos"), change_of_links("widgets")],
         change: Some(change_of_links("widgets")),
+        layout: WorkspaceLayout::HoldsWorktrees,
+        worktrees: Vec::new(),
         codes: BTreeMap::new(),
         by: SelectedBy::Me,
     };
@@ -3259,6 +3269,11 @@ fn selected_as_adopted() -> [InboxEvent; 2] {
         tile: RowId::new(FIX_RETRY),
         changes: vec![change_ref("fix/retry")],
         change: Some(change_ref("fix/retry")),
+        layout: WorkspaceLayout::IsWorktree,
+        worktrees: vec![ShownWorktree {
+            path: "/work/0.19/fix_retry".to_owned(),
+            change: Some(change_ref("fix/retry")),
+        }],
         codes: BTreeMap::new(),
         by: SelectedBy::Itself,
     };

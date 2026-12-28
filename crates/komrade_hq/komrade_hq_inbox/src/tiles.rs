@@ -2,6 +2,7 @@
 //!
 //! A tile is what I select. What it opens is one of its repositories, by the name of that row.
 
+use komrade_hq_shell::WorkspaceLayout;
 use komrade_review_api::{Group, Row};
 
 use crate::arrange::{self, Attached, is_unread};
@@ -36,6 +37,14 @@ impl<'a> Tile<'a> {
             .find(|row| is_unread(row))
             .or_else(|| pull_requests.next())
             .unwrap_or(&opens[0])
+    }
+
+    /// How the worktrees of its workspace are in its directory.
+    pub(crate) fn layout(&self) -> WorkspaceLayout {
+        match self.repositories.is_empty() {
+            true => WorkspaceLayout::IsWorktree,
+            false => WorkspaceLayout::HoldsWorktrees,
+        }
     }
 
     /// The row it can open that `row` names.

@@ -22,7 +22,7 @@
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
 //! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet or a change that the window looks at, how it stands, and why it did not open. |
-//! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`] | What names a row, a change, a pull request and a file of a change, for whatever one feature tells another. |
+//! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`], [`ShownWorktree`], [`WorkspaceLayout`] | What names a row, a change, a pull request, a file of a change and a worktree, and how the worktrees of a workspace are in its directory, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
 //! | [`Named`], [`Group`] | A command of a feature with its name, its keys and when it can be done: the table that its keys, the palette and the list of every key are made of. |
 //! | [`command_for`], [`offered`], [`key_lines`] | What a key runs in such a table, what the palette offers of it, and its lines in the list of every key. |
@@ -64,7 +64,7 @@ pub use commands::{
 };
 pub use keymap::{Binding, Focus, bound_to};
 pub use menu::{MenuAt, MenuCommand, MenuLine, MenuLineView, SessionMenu, SessionMenuView};
-pub use names::{ChangeRef, FilePath, PullRequestRef, RowId};
+pub use names::{ChangeRef, FilePath, PullRequestRef, RowId, ShownWorktree, WorkspaceLayout};
 pub use new_tab::THIS_WORKSPACE;
 pub use order::{by_number, by_path};
 pub use palette::{

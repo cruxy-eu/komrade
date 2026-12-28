@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use komrade_hq_shell::{ChangeRef, OpenWorkspace, RowId, SessionName, Timestamp, WorkspaceKind};
+use komrade_hq_shell::{
+    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, WorkspaceKind,
+};
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, Group, Inbox, ReadState, Row, Source, SourceStatus,
@@ -358,6 +360,17 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
             .filter_map(|row| row.change_ref())
             .collect(),
         change: row.change_ref(),
+        layout: tile.layout(),
+        worktrees: tile
+            .opens()
+            .iter()
+            .filter_map(|row| {
+                Some(ShownWorktree {
+                    path: row.worktree()?.to_owned(),
+                    change: row.change_ref(),
+                })
+            })
+            .collect(),
         codes: tile
             .opens()
             .iter()

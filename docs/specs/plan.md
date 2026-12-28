@@ -666,13 +666,18 @@ Depends on: A7.
 
 #### H7. Every file at the side
 
-Delivers:
+Built.
+
+It delivers:
 
 - `Files` next to `Changed`: every file of the worktrees of the open workspace.
+- "List only the changed files" in the palette.
+- The files of each worktree, as git tracks them, as the subject [`worktree-files`](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) of the feature `workspaces`, which is worked out while a client looks.
 
-Built so far: the daemon's side, the subject [`worktree-files`](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree).
+Not in this step:
 
-Needs of the daemon: the files of each worktree, as git tracks them, as a subject of the feature `workspaces` that is worked out while a client looks.
+- `⌘P`, which finds a file by name.
+
 Depends on: H3.
 
 #### `[projects]` leaves

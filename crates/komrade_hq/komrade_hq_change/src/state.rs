@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Focus, Offer, Page, RowId, SelectedBy, UnreadCounts, Zoom, command_for,
-    offered,
+    ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree,
+    UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
@@ -19,7 +19,10 @@ use crate::commands::{self, COMMANDS};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
-use crate::tree::{FolderPath, TreeRow, TreeView};
+use crate::side::{
+    ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
+};
+use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, Code, DiffKey, FilesView, Fold, Missing,
 };
@@ -120,6 +123,21 @@ pub enum ChangeInput {
         change: ChangeRef,
         message: Box<ChangeMessage>,
     },
+    /// These are the worktrees of `row`. The [`Show`](Self::Show) of that row follows. A row without any has only what
+    /// changed at the side.
+    Worktrees {
+        row: RowId,
+        /// With a folder for each repository, those are at the top of what is listed there, also when there is one.
+        layout: WorkspaceLayout,
+        worktrees: Vec<ShownWorktree>,
+    },
+    /// The stream of the files of the worktree at `worktree` brought a message.
+    Files {
+        worktree: String,
+        message: Box<FilesMessage>,
+    },
+    /// The stream of the files of the worktree at `worktree` did not open.
+    FilesRefused { worktree: String, refusal: Refusal },
     /// The lines of `change` that are new since my last look were said.
     /// Review will say them with the files of a change. Until it does, the fixtures say them.
     Unseen {
@@ -139,6 +157,12 @@ pub enum ChangeInput {
 pub enum ChangeCommand {
     /// Go to the file at `path`.
     SelectFile { path: FilePath },
+    /// Select the file at `path` at the side, which did not change. It opens nothing.
+    SelectUnchanged { path: FilePath },
+    /// List every file at the side, or only the ones that changed.
+    List { listing: Listing },
+    /// List only the files that changed, and every file when only those are listed. It shows the files at the side.
+    ToggleListing,
     /// Lay the diff out in `style`.
     LayOut { style: DiffStyle },
     /// Lay the diff out in two columns when it is in one, and in one when it is in two.
@@ -196,6 +220,9 @@ pub enum ChangeEvent {
     /// I opened `change`, which was unread, so I read it up to `head`: the commit of the head that counts, or of the
     /// one head it has.
     Read { change: ChangeRef, head: String },
+    /// Every file of `worktrees` is listed at the side now, and of no other worktree. With none, only what changed is, or
+    /// the side is hidden.
+    LooksAtFilesOf { worktrees: Vec<String> },
     /// I chose to see the files of every change as `options` says, from now on.
     OptionsChanged(ChangeOptions),
     /// I copied `text`, what I selected of the code.
@@ -354,9 +381,16 @@ pub struct ChangeState {
     /// The files whose lines I chose to show or not, by their change and their path in its repository.
     /// Any other file is as its path says: collapsed when a tool wrote it.
     folds: BTreeMap<(ChangeRef, FilePath), Fold>,
-    /// The folders of the file tree that I collapsed, by their change and their path in its repository, which is empty
-    /// for the folder that is the repository. Any other folder is expanded.
-    collapsed: BTreeSet<(ChangeRef, FolderPath)>,
+    /// The folders at the side that I collapsed or expanded. Any other one is expanded when something in it changed.
+    folders: Folds,
+    /// The files at the side.
+    beside: Beside,
+    /// What the window shows of them, as of the last input.
+    side: SideView,
+    /// The worktrees whose files the last event said are listed.
+    looking_at: Vec<String>,
+    /// I chose a file at the side while Changes was not in front: what is listed stays when it comes there.
+    chose_a_file: bool,
     /// How many columns of its font the code has room for, once the app said so.
     code_columns: Option<u32>,
     /// What the window shows, as of the last input. An input renews the part of it that it changes.
@@ -425,7 +459,11 @@ impl ChangeState {
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
             folds: BTreeMap::new(),
-            collapsed: BTreeSet::new(),
+            folders: Folds::new(),
+            beside: Beside::default(),
+            side: SideView::default(),
+            looking_at: Vec::new(),
+            chose_a_file: false,
             code_columns: None,
             view: ChangeView::NoSelection,
             laid_out: 0,
@@ -473,6 +511,24 @@ impl ChangeState {
                     self.renew(Jumping::Stays);
                 }
             }
+            ChangeInput::Worktrees {
+                row,
+                layout,
+                worktrees,
+            } => {
+                // The ones of another row come before that is shown.
+                let is_shown = self.subject.row() == Some(&row);
+                let before = self.layout_of_the_row();
+                self.beside.has(row, layout, worktrees);
+                if !is_shown || layout == before {
+                    return events;
+                }
+                self.renew(Jumping::Stays);
+            }
+            ChangeInput::Files { worktree, message } => self.beside.hear(&worktree, *message),
+            ChangeInput::FilesRefused { worktree, refusal } => {
+                self.beside.refused(&worktree, refusal);
+            }
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
             }
@@ -499,9 +555,65 @@ impl ChangeState {
         let at = self.at();
         if at != self.said {
             self.said.clone_from(&at);
+            self.beside.unmark();
             events.extend(at.map(|(row, path)| ChangeEvent::FileOpened { row, path }));
         }
+        self.renew_the_side();
+        events.extend(self.looks_at_other_files());
         events
+    }
+
+    /// Works out what is at the side.
+    fn renew_the_side(&mut self) {
+        let files = match &self.view {
+            ChangeView::Files(files) => Some(files),
+            _ => None,
+        };
+        let changes = self.subject.changes();
+        let is_said = |change| !matches!(self.read(change), Err(Missing::NotSaid));
+        let changed = files.filter(|files| files.count > 0);
+        let at = files.filter(|_| self.is_in_front());
+        let at = at.and_then(|files| files.at);
+        let row = files.and_then(|files| files.tree.rows.get(at?));
+        let showing = Showing {
+            row: self.subject.row(),
+            changes: changes.iter().zip(names(changes)).collect(),
+            read: self.shown.as_deref(),
+            is_waiting: !changes.iter().all(is_said),
+            changed: changed.map(|files| ChangedView {
+                files: files.count,
+                added: files.added,
+                removed: files.removed,
+            }),
+            tree: files.map(|files| &files.tree),
+            at,
+            file: match row {
+                Some(TreeRow::File(file)) => self.shown.as_deref().and_then(|read| {
+                    let position = read.position_of(&file.path)?;
+                    Some((read.change_of(position), &file.path_in_repository))
+                }),
+                _ => None,
+            },
+        };
+        self.side = self.beside.view(&showing, &self.folders);
+    }
+
+    /// The worktrees whose every file is in sight at the side now, when they are others than before.
+    fn looks_at_other_files(&mut self) -> Option<ChangeEvent> {
+        let worktrees = match self.options.file_tree {
+            FileTree::Shown => self.beside.looked_at(&self.side, self.subject.row()),
+            FileTree::Hidden => Vec::new(),
+        };
+        if worktrees == self.looking_at {
+            return None;
+        }
+        self.looking_at.clone_from(&worktrees);
+        Some(ChangeEvent::LooksAtFilesOf { worktrees })
+    }
+
+    /// The files at the side.
+    pub fn side(&self) -> &SideView {
+        &self.side
     }
 
     /// Shows what `subject` changes, which `by` selected.
@@ -521,6 +633,7 @@ impl ChangeState {
             self.opening.clear();
             self.opened.clear();
             self.came_to_behind = None;
+            self.chose_a_file = false;
         }
         self.opening.retain(|change| changes.contains(change));
         self.opened.retain(|change| changes.contains(change));
@@ -572,6 +685,14 @@ impl ChangeState {
     }
 
     fn tab_is(&mut self, row: RowId, tab: Attention, by: SelectedBy) {
+        if self.tab.as_ref() != Some(&(row.clone(), tab)) {
+            let keeps_the_listing = std::mem::take(&mut self.chose_a_file);
+            match tab {
+                Attention::InFront if keeps_the_listing => {}
+                Attention::InFront => self.beside.choose(Listing::Changed),
+                Attention::Behind => self.beside.choose(Listing::Files),
+            }
+        }
         let was_behind = self.tab.replace((row.clone(), tab)) == Some((row, Attention::Behind));
         if was_behind && tab == Attention::InFront && by == SelectedBy::Itself {
             // What was in front of it is gone or moved aside, and I did not go there.
@@ -747,14 +868,21 @@ impl ChangeState {
     /// Reads what the shown row changes as one, or says why there is nothing to show. The repositories of a workspace of
     /// several are shown also while there is nothing of one of them.
     fn read_the_shown(&self) -> Result<Arc<ReadFiles>, Missing> {
-        match self.subject.changes() {
-            [change] => self.read(change).cloned(),
-            changes => {
-                let read = changes.iter().map(|change| self.read(change).ok().cloned());
-                let named: Vec<_> = names(changes).into_iter().zip(read).collect();
-                Ok(Arc::new(ReadFiles::of_several(&named)))
+        let changes = self.subject.changes();
+        if let [change] = changes {
+            let read = self.read(change)?;
+            if self.layout_of_the_row() == WorkspaceLayout::IsWorktree {
+                return Ok(Arc::clone(read));
             }
         }
+        let read = changes.iter().map(|change| self.read(change).ok().cloned());
+        let named: Vec<_> = names(changes).into_iter().zip(read).collect();
+        Ok(Arc::new(ReadFiles::in_folders(&named)))
+    }
+
+    /// How the worktrees of the shown row are in its directory.
+    fn layout_of_the_row(&self) -> WorkspaceLayout {
+        self.beside.layout_of(self.subject.row())
     }
 
     /// Where the file I went to is among the listed files of `read`.
@@ -840,6 +968,7 @@ impl ChangeState {
     /// they were in is another one now.
     fn renew(&mut self, jumping: Jumping) {
         self.in_sight.clear();
+        self.beside.changed();
         let was = self.shown.take();
         let before = match std::mem::replace(&mut self.view, ChangeView::NoSelection) {
             ChangeView::Files(files) if jumping == Jumping::Stays => Some(files),
@@ -970,12 +1099,11 @@ impl ChangeState {
 
     /// The file tree of `read`, with the folders I collapsed collapsed.
     fn tree_of(&self, read: &ReadFiles) -> TreeView {
-        let changes = self.subject.changes();
-        let in_the_tree = |(of, path): &(ChangeRef, FolderPath)| {
-            let change = changes.iter().position(|change| change == of)?;
-            read.folder_in_tree(change, path)
-        };
-        read.tree(&self.collapsed.iter().filter_map(in_the_tree).collect())
+        read.tree(|folder: &FolderView| {
+            self.folder_in_its_repository(read, &folder.path)
+                .and_then(|folder| self.folders.get(&folder).copied())
+                .unwrap_or(Fold::Expanded)
+        })
     }
 
     /// What names the folder at `path` of the tree of `read` whatever row shows it: its change, and its path in the
@@ -984,9 +1112,10 @@ impl ChangeState {
         &self,
         read: &ReadFiles,
         path: &FolderPath,
-    ) -> Option<(ChangeRef, FolderPath)> {
+    ) -> Option<(FolderOwner, FolderPath)> {
         let (change, path) = read.folder_in_repository(path)?;
-        Some((self.subject.changes().get(change)?.clone(), path))
+        let change = self.subject.changes().get(change)?.clone();
+        Some((FolderOwner::Change(change), path))
     }
 
     /// Works out which rows of the file tree are in sight, and leaves the rest of what the window shows as it is.
@@ -1000,12 +1129,21 @@ impl ChangeState {
         }
     }
 
-    /// Expands every folder that holds the row `at` of the file tree, so that the row is in sight.
-    fn reveal(&mut self, read: &ReadFiles, at: usize) {
+    /// Expands every folder at the side that holds the file at `position` among the listed files of `read`, so that its
+    /// row is in sight.
+    fn reveal(&mut self, read: &ReadFiles, position: usize) {
+        let Some((change, path)) = self.in_its_repository(read, position) else {
+            return;
+        };
+        let owner = FolderOwner::Change(change);
+        let path = path.as_str();
+        let around = path.match_indices('/').map(|(end, _)| &path[..end]);
         let mut expanded = false;
-        for folder in read.folders_of(at) {
-            if let Some(folder) = self.folder_in_its_repository(read, folder) {
-                expanded |= self.collapsed.remove(&folder);
+        for folder in around.chain([""]) {
+            let folder = (owner.clone(), FolderPath::new(folder));
+            if self.folders.get(&folder) == Some(&Fold::Collapsed) {
+                self.folders.remove(&folder);
+                expanded = true;
             }
         }
         if expanded {
@@ -1013,39 +1151,59 @@ impl ChangeState {
         }
     }
 
-    /// Collapses the folder at `path` of the shown row, or expands it when it is collapsed.
-    fn toggle_folder(&mut self, path: FolderPath) {
-        let Some(read) = self.shown().filter(|read| read.has_folder(&path)) else {
+    /// Collapses the folder at `path` of the tree at the side, or expands it when it is collapsed.
+    fn toggle_folder(&mut self, path: &FolderPath) {
+        let tree = &self.side.tree;
+        let is_it = |row: &TreeRow| matches!(row, TreeRow::Folder(folder) if folder.path == *path);
+        let Some(row) = tree.rows.iter().position(is_it) else {
             return;
         };
-        let Some(folder) = self.folder_in_its_repository(read, &path) else {
+        let owner = match self.side.listing {
+            Listing::Files => self.beside.owner_of(path),
+            Listing::Changed => self
+                .shown()
+                .and_then(|read| self.folder_in_its_repository(read, path)),
+        };
+        let Some(folder) = owner else {
             return;
         };
-        if !self.collapsed.remove(&folder) {
-            self.collapsed.insert(folder);
-        }
+        // One that a collapsed folder holds is not drawn, and is as I left it.
+        let fold = match tree.shown.binary_search(&row) {
+            Ok(sight) => tree.in_sight(sight).map(|(_, fold)| fold),
+            Err(_) => self.folders.get(&folder).copied(),
+        };
+        self.folders
+            .insert(folder, fold.unwrap_or(Fold::Expanded).toggled());
         self.renew_the_tree();
     }
 
     /// Collapses the folder of the file I am at, or expands the collapsed folder that holds it out of sight.
     fn toggle_folder_of_file(&mut self) {
-        let (Some(read), ChangeView::Files(files)) = (self.shown(), &self.view) else {
+        let tree = &self.side.tree;
+        let Some(at) = self.side.at else {
             return;
         };
-        let Some(at) = files.at else {
-            return;
-        };
-        let in_sight = files
-            .tree
-            .sight_of(at)
-            .and_then(|sight| files.tree.in_sight(sight));
+        let in_sight = tree.sight_of(at).and_then(|sight| tree.in_sight(sight));
         let folder = match in_sight {
             Some((TreeRow::Folder(holder), _)) => Some(holder.path.clone()),
-            Some((TreeRow::File(_), _)) | None => read.folder_of(at).cloned(),
+            Some((TreeRow::File(_) | TreeRow::Unchanged(_), _)) | None => {
+                tree.holder_of(at).cloned()
+            }
         };
         if let Some(folder) = folder {
-            self.toggle_folder(folder);
+            self.toggle_folder(&folder);
         }
+    }
+
+    /// Lists only the files that changed, or every file when only those are listed.
+    fn toggle_the_listing(&mut self) -> Option<ChangeEvent> {
+        let only_changed =
+            self.side.listing == Listing::Changed && self.options.file_tree == FileTree::Shown;
+        self.beside.choose(match only_changed {
+            true => Listing::Files,
+            false => Listing::Changed,
+        });
+        self.show_the_tree(FileTree::Shown)
     }
 
     /// Changes what decides the layout of a diff, and lays the diff out again when that is another layout.
@@ -1060,6 +1218,8 @@ impl ChangeState {
     fn run(&mut self, command: ChangeCommand) -> Option<ChangeEvent> {
         match command {
             ChangeCommand::SelectFile { path } => {
+                self.beside.unmark();
+                self.chose_a_file = !self.is_in_front();
                 self.go_to(path, Jumping::ToTheFile);
                 return Some(ChangeEvent::FileChosen);
             }
@@ -1091,8 +1251,11 @@ impl ChangeState {
                 }
             }
             ChangeCommand::ToggleFoldOf { path } => self.toggle_fold(path),
-            ChangeCommand::ToggleFolder { path } => self.toggle_folder(path),
+            ChangeCommand::ToggleFolder { path } => self.toggle_folder(&path),
             ChangeCommand::ToggleFolderOfFile => self.toggle_folder_of_file(),
+            ChangeCommand::SelectUnchanged { path } => self.beside.mark(path),
+            ChangeCommand::List { listing } => self.beside.choose(listing),
+            ChangeCommand::ToggleListing => return self.toggle_the_listing(),
             ChangeCommand::ToggleFileTree => {
                 return self.show_the_tree(self.options.file_tree.toggled());
             }
@@ -1292,7 +1455,7 @@ impl ChangeState {
         else {
             return;
         };
-        self.reveal(&read, file.row);
+        self.reveal(&read, position);
         let jumps = self.jumps + 1;
         let ChangeView::Files(files) = &mut self.view else {
             return;
@@ -1340,9 +1503,9 @@ impl ChangeState {
             self.sideways = 0;
         }
         if let Some(read) = self.shown().cloned()
-            && let Some(file) = self.position_in(&read).and_then(|at| read.file(at))
+            && let Some(position) = self.position_in(&read)
         {
-            self.reveal(&read, file.row);
+            self.reveal(&read, position);
         }
         self.renew_the_code(Jumping::ToTheFile);
     }

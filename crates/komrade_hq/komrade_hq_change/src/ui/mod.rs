@@ -21,7 +21,9 @@ use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 
 use crate::selection::CodePoint;
+use crate::side::{Listing, SideNote, SideView};
 use crate::state::ChangeCommand;
+use crate::tree::TreeRow;
 use crate::view::{ChangeHead, ChangePart, ChangeView, Code};
 use crate::words;
 use code::Painted;
@@ -69,15 +71,45 @@ pub struct ChangePane {
     painted: Option<Painted>,
     /// The row, the change and the file in its repository whose diff the code shows alone.
     reading: Option<(RowId, Option<ChangeRef>, FilePath)>,
-    /// Where the file I am at, or the collapsed folder that holds it, is among the rows of the tree in sight, as the
-    /// tree was last scrolled to it.
-    in_the_tree: Option<usize>,
+    /// The row whose files the tree at the side had last, and which of them.
+    listed: Option<(Option<RowId>, Listing)>,
+    /// What it was last scrolled to.
+    in_the_tree: Option<InTheTree>,
     /// What every file painted, and how the code stands with where I am.
     sight: Rc<RefCell<Sight>>,
     /// What a scroll sideways moved by less than a column of the code, for the next one.
     left_over: Rc<Cell<f32>>,
     /// Where the selection was last told the mouse is.
     dragged_to: Rc<Cell<Option<CodePoint>>>,
+}
+
+/// A row of the tree at the side: the file I am at, or the collapsed folder that holds it. Files that come and go
+/// around it while the list stays scroll nothing.
+#[derive(Debug, PartialEq, Eq)]
+struct InTheTree {
+    row: Option<RowId>,
+    listing: Listing,
+    is_read: bool,
+    path: String,
+}
+
+impl InTheTree {
+    /// The one of `side`, with where it is among the rows in sight.
+    fn of(side: &SideView) -> Option<(Self, usize)> {
+        let sight = side.tree.sight_of(side.at?)?;
+        let path = match side.tree.in_sight(sight)?.0 {
+            TreeRow::Folder(folder) => folder.path.to_string(),
+            TreeRow::File(file) => file.path.to_string(),
+            TreeRow::Unchanged(file) => file.path.to_string(),
+        };
+        let at = Self {
+            row: side.row.clone(),
+            listing: side.listing,
+            is_read: side.note != Some(SideNote::Reading),
+            path,
+        };
+        Some((at, sight))
+    }
 }
 
 impl Default for ChangePane {
@@ -93,6 +125,7 @@ impl ChangePane {
             code: UniformListScrollHandle::new(),
             painted: None,
             reading: None,
+            listed: None,
             in_the_tree: None,
             sight: Rc::default(),
             left_over: Rc::default(),
@@ -100,23 +133,15 @@ impl ChangePane {
         }
     }
 
-    /// When I am at another file than before, scrolls the file tree so that it is in sight. The code of one file
+    /// The code of one file
     /// shows another file from its top, and the code of every file scrolls when the state asks it to jump, and stays at
     /// what I look at when other rows come or go.
     pub fn show(&mut self, view: &ChangeView) {
         let ChangeView::Files(files) = view else {
             self.reading = None;
-            self.in_the_tree = None;
             self.sight.borrow_mut().leave();
             return;
         };
-        let in_the_tree = files.at.and_then(|at| files.tree.sight_of(at));
-        if self.in_the_tree != in_the_tree {
-            self.in_the_tree = in_the_tree;
-            if let Some(at) = in_the_tree {
-                self.files.scroll_to_item(at, ScrollStrategy::Nearest);
-            }
-        }
         match &files.code {
             Code::Whole(whole) => {
                 self.reading = None;
@@ -214,15 +239,30 @@ impl ChangePane {
             .child(body)
     }
 
-    /// The files at the side of what `view` shows, `width` wide.
+    /// The files at the side, `width` wide. When I am at another file than before, the tree scrolls to it. The tree of
+    /// another row, or the other list, starts at its top when I am at no file.
     pub fn files(
-        &self,
-        view: &ChangeView,
+        &mut self,
+        side: &SideView,
         width: f32,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
-        files::files(&self.files, view, width, theme, run)
+        let (at, sight) = InTheTree::of(side).unzip();
+        let listed = Some((side.row.clone(), side.listing));
+        if self.listed != listed {
+            self.listed = listed;
+            if sight.is_none() {
+                self.files.scroll_to_item(0, ScrollStrategy::Top);
+            }
+        }
+        if self.in_the_tree != at {
+            self.in_the_tree = at;
+            if let Some(sight) = sight {
+                self.files.scroll_to_item(sight, ScrollStrategy::Nearest);
+            }
+        }
+        files::files(&self.files, side, width, theme, run)
     }
 
     /// Paints the diff of one file that `view` shows. It is painted once for as long as the state shows it.

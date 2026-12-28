@@ -402,7 +402,18 @@ fn platform() -> Group {
         .attachments
         .insert(1, session("f7a8b9c0", String::new()));
     let fail_fetch = Row {
+        state: None,
+        attachments: vec![
+            Attachment::Worktree {
+                path: String::new(),
+            },
+            session("e5f6a7b8", String::new()),
+        ],
         children: vec![
+            workspace(
+                "0.19/fail-fetch/gizmos",
+                fetch.in_worktree("gizmos", two(1)),
+            ),
             workspace(
                 "0.19/armed-failures",
                 armed.in_worktree("armed-failures", two(2)),
@@ -410,7 +421,7 @@ fn platform() -> Group {
             workspace("0.19/spike", spike),
         ],
         can_join: vec![WIDGETS.parse().expect("a repository")],
-        ..fetch.in_session("fail-fetch", "e5f6a7b8", two(1))
+        ..worktree(GIZMOS, "fail-fetch", "")
     };
     let links = Row {
         state: None,

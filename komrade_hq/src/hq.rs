@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use komrade_hq_change::{
     Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
-    ChangeView, FileTree, Subject, UnseenLines,
+    ChangeView, FileTree, FilesMessage, SideView, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, InboxCommand, InboxEvent, InboxInput, InboxMessage,
@@ -84,6 +84,13 @@ pub enum Input {
     ChangeRefused { change: ChangeRef, refusal: Refusal },
     /// The stream of `change` ended after it was open.
     ChangeEnded { change: ChangeRef },
+    /// The stream of the files of the worktree at `worktree` brought a message.
+    Files {
+        worktree: String,
+        message: Box<FilesMessage>,
+    },
+    /// The stream of the files of the worktree at `worktree` is not open. The tasks try again, and say so each time.
+    FilesRefused { worktree: String, refusal: Refusal },
     /// The lines of `change` that are new since my last look were said. Only the fixtures say them yet.
     Unseen {
         change: ChangeRef,
@@ -211,6 +218,10 @@ pub enum Effect {
         changes: Vec<ChangeRef>,
         unread: UnreadCounts,
     },
+    /// Follow the files of each of these worktrees, and of no other, for as long as the daemon has them. The stream of one
+    /// that is followed already stays open, and one that ends is opened again. Each message comes back as
+    /// [`Input::Files`], and a try that fails as [`Input::FilesRefused`].
+    FollowFiles { worktrees: Vec<String> },
     /// Set the read mark of `change` to `head`.
     MarkRead { change: ChangeRef, head: String },
     /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
@@ -324,6 +335,17 @@ pub fn route(event: Event) -> Vec<Routed> {
     match event {
         Event::Inbox(InboxEvent::Selected(selected)) => {
             let by = selected.as_ref().map_or(SelectedBy::Itself, |row| row.by);
+            let of_the_row = selected.as_ref().map(|it| {
+                let row = match it.changes.is_empty() {
+                    true => it.row.clone(),
+                    false => it.tile.clone(),
+                };
+                Routed::Change(ChangeInput::Worktrees {
+                    row,
+                    layout: it.layout,
+                    worktrees: it.worktrees.clone(),
+                })
+            });
             let (subject, codes) = match selected {
                 None => (Subject::Nothing, BTreeMap::new()),
                 Some(selected) if selected.changes.is_empty() => {
@@ -340,11 +362,12 @@ pub fn route(event: Event) -> Vec<Routed> {
             };
             let looked = subject.changes().to_vec();
             // The change shows what it holds of the row, and the window looks at each change of its tile.
-            vec![
+            let shown = [
                 Routed::Change(ChangeInput::Coded(codes)),
                 Routed::Change(ChangeInput::Show { subject, by }),
                 Routed::Shell(ShellInput::Looked(looked)),
-            ]
+            ];
+            of_the_row.into_iter().chain(shown).collect()
         }
         Event::Inbox(InboxEvent::SearchEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Text))]
@@ -533,6 +556,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::Read { change, head }) => {
             vec![Routed::Task(Effect::MarkRead { change, head })]
         }
+        Event::Change(ChangeEvent::LooksAtFilesOf { worktrees }) => {
+            vec![Routed::Task(Effect::FollowFiles { worktrees })]
+        }
         Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
         Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
     }
@@ -567,7 +593,8 @@ pub struct View<'a> {
     pub change_head: Option<ChangeHead>,
     /// How the stream of each change of the selected row stands.
     pub streams: Vec<(ChangeRef, Connection)>,
-    /// Whether the files are drawn at the side.
+    /// The files at the side, and whether they are drawn.
+    pub side: &'a SideView,
     pub files: FileTree,
     /// The toasts in sight, the newest last.
     pub toasts: &'a [ShownToast],
@@ -766,6 +793,15 @@ impl Hq {
             })],
             Input::ChangeEnded { change } => {
                 vec![Routed::Shell(ShellInput::Ended(Stream::Change(change)))]
+            }
+            Input::Files { worktree, message } => {
+                vec![Routed::Change(ChangeInput::Files { worktree, message })]
+            }
+            Input::FilesRefused { worktree, refusal } => {
+                vec![Routed::Change(ChangeInput::FilesRefused {
+                    worktree,
+                    refusal,
+                })]
             }
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
@@ -1052,6 +1088,7 @@ impl Hq {
                     (change.clone(), self.shell.connection(&stream))
                 })
                 .collect(),
+            side: self.change.side(),
             files: self.change.options().file_tree,
             toasts: self.shell.toasts(),
             list: self.shell.list(),
@@ -1415,6 +1452,17 @@ pub mod fixtures {
                 Effect::EndSession { session } => {
                     let answer = Err(nothing("nothing ends"));
                     vec![Input::EndAnswered { session, answer }]
+                }
+                Effect::FollowFiles { worktrees } => {
+                    let named = komrade_hq_inbox::fixtures::changes();
+                    let said = worktrees.into_iter().filter_map(|worktree| {
+                        let row = format!("worktree:{worktree}");
+                        let row = named.iter().find(|named| named.row.as_str() == row)?;
+                        let files = komrade_hq_change::fixtures::files_of(&row.change.repository);
+                        let message = Box::new(files);
+                        Some(Input::Files { worktree, message })
+                    });
+                    said.collect()
                 }
                 effect => self.answer(effect).into_iter().collect(),
             }

@@ -10,17 +10,19 @@ use std::time::Duration;
 use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use komrade_control_api::{Feature, Revision, RunId, Snapshot};
+use komrade_control_api::{Feature, Revision, RunId, Snapshot, StreamMessage};
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Output,
-    Publisher, Reply, SnapshotResult,
+    Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer, SubjectSnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
-use komrade_hq::hq::{Command, Hq, Input, View};
+use komrade_hq::hq::{Command, Effect, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
-use komrade_hq_shell::{Connection, Focus, ShellCommand, Tab, TabCommand, Toast, ToastTone};
+use komrade_hq_shell::{
+    Connection, Focus, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+};
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{ItemReference, Repository};
@@ -39,8 +41,9 @@ use komrade_sessions_client::{
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    ListBranches, Placement, Proposal, Proposals, ProposeWorkspace, StartWorkspace,
-    StartWorkspaceError, Tree, TreeChange, Workspace, Workspaces, WorkspacesOperation,
+    FileList, FilesIn, ListBranches, Placement, Proposal, Proposals, ProposeWorkspace,
+    StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace, Workspaces,
+    WorkspacesOperation, WorktreeFiles,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -1504,6 +1507,137 @@ impl FeatureServer for Making {
     }
 
     fn followers_changed(&self, _: usize) {}
+}
+
+/// The files of every worktree, which it does not know until it is asked a second time.
+struct Listing {
+    was_asked: AtomicBool,
+    changes: SubjectPublisher<WorktreeFiles>,
+}
+
+impl SubjectServer for Listing {
+    type Subject = WorktreeFiles;
+
+    async fn snapshot(&self, _: &FilesIn) -> exn::Result<Snapshot<FileList>, SubjectSnapshotError> {
+        match self.was_asked.swap(true, Ordering::SeqCst) {
+            false => Err(SubjectSnapshotError::NotKnown.into()),
+            true => Ok(Snapshot {
+                run: RunId::from_random_bits(FIRST_RUN),
+                revision: Revision::new(1),
+                state: FileList::Listed {
+                    paths: vec!["README.md".to_owned()],
+                    left_out: 0,
+                },
+            }),
+        }
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<WorktreeFiles> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: &FilesIn, _: usize) {}
+}
+
+#[tokio::test]
+async fn the_files_of_a_worktree_are_asked_for_again_until_the_daemon_knows_it() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (made, _) = tokio::sync::mpsc::unbounded_channel();
+    let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let workspaces = Making {
+        proposed,
+        made,
+        was_asked: false.into(),
+        changes: Publisher::new(),
+    };
+    plane.mount(workspaces).unwrap();
+    let files = Listing {
+        was_asked: false.into(),
+        changes: SubjectPublisher::new(),
+    };
+    plane.mount_subject(files).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let configuration = FollowConfiguration {
+        first_wait: Duration::from_millis(1),
+        longest_wait: Duration::from_millis(1),
+        ..FollowConfiguration::new(&socket)
+    };
+    let (effects, mut inputs) = follow::start(configuration).unwrap();
+
+    let worktree = "/work/one".to_owned();
+    let worktrees = vec![worktree.clone()];
+    effects.run(Effect::FollowFiles { worktrees });
+
+    let mut next = async || {
+        let arrived = tokio::time::timeout(PATIENCE, inputs.next()).await;
+        arrived.expect("in time").expect("the tasks run").input
+    };
+    let refusal = Refusal::NotKnown;
+    let refused = Input::FilesRefused { worktree, refusal };
+    assert_eq!(next().await, refused);
+    let Input::Files { message, .. } = next().await else {
+        panic!("the files of the worktree");
+    };
+    let StreamMessage::Snapshot(snapshot) = *message else {
+        panic!("a stream starts with a snapshot");
+    };
+    assert!(matches!(snapshot.state, FileList::Listed { .. }));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_daemon_that_does_not_list_the_files_is_asked_again_after_a_newer_one_took_its_place() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let plane = ControlPlane::new(ControlServerConfiguration::default());
+    let older = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let configuration = FollowConfiguration {
+        first_wait: Duration::from_millis(1),
+        longest_wait: Duration::from_millis(1),
+        ..FollowConfiguration::new(&socket)
+    };
+    let (effects, mut inputs) = follow::start(configuration).unwrap();
+    let worktrees = vec!["/work/one".to_owned()];
+    effects.run(Effect::FollowFiles { worktrees });
+    let mut next = async || {
+        let arrived = tokio::time::timeout(PATIENCE, inputs.next()).await;
+        arrived.expect("in time").expect("the tasks run").input
+    };
+    let first = next().await;
+    assert!(
+        matches!(
+            first,
+            Input::FilesRefused {
+                refusal: Refusal::NotServed,
+                ..
+            }
+        ),
+        "{first:?}"
+    );
+
+    older.stop().await;
+    let _ = std::fs::remove_file(&socket);
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let files = Listing {
+        was_asked: true.into(),
+        changes: SubjectPublisher::new(),
+    };
+    let (made, _) = tokio::sync::mpsc::unbounded_channel();
+    let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
+    let workspaces = Making {
+        proposed,
+        made,
+        was_asked: false.into(),
+        changes: Publisher::new(),
+    };
+    plane.mount(workspaces).unwrap();
+    plane.mount_subject(files).unwrap();
+    let newer = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+
+    while !matches!(next().await, Input::Files { .. }) {}
+    newer.stop().await;
 }
 
 /// What the dialog of `view` shows, once it can be filled in.

@@ -7,12 +7,14 @@
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
+use komrade_kernel::Repository;
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileStatus as WireStatus, FilesAtHead,
 };
 use komrade_review_diff::{FileStatus, Patch};
+use komrade_workspaces_api::FileList;
 
-use crate::{ChangeMessage, UnseenLines};
+use crate::{ChangeMessage, FilesMessage, UnseenLines};
 
 const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
@@ -86,6 +88,70 @@ const PATCHES: [(&str, &str, &str); 13] = [
         include_str!("../fixtures/links-widgets.patch"),
     ),
 ];
+
+/// The files that git tracks in each repository, by its name. The ones that a change makes are listed with it.
+const TRACKED: [(&str, &[&str]); 3] = [
+    (
+        "gadgets",
+        &[
+            ".github/workflows/ci.yml",
+            ".gitignore",
+            "Cargo.lock",
+            "Cargo.toml",
+            "README.md",
+            "docs/api.md",
+            "docs/start.md",
+            "gadgets_api/Cargo.toml",
+            "gadgets_api/src/errors.rs",
+            "gadgets_api/src/lib.rs",
+            "gadgets_api/src/revision.rs",
+            "gadgets_api/tests/serde.rs",
+            "gadgets_server/Cargo.toml",
+            "gadgets_server/src/main.rs",
+            "gadgets_server/src/stream.rs",
+            "gadgets_ui/src/list.rs",
+            "rustfmt.toml",
+        ],
+    ),
+    (
+        "gizmos",
+        &[
+            "Cargo.toml",
+            "README.md",
+            "docs/fetch.md",
+            "gizmos_ui/src/partitions.rs",
+            "src/fetch.rs",
+            "src/lib.rs",
+            "src/revision.rs",
+        ],
+    ),
+    (
+        "widgets",
+        &[
+            "Cargo.toml",
+            "README.md",
+            "docs/backup.md",
+            "docs/fetching.md",
+            "src/backup/resume.rs",
+            "src/lib.rs",
+        ],
+    ),
+];
+
+/// The files of a worktree of `repository`, as the first message of their stream.
+pub fn files_of(repository: &Repository) -> FilesMessage {
+    let mut tracked = TRACKED.into_iter();
+    let paths = tracked.find(|(name, _)| *name == repository.name());
+    let paths = paths.map_or(&[][..], |(_, paths)| paths);
+    StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(1),
+        state: FileList::Listed {
+            paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+            left_out: 0,
+        },
+    })
+}
 
 /// The lines that are new since my last look, in the files of one change: its repository and its branch,
 /// the path of a file, and the first and the last line of a run in that file after the change.
