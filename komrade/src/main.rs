@@ -549,6 +549,86 @@ mod tests {
         assert_eq!(code(Ok(cmd::Heard::NothingInTime)), is(3));
     }
 
+    /// The lines of the blocks of a Markdown text, and what stands between backticks in its sentences.
+    fn code_in(text: &str) -> (Vec<&str>, Vec<&str>) {
+        let (mut lines, mut spans) = (Vec::new(), Vec::new());
+        for (number, part) in text.split("```").enumerate() {
+            if number % 2 == 1 {
+                lines.extend(part.lines());
+            } else {
+                spans.extend(part.split('`').skip(1).step_by(2));
+            }
+        }
+        (lines, spans)
+    }
+
+    /// Every long option of `command` and of the commands below it.
+    fn options_of(command: &clap::Command) -> Vec<String> {
+        let own = command.get_arguments().filter_map(|it| it.get_long());
+        let own = own.map(|long| format!("--{long}"));
+        own.chain(command.get_subcommands().flat_map(options_of))
+            .collect()
+    }
+
+    /// The words of a command as a shell hands them over, for one with single quotes alone.
+    fn words_of(command: &str) -> Vec<String> {
+        let command = command.split(" <<").next().unwrap_or(command);
+        let mut words = vec![String::new()];
+        for (number, part) in command.split('\'').enumerate() {
+            if number % 2 == 1 {
+                words.last_mut().unwrap().push_str(part);
+                continue;
+            }
+            let mut pieces = part.split(' ');
+            words.last_mut().unwrap().push_str(pieces.next().unwrap());
+            words.extend(pieces.map(str::to_owned));
+        }
+        words
+    }
+
+    #[test]
+    fn each_command_in_the_skill_is_one_that_komrade_takes() {
+        let cli = komrade_agents::AgentCli::Claude;
+        let files = cli.plugin().iter();
+        let skills: Vec<_> = files.filter(|it| it.path.ends_with("/SKILL.md")).collect();
+        let [skill] = skills[..] else {
+            panic!("komrade has one skill")
+        };
+        let (lines, spans) = code_in(skill.text);
+        // A permission rule matches the text of a command, so one for `komrade` allows none that starts with a variable.
+        assert!(!lines.iter().any(|it| it.contains("KOMRADE_BIN")));
+        let commands = lines.into_iter().chain(spans.iter().copied());
+        let commands: Vec<_> = commands.filter(|it| it.starts_with("komrade ")).collect();
+
+        let radio = options_of(Cli::command().find_subcommand("radio").unwrap());
+        for option in spans.iter().filter(|it| it.starts_with("--")) {
+            let name = option.split(' ').next().unwrap();
+            assert!(radio.iter().any(|it| it == name), "`{option}`");
+        }
+        for command in &commands {
+            let taken = Cli::try_parse_from(words_of(command));
+            assert!(taken.is_ok(), "`{command}`: {}", taken.err().unwrap());
+        }
+        for taught in [
+            "whoami",
+            "radio check",
+            "radio reply",
+            "radio ask",
+            "radio send",
+            "radio list",
+            "radio show",
+            "workspace add-repo",
+        ] {
+            let start = format!("komrade {taught}");
+            let is_taught = commands.iter().any(|it| it.starts_with(&start));
+            assert!(is_taught, "`{start}` is not in the skill");
+        }
+        assert_eq!(
+            words_of("komrade radio reply 815 --body 'Two words' <<'EOF'"),
+            ["komrade", "radio", "reply", "815", "--body", "Two words"]
+        );
+    }
+
     #[test]
     fn stop_is_listed_and_its_popup_question_is_not() {
         let cli = Cli::command();

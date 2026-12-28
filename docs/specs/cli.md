@@ -40,7 +40,7 @@ In my own shell neither is set, also in a session, and a command there is mine.
 komrade never hands them on to a [tmux server that it starts](architecture/fleet.md#the-seam).
 The one exception is a server that an agent started itself, by typing `tmux`: its shells have the variables of that agent, and ask as it.
 
-*Built today*: `komrade whoami` alone looks at them.
+*Built today*: `komrade whoami` and `komrade radio` look at them.
 Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
 
 | Command | Does |
@@ -65,7 +65,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
   In my shell the `address` is `tom`, and in a free session it is `null`; both leave the workspace, the project and the factory out.
   It fails when the token does not hold, and in an agent that komrade did not start.
 - **The one agent CLI is `claude`.**
-- *Not built yet*: `--brief-file`, komrade's skill, `komrade agent list`, the dispatch in `komrade whoami`, and an answer to a hook.
+- *Not built yet*: `--brief-file`, `komrade agent list`, the dispatch in `komrade whoami`, and an answer to a hook.
   Next to the two variables above, an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
 
 ## Factories

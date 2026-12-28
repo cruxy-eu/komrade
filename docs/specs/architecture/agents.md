@@ -1,7 +1,8 @@
 # Agents, hooks and status
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
-The rest is the target: the token and the address, the skill and mail.
+So are the token and the address, [the skill](#the-skill) for mail and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
+The rest is the target: how mail reaches an agent by itself, and what a hook answers.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -193,7 +194,7 @@ What komrade hands the agent, in both cases:
 | What | How |
 |---|---|
 | Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. It is for reading, and that of the start: `komrade whoami` says the one of now. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
-| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run. |
+| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run, and that the skill names for when the one on the `PATH` is older. |
 | A token | `KOMRADE_TOKEN` in its environment. It proves which session asks; see [who asks](#who-asks). |
 | Its hooks | Installed for that session alone. For Claude Code, the plugin that `--plugin-dir` names, whose hooks merge with my own. |
 | komrade's one skill | In the same plugin. See [the skill](#the-skill). |
@@ -395,12 +396,21 @@ It teaches any agent komrade's CLI, in the agent's own terms:
 - **Who am I**: `komrade whoami` prints the address, the workspace, the project and what I am called, and the task and dispatch when there is one.
 - **Check my mail**: `komrade radio check`, and what each type of message asks of me.
 - **Send, reply, ask and wait**: `komrade radio send`, `reply` and `ask`, which waits for the answer.
-- **Add a repository**: `komrade workspace add-repo . <repo>`, when the work turns out to touch another repository of the project.
+- **Add a repository**: `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project.
 - **Report done**: `komrade done` with an outcome and a short report, once, for a dispatched worker.
 - **For a coordinator**: missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail.
 
 The rules it gives a worker and a coordinator are in [orchestration](../domains/orchestration.md).
-What the skill says of mail is in [the Walkie Talkie](../domains/walkie-talkie.md): answer what is asked, and send no acknowledgements.
+What the skill says of mail is in [the Walkie Talkie](../domains/walkie-talkie.md#what-an-agent-is-told-about-mail): answer what is asked, and send no acknowledgements.
+
+- **It is short, and an agent loads it when it needs it.**
+  Claude Code shows an agent its description from the start, which names the situations, and the rest once one of them is there.
+- **It teaches what is built, and nothing else.**
+  A test reads each command in it as the CLI does.
+- **Its commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
+  One line says that `"$KOMRADE_BIN"` takes its place when the `komrade` on the `PATH` is missing or older.
+- *Built*: who am I, mail, and adding a repository, as `skills/komrade/SKILL.md` of the plugin.
+  Reporting done comes with [orchestration](../plan.md), and so does what is for a coordinator.
 
 ## Who asks
 
@@ -438,7 +448,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   | Neither, and `CLAUDECODE`, by which Claude Code marks what it runs | Nothing: it refuses, and says how to start the agent with komrade. |
   | None of these | As me. |
 
-- *Built today*: `komrade whoami` alone looks, and no feature but the sessions, which answer it, uses the actor.
+- *Built today*: `komrade whoami` and `komrade radio` look, and the sessions and the Walkie Talkie use the actor.
   Every other command that an agent runs asks as me, and so does a hook, until [C2](../plan.md#c2-who-asks).
   What follows says what a session may do then.
 - **A session acts as itself, and as nothing else.**

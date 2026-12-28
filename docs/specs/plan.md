@@ -742,7 +742,7 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 
 *Built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, also with `--needs-me`, starting an agent with a session in the daemon, the CLI and HQ, which tell it the text of the issue or the pull request it starts on, resuming its conversation when the terminal starts again, the signs in the picker, and in HQ the signs, the order of the list, `Inbox`, and starting Claude from the dialog and from the "+" after the tabs.
 Codex is not built: Tom does not use it.
-komrade's skill comes with [B2](#b2-mail), which is the first to need it.
+komrade's skill came with [B2](#b2-mail), which was the first to need it.
 
 Delivers:
 
@@ -763,6 +763,7 @@ Delivers:
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list, show and listen.
   Built.
 - The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
+  Built.
 
 - **Mail follows a session that is renamed.**
   Built: a mailbox and a message name their holder by the ID of the session, so the next session with that name has nothing of it.
@@ -783,6 +784,7 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it. An agent CLI without hooks gets one line typed into its terminal when it is idle.
 - A session with no agent keeps its mail.
+- What [the skill](architecture/agents.md#the-skill) says of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
 - A question to a workspace that its main session was handed, and that this session ended without answering, is handed to the next main session.
   Until then only a list shows it.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.

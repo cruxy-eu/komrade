@@ -443,7 +443,7 @@ All of this leaves with `[projects]`, in the step after I declared my projects.
 ### Adding a repository
 
 A workspace takes the default set, and the work may turn out to touch another repository of the project.
-I add it with "Add widgets" in [the palette](hq.md#command-palette) or in [the "+" after its tabs](hq.md#the-tabs-of-a-workspace), and an agent with `komrade workspace add-repo . widgets`.
+I add it with "Add widgets" in [the palette](hq.md#command-palette) or in [the "+" after its tabs](hq.md#the-tabs-of-a-workspace), and an agent with `komrade workspace add-repo kp/0.19/api widgets`.
 Both are one operation, `add-repository`.
 
 - **The new worktree is next to the others, on the branch of the workspace**: the one it was started on.

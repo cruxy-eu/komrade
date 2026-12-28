@@ -300,7 +300,7 @@ async fn prepare(
     let plugin = dirs.agent_plugin(cli.name());
     write_plugin(cli, &plugin).or_raise(|| {
         let plugin = plugin.display();
-        CmdError::failed(format!("The hooks were not written to `{plugin}`"))
+        CmdError::failed(format!("The plugin was not written to `{plugin}`"))
     })?;
     let komrade = std::env::current_exe()
         .or_raise(|| CmdError::failed("This program does not know where it is"))?;
@@ -770,6 +770,7 @@ mod tests {
         std::fs::write(&hooks, "{}").unwrap();
         write_plugin(AgentCli::Claude, &plugin).unwrap();
 
+        assert!(plugin.join("skills/komrade/SKILL.md").is_file());
         for file in AgentCli::Claude.plugin() {
             let written = std::fs::read_to_string(plugin.join(file.path)).unwrap();
             assert_eq!(written, file.text);
