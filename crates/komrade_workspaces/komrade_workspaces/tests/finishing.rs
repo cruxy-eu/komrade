@@ -2225,6 +2225,40 @@ fn an_end_that_could_not_be_taken_back_is_said_and_is_listed_as_unfinished() {
 }
 
 #[test]
+fn an_end_that_may_still_lose_work_does_not_promise_that_it_loses_none() {
+    let there = vec![links_worktree(PLATFORM, "fix/links")];
+    let mut hub = hub(&[links(&[PLATFORM], None)], there);
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    saved(&mut hub);
+    vacated(&mut hub, Err(occupied()));
+
+    let answered = not_saved(&mut hub);
+
+    let occupied = EndWorkspaceError::Occupied {
+        workspace: at("kp/fix-links"),
+        error: occupied(),
+    };
+    assert!(occupied.to_string().contains("unless work would be lost"));
+    assert_eq!(answered, not_taken_back(occupied));
+    let [
+        Output::Answer {
+            answer: Answer::Ended(Err(error)),
+            ..
+        },
+    ] = answered.as_slice()
+    else {
+        panic!("it is refused: {answered:?}");
+    };
+    assert_eq!(
+        error.to_string(),
+        "not everything that komrade runs in the workspace `kp/fix-links` ended: the terminal \
+         `kp/fix-links/claude` did not end. The next start of the daemon may go on with the end of the workspace \
+         `kp/fix-links`, and lose the work that was agreed to, because that could not be taken back: the disk is full"
+    );
+}
+
+#[test]
 fn what_could_not_be_taken_back_is_taken_back_by_the_next_refusal() {
     let before = links(&[PLATFORM], None);
     let puts_right = [Output::Save {

@@ -686,7 +686,7 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Forcing counts for one try.**
   A forced removal is one with the consent to lose the work of the worktrees that it names.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
-  When the disk does not take that, komrade says that the next start may still lose the work, and tries to keep it again with the next refusal.
+  When the disk does not take that, komrade says that the next start may still lose the work, and not that it stops when work would be lost, and tries to keep it again with the next refusal.
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its project: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.

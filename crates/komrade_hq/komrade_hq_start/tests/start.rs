@@ -9,7 +9,9 @@ use komrade_hq_start::{
 use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_review_api::ItemText;
 use komrade_sessions_api::{AgentCli, AgentToStart, CommandLine, FirstMessage, ModelName};
-use komrade_workspaces_api::{AskForge, Proposal, ProposeWorkspace, StartOn, StartWorkspace};
+use komrade_workspaces_api::{
+    AskForge, Proposal, Proposals, ProposeWorkspace, StartOn, StartWorkspace, StartWorkspaceError,
+};
 
 fn project(name: &str) -> ProjectName {
     name.parse().unwrap()
@@ -822,9 +824,9 @@ fn a_late_answer_of_a_forge_takes_no_line_away_that_i_went_to_and_a_failure_none
 /// The first question about `text` is answered with `known`, and the one to the forges after that with `found`.
 fn answered_twice(
     text: &str,
-    known: Result<Vec<Proposal>, NoAnswer>,
+    known: Result<Proposals, NoAnswer>,
     between: impl FnOnce(&mut StartState),
-    found: Result<Vec<Proposal>, NoAnswer>,
+    found: Result<Proposals, NoAnswer>,
 ) -> StartState {
     let mut start = without_proposals();
     let (question, _) = asked(&typed(&mut start, text));
@@ -838,11 +840,21 @@ fn answered_twice(
     start
 }
 
+/// The answer about words that git takes no branch of, with what is only like them.
+fn only_like(proposals: &[Proposal]) -> Proposals {
+    let reason = "git takes no such branch".to_owned();
+    Proposals {
+        proposals: proposals.to_vec(),
+        refused: Some(Box::new(StartWorkspaceError::NoBranchName { reason })),
+    }
+}
+
 /// What the fixtures have under `words` without the name that those are.
 fn items_under(words: &str) -> Vec<Proposal> {
     let (_, propose) = asked(&typed(&mut without_proposals(), words));
     let ask = AskForge::IfOn;
-    let mut found = fixtures::proposals(&ProposeWorkspace { ask, ..propose }).expect("proposed");
+    let found = fixtures::proposals(&ProposeWorkspace { ask, ..propose }).expect("proposed");
+    let mut found = found.proposals;
     found.retain(|it| it.item().is_some());
     found
 }
@@ -856,18 +868,21 @@ fn words_that_are_no_name_are_looked_for_and_nothing_is_started_that_i_did_not_c
     let found = items_under("after a");
     assert_eq!(found.len(), 2);
 
-    let mut start = answered_twice("panic:", refused(), |_| {}, Ok(found.clone()));
+    let mut start = answered_twice("panic:", refused(), |_| {}, Ok(only_like(&found)));
     let lines = [
         "fix(client): retry after a timeout",
         "Live tail stops after a while",
     ];
     assert_eq!(titles(form(&start)), lines);
+    let note = form(&start).results.note.as_deref();
+    assert_eq!(note, Some("Git takes no such branch."));
     assert_eq!(form(&start).button, ButtonView::Off("Create"));
     assert_eq!(create(&mut start), []);
     start.handle(StartInput::Command(StartCommand::Next));
     assert_eq!(form(&start).button, ButtonView::On("Create"));
+    assert_eq!(form(&start).results.note, None);
 
-    let one = answered_twice("panic:", refused(), |_| {}, Ok(found[1..].to_vec()));
+    let one = answered_twice("panic:", refused(), |_| {}, Ok(only_like(&found[1..])));
     assert_eq!(titles(form(&one)), ["Live tail stops after a while"]);
     assert_eq!(form(&one).button, ButtonView::Off("Create"));
 
@@ -876,6 +891,50 @@ fn words_that_are_no_name_are_looked_for_and_nothing_is_started_that_i_did_not_c
     assert_eq!(note, Some("Git takes no such branch."));
     let silent = answered_twice("panic:", refused(), |_| {}, Err(no_daemon()));
     assert_eq!(form(&silent).results, form(&none).results);
+}
+
+#[test]
+fn a_workspace_or_a_branch_that_is_only_like_words_that_were_refused_waits_until_i_go_to_it() {
+    let open = Proposal::Open {
+        workspace: address("platform/panic-in-the-parser"),
+        branch: None,
+    };
+    let checkout = Proposal::Checkout {
+        workspace: address("platform/panic"),
+        branch: branch("fix/panic"),
+        repositories: Vec::new(),
+        to_clone: Vec::new(),
+        stands: Vec::new(),
+    };
+    for (alike, button) in [(open, "Open workspace"), (checkout, "Create")] {
+        let alike = only_like(&[alike]);
+        let pressed = |start: &mut StartState| assert_eq!(create(start), []);
+        let mut start = answered_twice("panic:", Ok(alike.clone()), pressed, Ok(alike));
+        assert_eq!(form(&start).results.lines.len(), 1);
+        assert!(!form(&start).results.lines[0].is_chosen);
+        let note = form(&start).results.note.as_deref();
+        assert_eq!(note, Some("Git takes no such branch."));
+        assert_eq!(form(&start).makes, None);
+        assert_eq!(form(&start).button, ButtonView::Off("Create"));
+        assert_eq!(create(&mut start), []);
+
+        start.handle(StartInput::Command(StartCommand::ChooseProposal { at: 0 }));
+        assert_eq!(form(&start).results.note, None);
+        assert_eq!(form(&start).button, ButtonView::On(button));
+        assert_ne!(create(&mut start), []);
+    }
+
+    let mut early = without_proposals();
+    let (question, _) = asked(&typed(&mut early, "panic:"));
+    create(&mut early);
+    let alike = Proposal::Open {
+        workspace: address("platform/panic-in-the-parser"),
+        branch: None,
+    };
+    let answer = Ok(only_like(&[alike]));
+    let events = early.handle(StartInput::Proposals { question, answer });
+    assert_eq!(without_the_forges(events), []);
+    assert_eq!(form(&early).button, ButtonView::Off("Create"));
 }
 
 #[test]
@@ -910,14 +969,62 @@ fn the_item_of_a_number_stays_for_words_only_when_i_went_to_it() {
 }
 
 #[test]
+fn an_item_that_i_went_to_is_forgotten_once_i_empty_the_field() {
+    for empty in ["", " "] {
+        let mut start = without_proposals();
+        let waits = typed(&mut start, "#34");
+        answer_from_the_fixtures(&mut start, &waits);
+        start.handle(StartInput::Command(StartCommand::Next));
+        typed(&mut start, empty);
+        assert_eq!(form(&start).makes, None);
+
+        let at_once = typed(&mut start, "after a");
+        assert_eq!(form(&start).results.lines, [], "nothing of before is left");
+        answer_from_the_fixtures(&mut start, &at_once);
+
+        let lines = [
+            "> New workspace “after-a”",
+            "fix(client): retry after a timeout",
+        ];
+        assert_eq!(titles(form(&start)), lines);
+    }
+}
+
+#[test]
+fn with_a_name_alone_the_line_that_i_went_to_stays_and_no_line_goes_while_i_type() {
+    let mut start = without_proposals();
+    let waits = named(&mut start, "scratch");
+    answer_from_the_fixtures(&mut start, &waits);
+    start.handle(StartInput::Command(StartCommand::Next));
+    let lines = titles(form(&start));
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].starts_with("> "), "{lines:?}");
+
+    assert_eq!(named(&mut start, "scratch "), []);
+    assert_eq!(typed(&mut start, " "), [], "it was empty before");
+    assert_eq!(titles(form(&start)), lines);
+    let makes = form(&start).makes.as_ref().expect("still the one I chose");
+    assert_eq!(makes.workspace, "platform/scratch-2");
+
+    named(&mut start, "scratchy");
+    assert_eq!(titles(form(&start)), lines, "nothing flickers");
+    start.handle(StartInput::Command(StartCommand::Type {
+        field: Field::Branch,
+        text: "fix/scratch".to_owned(),
+    }));
+    assert_eq!(titles(form(&start)), lines, "nothing flickers");
+}
+
+#[test]
 fn the_first_line_stays_too_when_i_went_to_it_and_it_is_an_item() {
     let found = items_under("after a");
     let goes_to_it = |start: &mut StartState| {
         start.handle(StartInput::Command(StartCommand::Next));
     };
-    let known = Ok(found[..1].to_vec());
+    let known = Ok(only_like(&found[..1]));
+    let found = Ok(only_like(&found[1..]));
 
-    let start = answered_twice("panic:", known, goes_to_it, Ok(found[1..].to_vec()));
+    let start = answered_twice("panic:", known, goes_to_it, found);
 
     assert_eq!(
         titles(form(&start)),
@@ -948,16 +1055,21 @@ fn a_dialog_that_i_close_asks_nothing_any_more() {
 fn a_field_that_i_empty_asks_nothing_any_more_and_the_same_words_are_asked_about_again() {
     for text in ["#12", "login"] {
         let mut start = without_proposals();
-        let mut waits = typed(&mut start, text);
-        if text == "login" {
-            waits = answer_from_the_fixtures(&mut start, &waits);
-        }
-        let (_, propose) = asked(&waits);
-        assert_eq!(propose.ask, AskForge::IfOn);
+        let questions = |start: &mut StartState| {
+            let at_once = typed(start, text);
+            let (_, first) = asked(&at_once);
+            if text != "login" {
+                return (first.clone(), first);
+            }
+            let then = answer_from_the_fixtures(start, &at_once);
+            (first, asked(&then).1)
+        };
+        let (first, last) = questions(&mut start);
+        assert_eq!(last.ask, AskForge::IfOn);
 
         assert_eq!(typed(&mut start, ""), [StartEvent::ProposalsDropped]);
         assert_eq!(typed(&mut start, " "), [], "it is dropped once");
-        assert_eq!(asked(&typed(&mut start, text)).1, propose);
+        assert_eq!(questions(&mut start), (first, last), "from the start again");
     }
 }
 
@@ -1046,7 +1158,10 @@ fn a_create_before_the_proposal_makes_nothing_under_a_name_that_i_did_not_type()
         create(&mut start);
         let mut events = start.handle(StartInput::Proposals {
             question,
-            answer: Ok(vec![proposal.clone()]),
+            answer: Ok(Proposals {
+                proposals: vec![proposal.clone()],
+                refused: None,
+            }),
         });
         events.retain(|it| *it != StartEvent::PreferencesChanged);
         let events = without_the_forges(events);

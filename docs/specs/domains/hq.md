@@ -691,6 +691,7 @@ One question is with the daemon at a time, and an answer for a text that I typed
 A forge is asked for a number, a link or words of a title, once for each that I finished: when I typed nothing for 600 ms.
 Its answer counts for a minute, so another name asks nothing again.
 `↑` and `↓` choose another one.
+An emptied input is a fresh start: what was proposed is forgotten, and so is the line that I chose.
 
 | I type | It is | It makes |
 |---|---|---|
@@ -731,7 +732,8 @@ The cases in which it is something else:
   - A workspace whose branch has the words is listed with the workspaces.
   - What cannot be started, as a pull request from a fork, comes last.
   - Words that give no name, as `panic:`, are looked for in titles all the same, and only what has them there is listed: workspaces, pull requests and issues.
-    No pull request and no issue of them is chosen until I choose it, so `⌘⏎` makes nothing then, and opens a workspace at most.
+    None of them is chosen until I choose it, so `⌘⏎` makes nothing and opens nothing then, and the dialog says below them why my words give no name.
+    The same goes for whatever else is like words that the daemon refuses, as a branch that cannot be next to another one.
   - A pull request or an issue that has a workspace is not listed: the workspace is found by its own name and title, and the item by its number or its link.
   - One that I chose stays chosen when I set another name for its workspace.
 - **A number is taken as the name only when I choose that line.**

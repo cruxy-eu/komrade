@@ -1,7 +1,7 @@
 //! What the window shows of the dialog, as plain values.
 
 use komrade_hq_shell::Timestamp;
-use komrade_workspaces_api::{ForgeItem, ItemKind, Proposal, StartWorkspaceError};
+use komrade_workspaces_api::{ForgeItem, ItemKind, Proposal, Proposals, StartWorkspaceError};
 
 use crate::menu::{self, ListOf, Menu};
 use crate::places::Places;
@@ -332,7 +332,7 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
             ..ResultsView::default()
         },
         Err(refused) => note(refused.reason().to_owned()),
-        Ok(proposals) => ResultsView {
+        Ok(Proposals { proposals, refused }) => ResultsView {
             lines: proposals
                 .iter()
                 .enumerate()
@@ -340,7 +340,10 @@ fn results(dialog: &Dialog, form: &Form) -> ResultsView {
                 .collect(),
             // Words are more than one thing to choose from by themselves.
             which_one: names_an_item.then(|| which_one(proposals)).flatten(),
-            note: proposed.one().and_then(why_not),
+            note: match proposed.one() {
+                Some(chosen) => why_not(chosen),
+                None => refused.as_ref().map(|it| words::sentence(&it.to_string())),
+            },
             hint: None,
         },
     }

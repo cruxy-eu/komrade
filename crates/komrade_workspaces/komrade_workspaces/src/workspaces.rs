@@ -615,15 +615,16 @@ pub enum EndWorkspaceError {
     },
     /// No worktree went. When nothing ended, it is as it was. Otherwise it is kept that it goes, and asking again goes
     /// on.
-    #[error("not everything that komrade runs in the workspace `{workspace}` ended: {error}")]
+    #[error("{}", still_runs(workspace, error))]
     Occupied {
         workspace: WorkspaceAddress,
         error: VacateError,
     },
     /// It did not end because of `error`, and the disk still says that it goes, or that its work may be lost.
     #[error(
-        "{error}. The next start of the daemon may go on with the end of the workspace `{workspace}`, and lose the \
-         work that was agreed to, because that could not be taken back: {reason}"
+        "{}. The next start of the daemon may go on with the end of the workspace `{workspace}`, and lose the work \
+         that was agreed to, because that could not be taken back: {reason}",
+        without_what_comes_next(error)
     )]
     NotTakenBack {
         workspace: WorkspaceAddress,
@@ -638,6 +639,21 @@ pub enum EndWorkspaceError {
         /// Every worktree that did not go, once they were to: that one, and those after it.
         left: Vec<PathBuf>,
     },
+}
+
+fn still_runs(workspace: &WorkspaceAddress, why: &impl fmt::Display) -> String {
+    format!("not everything that komrade runs in the workspace `{workspace}` ended: {why}")
+}
+
+/// What `error` says, but for the promise of [`VacateError::NotAllEnded`] that no work is lost at the next start.
+fn without_what_comes_next(error: &EndWorkspaceError) -> String {
+    match error {
+        EndWorkspaceError::Occupied {
+            workspace,
+            error: VacateError::NotAllEnded { reason },
+        } => still_runs(workspace, reason),
+        other => other.to_string(),
+    }
 }
 
 /// What a workspace has to give up to end.

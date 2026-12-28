@@ -12,8 +12,8 @@ use komrade_kernel::{
 use komrade_review_api::{ItemText, ReadItemText};
 use komrade_sessions_api::{AgentToStart, FirstMessage};
 use komrade_workspaces_api::{
-    AskForge, BranchesToStartFrom, ForgeItem, ListBranches, Placement, Proposal, ProposeWorkspace,
-    RepositoryBranches, StartOn, StartWorkspace, StartWorkspaceError,
+    AskForge, BranchesToStartFrom, ForgeItem, ListBranches, Placement, Proposal, Proposals,
+    ProposeWorkspace, RepositoryBranches, StartOn, StartWorkspace, StartWorkspaceError,
 };
 
 use crate::keys::{KEYS, SIDE_KEYS};
@@ -231,7 +231,7 @@ pub enum StartInput {
     /// The answer to [`StartEvent::ProposalsAsked`], or why there is none.
     Proposals {
         question: Question,
-        answer: Result<Vec<Proposal>, NoAnswer>,
+        answer: Result<Proposals, NoAnswer>,
     },
     /// The answer to [`StartEvent::ItemTextAsked`], or why there is none.
     ItemText {
@@ -429,8 +429,9 @@ enum ChosenBy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Proposed {
     of: ProposeWorkspace,
-    pub(crate) answer: Result<Vec<Proposal>, NoAnswer>,
-    /// Which one I am at. None until I choose, while several repositories have the number that I typed, or none has it.
+    pub(crate) answer: Result<Proposals, NoAnswer>,
+    /// Which one I am at. None until I choose, while several repositories have the number that I typed, or none has it,
+    /// and while my words themselves were refused.
     pub(crate) at: Option<usize>,
     chosen_by: ChosenBy,
     /// Which forges it was asked of: [`first_ask`] for words, until the forges were asked too.
@@ -439,17 +440,17 @@ pub(crate) struct Proposed {
 
 impl Proposed {
     pub(crate) fn count(&self) -> usize {
-        self.answer.as_ref().map_or(0, Vec::len)
+        self.answer.as_ref().map_or(0, |it| it.proposals.len())
     }
 
     /// The one that I am at.
     pub(crate) fn one(&self) -> Option<&Proposal> {
-        self.answer.as_ref().ok()?.get(self.at?)
+        self.answer.as_ref().ok()?.proposals.get(self.at?)
     }
 
     /// Why the number that I typed is no pull request and no issue, which is the first line then.
     pub(crate) fn none_found(&self) -> Option<&StartWorkspaceError> {
-        self.answer.as_ref().ok().and_then(|it| none_found(it))
+        none_found(&self.answer.as_ref().ok()?.proposals)
     }
 
     /// Whether the daemon said what my words are, or that they are nothing.
@@ -493,12 +494,13 @@ fn none_found(proposals: &[Proposal]) -> Option<&StartWorkspaceError> {
 /// The one of `proposals` to be at, and who chose it: where I was `before`, for as long as that is proposed, and for
 /// words only when I went there. Otherwise the first, unless
 /// they are what several repositories have under one number, or none has it, or that is an item which I named no number
-/// of.
+/// of, or all of them are only like words that were refused.
 fn at_first(
     of: &ProposeWorkspace,
-    proposals: &[Proposal],
+    answer: &Proposals,
     before: Option<&Proposed>,
 ) -> (Option<usize>, ChosenBy) {
+    let proposals = &answer.proposals;
     if none_found(proposals).is_some() {
         // Another name or base makes the same line another one.
         let i_took_it = before.filter(|it| it.none_found().is_some() && it.of.input == of.input);
@@ -518,7 +520,7 @@ fn at_first(
         true => proposals.len() > 1 && proposals.iter().all(|it| it.item().is_some()),
         false => proposals.first().is_some_and(|it| it.item().is_some()),
     };
-    let first = (!is_mine_to_choose).then_some(0);
+    let first = (!is_mine_to_choose && answer.refused.is_none()).then_some(0);
     stays.unwrap_or((first, ChosenBy::Default))
 }
 
@@ -925,7 +927,7 @@ impl StartState {
         });
     }
 
-    fn take_proposals(&mut self, question: Question, answer: Result<Vec<Proposal>, NoAnswer>) {
+    fn take_proposals(&mut self, question: Question, answer: Result<Proposals, NoAnswer>) {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -956,10 +958,10 @@ impl StartState {
             && before.is_said()
         {
             // The forges add to what was known. A line that I went to stays, also when theirs take its place.
-            let is_mine = |proposals: &Vec<Proposal>| {
+            let is_mine = |answer: &Proposals| {
                 before
                     .mine()
-                    .is_none_or(|mine| proposals.iter().any(|it| is_same(it, mine)))
+                    .is_none_or(|mine| answer.proposals.iter().any(|it| is_same(it, mine)))
             };
             if !answer.as_ref().is_ok_and(is_mine) {
                 before.asked = asks;
@@ -968,7 +970,7 @@ impl StartState {
         }
         let before = dialog.proposed.take();
         let (at, chosen_by) = match &answer {
-            Ok(proposals) => at_first(&of, proposals, before.as_ref()),
+            Ok(answer) => at_first(&of, answer, before.as_ref()),
             Err(_) => (None, ChosenBy::Default),
         };
         dialog.proposed = Some(Proposed {
@@ -1269,6 +1271,7 @@ impl StartState {
             }
             StartCommand::Type { field, text } => {
                 if let Some(form) = &mut dialog.form {
+                    let was_empty = form.input.trim().is_empty();
                     let typed = match field {
                         Field::Name => &mut form.name,
                         Field::Branch => &mut form.branch,
@@ -1277,6 +1280,10 @@ impl StartState {
                     if *typed != text {
                         *typed = text;
                         dialog.problem = None;
+                    }
+                    // An emptied field is a fresh start: what I went to was about other words.
+                    if !was_empty && form.input.trim().is_empty() {
+                        dialog.proposed = None;
                     }
                 }
             }
