@@ -536,6 +536,8 @@ impl ChangeState {
         }
         self.went_by = by;
         if subject == self.subject {
+            // What was in sight while I only passed the row is read once I chose it.
+            self.come_in_sight();
             return;
         }
         // A row opens on its first file, at the start of its lines.

@@ -1746,6 +1746,28 @@ fn a_repository_that_is_whole_in_sight_is_read_once_in_a_workspace_that_i_select
     assert_eq!(command(&mut change, in_sight), []);
 }
 
+#[test]
+fn what_was_in_sight_while_i_only_passed_a_workspace_is_read_once_i_chose_it() {
+    let mut change = ChangeState::with_options(every_file());
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    let passes = change.handle(ChangeInput::Show {
+        subject: at_repository("gizmos"),
+        by: SelectedBy::Itself,
+    });
+    let changes = vec![change_in("gizmos"), change_in("widgets")];
+    let in_sight = command(&mut change, ChangeCommand::WholeInSight { changes });
+    assert_eq!(read_in(&passes), []);
+    assert_eq!(read_in(&in_sight), []);
+
+    let chosen = show(&mut change, at_repository("gizmos"));
+
+    assert_eq!(
+        read_in(&chosen),
+        [change_in("gizmos"), change_in("widgets")]
+    );
+}
+
 /// The workspace of `changes`, at `at`.
 fn workspace_of(changes: &[&str], at: Option<&str>) -> Subject {
     Subject::Changes {

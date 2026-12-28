@@ -13,8 +13,9 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
-    PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refusal, RowId, SelectedBy, SessionName,
-    ShellCommand, ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts, Zoom,
+    PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal, RowId, SelectedBy,
+    SessionName, ShellCommand, ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts,
+    Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -1932,6 +1933,80 @@ fn groups(hq: &Hq) -> Vec<&str> {
 fn factory(hq: &Hq) -> Option<String> {
     let switch = hq.view().switch.expect("there are two factories");
     switch.chosen.map(|it| it.to_string())
+}
+
+/// The fixtures with Changes in front of their first workspace, which I read and left for the next one. New commits came
+/// since. Hands out the change, and the row of that workspace.
+fn left_with_new_commits(beside_its_session: bool) -> (Hq, ChangeRef, RowId) {
+    let mut hq = over_the_fixtures();
+    let row = open(&hq);
+    let selected = hq.view().streams.first().map(|(change, _)| change.clone());
+    let change = selected.expect("the selected row names a change");
+    open_changes(&mut hq);
+    if beside_its_session {
+        press(&mut hq, "cmd-shift-right");
+    }
+    pass(&mut hq, InboxCommand::NextWorkspace, morning());
+    assert_ne!(open(&hq), row);
+    let commit = "3333333333333333333333333333333333333333";
+    let message = unread_at(commit, commit);
+    let pushed = Input::Change {
+        change: change.clone(),
+        message,
+    };
+    hq.handle(pushed, morning());
+    (hq, change, row)
+}
+
+fn pass(hq: &mut Hq, command: InboxCommand, now: Timestamp) -> Vec<Effect> {
+    hq.handle(Input::Command(Command::Inbox(command)), now)
+}
+
+fn reads(effects: &[Effect], change: &ChangeRef) -> bool {
+    let is_it =
+        |effect: &Effect| matches!(effect, Effect::MarkRead { change: read, .. } if read == change);
+    effects.iter().any(is_it)
+}
+
+#[test]
+fn passing_a_workspace_whose_changes_are_in_sight_reads_nothing_until_the_selection_rests_there() {
+    let (mut hq, change, row) = left_with_new_commits(false);
+    let soon = morning() + RESTS_AFTER / 2;
+
+    let comes = pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    assert_eq!(open(&hq), row);
+    assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
+    assert!(!reads(&comes, &change));
+    let leaves = pass(&mut hq, InboxCommand::NextWorkspace, soon);
+    assert!(!reads(&leaves, &change));
+    let later = hq.handle(Input::TimePassed, soon + RESTS_AFTER);
+    assert!(!reads(&later, &change), "I only passed it");
+
+    let back = noon();
+    pass(&mut hq, InboxCommand::PreviousWorkspace, back);
+    let early = hq.handle(Input::TimePassed, back + RESTS_AFTER / 2);
+    assert!(!reads(&early, &change));
+    let rested = hq.handle(Input::TimePassed, back + RESTS_AFTER);
+    assert!(reads(&rested, &change));
+}
+
+#[test]
+fn going_into_a_workspace_that_i_was_passing_reads_its_changes_at_once() {
+    for key in ["enter", "t"] {
+        let (mut hq, change, _) = left_with_new_commits(true);
+        pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+        assert!(reads(&press(&mut hq, key), &change), "{key}");
+    }
+    let (mut hq, change, row) = left_with_new_commits(true);
+    pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    let click = InboxCommand::SelectRow { row };
+    assert!(reads(&pass(&mut hq, click, morning()), &change), "a click");
+
+    let (mut hq, change, _) = left_with_new_commits(false);
+    pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    let covered = press(&mut hq, "t");
+    assert_eq!(hq.focus(), Focus::Session);
+    assert!(!reads(&covered, &change), "its session is in front of them");
 }
 
 #[test]

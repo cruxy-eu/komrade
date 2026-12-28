@@ -73,8 +73,9 @@ pub use palette::{
 pub use panes::{PaneId, PanePlace, Room, Way};
 pub use shell::{
     Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR,
-    REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts,
+    REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refreshing, Refusal, Screen, SelectedBy, Shell,
+    ShellCommand, ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp,
+    UnreadCounts,
 };
 pub use tabs::{
     Failure, OpenWorkspace, PaneView, SessionName, ShellStart, StartId, Tab, TabCommand, TabView,

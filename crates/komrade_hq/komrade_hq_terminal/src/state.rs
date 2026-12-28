@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use komrade_hq_shell::{Timestamp, Zoom};
+use komrade_hq_shell::{RESTS_AFTER, Timestamp, Zoom};
 use komrade_kernel::SessionId;
 
 use crate::colour::Palette;
@@ -159,7 +159,7 @@ impl Default for TerminalConfig {
     fn default() -> Self {
         Self {
             palette: Palette::default(),
-            attach_after: Duration::from_millis(250),
+            attach_after: RESTS_AFTER,
             option_key: OptionKey::default(),
             zoom: Zoom::default(),
         }

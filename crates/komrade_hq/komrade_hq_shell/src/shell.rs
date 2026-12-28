@@ -1,6 +1,7 @@
 //! The state of one window that no feature owns.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use komrade_kernel::SessionId;
 
@@ -86,13 +87,18 @@ pub enum UnreadCounts {
     Here,
 }
 
+/// How long the selection stays on a row that I came to with a key before I chose it, and not only passed it. The
+/// session in sight is attached to at that same moment.
+pub const RESTS_AFTER: Duration = Duration::from_millis(250);
+
 /// Who moved the selection to a row. Only what I select myself is opened, and opening a change reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedBy {
-    /// A key or a click of mine on the list.
+    /// I chose it: with a click, by going into it, or because the selection rested where my key brought it
+    /// ([`RESTS_AFTER`]).
     Me,
-    /// Nothing I selected in the list: the row that was selected is not drawn any more, a row came to name another
-    /// change, or a worktree that I chose to adopt is a workspace now.
+    /// Nothing I chose: I only pass it with the keys so far, the row that was selected is not drawn any more, a row came
+    /// to name another change, or a worktree that I chose to adopt is a workspace now.
     Itself,
 }
 

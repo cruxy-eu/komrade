@@ -423,6 +423,7 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 
 - **Passing through the list attaches to nothing.**
   *Assumed*: a session is attached to once it was in sight for a quarter of a second, `attach_after` of its configuration.
+  By that moment a workspace that I came to with the keys counts as chosen too, which is when [what it changes is read](#changes).
   tmux runs the hooks of my configuration for each attach, so there are as few as can be.
 - **A tab that is not in sight stays attached**, so it is there at once when I come back.
   Closing the tab lets go of its session.
@@ -475,6 +476,8 @@ Quietly behind the title it says who opened the pull request when I did not, and
 - **It reads commits.**
   An edit that is not committed is in no diff: see [where a diff comes from](changes.md#where-a-diff-comes-from).
 - **A change is marked read once Changes is in sight**: when I open its workspace with that tab in front of a pane, or go to the tab, and the [setting](#settings) says so.
+  Passing a workspace in the list with the keys reads nothing.
+  I chose it once the selection rests there, by the same moment as [attaching to its session](#terminal-panes), or before that when I go into it with `Enter`, `T` or a click.
   Working in a session of the workspace reads nothing, also not in the pane beside Changes.
   Of several repositories, the one I am at is read, and each other one when I come to it, or when the whole of what it changes is in sight at once.
   A repository that joins the workspace or leaves it changes nothing of that: the workspace that I chose stays chosen, and a repository that is selected by itself is not read.

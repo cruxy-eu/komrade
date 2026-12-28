@@ -11,8 +11,9 @@ use komrade_hq_inbox::{
     fixtures, words,
 };
 use komrade_hq_shell::{
-    ChangeRef, Focus, Mark, Offer, OpenWorkspace, Page, RowId, SelectedBy, SessionName, Symbol,
-    Then, Toast, ToastTone, UnreadCounts, WorkspaceKind, bound_to, command_for,
+    ChangeRef, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
+    SessionName, Symbol, Then, Toast, ToastTone, UnreadCounts, WorkspaceKind, bound_to,
+    command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -372,7 +373,7 @@ fn a_heading_that_i_select_leaves_the_tile_selected_and_says_nothing() {
     assert_eq!(selected(inbox.view()), Some("docs"));
 
     let first = command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(first, [selected_row("login", SelectedBy::Me)]);
+    assert_eq!(first, [selected_row("login", SelectedBy::Itself)]);
     assert_eq!(at_heading(inbox.view()), None);
 
     let releases = InboxCommand::SelectHeading {
@@ -423,7 +424,7 @@ fn collapsing_the_heading_over_the_selected_tile_keeps_it_selected_and_takes_the
 
     command(&mut inbox, InboxCommand::NextRow);
     let next = command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(next, [selected_row("notes", SelectedBy::Me)]);
+    assert_eq!(next, [selected_row("notes", SelectedBy::Itself)]);
 }
 
 #[test]
@@ -773,6 +774,40 @@ fn next_and_previous_move_through_every_heading_and_tile_and_stop_at_the_ends() 
         [InboxEvent::ShowSelected],
         "I may have scrolled away from the first line"
     );
+}
+
+#[test]
+fn a_row_that_a_key_came_to_is_the_one_i_chose_once_the_selection_rests_there_or_i_go_into_it() {
+    let rows = vec![row("one"), row("two"), row("three")];
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", rows)]);
+    let mut handle = |input: InboxInput, now: Timestamp| {
+        let events = inbox.handle(input, now);
+        (events, inbox.wakes_at())
+    };
+    let next = || InboxInput::Command(InboxCommand::NextRow);
+    let soon = morning() + RESTS_AFTER / 2;
+    let rested = soon + RESTS_AFTER;
+
+    let (events, wakes_at) = handle(next(), morning());
+    assert_eq!(events, [selected_row("two", SelectedBy::Itself)]);
+    assert_eq!(wakes_at, Some(morning() + RESTS_AFTER));
+    let (events, wakes_at) = handle(next(), soon);
+    assert_eq!(events, [selected_row("three", SelectedBy::Itself)]);
+    assert_eq!(wakes_at, Some(rested), "it starts again on each row");
+
+    let too_early = handle(InboxInput::TimePassed, morning() + RESTS_AFTER);
+    assert_eq!(too_early, (Vec::new(), Some(rested)));
+    let (events, _) = handle(next(), morning() + RESTS_AFTER);
+    assert_eq!(events, [InboxEvent::ShowSelected], "it is the last line");
+    let (events, wakes_at) = handle(InboxInput::TimePassed, rested);
+    assert_eq!(events, [selected_row("three", SelectedBy::Me)]);
+    assert_eq!(wakes_at, None);
+
+    let back = InboxInput::Command(InboxCommand::PreviousRow);
+    handle(back, rested);
+    let (events, wakes_at) = handle(InboxInput::KeysLeft, rested);
+    assert_eq!(events, [selected_row("two", SelectedBy::Me)]);
+    assert_eq!(wakes_at, None);
 }
 
 #[test]
@@ -1343,9 +1378,10 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
     assert_eq!(command(&mut inbox, select(LOGIN)), []);
     assert_eq!(
         command(&mut inbox, InboxCommand::NextRow),
-        [selected_row(STACKED_ON_LOGIN, SelectedBy::Me)]
+        [selected_row(STACKED_ON_LOGIN, SelectedBy::Itself)],
+        "a key may only pass it"
     );
-    assert_eq!(command(&mut inbox, InboxCommand::PreviousRow), [login()]);
+    assert_eq!(command(&mut inbox, select(LOGIN)), [login()]);
 }
 
 #[test]
@@ -2730,10 +2766,13 @@ fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
     ]);
 
     let to_links = command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(came_to(&to_links), Some((WIDGETS_OF_LINKS, SelectedBy::Me)));
+    assert_eq!(
+        came_to(&to_links),
+        Some((WIDGETS_OF_LINKS, SelectedBy::Itself))
+    );
     assert_eq!(selected(inbox.view()), Some("links"));
     let on = command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(came_to(&on), Some(("then", SelectedBy::Me)));
+    assert_eq!(came_to(&on), Some(("then", SelectedBy::Itself)));
 
     let mut read = with_links(vec![
         repository_of_links("notes", None, READ),
@@ -2743,7 +2782,7 @@ fn the_keys_go_from_tile_to_tile_and_a_tile_opens_at_what_is_unread_in_it() {
     let to_links = command(&mut read, InboxCommand::NextRow);
     assert_eq!(
         came_to(&to_links),
-        Some((GIZMOS_OF_LINKS, SelectedBy::Me)),
+        Some((GIZMOS_OF_LINKS, SelectedBy::Itself)),
         "its first pull request"
     );
 }
