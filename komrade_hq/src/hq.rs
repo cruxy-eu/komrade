@@ -757,7 +757,9 @@ impl Hq {
                 let shell = Routed::Shell(ShellInput::TimePassed);
                 let terminals = self.terminal_wakes_at.take_if(|at| now >= *at);
                 let woke = terminals.map(|_| Routed::Terminal(TerminalInput::Woke));
-                [shell].into_iter().chain(woke).collect()
+                let settles = self.inbox.wakes_at().is_some_and(|at| now >= at);
+                let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
+                [shell].into_iter().chain(woke).chain(settled).collect()
             }
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
@@ -922,14 +924,19 @@ impl Hq {
         }
     }
 
-    /// Tells the shell what the main area is about, when that is something else now.
+    /// Tells the shell what the main area is about and where each session is, when that is something else now.
     fn open_the_main_area(&mut self, now: Timestamp, effects: &mut Vec<Effect>) -> Vec<Event> {
-        let main = self.inbox.view().main.as_ref();
-        if main == self.shell.tabs().open {
+        let view = self.inbox.view();
+        let is_known = view.main.as_ref() == self.shell.tabs().open
+            && view.sessions_at == *self.shell.sessions_at();
+        if is_known {
             return Vec::new();
         }
-        let main = main.cloned();
-        self.take(Routed::Shell(ShellInput::Opened(main)), now, effects)
+        let opened = ShellInput::Opened {
+            open: view.main.clone(),
+            sessions_at: view.sessions_at.clone(),
+        };
+        self.take(Routed::Shell(opened), now, effects)
     }
 
     /// Tells the terminals who has the keys, when that is another than they were last told.
@@ -1056,8 +1063,18 @@ impl Hq {
             self.shell.wakes_at(),
             self.opening.wakes_at(),
             self.terminal_wakes_at,
+            self.inbox.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
+    }
+
+    /// Whether the window may show something else once it took `input` in. What a session writes behind the tab in front
+    /// changes nothing in sight.
+    pub fn is_in_sight(&self, input: &Input) -> bool {
+        match input {
+            Input::Terminal(TerminalInput::Stream { attach, .. }) => self.terminal.shows(*attach),
+            _ => true,
+        }
     }
 
     /// What a refresh that I asked for waits for at `now`, in words, or nothing when none waits or no source is asked.

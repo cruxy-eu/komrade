@@ -21,6 +21,7 @@ use komrade_hq_terminal::{
     AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, TerminalView, WhenDown,
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
+use komrade_review_client::{Attachment, Row, SourceStatus};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -656,6 +657,109 @@ fn t_goes_into_the_session_and_closing_its_tab_lets_go_of_the_terminal() {
     assert_ne!(attached(&mut hq, &session), attach);
 }
 
+/// The fixtures, in which the workspace that is selected has this session too.
+fn with_another_session(id: &SessionId) -> komrade_hq_inbox::InboxMessage {
+    fn row_with<'a>(rows: &'a mut [Row], session: &SessionId) -> Option<&'a mut Row> {
+        rows.iter_mut().find_map(|row| {
+            let has_it = row.attachments.iter().any(|it| match it {
+                Attachment::Session { id, .. } => id == session,
+                _ => false,
+            });
+            match has_it {
+                true => Some(row),
+                false => row_with(&mut row.children, session),
+            }
+        })
+    }
+    let StreamMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+        panic!("the fixtures are a snapshot");
+    };
+    let mut groups = snapshot.state.groups.iter_mut();
+    let row = groups
+        .find_map(|group| row_with(&mut group.rows, &first_session()))
+        .expect("a workspace has the session");
+    row.attachments.push(Attachment::Session {
+        id: id.clone(),
+        name: Some("another".to_owned()),
+    });
+    StreamMessage::Snapshot(snapshot)
+}
+
+fn says(attach: AttachId, said: StreamSaid) -> Input {
+    Input::Terminal(TerminalInput::Stream { attach, said })
+}
+
+/// Types `text`, and returns where it goes.
+fn typed_to(hq: &mut Hq, text: &str) -> Option<AttachId> {
+    let text = text.to_owned();
+    let effects = hq.handle(Input::Terminal(TerminalInput::Typed { text }), morning());
+    match effects.as_slice() {
+        [] => None,
+        [Effect::Write { attach, .. }] => Some(*attach),
+        other => panic!("what I type is written, and not {other:?}"),
+    }
+}
+
+#[test]
+fn what_i_type_right_after_going_to_another_session_goes_there_and_only_that_one_is_in_sight() {
+    let another = SessionId::from("b2c3d4e5");
+    let mut hq = Hq::new();
+    hq.handle(Input::Review(with_another_session(&another)), morning());
+    has_room(&mut hq);
+    let first = attached(&mut hq, &first_session());
+    hq.handle(says(first, StreamSaid::Opened), morning());
+
+    press(&mut hq, "cmd-2");
+    assert_eq!(typed_to(&mut hq, "a"), None, "it is not attached to yet");
+    let second = attached(&mut hq, &another);
+    hq.handle(says(second, StreamSaid::Opened), morning());
+    assert_eq!(typed_to(&mut hq, "b"), Some(second));
+    press(&mut hq, "cmd-1");
+    assert_eq!(typed_to(&mut hq, "c"), Some(first));
+    press(&mut hq, "cmd-2");
+    assert_eq!(typed_to(&mut hq, "d"), Some(second));
+
+    let writes = |attach| says(attach, StreamSaid::Bytes(b"$ ".to_vec()));
+    assert!(hq.is_in_sight(&writes(second)));
+    assert!(!hq.is_in_sight(&writes(first)));
+    open_changes(&mut hq);
+    assert!(!hq.is_in_sight(&writes(second)));
+}
+
+#[test]
+fn a_daemon_that_starts_again_leaves_the_keys_in_the_session() {
+    let mut hq = over_the_fixtures();
+    has_room(&mut hq);
+    let attach = attached(&mut hq, &first_session());
+    hq.handle(says(attach, StreamSaid::Opened), morning());
+    press(&mut hq, "t");
+    let StreamMessage::Snapshot(fixture) = fixtures::snapshot() else {
+        panic!("the fixtures are a snapshot");
+    };
+    let another_run = RunId::from_random_bits(7);
+    let mut without_rows = Snapshot {
+        run: another_run,
+        ..fixture.clone()
+    };
+    without_rows.state.groups.clear();
+    for source in &mut without_rows.state.sources {
+        source.status = SourceStatus::Waiting;
+    }
+    let with_rows = Snapshot {
+        run: another_run,
+        ..fixture
+    };
+
+    for snapshot in [without_rows, with_rows] {
+        let effects = hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), noon());
+        let lets_go = |effect: &Effect| matches!(effect, Effect::Detach { .. });
+        assert!(!effects.iter().any(lets_go));
+        assert_eq!(hq.focus(), Focus::Session);
+        assert_eq!(hq.command_for("j"), None, "it is the session's");
+        assert_eq!(typed_to(&mut hq, "j"), Some(attach));
+    }
+}
+
 #[test]
 fn a_session_opens_in_my_terminal_when_i_ask_for_that() {
     let mut hq = over_the_fixtures();
@@ -1097,6 +1201,34 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_open_its_
     );
     assert_eq!(again, [], "an opening reads a change once");
     assert_eq!(said_again, []);
+}
+
+#[test]
+fn an_unread_change_behind_another_window_is_marked_read_once_the_window_is_back() {
+    const PUSHED: &str = "1111111111111111111111111111111111111111";
+    let mut hq = over_the_fixtures();
+    let selected = hq.view().streams.first().map(|(change, _)| change.clone());
+    let change = selected.expect("the selected row names a change");
+    let message = unread_at(PUSHED, PUSHED);
+    hq.handle(
+        Input::Change {
+            change: change.clone(),
+            message,
+        },
+        morning(),
+    );
+    let reads = |effects: Vec<Effect>| -> Vec<Effect> {
+        let read = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+        effects.into_iter().filter(read).collect()
+    };
+
+    hq.handle(Input::WindowLeft, morning());
+    let behind = open_changes(&mut hq);
+    let back = hq.handle(Input::WindowActivated, morning());
+
+    assert_eq!(reads(behind), []);
+    let head = PUSHED.to_owned();
+    assert_eq!(reads(back), [Effect::MarkRead { change, head }]);
 }
 
 #[test]

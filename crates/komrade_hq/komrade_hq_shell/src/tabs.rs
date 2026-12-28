@@ -80,7 +80,7 @@ pub enum TabsEvent {
         /// Whether I went to it, or it came there with its workspace or because the one before it is gone.
         by: SelectedBy,
     },
-    /// The tab of this session was closed, or the session is gone.
+    /// The tab of this session was closed, or no workspace has the session any more.
     SessionLeft(SessionId),
     /// The keys went from the list to the main area.
     KeysTaken,
@@ -130,8 +130,6 @@ pub(crate) enum KeysGo {
 struct Tabs {
     tabs: Vec<Tab>,
     front: Option<Tab>,
-    /// The sessions whose tab I closed. Any other one has a tab.
-    closed: BTreeSet<SessionId>,
 }
 
 impl Tabs {
@@ -148,32 +146,26 @@ impl Tabs {
         self.tabs.iter().position(|it| it == tab)
     }
 
-    /// Goes by the sessions that there are: one that is new has a tab, and one that is gone has none. Returns those
-    /// that are gone.
-    fn follow(&mut self, sessions: &[SessionName]) -> Vec<SessionId> {
-        let is_there = |id: &SessionId| sessions.iter().any(|it| it.id == *id);
-        self.closed.retain(is_there);
-        let gone: Vec<SessionId> = self
-            .tabs
-            .iter()
-            .filter_map(|tab| match tab {
-                Tab::Session(id) if !is_there(id) => Some(id.clone()),
-                Tab::Session(_) | Tab::Changes => None,
-            })
-            .collect();
-        for id in &gone {
-            self.remove(&Tab::Session(id.clone()));
+    /// Goes by the sessions that the workspace has: one that is new has a tab unless I `closed` it, and one that is not
+    /// there any more has none.
+    fn follow(&mut self, sessions: &[&SessionId], closed: &BTreeSet<SessionId>) {
+        let is_gone = |tab: &&Tab| match tab {
+            Tab::Session(id) => !sessions.contains(&id),
+            Tab::Changes => false,
+        };
+        let gone: Vec<Tab> = self.tabs.iter().filter(is_gone).cloned().collect();
+        for tab in &gone {
+            self.remove(tab);
         }
-        for session in sessions {
-            let tab = Tab::Session(session.id.clone());
-            if !self.closed.contains(&session.id) && self.place_of(&tab).is_none() {
+        for id in sessions {
+            let tab = Tab::Session((*id).clone());
+            if !closed.contains(*id) && self.place_of(&tab).is_none() {
                 self.tabs.push(tab);
             }
         }
         if self.front.is_none() {
             self.front = self.tabs.first().cloned();
         }
-        gone
     }
 
     /// Takes `tab` out. When it was in front, the one that comes to its place is, or the last one.
@@ -188,9 +180,6 @@ impl Tabs {
     }
 
     fn go_to(&mut self, tab: Tab) {
-        if let Tab::Session(id) = &tab {
-            self.closed.remove(id);
-        }
         if self.place_of(&tab).is_none() {
             self.tabs.push(tab.clone());
         }
@@ -210,19 +199,43 @@ impl Tabs {
 pub(crate) struct AllTabs {
     open: Option<OpenWorkspace>,
     of: BTreeMap<RowId, Tabs>,
+    /// The row that each session is at.
+    sessions_at: BTreeMap<SessionId, RowId>,
+    /// The sessions whose tab I closed, wherever they are. Any other one has a tab. One that ended stays here: no other
+    /// session has its ID, and one that is only missing for a moment is still closed when it is back.
+    closed: BTreeSet<SessionId>,
 }
 
 impl AllTabs {
-    /// The main area is about `open` from now on, or about nothing.
-    pub fn open(&mut self, open: Option<OpenWorkspace>) -> (Vec<TabsEvent>, KeysGo) {
+    /// The main area is about `open` from now on, or about nothing, and each session is at the row that `sessions_at`
+    /// says. The tabs of every workspace go by that, also of the ones that are not open.
+    pub fn open(
+        &mut self,
+        open: Option<OpenWorkspace>,
+        sessions_at: BTreeMap<SessionId, RowId>,
+    ) -> (Vec<TabsEvent>, KeysGo) {
         let before = self.in_front();
         self.open = open;
-        let mut events = Vec::new();
+        let were_at = std::mem::replace(&mut self.sessions_at, sessions_at);
+        let left = were_at
+            .into_keys()
+            .filter(|id| !self.sessions_at.contains_key(id));
+        let mut events: Vec<TabsEvent> = left.map(TabsEvent::SessionLeft).collect();
         if let Some(open) = &self.open {
             let tabs = self.of.entry(open.row.clone());
-            let tabs = tabs.or_insert_with(|| Tabs::of(open));
-            let gone = tabs.follow(&open.sessions);
-            events.extend(gone.into_iter().map(TabsEvent::SessionLeft));
+            tabs.or_insert_with(|| Tabs::of(open));
+        }
+        for (row, tabs) in &mut self.of {
+            // The open one has its sessions in the order of its card.
+            let open = self.open.as_ref().filter(|open| open.row == *row);
+            let sessions: Vec<&SessionId> = match open {
+                Some(open) => open.sessions.iter().map(|it| &it.id).collect(),
+                None => {
+                    let at = self.sessions_at.iter().filter(|(_, at)| *at == row);
+                    at.map(|(id, _)| id).collect()
+                }
+            };
+            tabs.follow(&sessions, &self.closed);
         }
         // What I type is never meant for a tab that came there by itself.
         let keys = match self.say_what_is_in_front(before, SelectedBy::Itself, &mut events) {
@@ -263,7 +276,7 @@ impl AllTabs {
                     None => KeysGo::ToTheList,
                 };
                 if let Tab::Session(id) = tab {
-                    tabs.closed.insert(id.clone());
+                    self.closed.insert(id.clone());
                     events.push(TabsEvent::SessionLeft(id));
                 }
                 self.say_what_is_in_front(before, SelectedBy::Me, &mut events);
@@ -278,7 +291,10 @@ impl AllTabs {
         let Some(tab) = goes_to else {
             return (events, KeysGo::Nowhere);
         };
-        tabs.go_to(tab);
+        tabs.go_to(tab.clone());
+        if let Tab::Session(id) = &tab {
+            self.closed.remove(id);
+        }
         self.say_what_is_in_front(before, SelectedBy::Me, &mut events);
         (events, KeysGo::ToTheTab)
     }
@@ -326,6 +342,10 @@ impl AllTabs {
             Some(Tab::Session(id)) => Some(id.clone()),
             Some(Tab::Changes) | None => open.sessions.first().map(|it| it.id.clone()),
         }
+    }
+
+    pub fn sessions_at(&self) -> &BTreeMap<SessionId, RowId> {
+        &self.sessions_at
     }
 
     pub fn has_changes(&self) -> bool {

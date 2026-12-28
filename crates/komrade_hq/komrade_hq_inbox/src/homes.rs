@@ -1,0 +1,154 @@
+//! Which row each session is at, and when something that left the inbox is gone.
+//!
+//! What leaves the inbox may only be on its way. Each group is a message of its own, so a row that goes to another one
+//! may be gone before it is there, and a daemon that just started says its rows one source after the other. So a
+//! session is at its row until it ended, is at another one, or is at none for a while.
+
+use std::collections::{BTreeMap, HashSet};
+
+use chrono::TimeDelta;
+use komrade_hq_shell::{RowId, SessionName, Timestamp};
+use komrade_kernel::SessionId;
+use komrade_review_api::{Inbox, Source, SourceStatus};
+
+use crate::arrange::{self, Attached, Sessions};
+use crate::asked::GITHUB;
+use crate::view::tile_session;
+
+/// How long after something left the inbox it is gone.
+const GONE_AFTER: TimeDelta = TimeDelta::milliseconds(500);
+
+/// How long the rows of a daemon that just started may still be others: it may state its checkouts before it knows which
+/// of them are workspaces.
+const RESTARTS_WITHIN: TimeDelta = TimeDelta::seconds(5);
+
+/// Whether the rows of the inbox are the ones there are, or a daemon is still on its way to say them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Settling {
+    /// A source of rows said nothing yet.
+    is_waited_for: bool,
+    /// Nothing that left is gone before this moment.
+    until: Timestamp,
+}
+
+impl Settling {
+    /// The daemon started again, and says its rows anew.
+    pub fn restarted(&mut self, now: Timestamp) {
+        self.until = now + RESTARTS_WITHIN;
+    }
+
+    /// The sources of the inbox are `sources` now. The rows of one come a moment after it says that it has them.
+    pub fn hear(&mut self, sources: &[Source], now: Timestamp) {
+        let was_waited_for = self.is_waited_for;
+        self.is_waited_for = sources
+            .iter()
+            .any(|source| source.id != GITHUB && source.status == SourceStatus::Waiting);
+        if was_waited_for || self.is_waited_for {
+            self.until = self.until.max(now + GONE_AFTER);
+        }
+    }
+
+    pub fn is_settled(&self, now: Timestamp) -> bool {
+        !self.is_waited_for && now >= self.until
+    }
+
+    /// When something that left at `left` is gone, or none while a source is waited for.
+    pub fn gone_at(&self, left: Timestamp) -> Option<Timestamp> {
+        (!self.is_waited_for).then(|| self.until.max(left + GONE_AFTER))
+    }
+
+    pub fn is_gone(&self, left: Timestamp, now: Timestamp) -> bool {
+        self.gone_at(left).is_some_and(|at| now >= at)
+    }
+}
+
+/// Where one session is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Home {
+    row: RowId,
+    name: String,
+    /// Since when that row does not name it, while it does not.
+    missing_since: Option<Timestamp>,
+}
+
+/// The row of each session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Homes {
+    of: BTreeMap<SessionId, Home>,
+}
+
+impl Homes {
+    /// Goes by the rows of `inbox`. `said` is what was last said of the sessions, and `is_said` whether somebody says
+    /// it still: one that is not among them has ended.
+    pub fn follow(
+        &mut self,
+        inbox: &Inbox,
+        said: &Sessions,
+        is_said: bool,
+        settling: &Settling,
+        now: Timestamp,
+    ) {
+        let mut rows = HashSet::new();
+        let mut named: BTreeMap<&SessionId, Home> = BTreeMap::new();
+        for row in arrange::every_row(inbox) {
+            rows.insert(row.id.as_str());
+            for (id, terminal) in row.sessions() {
+                named.entry(id).or_insert_with(|| Home {
+                    row: RowId::new(&row.id),
+                    name: tile_session(row, id, terminal, said.get(id)).name,
+                    missing_since: None,
+                });
+            }
+        }
+        self.of.retain(|id, home| match named.remove(id) {
+            // It is at another row while its own is still on its way.
+            Some(other)
+                if other.row != home.row
+                    && !settling.is_settled(now)
+                    && !rows.contains(home.row.as_str()) =>
+            {
+                home.missing_since.get_or_insert(now);
+                true
+            }
+            Some(there) => {
+                *home = there;
+                true
+            }
+            None if is_said && !said.contains_key(id) => false,
+            None => {
+                let since = *home.missing_since.get_or_insert(now);
+                !settling.is_gone(since, now)
+            }
+        });
+        for (id, home) in named {
+            self.of.insert(id.clone(), home);
+        }
+    }
+
+    /// When a session that is at no row is gone, for the first of them.
+    pub fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
+        let missing = self.of.values().filter_map(|home| home.missing_since);
+        missing.filter_map(|since| settling.gone_at(since)).min()
+    }
+
+    /// The sessions at `row`: those that it `lists`, in their order, and the ones that are missing there for a moment.
+    pub fn at(&self, row: &RowId, lists: &[SessionName]) -> Vec<SessionName> {
+        let named = |id: &SessionId| {
+            let home = self.of.get(id).filter(|home| home.row == *row)?;
+            Some(SessionName {
+                id: id.clone(),
+                name: home.name.clone(),
+            })
+        };
+        let is_listed = |id: &SessionId| lists.iter().any(|it| it.id == *id);
+        let missing = self.of.keys().filter(|id| !is_listed(id));
+        let listed = lists.iter().map(|it| &it.id);
+        listed.chain(missing).filter_map(named).collect()
+    }
+
+    pub fn rows(&self) -> BTreeMap<SessionId, RowId> {
+        let rows = self.of.iter();
+        rows.map(|(id, home)| (id.clone(), home.row.clone()))
+            .collect()
+    }
+}

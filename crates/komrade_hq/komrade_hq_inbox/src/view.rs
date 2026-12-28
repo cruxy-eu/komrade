@@ -22,8 +22,11 @@ use crate::words;
 /// The list as the window shows it, and what it says of the selected row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InboxView {
-    /// What the main area is about: the selected tile, with its sessions.
+    /// What the main area is about: the selected tile, with its sessions. One that left the inbox by itself is so for
+    /// a moment more, because it may be on its way back.
     pub main: Option<OpenWorkspace>,
+    /// The row that each session is at, also of the ones that are not listed.
+    pub sessions_at: BTreeMap<SessionId, RowId>,
     /// How many repositories the selected tile has to go through. One that is the row of the one it has counts none.
     pub repositories: usize,
     pub filter: Filter,
@@ -324,6 +327,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let open = open.filter(|tile| !tiles::has_no_workspace(tile.row));
     let view = InboxView {
         main: selected.as_ref().map(|it| main(&it.tile, listing.sessions)),
+        sessions_at: BTreeMap::new(),
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
         need_me: arranged.need_me,

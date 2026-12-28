@@ -51,6 +51,7 @@ mod arrange;
 mod asked;
 mod commands;
 pub mod fixtures;
+mod homes;
 mod offers;
 mod state;
 mod tiles;

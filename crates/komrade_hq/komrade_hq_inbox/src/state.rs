@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, Focus, Offer, Page, RowId, SelectedBy, Timestamp, Toast, ToastSubject, UnreadCounts,
-    offered,
+    ChangeRef, Focus, Offer, OpenWorkspace, Page, RowId, SelectedBy, Timestamp, Toast,
+    ToastSubject, UnreadCounts, offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
@@ -23,6 +23,7 @@ use crate::arrange::{
 };
 use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
+use crate::homes::{Homes, Settling};
 use crate::offers;
 use crate::tiles;
 use crate::view::{self, GroupView, HeadingView, InboxView, LineView};
@@ -61,6 +62,8 @@ pub enum InboxInput {
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
     CameTo { change: ChangeRef },
+    /// The moment came that [`InboxState::wakes_at`] named.
+    TimePassed,
     /// The keys left the list for the main area: they are at no heading any more, and a search with no word ends.
     KeysLeft,
     /// List what is within this alone. When the selected tile is not, the selection goes to the first workspace that is.
@@ -261,6 +264,9 @@ pub struct InboxState {
     selected_by: SelectedBy,
     /// The row that I was on when it left the inbox, until I select another one.
     left: Option<Left>,
+    settling: Settling,
+    /// The row that each session is at.
+    homes: Homes,
     /// The heading that I selected, while the keys are at one. The selected tile stays the one the window shows.
     heading: Option<HeadingId>,
     within: Within,
@@ -306,6 +312,8 @@ impl InboxState {
             selected: None,
             selected_by: SelectedBy::Itself,
             left: None,
+            settling: Settling::default(),
+            homes: Homes::default(),
             heading: None,
             within: Within::default(),
             filter: Filter::default(),
@@ -334,6 +342,7 @@ impl InboxState {
                 | InboxInput::Adoption { .. }
                 | InboxInput::Addition { .. }
                 | InboxInput::SessionsEnded
+                | InboxInput::TimePassed
         ) {
             self.keeping_the_selection(|inbox| inbox.now = now);
         }
@@ -351,6 +360,7 @@ impl InboxState {
                 inbox.take_sessions(message);
             }),
             InboxInput::SessionsEnded => self.held_sessions = None,
+            InboxInput::TimePassed => {}
             InboxInput::CameTo { change } => {
                 if let Some(row) = view::repository_of_the_open_tile(self, &change) {
                     self.put_the_selection_at(Some(row));
@@ -399,8 +409,20 @@ impl InboxState {
             self.go_there(&row, &mut events);
         }
         self.leave_a_heading_that_is_gone();
+        self.homes.follow(
+            &self.inbox,
+            &self.sessions,
+            self.held_sessions.is_some(),
+            &self.settling,
+            now,
+        );
         let (view, mut selected) = view::of(self);
-        self.view = view;
+        let main = self.main_area(view.main.clone(), now);
+        self.view = InboxView {
+            main,
+            sessions_at: self.homes.rows(),
+            ..view
+        };
         // The selected row names another change, to which I did not go. What becomes of the others changes nothing.
         if let (Some(now), Some(before)) = (&mut selected, &self.said)
             && now.row == before.row
@@ -414,6 +436,35 @@ impl InboxState {
             events.push(InboxEvent::Selected(selected));
         }
         events
+    }
+
+    /// What the main area is about, when the selected tile is `selected`. While the one that I was on is not gone, it is
+    /// about that one: its terminal and the keys in it stay.
+    fn main_area(&self, selected: Option<OpenWorkspace>, now: Timestamp) -> Option<OpenWorkspace> {
+        let stays = self.awaited_main().filter(|_| {
+            let left = self.left.as_ref();
+            left.is_some_and(|left| !self.settling.is_gone(left.at, now))
+        });
+        stays.cloned().or(selected).map(|main| OpenWorkspace {
+            sessions: self.homes.at(&main.row, &main.sessions),
+            ..main
+        })
+    }
+
+    /// What the main area is about, when that left the inbox by itself.
+    fn awaited_main(&self) -> Option<&OpenWorkspace> {
+        self.left.as_ref()?;
+        let main = self.view.main.as_ref()?;
+        (!self.has(main.row.as_str())).then_some(main)
+    }
+
+    /// When the inbox has to be told that [time passed](InboxInput::TimePassed), if it has to.
+    pub fn wakes_at(&self) -> Option<Timestamp> {
+        let left = self.awaited_main().and(self.left.as_ref());
+        let main = left.and_then(|left| self.settling.gone_at(left.at));
+        main.into_iter()
+            .chain(self.homes.wakes_at(&self.settling))
+            .min()
     }
 
     /// Whom a refresh at `now` asks, or nothing when it asks no source.
@@ -653,6 +704,9 @@ impl InboxState {
     fn take(&mut self, message: InboxMessage) {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                if self.held.is_some_and(|held| held.run != snapshot.run) {
+                    self.settling.restarted(self.now);
+                }
                 self.inbox = snapshot.state;
                 self.held = Some(Held {
                     run: snapshot.run,
@@ -669,6 +723,7 @@ impl InboxState {
                 }
             }
         }
+        self.settling.hear(&self.inbox.sources, self.now);
         self.take_apart();
     }
 
@@ -1158,7 +1213,9 @@ impl InboxState {
             inbox.now = now;
             change(inbox);
         });
-        self.left.take_if(|it| now - it.at > COMES_BACK_WITHIN);
+        let is_settled = self.settling.is_settled(now);
+        self.left
+            .take_if(|it| is_settled && now - it.at > COMES_BACK_WITHIN);
         if let Some(row) = was.filter(|row| !self.has(row)) {
             // The one that took its place may be on its way too, and I was not on that one.
             self.left.get_or_insert(Left { row, at: now });

@@ -4,7 +4,7 @@ use komrade_hq_shell::Timestamp;
 use komrade_review_api::{ForgeError, Source, SourceStatus};
 
 /// What names GitHub among the sources.
-const GITHUB: &str = "github.com";
+pub(crate) const GITHUB: &str = "github.com";
 
 /// Whom a refresh asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

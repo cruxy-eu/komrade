@@ -2,9 +2,10 @@
 //! writes what I type there, and opens its stream again when that breaks off.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
-use backon::Retryable;
+use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder, Retryable};
 use exn::Exn;
 use futures::channel::mpsc as to_the_window;
 use komrade_hq_terminal::{AttachId, End, Size, SizeWeight, StreamSaid, TerminalInput, WhenDown};
@@ -12,15 +13,21 @@ use komrade_sessions_client::{
     Received, SessionId, SessionsClient, Sizing, StartTerminal, StartTerminalError,
     SubjectStreamError, TerminalEnd, TerminalReader, TerminalSize, TerminalView, TerminalWriter,
 };
-use tokio::sync::mpsc as from_the_window;
+use tokio::sync::{Semaphore, mpsc as from_the_window};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::follow::{Arrived, FollowConfiguration, not_answered};
+use crate::follow::{Arrived, Batch, FollowConfiguration, not_answered};
 use crate::hq::Input;
 
 /// What a terminal writes within this time reaches the window as one: it draws no more often.
 const FRAME: Duration = Duration::from_millis(8);
+
+/// A batch of what a terminal writes is about as large as this at most.
+const LARGEST_BATCH: usize = 64 * 1024;
+
+/// A stream that was open for this long did not break off at once: the next one is opened soon again.
+const STANDS_AFTER: Duration = Duration::from_secs(30);
 
 /// How long a terminal that the window let go of may take to write what I typed there last.
 const LETS_GO_WITHIN: Duration = Duration::from_secs(1);
@@ -134,6 +141,29 @@ enum Over {
     LetGo,
 }
 
+/// How long to wait before a stream that broke off is opened again. Each attach runs the hooks that I gave tmux, so the
+/// wait grows while the streams do not stay open.
+struct Reopening {
+    waits: ExponentialBuilder,
+    next: ExponentialBackoff,
+}
+
+impl Reopening {
+    fn new(waits: ExponentialBuilder) -> Self {
+        let next = waits.build();
+        Self { waits, next }
+    }
+
+    /// How long to wait after a stream that was open for `open_for`.
+    fn after(&mut self, open_for: Duration) -> Duration {
+        if open_for >= STANDS_AFTER {
+            self.next = self.waits.build();
+        }
+        // It has no end.
+        self.next.next().unwrap_or_default()
+    }
+}
+
 /// The task of one terminal.
 struct Following {
     attach: AttachId,
@@ -156,6 +186,7 @@ impl Following {
         {
             return self.say(StreamSaid::Ended(End::NotShown { reason }));
         }
+        let mut reopening = Reopening::new(self.configuration.waits());
         loop {
             let mut latest = view;
             let opened = tokio::select! {
@@ -179,6 +210,7 @@ impl Following {
             let is_another = latest != view;
             view = latest;
             self.say(StreamSaid::Opened);
+            let opened_at = Instant::now();
             let over = tokio::select! {
                 over = self.read(reader, first) => over,
                 over = write(writer, is_another.then_some(view), &mut asked, &mut latest) => over,
@@ -189,18 +221,25 @@ impl Following {
                 Over::Ended(end) => return self.say(StreamSaid::Ended(end)),
                 Over::BrokeOff { reason } => {
                     self.say(StreamSaid::Lost { reason });
-                    // One that opens and breaks off at once would be opened again without end.
-                    tokio::time::sleep(self.configuration.first_wait).await;
+                    let wait = tokio::time::sleep(reopening.after(opened_at.elapsed()));
+                    tokio::select! {
+                        biased;
+                        () = until_let_go(&mut asked, &mut view) => return,
+                        () = wait => {}
+                    }
                 }
             }
         }
     }
 
     fn say(&self, said: StreamSaid) {
-        let attach = self.attach;
-        let input = Input::Terminal(TerminalInput::Stream { attach, said });
         // A window that is gone needs no input.
-        let _ = self.arrived.unbounded_send((input, chrono::Utc::now()));
+        let _ = self.arrived.unbounded_send(self.arrives(said));
+    }
+
+    fn arrives(&self, said: StreamSaid) -> Arrived {
+        let attach = self.attach;
+        Arrived::now(Input::Terminal(TerminalInput::Stream { attach, said }))
     }
 
     /// Starts the terminal of the session again, or says why it does not run.
@@ -244,8 +283,9 @@ impl Following {
     }
 
     /// Hands on what the terminal writes, `first` first, until its stream is over. What comes within one [`FRAME`] is
-    /// handed on as one.
+    /// handed on as one. While the window has not taken one in, nothing more is read, so the session waits for it.
     async fn read(&self, mut reader: TerminalReader, first: Received<TerminalEnd>) -> Over {
+        let room = Arc::new(Semaphore::new(1));
         let mut waiting = Vec::new();
         let mut next_frame = Instant::now();
         let mut received: exn::Result<_, SubjectStreamError> = Ok(first);
@@ -253,19 +293,22 @@ impl Following {
             match received {
                 Ok(Received::Bytes(bytes)) => waiting.extend(bytes),
                 Ok(Received::Ended(end)) => {
-                    self.hand_on(&mut waiting);
+                    self.hand_on(&mut waiting, &room).await;
                     return Over::Ended(ended(end));
                 }
                 Err(error) => {
-                    self.hand_on(&mut waiting);
+                    self.hand_on(&mut waiting, &room).await;
                     return broke_off(&error);
                 }
+            }
+            if waiting.len() >= LARGEST_BATCH {
+                next_frame = Instant::now();
             }
             loop {
                 tokio::select! {
                     biased;
                     () = tokio::time::sleep_until(next_frame), if !waiting.is_empty() => {
-                        self.hand_on(&mut waiting);
+                        self.hand_on(&mut waiting, &room).await;
                         next_frame = Instant::now() + FRAME;
                     }
                     next = reader.next() => {
@@ -277,10 +320,18 @@ impl Following {
         }
     }
 
-    fn hand_on(&self, waiting: &mut Vec<u8>) {
-        if !waiting.is_empty() {
-            self.say(StreamSaid::Bytes(std::mem::take(waiting)));
+    /// Hands on what is `waiting`, once the window took in the batch before it, which gives its place in `room` back.
+    async fn hand_on(&self, waiting: &mut Vec<u8>, room: &Arc<Semaphore>) {
+        if waiting.is_empty() {
+            return;
         }
+        let permit = Arc::clone(room).acquire_owned().await;
+        let batch = permit.ok().map(|_permit| Batch { _permit });
+        let said = StreamSaid::Bytes(std::mem::take(waiting));
+        let _ = self.arrived.unbounded_send(Arrived {
+            batch,
+            ..self.arrives(said)
+        });
     }
 }
 
@@ -378,5 +429,21 @@ fn ended(end: TerminalEnd) -> End {
         TerminalEnd::SessionEnded => End::SessionEnded,
         TerminalEnd::Detached => End::Detached,
         TerminalEnd::NotShown { reason } => End::NotShown { reason },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_that_breaks_off_again_and_again_is_opened_ever_later_until_one_stays_open() {
+        let mut reopening = Reopening::new(FollowConfiguration::new("daemon.sock").waits());
+        let mut after = |open_for| reopening.after(open_for).as_millis();
+        let at_once = Duration::from_millis(20);
+        let waits: Vec<u128> = (0..6).map(|_| after(at_once)).collect();
+        assert_eq!(waits, [500, 1000, 2000, 4000, 5000, 5000]);
+        assert_eq!(after(STANDS_AFTER), 500);
+        assert_eq!(after(at_once), 1000);
     }
 }

@@ -1822,6 +1822,115 @@ fn the_main_area_is_about_the_selected_tile_with_its_sessions_by_name() {
     assert_eq!(named(None), Some(login("a1b2c3d4")));
 }
 
+/// The row that the main area is about, with the names of its sessions.
+fn main_area(inbox: &InboxState) -> Option<(&str, Vec<&str>)> {
+    let main = inbox.view().main.as_ref()?;
+    let sessions = main.sessions.iter().map(|it| it.name.as_str());
+    Some((main.row.as_str(), sessions.collect()))
+}
+
+fn a_session_of_login() -> Vec<Group> {
+    login_in_session(Attachment::Session {
+        id: SessionId::from("a1b2c3d4"),
+        name: Some("claude".to_owned()),
+    })
+}
+
+#[test]
+fn a_tile_that_leaves_by_itself_stays_in_the_main_area_for_a_moment() {
+    let mut inbox = holding(a_session_of_login());
+    let without = |inbox: &mut InboxState| {
+        let rest = group(WIDGETS_GROUP, "acme/widgets", vec![row(SCRATCH)]);
+        inbox.handle(
+            InboxInput::Review(group_changed(SECOND_REVISION, rest)),
+            morning(),
+        );
+    };
+    without(&mut inbox);
+    assert_eq!(selected(inbox.view()), Some(SCRATCH));
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec!["claude"])));
+    let gone_at = inbox.wakes_at().expect("it is gone some time");
+    inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+    assert_eq!(inbox.view().sessions_at, BTreeMap::new());
+    assert_eq!(inbox.wakes_at(), None);
+
+    // One that I chose is there at once.
+    let mut inbox = holding(a_session_of_login());
+    without(&mut inbox);
+    command(&mut inbox, select(SCRATCH));
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
+fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_its_rows() {
+    let from = |revision, status, groups| {
+        let mut snapshot = snapshot_of(another_run(), revision, groups);
+        snapshot.state.sources = vec![Source {
+            id: "sessions".to_owned(),
+            title: "Sessions".to_owned(),
+            status,
+        }];
+        InboxInput::Review(StreamMessage::Resync(snapshot))
+    };
+    let current = SourceStatus::Current { at: morning() };
+    let shown = Some((LOGIN, vec!["claude"]));
+    let mut inbox = holding(a_session_of_login());
+
+    inbox.handle(
+        from(FIRST_REVISION, SourceStatus::Waiting, Vec::new()),
+        morning(),
+    );
+    assert_eq!(selected(inbox.view()), None);
+    assert_eq!(main_area(&inbox), shown);
+    assert_eq!(inbox.wakes_at(), None, "it waits for the source");
+    let later = morning() + chrono::TimeDelta::seconds(30);
+    inbox.handle(InboxInput::TimePassed, later);
+    assert_eq!(main_area(&inbox), shown);
+
+    // The source says that it has them, and then what they are.
+    inbox.handle(from(SECOND_REVISION, current.clone(), Vec::new()), later);
+    assert_eq!(main_area(&inbox), shown);
+    inbox.handle(from(THIRD_REVISION, current, a_session_of_login()), later);
+    assert_eq!(selected(inbox.view()), Some(LOGIN));
+    assert_eq!(main_area(&inbox), shown);
+    assert_eq!(inbox.wakes_at(), None);
+}
+
+#[test]
+fn a_session_is_at_its_row_until_it_ended_or_is_named_by_none_for_a_moment() {
+    let said = |inbox: &mut InboxState, revision, said| {
+        inbox.handle(
+            InboxInput::Sessions(sessions(run(), revision, said)),
+            morning(),
+        );
+    };
+    let claude = || session("a1b2c3d4", "claude", None);
+    let unnamed = |inbox: &mut InboxState| {
+        let rows = vec![row(LOGIN), row(SCRATCH)];
+        let group = group(WIDGETS_GROUP, "acme/widgets", rows);
+        inbox.handle(
+            InboxInput::Review(group_changed(SECOND_REVISION, group)),
+            morning(),
+        );
+    };
+
+    let mut inbox = holding(a_session_of_login());
+    said(&mut inbox, FIRST_REVISION, vec![claude()]);
+    unnamed(&mut inbox);
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec!["claude"])));
+    let gone_at = inbox.wakes_at().expect("it is gone some time");
+    inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec![])));
+
+    let mut inbox = holding(a_session_of_login());
+    said(&mut inbox, FIRST_REVISION, vec![claude()]);
+    said(&mut inbox, SECOND_REVISION, Vec::new());
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec!["claude"])));
+    unnamed(&mut inbox);
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec![])), "it ended");
+}
+
 #[test]
 fn enter_goes_into_a_tile_and_the_main_area_has_the_keys_until_i_go_to_a_line() {
     let mut inbox = with_folders();

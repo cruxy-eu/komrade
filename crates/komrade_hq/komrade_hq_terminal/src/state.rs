@@ -582,6 +582,12 @@ impl TerminalState {
             .collect()
     }
 
+    /// Whether `attach` is the one of the terminal in front.
+    pub fn shows(&self, attach: AttachId) -> bool {
+        self.in_front()
+            .is_some_and(|terminal| terminal.attach == Some(attach))
+    }
+
     fn hear(&mut self, attach: AttachId, said: StreamSaid, now: Timestamp) -> Vec<TerminalEvent> {
         let mut terminals = self.terminals.values_mut();
         match terminals.find(|terminal| terminal.attach == Some(attach)) {

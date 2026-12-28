@@ -1,8 +1,12 @@
 //! The state of one window that no feature owns.
 
+use std::collections::BTreeMap;
+
+use komrade_kernel::SessionId;
+
 use crate::commands::{Group, KeyLine, Kind, Named, command_for};
 use crate::keymap::Focus;
-use crate::names::ChangeRef;
+use crate::names::{ChangeRef, RowId};
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
 use crate::tabs::{AllTabs, KeysGo, OpenWorkspace, Tab, TabCommand, TabsEvent, TabsView};
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
@@ -313,9 +317,12 @@ pub enum ShellInput {
     Focused(Focus),
     /// I went to a line of the list, which takes the keys out of the main area.
     WentToTheList,
-    /// The main area is about this from now on, or about nothing: the selection came to another tile, or that one has
-    /// other sessions.
-    Opened(Option<OpenWorkspace>),
+    /// The main area is about `open` from now on, or about nothing, and each session is at the row that `sessions_at`
+    /// says: the selection came to another tile, or a workspace has other sessions.
+    Opened {
+        open: Option<OpenWorkspace>,
+        sessions_at: BTreeMap<SessionId, RowId>,
+    },
     /// A feature opened its dialog, which has the keys until it closes.
     DialogOpened,
     /// The dialog closed.
@@ -456,8 +463,8 @@ impl Shell {
                 let done = self.tabs.run(command);
                 self.tell(done)
             }
-            ShellInput::Opened(open) => {
-                let done = self.tabs.open(open);
+            ShellInput::Opened { open, sessions_at } => {
+                let done = self.tabs.open(open, sessions_at);
                 self.tell(done)
             }
             ShellInput::WentToTheList => self.tell((Vec::new(), KeysGo::ToTheList)),
@@ -817,6 +824,11 @@ impl Shell {
     /// The tabs of the main area.
     pub fn tabs(&self) -> TabsView<'_> {
         self.tabs.view()
+    }
+
+    /// The row that each session is at, as the tabs were last told.
+    pub fn sessions_at(&self) -> &BTreeMap<SessionId, RowId> {
+        self.tabs.sessions_at()
     }
 
     /// The tab in front.

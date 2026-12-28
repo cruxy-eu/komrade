@@ -240,8 +240,8 @@ impl App {
     async fn until(&mut self, shown: impl Fn(&View<'_>) -> bool) -> View<'_> {
         let waiting = async {
             while !shown(&self.hq.view()) {
-                let (input, at) = self.inputs.next().await.expect("the tasks run");
-                self.take(input, at);
+                let arrived = self.inputs.next().await.expect("the tasks run");
+                self.take(arrived.input, arrived.at);
             }
         };
         tokio::time::timeout(PATIENCE, waiting)
@@ -942,6 +942,40 @@ async fn a_session_in_front_is_drawn_takes_what_i_type_and_is_let_go_of_with_its
     app.take(Input::Command(close), nine());
     assert_eq!(next(&mut did).await, Did::LetGo);
     assert_eq!(app.hq.view().tabs.front(), None);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_terminal_brings_its_next_batch_once_the_window_took_in_the_one_before() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let (mut app, _) = attached(&socket, &mut did).await;
+    // Other streams bring what they like meanwhile.
+    async fn batch(app: &mut App) -> Arrived {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if arrived.batch.is_some() {
+                return arrived;
+            }
+        }
+    }
+
+    types(&mut app, "one");
+    let first = tokio::time::timeout(PATIENCE, batch(&mut app)).await;
+    let first = first.expect("the session writes");
+    types(&mut app, "two");
+    let meanwhile = tokio::time::timeout(Duration::from_millis(100), batch(&mut app)).await;
+    assert!(meanwhile.is_err(), "the window still holds the first one");
+    // What I do does not wait for that.
+    let size = resize(&mut app, 100, 40);
+    assert_eq!(next(&mut did).await, Did::Resized(size));
+
+    app.take(first.input, first.at);
+    drop(first.batch);
+    app.until(shows("$ onetwo", Stand::Live)).await;
     server.stop().await;
 }
 

@@ -171,6 +171,8 @@ pub struct HqWindow {
     focus: FocusHandle,
     /// Whether the key whose press the window handles comes again because I hold it down.
     is_held: fn() -> bool,
+    /// Where the key that I pressed last went down.
+    pressed_in: Focus,
     /// How many columns of its font the code has room for, as the state was last told.
     columns: Option<u32>,
     /// How wide one column of the font of the code is, at the zoom I chose.
@@ -267,6 +269,7 @@ impl HqWindow {
             start,
             focus,
             is_held: native_key::is_held,
+            pressed_in: Focus::Commands,
             columns: None,
             pressed: Default::default(),
             column: px(0.),
@@ -316,10 +319,12 @@ impl HqWindow {
                 this.socket = Some(socket);
                 this.effects = Some(effects);
                 this._inputs = Some(cx.spawn_in(window, async move |this, cx| {
-                    while let Some((input, at)) = inputs.next().await {
+                    while let Some(Arrived { input, at, batch }) = inputs.next().await {
                         let taken = this.update_in(cx, |this, window, cx| {
                             this.arrive(input, at, window, cx);
                         });
+                        // The next batch of that terminal may come.
+                        drop(batch);
                         if taken.is_err() {
                             return;
                         }
@@ -376,6 +381,7 @@ impl HqWindow {
         let focus = self.hq.focus();
         let in_sight = self.inbox.in_sight(self.hq.view().inbox);
         let row = self.hq.view().palette.map(parts::selected_row);
+        let is_in_sight = self.hq.is_in_sight(&input);
         let effects = self.hq.handle(input, at);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
         // The lines above the one I am at came or went.
@@ -385,6 +391,9 @@ impl HqWindow {
             self.palette.show_the_selected(palette);
         }
         self.run_effects(effects, at, cx);
+        if is_in_sight {
+            cx.notify();
+        }
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
         if self.hq.focus() != focus || self.hq.view().start.is_some() {
             self.show(window, cx);
@@ -435,13 +444,16 @@ impl HqWindow {
                 },
             }
         }
-        cx.notify();
     }
 
     /// Hands the state what came of one of its effects.
     fn take_in(&mut self, answer: Input, at: Timestamp, cx: &mut Context<Self>) {
+        let is_in_sight = self.hq.is_in_sight(&answer);
         let effects = self.hq.handle(answer, at);
         self.run_effects(effects, at, cx);
+        if is_in_sight {
+            cx.notify();
+        }
     }
 
     /// Runs a command, and puts the keys, the search field, the list and the files where the state has them.
@@ -456,6 +468,7 @@ impl HqWindow {
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
         self.run_effects(effects, now, cx);
+        cx.notify();
         // The code is as wide as the window is, less the list and the file tree when they are shown, in its font at
         // its zoom.
         self.measure(window, cx);
@@ -534,6 +547,9 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !(self.is_held)() {
+            self.pressed_in = self.hq.focus();
+        }
         // A session has every key as I press it.
         if self.hq.focus() == Focus::Session {
             return false;
@@ -568,6 +584,19 @@ impl HqWindow {
             return true;
         }
         keystroke.key == "tab"
+    }
+
+    /// Whether what the terminal makes of a key is not for its session: I still hold the key that brought the keys there.
+    fn is_left_over(&mut self, input: &TerminalInput) -> bool {
+        if !matches!(input, TerminalInput::Key(_) | TerminalInput::Typed { .. }) {
+            return false;
+        }
+        let is_held = (self.is_held)();
+        if !is_held {
+            // An input method has a key before the window hears of it.
+            self.pressed_in = Focus::Session;
+        }
+        is_held && self.pressed_in != Focus::Session
     }
 
     /// Does what `key` does now. A key that nobody wants goes on to whoever is around the window.
@@ -728,7 +757,9 @@ impl Render for HqWindow {
             Rc::new(move |input, window, cx| {
                 // A window that is gone has no terminal.
                 let _ = this.update(cx, |this, cx| {
-                    this.arrive(Input::Terminal(input), Utc::now(), window, cx);
+                    if !this.is_left_over(&input) {
+                        this.arrive(Input::Terminal(input), Utc::now(), window, cx);
+                    }
                 });
             });
         let sides = self.sides(window);
@@ -1527,6 +1558,35 @@ mod tests {
 
         cx.simulate_keystrokes("cmd-l j");
         assert_ne!(inbox(&mut cx), before, "a key is a command again");
+    }
+
+    #[gpui::test]
+    fn the_key_that_brings_me_into_a_session_types_nothing_there_while_i_hold_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.executor().advance_clock(ATTACHES_IN);
+        cx.run_until_parked();
+
+        hold(&hq, "enter", &mut cx);
+        cx.update(|_, cx| assert_eq!(hq.read(cx).hq.focus(), Focus::Session));
+        cx.simulate_input("y");
+        assert_eq!(row_of_the_cursor(&hq, &mut cx), "> y");
+
+        cx.simulate_keystrokes("cmd-l t");
+        let text = "t".to_owned();
+        let typed = TerminalInput::Typed { text };
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, _| {
+                hq.is_held = || true;
+                assert!(hq.is_left_over(&typed), "I still hold the key");
+                hq.is_held = || false;
+                assert!(!hq.is_left_over(&typed), "I pressed it again");
+                hq.is_held = || true;
+                assert!(!hq.is_left_over(&typed), "it went down in the session");
+                hq.is_held = || false;
+            });
+        });
     }
 
     #[gpui::test]

@@ -38,8 +38,14 @@ fn told(shell: &mut Shell, input: ShellInput) -> Vec<TabsEvent> {
         .collect()
 }
 
+/// Opens `workspace`, which has these sessions now. Those of every other one stay where they are.
 fn open(shell: &mut Shell, workspace: OpenWorkspace) -> Vec<TabsEvent> {
-    told(shell, ShellInput::Opened(Some(workspace)))
+    let mut sessions_at = shell.sessions_at().clone();
+    sessions_at.retain(|_, row| *row != workspace.row);
+    let ids = workspace.sessions.iter().map(|it| it.id.clone());
+    sessions_at.extend(ids.map(|id| (id, workspace.row.clone())));
+    let open = Some(workspace);
+    told(shell, ShellInput::Opened { open, sessions_at })
 }
 
 fn run(shell: &mut Shell, command: TabCommand) -> Vec<TabsEvent> {
@@ -156,6 +162,45 @@ fn another_workspace_has_its_own_tabs_and_going_to_it_puts_the_keys_in_the_list(
 
     open(&mut shell, workspace("one", &["a", "b"]));
     assert_eq!(tabs(&shell), "the a [the b]");
+}
+
+#[test]
+fn a_session_that_goes_to_another_workspace_has_its_tab_there_and_leaves_with_the_last_one() {
+    let mut shell = Shell::new();
+    open(&mut shell, workspace("one", &["a", "b"]));
+    open(&mut shell, workspace("two", &["c"]));
+
+    // It comes to the open one, while the one it leaves is not open.
+    let events = open(&mut shell, workspace("two", &["c", "a"]));
+    assert_eq!(events, [], "nothing lets go of it");
+    assert_eq!(tabs(&shell), "[the c] the a");
+    let events = open(&mut shell, workspace("one", &["b"]));
+    let first = in_front("one", Some(session("b")), SelectedBy::Itself);
+    assert_eq!(events, [first]);
+    assert_eq!(tabs(&shell), "[the b]");
+
+    // The other one is gone, and I never open it again.
+    let at_one = [(SessionId::from("b"), RowId::new("one"))];
+    let events = told(
+        &mut shell,
+        ShellInput::Opened {
+            open: Some(workspace("one", &["b"])),
+            sessions_at: at_one.into(),
+        },
+    );
+    let left = |id| TabsEvent::SessionLeft(SessionId::from(id));
+    assert_eq!(events, [left("a"), left("c")]);
+}
+
+#[test]
+fn a_tab_that_i_closed_stays_closed_when_its_session_was_missing_for_a_while() {
+    let mut shell = Shell::new();
+    open(&mut shell, workspace("one", &["a", "b"]));
+    press(&mut shell, "t");
+    press(&mut shell, "cmd-w");
+    open(&mut shell, workspace("one", &["b"]));
+    open(&mut shell, workspace("one", &["a", "b"]));
+    assert_eq!(tabs(&shell), "[the b]");
 }
 
 #[test]

@@ -32,7 +32,7 @@ use komrade_sessions_client::{OpenTerminal, SessionsClient, TerminalOf};
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, WorkspacesClient,
 };
-use tokio::sync::mpsc as from_the_window;
+use tokio::sync::{OwnedSemaphorePermit, mpsc as from_the_window};
 use tokio::task::JoinHandle;
 
 use crate::attached::Attached;
@@ -83,8 +83,33 @@ pub enum FollowError {
     Unavailable,
 }
 
-/// An input for the state, with the moment it arrived.
-pub type Arrived = (Input, Timestamp);
+/// An input for the state.
+#[derive(Debug)]
+pub struct Arrived {
+    pub input: Input,
+    /// The moment it arrived.
+    pub at: Timestamp,
+    /// What a terminal wrote comes in batches, and the next one of that terminal only once this one is dropped: a
+    /// session that writes faster than the window draws waits.
+    pub batch: Option<Batch>,
+}
+
+impl Arrived {
+    /// `input`, which arrives now.
+    pub(crate) fn now(input: Input) -> Self {
+        Self {
+            input,
+            at: chrono::Utc::now(),
+            batch: None,
+        }
+    }
+}
+
+/// Holds back the next batch of a terminal.
+#[derive(Debug)]
+pub struct Batch {
+    pub(crate) _permit: OwnedSemaphorePermit,
+}
 
 /// The window's end of the tasks: effects go in. They end when it is let go.
 #[derive(Debug, Clone)]
@@ -175,7 +200,7 @@ async fn serve(
         let arrived = arrived.clone();
         tokio::spawn(async move {
             let input = coming.await;
-            let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+            let _ = arrived.unbounded_send(Arrived::now(input));
         })
     };
     let mut proposing: Option<JoinHandle<()>> = None;
@@ -408,8 +433,8 @@ async fn serve(
                         tracing::warn!(%row, "adopting a worktree: {outcome:?}");
                     }
                     // A window that is gone needs no input.
-                    let _ = arrived
-                        .unbounded_send((Input::Adoption { row, outcome }, chrono::Utc::now()));
+                    let adoption = Input::Adoption { row, outcome };
+                    let _ = arrived.unbounded_send(Arrived::now(adoption));
                 });
             }
             Effect::AddRepository {
@@ -442,7 +467,7 @@ async fn serve(
                         outcome,
                     };
                     // A window that is gone needs no input.
-                    let _ = arrived.unbounded_send((addition, chrono::Utc::now()));
+                    let _ = arrived.unbounded_send(Arrived::now(addition));
                 });
             }
             Effect::OpenSession { session } => {
@@ -549,7 +574,7 @@ async fn follow_change(
     } = looked;
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+        let _ = arrived.unbounded_send(Arrived::now(input));
     };
     let refused = |error: &SubjectStreamError| Input::ChangeRefused {
         change: change.clone(),
@@ -635,7 +660,7 @@ async fn follow(
 ) {
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+        let _ = arrived.unbounded_send(Arrived::now(input));
     };
     let waits = configuration.waits();
     let opened = (|| open(&review, counts))
@@ -699,7 +724,7 @@ async fn follow_state<F: Feature, Opening>(
 {
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send((input, chrono::Utc::now()));
+        let _ = arrived.unbounded_send(Arrived::now(input));
     };
     let waits = configuration.waits();
     let opened = (|| async {

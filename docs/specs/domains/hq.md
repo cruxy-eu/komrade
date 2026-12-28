@@ -361,6 +361,10 @@ The main area is the open workspace, as tabs.
   A pull request with no workspace has Changes alone, and no session can start there.
 - **A session has a tab unless I closed it.**
   One that starts later gets its tab after the others, and takes neither the front nor the keys.
+  One that goes to another workspace has its tab there, and HQ stays attached to it.
+- *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
+  A daemon that starts again says its rows one source after the other, so nothing is gone while it has not said them, nor in the first five seconds of its run.
+  A session that ended is gone at once.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
@@ -423,7 +427,8 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
   With it off, a drag selects in HQ.
 - **What I type while a terminal is connecting is dropped**, and never typed later.
 - **A terminal that ended stays ended**, and its tab says why, until I run "Show the terminal again".
-  A stream that was lost is followed again by itself.
+  A stream that was lost is followed again by itself, ever later while it breaks off soon after it opened.
+- **A session that writes faster than HQ draws waits**, and what I type does not wait behind what it writes.
 
 ## Changes
 
@@ -727,14 +732,13 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 
 A card has a line for each session of its workspace.
 
-- **Today `T` opens the session of the selected card in my terminal.**
+- **A session runs in HQ.**
+  `T` goes to its [tab](#the-tabs-of-a-workspace).
+- **"Open in my terminal" shows it there**, from the palette and from the menu of a session.
   The app asks the [sessions](../architecture/control-plane.md#sessions) of the daemon to open it, and the daemon opens it as `komrade session open` does: the terminal that shows tmux switches to it, and `[terminal] focus` of my config brings that terminal to the front.
   A session whose tmux session is gone is started again in its worktree first.
 - **A card without a session opens nothing.**
 - **Opening is not undone**: it changes nothing that the app holds.
-- **A session runs in HQ.**
-  `T` goes to its [tab](#the-tabs-of-a-workspace).
-  "Open in my terminal" shows it there, from the palette and from the menu of a session.
 
 ## Panels
 
@@ -816,6 +820,7 @@ The bindings are fixed in the first version.
   `esc` and then the key is, in a program that waits for a key after `esc`.
 - **`⌘L` leaves a session**, and gives the keys to the list.
   `T`, `⏎` or a click goes into one.
+- **A key that brought me into a session types nothing there while I still hold it.**
 - **Nothing takes the keys by itself.**
   A session that starts to wait for me is seen in the list, and the keys stay where they are.
 - **A heading is selected only while the list has the keys.**
