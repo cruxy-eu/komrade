@@ -1263,6 +1263,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn every_quick_click_on_a_line_of_display_options_counts_but_not_the_one_that_opened_them(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        let changed_in = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.settings().display.changed_in)
+        };
+        let before = changed_in(&mut cx);
+        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_input("display options");
+        cx.run_until_parked();
+        let opens = cx.debug_bounds("Display options").expect("it is a line");
+        click(&mut cx, opens.center(), 1);
+        let line = cx.debug_bounds("Changed in").expect("it is a line");
+        click(&mut cx, line.center(), 2);
+        assert_eq!(changed_in(&mut cx), before, "it was for the line before");
+
+        let mut values = vec![before];
+        for click_count in 1..=3 {
+            click(&mut cx, line.center(), click_count);
+            values.push(changed_in(&mut cx));
+        }
+        for (at, value) in values.iter().enumerate() {
+            assert!(
+                !values[..at].contains(value),
+                "each click goes on: {values:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
     fn a_double_click_on_plain_shell_starts_one_that_comes_to_the_front(cx: &mut TestAppContext) {
         let (effects, mut asked) = Effects::held();
         let (_to_the_window, inputs) = futures::channel::mpsc::unbounded();

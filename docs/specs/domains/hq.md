@@ -360,6 +360,7 @@ The main area is the open workspace, as tabs.
 - **What the daemon refuses is said in a [toast](#toasts)**: a shell that does not start, a session that does not end, and one that does not open in my terminal.
   When the daemon gave no answer, the toast says that it is not known, and there is none when the list already shows how it went.
 - **The second click of a double click does nothing in a menu, in the dialog and on the buttons of a workspace with no tab**, because something else may be under the mouse by then.
+  A line of [Display options](#display-options) stays where it is, so there every click counts.
 - **Agents come with [step B1](../plan.md#b1-hooks-and-status)**, and moving a tab with [step H6](../plan.md#h6-panes).
   Until then no menu names them.
 - *Assumed*: **the tabs and the panes are kept for each workspace, by each HQ**, in a file of the app.

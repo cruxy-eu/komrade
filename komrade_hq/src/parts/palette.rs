@@ -3,15 +3,16 @@
 //!
 //! It draws a [`PaletteView`] and decides nothing: a key and a click run a command of the palette.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, Div, Entity, Focusable, Hsla, IntoElement, ScrollHandle,
-    ScrollStrategy, SharedString, Svg, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, App, AppContext, ClickEvent, Div, Entity, Focusable, Hsla, IntoElement,
+    ScrollHandle, ScrollStrategy, SharedString, Svg, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
 };
 use gpui_component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
-use komrade_hq_shell::{Mark, Offer, PaletteCommand, PaletteView, Symbol};
+use komrade_hq_shell::{Mark, Offer, PaletteCommand, PaletteView, Symbol, Then};
 use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
@@ -46,7 +47,11 @@ pub(crate) struct PalettePane {
     rows: UniformListScrollHandle,
     /// How far the lines of the menu of the "+" are scrolled.
     lines: ScrollHandle,
+    clicked: Clicked,
 }
+
+/// The line that the last click that did something was on, by its name.
+type Clicked = Rc<RefCell<Option<SharedString>>>;
 
 /// One row of the list. They are all of one height, so that only the ones in sight are drawn.
 #[derive(Clone)]
@@ -66,6 +71,7 @@ struct Line {
     right: SharedString,
     mark: Option<Mark>,
     is_at: bool,
+    then: Then,
 }
 
 impl PalettePane {
@@ -74,6 +80,7 @@ impl PalettePane {
             field: cx.new(|cx| InputState::new(window, cx)),
             rows: UniformListScrollHandle::new(),
             lines: ScrollHandle::new(),
+            clicked: Clicked::default(),
         }
     }
 
@@ -249,12 +256,13 @@ impl PalettePane {
             return caption(NOTHING_FOUND.into(), theme).into_any_element();
         }
         let (theme, run) = (theme.clone(), Rc::clone(run));
+        let clicked = Rc::clone(&self.clicked);
         uniform_list("lines", rows.len(), move |range, _, _| {
             rows[range]
                 .iter()
                 .map(|row| match row {
                     Row::Caption(words) => caption(words.clone(), &theme).into_any_element(),
-                    Row::Line(line) => drawn(line, &theme, &run).into_any_element(),
+                    Row::Line(line) => drawn(line, &clicked, &theme, &run).into_any_element(),
                 })
                 .collect::<Vec<_>>()
         })
@@ -324,6 +332,7 @@ fn rows<C>(view: &PaletteView<C>) -> Vec<Row> {
                 right: offer.right.clone().into(),
                 mark: offer.mark,
                 is_at: view.at == Some(at),
+                then: offer.then,
             });
             caption.into_iter().chain([line])
         })
@@ -341,8 +350,20 @@ fn caption(words: SharedString, theme: &Theme) -> Div {
         .child(words)
 }
 
-fn drawn(line: &Line, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
-    let (id, run) = (line.id.clone(), Rc::clone(run));
+/// Whether `click` on `line` is meant for it. One that comes quickly after another is when both were on this line and it
+/// stays where it is, as one of Display options does: I click through its values. Any other line may have come under the
+/// mouse in between.
+fn is_meant(click: &ClickEvent, line: &Line, clicked: &Clicked) -> bool {
+    let is_again = clicked.borrow().as_ref() == Some(&line.id);
+    let is_meant = click.click_count() <= 1 || (is_again && line.then == Then::Stays);
+    if is_meant {
+        clicked.replace(Some(line.id.clone()));
+    }
+    is_meant
+}
+
+fn drawn(line: &Line, clicked: &Clicked, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
+    let (pressed, clicked, run) = (line.clone(), Rc::clone(clicked), Rc::clone(run));
     let hover = theme.hover;
     let small = |words: &SharedString, colour: Hsla| {
         div()
@@ -365,10 +386,13 @@ fn drawn(line: &Line, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
             true => this.bg(theme.select).text_color(theme.text),
             false => this.hover(move |style| style.bg(hover)),
         })
-        .on_click(once(move |window, cx| {
-            let id = id.to_string();
-            run(PaletteCommand::ChooseLine { id }, window, cx);
-        }))
+        .debug_selector(|| line.title.to_string())
+        .on_click(move |click, window, cx| {
+            if is_meant(click, &pressed, &clicked) {
+                let id = pressed.id.to_string();
+                run(PaletteCommand::ChooseLine { id }, window, cx);
+            }
+        })
         // Without an icon its room stays, so every title starts at one edge.
         .child(
             div()
