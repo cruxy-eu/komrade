@@ -272,16 +272,11 @@ async fn rename(args: WorkspaceRenameArgs, agree: Option<Agree<'_>>) -> Result<(
         Named::Loosely(address) => {
             let words = args.workspace.workspace.join(" ");
             let workspace = workspace_at(&tree, &address)?;
-            let Some(agree) = agree else {
-                bail!(CmdError::failed(format!(
-                    "`{words}` means `{address}`: name it so, as there is no terminal to ask in."
-                )));
-            };
-            if !agree(&format!(
-                "`{words}` is `{address}`, with the title \"{}\". Is it to get another?",
+            let question = format!(
+                ", with the title \"{}\". Is it to get another?",
                 workspace.title
-            )) {
-                println!("Aborted.");
+            );
+            if !prompt::agrees_to_guess(agree, &words, &address.to_string(), &question)? {
                 return Ok(());
             }
             workspace

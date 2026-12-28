@@ -120,13 +120,13 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. With no workspace named, it starts in the workspace of the directory I am in, and in a plain directory it starts a [free session](domains/sessions.md#the-free-session) there. |
 | `komrade session open <session>` | Switches my terminal to it, on this machine. |
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
-| `komrade session rename <session> <name>` | Renames it. |
+| `komrade session rename <session> <name>` | Renames it, and says the name it had. |
 | `komrade session end <session>` | Ends it. Its workspace, or its directory, stays. |
 | `komrade session read <session> [--lines <n>]` | Prints what is on its screen, or the last lines of that. |
 
-- **`session end` asks first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal it is refused.
-  By its address, its ID or the name of a free one, it ends at once.
-- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and `session end` asks first then too.
+- **`session end` and `session rename` ask first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal they refuse.
+  By its address, its ID or the name of a free one, they ask nothing.
+- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and both ask first then too.
   `session rm` does not look where I am, and refuses.
 - **`attach` does what `session open` does**, until the sessions of other machines can be reached, in [step F6](plan.md#f6-attach-from-anywhere).
 - **`pick` and `session pick` are one command**, and `--new` opens it on the dialog that starts a session for now.

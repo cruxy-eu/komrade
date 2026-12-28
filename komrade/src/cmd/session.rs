@@ -76,14 +76,8 @@ async fn end(
         Named::Exactly(session) => session,
         // What runs in it is lost, so a guess is asked about first.
         Named::Loosely(session) => {
-            let address = address(&session);
-            let Some(agree) = agree else {
-                bail!(CmdError::failed(format!(
-                    "`{query}` means `{address}`: name it so, as there is no terminal to ask in."
-                )));
-            };
-            if !agree(&format!("`{query}` is `{address}`. Is it to end?")) {
-                println!("Aborted.");
+            let meant = address(&session);
+            if !prompt::agrees_to_guess(agree, query, &meant, ". Is it to end?")? {
                 return Ok(());
             }
             session
@@ -112,20 +106,46 @@ async fn end(
 /// Give a session another name.
 pub async fn session_rename(args: SessionRenameArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.session.daemon)?;
-    let session = named(&daemon, &args.session.session, &here()?)
-        .await?
-        .session();
+    rename(
+        &daemon,
+        &args.session.session,
+        args.name,
+        &here()?,
+        prompt::in_terminal(),
+    )
+    .await
+}
+
+/// Renames the session that `query` means in `here`. There is no `agree` where nobody can be asked.
+async fn rename(
+    daemon: &ControlPlane,
+    query: &str,
+    name: SessionName,
+    here: &Path,
+    agree: Option<Agree<'_>>,
+) -> Result<(), CmdError> {
+    let session = match named(daemon, query, here).await? {
+        Named::Exactly(session) => session,
+        // Its name is replaced, and may be all that I knew it by, so a guess is asked about first.
+        Named::Loosely(session) => {
+            let question = format!(". Is it to be called `{name}`?");
+            if !prompt::agrees_to_guess(agree, query, &address(&session), &question)? {
+                return Ok(());
+            }
+            session
+        }
+    };
     let renamed = daemon
         .sessions()
         .rename_session(RenameSession {
             id: session.id.clone(),
-            name: args.name,
+            name,
         })
         .await
         .map_err(|error| daemon.unsent(&error))?;
     match renamed {
         Ok(renamed) => println!(
-            "`{}` is `{}` now, in the tmux session `{}`.",
+            "`{}` was renamed: it is `{}` now, in the tmux session `{}`.",
             address(&session),
             address(&renamed),
             renamed.terminal
@@ -296,6 +316,30 @@ mod tests {
             assert!(question.borrow().contains(meant), "{question:?}");
             assert_eq!(daemon.asked(), [ended]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_was_named_loosely_is_renamed_only_when_i_agree() {
+        let daemon = daemon();
+        let name = || "claude".parse().unwrap();
+        let here = Path::new("/");
+        let question = RefCell::new(String::new());
+        let no = |asked: &str| {
+            question.replace(asked.to_owned());
+            false
+        };
+
+        let nobody = soon(rename(&daemon.plane, "a1b2", name(), here, None)).await;
+        let refused = soon(rename(&daemon.plane, "a1b2", name(), here, Some(&no))).await;
+        let before = daemon.asked();
+        let agreed = soon(rename(&daemon.plane, "a1b2", name(), here, Some(&|_| true))).await;
+
+        let said = nobody.unwrap_err().to_string();
+        assert!(said.contains("means `login@kp/login`"), "{said}");
+        assert!(refused.is_ok() && agreed.is_ok(), "{refused:?} {agreed:?}");
+        assert!(before.is_empty(), "{before:?}");
+        assert!(question.borrow().contains("login@kp/login"), "{question:?}");
+        assert_eq!(daemon.asked().len(), 1, "{:?}", daemon.asked());
     }
 
     #[tokio::test]
