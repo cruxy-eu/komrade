@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use komrade_kernel::{KomradeName, SessionId, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
+use crate::agent::Agent;
+
 /// The sessions of the machine of the daemon that serves it.
 ///
 /// A daemon from before this state sends `{}`. That is no list, and does not read as one without sessions.
@@ -42,6 +44,10 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     pub started_at: Timestamp,
+    /// What its agent does. It is missing when that is not known, as of an agent that I started by hand, and in the
+    /// answer of an operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Agent>,
 }
 
 /// A moment, in UTC: `2026-12-23T09:15:00Z`.

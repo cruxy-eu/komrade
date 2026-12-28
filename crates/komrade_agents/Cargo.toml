@@ -1,0 +1,12 @@
+[package]
+name = "komrade_agents"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Each agent CLI that komrade knows, as data: what it is started with, and what its hooks mean"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

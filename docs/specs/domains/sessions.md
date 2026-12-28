@@ -201,7 +201,7 @@ It is the session's occupant, or the session has none.
   komrade starts it as the first thing of a new session, or when I type `komrade agent <cli>` in a session.
   An agent CLI that I start by hand in my shell is unknown to komrade: the session stays a terminal.
 - **When the agent exits, the session stays**, at the shell prompt.
-  Its status becomes none, and an agent can be started in it again.
+  Its status becomes none, but done and error stay until I looked, and an agent can be started in it again.
 - **An agent is resumed where its CLI can resume.**
   `komrade agent <cli>` in a session whose last agent ran that CLI offers to resume its conversation.
 - **Nothing is ever typed into my own shell.**
@@ -217,11 +217,14 @@ The status of a session follows its agent.
 | Status | Means |
 |---|---|
 | Working | A turn of its agent runs. |
-| Blocked | Its agent cannot go on without me: a permission prompt or a dialog in its terminal. |
-| Waiting | Its agent asked a question and waits for the answer: in its terminal, or by mail (`komrade mail ask`). |
+| Blocked | Its agent cannot go on without me. It says on what: a permission, a question that it asked me in its terminal, or a login. |
 | Done | Its agent's turn ended, and I have not looked at the session since. |
-| Idle | Its agent's turn ended and I looked, or it started and has had no turn yet. |
-| None | No agent runs in it. |
+| Error | Its agent's turn failed, and I have not looked at the session since. |
+| Idle | Its agent's turn ended and I looked, or I stopped it, or it started and has had no turn yet. |
+| None | No agent runs in it, or komrade does not know what it does, as of one that I started by hand. It is shown as nothing. |
+
+The lists say it in words: `works`, `blocked`, `waits for you` when it is blocked on a question, `done`, `failed`, `idle`, or nothing.
+What counts as looking is in [agents, hooks and status](../architecture/agents.md#status).
 
 - **A status is live state, and never kept.**
   The machine of the session learns it from the agent's hooks, or from its terminal, and `sessions` states it.
@@ -232,7 +235,7 @@ A workspace has a **roll-up** of the statuses of its sessions, which is the dot 
 
 | Roll-up | When one of its sessions is |
 |---|---|
-| Needs me | Blocked, or waiting on an answer of mine. |
+| Needs me | Blocked. |
 | Done | Done: its turn ended and I have not looked. |
 | Working | Working. |
 | Quiet | Anything else, or it has no session. |
@@ -317,9 +320,9 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
 | Naming the main session of a workspace | `set-main-session` | Not yet. |
-| What a hook reports | `report`, from `komrade hook`, with the session's token | Not yet. |
+| What a hook reports | `report-agent`, from `komrade hook` and `komrade agent`, with the session's token | Yes, with the session's ID and no token. |
 | What is on the screen of a session, or of a tmux session that komrade did not start | `read-terminal` | Yes. |
-| The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status | Its live state, followed. | Yes, without the agent and the status. |
+| The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status | Its live state, followed. | Yes. Of its agent it says the CLI, the status and since when. |
 | The tmux sessions of the machine that komrade did not start, each with its place, its directory, its windows and whether a client shows it | The same live state. | Yes. |
 | The terminal of one session | The subject `terminal`. | Yes. |
 
@@ -440,7 +443,7 @@ Invariants:
 | Thing | Why |
 |---|---|
 | Whether its tmux session is alive | tmux is where it lives: its machine reads it again when asked. |
-| The status of a session | It is live state: its machine works it out from hooks and from tmux, and states it. |
+| The status of a session | It is live state: its machine works it out from hooks and from tmux, and states it. What a hook leaves [in the runtime directory](../architecture/agents.md#komrade-hook) is no kept state. |
 | The roll-up of a workspace | It is worked out from the statuses of its sessions each time, by the inbox. |
 | A tmux session that komrade did not start | It is not komrade's: it is listed, and nothing is kept of it. |
 

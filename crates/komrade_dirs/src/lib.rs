@@ -153,6 +153,16 @@ impl KomradeDirs {
         self.data.join(format!("{name}.log"))
     }
 
+    /// What the hooks of the agents left, which goes with each session.
+    pub fn agent_files(&self) -> PathBuf {
+        self.runtime.join("agent-files")
+    }
+
+    /// The plugin that hands the agent CLI called `cli` komrade's hooks.
+    pub fn agent_plugin(&self, cli: &str) -> PathBuf {
+        self.data.join("agent-plugins").join(cli)
+    }
+
     /// The Unix socket of the daemon called `name` (e.g. `daemon`).
     pub fn socket(&self, name: &str) -> PathBuf {
         self.runtime.join(format!("{name}.sock"))
@@ -193,6 +203,11 @@ mod tests {
         assert_eq!(dirs.sessions(), Path::new("/k/data/sessions"));
         assert_eq!(dirs.database(), Path::new("/k/data/komrade.db"));
         assert_eq!(dirs.socket("daemon"), Path::new("/k/run/daemon.sock"));
+        assert_eq!(dirs.agent_files(), Path::new("/k/run/agent-files"));
+        assert_eq!(
+            dirs.agent_plugin("claude"),
+            Path::new("/k/data/agent-plugins/claude")
+        );
         assert_eq!(dirs.log("daemon"), Path::new("/k/data/daemon.log"));
         assert_eq!(dirs.secret_key(), Path::new("/k/data/secret.key"));
         assert_eq!(dirs.machines(), Path::new("/k/config/machines.toml"));

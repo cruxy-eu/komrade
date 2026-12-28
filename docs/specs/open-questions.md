@@ -163,6 +163,32 @@ An agent CLI that reads them where it starts does not find them there.
 How an agent gets them is open, and nothing here is designed for it.
 It is due with [step B1](plan.md#b1-hooks-and-status), which starts the first agent.
 
+By its documentation, Claude Code reads the instructions of a directory below the one it started in once it works on a file there, so for it the question is mostly answered.
+Codex reads those above the directory it started in, and does not.
+
+#### Blocked until a granted command ends
+
+Claude Code says when it asks for a permission, and when all the tools that it ran next to each other are through, and nothing when I grant one.
+So a session shows blocked while a command runs that I granted, and while a slower one next to it does, for as long as that takes.
+
+Four smaller gaps are of the same kind.
+A prompt of which Claude Code does not say that a subagent asks, as for the network, holds the session blocked until the agent itself goes on.
+A subagent in the background that I stop may leave the session working until my next prompt.
+A subagent that is ended while it waits for me counts as blocked for as long as another one works on.
+A subagent that runs several tools next to each other shows as working once one of them ends, also while another waits for my permission.
+
+**For now it is shown so.**
+A hook on every `PreToolUse` would not help, because it runs before the permission is asked, and it changes what Claude Code does in plan mode.
+tmux 3.9 reads what a program says of itself, which may close the gap once Claude Code says it.
+
+#### What a failed turn asks of me
+
+A turn that failed is error, and the lists say `failed`.
+The mockup of HQ has no sign for it, and [the roll-up](domains/sessions.md#status) does not say where it stands.
+
+**Recommendation: a red dot, and in `Inbox` as what is done and not looked at.**
+It is due with the signs in HQ, in [step B1](plan.md#b1-hooks-and-status).
+
 #### How a place is reached
 
 The main screen shows workspaces, and has no rows for the Walkie Talkie, the board, the Komrades, the journal and the fleet, which stood on top of the sidebar before.

@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "komrade: the CLI and the komrade daemon"
 
 [dependencies]
+komrade_agents.workspace = true
 backon = { workspace = true, features = ["tokio-sleep"] }
 chrono.workspace = true
 humantime-serde.workspace = true

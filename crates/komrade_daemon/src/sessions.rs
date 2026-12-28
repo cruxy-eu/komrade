@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError, Weak};
 
 use komrade_control_server::{AttachError, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndSessionError, Lobby, OpenSessionError, OpenSessionOutput,
@@ -27,6 +28,7 @@ use komrade_sessions_server::{
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::agents_seen::{AgentsSeen, report_from};
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 
@@ -55,6 +57,7 @@ pub struct MachineSessions<C: Context, K> {
     attaching: Arc<Semaphore>,
     going: Going,
     made: Arc<MadeWorktrees<C, K>>,
+    agents: Arc<AgentsSeen>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
 }
@@ -159,7 +162,17 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
                 checkouts,
                 merged_within: MERGED_WITHIN,
             }),
+            agents: Arc::default(),
             mounted: Arc::default(),
+        }
+    }
+
+    /// The same sessions, whose agents leave what they do in `files`.
+    #[must_use]
+    pub fn with_agents(self, files: AgentFiles) -> Self {
+        Self {
+            agents: Arc::new(AgentsSeen::over(files)),
+            ..self
         }
     }
 
@@ -245,14 +258,30 @@ where
     type Attached = MachineTerminal;
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
-        let now = self
-            .carry_out(|client| async move { client.sessions_now().await })
-            .await
-            .map_err(|reason| ListSessionsError { reason })?;
-        now.map(|sessions| seen(&sessions))
-            .map_err(|error| ListSessionsError {
+        let agents = Arc::clone(&self.agents);
+        self.carry_out(move |client| async move {
+            let sessions = client.sessions_now().await;
+            let mut seen = seen(&sessions.map_err(|error| ListSessionsError {
                 reason: error.reason,
-            })
+            })?);
+            agents.of_all(&mut seen.sessions, now());
+            Ok(seen)
+        })
+        .await
+        .map_err(|reason| ListSessionsError { reason })?
+    }
+
+    async fn report_agent(
+        &self,
+        report: api::ReportAgent,
+    ) -> Result<api::Reported, api::ReportAgentError> {
+        let agents = Arc::clone(&self.agents);
+        let not_taken = |reason| api::ReportAgentError::NotTaken { reason };
+        let (session, report) = report_from(report)
+            .ok_or_else(|| not_taken("the daemon does not know this agent CLI".to_owned()))?;
+        self.carry_out(move |_| async move { agents.take(session, report) })
+            .await
+            .map_err(not_taken)
     }
 
     async fn start(
@@ -521,11 +550,14 @@ where
             });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
+        let agents = Arc::clone(&self.agents);
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
-                    client.show_session(id, show_in).await
+                    let shown = client.show_session(id.clone(), show_in).await?;
+                    agents.look(&id, now());
+                    Ok(shown)
                 })
                 .await
                 .map_err(not_shown)?
@@ -597,14 +629,25 @@ where
         id: SessionId,
         view: api::TerminalView,
     ) -> Result<MachineTerminal, AttachError<api::TerminalEnd>> {
+        let agents = Arc::clone(&self.agents);
         self.attach_in_turn(move |client| async move {
-            let now = client.sessions_now().await;
-            let now = now.map_err(|error| not_attached(error.reason))?;
-            let session = now.records().iter().find(|session| session.id == id);
+            let sessions = client.sessions_now().await;
+            let sessions = sessions.map_err(|error| not_attached(error.reason))?;
+            let session = sessions.records().iter().find(|session| session.id == id);
             let terminal = session.ok_or(AttachError::NotKnown)?.terminal();
             let (size, sizing) = (terminal_size(view.size), sizing(view.sizing));
             match client.attach_terminal(&terminal, size, sizing).await {
-                Ok(attached) => Ok(MachineTerminal(attached)),
+                Ok(attached) => {
+                    // A window that I am not in attaches too, as each tab of HQ does after a restart of the daemon.
+                    if view.sizing == api::Sizing::Fits {
+                        agents.look(&id, now());
+                    }
+                    Ok(MachineTerminal {
+                        attached,
+                        session: id,
+                        agents,
+                    })
+                }
                 Err(error) => Err(why_not_attached(&client, &terminal, error).await),
             }
         })
@@ -776,6 +819,7 @@ fn listed(sessions: &Sessions, session: &Session) -> api::Session {
         branch: said(&session.branch),
         prompt: said(&session.prompt),
         started_at: session.created_at,
+        agent: None,
     }
 }
 
@@ -854,11 +898,15 @@ fn terminal_not_started(error: OpenSessionError) -> api::StartTerminalError {
 }
 
 /// The terminal of a session, attached for one follower. The threads of its own do what waits for tmux.
-pub struct MachineTerminal(AttachedPty);
+pub struct MachineTerminal {
+    attached: AttachedPty,
+    session: SessionId,
+    agents: Arc<AgentsSeen>,
+}
 
 impl AttachedTerminal for MachineTerminal {
     async fn next(&self) -> Output<api::TerminalEnd> {
-        match self.0.next().await {
+        match self.attached.next().await {
             FromTerminal::Bytes(bytes) => Output::Bytes(bytes),
             FromTerminal::Ended(AttachEnd::TerminalEnded) => {
                 Output::Ended(api::TerminalEnd::SessionEnded)
@@ -872,18 +920,24 @@ impl AttachedTerminal for MachineTerminal {
 
     async fn type_bytes(&self, bytes: Vec<u8>) {
         // It fails only once the terminal ended, and what comes next says why.
-        let _ = self.0.type_bytes(bytes).await;
+        let _ = self.attached.type_bytes(bytes).await;
     }
 
     async fn resize(&self, size: api::TerminalSize) {
-        if let Err(error) = self.0.resize(terminal_size(size)).await {
+        if let Err(error) = self.attached.resize(terminal_size(size)).await {
             tracing::warn!(%error, "an attached terminal keeps the size that it had");
         }
     }
 
     async fn set_sizing(&self, to: api::Sizing) {
-        if let Err(error) = self.0.set_sizing(sizing(to)).await {
+        if let Err(error) = self.attached.set_sizing(sizing(to)).await {
             tracing::warn!(%error, "an attached terminal counts for its size as before");
+        }
+        // I went to a window that was attached already, as to another tab of HQ.
+        if to == api::Sizing::Fits {
+            let (agents, session) = (Arc::clone(&self.agents), self.session.clone());
+            let looked = tokio::task::spawn_blocking(move || agents.look(&session, now()));
+            let _ = looked.await;
         }
     }
 }
@@ -1079,6 +1133,81 @@ pub(crate) mod tests {
     /// The tmux sessions that a terminal was switched to.
     fn switched(sessions: &Machine) -> Vec<PtyName> {
         sessions.client.pty().unwrap().switches()
+    }
+
+    #[tokio::test]
+    async fn the_list_says_what_the_agent_of_a_session_does_as_it_was_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let report = |second, event| api::ReportAgent {
+            session: SessionId::from(SESSION),
+            cli: api::AgentCli::Claude,
+            run: "one".to_owned(),
+            process: None,
+            at: chrono::DateTime::from_timestamp(second, 0).unwrap(),
+            order: u64::try_from(second).unwrap(),
+            event,
+        };
+        assert_eq!(sessions.list().await.unwrap().sessions[0].agent, None);
+
+        let started = report(1, api::AgentEvent::Started);
+        sessions.report_agent(started).await.unwrap();
+        let status = api::AgentState::Blocked {
+            on: Some(api::BlockedOn::Auth),
+        };
+        let who = api::Speaker::Agent;
+        let blocked = report(2, api::AgentEvent::Became { status, who });
+        let reported = sessions.report_agent(blocked).await.unwrap();
+
+        assert_eq!(reported, api::Reported::Changed);
+        let agent = sessions.list().await.unwrap().sessions[0].agent.unwrap();
+        assert_eq!(agent.status, status);
+        assert_eq!(agent.since.timestamp(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_i_open_or_attach_to_in_front_is_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let report = |order, event| api::ReportAgent {
+            session: SessionId::from(SESSION),
+            cli: api::AgentCli::Claude,
+            run: "one".to_owned(),
+            process: None,
+            at: api::Timestamp::UNIX_EPOCH,
+            order,
+            event,
+        };
+        let done = |order| {
+            let (status, who) = (api::AgentState::Done, api::Speaker::Agent);
+            report(order, api::AgentEvent::Became { status, who })
+        };
+        let status = async || {
+            let seen = sessions.list().await.unwrap();
+            seen.sessions[0].agent.unwrap().status
+        };
+        let id = || SessionId::from(SESSION);
+        let started = report(1, api::AgentEvent::Started);
+        sessions.report_agent(started).await.unwrap();
+
+        sessions.report_agent(done(2)).await.unwrap();
+        let behind = view(80, 24, api::Sizing::GivesWay);
+        let tab = sessions.attach(id(), behind).await.ok().unwrap();
+        assert_eq!(status().await, api::AgentState::Done);
+        tab.set_sizing(api::Sizing::Fits).await;
+        assert_eq!(status().await, api::AgentState::Idle);
+
+        sessions.report_agent(done(3)).await.unwrap();
+        tab.set_sizing(api::Sizing::GivesWay).await;
+        assert_eq!(status().await, api::AgentState::Done);
+        let front = view(80, 24, api::Sizing::Fits);
+        let _front = sessions.attach(id(), front).await.ok().unwrap();
+        assert_eq!(status().await, api::AgentState::Idle);
+
+        sessions.report_agent(done(4)).await.unwrap();
+        assert_eq!(status().await, api::AgentState::Done);
+        sessions.open(by_id(SESSION)).await.unwrap();
+        assert_eq!(status().await, api::AgentState::Idle);
     }
 
     #[test]
@@ -1468,6 +1597,7 @@ pub(crate) mod tests {
                 branch: Some("feature/one".to_owned()),
                 prompt: Some("one".to_owned()),
                 started_at: api::Timestamp::UNIX_EPOCH,
+                agent: None,
             }]
         );
         assert_eq!(list.terminals, TerminalsSeen::Listed(Vec::new()));

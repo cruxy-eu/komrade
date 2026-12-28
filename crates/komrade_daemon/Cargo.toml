@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "The komrade daemon: adapters and serving"
 
 [dependencies]
+komrade_agents.workspace = true
 # The store of the sessions, by its type: the binary opens it.
 komrade_archive_sqlite.workspace = true
 komrade-api-server.workspace = true

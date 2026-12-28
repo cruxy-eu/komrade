@@ -5,6 +5,7 @@
 //! Its git parts, the worktrees of sessions and what removing one would lose, and the projects, stay until step D6 of
 //! the plan replaces or deletes them.
 
+pub mod agent_files;
 pub mod attached;
 pub mod client;
 pub mod config;

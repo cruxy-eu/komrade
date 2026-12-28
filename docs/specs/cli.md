@@ -41,9 +41,13 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 |---|---|
 | `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, and the dispatch it works on when it has one. |
-| `komrade agent <cli> [--model <m>] [--brief <text> \| --brief-file <f>] [--resume]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. `--resume` continues the conversation the last agent of this session had. |
+| `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues the conversation the last agent of this session had. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
-| `komrade hook <cli> <event>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
+| `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
+
+- **`komrade agent` runs in a session of komrade's alone**, needs a daemon, and refuses while an agent that it started runs in that session.
+- *Not built yet*: any agent CLI but `claude`, `--brief-file`, `--resume`, komrade's skill, `komrade agent list`, `komrade whoami`, the two variables above, and an answer to a hook.
+  Today an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
 
 ## Factories
 
@@ -118,7 +122,7 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 
 | Command | Does |
 |---|---|
-| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them. |
+| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them, each with what its agent does. `-o json` says nothing of the agent. |
 | `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. With no workspace named, it starts in the workspace of the directory I am in, and in a plain directory it starts a [free session](domains/sessions.md#the-free-session) there. |
 | `komrade session open <session>` | Switches my terminal to it, on this machine. |
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |

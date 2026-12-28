@@ -92,6 +92,7 @@ fn seed(id: &str, branch: &str, prompt: &str, started_at: &str) -> Session {
         branch: Some(branch.to_owned()),
         prompt: Some(prompt.to_owned()),
         started_at: started_at.parse().unwrap_or(Timestamp::UNIX_EPOCH),
+        agent: None,
     }
 }
 

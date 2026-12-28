@@ -11,6 +11,7 @@ description = "The sessions of one machine, sans-IO: the core of the feature ses
 memory = []
 
 [dependencies]
+komrade_agents.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true
 chrono.workspace = true

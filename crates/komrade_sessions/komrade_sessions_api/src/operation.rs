@@ -7,6 +7,7 @@ use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
+use crate::agent::ReportAgent;
 use crate::command_line::CommandLine;
 use crate::list::{Place, Session};
 use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
@@ -26,6 +27,7 @@ pub enum SessionsOperation {
     StartShell(StartShell),
     OpenTerminal(OpenTerminal),
     ReadTerminal(ReadTerminal),
+    ReportAgent(ReportAgent),
 }
 
 impl AnyOperation for SessionsOperation {
@@ -40,6 +42,7 @@ impl AnyOperation for SessionsOperation {
         StartShell::NAME,
         OpenTerminal::NAME,
         ReadTerminal::NAME,
+        ReportAgent::NAME,
     ];
 }
 

@@ -355,6 +355,7 @@ mod tests {
             branch: Some("login".to_owned()),
             prompt: None,
             started_at: Timestamp::default(),
+            agent: None,
         }
     }
 

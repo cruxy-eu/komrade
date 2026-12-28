@@ -1173,6 +1173,7 @@ mod tests {
             branch: Some("main".to_string()),
             prompt: None,
             started_at: Default::default(),
+            agent: None,
         }
     }
 

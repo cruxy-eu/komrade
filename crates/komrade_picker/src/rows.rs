@@ -621,6 +621,7 @@ mod tests {
             branch: Some(branch.to_string()),
             prompt: None,
             started_at: Default::default(),
+            agent: None,
         })
     }
 

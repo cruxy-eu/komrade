@@ -1,6 +1,7 @@
 # Agents, hooks and status
 
-*Target.* Nothing in this document is built yet; [the plan](../plan.md) builds it in phase B.
+*Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list` and `komrade workspace list` are there, with [step B1](../plan.md#b1-hooks-and-status).
+The rest is the target: the token and the address, the model and the brief of a first session, resuming, the skill, mail, and any agent CLI but Claude Code.
 
 An agent is an agent CLI, such as Claude Code or Codex, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -41,11 +42,32 @@ An agent is started in one of two ways, and only these two give it hooks, and th
   The CLI finds its session from tmux, asks its daemon for what the agent needs, and runs the agent in the foreground of my shell.
   `komrade agent claude --model opus "fix the inbox"` is the same as starting a session with that agent, in a session that already exists.
 
+Today only the second is built, for Claude Code: `komrade agent claude [<brief>] [--model <m>] [-- <arguments>...]`.
+It needs a daemon, refuses outside a session of komrade's, and refuses while an agent that it started runs in the session.
+What follows `--` goes on to `claude` as it is.
+The brief is always the prompt, also when it begins with a dash: `claude` gets it last, after two dashes of its own.
+A brief of one word is refused, because `claude update` is a command, and Claude Code does not document that two dashes change that; `/review` is no such word.
+One that begins with a dash is refused too, as `--continue` is most likely an option of `claude` with the two dashes before it forgotten.
+
+- **`komrade agent` becomes the agent.**
+  It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.
+- **A small process of komrade's stays next to it, and the agent does not need it.**
+  It is no child of the agent, so the agent never waits for it and it leaves no zombie there: `komrade agent` starts it through a process that exits before `claude` is there.
+  It is in no terminal, so no key reaches it, and closing the pane or the session neither waits for it nor ends it before it reported.
+  It holds a lock on a file while the agent runs, sees within a fifth of a second that the agent exited, however it did, reports that, and exits itself, some two seconds later at most, also when the daemon hangs.
+  When this process dies, the agent goes on, and its session has no status until the next agent starts there.
+- **The system lets go of the lock however that process ends**, so the daemon sees that an agent is gone, also when nobody lived to say so.
+- **The plugin is written before each start**, into `agent-plugins/claude` of komrade's data directory.
+  It is the same for every session.
+- **Its hooks work in a directory that Claude Code trusts.**
+  Until I trusted one, Claude Code runs no hook there, and the session shows no status.
+
 What komrade hands the agent, in both cases:
 
 | What | How |
 |---|---|
 | Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
+| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run. |
 | A token | `KOMRADE_TOKEN` in its environment. It proves which session asks; see [who asks](#who-asks). |
 | Its hooks | Installed for that session alone. For Claude Code, the plugin that `--plugin-dir` names, whose hooks merge with my own. |
 | komrade's one skill | In the same plugin. See [the skill](#the-skill). |
@@ -55,25 +77,55 @@ What komrade hands the agent, in both cases:
   `~/.claude/settings.json` and the configuration of any other agent CLI stay as I wrote them.
   An agent that I start by hand, outside komrade, has none of komrade's hooks.
 - **A hook process inherits the agent's environment**, so `komrade hook` finds the address and the token there.
+- **Until there is a token, a hook names its session by its ID, and nothing proves it.**
+  Whoever can open the daemon's Unix socket can report for any session: that is me, and every program that runs as me.
+- **An agent that the agent runs does not speak for it**, though it inherits the environment.
+  A `claude` that a script or the agent starts has no hooks of komrade's, because the plugin is an argument and not a setting.
+  Where Claude Code hands its arguments on, as to the sessions it runs in the background, the hooks say which process they are of, `CLAUDE_PID`.
+  The first process that reports is the agent, since it speaks before it can run another one, and no other is heard.
+  A session in the background also has `CLAUDE_JOB_DIR`, and a hook that finds it says nothing: such a copy, as `/fork` makes, is in no terminal.
+  A Claude Code before 2.1.214 does not say its process, and then only the first of the two holds.
+  `komrade agent` typed inside an agent is refused, because one runs in the session.
+  Two cases stay open.
+  When `/background` moves the conversation out of the terminal, the session keeps the status it had until its `claude` says something or exits, and so it does while I look at a copy from there.
+  A Claude Code that sets neither variable is not told from its copies.
 - **The agent's own session id is reported, never chosen.**
   Its first hook event says the id the agent CLI gave its conversation, which is what resuming needs.
   How a session is resumed is in [the sessions' domain](../domains/sessions.md#agent).
 
 ## `komrade hook`
 
-Every hook of every agent CLI runs one command: `komrade hook <cli> <event>`.
+Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 
-1. It reads the event the agent CLI wrote on its standard input.
-2. It sends it to the daemon of its machine, on the Unix socket, as an operation of the feature `sessions`, with the token from its environment.
+1. It reads the event the agent CLI wrote on its standard input, which names itself.
+2. It sends what follows from it to the daemon of its machine, on the Unix socket, as an operation of the feature `sessions`, with the token from its environment.
    The actor of that operation is the session.
 3. It prints what the daemon answers, in the form the agent CLI reads at that event, and exits as the daemon says.
 
+Today it answers nothing: it prints nothing, always succeeds, and gives up after a second.
+Claude Code waits for none of them but the one at an interrupt, because the others run in the background.
+It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
+
+- **What was said never leaves the hook.**
+  An agent CLI hands its hooks my prompt, what a tool is called with, what it answered and what the agent said.
+  `komrade_agents` reads the state that follows from the event, and the ID of the subagent that it is about.
+  Only these go to the daemon and to disk, with the session, the start and the process of the agent, and the time, and nothing is logged.
 - **The hook decides nothing.**
-  What an event means and what to answer is decided in the daemon, by `komrade_agents` and by the features the event concerns.
+  What a report changes is decided by `komrade_session`, and what to answer in the daemon, by the features the event concerns.
   The hook is the same few lines for every agent CLI and every event.
+- **A report carries the moment at which its hook began.**
+  Hooks that run in the background overtake each other, and the one that began later counts.
+- **Which began later is not told by the clock on the wall.**
+  A report also carries the time of the machine's monotonic clock, which every process reads and nobody sets, and only that one orders the reports.
+  So a clock that is set back holds no status up: "since when" is then shown as the clock said it, and the status is right.
+  The monotonic clock begins anew when the machine does, and no agent outlives that: each start has an ID, a report is compared only with those of its own start, and a new start replaces what was known.
 - **A hook that cannot reach its daemon answers nothing.**
   It prints what lets the agent go on as if komrade were not there, and exits at once.
-  The agent never waits on a daemon that is down; the session's status is then unknown until the next event that arrives.
+  The agent never waits on a daemon that is down.
+- **A hook leaves what is known in a file, before it tells the daemon.**
+  The file is what a daemon reads that did not hear the hook, because it was down or started again since.
+  It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments and the IDs of subagents, and never counts over something that the daemon heard later.
+  It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
 - **A hook answers fast.**
   Every hook but the waiter answers within a second or two, because the agent waits for it.
   The waiter is the one hook that runs in the background: see [an idle agent](#how-mail-reaches-an-agent).
@@ -82,39 +134,58 @@ Every hook of every agent CLI runs one command: `komrade hook <cli> <event>`.
 
 ## Status
 
-The status of a session follows its agent: working, blocked, waiting, done, idle, and none while no agent runs.
+The status of a session follows its agent.
+It is one of the states of the Program Status Protocol, OSC 7501: idle, working, done, blocked or error, and blocked says on what: a permission, a question or a login.
 What each means is in [the sessions' domain](../domains/sessions.md#status).
 For Claude Code, the hook events set it so:
 
 | Hook event | Status after it | Why |
 |---|---|---|
-| `SessionStart` | idle | The agent started, or resumed, and has no turn yet. |
+| `SessionStart`, at a start, resumed or forked | idle, when nothing was said yet | The agent has no turn yet, unless it was started with a brief: the hook of that prompt runs next to this one, and counts. So when I resume another conversation inside a `claude` that runs, what it said last stands until my next prompt. |
+| `SessionStart`, cleared | idle | It has no turn yet. One after its context was compacted changes nothing: the turn goes on. |
 | `UserPromptSubmit` | working | A turn began. |
-| `PreToolUse` | working | A tool is about to run. |
-| `PreToolUse` of its tool that asks me a question | waiting | It waits for my answer in its terminal. |
-| `PermissionRequest` | blocked | It cannot go on until a permission is granted. |
-| `Notification`, a permission prompt or a dialog | blocked | The same, for a prompt with no `PermissionRequest`. |
-| `PostToolUse` | working | The tool ran: a permission was granted, or a question answered. |
+| `PreToolUse` of `AskUserQuestion` | blocked, on a question | It waits for my answer in its terminal. |
+| `PermissionRequest` | blocked, on a permission | It cannot go on until a permission is granted. |
+| `Notification`, a permission prompt | blocked, on a permission, when nothing is blocked | For a prompt with no `PermissionRequest`, as that of a sandboxed command for the network. After any other it comes too, some six seconds later, and does not say which subagent asks. |
+| `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked | It waits for what I fill in. |
+| `PostToolBatch` | working | Every tool that ran next to another is through: a permission was granted or denied, or a question answered. |
+| `PostToolUse`, `PostToolUseFailure` of a subagent | that subagent works | Claude Code does not document that `PostToolBatch` comes for a subagent, and one that I granted something would else count as blocked until it ends. When a subagent runs several tools next to each other, one that ends may so hide another that waits. Of the agent itself they change nothing. |
 | `Stop` | done | The turn ended. |
-| `StopFailure`, `Interrupt` | done | The turn ended with an error, or I stopped it. The error is kept with the status. |
+| `Stop`, while a subagent or a workflow works on in the background | working | What it reports begins the next turn. A teammate and a shell do not count: they may be there for ever. |
+| `StopFailure` | error | The turn ended with an error. |
+| `StopFailure` of a login or a credential | blocked, on a login | `authentication_failed`, `oauth_org_not_allowed` and `cloud_credential_error`. It is so until my next prompt. An account on hold is an error, because logging in does not help. |
+| `Interrupt` | idle | I stopped it, so I know. |
 | `Notification`, idle | unchanged | It says nothing that `Stop` did not. |
-| `SessionEnd` | none | The agent exited, and the session is at my shell prompt. |
 
-Two changes come from komrade itself, not from a hook:
+- **There is no hook on every `PreToolUse`.**
+  A turn that runs is working already, and a hook that matches every tool changes what Claude Code does in plan mode.
+- **There is no hook at the end of a session**: the process next to the agent sees it exit.
+  What it was doing is gone then, and done and error stay until I look.
+- **A subagent that waits for me makes the session blocked**, also while the agent itself works or is done, until that subagent goes on or ends.
+  One that vanished without a word holds nothing up for long: an interrupt, a conversation that is cleared, the end of a turn with no subagent running, and the exit of the agent clear it.
+  A prompt does not, because Claude Code submits one itself when a subagent reports back, while another may still wait for me.
+  Whatever else a subagent does says nothing of the agent.
+- **A session has no status until its agent said something**, and an agent that I started by hand never does.
+  No status is shown as nothing, and never as idle.
 
-- **done becomes idle when I look.**
-  Selecting the session's pane in HQ, or attaching to it, is looking.
+Two more things are not from a hook:
+
+- **done and error become idle when I look**, or none when the agent exited.
+  Looking is opening the session through komrade, with `komrade session open`, the picker or HQ, or attaching to it in a window that I am in, or going to one that is attached already, as to another tab of HQ.
+  A tab of HQ that is behind attaches too, and does not count.
+  Until HQ says which session I am at, that is all: what ends while the session is in front of me stays done until I open it again or prompt it.
+  Switching to its tmux session by tmux alone is not seen.
   This is what lets the [roll-up of a workspace](../domains/sessions.md#status) say Done: a session is done, and I have not looked at it.
-- **waiting by mail.**
-  While a session waits in `komrade mail ask`, the [Walkie Talkie](../domains/walkie-talkie.md) says so, and its status is waiting until the answer arrives.
+- **Waiting by mail is not blocked.**
+  While a session waits in `komrade mail ask` for another agent, nothing is asked of me, and it is working.
 
 - **A status is live state, and is never kept.**
   The machine holds it in memory, and `sessions` states it in its live state, which the hub follows.
-  After a restart of the daemon it is unknown until the next hook event, and an agent that is mid-turn sends one soon.
-- **A session with no hooks has a status from its terminal.**
+  After a restart of the daemon it is what the hooks left in the runtime directory, or unknown until the next hook event.
+- **Later, a session with no hooks has a status from its terminal.**
   The machine reads the title of its terminal and the process in front of its shell.
   A spinner in the title is working, a title that names a question or a permission is blocked, the agent CLI in front with a still title is idle, and my shell in front is none.
-  It never says waiting or done, because a terminal does not tell a question from an answer.
+  It never says done, because a still title does not tell that from idle.
 - **Silence proves nothing.**
   An agent that sends no event for an hour is still what its last event said.
   A turn that ended with no report is for [supervision](../domains/orchestration.md#supervision), which hears that the session stopped, not that it went quiet.

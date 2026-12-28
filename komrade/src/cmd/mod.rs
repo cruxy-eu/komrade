@@ -1,3 +1,5 @@
+mod agent;
+mod agent_report;
 mod config;
 mod daemon;
 mod end_session;
@@ -5,6 +7,7 @@ mod end_workspace;
 mod factory;
 mod fleet;
 mod global;
+mod hook;
 mod hq;
 mod init;
 mod list;
@@ -34,12 +37,14 @@ mod workspace_show;
 mod workspace_start;
 mod workspaces;
 
+pub use agent::{AgentClaudeArgs, AgentWatchArgs, agent_claude, agent_watch};
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
 pub use factory::{
     FactoryAddArgs, FactoryRmArgs, FactorySetArgs, FactoryShowArgs, factory_add, factory_list,
     factory_rm, factory_set, factory_show,
 };
+pub use hook::{HookCli, hook};
 pub use hq::hq;
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};

@@ -4,11 +4,13 @@
 //! ([`Output`]), and carries none of it out.
 //! What opening a session means, matching a loose query to a session ([`SessionMatch`]) and the names of the
 //! terminals it hands out ([`TerminalName`]) are decided here.
+//! What the agent of a session does follows from what its hooks report: [`AgentStanding`].
 //! [`SessionStore`] and [`Terminals`] are its contracts, which the edge calls: `komrade_archive_sqlite` keeps
 //! the records, and `komrade_machine` runs the terminals. Behind the feature `memory`, both live in memory.
 //!
 //! It reads no file, starts no process, asks no clock and names no tmux.
 
+mod agent;
 mod contracts;
 mod lobby;
 mod matcher;
@@ -20,6 +22,9 @@ mod session;
 mod sessions;
 mod terminal;
 
+pub use agent::{
+    AgentReport, AgentRun, AgentStanding, AgentStatus, HelperBlocked, HelperStanding, Moment,
+};
 pub use contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
     FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,

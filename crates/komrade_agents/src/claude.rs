@@ -1,0 +1,371 @@
+//! Claude Code: <https://code.claude.com/docs/en/hooks>.
+
+use std::ffi::OsString;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::{AgentEvent, AgentState, BlockedOn, PluginFile, Speaker};
+
+/// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for. It
+/// holds a hook in the background to no `timeout`, so those name none: `komrade hook` ends itself.
+///
+/// `PreToolUse` names one tool on purpose: a hook that may match `ExitPlanMode` changes what `/plan` does.
+pub const PLUGIN: &[PluginFile] = &[
+    PluginFile {
+        path: ".claude-plugin/plugin.json",
+        text: include_str!("../claude/.claude-plugin/plugin.json"),
+    },
+    PluginFile {
+        path: "hooks/hooks.json",
+        text: include_str!("../claude/hooks/hooks.json"),
+    },
+];
+
+pub fn arguments(plugin: &Path) -> Vec<OsString> {
+    let mut argument = OsString::from("--plugin-dir=");
+    argument.push(plugin);
+    vec![argument]
+}
+
+/// What follows two dashes is no option of Claude Code.
+pub fn brief(brief: &str) -> Vec<OsString> {
+    vec!["--".into(), brief.into()]
+}
+
+/// `claude update` is a command, and `claude udpate` is refused as one that was mistyped. That two dashes change this
+/// is not documented.
+pub fn may_be_a_command(brief: &str) -> bool {
+    let word = brief.trim();
+    word.starts_with(|first: char| first.is_ascii_alphabetic())
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// The tool with which it asks me a question.
+const ASKS_ME: &str = "AskUserQuestion";
+
+/// What is read of the input of a hook. The rest, my prompt among it, is never held.
+#[derive(Deserialize)]
+struct Told {
+    hook_event_name: String,
+    /// The subagent that the hook runs in.
+    agent_id: Option<String>,
+    tool_name: Option<String>,
+    notification_type: Option<String>,
+    /// How a session started.
+    source: Option<String>,
+    /// What runs on when a turn ends.
+    background_tasks: Option<Vec<Task>>,
+    /// Why a turn failed.
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Task {
+    r#type: Option<String>,
+}
+
+impl Told {
+    /// Whether no subagent waits for me after this event of the agent itself. A prompt does not say it: Claude Code
+    /// submits one itself when a subagent in the background reports back, while another one may wait.
+    fn ends_the_subagents(&self) -> bool {
+        match self.hook_event_name.as_str() {
+            // Of the starts, only that of a cleared conversation gets here.
+            "SessionStart" | "Interrupt" => true,
+            "Stop" => self.background_tasks.as_ref().is_some_and(|tasks| {
+                let mut kinds = tasks.iter().map(|task| task.r#type.as_deref());
+                kinds.all(|kind| matches!(kind, Some("shell" | "monitor" | "MCP task")))
+            }),
+            _ => false,
+        }
+    }
+
+    fn is_of_a_subagent(&self) -> bool {
+        self.agent_id.as_ref().is_some_and(|id| !id.is_empty())
+    }
+
+    /// Whether a subagent works on, whose end begins the next turn. A teammate is there also while it does nothing, and
+    /// a shell may serve for ever, so these do not count.
+    fn waits_for_a_subagent(&self) -> bool {
+        let mut tasks = self.background_tasks.iter().flatten();
+        tasks.any(|task| matches!(task.r#type.as_deref(), Some("subagent" | "workflow")))
+    }
+}
+
+pub fn read_hook(input: &str) -> Option<AgentEvent> {
+    let told: Told = serde_json::from_str(input).ok()?;
+    let blocked = |on| AgentState::Blocked { on: Some(on) };
+    let state = match told.hook_event_name.as_str() {
+        // Its context is compacted in the middle of a turn, which goes on.
+        "SessionStart" if told.source.as_deref() == Some("compact") => return None,
+        // It may have been started with a prompt, whose hook runs next to this one.
+        "SessionStart" if matches!(told.source.as_deref(), Some("startup" | "resume" | "fork")) => {
+            return Some(AgentEvent::Opened);
+        }
+        "SessionStart" => AgentState::Idle,
+        "UserPromptSubmit" => AgentState::Working,
+        "PreToolUse" | "PermissionRequest" if told.tool_name.as_deref() == Some(ASKS_ME) => {
+            blocked(BlockedOn::Question)
+        }
+        "PermissionRequest" => blocked(BlockedOn::Permission),
+        "Notification" => {
+            let on = match told.notification_type.as_deref()? {
+                "permission_prompt" => BlockedOn::Permission,
+                "elicitation_dialog" | "elicitation_url_dialog" => BlockedOn::Question,
+                _ => return None,
+            };
+            return Some(AgentEvent::Waits { on });
+        }
+        // Every tool that ran next to another is through, so none of them waits for me.
+        "PostToolBatch" => AgentState::Working,
+        // That a batch of a subagent is told is not documented, so each tool of it counts too. One that ends may hide
+        // another that waits.
+        "PostToolUse" | "PostToolUseFailure" if told.is_of_a_subagent() => AgentState::Working,
+        // Whatever kept the subagent from going on does so no more.
+        "SubagentStop" => AgentState::Working,
+        "Stop" if told.waits_for_a_subagent() => AgentState::Working,
+        "Stop" => AgentState::Done,
+        "StopFailure" => match told.error.as_deref() {
+            Some("authentication_failed" | "oauth_org_not_allowed" | "cloud_credential_error") => {
+                blocked(BlockedOn::Auth)
+            }
+            _ => AgentState::Error,
+        },
+        "Interrupt" => AgentState::Idle,
+        _ => return None,
+    };
+    let is_of_a_subagent = told.hook_event_name == "SubagentStop";
+    let ends_the_subagents = told.ends_the_subagents();
+    let who = match told.agent_id.filter(|id| !id.is_empty()) {
+        Some(id) => Speaker::Helper { id },
+        None if is_of_a_subagent => return None,
+        None if ends_the_subagents => Speaker::AgentAlone,
+        None => Speaker::Agent,
+    };
+    Some(AgentEvent::Became { state, who })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn told(event: &str, more: &str) -> Option<AgentEvent> {
+        read_hook(&format!(r#"{{ "hook_event_name": "{event}"{more} }}"#))
+    }
+
+    fn state(event: &str, more: &str) -> Option<AgentState> {
+        match told(event, more)? {
+            AgentEvent::Became { state, .. } => Some(state),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_event_says_what_the_agent_does_after_it() {
+        let blocked = |on| Some(AgentState::Blocked { on: Some(on) });
+        let permission = blocked(BlockedOn::Permission);
+        let question = blocked(BlockedOn::Question);
+        for (event, more, after) in [
+            (
+                "SessionStart",
+                r#", "source": "clear""#,
+                Some(AgentState::Idle),
+            ),
+            ("SessionStart", r#", "source": "compact""#, None),
+            ("UserPromptSubmit", "", Some(AgentState::Working)),
+            (
+                "PreToolUse",
+                r#", "tool_name": "AskUserQuestion""#,
+                question,
+            ),
+            ("PreToolUse", r#", "tool_name": "Bash""#, None),
+            (
+                "PermissionRequest",
+                r#", "tool_name": "AskUserQuestion""#,
+                question,
+            ),
+            ("PermissionRequest", r#", "tool_name": "Bash""#, permission),
+            (
+                "Notification",
+                r#", "notification_type": "idle_prompt""#,
+                None,
+            ),
+            (
+                "PostToolBatch",
+                r#", "tool_calls": [{ "tool_name": "Bash" }]"#,
+                Some(AgentState::Working),
+            ),
+            ("PostToolUse", r#", "tool_name": "Bash""#, None),
+            ("PostToolUseFailure", r#", "tool_name": "Bash""#, None),
+            ("Stop", "", Some(AgentState::Done)),
+            ("StopFailure", "", Some(AgentState::Error)),
+            (
+                "StopFailure",
+                r#", "error": "rate_limit""#,
+                Some(AgentState::Error),
+            ),
+            (
+                "StopFailure",
+                r#", "error": "account_on_hold""#,
+                Some(AgentState::Error),
+            ),
+            (
+                "StopFailure",
+                r#", "error": "authentication_failed""#,
+                blocked(BlockedOn::Auth),
+            ),
+            ("Interrupt", "", Some(AgentState::Idle)),
+            ("SessionEnd", "", None),
+            ("SomethingNew", "", None),
+        ] {
+            assert_eq!(state(event, more), after, "{event}{more}");
+        }
+        assert_eq!(read_hook("no JSON"), None);
+    }
+
+    #[test]
+    fn a_start_and_a_notification_leave_open_what_was_said_before() {
+        let notified = |kind| {
+            told(
+                "Notification",
+                &format!(r#", "notification_type": "{kind}""#),
+            )
+        };
+        let waits = |on| Some(AgentEvent::Waits { on });
+
+        for source in ["startup", "resume", "fork"] {
+            let start = told("SessionStart", &format!(r#", "source": "{source}""#));
+            assert_eq!(start, Some(AgentEvent::Opened), "{source}");
+        }
+        let permission = waits(BlockedOn::Permission);
+        assert_eq!(notified("permission_prompt"), permission);
+        let question = waits(BlockedOn::Question);
+        assert_eq!(notified("elicitation_dialog"), question);
+        assert_eq!(notified("elicitation_url_dialog"), question);
+    }
+
+    #[test]
+    fn a_turn_that_a_subagent_goes_on_with_is_not_done() {
+        for (kind, after) in [
+            ("subagent", AgentState::Working),
+            ("workflow", AgentState::Working),
+            ("teammate", AgentState::Done),
+            ("shell", AgentState::Done),
+        ] {
+            let tasks =
+                format!(r#", "background_tasks": [{{ "type": "shell" }}, {{ "type": "{kind}" }}]"#);
+            assert_eq!(state("Stop", &tasks), Some(after), "{kind}");
+        }
+    }
+
+    #[test]
+    fn one_word_may_be_a_command() {
+        for (brief, may_be) in [
+            ("update", true),
+            ("setup-token", true),
+            (" udpate\n", true),
+            ("fix the inbox", false),
+            ("--bg", false),
+            ("/review", false),
+            ("", false),
+        ] {
+            assert_eq!(may_be_a_command(brief), may_be, "{brief:?}");
+        }
+        assert_eq!(super::brief("- fix it"), ["--", "- fix it"]);
+    }
+
+    #[test]
+    fn nothing_that_was_said_is_in_an_event() {
+        let secret = r#", "prompt": "SECRET", "tool_name": "Bash", "tool_input": { "command": "SECRET" },
+            "last_assistant_message": "SECRET", "message": "SECRET", "cwd": "/SECRET", "transcript_path": "/SECRET",
+            "notification_type": "permission_prompt", "agent_id": "a7", "agent_type": "SECRET""#;
+        let hooks: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
+        for event in hooks["hooks"].as_object().unwrap().keys() {
+            let read = format!("{:?}", told(event, secret));
+            assert!(!read.contains("SECRET"), "{event}: {read}");
+        }
+    }
+
+    #[test]
+    fn a_subagent_is_named_by_its_id_and_goes_on_and_ends_as_itself_alone() {
+        let who = Speaker::Helper {
+            id: "a7".to_owned(),
+        };
+        let works = AgentEvent::Became {
+            state: AgentState::Working,
+            who,
+        };
+        for event in [
+            "SubagentStop",
+            "PostToolBatch",
+            "PostToolUse",
+            "PostToolUseFailure",
+        ] {
+            let said = told(event, r#", "agent_id": "a7""#);
+            assert_eq!(said.as_ref(), Some(&works), "{event}");
+        }
+        assert_eq!(told("SubagentStop", ""), None);
+    }
+
+    #[test]
+    fn an_interrupt_and_an_end_with_no_subagent_say_that_none_waits_for_me() {
+        let who = |event, more| match told(event, more) {
+            Some(AgentEvent::Became { who, .. }) => who,
+            other => panic!("{other:?}"),
+        };
+        for (event, more, speaker) in [
+            ("UserPromptSubmit", "", Speaker::Agent),
+            ("Interrupt", "", Speaker::AgentAlone),
+            ("PostToolBatch", "", Speaker::Agent),
+            ("Stop", r#", "background_tasks": []"#, Speaker::AgentAlone),
+            (
+                "Stop",
+                r#", "background_tasks": [{ "id": "1", "type": "shell" }]"#,
+                Speaker::AgentAlone,
+            ),
+            (
+                "Stop",
+                r#", "background_tasks": [{ "id": "1", "type": "subagent" }]"#,
+                Speaker::Agent,
+            ),
+            ("Stop", "", Speaker::Agent),
+        ] {
+            assert_eq!(who(event, more), speaker, "{event}{more}");
+        }
+    }
+
+    #[test]
+    fn claude_code_waits_for_no_hook_but_the_one_that_it_always_waits_for() {
+        let hooks: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
+        let mut waited_for = BTreeSet::new();
+        for (event, groups) in hooks["hooks"].as_object().unwrap() {
+            for hook in groups.as_array().unwrap().iter().flat_map(|group| {
+                let hooks = group["hooks"].as_array().unwrap();
+                hooks.iter()
+            }) {
+                let command = hook["command"].as_str().unwrap();
+                assert_eq!(
+                    command,
+                    r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#
+                );
+                let is_waited_for = hook["async"] != true;
+                assert_eq!(hook.get("timeout").is_some(), is_waited_for, "{event}");
+                if is_waited_for {
+                    waited_for.insert(event.as_str());
+                }
+            }
+        }
+        assert_eq!(waited_for, ["Interrupt"].into());
+        assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], ASKS_ME);
+    }
+
+    #[test]
+    fn the_plugin_is_named_in_one_argument() {
+        assert_eq!(
+            arguments(Path::new("/data/agent plugins/claude")),
+            ["--plugin-dir=/data/agent plugins/claude"]
+        );
+    }
+}

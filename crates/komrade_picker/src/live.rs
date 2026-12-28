@@ -462,6 +462,7 @@ pub(crate) mod tests {
             branch: Some("login".to_owned()),
             prompt: None,
             started_at: Default::default(),
+            agent: None,
         }
     }
 

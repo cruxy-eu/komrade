@@ -62,6 +62,24 @@ enum Commands {
         #[command(subcommand)]
         command: SessionCommands,
     },
+    /// Run an agent in the session you are in, so that komrade knows what it does
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommands,
+    },
+    /// What stays next to an agent, to say when it exits
+    #[command(name = "agent-watch", hide = true)]
+    AgentWatch {
+        #[command(flatten)]
+        args: cmd::AgentWatchArgs,
+    },
+    /// What the hooks of an agent run
+    #[command(hide = true)]
+    Hook {
+        /// The agent CLI whose hook it is
+        #[arg(value_enum)]
+        cli: cmd::HookCli,
+    },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
     Daemon {
@@ -104,6 +122,15 @@ enum Commands {
     Config {
         #[command(subcommand)]
         command: ConfigCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentCommands {
+    /// Run Claude Code
+    Claude {
+        #[command(flatten)]
+        args: cmd::AgentClaudeArgs,
     },
 }
 
@@ -359,6 +386,8 @@ fn main() -> ExitCode {
 async fn carry_out(cli: Cli) -> ExitCode {
     match cli.command {
         Commands::Daemon { command: None, .. } => komrade_logging::init(),
+        // An agent CLI reads what its hook prints.
+        Commands::Hook { .. } => {}
         _ => log::init(),
     }
 
@@ -381,6 +410,11 @@ async fn carry_out(cli: Cli) -> ExitCode {
             SessionCommands::Open { args } => run(cmd::open(args).await),
             SessionCommands::Pick { args } => run(cmd::pick(args).await),
         },
+        Commands::Agent { command } => match command {
+            AgentCommands::Claude { args } => run(cmd::agent_claude(args).await),
+        },
+        Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
+        Commands::Hook { cli } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
@@ -481,6 +515,44 @@ mod tests {
     fn a_session_that_i_name_gets_no_branch() {
         let line = "komrade session start kp/login --name claude --branch login";
         assert!(Cli::try_parse_from(line.split(' ')).is_err());
+    }
+
+    #[test]
+    fn what_follows_two_dashes_is_for_the_agent() {
+        let line = "komrade agent claude --model opus brief -- --verbose --model x";
+        let cli = Cli::try_parse_from(line.split(' ')).unwrap();
+        let Commands::Agent {
+            command: AgentCommands::Claude { args },
+        } = cli.command
+        else {
+            panic!("it is another command")
+        };
+        assert_eq!(args.model.as_deref(), Some("opus"));
+        assert_eq!(args.brief.as_deref(), Some("brief"));
+        assert_eq!(args.arguments, ["--verbose", "--model", "x"]);
+        for hidden in ["hook", "agent-watch"] {
+            let cli = Cli::command();
+            assert!(cli.find_subcommand(hidden).unwrap().is_hide_set());
+        }
+    }
+
+    #[test]
+    fn a_brief_may_begin_with_a_dash() {
+        for line in [
+            &["--model", "opus", "- fix the inbox"][..],
+            &["--model", "opus", "--bg is slow: find out why"],
+        ] {
+            let line = ["komrade", "agent", "claude"].iter().chain(line);
+            let cli = Cli::try_parse_from(line).unwrap();
+            let Commands::Agent {
+                command: AgentCommands::Claude { args },
+            } = cli.command
+            else {
+                panic!("it is another command")
+            };
+            assert_eq!(args.model.as_deref(), Some("opus"));
+            assert!(args.brief.unwrap().starts_with('-'));
+        }
     }
 
     #[test]

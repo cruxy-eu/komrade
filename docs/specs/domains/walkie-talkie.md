@@ -165,7 +165,7 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 |---|---|
 | An agent that works | It is handed over at its next tool boundary, and the agent reads it before its next step. |
 | An agent whose turn ends | The end of the turn is held, the message is handed over, and the agent goes on. |
-| An idle agent, done or waiting | It is woken with the message, when the type wakes. A note waits for its next turn. |
+| An agent that is idle or done | It is woken with the message, when the type wakes. A note waits for its next turn. |
 | An agent blocked on a permission, or one I am typing in | The message waits until the agent is working or idle again. |
 | A session with no agent | The message waits in the mailbox, until an agent starts in that session. |
 | A Komrade that sleeps | The message is a [trigger](komrades.md#triggers): it wakes the Komrade, unless it is paused. |
