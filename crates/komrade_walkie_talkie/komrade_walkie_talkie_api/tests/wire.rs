@@ -347,8 +347,11 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         json!({ "error": "too-many", "most": 60, "again_at": "1970-01-01T00:00:00Z" }),
     );
     travels(
-        &SendError::NotKept { reason: reason() },
-        json!({ "error": "not-kept", "reason": "the disk is full" }),
+        &SendError::NotKept {
+            request: "r-8f2k1q9z".to_owned(),
+            reason: reason(),
+        },
+        json!({ "error": "not-kept", "request": "r-8f2k1q9z", "reason": "the disk is full" }),
     );
     travels(
         &SendError::EarlierNotRead {

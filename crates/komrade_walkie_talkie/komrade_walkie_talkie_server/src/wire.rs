@@ -276,7 +276,10 @@ fn send_error(error: mail::SendError) -> wire::SendError {
         mail::SendError::SafehouseFull { most } => wire::SendError::SafehouseFull { most },
         mail::SendError::MailboxFull { most, .. } => wire::SendError::MailboxFull { most },
         mail::SendError::TooMany { most, again_at } => wire::SendError::TooMany { most, again_at },
-        mail::SendError::NotKept { reason } => wire::SendError::NotKept { reason },
+        mail::SendError::NotKept { request, reason } => wire::SendError::NotKept {
+            request: request.to_string(),
+            reason,
+        },
         mail::SendError::EarlierNotRead { request, reason } => wire::SendError::EarlierNotRead {
             request: request.to_string(),
             reason,

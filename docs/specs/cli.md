@@ -207,6 +207,7 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 - **A message is sent once.**
   When the daemon gives no answer, the command asks it three times under one ID, and then prints that ID for `--request`.
   When no daemon runs, it says that nothing was sent, and keeps nothing to send later.
+  With `--request` it never says so, because an earlier try may have sent it.
 - `check` says how many messages are left, and which ones the daemon cannot read.
   It is never silent about mail that it could not hand over.
 - `-o json` prints the answer of the daemon as one document.

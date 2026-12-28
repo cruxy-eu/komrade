@@ -160,9 +160,10 @@ pub enum SendError {
         again_at.format("%H:%M:%S UTC")
     )]
     TooMany { most: usize, again_at: Timestamp },
-    #[error("it could not be kept: {reason}")]
-    NotKept { reason: String },
-    /// Alone of these, an earlier try with the same request may have sent it.
+    /// It may be kept all the same. The same request finds out.
+    #[error("whether it was kept with the request `{request}` is not known: {reason}")]
+    NotKept { request: String, reason: String },
+    /// An earlier try with the same request may have sent it.
     #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
     EarlierNotRead { request: String, reason: String },
 }
