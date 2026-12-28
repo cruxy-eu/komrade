@@ -1006,7 +1006,12 @@ fn the_conversation_of_a_session_is_kept_with_it_when_it_is_another_one() {
     );
     assert_eq!(
         saved(&mut sessions),
-        [answer(Answer::ConversationKept(Ok(())))]
+        [
+            Output::Event(SessionsEvent::ConversationKept {
+                id: "abc123".into()
+            }),
+            answer(Answer::ConversationKept(Ok(())))
+        ]
     );
     assert_eq!(
         ask(&mut sessions, keep("abc123")),

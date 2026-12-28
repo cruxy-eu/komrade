@@ -518,6 +518,12 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             }
             // For whoever tells me of it: a window follows the sessions themselves.
             SessionsEvent::SessionStarted { .. } => {}
+            // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.
+            SessionsEvent::ConversationKept { .. } => {
+                if let Some(mail) = mounted.mail.get() {
+                    mail.addresses_changed();
+                }
+            }
         },
         // For whoever comes: the journal, and who hands an agent its mail.
         FeatureEvent::WalkieTalkie(event) => match *event {

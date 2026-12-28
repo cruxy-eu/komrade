@@ -368,8 +368,16 @@ impl Opened {
 /// What the sessions say happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionsEvent {
-    SessionStarted { session: Session },
-    SessionEnded { session: Session },
+    SessionStarted {
+        session: Session,
+    },
+    SessionEnded {
+        session: Session,
+    },
+    /// Another conversation of its agent is kept with it, so it may be the main session of its workspace now.
+    ConversationKept {
+        id: SessionId,
+    },
 }
 
 /// How the terminal of a session stands.
@@ -1886,7 +1894,10 @@ impl About {
                 })))]
             }
             About::Orphan { session } => vec![answer(Answer::Orphaned(Ok(session)))],
-            About::KeepConversation { .. } => vec![answer(Answer::ConversationKept(Ok(())))],
+            About::KeepConversation { id } => vec![
+                Output::Event(SessionsEvent::ConversationKept { id }),
+                answer(Answer::ConversationKept(Ok(()))),
+            ],
         }
     }
 
