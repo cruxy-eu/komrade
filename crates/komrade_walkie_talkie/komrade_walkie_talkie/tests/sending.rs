@@ -2,10 +2,14 @@
 
 mod common;
 
-use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, safehouse_id};
+use common::{
+    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, request_id,
+    safehouse_id, workspace,
+};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Body, FindAddressError, Kind, MailConfig, MailStore, MovedKind, Options,
-    Reaches, Reference, Says, SendError, SendMessage, Sent, WalkieTalkieEvent, Wanted, Writer,
+    Actor, AddressesError, Body, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
+    MovedKind, Options, Reaches, Reference, Says, SendError, SendMessage, Sent, Stands,
+    WalkieTalkieEvent, Wanted, Writer,
 };
 
 #[tokio::test]
@@ -185,6 +189,53 @@ async fn a_request_that_comes_again_has_its_answer_when_nothing_else_can_be_read
 }
 
 #[tokio::test]
+async fn a_short_form_that_means_somebody_else_since_sends_nothing_twice() {
+    let mut mail = Mail::new();
+    let docs = |request: &str| note(request, "writer@docs", "The port");
+    let first = mail.send(agent(API), docs("1")).await;
+    let KnownWorkspaces::Read(workspaces) =
+        &mut mail.addresses.as_mut().unwrap().projects[0].workspaces
+    else {
+        panic!("they are read")
+    };
+    workspaces.push(workspace("kp/0.19/docs", Stands::Living, &["writer"]));
+
+    let again = mail.send(agent(API), docs("1")).await;
+    let in_full = note("1", "writer@kp/0.20/docs", "The port");
+    let in_full = mail.send(agent(API), in_full).await;
+    let another = mail.send(agent(API), docs("2")).await;
+
+    assert_eq!(again, first);
+    assert_eq!(in_full, first);
+    let to = |sent: Result<Sent, SendError>| sent.unwrap().to.to_string();
+    assert_eq!(to(first), "writer@kp/0.20/docs");
+    assert_eq!(to(another), "writer@kp/0.19/docs");
+}
+
+#[tokio::test]
+async fn another_recipient_is_noticed_whatever_is_known_of_the_addresses() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", "claude@main", "The port"))
+        .await
+        .unwrap();
+    let other = || note("1", "writer@docs", "The port");
+
+    mail.addresses.as_mut().unwrap().projects.clear();
+    let not_there = mail.send(agent(API), other()).await;
+    mail.addresses = Err(AddressesError {
+        reason: "the fleet was not read".to_owned(),
+    });
+    let not_known = mail.send(agent(API), other()).await;
+
+    for refused in [not_there, not_known] {
+        assert!(
+            matches!(refused, Err(SendError::RequestUsed { .. })),
+            "{refused:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_session_that_is_renamed_between_two_tries_sends_once() {
     let mut mail = Mail::new();
     let at = |address: &str| Actor::Session {
@@ -302,14 +353,14 @@ async fn nothing_is_sent_while_the_addresses_are_not_known() {
 }
 
 #[tokio::test]
-async fn a_message_that_is_not_kept_was_not_sent() {
+async fn a_message_that_is_not_kept_is_sent_with_the_same_request() {
     let mut mail = Mail::new();
     mail.store.fail_saves();
 
     let refused = mail.send(agent(API), note("1", MAIN, "Hello")).await;
 
     assert!(
-        matches!(refused, Err(SendError::NotKept { .. })),
+        matches!(&refused, Err(SendError::NotKept { request, .. }) if *request == request_id("1")),
         "{refused:?}"
     );
     assert_eq!(mail.events, []);

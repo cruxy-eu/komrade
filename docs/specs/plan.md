@@ -773,6 +773,16 @@ What is left to build starts with these, and may not leave the first one out:
 - **Requests wait in one queue.**
   They wait twice today, in the core and in the task of the server, which asks for one after the other.
   `--wait` needs answers that are kept by ticket, with the queue of the core as the only one.
+- **`reply` comes early**, because nothing else closes a question.
+  Until then my mailbox only grows: each message to me writes the whole document again, and `list --unread` compares every entry with every other one.
+- **Messages that cannot be read do not block those after them.**
+  Today 61 of them in front of a mailbox keep every later one from being handed over.
+- **A message that is damaged for good is said to be so.**
+  Today a `send` that finds one under its request advises the same request again, which fails each time.
+- **`MyMailChange` reads a change that it does not know as `Unknown`**, before HQ follows it.
+- **The characters that a text loses are looked at once more.**
+  U+00AD, U+034F, U+115F, U+1160, U+3164, U+206A to U+206F and U+FFF9 to U+FFFB still hide text, and a subject of such characters alone does not count as empty.
+  The flags of England, Scotland and Wales and the variants of Japanese names (U+E0100 to U+E01EF) are damaged, and should not be.
 
 Depends on: A5.
 

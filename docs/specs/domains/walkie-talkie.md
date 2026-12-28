@@ -35,7 +35,7 @@ It never changes once it is sent.
 |---|---|---|
 | ID | A `MessageId`, handed out by the side that keeps the sender's mail: the mark of its daemon, six characters that are drawn once, and a number that goes up. Unique in the fleet. | `msg-7f3a9c-813` |
 | From | The address that sent it. | `claude@komrade/fix-inbox` |
-| To | The address it is for. One address: a message to several is several messages in one safehouse. | `yuri` |
+| To | The address it is for. One address: a message to several is several messages in one safehouse. It is kept in full, and as the sender typed it. | `yuri` |
 | Type | What kind of message it is: see [types](#types). | `question` |
 | Subject | One line, of 200 characters at most. | `Which base for the stack?` |
 | Body | Text of at most 64 KiB, which may be empty. A longer text is a file, and the message names its path. | |
@@ -222,10 +222,12 @@ Every operation that changes mail carries a request ID, which the sender chooses
 - **The same request again gives the same answer, and does nothing else.**
   A `send` that is sent twice, because the first answer was lost, keeps one message and answers both with its ID.
   That holds also when the recipient is gone since, a [limit](#limits) is reached, or something else cannot be read: what was sent before is looked at first.
-  When that cannot be read itself, the answer says that it may have been sent.
+  When that cannot be read itself, or when the message could not be kept, the answer says that it may have been sent.
+  A disk that fails does not say how far it came, and the same request finds out.
 - **A request belongs to the session, not to its address.**
   A session that is renamed between two tries sends once.
 - **The same request ID with other content is refused.**
+  The address counts as it was typed, or in full: a short form that means another session by now is still the same request.
 - **A sender never retries with a new request ID.**
   That would send the message twice.
   The CLI and the skill keep the request ID of a send until it is answered.

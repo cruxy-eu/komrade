@@ -61,6 +61,7 @@ struct KeptMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<Vec<String>>,
     subject: String,
+    typed_to: String,
     in_reply_to: Option<MessageId>,
     sent_at: DateTime<Utc>,
 }
@@ -105,6 +106,7 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
         kind,
         options: options.map(|options| options.iter().map(str::to_owned).collect()),
         subject: message.subject.as_str().to_owned(),
+        typed_to: message.typed_to.clone(),
         in_reply_to: message.in_reply_to.clone(),
         sent_at: message.sent_at,
     };
@@ -128,13 +130,16 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
 
 /// The message that `row` is.
 pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
-    let (summary, in_reply_to) = read_document(&row.summary)?;
+    let document = parsed(&row.summary)?;
+    let (typed_to, in_reply_to) = (document.typed_to.clone(), document.in_reply_to.clone());
+    let summary = summary_of(&row.summary, document)?;
     Ok(Message {
         id: summary.id,
         safehouse: summary.safehouse,
         from: summary.from,
         by: read_writer(&row.writer)?,
         to: row.recipient.parse::<Address>().map_err(not_a_message)?,
+        typed_to,
         kind: summary.kind,
         subject: summary.subject,
         body: Body::new(&row.body).map_err(not_a_message)?,
@@ -146,18 +151,17 @@ pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
 
 /// What a list says of the message that `row` is.
 pub(crate) fn read_summary(row: &SummaryRow) -> Result<MessageSummary, KeptMessageError> {
-    read_document(row).map(|(summary, _)| summary)
+    summary_of(row, parsed(row)?)
 }
 
-/// With what the message answers.
-fn read_document(
-    row: &SummaryRow,
-) -> Result<(MessageSummary, Option<MessageId>), KeptMessageError> {
-    let document: KeptMessage =
-        serde_json::from_str(&row.message).map_err(|error| not_a_message(place_of(&error)))?;
+fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
+    serde_json::from_str(&row.message).map_err(|error| not_a_message(place_of(&error)))
+}
+
+fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary, KeptMessageError> {
     let options = document.options.map(|options| Options::new(&options));
     let options = options.transpose().map_err(not_a_message)?;
-    let summary = MessageSummary {
+    Ok(MessageSummary {
         id: row.id.parse().map_err(not_a_message)?,
         safehouse: row
             .safehouse
@@ -172,8 +176,7 @@ fn read_document(
         },
         subject: Subject::new(&document.subject).map_err(not_a_message)?,
         sent_at: document.sent_at,
-    };
-    Ok((summary, document.in_reply_to))
+    })
 }
 
 fn not_a_message(reason: impl ToString) -> KeptMessageError {
@@ -206,6 +209,7 @@ mod tests {
                 id: "a1b2c3d4".into(),
             },
             to: "tom".parse().unwrap(),
+            typed_to: "tom".to_owned(),
             kind: Kind::Question {
                 options: Some(Options::new(&["release/0.19", "main"]).unwrap()),
             },
@@ -230,7 +234,7 @@ mod tests {
                     sender: "claude@kp/0.19/api".to_owned(),
                     message: concat!(
                         r#"{"kind":"question","options":["release/0.19","main"],"#,
-                        r#""subject":"Which base?","#,
+                        r#""subject":"Which base?","typed_to":"tom","#,
                         r#""in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}"#
                     )
                     .to_owned(),
@@ -259,7 +263,7 @@ mod tests {
 
         assert_eq!(
             row.summary.message,
-            r#"{"kind":"note","subject":"Which base?","in_reply_to":null,"sent_at":"1970-01-01T00:00:00Z"}"#
+            r#"{"kind":"note","subject":"Which base?","typed_to":"tom","in_reply_to":null,"sent_at":"1970-01-01T00:00:00Z"}"#
         );
         assert_eq!(row.writer, "me");
         assert_eq!(read(&row), Ok(note));

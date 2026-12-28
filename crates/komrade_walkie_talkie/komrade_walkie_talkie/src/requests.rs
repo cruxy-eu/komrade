@@ -130,9 +130,10 @@ pub enum SendError {
         most: usize,
         again_at: DateTime<Utc>,
     },
-    #[error("it could not be kept: {reason}")]
-    NotKept { reason: String },
-    /// Alone of these, it may have been sent: by an earlier try.
+    /// It may be kept all the same: that a store failed does not say how far it came. The same request finds out.
+    #[error("whether it was kept with the request `{request}` is not known: {reason}")]
+    NotKept { request: RequestId, reason: String },
+    /// It may have been sent by an earlier try.
     #[error("whether it was sent with the request `{request}` before could not be read: {reason}")]
     EarlierNotRead { request: RequestId, reason: String },
 }

@@ -198,6 +198,7 @@ enum Stage {
     BeforeSending(Unsent),
     ToSend(Sending),
     KeepSent {
+        request: RequestId,
         sent: Sent,
         moved: Moved,
         by: Writer,
@@ -419,7 +420,7 @@ impl WalkieTalkie {
     fn loaded(&mut self, stage: Stage, loaded: Loaded, now: DateTime<Utc>) -> Step {
         match (stage, loaded) {
             (Stage::BeforeSending(unsent), Loaded::SentBefore(before)) => match before {
-                Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent))),
+                Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent.message))),
                 None => send_new(unsent),
             },
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
@@ -492,6 +493,7 @@ impl WalkieTalkie {
                     moved,
                     by,
                     mine,
+                    ..
                 },
                 Ok(()),
             ) => {
@@ -603,6 +605,7 @@ impl WalkieTalkie {
             from,
             by: by.clone(),
             to,
+            typed_to: message.to,
             kind: message.says.into(),
             subject: message.subject,
             body: message.body,
@@ -619,6 +622,7 @@ impl WalkieTalkie {
             wants: wants(&message.kind),
         });
         let stage = Stage::KeepSent {
+            request: message.request.clone(),
             sent: sent(&message),
             moved: moved(&message),
             by,
@@ -834,8 +838,12 @@ impl Stage {
                     reason,
                 }))
             }
-            Self::ToSend(_) | Self::KeepSent { .. } => {
-                Answer::Sent(Err(SendError::NotKept { reason }))
+            Self::ToSend(Sending {
+                message: SendMessage { request, .. },
+                ..
+            })
+            | Self::KeepSent { request, .. } => {
+                Answer::Sent(Err(SendError::NotKept { request, reason }))
             }
             Self::ToCheck(_) | Self::ToHandOver { .. } | Self::KeepRead { .. } => {
                 Answer::Checked(Err(CheckError::NotRead { reason }))
@@ -904,14 +912,8 @@ fn writer(actor: &Actor) -> Writer {
 }
 
 /// The first answer to a request that comes again, whatever became of the sender, the recipient and the limits since.
-fn sent_before(before: &Message, unsent: &Unsent) -> Result<Sent, SendError> {
-    let Unsent {
-        message, addresses, ..
-    } = unsent;
-    let near = workspace_of(&before.from).or_else(|| message.near.clone());
-    let to = addresses.as_ref().ok();
-    let to = to.and_then(|book| recipient(book, &message.to, near.as_ref()).ok());
-    if is_the_same(before, message, to.as_ref()) {
+fn sent_before(before: &Message, message: &SendMessage) -> Result<Sent, SendError> {
+    if is_the_same(before, message) {
         Ok(sent(before))
     } else {
         Err(SendError::RequestUsed {
@@ -969,14 +971,18 @@ fn recipient(
     }
 }
 
-/// Whether `message` is the one that was sent `before` with the same request. The recipient may be gone since.
-fn is_the_same(before: &Message, message: &SendMessage, to: Option<&Address>) -> bool {
+/// Whether `message` is the one that was sent `before` with the same request.
+///
+/// The recipient is not looked up again: a short form can mean somebody else by now, or nobody.
+fn is_the_same(before: &Message, message: &SendMessage) -> bool {
+    let is_to_the_same = before.typed_to == message.to
+        || message.to.parse().is_ok_and(|to: Address| before.to == to);
     let opened = SafehouseId::opened_by(&before.id);
     before.subject == message.subject
         && before.body == message.body
         && before.kind == Kind::from(message.says.clone())
         && before.safehouse == *message.within.as_ref().unwrap_or(&opened)
-        && to.is_none_or(|to| before.to == *to)
+        && is_to_the_same
 }
 
 fn sent(message: &Message) -> Sent {

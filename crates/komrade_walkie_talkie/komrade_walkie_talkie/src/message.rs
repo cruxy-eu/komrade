@@ -38,6 +38,8 @@ pub struct Message {
     pub from: Address,
     pub by: Writer,
     pub to: Address,
+    /// Whom its sender wrote it to, as they typed it. A short form can mean somebody else later.
+    pub typed_to: String,
     pub kind: Kind,
     pub subject: Subject,
     pub body: Body,
@@ -166,6 +168,7 @@ mod tests {
             from: "tom".parse().unwrap(),
             by: Writer::Me,
             to: "claude@kp/main".parse().unwrap(),
+            typed_to: "claude@main".to_owned(),
             kind: Kind::Note,
             subject: Subject::new("The port").unwrap(),
             body: Body::default(),

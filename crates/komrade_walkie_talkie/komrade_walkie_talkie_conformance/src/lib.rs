@@ -87,6 +87,7 @@ fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message 
         from: address(from),
         by: writer(from),
         to: address(to),
+        typed_to: format!("as typed: {to}"),
         kind: Kind::Note,
         subject: Subject::new(&format!("Message {of}")).expect("a subject"),
         body: Body::new("One line.\n\n\t> \"Another\" one, with 'quotes' and é.\n")
