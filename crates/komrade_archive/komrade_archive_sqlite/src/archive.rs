@@ -10,7 +10,7 @@ use komrade_workspaces::WorkspaceStores;
 use crate::change_marks::SqliteChangeMarksStore;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
-use crate::migration::{self, next_to};
+use crate::migration::{Before, next_to};
 use crate::schema;
 use crate::workspaces::SqliteWorkspaceStore;
 
@@ -57,7 +57,8 @@ pub enum OpenArchiveError {
         version: i64,
         known: i64,
     },
-    /// The archive has an earlier version, and no copy of it could be kept, so it was not changed.
+    /// The archive has an earlier version, and no sound copy of it could be kept, so it was not changed. A copy that was
+    /// kept before is still there.
     #[error(
         "the archive `{}` is left as it is, because it could not be copied to `{}` before its tables change: {reason}",
         database.display(),
@@ -89,7 +90,8 @@ impl SqliteArchive {
     /// A file that is not there is made, with its directory, and holds nothing.
     /// An archive of an earlier version is brought to the version of this build in steps, each whole or not at all.
     /// Before that it is copied to `archive-schema-<version>.db` in `backups`: one file, which holds all of it. There
-    /// is one copy for each version that an archive was brought from, and none is ever removed.
+    /// is one copy for each version that an archive was brought from, and none is ever removed. A step that is tried
+    /// again replaces the copy of its version, but only with one that passes the integrity check of the database.
     ///
     /// To put one back, stop the daemon, remove the database *and the `-wal` next to it*, and copy the file to where
     /// the database was: a log that stays is read as if it belonged to the copy.
@@ -126,14 +128,10 @@ impl SqliteArchive {
     }
 
     async fn open_made(database: &Path, backups: &Path) -> Result<Self, OpenArchiveError> {
-        let unusable = |reason| OpenArchiveError::Unusable {
-            database: database.to_path_buf(),
-            reason,
-        };
-        migration::copy_before(schema::STEPS, database, backups).await?;
-        let opened = migration::open(database).await.map_err(unusable)?;
-        let mut connection = migration::connect(&opened).map_err(unusable)?;
-        migration::bring_up_to_date(&mut connection, schema::STEPS, database).await?;
+        let opened = Before::look(schema::STEPS, database, backups)
+            .await?
+            .open()
+            .await?;
         Ok(Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),

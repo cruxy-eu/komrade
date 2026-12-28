@@ -327,9 +327,11 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
   A step never changes once a release has it.
 - **The archive is copied before a step changes it.**
   The copy is `backups/archive-schema-<version>.db` in komrade's data directory: one file, which also holds what was only in the log that SQLite keeps next to the database.
+  It counts once the archive is locked, and only when nothing wrote to the archive since: another daemon may still run while komrade is upgraded.
   Without a copy nothing is changed, and the daemon does not start, and says why.
 - *Assumed*: **there is one copy for each version that an archive was brought from, and komrade removes none.**
   A step that is tried again replaces the copy of its own version, so a daemon that starts over and over does not fill the disk.
+  Only a copy that passes the integrity check of the database does: an archive that went bad between two tries leaves the good copy, and the daemon does not start, and says why.
 - **An archive of a later komrade is refused, and never touched.**
   The daemon does not start, and says which version it found and which it knows.
 

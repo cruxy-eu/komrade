@@ -1,7 +1,9 @@
 //! The version of an archive: an earlier one is copied and brought up to date, and a later one is left as it is.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
 use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
@@ -248,4 +250,58 @@ async fn a_copy_that_a_killed_daemon_left_half_made_is_made_again() {
 
     assert_holds_what_v0_1_0_wrote(&archive).await;
     assert_eq!(data.copies(), [data.file("backups/archive-schema-0.db")]);
+}
+
+/// The variable that tells [`another_daemon`] which database to hold.
+const HELD: &str = "KOMRADE_TEST_ARCHIVE_HELD";
+
+/// The other process of the test below, which starts it: it has the database open until its input ends.
+#[tokio::test]
+#[ignore = "another test runs it in a process of its own"]
+async fn another_daemon() {
+    let Some(database) = std::env::var_os(HELD) else {
+        return;
+    };
+    let _connection = connect(Path::new(&database)).await;
+    println!("\nopen");
+    std::io::stdin()
+        .read_to_end(&mut Vec::new())
+        .expect("the end of the input");
+}
+
+#[tokio::test]
+async fn an_archive_that_another_daemon_has_open_is_left_alone_with_the_copy_of_before() {
+    let data = Data::new();
+    data.left_behind("archive.db", &V0_1_0).await;
+    std::fs::create_dir(data.file("backups")).expect("made");
+    let copy = data.file("backups/archive-schema-0.db");
+    std::fs::write(&copy, "a copy of before").expect("written");
+    let mut other = Command::new(std::env::current_exe().expect("this test"))
+        .args(["another_daemon", "--exact", "--ignored", "--nocapture"])
+        .env(HELD, data.file("archive.db"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("another process");
+    let said = BufReader::new(other.stdout.take().expect("its output"));
+    assert!(
+        said.lines()
+            .any(|line| line.expect("a line").trim() == "open"),
+        "the other process opened it"
+    );
+
+    let refused = data.open().await.err().expect("it is not opened");
+    let kept = std::fs::read_to_string(&copy).expect("the copy");
+    let copies = data.copies();
+    drop(other.stdin.take());
+    other.wait().expect("it ends");
+    let archive = data.open().await.expect("the archive opens");
+
+    assert!(
+        matches!(&refused, OpenArchiveError::Unusable { reason, .. } if reason.contains("locked")),
+        "{refused:?}"
+    );
+    assert_eq!(kept, "a copy of before");
+    assert_eq!(copies, std::slice::from_ref(&copy));
+    assert_holds_what_v0_1_0_wrote(&archive).await;
 }
