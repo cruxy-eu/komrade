@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// | [`NotServed`](Self::NotServed) | `501 Not Implemented` |
 /// | [`Unreadable`](Self::Unreadable) | `400 Bad Request` |
 /// | [`NotProven`](Self::NotProven) | `401 Unauthorized` |
+/// | [`NotAllowed`](Self::NotAllowed) | `403 Forbidden` |
 /// | [`Unavailable`](Self::Unavailable) | `503 Service Unavailable` |
 ///
 /// With `serde`, it is a map with an `error` key that names the variant:
@@ -43,6 +44,8 @@ pub enum RequestError {
     /// The request came with a proof of who asks that does not hold, so it reached no feature. `reason` says why, and
     /// never repeats the proof.
     NotProven { reason: String },
+    /// It is known who asks, and the live state of the feature is not for them, so the stream did not open.
+    NotAllowed { feature: String },
     /// The feature is mounted, and is not running: it took the request and cannot answer it.
     /// The operation may not have been done.
     Unavailable { feature: String },
@@ -76,6 +79,9 @@ impl fmt::Display for RequestError {
             RequestError::Unreadable { reason } => write!(f, "the request was not read: {reason}"),
             RequestError::NotProven { reason } => {
                 write!(f, "the daemon does not know who asks: {reason}")
+            }
+            RequestError::NotAllowed { feature } => {
+                write!(f, "the live state of `{feature}` is not for who asks")
             }
             RequestError::Unavailable { feature } => {
                 write!(f, "the feature `{feature}` is not running")

@@ -267,6 +267,7 @@ async fn operation(
 /// Opens the live stream of one follower of a mounted feature.
 async fn stream(
     State(shared): State<Shared>,
+    Extension(actor): Extension<Actor>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let upgrade = match upgrade {
@@ -276,6 +277,9 @@ async fn stream(
     let Shared {
         mounted, stream, ..
     } = shared;
+    if let Err(error) = mounted.admit(&actor) {
+        return refused(&error);
+    }
     upgrade.on_upgrade(move |socket| mounted.follow(socket, stream))
 }
 
@@ -348,6 +352,7 @@ pub(crate) fn refused(error: &RequestError) -> Response {
         RequestError::NotServed { .. } => StatusCode::NOT_IMPLEMENTED,
         RequestError::Unreadable { .. } => StatusCode::BAD_REQUEST,
         RequestError::NotProven { .. } => StatusCode::UNAUTHORIZED,
+        RequestError::NotAllowed { .. } => StatusCode::FORBIDDEN,
         RequestError::Unavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
     };
     json(status, form(error))

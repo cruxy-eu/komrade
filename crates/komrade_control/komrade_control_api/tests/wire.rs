@@ -280,6 +280,20 @@ mod request_errors {
     }
 
     #[test]
+    fn a_live_state_that_is_not_for_who_asks_is_not_allowed() {
+        let error = RequestError::NotAllowed {
+            feature: Notes::NAME.to_owned(),
+        };
+
+        let form = json!({ "error": "not-allowed", "feature": "notes" });
+        assert_eq!(serde_json::to_value(&error).expect("a form"), form);
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+    }
+
+    #[test]
     fn a_feature_that_is_not_running_is_unavailable() {
         let error = RequestError::Unavailable {
             feature: Notes::NAME.to_owned(),

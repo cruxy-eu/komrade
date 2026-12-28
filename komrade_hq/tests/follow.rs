@@ -12,8 +12,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage};
 use komrade_control_server::{
-    AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Output,
-    Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer, SubjectSnapshotError,
+    AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
+    Output, Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer,
+    SubjectSnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
@@ -1324,6 +1325,10 @@ impl FeatureServer for Refusing {
         }
     }
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self) -> SnapshotResult<Tree> {
         panic!("the app follows no workspaces: the inbox brings what it shows");
     }
@@ -1542,6 +1547,10 @@ impl FeatureServer for OneProject {
         panic!("the app changes no project: {operation:?}");
     }
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self) -> SnapshotResult<Directory> {
         let project = Project {
             name: "gadgets".parse().unwrap(),
@@ -1687,6 +1696,10 @@ impl FeatureServer for Making {
         }
     }
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self) -> SnapshotResult<Tree> {
         Ok(first_snapshot(Tree::default()))
     }
@@ -1769,6 +1782,10 @@ impl FeatureServer for Keeping {
         let laid_out = self.change(2, &[&one()], &[&another()]);
         let _ = self.closed.send(close);
         Reply::of::<CloseTab>(Ok(laid_out))
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> SnapshotResult<Tree> {

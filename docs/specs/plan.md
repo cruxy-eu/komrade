@@ -802,8 +802,10 @@ Depends on: A5.
 
 Delivers:
 
-- A Komrade and a machine as [who asks](architecture/control-plane.md#who-asks), next to me and a session, and the actor of a stream handed to its feature.
-  Me and a session are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, and a session proves itself with its token.
+- A Komrade and a machine as [who asks](architecture/control-plane.md#who-asks), next to me and a session.
+  A listener says who a request without a proof is: me on the Unix socket, and the machine at the other end [over the mesh](architecture/control-plane.md#over-the-mesh), which is never me.
+  The actor says by way of which machine it came.
+  Me and a session are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, says of the actor of a stream whether it may follow, and a session proves itself with its token.
 - Every command of the CLI that an agent runs, and its hooks, prove their session with its token, and each feature decides by the actor what it may do.
   `komrade whoami` does so already.
 - An entry of the journal has its actor from it.
@@ -983,6 +985,7 @@ Depends on: F3.
 Delivers:
 
 - A message for an address that lives on another machine is handed over until that machine confirms it.
+  It comes from the actor who sent it, by way of the machine that hands it over, as [C2](#c2-who-asks) has it.
 - A Komrade whose home is another machine.
 
 Depends on: F4 and B3.

@@ -12,11 +12,20 @@ use crate::{Publisher, SnapshotError};
 /// feature that writes its errors without `exn` names no type of `exn`.
 pub type SnapshotResult<S> = exn::Result<Snapshot<S>, SnapshotError>;
 
-/// The three things a feature gives the control server to be mounted.
+/// Whether an actor may follow the live state of a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MayFollow {
+    Yes,
+    /// The state is not for them. The server answers `403 Forbidden`, and opens no stream.
+    No,
+}
+
+/// The four things a feature gives the control server to be mounted.
 ///
 /// | The feature gives | The control server does with it |
 /// |---|---|
 /// | [`carry_out`](Self::carry_out) | It reads the body of a `POST` as the feature's operations, hands it over, and writes the answer or the error. |
+/// | [`may_follow`](Self::may_follow) | It asks before it opens a stream, and refuses one that is not for who asks. |
 /// | [`publisher`](Self::publisher) and [`snapshot`](Self::snapshot) | It follows the publisher, takes the snapshot after that so no change falls between the two, sends both to each follower, keeps the backlogs, and sends a resync when one overflows. |
 /// | [`followers_changed`](Self::followers_changed) | It counts the streams, and says so whenever the count changes. |
 ///
@@ -45,6 +54,9 @@ pub trait FeatureServer: Send + Sync + 'static {
     ) -> impl Future<Output = Reply> + Send {
         std::future::ready(Reply::unavailable())
     }
+
+    /// Whether the live state is for `actor`. Every feature says so itself, so that none forgets to.
+    fn may_follow(&self, actor: &Actor) -> MayFollow;
 
     /// The whole live state now, with the revision of the last change that it holds, and the run of the daemon.
     ///

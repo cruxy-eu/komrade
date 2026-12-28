@@ -27,7 +27,8 @@
 //! | Any of them, for a feature or a kind of subject that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
 //!
 //! - **Who asks is checked before anything else.** A request with a token that does not hold is answered with `401` and
-//!   a `RequestError::NotProven`, and reaches no feature. A feature gets the actor with every operation.
+//!   a `RequestError::NotProven`, and reaches no feature. A feature gets the actor with every operation, and says of
+//!   each whether its live state is for them.
 //! - **The snapshot comes first.** The server follows the feature's [`Publisher`] before it takes the snapshot,
 //!   so no change falls between the two, and drops every change that the snapshot holds already.
 //! - **A follower that falls behind gets a resync.** Its backlog is dropped, and the stream goes on from a new
@@ -92,7 +93,7 @@ pub use error::{
     AttachError, MountError, MountSubjectError, PingIntervalError, RequestSizeLimitError,
     SnapshotError, StreamBacklogError, SubjectSnapshotError,
 };
-pub use feature::{FeatureServer, Reply, SnapshotResult};
+pub use feature::{FeatureServer, MayFollow, Reply, SnapshotResult};
 pub use plane::ControlPlane;
 pub use proof::{NotProven, Proofs};
 pub use publisher::{Closing, Publisher, SubjectPublisher};

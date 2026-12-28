@@ -70,6 +70,9 @@ pub enum StreamError {
     /// The [token](crate::ControlClientConfiguration::token) of the client does not hold.
     #[error("the daemon does not know who asks")]
     NotProven,
+    /// The live state is not for whoever the client asks as.
+    #[error("the live stream is not for who asks")]
+    NotAllowed,
     /// The daemon stops.
     #[error("the daemon stopped")]
     Stopped,
@@ -114,6 +117,9 @@ pub enum SubjectStreamError {
     /// The [token](crate::ControlClientConfiguration::token) of the client does not hold.
     #[error("the daemon does not know who asks")]
     NotProven,
+    /// The subject is not for whoever the client asks as.
+    #[error("the stream of the subject is not for who asks")]
+    NotAllowed,
     /// The feature does not know the subject that the stream was opened for.
     /// The stream opened, and ended before its snapshot.
     #[error("the feature does not know the subject")]

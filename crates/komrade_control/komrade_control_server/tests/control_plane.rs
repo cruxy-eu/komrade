@@ -15,7 +15,7 @@ use komrade_control_client::{
     ControlClient, ControlClientConfiguration, SendError, StreamError, SubjectStreamError,
 };
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow, NotProven,
     PingInterval, Proofs, Publisher, Reply, SnapshotError, StreamBacklog, SubjectPublisher,
     SubjectServer, SubjectSnapshotError,
 };
@@ -215,6 +215,8 @@ struct NotesServer {
     note_followers: Arc<watch::Sender<BTreeMap<String, usize>>>,
     /// Who asked each operation that it carried out.
     asked_by: Arc<Mutex<Vec<Actor>>>,
+    /// Whether its live state is for a session too, and not for me alone.
+    for_sessions: MayFollow,
 }
 
 impl NotesServer {
@@ -227,6 +229,7 @@ impl NotesServer {
             note_publisher: SubjectPublisher::new(),
             note_followers: Arc::new(watch::Sender::new(BTreeMap::new())),
             asked_by: Arc::default(),
+            for_sessions: MayFollow::Yes,
         }
     }
 
@@ -297,6 +300,13 @@ impl FeatureServer for NotesServer {
         self.asked_by.lock().expect("who asked").push(actor);
         match operation {
             NoteOperation::AddNote(add) => Reply::of::<AddNote>(self.add(add)),
+        }
+    }
+
+    fn may_follow(&self, actor: &Actor) -> MayFollow {
+        match actor {
+            Actor::Me => MayFollow::Yes,
+            Actor::Session { .. } => self.for_sessions,
         }
     }
 
@@ -551,11 +561,14 @@ mod who_asks {
     }
 
     impl Asked {
-        fn on(mut plane: ControlPlane) -> Self {
+        fn on(plane: ControlPlane) -> Self {
+            Self::serving(NotesServer::new(), plane)
+        }
+
+        fn serving(notes: NotesServer, mut plane: ControlPlane) -> Self {
             let directory = tempfile::tempdir().expect("a directory for the socket");
             let socket = directory.path().join("daemon.sock");
             let listener = UnixListener::bind(&socket).expect("a socket");
-            let notes = NotesServer::new();
             plane.mount(notes.clone()).expect("the feature mounts");
             plane
                 .mount_subject(notes.clone())
@@ -621,6 +634,25 @@ mod who_asks {
             );
             assert_eq!(served.asked_by(), []);
         }
+    }
+
+    #[tokio::test]
+    async fn a_live_state_that_is_mine_alone_opens_for_no_session() {
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.prove_with(OneSession);
+        let notes = NotesServer {
+            for_sessions: MayFollow::No,
+            ..NotesServer::new()
+        };
+        let served = Asked::serving(notes, plane);
+
+        let theirs = served.client(Some(HOLDS)).follow::<Notes>().await;
+        assert_eq!(
+            *theirs.map(|_| ()).expect_err("refused"),
+            StreamError::NotAllowed
+        );
+        let mine = served.client(None).follow::<Notes>().await;
+        assert!(mine.is_ok(), "{:?}", mine.err());
     }
 
     #[tokio::test]
@@ -1516,6 +1548,10 @@ mod without_an_answer {
 
         async fn carry_out(&self, _: Actor, _: NoteOperation) -> Reply {
             std::future::pending().await
+        }
+
+        fn may_follow(&self, _: &Actor) -> MayFollow {
+            MayFollow::Yes
         }
 
         async fn snapshot(&self) -> exn::Result<Snapshot<NoteState>, SnapshotError> {

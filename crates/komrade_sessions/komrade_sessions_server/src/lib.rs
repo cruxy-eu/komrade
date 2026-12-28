@@ -49,7 +49,7 @@ use std::time::Duration;
 
 use komrade_control_api::{Actor, Revision, RunId, Snapshot, Token};
 use komrade_control_server::{
-    AttachError, FeatureServer, NotProven, Proofs, Publisher, Reply, SnapshotError,
+    AttachError, FeatureServer, MayFollow, NotProven, Proofs, Publisher, Reply, SnapshotError,
 };
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
@@ -662,6 +662,10 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
         };
         self.shared.changed().await;
         reply
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<SessionList>, SnapshotError> {

@@ -8,8 +8,8 @@ use std::time::Duration;
 use exn::OptionExt;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    Closing, FeatureServer, Publisher, Reply, SnapshotError, SubjectPublisher, SubjectServer,
-    SubjectSnapshotError,
+    Closing, FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SubjectPublisher,
+    SubjectServer, SubjectSnapshotError,
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
@@ -429,6 +429,10 @@ impl FeatureServer for ReviewServer {
                 })),
             },
         }
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<Inbox>, SnapshotError> {
