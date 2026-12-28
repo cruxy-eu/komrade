@@ -16,7 +16,8 @@ use crate::contracts::{
 use crate::events::{Moved, MovedKind, WalkieTalkieEvent};
 use crate::mailbox::{Entry, Mailbox, Read, Wants};
 use crate::message::{
-    Comes, Draft, Holder, Kind, Message, MessageSummary, Safehouse, Says, Writer, is_question_to,
+    Comes, Draft, Holder, Kind, Message, MessageSummary, Reader, Safehouse, Says, Writer,
+    is_question_to,
 };
 use crate::requests::{
     Actor, Answer, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage, ListError,
@@ -128,6 +129,8 @@ pub enum Wanted {
         /// Whose mailbox holds the question that this may close.
         asked: Option<Holder>,
         within: Option<SafehouseId>,
+        /// The one who sends.
+        reader: Reader,
     },
     /// Answered with [`Loaded::Mailbox`].
     Mailbox { holder: Holder },
@@ -139,8 +142,9 @@ pub enum Wanted {
     Summaries { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Safehouses`].
     Safehouses { filter: ListFilter },
-    /// Answered with [`Loaded::Safehouse`].
-    Safehouse { named: Reference },
+    /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
+    /// it cannot be read. Answered with [`Loaded::Safehouse`].
+    Safehouse { named: Reference, reader: Reader },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,13 +398,6 @@ struct Listing {
     most: usize,
     /// Why nobody has the address now. It may have mail all the same.
     missing: Option<FindAddressError>,
-}
-
-#[derive(Debug)]
-enum Reader {
-    /// I read everything that this daemon keeps.
-    Everything,
-    One(Holder),
 }
 
 /// How a request goes on.
@@ -676,7 +673,10 @@ impl WalkieTalkie {
                     None => None,
                     Some(id) => {
                         let last = found.within.and_then(|safehouse| {
-                            let last = safehouse.messages().rev().find(|it| sees(&by, it));
+                            let last = safehouse
+                                .messages()
+                                .rev()
+                                .find(|it| Reader::from(&by).sees(it));
                             let last = last?.id.clone();
                             Some((safehouse, last))
                         });
@@ -1098,11 +1098,6 @@ fn refused(error: SendError) -> Step {
     Step::done(Answer::Sent(Err(error)))
 }
 
-/// Whether `writer` may read `message`: I read everything that this daemon keeps.
-fn sees(writer: &Writer, message: &Message) -> bool {
-    *writer == Writer::Me || message.concerns(&Holder::from(writer))
-}
-
 /// The message that `question` is.
 fn as_message(question: AskQuestion) -> SendMessage {
     SendMessage {
@@ -1167,17 +1162,17 @@ fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     let message = match writes {
         Writes::Message(message) => message,
         Writes::Reply(reply) => {
-            let named = reply.message.clone().into();
+            let wanted = Wanted::Safehouse {
+                named: reply.message.clone().into(),
+                reader: Reader::from(&by),
+            };
             let replying = Replying {
                 reply,
                 from,
                 by,
                 addresses,
             };
-            return Ok(Step::Load(
-                Box::new(Stage::ToReply(replying)),
-                Wanted::Safehouse { named },
-            ));
+            return Ok(Step::Load(Box::new(Stage::ToReply(replying)), wanted));
         }
     };
     let near = workspace_of(&from).or_else(|| message.near.clone());
@@ -1204,8 +1199,9 @@ fn reply_in(replying: Replying, safehouse: Option<Box<Safehouse>>) -> Result<Ste
         message: reply.message.clone(),
     };
     let safehouse = safehouse.ok_or_else(no_such_message)?;
+    let reader = Reader::from(&by);
     let message = (safehouse.messages())
-        .find(|it| reply.message.names(&it.id) && sees(&by, it))
+        .find(|it| reply.message.names(&it.id) && reader.sees(it))
         .ok_or_else(no_such_message)?;
     let (holder, last) = if message.by == by {
         (message.holder.clone(), &message.to)
@@ -1240,6 +1236,7 @@ fn load_to_send(sending: Sending) -> Step {
         to: sending.to.holder.clone(),
         asked,
         within,
+        reader: Reader::from(&sending.by),
     };
     Step::Load(Box::new(Stage::ToSend(sending)), wanted)
 }
@@ -1599,9 +1596,9 @@ fn begin_read(
     };
     let stage = Stage::ToRead {
         named: named.clone(),
-        reader,
+        reader: reader.clone(),
     };
-    Step::Load(Box::new(stage), Wanted::Safehouse { named })
+    Step::Load(Box::new(stage), Wanted::Safehouse { named, reader })
 }
 
 /// The messages of `safehouse` that `reader` sees, and nothing when the message that was `named` is none of them.
@@ -1614,11 +1611,8 @@ fn read(
         named: named.to_string(),
     };
     let safehouse = safehouse.ok_or_else(not_found)?;
-    let sees = |message: &&Message| match reader {
-        Reader::Everything => true,
-        Reader::One(holder) => message.concerns(holder),
-    };
-    let messages: Vec<_> = safehouse.messages().filter(sees).cloned().collect();
+    let messages = safehouse.messages().filter(|it| reader.sees(it));
+    let messages: Vec<_> = messages.cloned().collect();
     let is_there = match named {
         Reference::Safehouse(_) => !messages.is_empty(),
         Reference::Message(id) => messages.iter().any(|it| it.id == *id),

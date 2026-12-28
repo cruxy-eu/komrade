@@ -188,6 +188,33 @@ impl Message {
     }
 }
 
+/// Who reads mail, and so which messages are there for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reader {
+    /// I read everything that this daemon keeps.
+    Everything,
+    /// The messages that this one sent or received.
+    One(Holder),
+}
+
+impl Reader {
+    pub fn sees(&self, message: &Message) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::One(holder) => message.concerns(holder),
+        }
+    }
+}
+
+impl From<&Writer> for Reader {
+    fn from(writer: &Writer) -> Self {
+        match writer {
+            Writer::Me => Self::Everything,
+            Writer::Session { .. } => Self::One(writer.into()),
+        }
+    }
+}
+
 /// A thread: the messages that answer one another, in the order in which they were kept.
 ///
 /// It has at least one, and each later one answers an earlier one.

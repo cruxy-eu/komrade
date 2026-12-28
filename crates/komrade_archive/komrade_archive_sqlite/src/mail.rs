@@ -6,7 +6,8 @@ use std::num::NonZeroU64;
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Holder, InList, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, RequestId, Safehouse, Writer,
+    MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Reader, RequestId, Safehouse,
+    Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -124,7 +125,18 @@ fn read(row: &MessageRow) -> Result<Message, MailStoreError> {
         .map_err(|error| unreadable(format!("the message `{}`", row.summary.id), error))
 }
 
-fn safehouse_of(id: &str, rows: &[MessageRow]) -> Result<Safehouse, MailStoreError> {
+/// Whether `reader` sees the message that `row` is, by its columns alone.
+fn sees(reader: &Reader, row: &MessageRow) -> bool {
+    match reader {
+        Reader::Everything => true,
+        Reader::One(holder) => {
+            let holder = kept_message::write_holder(holder);
+            row.summary.writer == holder || row.holder == holder
+        }
+    }
+}
+
+fn safehouse_from(id: &str, rows: &[MessageRow]) -> Result<Safehouse, MailStoreError> {
     let messages = rows.iter().map(read).collect::<Result<_, _>>()?;
     let what = || format!("the safehouse `{id}`");
     Safehouse::new(messages).map_err(|error| unreadable(what(), error))
@@ -167,13 +179,32 @@ impl MailStore for SqliteMailStore {
         summary_where(&connection, "id", Value::Text(id.to_string())).await
     }
 
-    async fn safehouse(&self, id: &SafehouseId) -> Result<Option<Safehouse>, MailStoreError> {
+    async fn safehouse_of(
+        &self,
+        id: &MessageId,
+        reader: &Reader,
+    ) -> Result<Option<SafehouseId>, MailStoreError> {
+        let rows = self.rows("id = ?1", &id.to_string()).await?;
+        let Some(row) = rows.first().filter(|row| sees(reader, row)) else {
+            return Ok(None);
+        };
+        let safehouse = row.summary.safehouse.parse();
+        safehouse
+            .map(Some)
+            .map_err(|error| unreadable(format!("the message `{id}`"), error))
+    }
+
+    async fn safehouse(
+        &self,
+        id: &SafehouseId,
+        reader: &Reader,
+    ) -> Result<Option<Safehouse>, MailStoreError> {
         let id = id.to_string();
         let rows = self.rows("safehouse = ?1", &id).await?;
-        if rows.is_empty() {
+        if !rows.iter().any(|row| sees(reader, row)) {
             return Ok(None);
         }
-        safehouse_of(&id, &rows).map(Some)
+        safehouse_from(&id, &rows).map(Some)
     }
 
     async fn sent_with(
@@ -535,7 +566,16 @@ mod tests {
         };
 
         let message = store.message(&"msg-7f3a9c-1".parse().unwrap()).await;
-        let safehouse = store.safehouse(&"sh-7f3a9c-1".parse().unwrap()).await;
+        let id = "sh-7f3a9c-1".parse().unwrap();
+        let safehouse = store.safehouse(&id, &Reader::Everything).await;
+        let sender = Holder::Session {
+            id: "a1b2c3d4".into(),
+        };
+        let its_own = store.safehouse(&id, &Reader::One(sender)).await;
+        let another = Reader::One(Holder::Session { id: "other".into() });
+        let of_another = store.safehouse(&id, &another).await;
+        let message_id = "msg-7f3a9c-1".parse().unwrap();
+        let place_for_another = store.safehouse_of(&message_id, &another).await;
         let mailbox = store.mailbox(&Holder::Me).await;
         let listed = store
             .list(&ListFilter {
@@ -548,6 +588,9 @@ mod tests {
 
         assert!(is_unreadable(message.err()));
         assert!(is_unreadable(safehouse.err()));
+        assert!(is_unreadable(its_own.err()));
+        assert_eq!(of_another, Ok(None), "nobody else learns that it is there");
+        assert_eq!(place_for_another, Ok(None));
         assert!(is_unreadable(mailbox.err()), "it is no empty mailbox");
         let [InList::Safehouse(second), InList::Unreadable { id }] = listed.as_slice() else {
             panic!("the one that cannot be read is named: {listed:?}")

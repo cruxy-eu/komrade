@@ -8,8 +8,8 @@ use common::{
 };
 use komrade_walkie_talkie::{
     Actor, AskQuestion, Body, Comes, Ended, FindAddressError, Kind, KnownWorkspaces, MailConfig,
-    MailStore, MessageReference, Only, Options, Question, Reaches, ReplyToMessage, Says, SendError,
-    SendMessage, Stands,
+    MailStore, MessageReference, Only, Options, Question, Reaches, ReadError, Reference,
+    ReplyToMessage, Says, SendError, SendMessage, Stands,
 };
 
 fn question(request: &str, to: &str) -> SendMessage {
@@ -132,6 +132,46 @@ async fn nobody_replies_to_mail_that_they_do_not_have() {
         assert_eq!(refused, Err(SendError::NoSuchMessage { message }));
     }
     assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);
+}
+
+/// What cannot be read is said to whoever it belongs to alone. To others it is not there, as a message that can be read
+/// is not.
+#[tokio::test]
+async fn nobody_learns_of_damaged_mail_of_others() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.store.make_unreadable(message_id(1));
+
+    for named in [
+        Reference::Message(message_id(1)),
+        Reference::Number(1.try_into().unwrap()),
+        Reference::Safehouse(safehouse_id(1)),
+    ] {
+        let of_another = mail.read(agent(REVIEWER), named.clone()).await;
+        assert!(
+            matches!(of_another, Err(ReadError::NotFound { .. })),
+            "{of_another:?}"
+        );
+        for reader in [agent(API), agent(MAIN), Actor::Me] {
+            let its_own = mail.read(reader, named.clone()).await;
+            assert!(
+                matches!(its_own, Err(ReadError::NotRead { .. })),
+                "{its_own:?}"
+            );
+        }
+    }
+    let reply = mail
+        .reply(agent(REVIEWER), replying("1", 1, "On main."))
+        .await;
+    let message = MessageReference::Id(message_id(1));
+    assert_eq!(reply, Err(SendError::NoSuchMessage { message }));
+    let within = SendMessage {
+        within: Some(safehouse_id(1)),
+        ..note("2", MAIN, "On main")
+    };
+    let within = mail.send(agent(REVIEWER), within).await;
+    let safehouse = safehouse_id(1);
+    assert_eq!(within, Err(SendError::NoSuchSafehouse { safehouse }));
 }
 
 #[tokio::test]

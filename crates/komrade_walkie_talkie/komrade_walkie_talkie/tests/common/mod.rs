@@ -309,7 +309,12 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend { to, asked, within } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend {
+            to,
+            asked,
+            within,
+            reader,
+        } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
             asked: match asked {
@@ -317,7 +322,7 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
                 None => None,
             },
             within: match within {
-                Some(id) => store.safehouse(&id).await?,
+                Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,
             },
         })),
@@ -358,20 +363,24 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
             Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
-        Wanted::Safehouse { named } => {
-            let id = match named {
-                Reference::Safehouse(id) => Some(id),
-                Reference::Message(id) => store.message(&id).await?.map(|it| it.safehouse),
-                Reference::Number(number) => match store.book().await? {
-                    Some(MailBook { mark, .. }) => {
-                        let id = MessageId::new(mark, number);
-                        store.message(&id).await?.map(|it| it.safehouse)
-                    }
-                    None => None,
-                },
+        Wanted::Safehouse { named, reader } => {
+            let message = match named {
+                Reference::Safehouse(id) => {
+                    let safehouse = store.safehouse(&id, &reader).await?;
+                    return Ok(Loaded::Safehouse(safehouse.map(Box::new)));
+                }
+                Reference::Message(id) => Some(id),
+                Reference::Number(number) => {
+                    let book = store.book().await?;
+                    book.map(|MailBook { mark, .. }| komrade_kernel::MessageId::new(mark, number))
+                }
             };
-            let safehouse = match id {
-                Some(id) => store.safehouse(&id).await?,
+            let safehouse = match message {
+                Some(id) => store.safehouse_of(&id, &reader).await?,
+                None => None,
+            };
+            let safehouse = match safehouse {
+                Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,
             };
             Loaded::Safehouse(safehouse.map(Box::new))

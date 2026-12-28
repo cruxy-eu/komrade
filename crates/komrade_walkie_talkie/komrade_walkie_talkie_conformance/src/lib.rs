@@ -12,7 +12,7 @@ use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, ListFilter, MailBook,
     MailChanges, MailOf, MailStore, Mailbox, Message, MessageSummary, NewMessage, Options, Read,
-    RequestId, Subject, Wants, Writer,
+    Reader, RequestId, Subject, Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -30,6 +30,7 @@ pub async fn check<T: StoreUnderTest>() {
     an_empty_store_holds_nothing::<T>().await;
     a_message_is_kept_whole_whatever_it_is::<T>().await;
     a_safehouse_grows_in_the_order_in_which_its_messages_are_kept::<T>().await;
+    mail_is_there_only_for_whoever_sees_it::<T>().await;
     a_request_is_found_by_its_writer_alone::<T>().await;
     a_mailbox_replaces_the_one_before_and_no_other::<T>().await;
     a_save_is_kept_whole_or_not_at_all::<T>().await;
@@ -161,7 +162,14 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
     assert_eq!(store.book().await, Ok(None), "it has no book");
     assert_eq!(store.message(&message_id(1)).await, Ok(None));
     assert_eq!(store.summary(&message_id(1)).await, Ok(None));
-    assert_eq!(store.safehouse(&safehouse_id(1)).await, Ok(None));
+    assert_eq!(
+        store.safehouse(&safehouse_id(1), &Reader::Everything).await,
+        Ok(None)
+    );
+    let of_message = store
+        .safehouse_of(&message_id(1), &Reader::Everything)
+        .await;
+    assert_eq!(of_message, Ok(None));
     assert_eq!(store.sent_with(&writer(ME), &request(1)).await, Ok(None));
     assert_eq!(
         store.mailbox(&Holder::Me).await,
@@ -235,14 +243,45 @@ async fn a_safehouse_grows_in_the_order_in_which_its_messages_are_kept<T: StoreU
     let third = message(12, API, MAIN, Some(&second));
     keep(store, &[&first, &other, &second, &third]).await;
 
-    let safehouse = store.safehouse(&first.safehouse).await;
+    for reader in [Reader::Everything, Reader::One(holder(MAIN))] {
+        let safehouse = store.safehouse(&first.safehouse, &reader).await;
+        let safehouse = safehouse.expect("the store reads it").expect("it was kept");
+        assert_eq!(
+            safehouse.messages().collect::<Vec<_>>(),
+            [&first, &second, &third],
+            "the messages of one safehouse are read in the order in which they were kept"
+        );
+    }
+}
 
-    let safehouse = safehouse.expect("the store reads it").expect("it was kept");
-    assert_eq!(
-        safehouse.messages().collect::<Vec<_>>(),
-        [&first, &second, &third],
-        "the messages of one safehouse are read in the order in which they were kept"
-    );
+async fn mail_is_there_only_for_whoever_sees_it<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, MAIN, None);
+    let second = message(2, MAIN, ME, Some(&first));
+    keep(store, &[&first, &second]).await;
+
+    let one = |of: &str| Reader::One(holder(of));
+    let readers = [
+        (Reader::Everything, [true, true]),
+        (one(MAIN), [true, true]),
+        (one(API), [true, false]),
+        (one("claude@kp/other"), [false, false]),
+    ];
+    for (reader, sees) in readers {
+        for (message, sees) in [&first, &second].into_iter().zip(sees) {
+            let safehouse = store.safehouse_of(&message.id, &reader).await;
+            let expected = sees.then(|| first.safehouse.clone());
+            assert_eq!(safehouse, Ok(expected), "{reader:?}: {}", message.id);
+        }
+        let safehouse = store.safehouse(&first.safehouse, &reader).await;
+        let safehouse = safehouse.expect("the store reads it");
+        assert_eq!(
+            safehouse.map_or(0, |it| it.count()),
+            if sees.contains(&true) { 2 } else { 0 },
+            "{reader:?}: a safehouse is whole, or not there"
+        );
+    }
 }
 
 async fn a_request_is_found_by_its_writer_alone<T: StoreUnderTest>() {
