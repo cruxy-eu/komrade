@@ -7,6 +7,7 @@ use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{Control, CoreIssues, Nudge, ServeOpts};
 use komrade_dirs::KomradeDirs;
 use komrade_events::MemoryBus;
+use komrade_session::SessionStores;
 
 mod archive;
 mod dev;
@@ -52,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workspaces = DevWorkspaces::seeded(archive.clone());
     let outside = workspaces.outside();
     let bus = MemoryBus::default();
+    let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let control = Control::with_review(
         ControlServerConfiguration::default(),
         DevReview::seeded(archive.clone()),
@@ -60,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?
     .with_fleet(DevFleet::seeded(archive), bus.clone())
     .await?
-    .with_sessions(DevSessions::seeded())?
+    .with_sessions(DevSessions::seeded(token_key))?
     .with_workspaces_and(workspaces, outside, bus)
     .await?;
 
