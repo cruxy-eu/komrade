@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
+use std::time::Duration;
 
 use komrade_control_server::{AttachError, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
@@ -28,7 +29,8 @@ use komrade_sessions_server::{
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::agents_seen::{AgentsSeen, report_from};
+use crate::agents_seen::{AgentsSeen, cli_from, report_from};
+use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 
@@ -36,6 +38,10 @@ use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 /// in milliseconds. While it hangs, each attach holds a thread of the daemon until it answers, also when nobody waits
 /// for that one any more, so these are the most that it takes.
 const ATTACHED_AT_ONCE: usize = 4;
+
+/// How long the command that becomes an agent may take to ask what it starts with, once it was typed. It is there in a
+/// moment, and with the ten seconds that a shell has to start this is less than a client waits.
+const TAKEN_WITHIN: Duration = Duration::from_secs(10);
 
 /// The sessions of this machine, over `komrade_machine`.
 ///
@@ -58,6 +64,9 @@ pub struct MachineSessions<C: Context, K> {
     going: Going,
     made: Arc<MadeWorktrees<C, K>>,
     agents: Arc<AgentsSeen>,
+    starting: Arc<AgentsStarting>,
+    /// The komrade that a shell runs to start an agent, as words of a shell. `None` starts none.
+    komrade: Option<Arc<str>>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
 }
@@ -163,6 +172,8 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
                 merged_within: MERGED_WITHIN,
             }),
             agents: Arc::default(),
+            starting: Arc::default(),
+            komrade: None,
             mounted: Arc::default(),
         }
     }
@@ -172,6 +183,15 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
     pub fn with_agents(self, files: AgentFiles) -> Self {
         Self {
             agents: Arc::new(AgentsSeen::over(files)),
+            ..self
+        }
+    }
+
+    /// The same sessions, which start an agent with `komrade`: that program, as words of a shell, before `agent`.
+    #[must_use]
+    pub fn starting_agents_with(self, komrade: &str) -> Self {
+        Self {
+            komrade: Some(komrade.into()),
             ..self
         }
     }
@@ -250,6 +270,21 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
     }
 }
 
+impl<C: Context, K> MachineSessions<C, K> {
+    /// The line that my shell runs to become `cli`. It says nothing of what the agent is told: the command asks for that.
+    fn becomes(&self, cli: api::AgentCli) -> Result<String, String> {
+        let komrade = self.komrade.as_ref();
+        let komrade = komrade.ok_or("this daemon starts no agents")?;
+        let cli = cli_from(cli).ok_or("the daemon does not know this agent CLI")?;
+        Ok(format!("{komrade} agent {} --asked", cli.name()))
+    }
+}
+
+/// What a session is called that starts with `agent`.
+fn called_after(agent: &api::AgentToStart) -> Option<api::SessionName> {
+    api::SessionName::new(cli_from(agent.cli)?.name()).ok()
+}
+
 impl<C, K> SessionsContext for MachineSessions<C, K>
 where
     C: Context + Send + Sync + 'static,
@@ -292,44 +327,78 @@ where
         let opts = StartInDirectoryOpts {
             directory: start.directory,
             place: start.place.map_or(Place::Free, place_from),
-            name: start.name,
+            name: start.name.or_else(|| called_after(start.agent.as_ref()?)),
             prompt: start.prompt,
         };
-        let command = start.command;
+        let command = match (&start.command, &start.agent) {
+            (Some(_), Some(_)) => {
+                let reason = "it starts with a command or with an agent, and not with both";
+                return Err(not_started(reason.to_owned()));
+            }
+            (command, None) => command.as_ref().map(ToString::to_string),
+            (None, Some(agent)) => Some(self.becomes(agent.cli).map_err(not_started)?),
+        };
+        let (agent, starting) = (start.agent, Arc::clone(&self.starting));
         let going = self.going.clone();
         let changing = Arc::clone(&self.changing).lock_owned().await;
         let tells = TellsTheRows(Arc::clone(&self.mounted));
-        self.carry_out(move |client| async move {
-            let started = {
-                let _tells = tells;
-                let _changing = changing;
-                if going.holds(&opts.directory) {
-                    return Err(api::StartSessionError::DirectoryUnusable {
-                        directory: opts.directory,
-                        reason: IS_GOING.to_owned(),
-                    });
-                }
-                client.start_in_directory(opts).await
-            };
-            let started = started.map_err(|error| match error {
-                StartInDirectoryError::DirectoryUnusable { directory, reason } => {
-                    api::StartSessionError::DirectoryUnusable { directory, reason }
-                }
-                other => not_started(other.to_string()),
-            })?;
-            // The shell may take seconds to start, and other sessions change meanwhile.
-            if let Some(command) = command {
-                let terminal = started.session.terminal();
-                let typed = client.type_line(&terminal, command.as_str()).await;
-                typed.map_err(|error| api::StartSessionError::CommandNotStarted {
-                    id: started.session.id.clone(),
-                    reason: error.reason,
+        let (session, agent) = self
+            .carry_out(move |client| async move {
+                let started = {
+                    let _tells = tells;
+                    let _changing = changing;
+                    if going.holds(&opts.directory) {
+                        return Err(api::StartSessionError::DirectoryUnusable {
+                            directory: opts.directory,
+                            reason: IS_GOING.to_owned(),
+                        });
+                    }
+                    client.start_in_directory(opts).await
+                };
+                let started = started.map_err(|error| match error {
+                    StartInDirectoryError::DirectoryUnusable { directory, reason } => {
+                        api::StartSessionError::DirectoryUnusable { directory, reason }
+                    }
+                    other => not_started(other.to_string()),
                 })?;
-            }
-            Ok(listed(&started.sessions, &started.session))
-        })
-        .await
-        .map_err(not_started)?
+                // The shell may take seconds to start, and other sessions change meanwhile.
+                let id = || started.session.id.clone();
+                let expected = agent.map(|agent| starting.expect(id(), agent));
+                if let Some(command) = command {
+                    let terminal = started.session.terminal();
+                    let typed = client.type_line(&terminal, &command).await;
+                    typed.map_err(|error| match &expected {
+                        None => api::StartSessionError::CommandNotStarted {
+                            id: id(),
+                            reason: error.reason,
+                        },
+                        Some(_) => api::StartSessionError::AgentNotStarted {
+                            id: id(),
+                            reason: error.reason,
+                        },
+                    })?;
+                }
+                // Its command runs by now, so it is waited for also when whoever asked stops waiting.
+                let agent = expected.map(|it| tokio::spawn(it.within(TAKEN_WITHIN)));
+                Ok((listed(&started.sessions, &started.session), agent))
+            })
+            .await
+            .map_err(not_started)??;
+        if let Some(agent) = agent {
+            let taken = agent.await.unwrap_or_else(|error| Err(error.to_string()));
+            taken.map_err(|reason| api::StartSessionError::AgentNotStarted {
+                id: session.id.clone(),
+                reason,
+            })?;
+        }
+        Ok(session)
+    }
+
+    async fn take_agent_start(
+        &self,
+        take: api::TakeAgentStart,
+    ) -> Result<api::AgentStartTaken, api::TakeAgentStartError> {
+        self.starting.take(take)
     }
 
     async fn rename(
@@ -1614,6 +1683,7 @@ pub(crate) mod tests {
             name: Some(name(called)),
             prompt: None,
             command: Some(api::CommandLine::new("npm run dev").unwrap()),
+            agent: None,
         };
 
         let started = sessions.start(with_a_command("dev")).await.unwrap();
@@ -1629,6 +1699,105 @@ pub(crate) mod tests {
             panic!("its command was not typed: {refused:?}");
         };
         assert!(reason.contains("the pane is gone"), "{reason}");
+        let list = sessions.list().await.unwrap().sessions;
+        let there = list.iter().find(|session| session.id == id).unwrap();
+        assert_eq!(there.state, api::TerminalState::Live);
+    }
+
+    /// A session with an agent, which is told `message`.
+    fn with_an_agent(directory: PathBuf, message: &str) -> api::StartSession {
+        api::StartSession {
+            directory,
+            place: None,
+            name: None,
+            prompt: None,
+            command: None,
+            agent: Some(api::AgentToStart {
+                cli: api::AgentCli::Claude,
+                model: None,
+                message: Some(api::FirstMessage::new(message).unwrap()),
+            }),
+        }
+    }
+
+    /// What the command in the terminal of the session `claude` gets, once it was typed there.
+    async fn asked_in(
+        sessions: &Machine,
+        refused: Option<&str>,
+    ) -> (SessionId, api::AgentStartTaken) {
+        loop {
+            let list = sessions.list().await.unwrap().sessions;
+            if let Some(session) = list.into_iter().find(|it| it.name == "claude") {
+                let taken = sessions.take_agent_start(api::TakeAgentStart {
+                    session: session.id.clone(),
+                    cli: api::AgentCli::Claude,
+                    refused: refused.map(str::to_owned),
+                });
+                if let Ok(taken) = taken.await {
+                    return (session.id, taken);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_gets_its_message_from_the_daemon_and_the_terminal_never_shows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.starting_agents_with("'/bin/komrade'");
+        let start = with_an_agent(dir.path().join("one"), "- say \"hi\"\n$(rm x)");
+
+        let (started, (id, taken)) = tokio::join!(sessions.start(start), asked_in(&sessions, None));
+
+        let started = started.unwrap();
+        assert_eq!((started.id, started.name.as_str()), (id, "claude"));
+        let message = taken.agent.unwrap().message.unwrap();
+        assert_eq!(message.as_str(), "- say \"hi\"\n$(rm x)");
+        let calls = sessions.client.pty().unwrap().calls();
+        let typed = calls.iter().filter_map(|call| match call {
+            MockPtyCall::TypeLine { line, .. } => Some(line.as_str()),
+            _ => None,
+        });
+        let typed: Vec<_> = typed.collect();
+        assert_eq!(typed, ["'/bin/komrade' agent claude --asked"]);
+        assert!(!format!("{calls:?}").contains("rm x"));
+        assert_eq!(started.prompt, None);
+    }
+
+    #[tokio::test]
+    async fn a_session_whose_agent_does_not_start_is_there_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let start = || with_an_agent(dir.path().join("one"), "fix it");
+        let refused = sessions.start(start()).await;
+        assert!(matches!(
+            refused,
+            Err(api::StartSessionError::NotStarted { .. })
+        ));
+        let sessions = sessions.starting_agents_with("komrade");
+        let both = api::StartSession {
+            command: Some(api::CommandLine::new("ls").unwrap()),
+            ..start()
+        };
+        let refused = sessions.start(both).await;
+        assert!(matches!(
+            refused,
+            Err(api::StartSessionError::NotStarted { .. })
+        ));
+        assert_eq!(sessions.list().await.unwrap().sessions.len(), 1);
+
+        let (refused, (id, _)) = tokio::join!(
+            sessions.start(start()),
+            asked_in(&sessions, Some("no claude"))
+        );
+
+        let reason = "no claude".to_owned();
+        let not_started = api::StartSessionError::AgentNotStarted {
+            id: id.clone(),
+            reason,
+        };
+        assert_eq!(refused, Err(not_started));
         let list = sessions.list().await.unwrap().sessions;
         let there = list.iter().find(|session| session.id == id).unwrap();
         assert_eq!(there.state, api::TerminalState::Live);
@@ -1653,6 +1822,7 @@ pub(crate) mod tests {
                 name: None,
                 prompt: Some("fix the login".to_owned()),
                 command: None,
+                agent: None,
             })
             .await
             .unwrap();
@@ -1946,6 +2116,7 @@ pub(crate) mod tests {
                 name: None,
                 prompt: None,
                 command: None,
+                agent: None,
             })
             .await
             .unwrap();
@@ -2056,6 +2227,7 @@ pub(crate) mod tests {
                         name: Some(name("notes")),
                         prompt: None,
                         command: None,
+                        agent: None,
                     });
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
@@ -2132,6 +2304,7 @@ pub(crate) mod tests {
                 name: None,
                 prompt: None,
                 command: None,
+                agent: None,
             })
             .await;
         let taken = sessions

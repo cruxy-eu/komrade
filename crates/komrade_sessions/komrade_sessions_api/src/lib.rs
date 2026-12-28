@@ -10,6 +10,7 @@
 //! | [`StartSession`], [`RenameSession`], [`EndSession`], [`PruneSessions`] | The operations on sessions. |
 //! | [`StartTerminal`], [`OpenTerminal`], [`ReadTerminal`] | The operations on the terminal of a session, or on one that I started by hand. |
 //! | [`Agent`], [`ReportAgent`] | What the agent of a session does, and the operation with which its hooks say so. |
+//! | [`AgentToStart`], [`TakeAgentStart`] | The agent that a session starts with, and the operation with which the command that becomes it asks what to start it with. |
 //! | [`SessionTerminal`], [`TerminalView`], [`TerminalEnd`] | The terminal of one session, whose stream carries bytes both ways, how a follower looks at it, and why it ended. |
 //! | [`SessionList`], [`SessionListChange`] | The live state, and what one part of it is now. |
 //! | [`Session`], [`Terminal`], [`Place`] | A session, a terminal that I started by hand, and where either lives. |
@@ -29,6 +30,7 @@
 //! ```
 
 mod agent;
+mod agent_start;
 mod attached;
 mod command_line;
 mod list;
@@ -43,6 +45,10 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 pub use agent::{
     Agent, AgentCli, AgentEvent, AgentState, BlockedOn, ReportAgent, ReportAgentError, Reported,
     Speaker,
+};
+pub use agent_start::{
+    AgentStartTaken, AgentToStart, FirstMessage, FirstMessageError, ModelName, ModelNameError,
+    TakeAgentStart, TakeAgentStartError,
 };
 pub use attached::{
     SessionTerminal, SessionTerminalName, Sizing, TerminalEnd, TerminalSize, TerminalSizeError,

@@ -8,7 +8,7 @@ use clap::Args;
 use komrade_control_client::SendError;
 use komrade_fleet_client::{Directory, Project};
 use komrade_machine::prelude::*;
-use komrade_sessions_client::{Place, StartSession};
+use komrade_sessions_client::{FirstMessage, Place, StartSession, StartSessionError};
 use komrade_workspaces_client::{
     AskForge, BranchIn, BranchName, FolderName, ForgeItem, MachineName, Placement, ProjectName,
     Proposal, ProposeWorkspace, Repository, Standing, StartOn, StartWorkspace, StartWorkspaceError,
@@ -16,6 +16,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
+use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::tmux::quoted;
 use crate::cmd::workspace_list::{Named, directories_of, line, named, workspaces_of};
@@ -49,6 +50,11 @@ pub struct WorkspaceStartArgs {
     /// The machine it runs on [default: anywhere]
     #[arg(long, value_name = "MACHINE")]
     pub on: Option<MachineName>,
+
+    /// Its first session, which is a terminal without it. The agent is told the prompt first, or which issue or pull
+    /// request it is for. One that is made from a name or a branch waits for what you say
+    #[command(flatten)]
+    pub agent: AgentArgs,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -117,6 +123,15 @@ async fn start_from(
             "The branch `{branch}` is there already, so it starts from nothing else: leave out `--base`."
         )));
     }
+    // Before anything is made: a message that no agent takes makes no workspace either.
+    let agent = match first_message(&input, chosen.item) {
+        Some(message) if args.agent.agent.is_some() => {
+            let message = FirstMessage::new(message);
+            let message = message.map_err(|error| CmdError::failed(error.to_string()))?;
+            args.agent.told(Some(message))
+        }
+        _ => args.agent.told(None),
+    };
     for line in chosen.lines(parent, args.base.as_ref()) {
         println!("{line}");
     }
@@ -160,17 +175,37 @@ async fn start_from(
             name: None,
             prompt: None,
             command: None,
+            agent,
         })
         .await
         .map_err(|error| without_terminal(&workspace.address, daemon, &error))?;
     match session {
         Ok(session) => println!("tmux session: {}", session.terminal),
+        Err(StartSessionError::AgentNotStarted { reason, .. }) => bail!(CmdError::failed(format!(
+            "The workspace `{}` is there, with a terminal, and its agent did not start: {reason}",
+            workspace.address
+        ))),
         Err(refused) => bail!(CmdError::failed(format!(
             "The workspace `{}` is there, without a terminal: {refused}",
             workspace.address
         ))),
     }
     Ok(())
+}
+
+/// What the agent of a workspace is told first: my words, or which pull request or issue the workspace is for. A name or
+/// a branch alone says nothing to do.
+fn first_message(input: &str, item: Option<&ForgeItem>) -> Option<String> {
+    match item {
+        Some(item) => Some(format!(
+            "{}#{}: {}",
+            item.repository, item.number, item.title
+        )),
+        None => input
+            .trim()
+            .contains(char::is_whitespace)
+            .then(|| input.to_owned()),
+    }
 }
 
 /// That the workspace at `address` is there, though the daemon gave no answer about its terminal.
@@ -512,6 +547,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::cmd::hook::AgentCliArg;
     use crate::cmd::local_daemon::tests::{at, soon};
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, Terminals, empty_fleet};
     use crate::cmd::workspace_list::tests::{tree_of, workspace};
@@ -566,6 +602,7 @@ mod tests {
             base: None,
             parent: None,
             on: None,
+            agent: AgentArgs::default(),
             daemon: SocketArgs::default(),
         }
     }
@@ -638,6 +675,62 @@ mod tests {
                 "directory": "/git/kp/0.19/partition-metrics",
                 "place": { "kind": "workspace", "workspace": "kp/0.19/partition-metrics" },
             })
+        );
+    }
+
+    fn with_claude(prompt: &[&str]) -> WorkspaceStartArgs {
+        WorkspaceStartArgs {
+            agent: AgentArgs {
+                agent: Some(AgentCliArg::Claude),
+                model: Some("opus".parse().unwrap()),
+            },
+            ..args(prompt)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_told_what_the_workspace_is_for_when_that_says_something() {
+        let of_an_issue = Proposal::OfItem {
+            item: issue(WIDGETS),
+            makes: Box::new(new("kp/retry-failed-uploads")),
+        };
+        for (proposal, prompt, message) in [
+            (
+                new("kp/a"),
+                "say \"a\"\nand $(b)",
+                json!("say \"a\"\nand $(b)"),
+            ),
+            (new("kp/a"), "partition-metrics", Value::Null),
+            (
+                of_an_issue,
+                "#88",
+                json!("github.com/acme/widgets#88: retry failed uploads"),
+            ),
+        ] {
+            let (asked, done) = started(vec![proposal], with_claude(&["kp", prompt])).await;
+
+            assert!(done.is_ok(), "{done:?}");
+            let agent = &asked[2]["agent"];
+            assert_eq!(agent["cli"], "claude");
+            assert_eq!(agent["model"], "opus");
+            assert_eq!(agent["message"], message);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_workspace_whose_agent_did_not_start_has_a_terminal() {
+        let proposed = Proposals {
+            proposals: vec![new("kp/0.19/partition-metrics")],
+            refused: None,
+        };
+        let args = with_claude(&["kp", "partition metrics"]);
+
+        let (_, done) = started_of(proposed, Terminals::WithoutAgent, args).await;
+
+        let said = done.unwrap_err().to_string();
+        assert!(
+            said.ends_with("is there, with a terminal, and its agent did not start: no claude"),
+            "{said}"
         );
     }
 

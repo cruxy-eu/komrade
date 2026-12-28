@@ -4,37 +4,60 @@ use std::io::Read as _;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::ValueEnum;
+use clap::{Args, ValueEnum};
 use komrade_agents::AgentCli;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_session::{AgentReport, AgentRun, Moment};
-use komrade_sessions_client::SessionId;
+use komrade_sessions_client::{AgentToStart, FirstMessage, ModelName, SessionId};
 
 use crate::cmd::agent::{RUN, SESSION};
-use crate::cmd::agent_report::Reports;
+use crate::cmd::agent_report::{Reports, cli_as_told};
 use crate::cmd::local_daemon::daemon_socket;
 
 /// How long a hook may take, with what it is told read. Claude Code waits for the one at an interrupt, and holds one
 /// that runs in the background to no limit, not even to a `timeout` of its own, so this is the only one there is.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
 
-/// An agent CLI, as a hook of it names it.
+/// An agent CLI, as a command names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum HookCli {
+pub enum AgentCliArg {
     Claude,
 }
 
-impl From<HookCli> for AgentCli {
-    fn from(cli: HookCli) -> Self {
+impl From<AgentCliArg> for AgentCli {
+    fn from(cli: AgentCliArg) -> Self {
         match cli {
-            HookCli::Claude => Self::Claude,
+            AgentCliArg::Claude => Self::Claude,
         }
     }
 }
 
+/// The agent that a session starts with.
+#[derive(Debug, Clone, Default, Args)]
+pub struct AgentArgs {
+    /// Start this agent in the terminal, which stays when the agent exits
+    #[arg(long, value_enum)]
+    pub agent: Option<AgentCliArg>,
+
+    /// The model of the agent, as its CLI names it [default: the one that the agent CLI takes]
+    #[arg(long, requires = "agent")]
+    pub model: Option<ModelName>,
+}
+
+impl AgentArgs {
+    /// The agent that is asked for, which is told `message` first.
+    pub fn told(self, message: Option<FirstMessage>) -> Option<AgentToStart> {
+        Some(AgentToStart {
+            cli: cli_as_told(self.agent?.into()),
+            model: self.model,
+            message,
+        })
+    }
+}
+
 /// Says what the agent does now, prints nothing and always succeeds: a hook never keeps an agent from going on.
-pub async fn hook(cli: HookCli) -> ExitCode {
+pub async fn hook(cli: AgentCliArg) -> ExitCode {
     let moment = now();
     let _ = tokio::time::timeout(DONE_WITHIN, say(cli.into(), moment)).await;
     // The end of `main` would wait for a read of the input that nobody closes.

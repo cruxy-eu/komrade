@@ -739,8 +739,8 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 
 ### B1. Hooks and status
 
-*Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, and the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`.
-What is left comes in this order: the signs, the order and `Inbox` in HQ and the signs in the picker, starting an agent with a session, resuming, and Codex.
+*Partly built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, and starting an agent with a session in the daemon and the CLI.
+What is left comes in this order: the signs, the order and `Inbox` in HQ and the signs in the picker, starting an agent from HQ, resuming, and Codex.
 komrade's skill comes with [B2](#b2-mail), which is the first to need it.
 
 Delivers:

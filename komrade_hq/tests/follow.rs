@@ -945,6 +945,7 @@ async fn a_shell_starts_in_front_and_a_session_that_does_not_end_comes_back_with
         name: None,
         prompt: None,
         command: None,
+        agent: None,
     };
     assert_eq!(next(&mut did).await, Did::AskedToStart(start));
 

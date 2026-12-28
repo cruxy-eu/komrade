@@ -46,13 +46,13 @@ use komrade_control_api::{Revision, RunId, Snapshot};
 use komrade_control_server::{AttachError, FeatureServer, Publisher, Reply, SnapshotError};
 use komrade_kernel::SessionId;
 use komrade_sessions_api::{
-    Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, OpenTerminalError,
-    Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
-    RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
-    SessionList, SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError,
-    StartSessionInWorktree, StartShell, StartShellError, StartTerminal, StartTerminalError,
-    StartedShell, StartedTerminal, Terminal, TerminalEnd, TerminalName, TerminalView,
-    WorkspaceAddress,
+    AgentStartTaken, Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal,
+    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
+    ReadTerminalError, RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported,
+    Screen, Session, SessionList, SessionListChange, Sessions, SessionsOperation, StartSession,
+    StartSessionError, StartSessionInWorktree, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
+    Terminal, TerminalEnd, TerminalName, TerminalView, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -238,6 +238,19 @@ pub trait SessionsContext: Send + Sync + 'static {
         _report: ReportAgent,
     ) -> impl Future<Output = Result<Reported, ReportAgentError>> + Send {
         std::future::ready(Ok(Reported::Unchanged))
+    }
+
+    /// Hands out, once, what the agent of a new session is started with. A context that starts none has nothing to hand
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// [`TakeAgentStartError`] when no such agent waits in that session.
+    fn take_agent_start(
+        &self,
+        _take: TakeAgentStart,
+    ) -> impl Future<Output = Result<AgentStartTaken, TakeAgentStartError>> + Send {
+        std::future::ready(Err(TakeAgentStartError::NothingAsked))
     }
 
     /// Attaches one follower to the terminal of the session `id`, which looks at it as `view` says. It is not started when
@@ -472,6 +485,10 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             // It changes nothing, and whoever previews a terminal asks it again and again.
             SessionsOperation::ReadTerminal(ReadTerminal { terminal }) => {
                 return Reply::of::<ReadTerminal>(context.read_terminal(terminal).await);
+            }
+            // It changes nothing that is listed: the agent says itself that it started.
+            SessionsOperation::TakeAgentStart(take) => {
+                return Reply::of::<TakeAgentStart>(context.take_agent_start(take).await);
             }
             // An agent reports after each tool that it calls, and mostly that it still works.
             SessionsOperation::ReportAgent(report) => {

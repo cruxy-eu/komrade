@@ -2,6 +2,7 @@
 //! the directory I am in. With `--name`, a session of that name in a workspace, and no worktree is made.
 
 use crate::cmd::CmdError;
+use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{here, short_id};
 use crate::cmd::tmux;
@@ -11,7 +12,8 @@ use crate::cmd::workspace_open::started_in;
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{
-    OpenTerminal, Session, SessionName, StartSession, StartSessionInWorktree, TerminalOf,
+    AgentToStart, FirstMessage, OpenTerminal, Session, SessionName, StartSession,
+    StartSessionInWorktree, TerminalOf,
 };
 use komrade_workspaces_client::WorkspaceAddress;
 use std::path::Path;
@@ -33,6 +35,13 @@ pub struct SessionStartArgs {
     #[arg(long, conflicts_with = "branch")]
     pub name: Option<SessionName>,
 
+    #[command(flatten)]
+    pub agent: AgentArgs,
+
+    /// What the agent is told first
+    #[arg(long, requires = "agent", allow_hyphen_values = true)]
+    pub brief: Option<FirstMessage>,
+
     /// Switch to the new session's tmux session once it runs
     #[arg(long)]
     pub switch: bool,
@@ -45,9 +54,19 @@ pub struct SessionStartArgs {
 #[tracing::instrument(skip_all)]
 pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
-    let session = match args.name {
-        Some(name) => start_named(&daemon, &args.description, name, &here()?).await?,
-        None => {
+    let agent = args.agent.told(args.brief);
+    if agent.is_some() && args.branch.is_some() {
+        bail!(CmdError::failed(
+            "An agent starts in a workspace or in the directory you are in, and no branch is made for it: leave out \
+             `--branch`."
+        ));
+    }
+    let session = match (args.name, agent) {
+        // One with an agent is new, so its words name a workspace, also without a name for the session.
+        (name, agent) if name.is_some() || agent.is_some() => {
+            start_named(&daemon, &args.description, name, agent, &here()?).await?
+        }
+        _ => {
             // A script calls it with `--switch` and what I typed, and nobody would see it refused.
             if !args.switch {
                 refuse_workspace(&daemon, &args.description).await?;
@@ -75,26 +94,28 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
     Ok(())
 }
 
-/// A session called `name` in the workspace that `words` name in `here`. With no words it starts in `here`, and lives
-/// in the workspace around that, or is free when there is none.
+/// A session called `name`, or after its `agent`, in the workspace that `words` name in `here`. With no words it starts
+/// in `here`, and lives in the workspace around that, or is free when there is none.
 async fn start_named(
     daemon: &ControlPlane,
     words: &[String],
-    name: SessionName,
+    name: Option<SessionName>,
+    agent: Option<AgentToStart>,
     here: &Path,
 ) -> Result<Session, CmdError> {
     if !words.is_empty() {
         let workspace = workspace_meant(&daemon.tree().await?, &words.join(" "), here)?;
-        return started_in(daemon, workspace, Some(name)).await;
+        return started_in(daemon, workspace, name, agent).await;
     }
     let started = daemon
         .sessions()
         .start_session(StartSession {
             directory: here.to_owned(),
             place: None,
-            name: Some(name),
+            name,
             prompt: None,
             command: None,
+            agent,
         })
         .await
         .map_err(|error| daemon.unsent(&error))?;
@@ -145,6 +166,7 @@ async fn start_for(
             name: None,
             prompt,
             command: None,
+            agent: None,
         };
         sessions.start_session(start).await
     };
@@ -192,6 +214,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::cmd::hook::AgentCliArg;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in};
     use crate::cmd::workspace_list::tests::{tree_of, workspace};
@@ -208,6 +231,8 @@ mod tests {
             description: vec!["the login".to_owned()],
             branch: None,
             name: None,
+            agent: AgentArgs::default(),
+            brief: None,
             switch: true,
             daemon: at(&socket),
         }))
@@ -216,6 +241,42 @@ mod tests {
         let said = started.unwrap_err().to_string();
         assert!(said.starts_with("The daemon is older"), "{said}");
         assert!(older.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_starts_in_the_workspace_that_is_named_and_no_worktree_is_made() {
+        let daemon = ScriptedDaemon::with(Scripted {
+            tree: tree_of(vec![workspace("kp/login")]),
+            ..Scripted::default()
+        });
+        let args = |branch: Option<&str>| SessionStartArgs {
+            description: vec!["kp/login".to_owned()],
+            branch: branch.map(str::to_owned),
+            name: None,
+            agent: AgentArgs {
+                agent: Some(AgentCliArg::Claude),
+                model: None,
+            },
+            brief: Some("--bg is slow\nfind out why".parse().unwrap()),
+            switch: false,
+            daemon: daemon.socket(),
+        };
+
+        let refused = soon(session_start(args(Some("login")))).await;
+        assert!(refused.unwrap_err().to_string().contains("--branch"));
+        soon(session_start(args(None))).await.unwrap();
+
+        let asked = daemon.asked();
+        let [start] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        let start: Value = serde_json::from_str(start).unwrap();
+        assert_eq!(start["place"]["workspace"], "kp/login");
+        assert_eq!(start.get("name"), None);
+        assert_eq!(
+            start["agent"],
+            json!({ "cli": "claude", "message": "--bg is slow\nfind out why" })
+        );
     }
 
     #[tokio::test]
@@ -230,6 +291,8 @@ mod tests {
             description: words(text),
             branch: None,
             name: None,
+            agent: AgentArgs::default(),
+            brief: None,
             switch,
             daemon: daemon.socket(),
         };
@@ -292,8 +355,8 @@ mod tests {
         });
         let start = async |words: &[&str], here: &str| {
             let words: Vec<String> = words.iter().map(ToString::to_string).collect();
-            let name = "claude".parse().unwrap();
-            let started = start_named(&daemon.plane, &words, name, Path::new(here));
+            let name = Some("claude".parse().unwrap());
+            let started = start_named(&daemon.plane, &words, name, None, Path::new(here));
             soon(started).await.map_err(|error| error.to_string())
         };
 

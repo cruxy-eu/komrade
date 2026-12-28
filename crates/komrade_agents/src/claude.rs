@@ -28,9 +28,15 @@ pub fn arguments(plugin: &Path) -> Vec<OsString> {
     vec![argument]
 }
 
-/// What follows two dashes is no option of Claude Code.
+/// What follows two dashes is no option of Claude Code. A word that [may be a command](may_be_a_command) is followed by
+/// empty lines, so that it is no name of one, nor nearly one: Claude Code guesses at what is mistyped.
 pub fn brief(brief: &str) -> Vec<OsString> {
-    vec!["--".into(), brief.into()]
+    let end = if may_be_a_command(brief) {
+        "\n\n\n\n"
+    } else {
+        ""
+    };
+    vec!["--".into(), format!("{brief}{end}").into()]
 }
 
 /// `claude update` is a command, and `claude udpate` is refused as one that was mistyped. That two dashes change this
@@ -273,7 +279,9 @@ mod tests {
         ] {
             assert_eq!(may_be_a_command(brief), may_be, "{brief:?}");
         }
-        assert_eq!(super::brief("- fix it"), ["--", "- fix it"]);
+        let whole = "- fix \"it\"\nand $(that)";
+        assert_eq!(super::brief(whole), ["--", whole]);
+        assert_eq!(super::brief("update"), ["--", "update\n\n\n\n"]);
     }
 
     #[test]

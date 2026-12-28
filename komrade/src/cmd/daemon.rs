@@ -24,6 +24,7 @@ use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::global::{GlobalArgs, current_repo};
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
+use crate::cmd::tmux::quoted;
 use crate::cmd::workspaces::WorkspacesParts;
 
 /// Arguments for the daemon command.
@@ -178,6 +179,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         Some(_) => MeshPlace::joining(),
         None => MeshPlace::local(),
     };
+    let this_komrade = this_komrade(args.socket.as_deref())?;
     let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
     let opts = ServeOpts {
         listen: args.listen,
@@ -243,7 +245,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_machine_sessions(
         ops.sessions(client_in(sessions), GitCheckouts)
-            .with_agents(AgentFiles::new(dirs.agent_files())),
+            .with_agents(AgentFiles::new(dirs.agent_files()))
+            .starting_agents_with(&this_komrade),
     )
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_workspaces(workspaces, bus)
@@ -348,6 +351,19 @@ async fn stopped() {
         _ = terminated.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
+}
+
+/// This program as words of my shell, which a new session runs to start its agent. One that asks a daemon which listens on
+/// a `socket` of its own is told so.
+fn this_komrade(socket: Option<&Path>) -> Result<String, CmdError> {
+    let komrade = std::env::current_exe()
+        .or_raise(|| CmdError::failed("This program does not know where it is"))?;
+    let socket = match socket.map(std::path::absolute).transpose() {
+        Ok(None) => String::new(),
+        Ok(Some(socket)) => format!("env KOMRADE_SOCKET={} ", quoted(&socket)),
+        Err(error) => bail!(CmdError::failed(format!("The socket has no path: {error}"))),
+    };
+    Ok(format!("{socket}{}", quoted(&komrade)))
 }
 
 #[cfg(test)]

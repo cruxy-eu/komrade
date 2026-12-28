@@ -12,8 +12,9 @@ use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionInWorktree,
-    TerminalOf, TerminalState, Timestamp, WorkToLose,
+    SessionListChange, Sessions, SessionsOperation, StartSession, StartSessionError,
+    StartSessionInWorktree, TakeAgentStart, TakeAgentStartError, TerminalOf, TerminalState,
+    Timestamp, WorkToLose,
 };
 use komrade_workspaces_api::{
     EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
@@ -83,6 +84,8 @@ pub enum Terminals {
     Start,
     /// It says that its sessions do not run.
     Unavailable,
+    /// It starts each, and no agent in it.
+    WithoutAgent,
 }
 
 impl Default for Scripted {
@@ -136,6 +139,12 @@ impl FeatureServer for ScriptedSessions {
                 match self.0.has.terminals {
                     Terminals::Start => Reply::of::<StartSession>(Ok(session)),
                     Terminals::Unavailable => Reply::unavailable(),
+                    Terminals::WithoutAgent => {
+                        Reply::of::<StartSession>(Err(StartSessionError::AgentNotStarted {
+                            id: session.id,
+                            reason: "no claude".to_owned(),
+                        }))
+                    }
                 }
             }
             SessionsOperation::StartSessionInWorktree(start) => {
@@ -179,6 +188,10 @@ impl FeatureServer for ScriptedSessions {
             SessionsOperation::ReportAgent(report) => {
                 self.0.ask(serde_json::to_string(&report).unwrap());
                 Reply::of::<ReportAgent>(Ok(Reported::Changed))
+            }
+            SessionsOperation::TakeAgentStart(take) => {
+                self.0.ask(serde_json::to_string(&take).unwrap());
+                Reply::of::<TakeAgentStart>(Err(TakeAgentStartError::NothingAsked))
             }
             other => panic!("the script has no answer to {other:?}"),
         }

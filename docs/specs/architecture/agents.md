@@ -42,12 +42,34 @@ An agent is started in one of two ways, and only these two give it hooks, and th
   The CLI finds its session from tmux, asks its daemon for what the agent needs, and runs the agent in the foreground of my shell.
   `komrade agent claude --model opus "fix the inbox"` is the same as starting a session with that agent, in a session that already exists.
 
-Today only the second is built, for Claude Code: `komrade agent claude [<brief>] [--model <m>] [-- <arguments>...]`.
+Both are built, for Claude Code.
+The second is `komrade agent claude [<brief>] [--model <m>] [-- <arguments>...]`.
 It needs a daemon, refuses outside a session of komrade's, and refuses while an agent that it started runs in the session.
 What follows `--` goes on to `claude` as it is.
 The brief is always the prompt, also when it begins with a dash: `claude` gets it last, after two dashes of its own.
 A brief of one word is refused, because `claude update` is a command, and Claude Code does not document that two dashes change that; `/review` is no such word.
 One that begins with a dash is refused too, as `--continue` is most likely an option of `claude` with the two dashes before it forgotten.
+
+The first ends in the same command, which asks the daemon for the model and the first message:
+
+1. Whoever starts the session hands them to the daemon with [`start-session`](control-plane.md#sessions).
+   The daemon holds them in memory, for as long as that operation runs: twenty seconds or so at most.
+2. The daemon types `komrade agent claude --asked` in the shell of the new session, once that shell reads what is typed.
+   The line says nothing of the message.
+3. The command looks for `claude` on the `PATH` of that shell, takes what is asked with the operation `take-agent-start`, and becomes `claude`, with the message as its last argument.
+   What is taken is forgotten by the daemon, so it is taken once.
+
+- **The first message reaches `claude` whole**, whatever is in it: quotes, line breaks, a dash at its start.
+  No shell reads it, and it is in no file, no log and no record.
+  While `claude` runs, whoever lists the processes of the machine sees it, because Claude Code takes a prompt as an argument alone.
+  It has 100,000 bytes at most, because Linux takes no more than 128 KiB in one argument.
+- **A first message of one word is followed by four empty lines**, so that `claude` does not take it for a command of its own.
+  *Assumed*: Claude Code does not document what it does with such a word after two dashes.
+- **When the agent cannot start, the session stays, with my shell.**
+  The command says why in the terminal, as that `claude` is not on the `PATH`, and `start-session` refuses with `agent-not-started` and the same words.
+  So it is too when nothing answers in the terminal within ten seconds.
+- **The model and the message are not kept.**
+  A session that is started again gets a plain shell, until resuming is built.
 
 - **`komrade agent` becomes the agent.**
   It replaces itself with `claude`, so the agent is the job of my shell: `Ctrl-C`, `Ctrl-Z`, a new size, every signal and the exit code go between the two as if komrade were not there.

@@ -391,6 +391,7 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
             name: None,
             prompt: None,
             command: None,
+            agent: None,
         }),
     }
 }

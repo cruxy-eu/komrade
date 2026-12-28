@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Sessions;
 use crate::agent::ReportAgent;
+use crate::agent_start::{AgentToStart, TakeAgentStart};
 use crate::command_line::CommandLine;
 use crate::list::{Place, Session};
 use crate::made_worktree::{EndSessionWithWorktree, StartSessionInWorktree, WorkToLose};
@@ -28,6 +29,7 @@ pub enum SessionsOperation {
     OpenTerminal(OpenTerminal),
     ReadTerminal(ReadTerminal),
     ReportAgent(ReportAgent),
+    TakeAgentStart(TakeAgentStart),
 }
 
 impl AnyOperation for SessionsOperation {
@@ -43,6 +45,7 @@ impl AnyOperation for SessionsOperation {
         OpenTerminal::NAME,
         ReadTerminal::NAME,
         ReportAgent::NAME,
+        TakeAgentStart::NAME,
     ];
 }
 
@@ -59,7 +62,7 @@ pub struct StartSession {
     /// or nobody. So no session is free in the directory of a workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
-    /// What to call it, `terminal` when it is not there. It gets a number when it is taken in its place: `claude-2`.
+    /// What to call it. When it is not there, it is called after its agent, `claude`, or else `terminal`. It gets a number when it is taken in its place: `claude-2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<SessionName>,
     /// What it is started for, in my words. It is kept with the session, and nothing runs it.
@@ -69,6 +72,11 @@ pub struct StartSession {
     /// down starts again with my shell alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<CommandLine>,
+    /// The agent that my shell runs first. The answer comes once it starts, or says why it does not. It takes the
+    /// place of a command, and a session with both is refused. Like a command it is not kept, and neither is what it
+    /// is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentToStart>,
 }
 
 impl Operation for StartSession {
@@ -304,6 +312,9 @@ pub enum StartSessionError {
     /// The session `id` is there with my shell in it, and its command was not typed there.
     #[error("the session runs, and its command was not started: {reason}")]
     CommandNotStarted { id: SessionId, reason: String },
+    /// The session `id` is there with my shell in it, and its agent did not start there.
+    #[error("the session runs, and its agent did not start: {reason}")]
+    AgentNotStarted { id: SessionId, reason: String },
 }
 
 /// Why a session was not renamed.

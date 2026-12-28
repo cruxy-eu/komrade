@@ -44,7 +44,7 @@ pub use factory::{
     FactoryAddArgs, FactoryRmArgs, FactorySetArgs, FactoryShowArgs, factory_add, factory_list,
     factory_rm, factory_set, factory_show,
 };
-pub use hook::{HookCli, hook};
+pub use hook::{AgentCliArg, hook};
 pub use hq::hq;
 pub use init::{InitArgs, init};
 pub use list::{ListArgs, list};

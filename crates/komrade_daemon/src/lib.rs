@@ -11,6 +11,7 @@
 mod activity;
 mod agents;
 mod agents_seen;
+mod agents_starting;
 mod checkouts;
 mod configured_projects;
 mod control;
