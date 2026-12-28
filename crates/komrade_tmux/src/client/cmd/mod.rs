@@ -31,6 +31,8 @@ mod new_session;
 pub use new_session::NewSession;
 mod new_window;
 pub use new_window::{NewWindow, NewWindowOutput};
+mod refresh_client;
+pub use refresh_client::RefreshClient;
 mod rename_session;
 pub use rename_session::RenameSession;
 mod rename_window;

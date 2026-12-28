@@ -432,9 +432,9 @@ impl<C: Context> Client<C> {
         &self,
         name: &komrade_session::TerminalName,
         size: komrade_session::TerminalSize,
-        counts: komrade_session::SizeCounts,
+        sizing: komrade_session::Sizing,
     ) -> std::result::Result<AttachedPty, komrade_session::AttachTerminalError> {
-        terminal::attach_terminal(&self.context, name, size, counts).await
+        terminal::attach_terminal(&self.context, name, size, sizing).await
     }
 
     /// Type `line`, which is one line, in the terminal that is called `name`, and press Enter, once the shell in it

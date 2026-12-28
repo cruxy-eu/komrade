@@ -257,8 +257,11 @@ HQ follows it as it follows a change, and a [tab](hq.md#the-tabs-of-a-workspace)
   It says why it ended: the session ended, the session goes on without it, or it failed.
 - **A follower who is slow holds the terminal back**, and no byte that tmux wrote is lost.
   Meanwhile tmux may skip what changed on the screen, and then draws it as it is.
-- **Whoever follows says whether its size counts** for the session: as that of any tmux client, or only while no other client is attached to the tmux server.
-  Which of the two HQ asks for is open.
+- **A session fits the window that I am in.**
+  Whoever follows says whether its size counts, and can change that at any time.
+  HQ says so while it is in front, and then the session has the size of its tab at once.
+  Behind another window it does not count, and my other terminal has its size back before I type anything there.
+  A tab that does not count is cut off, or has room to spare, while any terminal window of mine is attached to tmux, also to another session.
 - **A session on another machine is the same stream**, which my daemon follows on that machine over the mesh.
 - **Following a terminal ends nothing when it stops.**
   The session runs on in tmux.

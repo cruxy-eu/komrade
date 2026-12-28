@@ -11,18 +11,18 @@ pub struct PtySize {
     pub rows: u16,
 }
 
-/// Whether the size of a stream counts for the size of the session, which the other clients that show it see too.
+/// Whose size a session takes, of a stream and the other clients that show it: it looks the same in all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SizeCounts {
-    /// As that of any client: the backend decides between the clients of the session. tmux takes the size of the one
-    /// that was used last, unless its option `window-size` says otherwise.
-    Always,
-    /// Only while every client that the backend has, of any session, is one of this kind. Next to any other one the
-    /// session keeps its size, and the stream shows a part of it, or has room to spare.
+pub enum Sizing {
+    /// The session fits the stream, until another client is used. tmux does so while its option `window-size` is
+    /// `latest`, as it is by default.
+    Fits,
+    /// The stream gives way to any normal client of the backend: the session has the size of those that show it, or
+    /// keeps the one that it has when none does, and the stream shows a part of it, or has room to spare.
     ///
-    /// This is the flag `ignore-size` of tmux, which gives way to any normal client on the server, and not only to one
-    /// that shows the same session: seen on tmux 3.8. So one terminal window that is open anywhere is enough.
-    WhenAlone,
+    /// This is the flag `ignore-size` of tmux, for which a normal client on any session is enough: seen on tmux 3.8.
+    /// While there is none, the stream decides after all.
+    GivesWay,
 }
 
 /// A session that is attached to as a stream: a client of its own, whose screen is bytes.
@@ -41,6 +41,10 @@ pub trait PtyStream: Debug + Send + Sync {
 
     /// Gives the client another size. Does nothing once it ended.
     fn resize(&self, size: PtySize) -> Result<(), ResizeStreamError>;
+
+    /// Changes whether its size counts, from now on. [`Sizing::Fits`] takes effect also when another client was used
+    /// since, and saying it again takes the size back from one. Does nothing once it ended.
+    fn set_sizing(&self, sizing: Sizing) -> Result<(), SetSizingError>;
 
     /// Detaches the client. Waits for nothing: [`next`](Self::next) hands out what is left, and then says that it ended.
     fn detach(&self);
@@ -83,4 +87,10 @@ pub enum WriteStreamError {
 pub enum ResizeStreamError {
     #[error("the stream could not be resized: {reason}")]
     NotResized { reason: String },
+}
+
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum SetSizingError {
+    #[error("whether the size of the stream counts could not be changed: {reason}")]
+    NotSet { reason: String },
 }

@@ -8,8 +8,8 @@ pub use mock::{MockPty, MockPtyBackend, MockPtyCall, MockPtyStream};
 
 pub use name::PtyName;
 pub use stream::{
-    PtySize, PtyStream, ResizeStreamError, SizeCounts, StreamEnd, StreamError, Streamed,
-    WriteStreamError,
+    PtySize, PtyStream, ResizeStreamError, SetSizingError, Sizing, StreamEnd, StreamError,
+    Streamed, WriteStreamError,
 };
 
 use exn::Result;
@@ -175,7 +175,7 @@ pub trait Pty: Debug {
     /// Attach to this session as a stream, which is a client of `size`. It is no client of the user's:
     /// [`switch_to`](Self::switch_to) never picks it, and [`send_clients_to`](Self::send_clients_to) leaves it, so it
     /// ends with this session.
-    fn stream(&self, size: PtySize, counts: SizeCounts) -> Result<Self::Stream, StreamError>;
+    fn stream(&self, size: PtySize, sizing: Sizing) -> Result<Self::Stream, StreamError>;
 
     /// Show this session in the user's active terminal client without blocking
     /// (for tmux: `switch-client`). Backends without clients return

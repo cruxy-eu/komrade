@@ -23,8 +23,8 @@ mod terminal;
 pub use contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
     FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
-    ResizeTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, Show,
-    ShowTerminalError, SizeCounts, StartTerminal, StartTerminalError, StartedBy, TerminalSize,
+    ResizeTerminalError, Runs, SendClientsError, SessionStore, SessionStoreError, SetSizingError,
+    Show, ShowTerminalError, Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalSize,
     TerminalWindow, Terminals, TypeBytesError,
 };
 pub use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};

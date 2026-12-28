@@ -1,8 +1,8 @@
 use crate::{
     AliveError, AlivePty, AliveWindow, AnnounceError, AttachError, ConnectError, KillError, Pty,
     PtyBackend, PtyName, PtySize, PtyStream, PtyWindow, RenameError, ResizeStreamError,
-    ScreenError, SizeCounts, SpawnError, StartedBy, StreamEnd, StreamError, Streamed, TypeError,
-    WindowError, WindowState, WriteStreamError,
+    ScreenError, SetSizingError, Sizing, SpawnError, StartedBy, StreamEnd, StreamError, Streamed,
+    TypeError, WindowError, WindowState, WriteStreamError,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -30,7 +30,7 @@ pub enum MockPtyCall {
     Stream {
         name: PtyName,
         size: PtySize,
-        counts: SizeCounts,
+        sizing: Sizing,
     },
     /// Something was typed in a stream of the session.
     WriteStream {
@@ -40,6 +40,10 @@ pub enum MockPtyCall {
     ResizeStream {
         name: PtyName,
         size: PtySize,
+    },
+    SetSizing {
+        name: PtyName,
+        sizing: Sizing,
     },
     SwitchTo {
         name: PtyName,
@@ -524,6 +528,16 @@ impl PtyStream for MockPtyStream {
         Ok(())
     }
 
+    fn set_sizing(&self, sizing: Sizing) -> std::result::Result<(), SetSizingError> {
+        let mut inner = self.inner.lock().unwrap();
+        let stream = &inner.streams[self.number];
+        if stream.ended.is_none() {
+            let name = stream.of.clone();
+            inner.calls.push(MockPtyCall::SetSizing { name, sizing });
+        }
+        Ok(())
+    }
+
     fn detach(&self) {
         let mut inner = self.inner.lock().unwrap();
         inner.streams[self.number]
@@ -550,12 +564,12 @@ impl Pty for MockPty {
         Ok(())
     }
 
-    fn stream(&self, size: PtySize, counts: SizeCounts) -> Result<MockPtyStream, StreamError> {
+    fn stream(&self, size: PtySize, sizing: Sizing) -> Result<MockPtyStream, StreamError> {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(MockPtyCall::Stream {
             name: self.name.clone(),
             size,
-            counts,
+            sizing,
         });
         if !inner.alive.contains(&self.name) {
             bail!(StreamError::NotOpened {
@@ -817,7 +831,7 @@ mod tests {
             columns: 80,
             rows: 24,
         };
-        let stream = pty.stream(size, SizeCounts::Always).unwrap();
+        let stream = pty.stream(size, Sizing::Fits).unwrap();
 
         backend.print(&name, b"$ ls");
         pty.kill().unwrap();
@@ -837,7 +851,7 @@ mod tests {
             rows: 24,
         };
 
-        let stream = pty.stream(size, SizeCounts::WhenAlone).unwrap();
+        let stream = pty.stream(size, Sizing::GivesWay).unwrap();
         assert_eq!(backend.open_streams(&name), 1);
         drop(stream);
 

@@ -12,7 +12,7 @@ use komrade_machine::attached::AttachedPty;
 use komrade_machine::client::Client;
 use komrade_pty::{MockPtyBackend, MockPtyCall, PtyName, PtySize, StreamEnd};
 use komrade_session::{
-    AttachEnd, AttachTerminalError, AttachedTerminal, FromTerminal, MemoryTerminals, SizeCounts,
+    AttachEnd, AttachTerminalError, AttachedTerminal, FromTerminal, MemoryTerminals, Sizing,
     TerminalCall, TerminalName, TerminalSize, Terminals, TypeBytesError,
 };
 
@@ -37,7 +37,7 @@ fn pty(client: &Client<TestContext>) -> &MockPtyBackend {
 async fn attach(client: &Client<TestContext>, name: &PtyName) -> AttachedPty {
     let name = TerminalName::new(name.as_str());
     client
-        .attach_terminal(&name, SIZE, SizeCounts::WhenAlone)
+        .attach_terminal(&name, SIZE, Sizing::GivesWay)
         .await
         .unwrap()
 }
@@ -67,6 +67,7 @@ async fn what_a_terminal_draws_comes_out_and_what_is_typed_goes_in() {
         rows: 24,
     };
     attached.resize(smaller).await.unwrap();
+    attached.set_sizing(Sizing::Fits).await.unwrap();
 
     let opened = MockPtyCall::Stream {
         name: name.clone(),
@@ -74,7 +75,7 @@ async fn what_a_terminal_draws_comes_out_and_what_is_typed_goes_in() {
             columns: 100,
             rows: 30,
         },
-        counts: komrade_pty::SizeCounts::WhenAlone,
+        sizing: komrade_pty::Sizing::GivesWay,
     };
     let typed = MockPtyCall::WriteStream {
         name: name.clone(),
@@ -87,6 +88,13 @@ async fn what_a_terminal_draws_comes_out_and_what_is_typed_goes_in() {
             rows: 24,
         },
     };
+    let calls = pty(&client).calls();
+    let sizing = MockPtyCall::SetSizing {
+        name: name.clone(),
+        sizing: komrade_pty::Sizing::Fits,
+    };
+    let at = |call: &MockPtyCall| calls.iter().position(|c| c == call).unwrap();
+    assert!(at(&typed) < at(&sizing), "after what was typed before");
     for call in [opened, typed, resized] {
         until(|| pty(&client).calls().contains(&call)).await;
     }
@@ -152,6 +160,7 @@ async fn it_says_each_time_why_it_ended() {
             Err(TypeBytesError)
         );
         assert_eq!(attached.resize(SIZE).await, Ok(()));
+        assert_eq!(attached.set_sizing(Sizing::Fits).await, Ok(()));
     }
 }
 
@@ -198,13 +207,11 @@ async fn a_terminal_that_is_not_there_is_not_attached_to() {
     let not_there = AttachTerminalError::NotThere { name: name.clone() };
 
     let client = repo.client().build();
-    let refused = client
-        .attach_terminal(&name, SIZE, SizeCounts::Always)
-        .await;
+    let refused = client.attach_terminal(&name, SIZE, Sizing::Fits).await;
     assert_eq!(refused.unwrap_err(), not_there);
 
     let memory = MemoryTerminals::new();
-    let refused = memory.attach(&name, SIZE, SizeCounts::Always).await;
+    let refused = memory.attach(&name, SIZE, Sizing::Fits).await;
     assert_eq!(refused.unwrap_err(), not_there);
 }
 
@@ -212,14 +219,8 @@ async fn a_terminal_that_is_not_there_is_not_attached_to() {
 async fn a_terminal_in_memory_shows_what_is_typed_and_ends_with_everyone_attached() {
     let fix = TerminalName::new("fix");
     let terminals = MemoryTerminals::with_live([("fix", "/work/fix")]);
-    let one = terminals
-        .attach(&fix, SIZE, SizeCounts::Always)
-        .await
-        .unwrap();
-    let other = terminals
-        .attach(&fix, SIZE, SizeCounts::Always)
-        .await
-        .unwrap();
+    let one = terminals.attach(&fix, SIZE, Sizing::Fits).await.unwrap();
+    let other = terminals.attach(&fix, SIZE, Sizing::Fits).await.unwrap();
     assert!(terminals.live().await.unwrap()[&fix].attached);
 
     // Whoever waits already is told.
@@ -247,10 +248,7 @@ async fn a_terminal_in_memory_shows_what_is_typed_and_ends_with_everyone_attache
 async fn a_terminal_in_memory_goes_on_when_everyone_is_detached() {
     let fix = TerminalName::new("fix");
     let terminals = MemoryTerminals::with_live([("fix", "/work/fix")]);
-    let attached = terminals
-        .attach(&fix, SIZE, SizeCounts::Always)
-        .await
-        .unwrap();
+    let attached = terminals.attach(&fix, SIZE, Sizing::Fits).await.unwrap();
     terminals.print(&fix, b"$ ");
 
     terminals.detach_all(&fix);

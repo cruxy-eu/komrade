@@ -11,8 +11,8 @@ use komrade_kernel::SessionId;
 use crate::contracts::{
     AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
     FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
-    ResizeTerminalError, SendClientsError, SessionStore, SessionStoreError, Show,
-    ShowTerminalError, SizeCounts, StartTerminal, StartTerminalError, TerminalSize, Terminals,
+    ResizeTerminalError, SendClientsError, SessionStore, SessionStoreError, SetSizingError, Show,
+    ShowTerminalError, Sizing, StartTerminal, StartTerminalError, TerminalSize, Terminals,
     TypeBytesError,
 };
 use crate::place::Place;
@@ -80,7 +80,7 @@ pub enum TerminalCall {
     Attach {
         name: TerminalName,
         size: TerminalSize,
-        counts: SizeCounts,
+        sizing: Sizing,
     },
     /// Something was typed in one that is attached to.
     Type {
@@ -90,6 +90,10 @@ pub enum TerminalCall {
     Resize {
         name: TerminalName,
         size: TerminalSize,
+    },
+    SetSizing {
+        name: TerminalName,
+        sizing: Sizing,
     },
     Rename {
         from: TerminalName,
@@ -262,6 +266,14 @@ impl AttachedTerminal for MemoryAttached {
         }
         Ok(())
     }
+
+    async fn set_sizing(&self, sizing: Sizing) -> Result<(), SetSizingError> {
+        let mut state = locked(&self.state);
+        if let Some(name) = self.open(&state) {
+            state.calls.push(TerminalCall::SetSizing { name, sizing });
+        }
+        Ok(())
+    }
 }
 
 impl Drop for MemoryAttached {
@@ -323,13 +335,13 @@ impl Terminals for MemoryTerminals {
         &self,
         name: &TerminalName,
         size: TerminalSize,
-        counts: SizeCounts,
+        sizing: Sizing,
     ) -> Result<MemoryAttached, AttachTerminalError> {
         let mut state = self.state();
         state.calls.push(TerminalCall::Attach {
             name: name.clone(),
             size,
-            counts,
+            sizing,
         });
         if !state.live.contains_key(name) {
             return Err(AttachTerminalError::NotThere { name: name.clone() });

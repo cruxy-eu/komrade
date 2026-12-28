@@ -1,11 +1,9 @@
 //! A session as a stream of bytes: a tmux client in a PTY of its own.
 
-use std::ffi::OsString;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,13 +12,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use komrade_pty::{
-    PtySize, PtyStream, ResizeStreamError, SizeCounts, StreamEnd, StreamError, Streamed,
-    WriteStreamError,
+    PtySize, PtyStream, ResizeStreamError, SetSizingError, Sizing, StreamEnd, StreamError,
+    Streamed, WriteStreamError,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
 use rustix::io::{Errno, FdFlags, fcntl_setfd};
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, kill_process_group};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{OptionalActions, OutputModes, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
 
@@ -45,6 +43,15 @@ const ROOM_WITHIN: Timespec = Timespec {
     tv_nsec: 100_000_000,
 };
 
+/// Starts tmux as a child of its own, whose standing in between is all that it does. `detach-client -P` and
+/// `attach-session -x` have the client send a `SIGHUP` to its parent, to close the terminal window it is in. That would
+/// be the daemon, which would stop.
+const BETWEEN: &str = r#"trap "" HUP; "$@"; exit $?"#;
+
+/// What a terminal sends when it gets the focus. tmux takes the client for the one that was used last, and shows the
+/// report to no program that did not ask for it.
+const FOCUS_IN: &[u8] = b"\x1b[I";
+
 /// A tmux client that shows one session, and draws in a PTY of its own.
 pub struct TmuxStream<C: Context + 'static> {
     client: Arc<StreamClient<C>>,
@@ -55,8 +62,13 @@ struct StreamClient<C: Context> {
     session: String,
     /// Our side of the PTY. Reading and writing it never waits.
     pty: File,
-    process: u32,
-    /// The process of the client, until it was waited for.
+    /// The other side of it, by which tmux names the client: `/dev/ttys004`.
+    tty: String,
+    /// Held while something is typed, so that nothing else comes in the middle of it.
+    types: Mutex<()>,
+    /// Whether anything was read, which is drawn only by a client that is attached.
+    has_drawn: AtomicBool,
+    /// The process between us and the client, which leads the process group of both, until it was waited for.
     child: Mutex<Option<Child>>,
     /// Whether it was told to go from here.
     is_let_go: AtomicBool,
@@ -71,7 +83,7 @@ impl<C: Context + 'static> TmuxStream<C> {
     pub(super) fn open(
         target: &str,
         size: PtySize,
-        counts: SizeCounts,
+        sizing: Sizing,
         ctx: &Arc<C>,
     ) -> Result<Self, StreamError> {
         let tmux = Client::with_backend(ctx.backend());
@@ -87,17 +99,19 @@ impl<C: Context + 'static> TmuxStream<C> {
             return Err(not_opened("tmux does not know the session any more"));
         }
         let follow = FollowSession::new(&format!("{session}:"), clients::STREAMS);
-        let follow = match counts {
-            SizeCounts::Always => follow,
-            SizeCounts::WhenAlone => follow.ignore_size(),
+        let follow = match sizing {
+            Sizing::Fits => follow,
+            Sizing::GivesWay => follow.ignore_size(),
         };
-        let (pty, child) =
+        let (pty, tty, child) =
             start_in_pty(ctx.backend().command(&follow), size).map_err(not_opened)?;
         let (drawn, was_drawn) = sync_channel(1);
         let client = Arc::new(StreamClient {
             session,
             pty: File::from(pty),
-            process: child.id(),
+            tty,
+            types: Mutex::default(),
+            has_drawn: AtomicBool::new(false),
             child: Mutex::new(Some(child)),
             is_let_go: AtomicBool::new(false),
             ended: OnceLock::new(),
@@ -120,19 +134,20 @@ fn not_opened(error: impl fmt::Display) -> StreamError {
     }
 }
 
-/// Starts `client` in a new PTY of `size`, and returns our side of that.
+/// Starts `client` in a new PTY of `size`, and returns our side of that, the name of the other and the process.
 ///
 /// The PTY is not made the controlling terminal of the client, which takes `unsafe` code. All that is lost is that the
 /// system tells the client of a new size, so [`StreamClient::resize`] does.
-fn start_in_pty(mut client: Command, size: PtySize) -> io::Result<(OwnedFd, Child)> {
+fn start_in_pty(client: Command, size: PtySize) -> io::Result<(OwnedFd, String, Child)> {
     let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
     // No other process that is started here may hold it: the client sees that we are gone when it closes.
     fcntl_setfd(&ours, FdFlags::CLOEXEC)?;
     grantpt(&ours)?;
     unlockpt(&ours)?;
-    let path = OsString::from_vec(ptsname(&ours, Vec::new())?.into_bytes());
+    let tty = ptsname(&ours, Vec::new())?;
+    let tty = tty.into_string().map_err(io::Error::other)?;
     let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let terminal = open(path, flags, Mode::empty())?;
+    let terminal = open(tty.as_str(), flags, Mode::empty())?;
     fcntl_setfl(&ours, fcntl_getfl(&ours)? | OFlags::NONBLOCK)?;
     tcsetwinsize(&ours, winsize(size))?;
     // Until tmux reads it, what is typed waits as it is: it is not shown, and `C-c` stops nothing.
@@ -141,7 +156,16 @@ fn start_in_pty(mut client: Command, size: PtySize) -> io::Result<(OwnedFd, Chil
     modes.output_modes |= OutputModes::OPOST;
     tcsetattr(&terminal, OptionalActions::Now, &modes)?;
 
-    client
+    let mut between = Command::new("/bin/sh");
+    between.args(["-c", BETWEEN, "komrade-stream"]);
+    between.arg(client.get_program()).args(client.get_args());
+    for (name, value) in client.get_envs() {
+        match value {
+            Some(value) => between.env(name, value),
+            None => between.env_remove(name),
+        };
+    }
+    between
         .env("TERM", TERM)
         // tmux refuses to attach inside itself, which a daemon that I started in a pane seems to be.
         .env_remove("TMUX")
@@ -151,10 +175,10 @@ fn start_in_pty(mut client: Command, size: PtySize) -> io::Result<(OwnedFd, Chil
         .stderr(Stdio::piped())
         // `C-c` in the terminal of the daemon is not for the client.
         .process_group(0);
-    let child = client.spawn()?;
-    // `client` holds the other side of the PTY, which has to close for the end of the stream to be seen.
-    drop(client);
-    Ok((ours, child))
+    let child = between.spawn()?;
+    // `between` holds the other side of the PTY, which has to close for the end of the stream to be seen.
+    drop(between);
+    Ok((ours, tty, child))
 }
 
 fn winsize(size: PtySize) -> Winsize {
@@ -198,14 +222,14 @@ impl<C: Context> StreamClient<C> {
         clients::all(&self.tmux()).is_ok_and(|clients| {
             clients
                 .iter()
-                .any(|client| client.process == self.process && client.session != self.session)
+                .any(|client| client.name == self.tty && client.session != self.session)
         })
     }
 
     fn let_go(&self) {
         self.is_let_go.store(true, Ordering::Relaxed);
         if let Some(child) = self.child().as_mut()
-            && let Err(error) = child.kill()
+            && let Err(error) = kill_process_group(Pid::from_child(child), Signal::KILL)
         {
             tracing::debug!(%error, "could not stop a tmux client");
         }
@@ -221,6 +245,7 @@ impl<C: Context> StreamClient<C> {
                 Ok(0) => break,
                 Ok(read) => {
                     chunk.truncate(read);
+                    self.has_drawn.store(true, Ordering::Relaxed);
                     // When it was told already and did not look yet, that is enough.
                     let _ = self.drawn.try_send(());
                     return Streamed::Bytes(chunk);
@@ -271,8 +296,9 @@ impl<C: Context> StreamClient<C> {
         let not_written = |error: io::Error| WriteStreamError::NotWritten {
             reason: error.to_string(),
         };
+        let _types = self.types.lock().unwrap_or_else(PoisonError::into_inner);
         while !bytes.is_empty() {
-            if self.ended.get().is_some() || self.is_let_go.load(Ordering::Relaxed) {
+            if self.is_over() {
                 return Err(WriteStreamError::Ended);
             }
             match (&self.pty).write(bytes) {
@@ -295,6 +321,53 @@ impl<C: Context> StreamClient<C> {
         Ok(())
     }
 
+    fn is_over(&self) -> bool {
+        self.ended.get().is_some() || self.is_let_go.load(Ordering::Relaxed)
+    }
+
+    /// Waits until the client is attached, because tmux does not know it before, or is gone.
+    fn wait_until_attached(&self) {
+        while !self.has_drawn.load(Ordering::Relaxed) && !self.is_over() {
+            // What is drawn stays for whoever reads. They may have read it already, so this does not wait for ever.
+            let mut pty = [PollFd::new(&self.pty, PollFlags::IN)];
+            match poll(&mut pty, Some(&ROOM_WITHIN)) {
+                Ok(0) | Err(Errno::INTR) => {}
+                Ok(_) | Err(_) => return,
+            }
+        }
+    }
+
+    fn set_sizing(&self, sizing: Sizing) -> Result<(), SetSizingError> {
+        self.wait_until_attached();
+        if self.is_over() {
+            return Ok(());
+        }
+        let not_set = |error: &dyn fmt::Display| SetSizingError::NotSet {
+            reason: error.to_string(),
+        };
+        let flags = match sizing {
+            Sizing::Fits => "!ignore-size",
+            Sizing::GivesWay => "ignore-size",
+        };
+        if let Err(error) = self.tmux().refresh_client(&self.tty, flags).execute() {
+            let clients = clients::all(&self.tmux());
+            let is_gone = clients.is_ok_and(|all| all.iter().all(|c| c.name != self.tty));
+            return if is_gone {
+                Ok(())
+            } else {
+                Err(not_set(&error))
+            };
+        }
+        // The flag alone changes nothing when another client was used since: that stays the last one.
+        match sizing {
+            Sizing::GivesWay => Ok(()),
+            Sizing::Fits => match self.write(FOCUS_IN) {
+                Ok(()) | Err(WriteStreamError::Ended) => Ok(()),
+                Err(error) => Err(not_set(&error)),
+            },
+        }
+    }
+
     fn resize(&self, size: PtySize) -> Result<(), ResizeStreamError> {
         // While it is held, the process was not waited for, so its ID is of no other one.
         let child = self.child();
@@ -302,7 +375,7 @@ impl<C: Context> StreamClient<C> {
             return Ok(());
         };
         let resized = tcsetwinsize(&self.pty, winsize(size))
-            .and_then(|()| kill_process(Pid::from_child(child), Signal::WINCH));
+            .and_then(|()| kill_process_group(Pid::from_child(child), Signal::WINCH));
         match resized {
             Ok(()) => Ok(()),
             Err(error) => Err(ResizeStreamError::NotResized {
@@ -323,6 +396,10 @@ impl<C: Context + 'static> PtyStream for TmuxStream<C> {
 
     fn resize(&self, size: PtySize) -> Result<(), ResizeStreamError> {
         self.client.resize(size)
+    }
+
+    fn set_sizing(&self, sizing: Sizing) -> Result<(), SetSizingError> {
+        self.client.set_sizing(sizing)
     }
 
     fn detach(&self) {
@@ -364,7 +441,7 @@ mod tests {
             .with_responses(vec!["", "$3"])
             .with_client(client);
         let ctx = Arc::new(MockContext::new(tmux));
-        TmuxStream::open("=fix:", SIZE, SizeCounts::Always, &ctx).unwrap()
+        TmuxStream::open("=fix:", SIZE, Sizing::Fits, &ctx).unwrap()
     }
 
     /// Everything that is drawn until the end, with the line ends of a program.
@@ -446,6 +523,32 @@ mod tests {
     }
 
     #[test]
+    fn a_client_that_hangs_up_on_its_parent_does_not_reach_us() {
+        let stream = stream_of("kill -HUP $PPID; echo on");
+
+        assert_eq!(rest(&stream), ("on\n".to_owned(), StreamEnd::Detached));
+    }
+
+    #[test]
+    fn a_stream_that_is_to_fit_says_that_it_has_the_focus_and_one_that_gives_way_does_not() {
+        for (sizing, flags, sent) in [
+            (Sizing::Fits, "!ignore-size", "\x1b[Iab"),
+            (Sizing::GivesWay, "ignore-size", "abcde"),
+        ] {
+            let stream = stream_of("printf ' '; head -c 5");
+
+            stream.set_sizing(sizing).unwrap();
+            stream.write(b"abcde").unwrap();
+
+            let calls = stream.client.ctx.backend().all_args();
+            let refresh = ["refresh-client", "-t", &stream.client.tty, "-f", flags];
+            assert!(calls.iter().any(|call| *call == refresh), "{calls:?}");
+            assert_eq!(rest(&stream).0, format!(" {sent}"));
+            assert_eq!(stream.set_sizing(sizing), Ok(()), "it ended");
+        }
+    }
+
+    #[test]
     fn a_stream_that_is_detached_ends_whatever_its_client_does() {
         let stream = stream_of("echo ready; exec sleep 1000");
 
@@ -458,7 +561,7 @@ mod tests {
     fn a_session_that_is_gone_has_no_stream() {
         let ctx = Arc::new(MockContext::new(MockBackend::new()));
 
-        let opened = TmuxStream::open("=fix:", SIZE, SizeCounts::Always, &ctx);
+        let opened = TmuxStream::open("=fix:", SIZE, Sizing::Fits, &ctx);
 
         assert!(opened.is_err());
         assert_eq!(ctx.backend().last_args()[0], "display-message");

@@ -8,7 +8,7 @@ use komrade_pty::{Pty, PtyBackend, TypeError};
 use komrade_session::{
     Answer, AttachTerminalError, ClientName, EndShellsError as ShellsLeft,
     OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened, OpenedShell,
-    ReadTerminalError, Request, SessionId, Sessions, Show, SizeCounts, TerminalName, TerminalSize,
+    ReadTerminalError, Request, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize,
     Terminals,
 };
 use tokio::time::Instant;
@@ -265,10 +265,10 @@ pub(in crate::client) async fn attach_terminal<C: Context>(
     ctx: &C,
     name: &TerminalName,
     size: TerminalSize,
-    counts: SizeCounts,
+    sizing: Sizing,
 ) -> Result<AttachedPty, AttachTerminalError> {
     PtyTerminals::new(ctx.pty())
-        .attach(name, size, counts)
+        .attach(name, size, sizing)
         .await
 }
 

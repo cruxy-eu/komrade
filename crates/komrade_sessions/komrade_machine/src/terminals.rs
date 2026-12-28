@@ -8,11 +8,11 @@ use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
 use komrade_session::{
     AnnounceError, AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal,
     ReadTerminalError, RenameTerminalError, Runs, SendClientsError, Show, ShowTerminalError,
-    SizeCounts, StartTerminal, StartTerminalError, StartedBy, TerminalName, TerminalSize,
+    Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalName, TerminalSize,
     TerminalWindow, Terminals,
 };
 
-use crate::attached::{AttachedPty, pty_size};
+use crate::attached::{AttachedPty, pty_size, pty_sizing};
 
 /// The terminals of a PTY backend, or none when the machine has no backend.
 #[derive(Debug)]
@@ -134,7 +134,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         &self,
         name: &TerminalName,
         size: TerminalSize,
-        counts: SizeCounts,
+        sizing: Sizing,
     ) -> Result<AttachedPty, AttachTerminalError> {
         let not_attached = |reason: String| AttachTerminalError::NotAttached {
             name: name.clone(),
@@ -149,12 +149,8 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
                 ConnectError::NotFound => AttachTerminalError::NotThere { name: name.clone() },
                 _ => not_attached(error.to_string()),
             })?;
-        let counts = match counts {
-            SizeCounts::Always => komrade_pty::SizeCounts::Always,
-            SizeCounts::WhenAlone => komrade_pty::SizeCounts::WhenAlone,
-        };
         let stream = pty
-            .stream(pty_size(size), counts)
+            .stream(pty_size(size), pty_sizing(sizing))
             .map_err(|error| not_attached(error.to_string()))?;
         AttachedPty::over(stream).map_err(|error| not_attached(error.to_string()))
     }

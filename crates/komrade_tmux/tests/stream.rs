@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
-    AttachError, Pty, PtyBackend, PtyName, PtySize, PtyStream, SizeCounts, StreamEnd, Streamed,
+    AttachError, Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed,
 };
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
 use komrade_tmux::{Context, TmuxConfig, TmuxPty, TmuxPtyBackend, TmuxStream};
@@ -27,8 +27,10 @@ struct WithoutEnvironment(RawBackend);
 impl Backend for WithoutEnvironment {
     fn command<A: Args>(&self, args: &A) -> Command {
         let mut command = self.0.command(args);
-        let path = std::env::var_os("PATH").unwrap();
-        command.env_clear().env("PATH", path);
+        // One by one, because whoever starts it another way can read that, and not `env_clear`.
+        for (name, _) in std::env::vars_os().filter(|(name, _)| name != "PATH") {
+            command.env_remove(name);
+        }
         command
     }
 }
@@ -93,7 +95,7 @@ impl Server {
     }
 
     fn stream(&self, name: &str) -> Arc<TmuxStream<Tmux>> {
-        let stream = self.session(name).stream(SIZE, SizeCounts::Always);
+        let stream = self.session(name).stream(SIZE, Sizing::Fits);
         Arc::new(stream.unwrap())
     }
 
@@ -255,7 +257,7 @@ fn a_session_has_the_size_of_its_stream() {
 }
 
 #[test]
-fn a_stream_whose_size_counts_only_when_alone_leaves_a_session_as_it_is_next_to_another_client() {
+fn a_stream_that_gives_way_leaves_a_session_as_it_is_next_to_a_client_of_another() {
     let server = Server::with(&["fix", "notes"]);
     let before = server.says("fix", "#{window_width}x#{window_height}");
     let other = server.stream("notes");
@@ -264,7 +266,7 @@ fn a_stream_whose_size_counts_only_when_alone_leaves_a_session_as_it_is_next_to_
         !server.clients_of("notes").is_empty()
     });
 
-    let stream = server.session("fix").stream(SIZE, SizeCounts::WhenAlone);
+    let stream = server.session("fix").stream(SIZE, Sizing::GivesWay);
     let stream = Arc::new(stream.unwrap());
     let drawn = Drawn::by(&stream);
     stream.write(b"drawn\r").unwrap();
@@ -378,4 +380,74 @@ fn a_stream_is_detached_promptly_while_somebody_waits_for_what_comes_next() {
     assert_eq!(drawn.end(), StreamEnd::Detached);
     assert!(began.elapsed() < Duration::from_secs(5));
     until("it is detached", || server.clients_of("fix").is_empty());
+}
+
+#[test]
+fn a_session_fits_the_window_that_i_am_in_without_a_key_typed_there() {
+    let server = Server::with(&["fix"]);
+    let has = |size: &str| server.says("fix", "#{window_width}x#{window_height}") == size;
+    let bigger = PtySize {
+        columns: 120,
+        rows: 40,
+    };
+    // It stands for the terminal window of the user: to tmux a client is a client.
+    let window = server.session("fix").stream(bigger, Sizing::Fits);
+    let window = Arc::new(window.unwrap());
+    let in_window = Drawn::by(&window);
+    let hq = server.session("fix").stream(SIZE, Sizing::GivesWay);
+    let hq = Arc::new(hq.unwrap());
+    let _in_hq = Drawn::by(&hq);
+
+    for (focus_events, typed) in [("off", "one"), ("on", "two"), ("on", "three")] {
+        server.run(&["set-option", "-s", "focus-events", focus_events]);
+        // From here on tmux has the window as the client that was used last.
+        window.write(format!("{typed}\r").as_bytes()).unwrap();
+        in_window.until(typed);
+        until("it fits the window", || has("120x39"));
+
+        hq.set_sizing(Sizing::Fits).unwrap();
+        until("it fits HQ", || has("100x29"));
+
+        hq.set_sizing(Sizing::GivesWay).unwrap();
+        until("it fits the window again", || has("120x39"));
+    }
+
+    // `cat` would show an escape as `^[`.
+    let screen = server.session("fix").screen().unwrap();
+    assert!(
+        !screen.contains("^["),
+        "nothing reached the program: {screen}"
+    );
+}
+
+#[test]
+fn whether_the_size_counts_can_be_said_as_soon_as_a_stream_is_open() {
+    let server = Server::with(&["fix", "notes"]);
+    let other = server.stream("notes");
+    let _in_other = Drawn::by(&other);
+    until("the other is there", || {
+        !server.clients_of("notes").is_empty()
+    });
+
+    let stream = server
+        .session("fix")
+        .stream(SIZE, Sizing::GivesWay)
+        .unwrap();
+    stream.set_sizing(Sizing::Fits).unwrap();
+
+    let has = |size: &str| server.says("fix", "#{window_width}x#{window_height}") == size;
+    until("it fits", || has("100x29"));
+}
+
+#[test]
+fn a_stream_that_is_detached_with_its_parent_does_not_stop_the_daemon() {
+    let server = Server::with(&["fix"]);
+    let stream = server.stream("fix");
+    let drawn = Drawn::by(&stream);
+    drawn.until("fix");
+
+    // The parent of the client is sent a `SIGHUP`, which would end this test.
+    server.run(&["detach-client", "-P", "-s", "=fix:"]);
+
+    assert_eq!(drawn.end(), StreamEnd::Detached);
 }

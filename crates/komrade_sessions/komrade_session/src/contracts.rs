@@ -81,7 +81,7 @@ pub trait Terminals: Send + Sync {
         &self,
         name: &TerminalName,
         size: TerminalSize,
-        counts: SizeCounts,
+        sizing: Sizing,
     ) -> impl Future<Output = Result<Self::Attached, AttachTerminalError>> + Send;
 
     /// Gives a terminal another name. What runs in it and the clients that show it stay.
@@ -131,6 +131,12 @@ pub trait AttachedTerminal: Send + Sync {
         &self,
         size: TerminalSize,
     ) -> impl Future<Output = Result<(), ResizeTerminalError>> + Send;
+
+    /// Changes whether its size counts, from now on. [`Sizing::Fits`] takes effect also when another client was used
+    /// since, and saying it again takes the size back from one. Does nothing once it ended.
+    /// It takes its turn after what was typed before.
+    fn set_sizing(&self, sizing: Sizing)
+    -> impl Future<Output = Result<(), SetSizingError>> + Send;
 }
 
 /// What an attached terminal hands out.
@@ -160,15 +166,15 @@ pub struct TerminalSize {
     pub rows: u16,
 }
 
-/// Whether the size of an attached terminal counts for the terminal itself, which looks the same wherever it is shown.
+/// Whose size a terminal takes, of those it is shown in: it looks the same in all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SizeCounts {
-    /// As that of any client does. Of several, the one that was used last decides, unless my tmux is told otherwise.
-    Always,
-    /// Only while no client of another kind is there, on whichever terminal. Next to one, the terminal keeps the size
-    /// that it has, and is drawn cut off or with room to spare. So one terminal window of mine that is open anywhere is
-    /// enough, also when it shows another terminal.
-    WhenAlone,
+pub enum Sizing {
+    /// The terminal fits here, until I use another client that shows it. For the window that I am in.
+    Fits,
+    /// The size here gives way to that of my other terminal windows. The terminal is then drawn cut off, or with room to
+    /// spare. One window that is open anywhere is enough, also when it shows another terminal: this one then keeps the
+    /// size that it has. While none is open, the terminal fits here after all.
+    GivesWay,
 }
 
 /// A terminal that is alive.
@@ -284,6 +290,12 @@ pub enum AttachTerminalError {
     NotThere { name: TerminalName },
     #[error("the terminal `{name}` could not be attached to: {reason}")]
     NotAttached { name: TerminalName, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("whether the size of an attached terminal counts could not be changed: {reason}")]
+pub struct SetSizingError {
+    pub reason: String,
 }
 
 /// Why something was not typed: the attached terminal ended, and [`AttachedTerminal::next`] says why.

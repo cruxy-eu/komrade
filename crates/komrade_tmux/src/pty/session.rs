@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use exn::bail;
 use komrade_pty::{
     AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtySize, PtyWindow,
-    RenameError, ScreenError, SizeCounts, StreamError, TypeError, WindowError, WindowState,
+    RenameError, ScreenError, Sizing, StreamError, TypeError, WindowError, WindowState,
 };
 
 use crate::client::{Client, Execute, Operations};
@@ -220,8 +220,8 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         Ok(())
     }
 
-    fn stream(&self, size: PtySize, counts: SizeCounts) -> exn::Result<TmuxStream<C>, StreamError> {
-        Ok(TmuxStream::open(&self.target, size, counts, &self.ctx)?)
+    fn stream(&self, size: PtySize, sizing: Sizing) -> exn::Result<TmuxStream<C>, StreamError> {
+        Ok(TmuxStream::open(&self.target, size, sizing, &self.ctx)?)
     }
 
     fn switch_to(&self) -> exn::Result<(), AttachError> {

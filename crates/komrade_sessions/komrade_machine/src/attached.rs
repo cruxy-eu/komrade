@@ -6,14 +6,22 @@ use std::thread;
 
 use komrade_pty::{PtySize, PtyStream, StreamEnd, Streamed};
 use komrade_session::{
-    AttachEnd, AttachedTerminal, FromTerminal, ResizeTerminalError, TerminalSize, TypeBytesError,
+    AttachEnd, AttachedTerminal, FromTerminal, ResizeTerminalError, SetSizingError, Sizing,
+    TerminalSize, TypeBytesError,
 };
-use tokio::sync::Mutex;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
+use tokio::sync::{Mutex, oneshot};
 
 /// How many chunks wait between a thread and the async code. A thread that has more waits itself, so that a reader who
 /// is slow holds the terminal back, and one who types does not run ahead of it.
 const WAITING: usize = 1;
+
+/// What the thread that types does, in the order in which it was asked.
+#[derive(Debug)]
+enum Typed {
+    Bytes(Vec<u8>),
+    Sizing(Sizing, oneshot::Sender<Result<(), SetSizingError>>),
+}
 
 /// A stream of the PTY backend, which waits on two threads of its own: one reads it, the other types in it.
 #[derive(Debug)]
@@ -21,7 +29,7 @@ pub struct AttachedPty {
     /// Goes first when this is dropped: the thread that reads still holds it then, sees it end, and waits for that.
     stream: Arc<dyn PtyStream>,
     read: Mutex<Receiver<Streamed>>,
-    typed: Sender<Vec<u8>>,
+    typed: Sender<Typed>,
     ended: OnceLock<AttachEnd>,
 }
 
@@ -57,8 +65,19 @@ fn hand_out(stream: &dyn PtyStream, reads: &Sender<Streamed>) {
     }
 }
 
-fn type_all(stream: &dyn PtyStream, mut to_type: Receiver<Vec<u8>>) {
-    while let Some(bytes) = to_type.blocking_recv() {
+fn type_all(stream: &dyn PtyStream, mut to_type: Receiver<Typed>) {
+    while let Some(typed) = to_type.blocking_recv() {
+        let bytes = match typed {
+            Typed::Bytes(bytes) => bytes,
+            Typed::Sizing(sizing, set) => {
+                let is_set = stream.set_sizing(pty_sizing(sizing));
+                // Whoever asked may have given up.
+                let _ = set.send(is_set.map_err(|error| SetSizingError {
+                    reason: error.to_string(),
+                }));
+                continue;
+            }
+        };
         if let Err(error) = stream.write(&bytes) {
             tracing::debug!(%error, "nothing more is typed in an attached terminal");
             return;
@@ -86,7 +105,17 @@ impl AttachedTerminal for AttachedPty {
         if self.ended.get().is_some() {
             return Err(TypeBytesError);
         }
-        self.typed.send(bytes).await.map_err(|_| TypeBytesError)
+        let typed = self.typed.send(Typed::Bytes(bytes)).await;
+        typed.map_err(|_| TypeBytesError)
+    }
+
+    async fn set_sizing(&self, sizing: Sizing) -> Result<(), SetSizingError> {
+        let (set, is_set) = oneshot::channel();
+        if self.typed.send(Typed::Sizing(sizing, set)).await.is_err() {
+            // The thread stops typing when the stream ended.
+            return Ok(());
+        }
+        is_set.await.unwrap_or(Ok(()))
     }
 
     async fn resize(&self, size: TerminalSize) -> Result<(), ResizeTerminalError> {
@@ -107,6 +136,13 @@ pub(crate) fn pty_size(size: TerminalSize) -> PtySize {
     PtySize {
         columns: size.columns,
         rows: size.rows,
+    }
+}
+
+pub(crate) fn pty_sizing(sizing: Sizing) -> komrade_pty::Sizing {
+    match sizing {
+        Sizing::Fits => komrade_pty::Sizing::Fits,
+        Sizing::GivesWay => komrade_pty::Sizing::GivesWay,
     }
 }
 
