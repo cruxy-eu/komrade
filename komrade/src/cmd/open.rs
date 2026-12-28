@@ -1,6 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::{named, short_id};
+use crate::cmd::sessions::{here, named, short_id};
 use crate::cmd::tmux;
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -23,7 +23,7 @@ pub struct OpenArgs {
 /// Open the session that I name.
 pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
-    let session = named(&daemon, &args.query).await?.session();
+    let session = named(&daemon, &args.query, &here()?).await?.session();
     show(&daemon, &session).await
 }
 

@@ -195,7 +195,7 @@ mod tests {
 
         stopped(&daemon).await.unwrap();
 
-        assert_eq!(daemon.asked(), ["remove `kp/login`", "end the session"]);
+        assert_eq!(daemon.asked(), ["remove `kp/login`", "end `a1b2c3d4`"]);
     }
 
     #[tokio::test]
@@ -219,7 +219,7 @@ mod tests {
 
         assert_eq!(
             daemon.asked(),
-            ["end the session and its worktree, losing 0"]
+            ["end `a1b2c3d4` and its worktree, losing 0"]
         );
     }
 }

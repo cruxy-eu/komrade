@@ -15,7 +15,7 @@ Three kinds of user type them: me, a script, and an agent in a session.
 | A factory | Its name or an alias. No address names one. | `acme` |
 | A project | Its name or an alias. | `komrade`, `platform` |
 | A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection` |
-| A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
+| A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Any: its ID, or the 8 characters of it that komrade prints. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
 | A machine | Its name. Only where a machine is the subject. | `minipc` |
@@ -123,8 +123,10 @@ So a command typed in a session knows who asks, and an agent never passes its ow
 | `komrade session end <session>` | Ends it. Its workspace, or its directory, stays. |
 | `komrade session read <session> [--lines <n>]` | Prints what is on its screen, or the last lines of that. |
 
-- **`session end` asks first when I name the session by its directory, its branch or its prompt**, and in no terminal it is refused.
+- **`session end` asks first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal it is refused.
   By its address, its ID or the name of a free one, it ends at once.
+- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and `session end` asks first then too.
+  `session rm` does not look where I am, and refuses.
 - **`attach` does what `session open` does**, until the sessions of other machines can be reached, in [step F6](plan.md#f6-attach-from-anywhere).
 - **`pick` and `session pick` are one command**, and `--new` opens it on the dialog that starts a session for now.
 - *Not built yet*: leaving the session out inside a session.

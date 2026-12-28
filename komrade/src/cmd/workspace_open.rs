@@ -70,6 +70,8 @@ async fn started_in(daemon: &ControlPlane, workspace: Workspace) -> Result<Sessi
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
@@ -113,6 +115,16 @@ mod tests {
 
         assert!(refused.unwrap_err().to_string().contains("is archived"));
         assert!(started.is_ok(), "{started:?}");
-        assert_eq!(daemon.asked(), ["start a session in `/git/kp/login`"]);
+        let asked = daemon.asked();
+        let asked = asked
+            .iter()
+            .map(|it| serde_json::from_str::<Value>(it).unwrap());
+        assert_eq!(
+            asked.collect::<Vec<_>>(),
+            [json!({
+                "directory": "/git/kp/login",
+                "place": { "kind": "workspace", "workspace": "kp/login" },
+            })]
+        );
     }
 }

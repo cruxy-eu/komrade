@@ -242,12 +242,8 @@ fn folder(name: &str) -> Result<FolderName, CmdError> {
 /// The project whose directory `here` is in, and the folder of it: the one that holds the checkout I am in, or `here`
 /// itself.
 fn around<'a>(here: &Path, fleet: &'a Directory, tree: &Tree) -> Result<Within<'a>, CmdError> {
-    let projects = fleet.projects.iter();
-    let (directory, project) = projects
-        .filter_map(|it| Some((it.directory.as_deref()?, it)))
-        .filter(|(directory, _)| here.starts_with(directory))
-        .max_by_key(|(directory, _)| directory.components().count())
-        .ok_or_raise(|| CmdError::failed(no_project_at(here, fleet)))?;
+    let (directory, project) =
+        project_around(here, fleet).ok_or_raise(|| CmdError::failed(no_project_at(here, fleet)))?;
     let checkout = directories_of(tree)
         .filter(|it| it.starts_with(directory) && here.starts_with(it))
         .min_by_key(|it| it.components().count());
@@ -259,6 +255,15 @@ fn around<'a>(here: &Path, fleet: &'a Directory, tree: &Tree) -> Result<Within<'
         .map(|it| folder(&it.as_os_str().to_string_lossy()))
         .collect::<Result<_, _>>()?;
     Ok(Within { project, folders })
+}
+
+/// The project of `fleet` whose directory `here` is in, with that directory.
+pub fn project_around<'a>(here: &Path, fleet: &'a Directory) -> Option<(&'a Path, &'a Project)> {
+    let projects = fleet.projects.iter();
+    projects
+        .filter_map(|it| Some((it.directory.as_deref()?, it)))
+        .filter(|(directory, _)| here.starts_with(directory))
+        .max_by_key(|(directory, _)| directory.components().count())
 }
 
 fn no_project_at(here: &Path, fleet: &Directory) -> String {
