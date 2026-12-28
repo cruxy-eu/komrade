@@ -162,6 +162,7 @@ pub(in crate::client) async fn end_all_of<C: Context>(
     workspace: WorkspaceAddress,
     going: Vec<PathBuf>,
     caller: Caller,
+    is_held_back: impl Fn(&SessionId) -> bool + Send + Sync,
     is_awaited: impl Fn() -> bool + Send + Sync,
 ) -> Result<Vec<Session>, EndAllError> {
     let mut run = Run::load_in(ctx, places)
@@ -169,9 +170,12 @@ pub(in crate::client) async fn end_all_of<C: Context>(
         .map_err(|error| EndAllError::NotLoaded {
             reason: error.reason,
         })?;
+    let ids = run.sessions.records().iter().map(|session| &session.id);
+    let held_back = ids.filter(|id| is_held_back(id)).cloned().collect();
     let request = Request::EndAllOf {
         workspace,
         going,
+        held_back,
         caller,
     };
     match run.ask_while(request, is_awaited).await {

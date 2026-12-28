@@ -14,8 +14,8 @@ use komrade_workspaces_api::{
     ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree, RemoveWorktreeError, Removed,
     RenameWorkspace, RenameWorkspaceError, SessionThere, ShareSplit, Split, SplitId, StartOn,
     StartWorkspace, StartWorkspaceError, TabPlace, ToGiveUp, Tree, TreeChange, TreeSearch,
-    Unfinished, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace,
-    WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
+    Unfinished, UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose,
+    Workspace, WorkspaceLayout, WorkspaceRepository, WorkspacesOperation, Worktree, WorktreeKind,
 };
 use serde_json::json;
 
@@ -413,7 +413,8 @@ fn the_operations_are_read_by_their_name() {
     let remove: WorkspacesOperation = serde_json::from_value(json!({
         "operation": "remove-workspace",
         "workspace": "kp/0.19/authz",
-        "consent": { "forget": ["/git/kp/0.19/authz/docs"], "lose_work": ["/git/kp/0.19/authz/platform"] },
+        "consent": { "forget": ["/git/kp/0.19/authz/docs"], "lose_work": ["/git/kp/0.19/authz/platform"],
+            "end_sessions": ["a1b2c3d4"] },
     }))
     .expect("read");
     let archive: WorkspacesOperation = serde_json::from_value(json!({
@@ -444,6 +445,7 @@ fn the_operations_are_read_by_their_name() {
     let both = Consent {
         forget: ["/git/kp/0.19/authz/docs".into()].into(),
         lose_work: ["/git/kp/0.19/authz/platform".into()].into(),
+        end_sessions: ["a1b2c3d4".into()].into(),
     };
     assert_eq!(
         remove,
@@ -458,10 +460,12 @@ fn the_operations_are_read_by_their_name() {
         json!({
             "forget": ["/git/kp/0.19/authz/docs"],
             "lose_work": ["/git/kp/0.19/authz/platform"],
+            "end_sessions": ["a1b2c3d4"],
         })
     );
     let lose_work = Consent {
         forget: [].into(),
+        end_sessions: [].into(),
         ..both
     };
     assert_eq!(
@@ -600,9 +604,79 @@ fn it_is_said_what_was_merged_and_why_that_is_not_known() {
 }
 
 #[test]
+fn the_sessions_with_an_agent_that_works_come_with_what_would_be_lost() {
+    let there = |id: &str| SessionThere {
+        id: id.into(),
+        terminal: format!("kp/authz/{id}"),
+    };
+    let needed = EndWorkspaceError::ConsentNeeded {
+        workspace: "kp/authz".parse().expect("an address"),
+        to_give_up: Box::new(ToGiveUp {
+            working: vec![there("claude"), there("docs")],
+            may_work: vec![there("tests")],
+            ..ToGiveUp::default()
+        }),
+        unfinished: None,
+    };
+
+    let written = serde_json::to_value(&needed).expect("written");
+
+    assert_eq!(
+        written,
+        json!({
+            "error": "consent-needed",
+            "workspace": "kp/authz",
+            "working": [
+                { "id": "claude", "terminal": "kp/authz/claude" },
+                { "id": "docs", "terminal": "kp/authz/docs" },
+            ],
+            "may_work": [{ "id": "tests", "terminal": "kp/authz/tests" }],
+        })
+    );
+    let read: EndWorkspaceError = serde_json::from_value(written).expect("read");
+    assert_eq!(read, needed);
+    assert_eq!(
+        needed.to_string(),
+        "the workspace `kp/authz` did not end. Agree to cut off the agents that work in kp/authz/claude, \
+         kp/authz/docs. An agent may be working in kp/authz/tests too"
+    );
+}
+
+#[test]
+fn an_end_that_is_not_finished_is_said_with_what_holds_it_back() {
+    let written = json!({
+        "error": "consent-needed",
+        "workspace": "kp/authz",
+        "working": [{ "id": "claude", "terminal": "kp/authz/claude" }],
+        "unfinished": "archiving",
+    });
+
+    let read: EndWorkspaceError = serde_json::from_value(written.clone()).expect("read");
+
+    assert!(
+        matches!(
+            read,
+            EndWorkspaceError::ConsentNeeded {
+                unfinished: Some(UnfinishedEnd::Archiving),
+                ..
+            }
+        ),
+        "{read:?}"
+    );
+    assert_eq!(serde_json::to_value(&read).expect("written"), written);
+    assert_eq!(
+        read.to_string(),
+        "the workspace `kp/authz` did not end. Agree to cut off the agents that work in kp/authz/claude. It began to \
+         be archived before, and the next start of the daemon goes on with that, unless work would be lost or an \
+         agent works"
+    );
+}
+
+#[test]
 fn the_errors_say_their_case_and_what_would_be_lost() {
     let needed = EndWorkspaceError::ConsentNeeded {
         workspace: "kp/0.19/authz".parse().expect("an address"),
+        unfinished: None,
         to_give_up: Box::new(ToGiveUp {
             work: vec![WorkToLose {
                 path: "/git/kp/0.19/authz/platform".into(),
@@ -646,6 +720,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 path: "/git/kp/0.19/authz/docs".into(),
                 reason: "its disk may be missing".into(),
             }],
+            ..ToGiveUp::default()
         }),
     };
 

@@ -322,8 +322,9 @@ pub enum Named {
 /// The workspace that `words` name, for a command that runs in `here`.
 pub fn named(tree: &Tree, words: &str, here: &Path) -> Result<Named, CmdError> {
     if words == "." {
+        // One whose end is unfinished may still have its worktrees, and asking again there goes on with it.
         let around = workspaces_of(tree)
-            .filter(|it| it.archived_at.is_none())
+            .filter(|it| it.archived_at.is_none() || it.unfinished.is_some())
             .filter_map(|it| Some((it.directory.as_deref()?, it)))
             .filter(|(directory, _)| here.starts_with(directory))
             .max_by_key(|(directory, _)| directory.components().count());
@@ -846,6 +847,28 @@ pub mod tests {
             Err("Several workspaces match `feat`. Name one of:\n  kp/main\n  kp/authz".to_owned())
         );
         assert!(named("nothing", "/").is_err());
+    }
+
+    #[test]
+    fn an_archived_workspace_is_found_from_inside_only_while_its_end_is_unfinished() {
+        let archived = |unfinished| {
+            let old = Workspace {
+                archived_at: Some("2026-12-23T09:15:00Z".parse().unwrap()),
+                unfinished,
+                ..workspace("kp/old")
+            };
+            named(&tree_of(vec![old]), ".", Path::new("/git/kp/old/src")).ok()
+        };
+        let not_ended = Unfinished {
+            work: UnfinishedWork::Archiving,
+            reason: None,
+        };
+
+        assert_eq!(archived(None), None);
+        assert_eq!(
+            archived(Some(not_ended)),
+            Some(Named::Exactly("kp/old".parse().unwrap()))
+        );
     }
 
     #[test]

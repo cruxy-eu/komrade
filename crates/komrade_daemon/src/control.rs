@@ -1003,11 +1003,23 @@ pub(crate) mod tests {
             Ok(())
         }
 
+        async fn sessions_of(
+            &self,
+            _: &komrade_kernel::WorkspaceAddress,
+            _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
+        ) -> Result<
+            Vec<komrade_sessions_server::SessionOfWorkspace>,
+            komrade_sessions_server::ListSessionsError,
+        > {
+            Ok(Vec::new())
+        }
+
         async fn end_all_of(
             &self,
             _: komrade_kernel::WorkspaceAddress,
             _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
             _: Vec<PathBuf>,
+            _: komrade_sessions_server::WhileWorking,
             _: Option<komrade_sessions_api::Caller>,
         ) -> Result<(), komrade_sessions_server::EndAllError> {
             Ok(())
@@ -2046,6 +2058,69 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_workspace_stays_while_an_agent_in_it_works_until_its_session_is_named() {
+        use komrade_workspaces_client::{
+            Consent, EndWorkspaceError, RemoveWorkspace, SessionThere, ToGiveUp,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let adopted = served.adopt_by_hand().await;
+        let report = |order, event| komrade_sessions_client::ReportAgent {
+            session: "a1b2c3d4".into(),
+            cli: komrade_sessions_client::AgentCli::Claude,
+            run: "one".to_owned(),
+            process: None,
+            at: nine(),
+            order,
+            conversation: None,
+            event,
+        };
+        let works = komrade_sessions_client::AgentEvent::Became {
+            status: komrade_sessions_client::AgentState::Working,
+            who: komrade_sessions_client::Speaker::Agent,
+        };
+        for report in [
+            report(1, komrade_sessions_client::AgentEvent::Started),
+            report(2, works),
+        ] {
+            served.sessions.report_agent(report).await.unwrap().unwrap();
+        }
+        let remove = |end_sessions| {
+            served.workspaces.remove_workspace(RemoveWorkspace {
+                workspace: adopted.clone(),
+                consent: Consent {
+                    end_sessions,
+                    ..Consent::default()
+                },
+                caller: None,
+            })
+        };
+
+        let refused = remove([].into()).await.unwrap();
+        let alive = served.alive();
+        let removed = remove(["a1b2c3d4".into()].into()).await.unwrap();
+
+        assert_eq!(
+            refused,
+            Err(EndWorkspaceError::ConsentNeeded {
+                workspace: adopted.clone(),
+                unfinished: None,
+                to_give_up: Box::new(ToGiveUp {
+                    working: vec![SessionThere {
+                        id: "a1b2c3d4".into(),
+                        terminal: "by-hand".into(),
+                    }],
+                    ..ToGiveUp::default()
+                }),
+            })
+        );
+        assert_eq!(alive, ["Mine", "by-hand"]);
+        assert!(removed.is_ok(), "{removed:?}");
+        assert_eq!(served.alive(), ["Mine"]);
+    }
+
+    #[tokio::test]
     async fn a_worktree_that_nobody_adopted_goes_with_its_session_when_that_is_named() {
         use komrade_workspaces_client::{RemoveWorktree, RemoveWorktreeError, SessionThere};
 
@@ -2305,6 +2380,7 @@ pub(crate) mod tests {
             .vacate(
                 &"widgets/by-hand".parse().unwrap(),
                 &Premises::default(),
+                &BTreeSet::new(),
                 None,
             )
             .await;

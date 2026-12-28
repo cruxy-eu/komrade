@@ -43,7 +43,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 
 | Command | Does |
 |---|---|
-| `komrade stop [-f]` | Removes the workspace of this session, as `komrade workspace rm .` does, with every other session of komrade's in it. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
+| `komrade stop [-f]` | Removes the workspace of this session, with every other session of komrade's in it, as `komrade workspace rm .` does, but for the agent of this session: whether that works is no question. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost, or an agent works in another session there, it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone, which fails in a free session. |
 | `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
@@ -98,8 +98,8 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 | `komrade workspace add-repo <workspace> <repo>` | Adds [another repository](domains/workspaces.md#adding-a-repository) of its project to a workspace, on the branch of the workspace: `komrade workspace add-repo . widgets`. The repository is named by its name, with its owner, by its [code](domains/workspaces.md#a-code-for-a-repository), or in full. A word that is the code of one and the name of another is refused, with both. An agent uses it for its own workspace. It is refused when the directory of the workspace is a worktree itself. |
 | `komrade workspace open <workspace>` | Switches my terminal to its last session, and starts a terminal session when it has none. Outside tmux it attaches. The last is the one that was started last, one that runs before one that does not: komrade does not know which one I used last. |
 | `komrade workspace rename <workspace> --title <t>` | Changes its title, of 60 characters at most and with no control character, and says the one it had. Its name, its address and its directory stay. |
-| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, busy or not. |
-| `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions, busy or not. It asks before work is lost or a worktree is forgotten; `--force` does not ask. |
+| `komrade workspace archive <workspace>` | Removes its directory and keeps its branches, so it can be restored. It ends all its sessions, and asks first while an agent works in one. |
+| `komrade workspace rm <workspace> [--force]` | Removes it, and ends all its sessions. It asks while an agent works in one, and before work is lost or a worktree is forgotten; `--force` does not ask. |
 | `komrade workspace forget <workspace>` | Drops the record of a workspace that [cannot be read](domains/workspaces.md#a-record-that-cannot-be-read), by its address. Nothing on a disk changes. |
 | `komrade pick [--new]` | Opens the picker. `--new` opens it on the dialog that starts a workspace. |
 
@@ -133,14 +133,17 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 - **`show` reads the pull requests from the inbox**, and says so when a forge has said nothing yet, or cannot be asked.
   Review asks the forges when somebody begins to look, so a second try a moment later may say more.
 - **`archive` and `rm` first ask komrade to end the workspace with no consent.**
-  When work would be lost, or a worktree was not found, komrade answers with each of them, and nothing is removed.
-- **Then they show what would be lost and what was not found, and ask me.**
-  When I agree, they ask again with a [consent](architecture/control-plane.md#the-operations-of-workspaces) that names exactly those paths.
+  When work would be lost, a worktree was not found, or an agent works in a session, komrade answers with each of them, and nothing ends.
+- **Then they show all of that, and ask me once.**
+  Of a session with an agent of which nothing is known they say that it may be working, and that alone is never asked about.
+  Enter alone is no.
+  When I agree, they ask again with a [consent](architecture/control-plane.md#the-operations-of-workspaces) that names exactly those paths and those sessions.
 - **`rm --force` skips the question, and nothing else.**
-  It too names only the paths that komrade just reported.
+  It too names only the paths and the sessions that komrade just reported.
   When something else turned up meanwhile, it is refused, says what, and does not try again by itself.
 - **They ask in my terminal, or in a tmux popup when they run in a tmux session without one**, as an agent runs them.
-  When nobody can be asked, or the popup gives no answer because another one is open, nothing goes, and `rm` names `--force`.
+  When nobody can be asked, or the popup gives no answer because another one is open, nothing goes.
+  They say what I run in a terminal to be asked, and `rm` says too that `--force` asks nothing and loses all of it.
 - **A workspace that I name by words of it is asked about first**, unless I force it.
   `rename` asks too, and in no terminal it is refused.
 - **No consent ends a workspace while the directory of its project is missing or cannot be read**, and `--force` does not either.

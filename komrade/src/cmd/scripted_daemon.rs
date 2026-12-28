@@ -21,9 +21,9 @@ use komrade_sessions_api::{
     TakeSessionToken, TerminalOf, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
 use komrade_workspaces_api::{
-    EndWorkspaceError, Ended, Proposals, ProposeWorkspace, RemoveWorkspace, RenameWorkspace,
-    RenameWorkspaceError, StartWorkspace, StartWorkspaceError, Tree, TreeChange, Workspace,
-    Workspaces, WorkspacesOperation,
+    ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
+    RemoveWorkspace, RenameWorkspace, RenameWorkspaceError, StartWorkspace, StartWorkspaceError,
+    Tree, TreeChange, Workspace, WorkspaceAddress, Workspaces, WorkspacesOperation,
 };
 use tokio::net::UnixListener;
 
@@ -273,15 +273,34 @@ impl FeatureServer for ScriptedSessions {
 
 struct ScriptedWorkspaces(Arc<Script>, Publisher<TreeChange>);
 
+/// The end of `workspace`, with what was agreed to for it.
+fn ending(does: &str, workspace: &WorkspaceAddress, consent: &Consent) -> String {
+    let mut asked = format!("{does} `{workspace}`");
+    for session in &consent.end_sessions {
+        asked.push_str(&format!(", ending `{session}`"));
+    }
+    for path in &consent.lose_work {
+        asked.push_str(&format!(", losing `{}`", path.display()));
+    }
+    asked
+}
+
 impl FeatureServer for ScriptedWorkspaces {
     type Feature = Workspaces;
 
     async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
         match operation {
             WorkspacesOperation::RemoveWorkspace(remove) => {
-                self.0.ask(format!("remove `{}`", remove.workspace));
+                self.0
+                    .ask(ending("remove", &remove.workspace, &remove.consent));
                 let answer = self.0.of_workspace.lock().unwrap().pop_front();
                 Reply::of::<RemoveWorkspace>(answer.expect("an answer in the script"))
+            }
+            WorkspacesOperation::ArchiveWorkspace(archive) => {
+                self.0
+                    .ask(ending("archive", &archive.workspace, &archive.consent));
+                let answer = self.0.of_workspace.lock().unwrap().pop_front();
+                Reply::of::<ArchiveWorkspace>(answer.expect("an answer in the script"))
             }
             WorkspacesOperation::RenameWorkspace(rename) => {
                 let RenameWorkspace { workspace, title } = rename;
@@ -393,7 +412,7 @@ pub struct ScriptedDaemon {
 
 impl ScriptedDaemon {
     /// It has `session`, and gives these answers, in order, to whoever ends it with its worktree, and to whoever
-    /// removes a workspace.
+    /// archives or removes a workspace.
     pub fn start(
         session: Session,
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
@@ -411,7 +430,8 @@ impl ScriptedDaemon {
         Self::serving(has, [], [])
     }
 
-    fn serving(
+    /// It has what `has` says, and gives these answers, as [`start`](Self::start) does.
+    pub fn serving(
         has: Scripted,
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,

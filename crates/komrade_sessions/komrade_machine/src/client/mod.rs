@@ -324,18 +324,43 @@ impl<C: Context> Client<C> {
     /// `places` says whose each directory of the workspace is now, and counts over what was stated before. Once
     /// `is_awaited` says that nobody waits any more, no further session is ended. The session that `caller` is in ends
     /// last, and its clients go to the lobby first.
+    ///
+    /// None ends while one of them `is_held_back`, which is asked of every session of the machine right before the first
+    /// ends.
     pub async fn end_all_of(
         &self,
         workspace: komrade_session::WorkspaceAddress,
         places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
         going: Vec<PathBuf>,
         caller: Caller,
+        is_held_back: impl Fn(&komrade_session::SessionId) -> bool + Send + Sync,
         is_awaited: impl Fn() -> bool + Send + Sync,
     ) -> std::result::Result<Vec<Session>, EndAllError> {
         let mut known = self.places();
         known.extend(handed::resolved(places));
         let going = handed::resolved_too(going);
-        handed::end_all_of(&self.context, known, workspace, going, caller, is_awaited).await
+        let context = &self.context;
+        handed::end_all_of(
+            context,
+            known,
+            workspace,
+            going,
+            caller,
+            is_held_back,
+            is_awaited,
+        )
+        .await
+    }
+
+    /// The same as [`sessions_now`](Self::sessions_now), where `places` counts over what was stated before, as it does
+    /// for [`end_all_of`](Self::end_all_of).
+    pub async fn sessions_in_places(
+        &self,
+        places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
+    ) -> std::result::Result<komrade_session::Sessions, komrade_session::SessionStoreError> {
+        let mut known = self.places();
+        known.extend(handed::resolved(places));
+        handed::sessions_now(&self.context, known).await
     }
 
     /// The sessions of this machine as they are now, with what tmux and the disk say of them: what is kept is read

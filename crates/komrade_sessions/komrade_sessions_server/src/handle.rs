@@ -1,16 +1,17 @@
 //! What the daemon tells the sessions of the workspaces they live in.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
+use komrade_kernel::SessionId;
 use komrade_sessions_api::{Caller, Place, StartSession, WorkspaceAddress};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::{EndAllError, KeepPlacesError, SessionsContext, Shared};
+use crate::{EndAllError, KeepPlacesError, SessionsContext, Shared, WhileWorking};
 
 /// How long after a place could not be kept that is tried again: until it is, ever longer apart, up to a minute.
 const KEEP_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
@@ -39,6 +40,7 @@ enum Told {
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        agreed: BTreeSet<SessionId>,
         caller: Option<Caller>,
         answer: oneshot::Sender<Result<(), EndAllError>>,
     },
@@ -96,8 +98,8 @@ impl SessionsHandle {
         })
     }
 
-    /// Ends every session of `workspace`, the one that `caller` is in last, and says when none runs any more:
-    /// see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
+    /// Ends every session of `workspace`, the one that `caller` is in last, and says when none runs any more. Those that
+    /// were `agreed` to end also while their agents work: see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
     ///
     /// # Errors
     ///
@@ -107,6 +109,7 @@ impl SessionsHandle {
         workspace: &WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        agreed: BTreeSet<SessionId>,
         caller: Option<Caller>,
     ) -> Result<(), EndAllError> {
         let (answer, answered) = oneshot::channel();
@@ -114,11 +117,13 @@ impl SessionsHandle {
             workspace: workspace.clone(),
             places,
             going,
+            agreed,
             caller,
             answer,
         });
+        // The task that ends them broke off, so how far it came is not known.
         answered.await.unwrap_or_else(|_| {
-            Err(EndAllError {
+            Err(EndAllError::NotAllEnded {
                 reason: "the sessions do not run".to_owned(),
             })
         })
@@ -166,10 +171,14 @@ async fn take<C: SessionsContext>(
                 }
             }
             Told::Ended(workspace) => {
-                if let Err(error) = context
-                    .end_all_of(workspace.clone(), BTreeMap::new(), Vec::new(), None)
-                    .await
-                {
+                let ending = context.end_all_of(
+                    workspace.clone(),
+                    BTreeMap::new(),
+                    Vec::new(),
+                    WhileWorking::Each,
+                    None,
+                );
+                if let Err(error) = ending.await {
                     tracing::warn!(%workspace, %error, "a session of an ended workspace may still run");
                 }
             }
@@ -183,14 +192,16 @@ async fn take<C: SessionsContext>(
                 workspace,
                 places,
                 going,
+                agreed,
                 caller,
                 mut answer,
             } => {
                 // Whoever stopped waiting was told that the workspace stays, and asks again.
+                let agreed = WhileWorking::Named(agreed);
                 let ended = tokio::select! {
                     biased;
                     () = answer.closed() => continue,
-                    ended = context.end_all_of(workspace, places, going, caller) => ended,
+                    ended = context.end_all_of(workspace, places, going, agreed, caller) => ended,
                 };
                 let _ = answer.send(ended);
             }

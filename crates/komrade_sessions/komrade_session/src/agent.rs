@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 
+use crate::session::Session;
+use crate::sessions::TerminalState;
+
 /// When something happened, on one machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moment {
@@ -69,6 +72,8 @@ impl AgentStatus {
 pub struct HelperStanding {
     /// The [`order`](Moment::order) of the last thing that it said.
     pub heard: u64,
+    /// Whether a turn of it runs, as far as it said.
+    pub works: bool,
     /// `None` while it goes on without me.
     pub blocked: Option<HelperBlocked>,
 }
@@ -279,7 +284,13 @@ impl AgentStanding {
             _ => None,
         };
         let heard = moment.order;
-        self.helpers.insert(id, HelperStanding { heard, blocked });
+        let works = state == AgentState::Working;
+        let standing = HelperStanding {
+            heard,
+            works,
+            blocked,
+        };
+        self.helpers.insert(id, standing);
     }
 
     /// What the agent does, or `None` when it did not say or runs no more.
@@ -295,11 +306,45 @@ impl AgentStanding {
         });
         helper.or(self.own)
     }
+
+    /// Whether a turn of the agent itself or of a helper runs, also while its [status](Self::status) says that another
+    /// one waits for me.
+    pub fn works(&self) -> bool {
+        let own = self.own.map(|own| own.state);
+        own == Some(AgentState::Working) || self.helpers.values().any(|helper| helper.works)
+    }
+}
+
+/// Whether an agent works in a session, itself or a helper of it, also while another of them waits for me.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentIs {
+    Working,
+    NotWorking,
+    /// There was one, and nothing is known of it now: it may have exited.
+    NotKnown,
+}
+
+impl AgentIs {
+    /// What the agent of `session` does, whose terminal is in `state`, by what is known of its `standing`.
+    pub fn of(session: &Session, state: TerminalState, standing: Option<&AgentStanding>) -> Self {
+        if standing.is_some_and(AgentStanding::works) {
+            return Self::Working;
+        }
+        let spoke = standing.is_some_and(|it| it.conversation.is_some());
+        let had_one = session.conversation.is_some() || spoke;
+        let says_nothing = standing.is_none_or(|it| it.status().is_none());
+        let may_run = matches!(state, TerminalState::Live | TerminalState::Unknown);
+        match had_one && says_nothing && may_run {
+            true => Self::NotKnown,
+            false => Self::NotWorking,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::any_session;
 
     const PERMISSION: AgentState = AgentState::Blocked {
         on: Some(BlockedOn::Permission),
@@ -507,6 +552,59 @@ mod tests {
 
         events.push((6, of_helper(AgentState::Working)));
         assert_eq!(status(&events), Some((AgentState::Done, 5)));
+    }
+
+    #[test]
+    fn a_turn_that_runs_counts_whoever_else_waits_for_me() {
+        let works = |events: &[(u32, AgentEvent)]| after(events).unwrap().works();
+        let started = (1, AgentEvent::Started);
+        let agent_works = [
+            started.clone(),
+            (2, own(AgentState::Working)),
+            (3, of_helper(PERMISSION)),
+        ];
+        let mut helper_works = vec![
+            started,
+            (2, own(AgentState::Working)),
+            (3, own(AgentState::Done)),
+            (4, of_helper(AgentState::Working)),
+        ];
+
+        assert_eq!(status(&agent_works), Some((PERMISSION, 3)));
+        assert!(works(&agent_works));
+        assert_eq!(status(&helper_works), Some((AgentState::Done, 3)));
+        assert!(works(&helper_works));
+        helper_works.push((5, of_helper(AgentState::Done)));
+        assert!(!works(&helper_works));
+    }
+
+    #[test]
+    fn an_agent_is_not_known_only_when_one_was_there_that_says_nothing_and_may_run() {
+        let id = ConversationId::new("7c41e0b2").unwrap();
+        let cli = AgentCli::Claude;
+        let none_yet = any_session().build();
+        let had_one = Session {
+            conversation: Some(Conversation { cli, id }),
+            ..none_yet.clone()
+        };
+        let started = (1, AgentEvent::Started);
+        let silent = after(std::slice::from_ref(&started));
+        let works = after(&[started.clone(), (2, own(AgentState::Working))]);
+        let done = after(&[started, (2, own(AgentState::Done))]);
+        let (live, down) = (TerminalState::Live, TerminalState::Down);
+
+        for (session, state, standing, is) in [
+            (&none_yet, live, &None, AgentIs::NotWorking),
+            (&none_yet, live, &silent, AgentIs::NotWorking),
+            (&had_one, live, &None, AgentIs::NotKnown),
+            (&had_one, TerminalState::Unknown, &silent, AgentIs::NotKnown),
+            (&had_one, down, &silent, AgentIs::NotWorking),
+            (&had_one, live, &done, AgentIs::NotWorking),
+            (&none_yet, live, &works, AgentIs::Working),
+        ] {
+            let said = AgentIs::of(session, state, standing.as_ref());
+            assert_eq!(said, is, "{state:?} {standing:?}");
+        }
     }
 
     #[test]

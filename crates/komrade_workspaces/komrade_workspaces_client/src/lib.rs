@@ -43,8 +43,9 @@ pub use komrade_workspaces_api::{
     RemoveWorktreeError, Removed, RenameWorkspace, RenameWorkspaceError, RepositoryBranches,
     SessionThere, ShareSplit, Split, SplitId, Standing, StartOn, StartWorkspace,
     StartWorkspaceError, TabPlace, Timestamp, ToGiveUp, Tree, TreeChange, TreeSearch, Unfinished,
-    UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace, WorkspaceLayout,
-    WorkspaceLayouts, WorkspaceRepository, Workspaces, Worktree, WorktreeFiles, WorktreeKind,
+    UnfinishedEnd, UnfinishedWork, Unknown, UnreadableWorkspace, Way, WorkToLose, Workspace,
+    WorkspaceLayout, WorkspaceLayouts, WorkspaceRepository, Workspaces, Worktree, WorktreeFiles,
+    WorktreeKind,
 };
 pub use komrade_workspaces_api::{
     BranchName, FolderName, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,

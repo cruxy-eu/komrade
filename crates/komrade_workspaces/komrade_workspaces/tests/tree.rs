@@ -6,11 +6,11 @@ use std::path::Path;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError, FoundCheckouts,
-    FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Output, OutsideWorktree, Placement,
-    Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree,
-    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    AdoptError, AgentIs, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError,
+    FoundCheckouts, FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Occupant, Output,
+    OutsideWorktree, Placement, Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError,
+    Request, RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
@@ -155,6 +155,14 @@ fn work_read(uncommitted: usize) -> Input {
     Input::WorkRead {
         id: ID,
         work: vec![Ok(at_authz)],
+    }
+}
+
+/// Nothing runs in the workspace.
+fn nobody_there() -> Input {
+    Input::OccupantsOfRead {
+        id: ID,
+        occupants: Ok(BTreeMap::new()),
     }
 }
 
@@ -414,6 +422,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
 
     hub.handle(ask(), now());
     hub.handle(work_read(1), now());
+    hub.handle(nobody_there(), now());
     hub.handle(saved(), now());
     let while_removing = reason(&hub);
     hub.handle(vacated(), now());
@@ -431,6 +440,7 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
     let failed = reason(&hub);
     hub.handle(ask(), now());
     hub.handle(work_read(1), now());
+    hub.handle(nobody_there(), now());
     hub.handle(saved(), now());
     let tried_again = reason(&hub);
 
@@ -443,6 +453,50 @@ fn a_workspace_says_why_it_is_not_finished_until_it_is_tried_again() {
         "{failed:?}"
     );
     assert_eq!(tried_again, None);
+}
+
+#[test]
+fn an_end_that_an_agent_holds_back_is_stated_while_it_is_tried_and_that_the_workspace_stays_after_it()
+ {
+    let claude = Occupant {
+        id: "claude".into(),
+        name: "claude".into(),
+    };
+    for how in [End::Archive, End::Remove] {
+        let mut hub = hub_of(vec![authz()], vec![worktree(AUTHZ, "authz")]);
+        let before = hub.tree();
+        hub.handle(end("kp/0.19/authz", how, Consent::default()), now());
+        hub.handle(work_read(0), now());
+        let there = Input::OccupantsOfRead {
+            id: ID,
+            occupants: Ok([(claude.clone(), AgentIs::NotWorking)].into()),
+        };
+        hub.handle(there, now());
+        let vacating = hub.handle(saved(), now());
+        let held_back = Input::Vacated {
+            id: ID,
+            vacated: Err(VacateError::HeldBack {
+                working: [claude.clone()].into(),
+            }),
+        };
+        hub.handle(held_back, now());
+        let answered = hub.handle(saved(), now());
+
+        let (tried, _) = stated(&vacating).expect("stated");
+        assert!(in_0_19(tried).workspaces[0].workspace.is_ending());
+        let (stays, _) = stated(&answered).expect("stated");
+        assert_eq!(*stays, before);
+        assert!(
+            matches!(
+                answered.last(),
+                Some(Output::Answer {
+                    answer: Answer::Ended(Err(EndWorkspaceError::ConsentNeeded { .. })),
+                    ..
+                })
+            ),
+            "{answered:?}"
+        );
+    }
 }
 
 #[test]
@@ -496,6 +550,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             id: ID,
             work: vec![],
         },
+        nobody_there(),
         saved(),
         vacated(),
     ]
@@ -514,7 +569,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
             })),
         }]
     );
-    let [reading, saving, vacating, removing] = removing;
+    let [reading, _, saving, vacating, removing] = removing;
     assert!(
         matches!(reading.as_slice(), [Output::ReadWork { worktrees, .. }] if worktrees.is_empty()),
         "{reading:?}"
@@ -527,6 +582,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         id: ID,
         workspace: archived.address,
         premises: Premises::default(),
+        agreed: BTreeSet::new(),
         caller: None,
     };
     assert!(vacating.contains(&vacates), "{vacating:?}");

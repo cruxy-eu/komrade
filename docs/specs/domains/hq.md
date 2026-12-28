@@ -457,12 +457,18 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
   The question says at how many paths, and so does its answer: "Remove and lose all 12".
 - **`↑` and `↓` scroll what stands above the answers**, and `⇥` goes to the other answer.
   The title and the answers stay in sight in a low window, and a shade and a bar show that there is more.
-- **HQ looks again after the second yes**, and asks once more when there is more than it listed.
-  It says then that more came, and what is new is marked and stands first.
-  I agree to the listed paths alone.
+- **An agent that works is asked about in that same second question**: "Claude is still working in 2 sessions."
+  Those sessions say so in the list of what ends, as the daemon said it and not as the stream of the sessions does.
+  A session with an agent of which nothing is known now says that it may be working, which [alone is no question](workspaces.md#the-life-of-a-workspace).
+  When nothing would be lost, neither the title nor the red button speaks of losing: "Remove platform/0.19/links all the same?"
+- **HQ looks again after the second yes**, and asks once more when there is more than it listed, another agent among that.
+  It says then that more came, and what is new, a path or a session, is marked and stands first in its list.
+  I agree to the listed paths and sessions alone.
+- **When something changes while the workspace ends, it says that**, and not that more came: a worktree that I agreed to lose may be gone by the time it is removed.
+  Its sessions and some of its worktrees may be gone by then, and only what I did not agree to is marked.
 - **The dialog says that it runs**, and closes when the workspace ended.
   When I close it before that, the end goes on, and a [toast](#toasts) says when the workspace ended.
-  After the first yes I agreed to lose nothing: when it holds work, nothing goes, and a toast says so.
+  After the first yes I agreed to lose nothing: when it holds work, or an agent works, nothing goes, and a toast says so.
   After the second yes what I agreed to lose goes, and nothing does when more came since.
 - **`⌘Q` right after the second yes leaves the workspace**: HQ looks again first, and is gone before it asks for the end.
 - **The tabs of a workspace that ended go as those of any other that [leaves the list](#terminal-panes)**: HQ lets go of its terminals, and the keys go to the list.

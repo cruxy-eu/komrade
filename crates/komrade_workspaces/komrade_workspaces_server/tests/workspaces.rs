@@ -31,8 +31,8 @@ use komrade_workspaces_client::{
     LayoutList, MergedAt, MergedWorktree, PaneId, PaneTab, PaneTree, PlaceTab, Placement,
     ProjectStatus, Proposal, ProposeWorkspace, RemoveClone, RemoveWorkspace, RemoveWorktree,
     RenameWorkspace, SessionThere, ShareSplit, SplitId, StartWorkspace, StartWorkspaceError,
-    TabPlace, ToGiveUp, Tree, TreeSearch, UnfinishedWork, Way, WorkToLose, Workspace,
-    WorkspacesClient, WorktreeFilesStream, WorktreeKind,
+    TabPlace, ToGiveUp, Tree, TreeSearch, UnfinishedEnd, UnfinishedWork, Way, WorkToLose,
+    Workspace, WorkspacesClient, WorktreeFilesStream, WorktreeKind,
 };
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -230,6 +230,10 @@ struct Machine {
     enrolled: Mutex<Vec<(WorkspaceAddress, PathBuf)>>,
     /// Why what runs in a workspace does not join it or end, when it does not.
     stays: Mutex<Option<String>>,
+    /// What runs in each workspace, by its name, with what its agent does.
+    sessions: Mutex<BTreeMap<String, core::AgentIs>>,
+    /// Those of them whose agent begins to work once somebody read what runs there.
+    begin_once_read: Mutex<Vec<String>>,
     /// Whoever holds it holds up the end of what runs in a workspace.
     ending: tokio::sync::Mutex<()>,
     /// What runs in no workspace, by the directory it is in.
@@ -255,7 +259,7 @@ struct Machine {
 
 struct Parts(Arc<Machine>);
 
-/// What runs in the workspaces of a machine: nothing, or what does not end.
+/// What runs in the workspaces of a machine: nothing, what it is told, or what does not end.
 struct Running(Arc<Machine>);
 
 impl Occupants for Running {
@@ -275,6 +279,7 @@ impl Occupants for Running {
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        agreed: &BTreeSet<SessionId>,
         caller: Option<&core::Caller>,
     ) -> Result<(), VacateError> {
         *held(&self.0.caller) = caller.cloned();
@@ -285,10 +290,40 @@ impl Occupants for Running {
             worktrees.extend(found.worktrees.into_iter().map(|found| found.path));
         }
         held(&self.0.vacated).push((workspace.clone(), worktrees));
-        match held(&self.0.stays).clone() {
-            Some(reason) => Err(VacateError { reason }),
-            None => Ok(()),
+        let mut sessions = held(&self.0.sessions);
+        let working = sessions
+            .iter()
+            .filter(|(name, agent)| {
+                **agent == core::AgentIs::Working && !agreed.contains(&name.as_str().into())
+            })
+            .map(|(name, _)| occupant(name));
+        let working: BTreeSet<_> = working.collect();
+        if !working.is_empty() {
+            return Err(VacateError::HeldBack { working });
         }
+        match held(&self.0.stays).clone() {
+            Some(reason) => Err(VacateError::NotAllEnded { reason }),
+            None => {
+                sessions.clear();
+                Ok(())
+            }
+        }
+    }
+
+    async fn of_workspace(
+        &self,
+        _: &WorkspaceAddress,
+        _: &Premises,
+    ) -> Result<BTreeMap<core::Occupant, core::AgentIs>, ReadOccupantsError> {
+        let mut sessions = held(&self.0.sessions);
+        let read = sessions
+            .iter()
+            .map(|(name, agent)| (occupant(name), *agent));
+        let read = read.collect();
+        for name in held(&self.0.begin_once_read).drain(..) {
+            sessions.insert(name, core::AgentIs::Working);
+        }
+        Ok(read)
     }
 
     async fn within(
@@ -299,17 +334,23 @@ impl Occupants for Running {
         let inside = others
             .iter()
             .filter(|(path, _)| path.starts_with(directory));
-        Ok(inside
-            .map(|(_, name)| core::Occupant {
-                id: name.as_str().into(),
-                name: name.clone(),
-            })
-            .collect())
+        Ok(inside.map(|(_, name)| occupant(name)).collect())
     }
 
-    async fn end(&self, _: &Path, named: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+    async fn end(
+        &self,
+        _: &Path,
+        named: &BTreeSet<SessionId>,
+    ) -> Result<(), core::EndOccupantsError> {
         held(&self.0.others).retain(|_, name| !named.contains(&name.as_str().into()));
         Ok(())
+    }
+}
+
+fn occupant(name: &str) -> core::Occupant {
+    core::Occupant {
+        id: name.into(),
+        name: name.to_owned(),
     }
 }
 
@@ -670,6 +711,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
         refused,
         Err(EndWorkspaceError::ConsentNeeded {
             workspace: workspace.clone(),
+            unfinished: None,
             to_give_up: Box::new(ToGiveUp {
                 work: vec![WorkToLose {
                     path,
@@ -783,7 +825,9 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
         occupied,
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
-            reason: "tmux did not answer".into(),
+            reason: "tmux did not answer. Asking again goes on with the end, and so does the next start of the daemon, \
+                     unless work would be lost or an agent works"
+                .into(),
             worktrees: vec![],
         })
     );
@@ -793,6 +837,102 @@ async fn the_worktrees_go_once_what_runs_there_ended_and_a_refused_end_ends_noth
     // The worktree was there each time.
     let vacated = (workspace, vec![path]);
     assert_eq!(*held(&daemon.machine.vacated), [vacated.clone(), vacated]);
+}
+
+#[tokio::test]
+async fn an_agent_that_begins_to_work_at_the_last_moment_keeps_the_workspace_also_from_the_next_daemon()
+ {
+    for how in [core::End::Archive, core::End::Remove] {
+        let daemon = Daemon::of_kp(Machine::default()).await;
+        let workspace = daemon.start(PLATFORM).await.expect("started").address;
+        let machine = Arc::clone(&daemon.machine);
+        held(&machine.sessions).insert("claude".into(), core::AgentIs::NotWorking);
+        held(&machine.begin_once_read).push("claude".into());
+        let before = daemon.client.tree().await.expect("the tree");
+        let mut followed = daemon.client.follow().await.expect("followed");
+
+        let refused = end(&daemon, how, &workspace, Consent::default()).await;
+        // Whoever follows heard that it ends, and has to hear that it stays.
+        let mut heard = Tree::default();
+        let mut was_ending = false;
+        let hears_that_it_stays = async {
+            while !was_ending || in_0_19(&heard) != in_0_19(&before) {
+                match followed.next().await.expect("the stream goes on") {
+                    StreamMessage::Change(change) => heard.apply(change.change),
+                    StreamMessage::Snapshot(whole) | StreamMessage::Resync(whole) => {
+                        heard = whole.state;
+                    }
+                }
+                was_ending |= in_0_19(&heard).iter().any(|it| it.unfinished.is_some());
+            }
+        };
+        let in_time = tokio::time::timeout(LONG_ENOUGH, hears_that_it_stays).await;
+        assert!(
+            in_time.is_ok(),
+            "it still ends for whoever follows: {heard:?}"
+        );
+        let after = daemon.client.tree().await.expect("the tree");
+        // The turn is over by the time that the daemon starts again, and nobody asked for the end since.
+        held(&machine.sessions).insert("claude".into(), core::AgentIs::NotWorking);
+        drop(daemon);
+        let next = Daemon::on(Arc::clone(&machine), vec![project("kp", &[DOCS])]);
+        next.once(|tree| {
+            let mut projects = tree.projects.iter();
+            projects.any(|kp| kp.status == ProjectStatus::Ready)
+        })
+        .await;
+        let restarted = next.client.tree().await.expect("the tree");
+        // What a daemon finishes by itself comes before what it is asked for.
+        next.start(PLATFORM).await.expect("started");
+        let times = held(&machine.vacated).len();
+        held(&machine.begin_once_read).push("claude".into());
+        let consent = Consent {
+            end_sessions: ["claude".into()].into(),
+            ..Consent::default()
+        };
+        let agreed = end(&next, how, &workspace, consent).await;
+
+        let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = refused else {
+            panic!("it is not refused for the agent: {refused:?}");
+        };
+        let working: Vec<_> = to_give_up.working.iter().map(|it| &it.terminal).collect();
+        assert_eq!(working, ["claude"]);
+        assert_eq!(in_0_19(&after), in_0_19(&before));
+        assert_eq!(in_0_19(&restarted), in_0_19(&before));
+        assert_eq!(times, 1, "the next daemon ends nothing by itself");
+        assert_eq!(agreed, Ok(()));
+        assert!(held(&machine.sessions).is_empty());
+    }
+}
+
+/// Archives or removes `workspace`, as a client asks for it.
+async fn end(
+    daemon: &Daemon,
+    how: core::End,
+    workspace: &WorkspaceAddress,
+    consent: Consent,
+) -> Result<(), EndWorkspaceError> {
+    let workspace = workspace.clone();
+    let caller = None;
+    let ended = match how {
+        core::End::Archive => {
+            let archive = komrade_workspaces_client::ArchiveWorkspace {
+                workspace,
+                consent,
+                caller,
+            };
+            daemon.client.archive_workspace(archive).await
+        }
+        core::End::Remove => {
+            let remove = RemoveWorkspace {
+                workspace,
+                consent,
+                caller,
+            };
+            daemon.client.remove_workspace(remove).await
+        }
+    };
+    ended.expect("answered").map(|_| ())
 }
 
 #[tokio::test]
@@ -899,15 +1039,30 @@ async fn a_workspace_whose_sessions_do_not_end_in_time_stays_and_ends_when_i_ask
     let too_late = end().await;
     let left = checkouts.find(&path, &[]).await.worktrees.len();
     drop(hanging);
+    held(&daemon.machine.sessions).insert("claude".into(), core::AgentIs::Working);
+    let held_back = end().await;
+    held(&daemon.machine.sessions).clear();
     let removed = end().await;
 
     assert_eq!(
         too_late,
         Err(EndWorkspaceError::NotEnded {
             workspace: workspace.clone(),
-            reason: "what runs there did not end within 200ms".into(),
+            reason: "what runs there did not end within 200ms. Asking again goes on with the end, and so does the next \
+                     start of the daemon, unless work would be lost or an agent works"
+                .into(),
             worktrees: vec![],
         })
+    );
+    assert!(
+        matches!(
+            held_back,
+            Err(EndWorkspaceError::ConsentNeeded {
+                unfinished: Some(UnfinishedEnd::Removing),
+                ..
+            })
+        ),
+        "{held_back:?}"
     );
     assert_eq!(left, 1);
     assert!(removed.is_ok(), "{removed:?}");

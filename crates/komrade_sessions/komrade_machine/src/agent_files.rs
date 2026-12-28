@@ -349,6 +349,8 @@ enum WrittenOn {
 #[derive(Serialize, Deserialize)]
 struct WrittenHelper {
     heard: u64,
+    #[serde(default)]
+    works: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     blocked: Option<WrittenBlocked>,
 }
@@ -386,6 +388,7 @@ impl From<&AgentStanding> for Written {
                 .map(|(id, helper)| {
                     let written = WrittenHelper {
                         heard: helper.heard,
+                        works: helper.works,
                         blocked: helper.blocked.map(|blocked| WrittenBlocked {
                             on: blocked.on.map(on_to),
                             since: blocked.since,
@@ -443,6 +446,7 @@ impl From<Written> for AgentStanding {
                 .map(|(id, helper)| {
                     let read = HelperStanding {
                         heard: helper.heard,
+                        works: helper.works,
                         blocked: helper.blocked.map(|blocked| HelperBlocked {
                             on: blocked.on.map(on_from),
                             since: blocked.since,

@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MachineName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndWorkspaceError, FilesLeft,
-    FindOutsideError, ForgetWorkspaceError, FoundCheckouts, FoundWorktree, HeadAt, HeldBack,
-    HubProject, IfWorkIsLost, InConfiguredProject, Input, KeptWorkspaces, Layout, LeftInError,
-    MergedAt, Nested, Occupant, Output, OutsideWorktree, Placement, ReadOccupantsError,
-    ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError, Removed, Request, RequestId,
-    TreeSearch, UnreadableWorkspace, VacateError, WhatToRemove, WorkAt, WorkToLose, Workspace,
-    WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
+    EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, FoundCheckouts,
+    FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject, Input,
+    KeptWorkspaces, Layout, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
+    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
+    Removed, Request, RequestId, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
     WorktreeKind, WorktreeToRemove,
 };
 
@@ -561,7 +561,7 @@ fn what_runs_there_ends_after_every_check_and_only_when_each_is_named() {
     hears(&mut hub, ask(&["/git/kp/authz"]));
     looks(&mut hub, read());
     let ends = hears(&mut hub, occupants(&["claude"]));
-    let ended = Err(VacateError {
+    let ended = Err(EndOccupantsError {
         reason: "tmux does not answer".into(),
     });
     let recounts = hears(&mut hub, Input::OccupantsEnded { id: ID, ended });
@@ -636,7 +636,7 @@ fn a_removal_that_fails_says_which_sessions_ended_and_whether_files_went() {
     };
     let one_stays = |occupants: Result<BTreeSet<Occupant>, ReadOccupantsError>| {
         let mut hub = ends();
-        let ended = Err(VacateError {
+        let ended = Err(EndOccupantsError {
             reason: "`docs` did not end".into(),
         });
         hears(&mut hub, Input::OccupantsEnded { id: ID, ended });

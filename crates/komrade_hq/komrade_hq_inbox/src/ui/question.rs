@@ -11,9 +11,10 @@ use komrade_hq_theme::{Icon, Theme};
 
 use super::Run;
 use super::tiles::colour_of;
-use crate::ending::{Answer, AnswerView, Came, Held, QuestionCommand, QuestionView, Toward};
+use crate::ending::{
+    Answer, AnswerView, Came, EndingSession, Held, QuestionCommand, QuestionView, Toward,
+};
 use crate::state::InboxCommand;
-use crate::view::TileSession;
 use crate::words;
 
 /// How wide it is in a window that has the room.
@@ -85,7 +86,7 @@ pub(super) fn question(
                 .flex_col()
                 .gap(px(6.))
                 .text_color(theme.text_2)
-                .children(says.map(|line| div().child(*line))),
+                .children(says.map(|line| div().child(line.clone()))),
         )
         .children(sessions)
         .children(holds);
@@ -180,7 +181,19 @@ fn caption(words: impl Into<SharedString>, theme: &Theme) -> Div {
         .child(words.into())
 }
 
-fn session(session: &TileSession, theme: &Theme) -> Div {
+/// What marks something that came since I agreed.
+fn new(came: Came, theme: &Theme) -> Option<Div> {
+    (came == Came::Since).then(|| {
+        div()
+            .flex_none()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.accent)
+            .child(words::NEW)
+    })
+}
+
+fn session(ending: &EndingSession, theme: &Theme) -> Div {
+    let session = &ending.session;
     let stands = session.stands.and_then(|it| Some((it.says?, it.tone)));
     div()
         .flex()
@@ -194,16 +207,10 @@ fn session(session: &TileSession, theme: &Theme) -> Div {
                 .text_color(colour_of(tone, theme))
                 .child(says)
         }))
+        .children(new(ending.came, theme))
 }
 
 fn held(held: &Held, theme: &Theme) -> Div {
-    let new = (held.came == Came::Since).then(|| {
-        div()
-            .flex_none()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.accent)
-            .child(words::NEW)
-    });
     div()
         .flex()
         .flex_col()
@@ -218,7 +225,7 @@ fn held(held: &Held, theme: &Theme) -> Div {
                         .font_family(theme.mono.clone())
                         .child(held.path.clone()),
                 )
-                .children(new),
+                .children(new(held.came, theme)),
         )
         .child(div().text_color(theme.red).child(held.what.clone()))
         .children(held.merged.clone().map(|merged| {

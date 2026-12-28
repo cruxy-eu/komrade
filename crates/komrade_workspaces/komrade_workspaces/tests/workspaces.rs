@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
-    AdoptError, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError, FoundCheckouts,
-    FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftInError, Output,
-    Placement, Premises, ProjectUnavailable, RemoveWorktreeError, RenameWorkspaceError, Request,
-    RequestId, ToGiveUp, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToRemove,
+    AdoptError, AgentIs, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
+    FoundCheckouts, FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout,
+    LeftInError, Occupant, Output, Placement, Premises, ProjectUnavailable, ReadOccupantsError,
+    RemoveWorktreeError, RenameWorkspaceError, Request, RequestId, ToGiveUp, Unfinished, WorkAt,
+    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
+    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -21,8 +21,16 @@ fn now() -> DateTime<Utc> {
     DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")
 }
 
+/// These are part of the workspace that the request `id` is about.
+fn there(id: RequestId, occupants: impl IntoIterator<Item = (Occupant, AgentIs)>) -> Input {
+    Input::OccupantsOfRead {
+        id,
+        occupants: Ok(occupants.into_iter().collect()),
+    }
+}
+
 trait Hears {
-    /// What follows from `input`, but for the tree, which `tests/tree.rs` looks at.
+    /// What follows from `input`, but for the tree, which `tests/tree.rs` looks at. Nothing runs in any workspace.
     fn hears(&mut self, input: Input) -> Vec<Output>;
 }
 
@@ -31,7 +39,10 @@ impl Hears for Workspaces {
         let mut outputs = self.handle(input, now());
         outputs
             .retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
-        outputs
+        match outputs.as_slice() {
+            [Output::ReadOccupantsOf { id, .. }] => self.hears(there(*id, [])),
+            _ => outputs,
+        }
     }
 }
 
@@ -673,11 +684,8 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![Output::Vacate {
                 id: END,
                 workspace: at("kp/0.19/authz"),
-                premises: Premises {
-                    directory: Some(AUTHZ.into()),
-                    worktrees: vec![AUTHZ.into()],
-                    of_others: vec![],
-                },
+                premises: premises_of_authz(),
+                agreed: BTreeSet::new(),
                 caller: None,
             }],
             vec![Output::RemoveWorktrees {
@@ -772,6 +780,7 @@ fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_los
                 work: vec![work_at_authz(2)],
                 ..ToGiveUp::default()
             }),
+            unfinished: None,
         }))]
     );
     assert_eq!(unchanged, [authz]);
@@ -779,6 +788,180 @@ fn a_workspace_with_work_that_is_nowhere_else_stays_as_it_was_unless_told_to_los
         matches!(forced.as_slice(), [Output::Save { .. }]),
         "{forced:?}"
     );
+}
+
+fn premises_of_authz() -> Premises {
+    Premises {
+        directory: Some(AUTHZ.into()),
+        worktrees: vec![AUTHZ.into()],
+        of_others: vec![],
+    }
+}
+
+fn occupant(id: &str, agent: AgentIs) -> (Occupant, AgentIs) {
+    let occupant = Occupant {
+        id: id.into(),
+        name: format!("kp/0.19/authz/{id}"),
+    };
+    (occupant, agent)
+}
+
+/// What the end of `kp/0.19/authz` comes to with this `consent`, when these are in it by then, and its worktree holds
+/// `uncommitted` files.
+fn ending_with(
+    hub: &mut Workspaces,
+    how: End,
+    consent: Consent,
+    uncommitted: usize,
+    occupants: &[(Occupant, AgentIs)],
+) -> Vec<Output> {
+    hub.handle(end(how, consent), now());
+    let asked = hub.handle(work_read(uncommitted), now());
+    assert_eq!(
+        asked,
+        [Output::ReadOccupantsOf {
+            id: END,
+            workspace: at("kp/0.19/authz"),
+            premises: premises_of_authz(),
+        }]
+    );
+    hub.handle(there(END, occupants.iter().cloned()), now())
+}
+
+fn to_end(sessions: &[&str]) -> Consent {
+    Consent {
+        end_sessions: sessions.iter().map(|id| (*id).into()).collect(),
+        ..Consent::default()
+    }
+}
+
+fn needs(to_give_up: ToGiveUp) -> Output {
+    ended(Err(EndWorkspaceError::ConsentNeeded {
+        workspace: at("kp/0.19/authz"),
+        to_give_up: Box::new(to_give_up),
+        unfinished: None,
+    }))
+}
+
+#[test]
+fn an_agent_that_works_holds_back_the_end_together_with_the_work_that_would_be_lost() {
+    let claude = occupant("claude", AgentIs::Working);
+    let docs = occupant("docs", AgentIs::NotKnown);
+    let shell = occupant("shell", AgentIs::NotWorking);
+    for how in [End::Archive, End::Remove] {
+        let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
+
+        let there = [claude.clone(), docs.clone(), shell.clone()];
+        let refused = ending_with(&mut hub, how, Consent::default(), 2, &there);
+        // To lose the work is no word that the agent may be cut off, and the other way around.
+        let of_one = [to_lose_authz(), to_end(&["claude"])]
+            .map(|consent| ending_with(&mut hub, how, consent, 2, &there));
+        let unchanged: Vec<_> = hub.of_project(&name("kp")).cloned().collect();
+        let both = Consent {
+            end_sessions: to_end(&["claude"]).end_sessions,
+            ..to_lose_authz()
+        };
+        let goes_on = ending_with(&mut hub, how, both, 2, &there);
+
+        let everything = [needs(ToGiveUp {
+            work: vec![work_at_authz(2)],
+            working: [claude.0.clone()].into(),
+            may_work: [docs.0.clone()].into(),
+            ..ToGiveUp::default()
+        })];
+        assert_eq!(refused, everything);
+        assert_eq!(of_one, [everything.to_vec(), everything.to_vec()]);
+        assert_eq!(unchanged, [authz]);
+        assert!(
+            matches!(goes_on.as_slice(), [Output::Save { .. }]),
+            "{goes_on:?}"
+        );
+    }
+}
+
+#[test]
+fn whoever_vacates_a_workspace_is_told_which_sessions_i_agreed_to_and_where_they_were_looked_for() {
+    let (mut hub, _) = hub_of_authz(WorktreeKind::Linked);
+    let consent = to_end(&["claude"]);
+    let agreed = consent.end_sessions.clone();
+    let there = [occupant("claude", AgentIs::Working)];
+
+    ending_with(&mut hub, End::Remove, consent, 0, &there);
+    let saved = Input::Saved {
+        id: END,
+        saved: Ok(()),
+    };
+    let vacating = hub.hears(saved);
+
+    assert_eq!(
+        vacating,
+        [Output::Vacate {
+            id: END,
+            workspace: at("kp/0.19/authz"),
+            premises: premises_of_authz(),
+            agreed,
+            caller: None,
+        }]
+    );
+}
+
+#[test]
+fn an_agent_that_does_not_work_or_is_not_known_holds_nothing_back() {
+    let (mut hub, _) = hub_of_authz(WorktreeKind::Linked);
+    let there = [
+        occupant("docs", AgentIs::NotKnown),
+        occupant("shell", AgentIs::NotWorking),
+    ];
+
+    let goes_on = ending_with(&mut hub, End::Remove, Consent::default(), 0, &there);
+
+    assert!(
+        matches!(goes_on.as_slice(), [Output::Save { .. }]),
+        "{goes_on:?}"
+    );
+}
+
+#[test]
+fn an_agent_that_works_by_the_time_that_i_agreed_to_another_one_is_refused_again() {
+    let (mut hub, _) = hub_of_authz(WorktreeKind::Linked);
+    let claude = occupant("claude", AgentIs::Working);
+    let docs = occupant("docs", AgentIs::Working);
+
+    let refused = ending_with(
+        &mut hub,
+        End::Remove,
+        to_end(&["claude"]),
+        0,
+        &[claude.clone(), docs.clone()],
+    );
+
+    let both = ToGiveUp {
+        working: [claude.0, docs.0].into(),
+        ..ToGiveUp::default()
+    };
+    assert_eq!(refused, [needs(both)]);
+}
+
+#[test]
+fn a_workspace_stays_as_it_was_when_nobody_can_say_what_runs_in_it() {
+    let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
+    let error = ReadOccupantsError {
+        reason: "the sessions could not be listed".into(),
+    };
+
+    hub.handle(end(End::Remove, to_lose_authz()), now());
+    hub.handle(work_read(0), now());
+    let occupants = Err(error.clone());
+    let refused = hub.handle(Input::OccupantsOfRead { id: END, occupants }, now());
+
+    assert_eq!(
+        refused,
+        [ended(Err(EndWorkspaceError::OccupantsNotRead {
+            workspace: at("kp/0.19/authz"),
+            error,
+        }))]
+    );
+    assert_eq!(hub.of_project(&name("kp")).collect::<Vec<_>>(), [&authz]);
 }
 
 #[test]

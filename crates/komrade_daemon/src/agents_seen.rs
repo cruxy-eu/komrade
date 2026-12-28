@@ -6,7 +6,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 use komrade_kernel::SessionId;
 use komrade_machine::agent_files::AgentFiles;
-use komrade_session::{AgentReport, AgentRun, AgentStanding, Conversation, Moment};
+use komrade_session::{
+    AgentIs, AgentReport, AgentRun, AgentStanding, Conversation, Moment, Session, TerminalState,
+};
 use komrade_sessions_api as api;
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
@@ -107,19 +109,35 @@ impl AgentsSeen {
     }
 
     fn of(&self, session: &SessionId, now: Moment) -> Option<api::Agent> {
+        let standing = self.standing(session, now)?;
+        standing.status().map(|status| api::Agent {
+            cli: cli_to(standing.cli),
+            status: state_to(status.state),
+            since: status.since,
+        })
+    }
+
+    /// Whether an agent works in `session` at `now`. It waits for the disk.
+    pub(crate) fn works(&self, session: &SessionId, now: Moment) -> bool {
+        let standing = self.standing(session, now);
+        standing.is_some_and(|it| it.works())
+    }
+
+    /// Whether an agent works in `session`, whose terminal is in `state`, at `now`. It waits for the disk.
+    pub(crate) fn agent_is(&self, session: &Session, state: TerminalState, now: Moment) -> AgentIs {
+        AgentIs::of(session, state, self.standing(&session.id, now).as_ref())
+    }
+
+    /// All that is known of the agent of `session` at `now`. It waits for the disk.
+    fn standing(&self, session: &SessionId, now: Moment) -> Option<AgentStanding> {
         let mut known = self.known();
         let mut standing = AgentStanding::later(known.remove(session), self.left(session))?;
         // Whoever says that an agent started holds it as running by then, so this is asked last.
         if !self.is_running(session) {
             standing.end(now);
         }
-        let said = standing.status().map(|status| api::Agent {
-            cli: cli_to(standing.cli),
-            status: state_to(status.state),
-            since: status.since,
-        });
-        known.insert(session.clone(), standing);
-        said
+        known.insert(session.clone(), standing.clone());
+        Some(standing)
     }
 
     fn left(&self, session: &SessionId) -> Option<AgentStanding> {

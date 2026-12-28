@@ -178,16 +178,25 @@ impl Occupants for Nobody {
         &self,
         _: &WorkspaceAddress,
         _: &Premises,
+        _: &BTreeSet<SessionId>,
         _: Option<&komrade_workspaces::Caller>,
     ) -> Result<(), VacateError> {
         Ok(())
+    }
+
+    async fn of_workspace(
+        &self,
+        _: &WorkspaceAddress,
+        _: &Premises,
+    ) -> Result<BTreeMap<core::Occupant, core::AgentIs>, core::ReadOccupantsError> {
+        Ok(BTreeMap::new())
     }
 
     async fn within(&self, _: &Path) -> Result<BTreeSet<core::Occupant>, core::ReadOccupantsError> {
         Ok(BTreeSet::new())
     }
 
-    async fn end(&self, _: &Path, _: &BTreeSet<SessionId>) -> Result<(), VacateError> {
+    async fn end(&self, _: &Path, _: &BTreeSet<SessionId>) -> Result<(), core::EndOccupantsError> {
         Ok(())
     }
 }
@@ -309,6 +318,7 @@ async fn remove(
     let consent = Consent {
         forget: places(forget),
         lose_work: places(lose_work),
+        ..Consent::default()
     };
     let workspace = authz().address;
     let answer = client.remove_workspace(RemoveWorkspace {

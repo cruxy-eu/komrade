@@ -275,6 +275,8 @@ For Claude Code, the hook events set it so:
 | `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked | It waits for what I fill in. |
 | `PostToolBatch` | working | Every tool that ran next to another is through: a permission was granted or denied, or a question answered. |
 | `PostToolUse`, `PostToolUseFailure` of a subagent | that subagent works | Claude Code does not document that `PostToolBatch` comes for a subagent, and one that I granted something would else count as blocked until it ends. When a subagent runs several tools next to each other, one that ends may so hide another that waits. Of the agent itself they change nothing. |
+| `SubagentStop` | that subagent is done | It waits for nothing any more, and no turn of it runs. |
+| `TeammateIdle` | that teammate is done | Its turn ended, and it stays for the next one. Its tools say that it works, as those of a subagent do, and no `SubagentStop` is documented for it. |
 | `Stop` | done | The turn ended. |
 | `Stop`, while a subagent or a workflow works on in the background | working | What it reports begins the next turn. A teammate and a shell do not count: they may be there for ever. |
 | `StopFailure` | error | The turn ended with an error. |
@@ -288,8 +290,11 @@ For Claude Code, the hook events set it so:
   What it was doing is gone then, and done and error stay until I look.
 - **A subagent that waits for me makes the session blocked**, also while the agent itself works or is done, until that subagent goes on or ends.
   One that vanished without a word holds nothing up for long: an interrupt, a conversation that is cleared, the end of a turn with no subagent running, and the exit of the agent clear it.
+  A teammate is named in `TeammateIdle` since Claude Code 2.1.290, and may not be then either: one that is not named counts as working until one of these clears it.
   A prompt does not, because Claude Code submits one itself when a subagent reports back, while another may still wait for me.
   Whatever else a subagent does says nothing of the agent.
+- **Whether a turn runs is known next to the status**: one of the agent itself or of a subagent, also while the status says that another one waits for me.
+  No list shows it: the [end of a workspace](../domains/workspaces.md#the-life-of-a-workspace) asks for it.
 - **A session has no status until its agent said something**, and an agent that I started by hand never does.
   No status is shown as nothing, and never as idle.
 

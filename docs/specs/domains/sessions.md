@@ -59,7 +59,7 @@ Each session is a tmux session of its own, named by its project, the [folders](w
 | Live | Its tmux session runs. |
 | Down | Its tmux session is gone, and its directory is there. Opening it starts it again, in the same directory. |
 | Unreachable | Its tmux session is gone, and its directory cannot be looked at: its disk may be missing. It is neither opened nor pruned. |
-| Gone | I ended it, or its workspace was archived or removed, which ends it [also when its agent is busy](workspaces.md#the-life-of-a-workspace). |
+| Gone | I ended it, or its workspace was archived or removed, which ends it [also when its agent works, once I agreed](workspaces.md#the-life-of-a-workspace). |
 
 ### Its place
 
@@ -412,7 +412,7 @@ Those that are built are described in [the control plane](../architecture/contro
   `komrade session rm` asks for the worktree to go too, with `end-session-with-worktree`: it removes the worktree that was made for the session, and leaves a directory that the session was handed.
   It leaves the worktree of a session that is in a workspace too, as one is whose worktree I adopted, and so does the picker's `d` on a session: only the session ends.
 - **`komrade stop` in a workspace whose worktree I adopted removes the workspace too.**
-  The session ends and the worktree goes, after a question when work would be lost, and the other sessions of the workspace end as well.
+  The session ends and the worktree goes, after a question when work would be lost or an agent works in another session of it, and the other sessions of the workspace end as well.
   Tom decided it on 2026-12-23.
   When the workspace holds more by the time I agreed than the question said, I am asked again.
   When its workspace cannot be ended because the daemon does not know it, it names `komrade session rm`, which ends the session alone.

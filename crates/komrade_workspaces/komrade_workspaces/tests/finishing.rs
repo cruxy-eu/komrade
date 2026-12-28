@@ -8,13 +8,14 @@ use komrade_kernel::{
     Address, BranchName, MachineName, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
-    Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End, EndWorkspaceError,
-    FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails, IfWorkIsLost,
-    Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested, Output, Placement,
-    Premises, ProjectUnavailable, ReadWorktreeError, RemoveWorktreeError, Request, RequestId,
-    StartWorkspace, StartWorkspaceError, Taken, ToGiveUp, Unfinished, Unknown, VacateError, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    AgentIs, Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End,
+    EndWorkspaceError, FirstSession, FoundCheckouts, FoundWorktree, HeadAt, HubProject, IfOneFails,
+    IfWorkIsLost, Input, KeptWorkspaces, Layout, Lobby, MakeWorktreeError, MergedAt, Nested,
+    Occupant, Output, Placement, Premises, ProjectUnavailable, ReadWorktreeError,
+    RemoveWorktreeError, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp,
+    Unfinished, Unknown, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -30,7 +31,21 @@ fn now() -> DateTime<Utc> {
 fn hears(hub: &mut Workspaces, input: Input) -> Vec<Output> {
     let mut outputs = hub.handle(input, now());
     outputs.retain(|output| !matches!(output, Output::Emit(WorkspacesEvent::TreeStated { .. })));
-    outputs
+    with_nobody_there(hub, outputs)
+}
+
+/// Answers that nothing runs in the workspace, when that is all that `outputs` ask.
+fn with_nobody_there(hub: &mut Workspaces, outputs: Vec<Output>) -> Vec<Output> {
+    match outputs.as_slice() {
+        [Output::ReadOccupantsOf { id, .. }] => hears(
+            hub,
+            Input::OccupantsOfRead {
+                id: *id,
+                occupants: Ok(BTreeMap::new()),
+            },
+        ),
+        _ => outputs,
+    }
 }
 
 fn kp() -> ProjectName {
@@ -203,7 +218,31 @@ fn needs(to_give_up: ToGiveUp) -> EndWorkspaceError {
     EndWorkspaceError::ConsentNeeded {
         workspace: at("kp/fix-links"),
         to_give_up: Box::new(to_give_up),
+        unfinished: None,
     }
+}
+
+/// The same `refusal` of `kp/fix-links` when its removal is unfinished, and goes on at the next start.
+fn while_unfinished(refusal: [Output; 1]) -> [Output; 1] {
+    refusal.map(|output| match output {
+        Output::Answer {
+            id,
+            answer:
+                Answer::Ended(Err(EndWorkspaceError::ConsentNeeded {
+                    workspace,
+                    to_give_up,
+                    ..
+                })),
+        } => Output::Answer {
+            id,
+            answer: Answer::Ended(Err(EndWorkspaceError::ConsentNeeded {
+                workspace,
+                to_give_up,
+                unfinished: Some(End::Remove),
+            })),
+        },
+        other => panic!("not refused for what it holds: {other:?}"),
+    })
 }
 
 /// That the end of `kp/fix-links` is refused because of `work`.
@@ -265,6 +304,7 @@ fn vacates(premises: Premises) -> Output {
         id: ID,
         workspace: at("kp/fix-links"),
         premises,
+        agreed: BTreeSet::new(),
         caller: None,
     }
 }
@@ -589,7 +629,7 @@ fn a_removal_that_was_cut_off_loses_work_only_when_it_was_forced_and_the_branch_
         let outputs = work_read(&mut hub, vec![work_at_links(on, 1)]);
         (hub, outputs)
     };
-    let refused = |on| refused_for(vec![work_at_links(on, 1)]);
+    let refused = |on| while_unfinished(refused_for(vec![work_at_links(on, 1)]));
 
     let (_, careful) = read(IfWorkIsLost::Refuse, "fix/links");
     let (mut switched, withdraws) = read(IfWorkIsLost::LoseIt, "something/new");
@@ -650,8 +690,9 @@ fn a_removal_that_was_cut_off_refuses_when_a_worktree_holds_another_repository_a
     let (_, careful) = read(IfWorkIsLost::Refuse);
     let (mut hub, forced) = read(IfWorkIsLost::LoseIt);
 
-    assert_eq!(careful, refused_for_nested());
-    assert_eq!(withdrawn(&mut hub, &forced), refused_for_nested());
+    let refused = while_unfinished(refused_for_nested());
+    assert_eq!(careful, refused);
+    assert_eq!(withdrawn(&mut hub, &forced), refused);
 }
 
 #[test]
@@ -913,7 +954,8 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
             }
         )))]
     );
-    assert_eq!(refused, refused_for(vec![work_at_links("fix/links", 1)]));
+    let needed = refused_for(vec![work_at_links("fix/links", 1)]);
+    assert_eq!(refused, while_unfinished(needed));
 }
 
 #[test]
@@ -939,16 +981,14 @@ fn a_forced_removal_that_was_cut_off_leaves_what_cannot_be_read() {
             within: "/git/kp".into(),
         }]
     );
-    assert_eq!(
-        left,
-        [answer(Answer::Ended(Err(needs(ToGiveUp {
-            not_read: vec![Unknown {
-                path: LINKS.into(),
-                reason: "its clone does not know it".into(),
-            }],
-            ..ToGiveUp::default()
-        }))))]
-    );
+    let needed = [answer(Answer::Ended(Err(needs(ToGiveUp {
+        not_read: vec![Unknown {
+            path: LINKS.into(),
+            reason: "its clone does not know it".into(),
+        }],
+        ..ToGiveUp::default()
+    }))))];
+    assert_eq!(left, while_unfinished(needed));
 }
 
 /// A search that found nothing at all in the directory of `kp`.
@@ -1073,8 +1113,8 @@ fn a_removal_that_finds_nothing_and_no_proof_ends_only_when_i_agree_to_forget() 
     let ended = forgotten(&mut hub);
 
     assert_eq!(by_itself, [""; 0], "nothing is tried by itself");
-    let error = nothing_found(&[LINKS]);
-    assert_eq!(refused, [answer(Answer::Ended(Err(error)))]);
+    let needed = [answer(Answer::Ended(Err(nothing_found(&[LINKS]))))];
+    assert_eq!(refused, while_unfinished(needed));
     assert_eq!(of_another, refused, "it was agreed to for that place alone");
     assert!(
         matches!(removing.as_slice(), [Output::RemoveWorktrees { worktrees, .. }] if worktrees.is_empty()),
@@ -1469,13 +1509,11 @@ fn a_forced_removal_that_was_cut_off_is_not_my_word_that_what_is_missing_is_gone
         path: LINKS.into(),
         reason: "its clone may be elsewhere".into(),
     }];
-    assert_eq!(
-        left,
-        [answer(Answer::Ended(Err(needs(ToGiveUp {
-            not_found,
-            ..ToGiveUp::default()
-        }))))]
-    );
+    let needed = [answer(Answer::Ended(Err(needs(ToGiveUp {
+        not_found,
+        ..ToGiveUp::default()
+    }))))];
+    assert_eq!(left, while_unfinished(needed));
     assert_eq!(hub.of_project(&kp()).count(), 1);
 }
 
@@ -1999,7 +2037,7 @@ fn a_project_that_comes_back_has_nothing_tried_a_second_time() {
 }
 
 fn occupied() -> VacateError {
-    VacateError {
+    VacateError::NotAllEnded {
         reason: "the terminal `kp/fix-links/claude` did not end".into(),
     }
 }
@@ -2041,6 +2079,217 @@ fn nothing_goes_before_what_runs_in_the_workspace_ended() {
     );
 }
 
+/// What the end of `kp/fix-links`, kept as `before`, comes to when I agreed to lose its work and nothing of it ended
+/// because of `error`: what is kept then, and the answer.
+fn ended_nothing(before: &Workspace, error: VacateError) -> (Workspaces, Workspace, Vec<Output>) {
+    let there = vec![links_worktree(PLATFORM, "fix/links")];
+    let mut hub = hub(std::slice::from_ref(before), there);
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    assert_eq!(saved(&mut hub), [vacates_links()]);
+    let taken_back = vacated(&mut hub, Err(error));
+    let [Output::Save { workspace, .. }] = taken_back.as_slice() else {
+        panic!("what was kept is not taken back: {taken_back:?}");
+    };
+    let kept = workspace.clone();
+    let answered = saved(&mut hub);
+    (hub, kept, answered)
+}
+
+fn nothing_ended() -> VacateError {
+    VacateError::NothingEnded {
+        reason: "the terminals could not be listed".into(),
+    }
+}
+
+fn held_back() -> VacateError {
+    let claude = Occupant {
+        id: "claude".into(),
+        name: "claude".into(),
+    };
+    VacateError::HeldBack {
+        working: [claude].into(),
+    }
+}
+
+/// What the end of `kp/fix-links` needs when [`held_back`], next to the work that I agreed to lose.
+fn needs_the_agent_too() -> EndWorkspaceError {
+    let VacateError::HeldBack { working } = held_back() else {
+        unreachable!("an agent holds it back");
+    };
+    needs(ToGiveUp {
+        work: vec![work_at_links("fix/links", 1)],
+        working,
+        ..ToGiveUp::default()
+    })
+}
+
+fn held_back_with_work() -> Output {
+    answer(Answer::Ended(Err(needs_the_agent_too())))
+}
+
+/// The disk is full while `kp/fix-links` is saved.
+fn not_saved(hub: &mut Workspaces) -> Vec<Output> {
+    let saved = Err(disk_is_full());
+    hears(hub, Input::Saved { id: ID, saved })
+}
+
+fn disk_is_full() -> WorkspaceStoreError {
+    WorkspaceStoreError {
+        reason: "the disk is full".into(),
+    }
+}
+
+/// That the end of `kp/fix-links` was `refused`, and that the disk still says that it goes.
+fn not_taken_back(refused: EndWorkspaceError) -> [Output; 1] {
+    [answer(Answer::Ended(Err(
+        EndWorkspaceError::NotTakenBack {
+            workspace: at("kp/fix-links"),
+            error: Box::new(refused),
+            reason: disk_is_full().reason,
+        },
+    )))]
+}
+
+#[test]
+fn an_end_of_which_nothing_ended_leaves_the_workspace_as_it_was_also_for_the_next_daemon() {
+    for unfinished_before in [None, Some(Unfinished::Making)] {
+        let before = links(&[PLATFORM], unfinished_before);
+        for error in [nothing_ended(), held_back()] {
+            let (hub, kept, _) = ended_nothing(&before, error);
+
+            assert_eq!(kept, before);
+            assert_eq!(hub.of_project(&kp()).collect::<Vec<_>>(), [&before]);
+        }
+    }
+    let (_, kept, answered) = ended_nothing(&links(&[PLATFORM], None), nothing_ended());
+    let next = hub(&[kept], vec![links_worktree(PLATFORM, "fix/links")]);
+
+    assert_eq!(unfinished(&next), Vec::<String>::new());
+    assert_eq!(
+        answered,
+        [answer(Answer::Ended(Err(EndWorkspaceError::Occupied {
+            workspace: at("kp/fix-links"),
+            error: nothing_ended(),
+        })))]
+    );
+}
+
+#[test]
+fn an_agent_that_holds_back_the_end_itself_is_told_with_everything_else_that_i_have_to_agree_to() {
+    let (mut hub, _, answered) = ended_nothing(&links(&[PLATFORM], None), held_back());
+    let consent = Consent {
+        end_sessions: ["claude".into()].into(),
+        ..to_lose(&[LINKS])
+    };
+    remove_links(&mut hub, consent);
+    let again = work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+
+    assert_eq!(answered, [held_back_with_work()]);
+    assert!(
+        matches!(again.as_slice(), [Output::Save { .. }]),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn an_end_that_was_unfinished_stays_so_when_nothing_ended_and_loses_no_work_by_itself() {
+    for if_work_is_lost in [IfWorkIsLost::Refuse, IfWorkIsLost::LoseIt] {
+        let (_, kept, answered) = ended_nothing(&going(if_work_is_lost), held_back());
+        let next = hub(
+            std::slice::from_ref(&kept),
+            vec![links_worktree(PLATFORM, "fix/links")],
+        );
+
+        assert_eq!(kept, going(IfWorkIsLost::Refuse));
+        assert_eq!(unfinished(&next), ["kp/fix-links"]);
+        assert_eq!(answered, while_unfinished([held_back_with_work()]));
+    }
+}
+
+#[test]
+fn an_end_that_could_not_be_taken_back_is_said_and_is_listed_as_unfinished() {
+    let there = vec![links_worktree(PLATFORM, "fix/links")];
+    let mut hub = hub(&[links(&[PLATFORM], None)], there);
+    remove_links(&mut hub, to_lose(&[LINKS]));
+    work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    saved(&mut hub);
+    vacated(&mut hub, Err(held_back()));
+    let answered = not_saved(&mut hub);
+
+    assert_eq!(answered, not_taken_back(needs_the_agent_too()));
+    let kept = hub.of_project(&kp()).next().expect("it is there");
+    assert_eq!(*kept, going(IfWorkIsLost::Refuse));
+    let listed = hub.listed(kept).not_finished.expect("why is said");
+    assert!(listed.contains("the disk is full"), "{listed}");
+}
+
+#[test]
+fn what_could_not_be_taken_back_is_taken_back_by_the_next_refusal() {
+    let before = links(&[PLATFORM], None);
+    let puts_right = [Output::Save {
+        id: ID,
+        workspace: before.clone(),
+    }];
+    let work = || vec![work_at_links("fix/links", 1)];
+    let not_yet_right = || {
+        let there = vec![links_worktree(PLATFORM, "fix/links")];
+        let mut hub = hub(std::slice::from_ref(&before), there);
+        remove_links(&mut hub, to_lose(&[LINKS]));
+        work_read(&mut hub, work());
+        saved(&mut hub);
+        vacated(&mut hub, Err(held_back()));
+        not_saved(&mut hub);
+        hub
+    };
+
+    // One that comes before the end is kept again.
+    let mut early = not_yet_right();
+    remove_links(&mut early, Consent::default());
+    assert_eq!(work_read(&mut early, work()), puts_right);
+    assert_eq!(saved(&mut early), refused_for(work()));
+
+    // One that comes after, in the first try that the disk has room for.
+    let mut late = not_yet_right();
+    remove_links(&mut late, to_lose(&[LINKS]));
+    work_read(&mut late, work());
+    saved(&mut late);
+    assert_eq!(vacated(&mut late, Err(held_back())), puts_right);
+    assert_eq!(saved(&mut late), [held_back_with_work()]);
+
+    for hub in [early, late] {
+        assert_eq!(hub.of_project(&kp()).collect::<Vec<_>>(), [&before]);
+    }
+}
+
+#[test]
+fn that_work_may_be_lost_no_more_is_said_and_tried_again_when_the_disk_does_not_take_it() {
+    let forced = going(IfWorkIsLost::LoseIt);
+    let mut hub = hub(&[forced], vec![links_worktree(PLATFORM, "fix/links")]);
+    let work = || vec![work_at_links("something/new", 1)];
+
+    finish(&mut hub, "kp/fix-links");
+    let withdraws = work_read(&mut hub, work());
+    let answered = not_saved(&mut hub);
+    remove_links(&mut hub, Consent::default());
+    let again = work_read(&mut hub, work());
+
+    assert!(
+        matches!(withdraws.as_slice(), [Output::Save { .. }]),
+        "{withdraws:?}"
+    );
+    let refused = needs(ToGiveUp {
+        work: work(),
+        ..ToGiveUp::default()
+    });
+    assert_eq!(answered, not_taken_back(refused));
+    let needed = while_unfinished(refused_for(work()));
+    assert_eq!(withdrawn(&mut hub, &again), needed);
+    // It is right on the disk now, so nothing is saved once more.
+    remove_links(&mut hub, Consent::default());
+    assert_eq!(work_read(&mut hub, work()), needed);
+}
+
 #[test]
 fn an_end_that_was_cut_off_once_it_was_kept_ends_what_runs_there_before_the_worktrees_go() {
     let archiving = Workspace {
@@ -2059,6 +2308,34 @@ fn an_end_that_was_cut_off_once_it_was_kept_ends_what_runs_there_before_the_work
             "{removing:?}"
         );
     }
+}
+
+#[test]
+fn an_end_that_was_cut_off_is_not_my_word_that_an_agent_may_be_cut_off() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::Refuse)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    let claude = Occupant {
+        id: "claude".into(),
+        name: "claude".into(),
+    };
+
+    finish(&mut hub, "kp/fix-links");
+    let work = vec![Ok(work_at_links("fix/links", 0))];
+    hub.handle(Input::WorkRead { id: ID, work }, now());
+    let there = Input::OccupantsOfRead {
+        id: ID,
+        occupants: Ok([(claude.clone(), AgentIs::Working)].into()),
+    };
+    let refused = hears(&mut hub, there);
+
+    let to_give_up = ToGiveUp {
+        working: [claude].into(),
+        ..ToGiveUp::default()
+    };
+    let needed = [answer(Answer::Ended(Err(needs(to_give_up))))];
+    assert_eq!(refused, while_unfinished(needed));
 }
 
 #[test]

@@ -159,8 +159,16 @@ fn caller_of(caller: api::Caller) -> core::Caller {
 }
 
 fn consent_of(asked: api::Consent) -> core::Consent {
-    let api::Consent { forget, lose_work } = asked;
-    core::Consent { forget, lose_work }
+    let api::Consent {
+        forget,
+        lose_work,
+        end_sessions,
+    } = asked;
+    core::Consent {
+        forget,
+        lose_work,
+        end_sessions,
+    }
 }
 
 /// The live state.
@@ -665,18 +673,36 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
         Core::ConsentNeeded {
             workspace,
             to_give_up,
+            unfinished,
         } => Wire::ConsentNeeded {
             workspace,
             to_give_up: self::to_give_up(*to_give_up),
+            unfinished: unfinished.map(|end| match end {
+                End::Archive => api::UnfinishedEnd::Archiving,
+                End::Remove => api::UnfinishedEnd::Removing,
+            }),
         },
         Core::FoundAgain { workspace, path } => Wire::FoundAgain {
             workspace,
             path: readable(&path),
         },
-        Core::HoldsWorkspace { ref workspace, .. } => Wire::NotEnded {
+        Core::HoldsWorkspace { ref workspace, .. }
+        | Core::OccupantsNotRead { ref workspace, .. } => Wire::NotEnded {
             workspace: workspace.clone(),
             reason: error.to_string(),
             worktrees: Vec::new(),
+        },
+        Core::NotTakenBack {
+            ref workspace,
+            error: ref refused,
+            ..
+        } => Wire::NotEnded {
+            workspace: workspace.clone(),
+            reason: error.to_string(),
+            worktrees: match refused.as_ref() {
+                Core::WorktreeLeft { left, .. } => left.iter().map(|path| readable(path)).collect(),
+                _ => Vec::new(),
+            },
         },
         Core::NotKept { workspace, error } => Wire::NotEnded {
             workspace,
@@ -836,6 +862,8 @@ fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
         worktrees,
         not_read,
         not_found,
+        working,
+        may_work,
     } = to_give_up;
     Box::new(api::ToGiveUp {
         work: work
@@ -846,6 +874,8 @@ fn to_give_up(to_give_up: core::ToGiveUp) -> Box<api::ToGiveUp> {
         worktrees: worktrees.iter().map(|path| readable(path)).collect(),
         not_read: unknown(not_read),
         not_found: unknown(not_found),
+        working: sessions_there(working),
+        may_work: sessions_there(may_work),
     })
 }
 

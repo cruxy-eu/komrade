@@ -2,7 +2,6 @@
 //!
 //! It asks the local daemon, through the feature `workspaces` of its control plane.
 
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -13,9 +12,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::end_workspace::{
-    How, Outcome, WhenSomethingIsLost, directory_stays, end_workspace,
-};
+use crate::cmd::end_workspace::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::here;
 use crate::cmd::tmux::Here;
@@ -184,58 +181,83 @@ fn not_added(refused: &AddRepositoryError) -> String {
     }
 }
 
-/// Archive a workspace: its worktrees go, and its branches and its record stay.
+/// Archive a workspace.
 pub async fn workspace_archive(args: WorkspaceArchiveArgs) -> Result<(), CmdError> {
-    let caller = Here::find().map(|here| here.of_workspaces());
-    end(args.workspace, How::Archive { caller }, None).await
+    let here = Here::find();
+    archive_from(
+        args,
+        here.as_ref(),
+        asked_from(prompt::in_terminal(), here.as_ref()),
+    )
+    .await
 }
 
 /// Remove a workspace.
 pub async fn workspace_rm(args: WorkspaceRmArgs) -> Result<(), CmdError> {
-    let caller = Here::find().map(|here| here.of_workspaces());
-    let force = args.force.then_some(WhenSomethingIsLost::LoseIt);
-    end(args.workspace, How::Remove { caller }, force).await
+    let here = Here::find();
+    remove_from(
+        args,
+        here.as_ref(),
+        asked_from(prompt::in_terminal(), here.as_ref()),
+    )
+    .await
 }
 
-/// Ends the workspace that `of` names. Without `when`, whoever is there is asked.
-async fn end(
-    of: WorkspaceArg,
-    how: How,
-    when: Option<WhenSomethingIsLost>,
+/// How whoever runs this is asked: in their terminal when they can `agree` there, and otherwise over the tmux session that
+/// they are in, `here`.
+fn asked_from<'a>(agree: Option<Agree<'a>>, here: Option<&Here>) -> HowIAmAsked<'a> {
+    match (agree, here) {
+        (Some(agree), _) => HowIAmAsked::InTerminal { agree },
+        (None, Some(here)) => HowIAmAsked::InPopup { here: here.clone() },
+        (None, None) => HowIAmAsked::NobodyIsThere,
+    }
+}
+
+async fn archive_from(
+    args: WorkspaceArchiveArgs,
+    here: Option<&Here>,
+    asked: HowIAmAsked<'_>,
 ) -> Result<(), CmdError> {
+    let caller = here.map(Here::of_workspaces);
+    end(args.workspace, How::Archive { caller }, asked).await
+}
+
+async fn remove_from(
+    args: WorkspaceRmArgs,
+    here: Option<&Here>,
+    asked: HowIAmAsked<'_>,
+) -> Result<(), CmdError> {
+    let caller = here.map(Here::of_workspaces);
+    let asked = if args.force {
+        HowIAmAsked::NotAtAll
+    } else {
+        asked
+    };
+    end(args.workspace, How::Remove { caller }, asked).await
+}
+
+/// Ends the workspace that `of` names.
+async fn end(of: WorkspaceArg, how: How, asked: HowIAmAsked<'_>) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(of.daemon)?;
-    let here = std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
     let words = of.workspace.join(" ");
-    let named = named(&daemon.tree().await?, &words, &here)?;
-    let in_terminal = std::io::stdin().is_terminal();
-    let workspace = match named {
-        Named::Exactly(workspace) => workspace,
-        Named::Loosely(workspace) => {
-            if when.is_none() {
-                if !in_terminal {
-                    bail!(CmdError::failed(format!(
-                        "`{words}` means `{workspace}`: name it so, as there is no terminal to ask in."
-                    )));
-                }
-                if !prompt::confirm(&format!(
-                    "`{words}` is `{workspace}`. Is it to be {}?",
-                    how.done()
-                )) {
-                    println!("Aborted.");
-                    return Ok(());
-                }
+    let named = named(&daemon.tree().await?, &words, &here()?)?;
+    let workspace = match (named, &asked) {
+        (Named::Exactly(workspace), _) | (Named::Loosely(workspace), HowIAmAsked::NotAtAll) => {
+            workspace
+        }
+        (Named::Loosely(workspace), asked) => {
+            let agree = match asked {
+                HowIAmAsked::InTerminal { agree } => Some(*agree),
+                _ => None,
+            };
+            let question = format!(". Is it to be {}?", how.done());
+            if !prompt::agrees_to_guess(agree, &words, &workspace.to_string(), &question)? {
+                return Ok(());
             }
             workspace
         }
     };
-    let when = when.unwrap_or_else(|| match Here::find() {
-        _ if in_terminal => WhenSomethingIsLost::AskInTerminal,
-        Some(here) => WhenSomethingIsLost::AskInPopup { here },
-        None => WhenSomethingIsLost::Refuse,
-    });
-    match end_workspace(&daemon, &workspace, &how, when).await? {
+    match end_workspace(&daemon, &workspace, &how, asked).await? {
         Outcome::Ended(ended) => {
             println!("The workspace `{workspace}` is {}.", how.done());
             for merged in &ended.merged {
@@ -388,6 +410,8 @@ mod tests {
     use std::cell::RefCell;
     use std::fs;
 
+    use komrade_workspaces_client::{EndWorkspaceError, Ended, SessionThere, ToGiveUp, WorkToLose};
+
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon};
@@ -486,6 +510,190 @@ mod tests {
         assert_eq!(
             daemon.asked(),
             ["call `kp/login` \"Log in again\"", "call `kp/main` \"\""]
+        );
+    }
+
+    #[test]
+    fn whoever_ends_a_workspace_is_asked_in_a_popup_when_only_tmux_can_reach_them() {
+        let yes = |_: &str| true;
+        let here = Here::in_terminal("kp/login/claude");
+
+        for here in [None, Some(&here)] {
+            let asked = asked_from(Some(&yes), here);
+            assert!(matches!(asked, HowIAmAsked::InTerminal { .. }), "{here:?}");
+        }
+        assert!(matches!(
+            asked_from(None, Some(&here)),
+            HowIAmAsked::InPopup { here: asked } if asked == here
+        ));
+        assert!(matches!(asked_from(None, None), HowIAmAsked::NobodyIsThere));
+    }
+
+    /// `komrade workspace archive` and `rm`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Command {
+        Archive,
+        Remove,
+        ForceRemove,
+    }
+
+    const LOST: &str = "/git/kp/login";
+
+    /// What comes of a command about `kp/login`, whose daemon holds it back for `holds`, if for anything, until that is
+    /// agreed to: the answer, what the daemon was asked, and what I was.
+    async fn ending(
+        does: Command,
+        holds: Option<ToGiveUp>,
+        agrees: Option<bool>,
+    ) -> (Result<(), CmdError>, Vec<String>, Vec<String>) {
+        let login: WorkspaceAddress = "kp/login".parse().unwrap();
+        let held_back = || {
+            let to_give_up = Box::new(holds.clone()?);
+            let workspace = login.clone();
+            Some(Err(EndWorkspaceError::ConsentNeeded {
+                workspace,
+                to_give_up,
+                unfinished: None,
+            }))
+        };
+        let ended = Ok(Ended {
+            workspace: workspace("kp/login"),
+            nothing_at: Vec::new(),
+            merged: Vec::new(),
+            left: None,
+        });
+        // Whoever asked me looks again before it sends my consent.
+        let looks_again = (does != Command::ForceRemove).then(held_back).flatten();
+        let answers = held_back().into_iter().chain(looks_again).chain([ended]);
+        let has = Scripted {
+            tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
+            ..Scripted::default()
+        };
+        let daemon = ScriptedDaemon::serving(has, [], answers);
+        let of = WorkspaceArg {
+            workspace: vec!["kp/login".to_owned()],
+            daemon: daemon.socket(),
+        };
+        let questions = RefCell::new(Vec::new());
+        let agree = |question: &str| {
+            questions.borrow_mut().push(question.to_owned());
+            agrees == Some(true)
+        };
+        let asked = match agrees {
+            Some(_) => HowIAmAsked::InTerminal { agree: &agree },
+            None => HowIAmAsked::NobodyIsThere,
+        };
+        let came = match does {
+            Command::Archive => {
+                let args = WorkspaceArchiveArgs { workspace: of };
+                soon(archive_from(args, None, asked)).await
+            }
+            Command::Remove | Command::ForceRemove => {
+                let force = does == Command::ForceRemove;
+                let args = WorkspaceRmArgs {
+                    workspace: of,
+                    force,
+                };
+                soon(remove_from(args, None, asked)).await
+            }
+        };
+        (came, daemon.asked(), questions.into_inner())
+    }
+
+    fn lost_work() -> ToGiveUp {
+        ToGiveUp {
+            work: vec![WorkToLose {
+                path: LOST.into(),
+                uncommitted: 2,
+                unpushed: 0,
+                only_tagged: 0,
+                merged: None,
+            }],
+            ..ToGiveUp::default()
+        }
+    }
+
+    fn working_agent() -> ToGiveUp {
+        ToGiveUp {
+            working: vec![SessionThere {
+                id: "claude".into(),
+                terminal: "kp/login/claude".to_owned(),
+            }],
+            ..ToGiveUp::default()
+        }
+    }
+
+    fn both() -> ToGiveUp {
+        ToGiveUp {
+            working: working_agent().working,
+            ..lost_work()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_workspace_that_holds_nothing_ends_and_i_am_asked_nothing() {
+        for (does, asked) in [
+            (Command::Archive, "archive `kp/login`"),
+            (Command::Remove, "remove `kp/login`"),
+        ] {
+            let (came, of_daemon, of_me) = ending(does, None, Some(false)).await;
+
+            assert!(came.is_ok(), "{does:?}: {came:?}");
+            assert_eq!(of_daemon, [asked]);
+            assert!(of_me.is_empty(), "{of_me:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lost_work_and_an_agent_that_works_each_keep_a_workspace_where_nobody_is_there() {
+        let work = "2 files not committed";
+        let agent = "an agent that works, in `kp/login/claude`";
+        for does in [Command::Archive, Command::Remove] {
+            for (holds, says, not) in [(lost_work(), work, agent), (working_agent(), agent, work)] {
+                let (came, of_daemon, _) = ending(does, Some(holds), None).await;
+
+                let refused = came.unwrap_err().to_string();
+                assert!(refused.contains(says), "{refused}");
+                assert!(!refused.contains(not), "{refused}");
+                assert_eq!(of_daemon.len(), 1, "nothing was agreed to: {of_daemon:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn one_yes_covers_the_work_and_the_agent_and_a_no_keeps_both() {
+        for (does, plain) in [
+            (Command::Archive, "archive `kp/login`"),
+            (Command::Remove, "remove `kp/login`"),
+        ] {
+            let (yes, agreed, questions) = ending(does, Some(both()), Some(true)).await;
+            let (no, not_agreed, _) = ending(does, Some(both()), Some(false)).await;
+
+            assert!(yes.is_ok() && no.is_ok(), "{yes:?} {no:?}");
+            let consent = format!("{plain}, ending `claude`, losing `{LOST}`");
+            assert_eq!(agreed, [plain, plain, consent.as_str()]);
+            assert_eq!(not_agreed, [plain]);
+            let [question] = questions.as_slice() else {
+                panic!("one question, and not {questions:?}");
+            };
+            assert!(question.contains("2 files not committed"), "{question}");
+            assert!(question.contains("`kp/login/claude`"), "{question}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forced_removal_asks_nobody_and_agrees_to_what_it_was_told() {
+        let (came, of_daemon, of_me) =
+            ending(Command::ForceRemove, Some(both()), Some(false)).await;
+
+        assert!(came.is_ok(), "{came:?}");
+        assert!(of_me.is_empty(), "{of_me:?}");
+        assert_eq!(
+            of_daemon,
+            [
+                "remove `kp/login`".to_owned(),
+                format!("remove `kp/login`, ending `claude`, losing `{LOST}`"),
+            ]
         );
     }
 

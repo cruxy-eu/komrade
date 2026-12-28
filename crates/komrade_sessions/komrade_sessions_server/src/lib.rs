@@ -42,7 +42,7 @@
 mod attached;
 mod handle;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -224,11 +224,11 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`EndAllError`] when one of them may still run.
+    /// [`EndShellsError`] when one of them may still run.
     fn end_shells(
         &self,
         _directory: PathBuf,
-    ) -> impl Future<Output = Result<(), EndAllError>> + Send {
+    ) -> impl Future<Output = Result<(), EndShellsError>> + Send {
         std::future::ready(Ok(()))
     }
 
@@ -349,8 +349,21 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// [`KeepPlacesError`] when one still did not. What one did not does not keep the others from it.
     fn keep_places(&self) -> impl Future<Output = Result<(), KeepPlacesError>> + Send;
 
-    /// Ends every session of `workspace`, busy or not, and what runs in them. A terminal that I started there by hand
-    /// goes on.
+    /// The sessions of `workspace`, which are those that [`end_all_of`](Self::end_all_of) ends with the same `places`.
+    ///
+    /// # Errors
+    ///
+    /// [`ListSessionsError`] when they are not known.
+    fn sessions_of(
+        &self,
+        workspace: &WorkspaceAddress,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> impl Future<Output = Result<Vec<SessionOfWorkspace>, ListSessionsError>> + Send;
+
+    /// Ends every session of `workspace`, and what runs in them. A terminal that I started there by hand goes on.
+    ///
+    /// None ends while an agent works in one that does not end `while_working`, which is looked at right before the
+    /// first ends: another one may have started since they were read.
     ///
     /// `places` says whose each directory of the workspace is now, and counts over what was stated before. `going` are
     /// the directories that go next. The session that `caller` is in ends last, and its clients go to the lobby first.
@@ -367,8 +380,36 @@ pub trait SessionsContext: Send + Sync + 'static {
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        while_working: WhileWorking,
         caller: Option<Caller>,
     ) -> impl Future<Output = Result<(), EndAllError>> + Send;
+}
+
+/// Which sessions of a workspace end also while their agents work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhileWorking {
+    /// Each: the workspace ended, and this is what is left of it.
+    Each,
+    /// Those that somebody agreed to.
+    Named(BTreeSet<SessionId>),
+}
+
+/// A session that is part of a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionOfWorkspace {
+    pub id: SessionId,
+    /// Its tmux session.
+    pub terminal: String,
+    pub agent: AgentIs,
+}
+
+/// Whether an agent works in a session, itself or a helper of it, also while another of them waits for me.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentIs {
+    Working,
+    NotWorking,
+    /// There was one, and nothing is known of it now: it may have exited.
+    NotKnown,
 }
 
 /// Why not every session kept its place.
@@ -378,10 +419,35 @@ pub struct KeepPlacesError {
     pub reason: String,
 }
 
-/// Why a session of a workspace, or a shell in a directory that is gone, may still run.
+/// Why a session of a workspace may still run.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EndAllError {
+    /// None ended: agents work in these, which were not to end while they do.
+    #[error(
+        "agents work in sessions that were not agreed to end: {}",
+        terminals(sessions)
+    )]
+    HeldBack { sessions: Vec<SessionOfWorkspace> },
+    /// None ended.
+    #[error("{reason}")]
+    NothingEnded { reason: String },
+    /// One ended, or may have.
+    #[error("{reason}")]
+    NotAllEnded { reason: String },
+}
+
+fn terminals(sessions: &[SessionOfWorkspace]) -> String {
+    let each: Vec<_> = sessions
+        .iter()
+        .map(|session| format!("`{}`", session.terminal))
+        .collect();
+    each.join(", ")
+}
+
+/// Why a shell in a directory that is gone may still run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
-pub struct EndAllError {
+pub struct EndShellsError {
     pub reason: String,
 }
 
@@ -470,6 +536,19 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
             .await;
         self.shared.changed().await;
         ended
+    }
+
+    /// The sessions of `workspace` as they are now: see [`SessionsContext::sessions_of`].
+    ///
+    /// # Errors
+    ///
+    /// [`ListSessionsError`] when they are not known.
+    pub async fn sessions_of(
+        &self,
+        workspace: &WorkspaceAddress,
+        places: BTreeMap<PathBuf, Place>,
+    ) -> Result<Vec<SessionOfWorkspace>, ListSessionsError> {
+        self.shared.context.sessions_of(workspace, places).await
     }
 }
 

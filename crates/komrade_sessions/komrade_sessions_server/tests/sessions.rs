@@ -1,6 +1,6 @@
 //! The sessions on a control server of their own, spoken to through their client, as the desktop app does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,8 +24,9 @@ use komrade_sessions_client::{
     Timestamp, Window,
 };
 use komrade_sessions_server::{
-    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionsContext,
-    SessionsHandle, SessionsSeen, SessionsServer, TerminalsSeen, Ticks,
+    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace,
+    SessionsContext, SessionsHandle, SessionsSeen, SessionsServer, TerminalsSeen, Ticks,
+    WhileWorking,
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -408,19 +409,36 @@ impl SessionsContext for Told {
         })
     }
 
+    async fn sessions_of(
+        &self,
+        _: &WorkspaceAddress,
+        _: BTreeMap<PathBuf, Place>,
+    ) -> Result<Vec<SessionOfWorkspace>, ListSessionsError> {
+        Ok(Vec::new())
+    }
+
     async fn end_all_of(
         &self,
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
+        while_working: WhileWorking,
         caller: Option<Caller>,
     ) -> Result<(), EndAllError> {
         *self.caller.lock().unwrap() = caller;
         let _hanging = self.hanging.lock().await;
-        let told = format!("end {workspace}, {} places, {going:?}", places.len());
+        let mut told = format!("end {workspace}, {} places, {going:?}", places.len());
+        match while_working {
+            WhileWorking::Each => told.push_str(", each while it works"),
+            WhileWorking::Named(named) => {
+                for id in named {
+                    told.push_str(&format!(", {id} while it works"));
+                }
+            }
+        }
         self.of_workspaces.lock().unwrap().push(told);
         match self.stays.lock().unwrap().clone() {
-            Some(reason) => Err(EndAllError { reason }),
+            Some(reason) => Err(EndAllError::NotAllEnded { reason }),
             None => Ok(()),
         }
     }
@@ -948,13 +966,19 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     };
     let vacated = served
         .handle
-        .vacate(&workspace, places, going, Some(caller.clone()))
+        .vacate(
+            &workspace,
+            places,
+            going,
+            [OTHER.into()].into(),
+            Some(caller.clone()),
+        )
         .await;
     let told_of = told.caller.lock().unwrap().clone();
     *told.stays.lock().unwrap() = Some("tmux did not answer".to_owned());
     let left = served
         .handle
-        .vacate(&workspace, BTreeMap::new(), vec![], None)
+        .vacate(&workspace, BTreeMap::new(), vec![], BTreeSet::new(), None)
         .await;
     let Ok(StreamMessage::Change(change)) = stream.next().await else {
         panic!("a session that was started is on the list");
@@ -964,7 +988,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     assert_eq!(told_of, Some(caller));
     assert_eq!(
         left,
-        Err(EndAllError {
+        Err(EndAllError::NotAllEnded {
             reason: "tmux did not answer".to_owned()
         })
     );
@@ -978,7 +1002,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         *told.of_workspaces.lock().unwrap(),
         [
             "1 places",
-            "end kp/login, 1 places, [\"/git/kp/login\"]",
+            "end kp/login, 1 places, [\"/git/kp/login\"], e5f6a7b8 while it works",
             "end kp/login, 0 places, []",
         ]
     );
@@ -995,7 +1019,7 @@ async fn no_session_ends_for_somebody_who_stopped_waiting_and_the_next_one_is_an
     let vacate = |workspace| {
         served
             .handle
-            .vacate(workspace, BTreeMap::new(), vec![], None)
+            .vacate(workspace, BTreeMap::new(), vec![], BTreeSet::new(), None)
     };
 
     let hanging = told.hanging.lock().await;

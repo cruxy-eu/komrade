@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 
 use super::claimed::HeldBack;
@@ -14,8 +13,8 @@ use super::{
     WorktreeToRemove, not_removed, take_out_merged, to_ask,
 };
 use crate::contracts::{
-    IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError, ReadWorktreeError,
-    RemoveWorktreeError, VacateError, WorkAt, WorkspaceStoreError,
+    EndOccupantsError, IfWorkIsLost, LeftBehind, MergedAt, Occupant, ReadOccupantsError,
+    ReadWorktreeError, RemoveWorktreeError, WorkAt, WorkspaceStoreError,
 };
 use crate::discovered::WorktreeKind;
 
@@ -156,8 +155,8 @@ pub(super) struct Removing {
 impl Removing {
     pub(super) fn consent(&self) -> Consent {
         Consent {
-            forget: BTreeSet::new(),
             lose_work: self.lose_work.clone(),
+            ..Consent::default()
         }
     }
 
@@ -351,12 +350,11 @@ impl Workspaces {
         &mut self,
         id: RequestId,
         resolved: &BTreeMap<PathBuf, PathBuf>,
-        now: DateTime<Utc>,
     ) -> Vec<Output> {
         let (removing, looked) = match self.take_step(id) {
             Some(Step::ResolvingCheckout(removing, looked)) => (removing, looked),
             Some(Step::Resolving(ending, looked)) => {
-                return self.go_on_ending(id, ending, looked, resolved, now);
+                return self.go_on_ending(id, ending, looked, resolved);
             }
             step => return self.not_now(id, step),
         };
@@ -432,6 +430,7 @@ impl Workspaces {
                     worktrees,
                     not_read,
                     not_found,
+                    ..ToGiveUp::default()
                 }),
             };
             return not_removed(id, error);
@@ -443,7 +442,8 @@ impl Workspaces {
         self.wait(id, Step::CheckingCheckout(removing), output)
     }
 
-    /// Removes it when nothing that komrade knows of runs there, and has what runs there end first when each may.
+    /// Removes the checkout when nothing that komrade knows of runs there, and has what runs there end first when each
+    /// may.
     pub(super) fn occupants_read(
         &mut self,
         id: RequestId,
@@ -482,13 +482,13 @@ impl Workspaces {
     pub(super) fn occupants_ended(
         &mut self,
         id: RequestId,
-        ended: Result<(), VacateError>,
+        ended: Result<(), EndOccupantsError>,
     ) -> Vec<Output> {
         match (self.take_step(id), ended) {
             (Some(Step::ClearingCheckout(removing)), Ok(())) => {
                 vec![self.remove_checkout(id, removing)]
             }
-            (Some(Step::ClearingCheckout(removing)), Err(VacateError { reason })) => {
+            (Some(Step::ClearingCheckout(removing)), Err(EndOccupantsError { reason })) => {
                 let output = Output::ReadOccupants {
                     id,
                     directory: removing.path.clone(),

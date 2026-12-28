@@ -14,7 +14,8 @@ use komrade_sessions_api::{
     TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
-    EndAllError, KeepPlacesError, ListSessionsError, SessionsContext, SessionsSeen, TerminalsSeen,
+    EndAllError, KeepPlacesError, ListSessionsError, SessionOfWorkspace, SessionsContext,
+    SessionsSeen, TerminalsSeen, WhileWorking,
 };
 
 use crate::terminal::DevTerminal;
@@ -203,11 +204,20 @@ impl SessionsContext for DevSessions {
     }
 
     /// None of the seeded sessions is in a workspace, so each is vacant.
+    async fn sessions_of(
+        &self,
+        _: &WorkspaceAddress,
+        _: BTreeMap<PathBuf, Place>,
+    ) -> Result<Vec<SessionOfWorkspace>, ListSessionsError> {
+        Ok(Vec::new())
+    }
+
     async fn end_all_of(
         &self,
         _: WorkspaceAddress,
         _: BTreeMap<PathBuf, Place>,
         _: Vec<PathBuf>,
+        _: WhileWorking,
         _: Option<Caller>,
     ) -> Result<(), EndAllError> {
         Ok(())

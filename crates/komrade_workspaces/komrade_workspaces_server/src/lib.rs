@@ -63,11 +63,12 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
-    EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input, LayoutStore,
-    LayoutStoreError, LeftInError, LookedUp, MadeWorktree, MergedAt, Merges, Occupants, Output,
-    OutsideProjects, PaneLayout, ReadOccupantsError, ReadWorktreeError, RemoveWorktreeError,
-    Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore, WorkspaceStores,
-    Workspaces, WorkspacesEvent, WorktreeIndex, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    EndOccupantsError, EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input,
+    LayoutStore, LayoutStoreError, LeftInError, LookedUp, MadeWorktree, MergedAt, Merges,
+    Occupants, Output, OutsideProjects, PaneLayout, ReadOccupantsError, ReadWorktreeError,
+    RemoveWorktreeError, Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore,
+    WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeIndex, WorktreeToMake, WorktreeToRemove,
+    WorktreesNotMade,
 };
 use komrade_workspaces_api::{
     AddRepository, AdoptWorktree, BuildDirectories, BuildDirectoriesIn, BuildDirectory, BuildSizes,
@@ -1078,6 +1079,23 @@ where
                     Input::OccupantsRead { id, occupants }
                 });
             }
+            Output::ReadOccupantsOf {
+                id,
+                workspace,
+                premises,
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let occupants = tokio::time::timeout(limit, occupants.of_workspace(&workspace, &premises))
+                        .await
+                        .unwrap_or_else(|_| {
+                            let reason = format!("there was no answer within {limit:?}");
+                            Err(ReadOccupantsError { reason })
+                        });
+                    Input::OccupantsOfRead { id, occupants }
+                });
+            }
             Output::EndOccupants {
                 id,
                 directory,
@@ -1090,7 +1108,7 @@ where
                         .await
                         .unwrap_or_else(|_| {
                             let reason = format!("what runs there did not end within {limit:?}");
-                            Err(VacateError { reason })
+                            Err(EndOccupantsError { reason })
                         });
                     Input::OccupantsEnded { id, ended }
                 });
@@ -1195,17 +1213,18 @@ where
                 id,
                 workspace,
                 premises,
+                agreed,
                 caller,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let vacating = occupants.vacate(&workspace, &premises, caller.as_ref());
+                    let vacating = occupants.vacate(&workspace, &premises, &agreed, caller.as_ref());
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {
                             let reason = format!("what runs there did not end within {limit:?}");
-                            Err(VacateError { reason })
+                            Err(VacateError::NotAllEnded { reason })
                         });
                     if let Err(error) = &vacated {
                         tracing::error!(%workspace, %error, "something still runs in the workspace, so its worktrees stay");

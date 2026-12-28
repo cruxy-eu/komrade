@@ -7,7 +7,7 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Answer, Asked, COMMANDS, Came, ChangedIn, ChecksMark,
     DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
     HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
-    LEFT_OUT, LeftOut, LineView, QuestionCommand, RowIcon, SearchView, SelectedRow,
+    LEFT_OUT, LeftOut, LineView, QuestionCommand, QuestionView, RowIcon, SearchView, SelectedRow,
     SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, Within,
     WorkspaceEnd, fixtures, words,
 };
@@ -26,7 +26,7 @@ use komrade_sessions_api::{
     TerminalState,
 };
 use komrade_workspaces_api::{
-    Consent, LeftBehind, NestedRepository, NestedWork, ToGiveUp, WorkToLose,
+    Consent, LeftBehind, NestedRepository, NestedWork, SessionThere, ToGiveUp, Unknown, WorkToLose,
 };
 
 const WIDGETS: &str = "github.com/acme/widgets";
@@ -4449,7 +4449,15 @@ fn work_of(uncommitted: usize) -> ToGiveUp {
 }
 
 fn holds(uncommitted: usize) -> EndOutcome {
-    EndOutcome::Holds(Box::new(work_of(uncommitted)))
+    holds_these(work_of(uncommitted))
+}
+
+/// That it holds `to_give_up`, and that no earlier end of it is unfinished.
+fn holds_these(to_give_up: ToGiveUp) -> EndOutcome {
+    EndOutcome::Holds {
+        to_give_up: Box::new(to_give_up),
+        unfinished: None,
+    }
 }
 
 fn ended() -> EndOutcome {
@@ -4467,7 +4475,7 @@ fn enter_in_the_question_whether_a_workspace_ends_keeps_it() {
         assert_eq!(ask_to(&mut inbox, end), opened());
         let question = inbox.question().expect("it is open");
         assert_eq!(question.sessions.len(), 1, "what ends with it is named");
-        assert_eq!(question.sessions[0].name, "claude");
+        assert_eq!(question.sessions[0].session.name, "claude");
 
         assert_eq!(press(&mut inbox, "enter"), [InboxEvent::QuestionClosed]);
         assert_eq!(inbox.question(), None);
@@ -4541,10 +4549,10 @@ fn and_another_repository(work: ToGiveUp) -> EndOutcome {
             only_tagged: 0,
         },
     };
-    EndOutcome::Holds(Box::new(ToGiveUp {
+    holds_these(ToGiveUp {
         nested: vec![nested],
         ..work
-    }))
+    })
 }
 
 #[test]
@@ -4600,6 +4608,68 @@ fn what_comes_after_hq_sent_my_consent_is_marked_too() {
 }
 
 #[test]
+fn a_worktree_that_is_gone_halfway_through_the_end_is_something_that_changed_and_not_more() {
+    let gone = |paths: &[&str]| {
+        let not_found = paths.iter().map(|path| Unknown {
+            path: path.into(),
+            reason: "nothing is there".to_owned(),
+        });
+        holds_these(ToGiveUp {
+            not_found: not_found.collect(),
+            ..ToGiveUp::default()
+        })
+    };
+    let (gizmos, widgets) = (
+        "/work/platform/0.19/links/gizmos",
+        "/work/platform/0.19/links/widgets",
+    );
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, gone(&[gizmos]));
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    let sent = came_of_ending(&mut inbox, gone(&[gizmos]));
+    assert!(matches!(sent.as_slice(), [InboxEvent::EndChosen { .. }]));
+
+    came_of_ending(&mut inbox, gone(&[gizmos, widgets]));
+
+    let question = inbox.question().expect("it asks once more");
+    assert!(question.says[0].starts_with("Something changed since you agreed"));
+    assert!(question.says.iter().all(|it| !it.contains("More came")));
+    let held = question.holds.iter().map(|it| (it.path.as_str(), it.came));
+    assert_eq!(
+        held.collect::<Vec<_>>(),
+        [(widgets, Came::Since), (gizmos, Came::Before)]
+    );
+    assert_eq!(answer_i_am_at(&inbox), Answer::Close);
+}
+
+#[test]
+fn a_worktree_that_i_agreed_to_lose_and_that_is_gone_is_new_because_i_did_not_agree_to_forget_it() {
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, holds(2));
+    press(&mut inbox, "tab");
+    press(&mut inbox, "enter");
+    came_of_ending(&mut inbox, holds(2));
+
+    let not_found = vec![Unknown {
+        path: "/work/platform/0.19/links/gizmos".into(),
+        reason: "nothing is there".to_owned(),
+    }];
+    let only_gone = ToGiveUp {
+        not_found,
+        ..ToGiveUp::default()
+    };
+    came_of_ending(&mut inbox, holds_these(only_gone));
+
+    let question = inbox.question().expect("it asks once more");
+    assert!(question.says[0].starts_with("Something changed since you agreed"));
+    assert_eq!(question.holds.len(), 1);
+    assert_eq!(question.holds[0].came, Came::Since);
+}
+
+#[test]
 fn the_arrows_scroll_the_question_and_leave_the_answer_i_am_at() {
     let mut inbox = holding_links_with_a_session();
     ask_to(&mut inbox, WorkspaceEnd::Remove);
@@ -4608,6 +4678,89 @@ fn the_arrows_scroll_the_question_and_leave_the_answer_i_am_at() {
         let scrolled = InboxEvent::QuestionScrolled(toward);
         assert_eq!(press(&mut inbox, key), [scrolled]);
         assert_eq!(answer_i_am_at(&inbox), Answer::Close);
+    }
+}
+
+/// The sessions that are named, each in a terminal below its workspace.
+fn there(ids: &[&str]) -> Vec<SessionThere> {
+    let ids = ids.iter().map(|id| SessionThere {
+        id: SessionId::from(*id),
+        terminal: format!("platform/0_19/links/{id}"),
+    });
+    ids.collect()
+}
+
+fn agents(working: &[&str], may_work: &[&str]) -> ToGiveUp {
+    ToGiveUp {
+        working: there(working),
+        may_work: there(may_work),
+        ..ToGiveUp::default()
+    }
+}
+
+/// The question that is open once I said yes and the daemon `holds` the workspace back.
+fn held_back(inbox: &mut InboxState, end: WorkspaceEnd, holds: ToGiveUp) -> QuestionView {
+    ask_to(inbox, end);
+    press(inbox, "right");
+    press(inbox, "enter");
+    let holds = holds_these(holds);
+    assert_eq!(
+        came_of_ending(inbox, holds),
+        [InboxEvent::QuestionScrolled(Toward::Top)]
+    );
+    inbox.question().expect("it is open")
+}
+
+#[test]
+fn an_agent_that_works_is_asked_about_and_nothing_speaks_of_losing() {
+    for (end, asks, yes) in [
+        (
+            WorkspaceEnd::Archive,
+            "Archive platform/0.19/links all the same?",
+            "Archive all the same",
+        ),
+        (
+            WorkspaceEnd::Remove,
+            "Remove platform/0.19/links all the same?",
+            "Remove all the same",
+        ),
+    ] {
+        let mut inbox = holding_links_with_a_session();
+        let said = ["one", "two"].map(|id| Session {
+            agent: Some(claude(AgentState::Working)),
+            ..session(id, id, None)
+        });
+        let said = sessions(run(), FIRST_REVISION, said.into());
+        inbox.handle(InboxInput::Sessions(said), morning());
+
+        let question = held_back(&mut inbox, end, agents(&["one", "two"], &["three"]));
+
+        assert_eq!(question.asks, asks);
+        assert_eq!(
+            question.says,
+            [
+                "It did not end yet.",
+                "Claude is still working in 2 sessions.",
+                "An agent may be working in 1 session.",
+            ]
+        );
+        assert_eq!(question.holds, []);
+        assert_eq!(question.answers[1].title, yes);
+        assert_eq!(answer_i_am_at(&inbox), Answer::Close);
+        let listed = question.sessions.iter();
+        let listed: Vec<_> = listed
+            .map(|it| &it.session)
+            .map(|it| (it.id.as_str(), it.stands.and_then(|stands| stands.says)))
+            .filter(|(id, _)| ["one", "two", "three"].contains(id))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("one", Some("works")),
+                ("two", Some("works")),
+                ("three", Some("may be working")),
+            ]
+        );
     }
 }
 
@@ -4626,6 +4779,87 @@ fn what_i_agreed_to_lose_goes_when_i_close_the_question_after_the_second_yes() {
     let toast = said(came_of_ending(&mut inbox, ended()));
     assert_eq!(toast.tone, ToastTone::Done);
     assert_eq!(toast.title, "platform/0.19/links is removed");
+}
+
+#[test]
+fn work_and_agents_are_one_question_and_an_agent_that_no_stream_named_is_called_an_agent() {
+    let mut inbox = holding_links_with_a_session();
+    let both = ToGiveUp {
+        working: there(&["one"]),
+        ..work_of(2)
+    };
+
+    let question = held_back(&mut inbox, WorkspaceEnd::Remove, both);
+
+    assert_eq!(question.asks, "Remove platform/0.19/links, and lose this?");
+    assert_eq!(question.holds.len(), 1);
+    let works = "An agent is still working in 1 session.";
+    assert!(question.says.iter().any(|it| it == works), "{question:?}");
+}
+
+#[test]
+fn i_am_asked_again_when_another_agent_works_and_agree_to_the_sessions_i_was_shown() {
+    let end = WorkspaceEnd::Remove;
+    let holds = |working: &[&str]| holds_these(agents(working, &[]));
+    let mut inbox = holding_links_with_a_session();
+    held_back(&mut inbox, end, agents(&["one"], &[]));
+    press(&mut inbox, "right");
+    press(&mut inbox, "enter");
+
+    let asks = came_of_ending(&mut inbox, holds(&["one", "two"]));
+    assert_eq!(asks, [InboxEvent::QuestionScrolled(Toward::Top)]);
+    let again = inbox.question().expect("it asks once more");
+    assert!(again.says[0].starts_with("More came since you agreed"));
+    let listed = again.sessions.iter();
+    let listed: Vec<_> = listed
+        .map(|it| (it.session.id.as_str(), it.came))
+        .filter(|(id, _)| ["one", "two"].contains(id))
+        .collect();
+    assert_eq!(listed, [("two", Came::Since), ("one", Came::Before)]);
+    assert_eq!(answer_i_am_at(&inbox), Answer::Close, "I am asked again");
+
+    press(&mut inbox, "right");
+    press(&mut inbox, "enter");
+    let consent = Consent {
+        end_sessions: ["one", "two"].map(SessionId::from).into(),
+        ..Consent::default()
+    };
+    let agreed = end_chosen(end, consent);
+    assert_eq!(came_of_ending(&mut inbox, holds(&["one", "two"])), [agreed]);
+}
+
+#[test]
+fn an_earlier_end_that_a_no_does_not_call_off_is_said_in_the_question_and_after_it() {
+    for (unfinished, done) in [
+        (WorkspaceEnd::Archive, "archived"),
+        (WorkspaceEnd::Remove, "removed"),
+    ] {
+        let outcome = || EndOutcome::Holds {
+            to_give_up: Box::new(agents(&["one"], &[])),
+            unfinished: Some(unfinished),
+        };
+        let goes_on = format!(
+            "It began to be {done} before, and that is not finished. The next start of the daemon goes on with it, \
+             also when you keep it now, unless work would be lost or an agent works."
+        );
+        let mut inbox = holding_links_with_a_session();
+        ask_to(&mut inbox, WorkspaceEnd::Remove);
+        press(&mut inbox, "right");
+        press(&mut inbox, "enter");
+        came_of_ending(&mut inbox, outcome());
+        let question = inbox.question().expect("it is open");
+        assert!(question.says.contains(&goes_on), "{question:?}");
+
+        press(&mut inbox, "right");
+        press(&mut inbox, "enter");
+        press(&mut inbox, "escape");
+        let more = EndOutcome::Holds {
+            to_give_up: Box::new(agents(&["one", "two"], &[])),
+            unfinished: Some(unfinished),
+        };
+        let toast = said(came_of_ending(&mut inbox, more));
+        assert!(toast.reason.ends_with(&goes_on), "{toast:?}");
+    }
 }
 
 #[test]

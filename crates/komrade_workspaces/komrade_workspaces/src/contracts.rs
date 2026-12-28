@@ -334,7 +334,10 @@ pub trait Occupants: Send + Sync {
         directory: &Path,
     ) -> impl Future<Output = Result<(), EnrollError>> + Send;
 
-    /// Ends everything that komrade runs in `workspace`, busy or not. When nothing runs there, that is done.
+    /// Ends everything that komrade runs in `workspace`. When nothing runs there, that is done.
+    ///
+    /// Nothing ends while an agent works in a session that was not `agreed` to end: one may have started, or begun to
+    /// work, since [`of_workspace`](Self::of_workspace) said what runs there.
     ///
     /// The worktrees of `premises` go next. What runs in a checkout of somebody else is no part of the workspace, and
     /// neither is a terminal that I started there by hand: they go on.
@@ -346,13 +349,26 @@ pub trait Occupants: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`VacateError`] when something may still run there. What ended before that has ended.
+    /// [`VacateError`] when something may still run there. It says whether anything ended before that.
     fn vacate(
         &self,
         workspace: &WorkspaceAddress,
         premises: &Premises,
+        agreed: &BTreeSet<SessionId>,
         caller: Option<&Caller>,
     ) -> impl Future<Output = Result<(), VacateError>> + Send;
+
+    /// What is part of `workspace`, each with what its agent does: what [`vacate`](Self::vacate) ends with the same
+    /// `premises`. Nothing ends.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadOccupantsError`] when that is not known.
+    fn of_workspace(
+        &self,
+        workspace: &WorkspaceAddress,
+        premises: &Premises,
+    ) -> impl Future<Output = Result<BTreeMap<Occupant, AgentIs>, ReadOccupantsError>> + Send;
 
     /// What komrade runs in `directory`, or in one in it, whether it is part of a workspace or not. Nothing ends.
     ///
@@ -369,13 +385,13 @@ pub trait Occupants: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`VacateError`] when something komrade runs there is not among `named`, and then nothing ended, or when
+    /// [`EndOccupantsError`] when something komrade runs there is not among `named`, and then nothing ended, or when
     /// something may still run there. What ended before that has ended.
     fn end(
         &self,
         directory: &Path,
         named: &BTreeSet<SessionId>,
-    ) -> impl Future<Output = Result<(), VacateError>> + Send;
+    ) -> impl Future<Output = Result<(), EndOccupantsError>> + Send;
 }
 
 /// Whoever ends a workspace from a terminal, which may be one in it.
@@ -400,6 +416,17 @@ pub struct Occupant {
     pub id: SessionId,
     /// What it is called.
     pub name: String,
+}
+
+/// What the agent of an [`Occupant`] does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AgentIs {
+    /// A turn of it runs, which is cut off when it ends.
+    Working,
+    /// It waits, or there is none.
+    NotWorking,
+    /// There was one, and nothing says whether it works, or runs at all.
+    NotKnown,
 }
 
 /// What the forges say of the branches of workspaces.
@@ -461,8 +488,36 @@ pub struct EnrollError {
 
 /// Why something may still run in a workspace.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum VacateError {
+    /// Nothing ended: agents work in these, which nobody agreed to end.
+    #[error(
+        "agents work in sessions that nobody agreed to end: {}",
+        names(working)
+    )]
+    HeldBack { working: BTreeSet<Occupant> },
+    /// Nothing ended.
+    #[error("{reason}")]
+    NothingEnded { reason: String },
+    /// Something ended, or may have: that is not known either when nobody answered in time.
+    #[error(
+        "{reason}. Asking again goes on with the end, and so does the next start of the daemon, unless work would be \
+         lost or an agent works"
+    )]
+    NotAllEnded { reason: String },
+}
+
+fn names(occupants: &BTreeSet<Occupant>) -> String {
+    let each: Vec<_> = occupants
+        .iter()
+        .map(|it| format!("`{}`", it.name))
+        .collect();
+    each.join(", ")
+}
+
+/// Why something may still run in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{reason}")]
-pub struct VacateError {
+pub struct EndOccupantsError {
     pub reason: String,
 }
 

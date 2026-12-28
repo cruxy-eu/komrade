@@ -569,7 +569,8 @@ stateDiagram-v2
 | Removed | Its worktrees, its sessions and its record are gone. Its name stays taken. |
 
 - **`komrade stop` removes the workspace of the session I am in**, with every other session of komrade's in it.
-  It asks first when work would be lost.
+  It asks first when work would be lost, or when [an agent works](#the-life-of-a-workspace) in another session of it.
+  Whether the agent in my own session works is no question: that session is what I stop.
   A tmux session that I started there by hand goes on.
   In an adopted clone, [which is not removed](#the-primary-workspace), it ends only the session.
 - **`komrade session rm`, and `d` on a session in the picker, end only the session**, and the workspace stays.
@@ -577,6 +578,26 @@ stateDiagram-v2
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.
   Consent is per path: what changes later in a path that I named is covered, and a path that I did not name never is.
+- **They refuse while an agent works in the workspace too**, and the daemon is what refuses, so the rule is the same for every client.
+  It names the sessions that work, in one answer with the work that would be lost, and goes ahead once I agree to end each of them.
+  Nothing has ended by then, neither for the one reason nor for the other.
+  - Only an agent that [works](sessions.md#status) now holds the end back: not one that is idle, done, failed or blocked, and no plain shell.
+    One whose subagent waits for me is shown as blocked, and still works while a turn of it or of another subagent runs.
+  - Of a session that had an agent of which nothing is known now, komrade says that an agent may be working there.
+    It may just as well have exited, which the sessions do not tell apart, so that is no reason to refuse.
+  - The sessions are read last, right before the end is kept.
+    An agent that works by then, and that I did not agree to, refuses it again.
+  - What ends is what was read: both look for the sessions by the same directories, and the sessions are told which ones I agreed to end.
+    They look once more right before the first one ends, and end none while an agent works in another.
+    The answer is the same question again, with that agent in it.
+  - **An end of which nothing ended leaves the workspace as it was.**
+    That it goes is kept before the first session ends, and is taken back when none does: because of an agent that works, a session of somebody else in its directory, or tmux that cannot list its sessions.
+    So no later start of the daemon goes on with an end that was refused.
+    One that was [unfinished](#what-was-cut-off) before stays unfinished.
+    When it cannot be taken back, because the disk is full for one, komrade says so, and the workspace is listed as unfinished.
+    The next refusal takes it back then, to what the workspace was before.
+  - An agent that removes its own workspace works itself, so I am asked.
+  - When nobody can say what runs there, nothing ends.
 - **Commits that a merged pull request holds are not lost.**
   A branch is safe to archive or remove when its forge says that a pull request of it was merged with its head at exactly the commit that is checked out.
   I squash-merge, and once the branch is gone from the remote and pruned here, my commits are on no remote, although their work is.
@@ -626,8 +647,7 @@ stateDiagram-v2
   The name of the workspace that it was of is taken for good, so another one never goes in it.
   A directory with anything else in it is in the way too: a name that I set is refused with its path, and a name that komrade makes gets a number.
   A start that fails takes back its own worktrees alone, and leaves what came next to them.
-- **Archiving or removing a workspace ends all its sessions**, whether an agent in one is busy or not.
-  That is so until [step B1](../plan.md#b1-hooks-and-status), which is the first to know whether one is.
+- **Archiving or removing a workspace ends all its sessions**, those with an agent that works once I agreed to that.
   - They end once nothing speaks against the end any more, and before the first worktree goes.
     An end that is refused because I have to agree to something, or because the directory of the project is missing, ended no session.
   - A session that is not part of the workspace, but whose directory is somewhere in the workspace's, stops the end, also when I agreed to lose the work there.
@@ -660,9 +680,13 @@ What it began is kept before it touches the first one, and the daemon that start
 
 - **Work that would be lost is looked at again.**
   It is lost only when I agreed to lose the work of every worktree of the workspace, none was forgotten, and the removal really was cut off, and only while every worktree that is left still has a branch of the workspace checked out, which is read again right before.
+- **An end is unfinished once something of it ended, or may have.**
+  A session that does not end, and an answer that takes longer than 30 seconds, do not tell whether another one ended by then, so the next start goes on with it.
+  I am told so when it happens, and again in the question when I try once more: a no then does not call the earlier end off.
 - **Forcing counts for one try.**
   A forced removal is one with the consent to lose the work of the worktrees that it names.
   Once komrade said that a forced removal failed, the next try, also the one of the next start, refuses when work would be lost, until I force it again.
+  When the disk does not take that, komrade says that the next start may still lose the work, and tries to keep it again with the next refusal.
 - **Nothing is removed through a symbolic link**, at the path of a worktree or between it and the directory of its project: it may lead to a worktree that I moved.
 - **What is in the way stays as it is.**
   A directory at the path of a worktree, a worktree of another repository there, and a branch that is checked out elsewhere are neither overwritten nor removed.
@@ -689,10 +713,10 @@ What it began is kept before it touches the first one, and the daemon that start
 - **Agreeing to lose work names its worktrees too**, once I heard what is in them.
   Naming a worktree does not name the repositories in it.
   Work in any other worktree of the workspace stops the end, also in one that was missing when I was told and is back, and one that is not found is not forgotten.
-- **komrade says at once everything that I have to agree to**, and one end can have both consents.
+- **komrade says at once everything that I have to agree to**, and one end can have every consent.
   It looks at every worktree before it removes the first, so an end that is refused for one removes none.
   What changes in a worktree after that look can still stop the end halfway.
-  Both consents count for one try, and an end that was cut off has no consent to forget, nor to lose a repository in a worktree: it refuses, and I am asked again.
+  Every consent counts for one try, and an end that was cut off has none to forget, to lose a repository in a worktree, or to end a session whose agent works: it refuses, and I am asked again.
 - **While the directory of the project itself cannot be read, or is missing, nothing ends**, whatever I agree to: the project is [unavailable](#how-a-worktree-is-found).
 - **Nothing is made in a project that is empty and had something**: its disk may be missing, and what komrade clones there would hide that.
   It had something when it has, or had, a workspace on this machine, or when a search found a clone or a worktree in it since the daemon started.

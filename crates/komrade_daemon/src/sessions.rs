@@ -16,7 +16,7 @@ use komrade_machine::{
     RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
-    AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
+    AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
@@ -24,8 +24,8 @@ use komrade_session::{
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionsContext,
-    SessionsSeen, TerminalsSeen,
+    AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
+    SessionOfWorkspace, SessionsContext, SessionsSeen, TerminalsSeen, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
@@ -897,12 +897,12 @@ where
         }
     }
 
-    async fn end_shells(&self, directory: PathBuf) -> Result<(), EndAllError> {
+    async fn end_shells(&self, directory: PathBuf) -> Result<(), EndShellsError> {
         let directory = resolved_when_gone(&directory);
         self.change(move |client| async move { client.end_shells(directory).await })
             .await
-            .map_err(|reason| EndAllError { reason })?
-            .map_err(|error| EndAllError {
+            .map_err(|reason| EndShellsError { reason })?
+            .map_err(|error| EndShellsError {
                 reason: error.to_string(),
             })
     }
@@ -981,11 +981,35 @@ where
         kept_as(kept.await)
     }
 
+    async fn sessions_of(
+        &self,
+        workspace: &WorkspaceAddress,
+        places: BTreeMap<PathBuf, api::Place>,
+    ) -> Result<Vec<SessionOfWorkspace>, ListSessionsError> {
+        let places = places_from(places);
+        let workspace = workspace.clone();
+        let agents = Arc::clone(&self.agents);
+        self.carry_out(move |client| async move {
+            let sessions = client.sessions_in_places(places).await;
+            let sessions = sessions.map_err(|error| ListSessionsError {
+                reason: error.reason,
+            })?;
+            let of_it = sessions.part_of(&workspace).map(|session| {
+                let agent = agents.agent_is(session, sessions.state_of(session), now());
+                of_workspace(session, agent)
+            });
+            Ok(of_it.collect())
+        })
+        .await
+        .map_err(|reason| ListSessionsError { reason })?
+    }
+
     async fn end_all_of(
         &self,
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, api::Place>,
         going: Vec<PathBuf>,
+        while_working: WhileWorking,
         caller: Option<api::Caller>,
     ) -> Result<(), EndAllError> {
         let places = places_from(places);
@@ -994,17 +1018,20 @@ where
         let waiting = Arc::new(());
         let asked = Arc::downgrade(&waiting);
         let is_awaited = move || asked.strong_count() > 0;
+        let agents = Arc::clone(&self.agents);
+        let is_held_back = move |id: &SessionId| match &while_working {
+            WhileWorking::Each => false,
+            WhileWorking::Named(named) => !named.contains(id) && agents.works(id, now()),
+        };
         let ended = self
             .change(|client| async move {
                 client
-                    .end_all_of(workspace, places, going, caller, is_awaited)
+                    .end_all_of(workspace, places, going, caller, is_held_back, is_awaited)
                     .await
             })
             .await
-            .map_err(|reason| EndAllError { reason })?
-            .map_err(|error| EndAllError {
-                reason: error.to_string(),
-            })?;
+            .map_err(|reason| EndAllError::NotAllEnded { reason })?
+            .map_err(not_all_ended)?;
         for session in ended {
             tracing::info!(id = %session.id, terminal = %session.terminal(), "a session ended with its workspace");
         }
@@ -1063,6 +1090,41 @@ fn seen(sessions: &Sessions) -> SessionsSeen {
     SessionsSeen {
         sessions: listed,
         terminals,
+    }
+}
+
+fn of_workspace(session: &Session, agent: AgentIs) -> SessionOfWorkspace {
+    SessionOfWorkspace {
+        id: session.id.clone(),
+        terminal: session.terminal().to_string(),
+        agent: match agent {
+            AgentIs::Working => komrade_sessions_server::AgentIs::Working,
+            AgentIs::NotWorking => komrade_sessions_server::AgentIs::NotWorking,
+            AgentIs::NotKnown => komrade_sessions_server::AgentIs::NotKnown,
+        },
+    }
+}
+
+fn not_all_ended(error: komrade_machine::EndAllError) -> EndAllError {
+    use komrade_machine::EndAllError as OnMachine;
+    use komrade_session::EndAllError as Refused;
+    let reason = error.to_string();
+    match error {
+        OnMachine::Refused {
+            error: Refused::HeldBack { sessions },
+        } => {
+            let held_back = sessions.iter().map(|it| of_workspace(it, AgentIs::Working));
+            EndAllError::HeldBack {
+                sessions: held_back.collect(),
+            }
+        }
+        OnMachine::NotLoaded { .. } => EndAllError::NothingEnded { reason },
+        OnMachine::Refused { error } if error.ended_nothing() => {
+            EndAllError::NothingEnded { reason }
+        }
+        OnMachine::Refused { .. } | OnMachine::NotAnswered { .. } => {
+            EndAllError::NotAllEnded { reason }
+        }
     }
 }
 
@@ -1480,6 +1542,116 @@ pub(crate) mod tests {
         assert_eq!(agent.since.timestamp(), 2);
     }
 
+    fn told(session: &str, order: u64, event: api::AgentEvent) -> api::ReportAgent {
+        api::ReportAgent {
+            session: SessionId::from(session),
+            cli: api::AgentCli::Claude,
+            run: session.to_owned(),
+            process: None,
+            at: chrono::DateTime::UNIX_EPOCH,
+            order,
+            conversation: Some("7c41e0b2".to_owned()),
+            event,
+        }
+    }
+
+    /// The agent of `session` starts to work.
+    async fn works(sessions: &Machine, session: &str) {
+        let (status, who) = (api::AgentState::Working, api::Speaker::Agent);
+        for report in [
+            told(session, 1, api::AgentEvent::Started),
+            told(session, 2, api::AgentEvent::Became { status, who }),
+        ] {
+            sessions.report_agent(report).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_works_while_a_helper_of_it_waits_for_me_and_is_not_known_once_it_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let workspace: WorkspaceAddress = "widgets/one".parse().unwrap();
+        let place = api::Place::Workspace {
+            workspace: workspace.clone(),
+        };
+        let agent = async || {
+            let places = [(dir.path().join("one"), place.clone())].into();
+            let of_it = sessions.sessions_of(&workspace, places).await.unwrap();
+            of_it[0].agent
+        };
+        let none_yet = agent().await;
+        works(&sessions, SESSION).await;
+        let status = api::AgentState::Blocked {
+            on: Some(api::BlockedOn::Permission),
+        };
+        let who = api::Speaker::Helper("a7".to_owned());
+        let blocked = told(SESSION, 3, api::AgentEvent::Became { status, who });
+        sessions.report_agent(blocked).await.unwrap();
+
+        let shown = sessions.list().await.unwrap().sessions[0].agent.unwrap();
+        let while_blocked = agent().await;
+        let exited = told(SESSION, 4, api::AgentEvent::Ended);
+        sessions.report_agent(exited).await.unwrap();
+
+        assert_eq!(none_yet, komrade_sessions_server::AgentIs::NotWorking);
+        assert_eq!(shown.status, status);
+        assert_eq!(while_blocked, komrade_sessions_server::AgentIs::Working);
+        assert_eq!(agent().await, komrade_sessions_server::AgentIs::NotKnown);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_came_since_the_sessions_were_read_holds_back_every_one_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let worktree = dir.path().join("one");
+        let pty = MockPtyBackend::new().with_alive_at(&worktree, TMUX);
+        let sessions = machine(&dir, pty).await;
+        let workspace: WorkspaceAddress = "widgets/one".parse().unwrap();
+        let place = api::Place::Workspace {
+            workspace: workspace.clone(),
+        };
+        // Nobody stated whose the directory is, as right after a start of the daemon: it is said with each request.
+        let places = || BTreeMap::from([(worktree.clone(), place.clone())]);
+        let end = |named: &[SessionId]| {
+            let named = WhileWorking::Named(named.iter().cloned().collect());
+            sessions.end_all_of(workspace.clone(), places(), vec![], named, None)
+        };
+        works(&sessions, SESSION).await;
+        let read = sessions.sessions_of(&workspace, places()).await.unwrap();
+        let read: Vec<_> = read.into_iter().map(|it| it.id).collect();
+
+        let start = api::StartSession {
+            directory: worktree.clone(),
+            place: Some(place.clone()),
+            name: Some("docs".parse().unwrap()),
+            prompt: None,
+            command: None,
+        };
+        let later = sessions.start(start).await.unwrap();
+        works(&sessions, later.id.as_str()).await;
+        let refused = end(&read).await;
+        let alive = sessions.list().await.unwrap().sessions;
+        let ended = end(&[read[0].clone(), later.id.clone()]).await;
+
+        assert_eq!(read, [SessionId::from(SESSION)]);
+        let held_back = SessionOfWorkspace {
+            id: later.id.clone(),
+            terminal: later.terminal.clone(),
+            agent: komrade_sessions_server::AgentIs::Working,
+        };
+        let sessions_held = vec![held_back];
+        assert_eq!(
+            refused,
+            Err(EndAllError::HeldBack {
+                sessions: sessions_held
+            })
+        );
+        assert_eq!(alive.len(), 2);
+        let is_live = |it: &api::Session| it.state == api::TerminalState::Live;
+        assert!(alive.iter().all(is_live), "{alive:?}");
+        assert_eq!(ended, Ok(()));
+        assert!(sessions.list().await.unwrap().sessions.is_empty());
+    }
+
     /// Waits until `is_so`, which comes a moment after something else.
     async fn soon(mut is_so: impl AsyncFnMut() -> bool) {
         let waits = async {
@@ -1728,7 +1900,13 @@ pub(crate) mod tests {
             let (recovers, hangs) = std::sync::mpsc::channel::<()>();
             let hanging = tokio::task::spawn_blocking(move || hangs.recv());
 
-            let ending = sessions.end_all_of(workspace, [(worktree, place)].into(), vec![], None);
+            let ending = sessions.end_all_of(
+                workspace,
+                [(worktree, place)].into(),
+                vec![],
+                WhileWorking::Each,
+                None,
+            );
             let ended = tokio::time::timeout(std::time::Duration::from_millis(50), ending).await;
             recovers.send(()).unwrap();
             hanging.await.unwrap().unwrap();
@@ -2626,7 +2804,9 @@ pub(crate) mod tests {
 
         let places = [(worktree, place)].into();
         let caller = Some(in_session(TMUX));
-        let ended = sessions.end_all_of(workspace, places, vec![], caller).await;
+        let ended = sessions
+            .end_all_of(workspace, places, vec![], WhileWorking::Each, caller)
+            .await;
 
         assert_eq!(ended, Ok(()));
         assert_eq!(
