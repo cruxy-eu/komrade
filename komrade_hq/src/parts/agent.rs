@@ -56,11 +56,14 @@ pub(super) fn agent_icon(agent: Option<Agent>, behind: Hsla, theme: &Theme) -> D
         .children(marks)
 }
 
-/// What an agent is called, and what it does: `Claude, waits for you`.
+/// What an agent is called, and what it does: `Claude, waits for you`, or `Claude` alone for one that is idle.
 pub(super) fn says(agent: Agent) -> String {
     let name = match agent.cli {
         AgentCli::Claude => "Claude",
         AgentCli::Unknown => "An agent",
     };
-    format!("{name}, {}", words::agent(agent.status))
+    match words::agent(agent.status) {
+        Some(does) => format!("{name}, {does}"),
+        None => name.to_owned(),
+    }
 }

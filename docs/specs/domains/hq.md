@@ -67,6 +67,7 @@ At the top of the sidebar I choose which [factory](workspaces.md#factory) the li
   With one factory chosen, only its projects are there.
 - **A dot on it says that something in another factory needs me.**
   Under "All factories" there is none: everything is in the list.
+  What needs me is what [`Inbox`](#the-inbox-is-a-filter) keeps, so a session that is blocked or waits for me puts it there, and one that is done does not.
 - **The [palette](#command-palette) searches everything all the same**, and has "Factory: <name>" for each and "Factory: all".
 - **Opening something of another factory switches there**, so what I opened is in the list.
 - **A heading names no factory**: it stays the project and the folder in one path.
@@ -132,7 +133,7 @@ Each workspace is a card, always drawn as one, with a border.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.
 - **A session is a line**: its name, its title, its [status](sessions.md#status) in a word, in the colour of its sign, and its age, which is the time since its agent came to that status.
-  An agent that is idle says `idle`, in grey.
+  An agent that is idle has no word here, only its age: the word `idle` is for the [CLI](sessions.md#status).
 - **A session with no agent is a plain shell, and has no status**: its line has the time since it started, and no word while it runs.
   *Assumed*: one that does not run says so, `stopped` or `directory gone`.
 - **The lines of the sessions come from the [stream of the sessions](#connection)**, joined to the card by the ID of each.
@@ -160,6 +161,8 @@ Each workspace is a card, always drawn as one, with a border.
 
 The sign of a workspace is that of the session that needs me most: blocked before waiting, then done, then working.
 It is the sign of its own sessions, and a card under it has its own.
+A ring turns without drawing a view again: the window moves it in what it drew before, and shows that again 15 times a second at most, however many turn.
+It stops when no ring is in sight, and when the window is covered, minimised or hidden.
 What the sign of a turn that failed is, is [open](../open-questions.md#what-a-failed-turn-asks-of-me): until then its line says `failed` in grey, the card has the sign of a branch, and nothing else follows from it.
 
 ### The inbox is a filter
@@ -272,6 +275,7 @@ An item is a row of a group, a workspace of a project, with everything under it,
   A free session belongs to no workspace: see [the free session](sessions.md#the-free-session).
   The lobby is not listed.
   Today a line below the list counts and names every session of komrade that is on no card, without its status, one whose row is not there yet among them, so no card moves when one starts.
+  So a free session that is blocked has no sign, and is not in `Inbox`: that is [open](../open-questions.md#where-a-free-session-that-needs-me-shows).
 
 ## Display options
 
@@ -398,7 +402,7 @@ The tab of a session has the icon of what runs in it, Claude's or that of a plai
 | Blocked | A red dot there. |
 | Done, idle, or none | The icon alone, in grey. |
 
-The mouse on the tab says it in words: "Claude, waits for you".
+The mouse on the tab says it in words: "Claude, waits for you", or "Claude" alone for one that is idle.
 A session without a tab says it in the menu of the "+", with the same icon.
 
 ### Ending a session

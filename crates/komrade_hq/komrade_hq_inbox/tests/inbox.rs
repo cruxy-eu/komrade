@@ -4120,7 +4120,7 @@ fn a_workspace_has_the_sign_of_the_session_that_needs_me_most() {
 #[test]
 fn a_session_says_what_its_agent_does_and_a_shell_only_that_it_does_not_run() {
     let says = |status| words::stands(Some(claude(status)), TerminalState::Live);
-    assert_eq!(says(AgentState::Idle), Some("idle"));
+    assert_eq!(says(AgentState::Idle), None);
     assert_eq!(says(AgentState::Working), Some("works"));
     assert_eq!(says(AgentState::Done), Some("done"));
     assert_eq!(says(ASKED), Some("waits for you"));
@@ -4130,6 +4130,8 @@ fn a_session_says_what_its_agent_does_and_a_shell_only_that_it_does_not_run() {
 
     let exited = words::stands(Some(claude(AgentState::Done)), TerminalState::Down);
     assert_eq!(exited, Some("done"), "I did not look yet");
+    let looked = words::stands(Some(claude(AgentState::Idle)), TerminalState::Down);
+    assert_eq!(looked, Some("stopped"));
     assert_eq!(words::stands(None, TerminalState::Live), None);
     assert_eq!(words::stands(None, TerminalState::Down), Some("stopped"));
 

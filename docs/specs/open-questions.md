@@ -198,6 +198,15 @@ The mockup of HQ has no sign for it, and [the roll-up](domains/sessions.md#statu
 Until it is decided HQ says the word `failed` in grey on the line of the session, and nothing else follows from it: no sign, no place in the order of the list, and nothing in `Inbox`.
 The answer has one place in HQ, `Sign::of` in `komrade_hq_inbox`.
 
+#### Where a free session that needs me shows
+
+A free session is on no card yet, so one whose agent is blocked or waits for me shows only by its name, in the line below the list of HQ.
+It has no sign there, and is not in `Inbox`.
+
+**Recommendation: with the cards of the free sessions.**
+Then it has a sign and a place in `Inbox` as a workspace has.
+Until then the name in the line is enough.
+
 #### How a place is reached
 
 The main screen shows workspaces, and has no rows for the Walkie Talkie, the board, the Komrades, the journal and the fleet, which stood on top of the sidebar before.

@@ -23,10 +23,12 @@ pub fn once(
     }
 }
 
-/// How often a ring that turns is drawn in a second, at most.
-const TURNS_AT: f32 = 30.;
+/// How often the window is shown again in a second for the rings that turn, at most. An agent works for a long time, and
+/// each time the GPU draws the whole window.
+const TURNS_AT: f32 = 15.;
 
-/// `icon`, which turns around once in every `turn`. The window moves what it drew, and draws nothing else for it.
+/// `icon`, which turns around once in every `turn`. The window moves it in the scene that it
+/// has, so no view is drawn again, and several that turn share each frame.
 pub fn turning(icon: Svg, turn: Duration) -> Svg {
     let round = TimedTransformation::rotation(turn, Transformation::default());
     icon.with_timed_transformation(round.with_max_fps(TURNS_AT))

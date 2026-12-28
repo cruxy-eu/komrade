@@ -83,26 +83,26 @@ pub fn sessions_in_no_row(terminals: &[String]) -> Option<String> {
 }
 
 /// What a line says of a session: what its agent does, or how its terminal stands when it does not run. A plain shell
-/// that runs has nothing to say.
+/// that runs has nothing to say, and neither has an agent that is idle.
 pub fn stands(agent: Option<Agent>, state: TerminalState) -> Option<&'static str> {
-    match (agent, state) {
-        (Some(agent), _) => Some(self::agent(agent.status)),
-        (None, TerminalState::Live) => None,
-        (None, state) => Some(terminal(state)),
-    }
+    let does = agent.and_then(|agent| self::agent(agent.status));
+    does.or_else(|| match state {
+        TerminalState::Live => None,
+        state => Some(terminal(state)),
+    })
 }
 
-/// What an agent does.
-pub fn agent(state: AgentState) -> &'static str {
+/// What an agent does, or nothing for one that is idle.
+pub fn agent(state: AgentState) -> Option<&'static str> {
     match state {
-        AgentState::Idle => "idle",
-        AgentState::Working => "works",
-        AgentState::Done => "done",
+        AgentState::Idle => None,
+        AgentState::Working => Some("works"),
+        AgentState::Done => Some("done"),
         AgentState::Blocked {
             on: Some(BlockedOn::Question),
-        } => "waits for you",
-        AgentState::Blocked { .. } => "blocked",
-        AgentState::Error => "failed",
+        } => Some("waits for you"),
+        AgentState::Blocked { .. } => Some("blocked"),
+        AgentState::Error => Some("failed"),
     }
 }
 

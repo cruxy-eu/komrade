@@ -226,6 +226,7 @@ The status of a session follows its agent.
 | None | No agent runs in it, or komrade does not know what it does, as of one that I started by hand. It is shown as nothing. |
 
 The lists say it in words: `works`, `blocked`, `waits for you` when it is blocked on a question, `done`, `failed`, `idle`, or nothing.
+[HQ](hq.md#cards) leaves `idle` out, and `komrade session list` and `komrade workspace list` say it.
 What counts as looking is in [agents, hooks and status](../architecture/agents.md#status).
 
 - **A status is live state, and never kept.**
