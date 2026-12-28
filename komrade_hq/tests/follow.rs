@@ -554,7 +554,33 @@ struct Opening {
     seen: komrade_sessions_server::SessionsSeen,
 }
 
+/// No session has a terminal here, so none is ever attached.
+enum NoTerminal {}
+
+impl komrade_sessions_server::AttachedTerminal for NoTerminal {
+    async fn next(&self) -> komrade_control_server::Output<komrade_sessions_client::TerminalEnd> {
+        match *self {}
+    }
+
+    async fn type_bytes(&self, _: Vec<u8>) {}
+
+    async fn resize(&self, _: komrade_sessions_client::TerminalSize) {}
+
+    async fn set_sizing(&self, _: komrade_sessions_client::Sizing) {}
+}
+
 impl SessionsContext for Opening {
+    type Attached = NoTerminal;
+
+    async fn attach(
+        &self,
+        _: SessionId,
+        _: komrade_sessions_client::TerminalView,
+    ) -> Result<NoTerminal, komrade_control_server::AttachError<komrade_sessions_client::TerminalEnd>>
+    {
+        Err(komrade_control_server::AttachError::NotKnown)
+    }
+
     async fn list(
         &self,
     ) -> Result<komrade_sessions_server::SessionsSeen, komrade_sessions_server::ListSessionsError>
