@@ -123,7 +123,7 @@ Each received message is read or unread, for its recipient alone.
 
 - **A message is unread until its recipient read it.**
   For an agent, being handed the message is reading it.
-  For me, opening the safehouse in HQ, or `komrade mail check`, is.
+  For me, opening the safehouse in HQ, or `komrade radio check`, is.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
 - **A safehouse is unread for an address while a message to it in there is unread.**
@@ -223,7 +223,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 ## Operations
 
 The feature `walkie-talkie` has these operations on the [control plane](../architecture/control-plane.md).
-The CLI has them as `komrade mail`: see [the CLI](../cli.md).
+The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 
 | Operation | Does | Asked by |
 |---|---|---|
@@ -261,7 +261,7 @@ sequenceDiagram
   participant H as laptop<br/>hub of komrade
   participant M as minipc<br/>home of yuri
   participant Y as yuri
-  W->>D: komrade mail ask, then ends its turn
+  W->>D: komrade radio ask, then ends its turn
   D->>H: ask, as claude@komrade/fix-inbox
   H->>H: keeps the question, opens a safehouse
   H-->>D: sent, with its ID
@@ -269,7 +269,7 @@ sequenceDiagram
   M->>M: keeps it in the mailbox of yuri
   M-->>H: has it
   M->>Y: wakes yuri with it
-  Y->>M: komrade mail reply
+  Y->>M: komrade radio reply
   M->>M: keeps the answer
   M->>H: hands the answer over, again until confirmed
   H->>H: keeps it in the mailbox of the session

@@ -74,7 +74,7 @@ The actor is an [address](../domains/workspaces.md#address), a [free session](..
 | Actor | Example | Asks from | Proves it by |
 |---|---|---|---|
 | Me | `tom` | HQ, the picker, the CLI and the menu bar item, on the Unix socket of my machine. | The owner of the Unix socket: only I can connect to it. |
-| A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade mail`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
+| A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade radio`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
 | A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with, which names it on its machine. |
 | A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which names the Komrade. |
 | A machine | `minipc` | Another daemon, [over the mesh](#over-the-mesh). | The key of its daemon, which the trust list holds. |

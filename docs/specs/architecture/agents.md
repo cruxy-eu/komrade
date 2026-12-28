@@ -302,7 +302,7 @@ Two more things are not from a hook:
   Switching to its tmux session by tmux alone is not seen.
   This is what lets the [roll-up of a workspace](../domains/sessions.md#status) say Done: a session is done, and I have not looked at it.
 - **Waiting by mail is not blocked.**
-  While a session waits in `komrade mail ask` for another agent, nothing is asked of me, and it is working.
+  While a session waits in `komrade radio ask` for another agent, nothing is asked of me, and it is working.
 
 - **A status is live state, and is never kept.**
   The machine holds it in memory, and `sessions` states it in its live state, which the hub follows.
@@ -328,13 +328,13 @@ For a session, what the recipient is doing decides how and when.
 | Its agent is blocked on a permission, or waits for my answer in its terminal | The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
 | It has no agent | The mail waits until an agent starts there, and the `SessionStart` hook hands it over. |
-| Its agent CLI has no hooks | One line is typed into its terminal while it is idle and its prompt is empty: `You have 2 messages. Run komrade mail check.` The agent runs that command and reads them. |
+| Its agent CLI has no hooks | One line is typed into its terminal while it is idle and its prompt is empty: `You have 2 messages. Run komrade radio check.` The agent runs that command and reads them. |
 | Its machine is off | The mail waits at the hub, which hands it over when the machine is back. |
 
 - **Mail is handed over as facts, never pasted into a prompt.**
   The text the model reads says what arrived: from whom, of which type, in which safehouse, and its body.
   It gives no orders: how to act on mail is what [the skill](#the-skill) teaches.
-  A message that is too long for one answer of a hook (10 000 characters for Claude Code) is handed over as its header and its start, with `komrade mail check <id>` to read the rest.
+  A message that is too long for one answer of a hook (10 000 characters for Claude Code) is handed over as its header and its start, with `komrade radio check <id>` to read the rest.
 - **A held stop is held once in a row.**
   When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter.
 - **The waiter is answered only when it is safe to wake.**
@@ -344,7 +344,7 @@ For a session, what the recipient is doing decides how and when.
   A line is typed only into an agent CLI with no hooks, only while it is idle, only on an empty prompt.
 - **A message is handed over once.**
   The hook's answer says which messages it carried, and the Walkie Talkie marks them delivered when the daemon has answered the hook.
-  A message that the agent was handed and did not act on is still in `komrade mail check`.
+  A message that the agent was handed and did not act on is still in `komrade radio check`.
 
 ```mermaid
 sequenceDiagram
@@ -370,10 +370,10 @@ sequenceDiagram
 
 ## How mail leaves an agent
 
-- **`komrade mail send` from its shell.**
-  The skill teaches it: `komrade mail send yuri --type question "Which Kafka version does gmq pin?"`.
+- **`komrade radio send` from its shell.**
+  The skill teaches it: `komrade radio send yuri --type question "Which Kafka version does gmq pin?"`.
   The CLI finds the address and the token in its environment, so the message is from the session.
-  `komrade mail reply`, `komrade mail ask` and `komrade mail check` work the same way.
+  `komrade radio reply`, `komrade radio ask` and `komrade radio check` work the same way.
 - **Proposed: the agent's own send-message tool, caught by a hook.**
   Claude Code has its own messaging between sessions on one machine, the tool `SendMessage`.
   To reach another machine it needs its Remote Control, which komrade makes unnecessary: see [what the Walkie Talkie is for](../domains/walkie-talkie.md#what-it-is-for).
@@ -388,8 +388,8 @@ komrade ships one skill, in the plugin that every agent it starts is handed.
 It teaches any agent komrade's CLI, in the agent's own terms:
 
 - **Who am I**: `komrade whoami` prints the address, the workspace, and the task and dispatch when there is one.
-- **Check my mail**: `komrade mail check`, and what each type of message asks of me.
-- **Send, reply, ask and wait**: `komrade mail send`, `reply` and `ask`, which waits for the answer.
+- **Check my mail**: `komrade radio check`, and what each type of message asks of me.
+- **Send, reply, ask and wait**: `komrade radio send`, `reply` and `ask`, which waits for the answer.
 - **Add a repository**: `komrade workspace add-repo . <repo>`, when the work turns out to touch another repository of the project.
 - **Report done**: `komrade done` with an outcome and a short report, once, for a dispatched worker.
 - **For a coordinator**: missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail.
@@ -434,7 +434,7 @@ What komrade does with Claude Code needs these of an agent CLI, and each has a f
 | Text for the model at a tool boundary | Mail mid-turn | Mail waits until the agent is idle. |
 | Holding the end of a turn with a reason | Mail at the end of a turn | Mail waits until the agent is idle. |
 | Waking an idle agent from a hook | Mail to an idle agent | One line typed into its terminal, while it is idle and its prompt is empty. |
-| Refusing a tool call with a reason | Catching its own send-message tool | It sends mail with `komrade mail send` alone. |
+| Refusing a tool call with a reason | Catching its own send-message tool | It sends mail with `komrade radio send` alone. |
 | A way to resume a conversation by its id | Resuming | A new agent in the same session, with a brief that says where the last one was. |
 
 Claude Code is the one entry of `komrade_agents`, and no other is planned.

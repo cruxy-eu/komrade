@@ -76,7 +76,7 @@ A hook can refuse a tool call with a reason that the agent reads, and can rewrit
 **Recommendation: catch it, and say so.**
 The hook hands the message to the Walkie Talkie when its recipient is an address, refuses the call, and gives as the reason that the message was sent, with its id.
 An agent then needs no new habit, and what it sends is kept, delivered and recorded like all mail.
-`komrade mail send` from the shell stays the way that works for every agent CLI.
+`komrade radio send` from the shell stays the way that works for every agent CLI.
 
 The risk is that an agent reads a refusal as a failure and tries again.
 The reason has to say plainly that the message went out, and the first build measures whether agents take it so.

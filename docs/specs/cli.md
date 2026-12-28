@@ -166,12 +166,12 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade mail send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--in <safehouse>]` | Sends a message. |
-| `komrade mail ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
-| `komrade mail reply <message> [--body <text> \| --body-file <f>]` | Answers a message, in its safehouse. |
-| `komrade mail check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
-| `komrade mail list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses. |
-| `komrade mail show <safehouse>` | One safehouse, whole. |
+| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--in <safehouse>]` | Sends a message. |
+| `komrade radio ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there. |
+| `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Answers a message, in its safehouse. |
+| `komrade radio check [--wait] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
+| `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses. |
+| `komrade radio show <safehouse>` | One safehouse, whole. |
 
 ## Orchestration
 

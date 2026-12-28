@@ -189,7 +189,7 @@ The brief that komrade hands a worker starts with its rules.
   Everything the coordinator learns comes from the worker's mail.
 - **It does this task, itself.**
   It starts no subagents and no other workers, unless the brief asks for them.
-- **It asks with `komrade mail ask`, and then ends its turn.**
+- **It asks with `komrade radio ask`, and then ends its turn.**
   komrade wakes it with the answer.
   It never asks in a dialog of its own terminal, which nobody who could answer sees.
 - **When it is blocked, it sends one `escalation`**, which says what the coordinator must do before it can go on.

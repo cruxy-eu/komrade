@@ -133,7 +133,7 @@ It returns a variant of its own error, in the words of its own subject.
 
 - **A variant keeps the error of a crate of the workspace, in a field named `error`, in two cases.**
   The error is the error of a part: an `AddressError` keeps the `WorkspaceNameError` of its workspace.
-  Or the caller reads it: the CLI's `MailError::Refused { error: SendError }` keeps what the hub answered, and `komrade mail send` reads from it that the address is not known.
+  Or the caller reads it: the CLI's `MailError::Refused { error: SendError }` keeps what the hub answered, and `komrade radio send` reads from it that the address is not known.
   In every other case, what the other crate said is text in a `reason`.
 - **No variant copies the variant below it.**
   A crate says what the failure below it means for its own caller, and no more.

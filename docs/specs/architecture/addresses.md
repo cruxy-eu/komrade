@@ -97,7 +97,7 @@ A session started as `terminal` that later runs Claude Code is still `terminal@k
 
 | A message to | Reaches | Waits when |
 |---|---|---|
-| `tom` | Me. It shows in HQ under [`Inbox`](../domains/hq.md#the-inbox-is-a-filter) and in `komrade mail check` when I run it as myself. | Always, until I read it. |
+| `tom` | Me. It shows in HQ under [`Inbox`](../domains/hq.md#the-inbox-is-a-filter) and in `komrade radio check` when I run it as myself. | Always, until I read it. |
 | `yuri` | The Komrade's mailbox. It wakes the Komrade when it has a trigger on mail. | The Komrade works, is paused, or its machine is off. |
 | `claude@komrade/fix-inbox` | The mailbox of that session, and through it whatever agent runs there. | No agent runs in the session, or the agent is blocked on a permission, or I am typing in it. |
 | `komrade/fix-inbox` | The workspace's main session. | The workspace has no session with an agent. |
