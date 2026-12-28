@@ -18,8 +18,8 @@ use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_shell::{
-    Focus, Page, PaneView, Panel, Room, ShellCommand, ShownToast, Tab, TabCommand, ToastCommand,
-    ToastTone,
+    DragCommand, Focus, Page, PaneView, Panel, Room, ShellCommand, ShownToast, Tab, TabCommand,
+    ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -184,6 +184,8 @@ pub struct HqWindow {
     column: Pixels,
     /// Whether the mouse is pressed on the top of the window.
     pressed: parts::top::Pressed,
+    /// What the mouse holds in the main area.
+    hand: Rc<parts::Hand>,
     _subscriptions: Vec<Subscription>,
     _inputs: Option<Task<()>>,
     /// What draws the window again each minute, so that the ages in the list go on.
@@ -278,6 +280,7 @@ impl HqWindow {
             columns: None,
             room: None,
             pressed: Default::default(),
+            hand: Default::default(),
             column: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
@@ -576,6 +579,11 @@ impl HqWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if keystroke.key == "escape" && self.hand.let_go() {
+            let let_go = Command::Shell(ShellCommand::Drag(DragCommand::LetGo));
+            self.command(let_go, window, cx);
+            return true;
+        }
         if !(self.is_held)() {
             self.pressed_in = self.hq.focus();
         }
@@ -805,6 +813,7 @@ impl Render for HqWindow {
                 });
             });
         let sides = self.sides(window);
+        self.hand.forget_the_tabs();
         let view = self.hq.view();
         let around = Around {
             connection: view.connection,
@@ -876,7 +885,10 @@ impl Render for HqWindow {
                     .map(|it| parts::session_menu(it, window, &theme, &run_in_the_shell)),
             };
             let keys_in = view.keys_in;
-            let tabs = parts::tabs(&view.tabs, pane, keys_in, beside, &theme, &run_in_the_shell);
+            let tabs = {
+                let (hand, run) = (&self.hand, &run_in_the_shell);
+                parts::tabs(&view.tabs, pane, keys_in, beside, hand, &theme, run)
+            };
             let notice = (is_first && is_without)
                 .then(|| komrade_hq_inbox::ui::notice(around, &theme))
                 .flatten();
@@ -906,15 +918,8 @@ impl Render for HqWindow {
                 )
         };
         let panes: Vec<_> = view.tabs.panes.iter().map(&mut pane).collect();
-        let lines = view.tabs.lines.iter().map(|line| {
-            div()
-                .absolute()
-                .left(px(line.left as f32))
-                .top(px(line.top as f32))
-                .w(px(line.width as f32))
-                .h(px(line.height as f32))
-                .bg(theme.line)
-        });
+        let lines = view.tabs.lines.iter();
+        let lines = lines.map(|line| parts::line(line, &self.hand, &theme, &run_in_the_shell));
         let asking = self.hq.asking(around.now).map(SharedString::from);
         let told = || {
             self.hq
@@ -936,6 +941,11 @@ impl Render for HqWindow {
             .line_height(relative(1.45))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .child(parts::follow_the_mouse(
+                &self.hand,
+                sides.list,
+                &run_in_the_shell,
+            ))
             .child(parts::top::handle(&self.pressed))
             .child(
                 div()
@@ -990,6 +1000,12 @@ impl Render for HqWindow {
                         parts::factories(switch, &theme, &run_in_the_switch, close as _)
                     }),
             )
+            .children(
+                view.tabs
+                    .dragged
+                    .as_ref()
+                    .map(|tab| parts::dragged(tab, &theme).top_0().left(px(sides.list))),
+            )
             .children(palette.map(|palette| {
                 self.palette
                     .draw(palette, window, &theme, &run_in_the_palette)
@@ -1038,8 +1054,8 @@ mod tests {
     use std::sync::Arc;
 
     use gpui::{
-        AppContext, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
-        size,
+        AppContext, Entity, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+        VisualTestContext, point, size,
     };
     use gpui_component::Root;
     use komrade_hq_inbox::{AdoptionOutcome, Filter, InboxCommand, InboxMessage, LineView};
@@ -1989,6 +2005,106 @@ mod tests {
         let alone = rooms(&mut cx);
         assert_eq!(alone.len(), 1);
         assert!(alone[0] > both[0] + both[1], "{alone:?} and {both:?}");
+    }
+
+    /// The name of each tab, by pane.
+    fn tabs_by_pane(hq: &Entity<HqWindow>, cx: &mut VisualTestContext) -> Vec<Vec<String>> {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            let panes = view.tabs.panes.iter().map(|pane| {
+                let names = pane.tabs.iter().map(|it| it.name.to_owned());
+                names.collect()
+            });
+            panes.collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_tab_is_dragged_to_an_edge_and_the_line_that_makes_is_dragged_too(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window_over(Feed::FixturesOfThreeSessions, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.run_until_parked();
+        let before = tabs_by_pane(&hq, &mut cx);
+        let bounds = |name: &str, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                hq.read(cx)
+                    .hand
+                    .bounds_of(name, &hq.read(cx).hq.view().tabs)
+            })
+        };
+        let codex = bounds("codex", &mut cx).center();
+        let no_keys = gpui::Modifiers::default();
+        let left = MouseButton::Left;
+        let is_dragged = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| hq.read(cx).hq.view().tabs.dragged.is_some())
+        };
+
+        // A press that hardly moves is a click.
+        cx.simulate_mouse_down(codex, left, no_keys);
+        cx.simulate_mouse_move(codex + point(px(3.), px(3.)), left, no_keys);
+        assert!(!is_dragged(&mut cx));
+        cx.simulate_mouse_up(codex, left, no_keys);
+
+        let at_the_right = point(px(1100.), px(450.));
+        cx.simulate_mouse_down(codex, left, no_keys);
+        cx.simulate_mouse_move(at_the_right, left, no_keys);
+        assert!(is_dragged(&mut cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!is_dragged(&mut cx));
+        cx.simulate_mouse_up(at_the_right, left, no_keys);
+        assert_eq!(tabs_by_pane(&hq, &mut cx), before);
+
+        // Back where it was, it stays, and that is no click on it either.
+        let front = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let view = hq.read(cx).hq.view();
+                let mut tabs = view.tabs.panes.iter().flat_map(|pane| &pane.tabs);
+                tabs.find(|it| it.in_front).map(|it| it.name.to_owned())
+            })
+        };
+        let first = bounds(&before[0][0], &mut cx).center();
+        click(&mut cx, first, 1);
+        let in_front = front(&mut cx);
+        cx.simulate_mouse_down(codex, left, no_keys);
+        cx.simulate_mouse_move(at_the_right, left, no_keys);
+        cx.simulate_mouse_move(codex, left, no_keys);
+        cx.simulate_mouse_up(codex, left, no_keys);
+        assert_eq!(front(&mut cx), in_front);
+        assert_ne!(in_front.as_deref(), Some("codex"));
+
+        cx.simulate_mouse_down(codex, left, no_keys);
+        cx.simulate_mouse_move(at_the_right, left, no_keys);
+        cx.simulate_mouse_up(at_the_right, left, no_keys);
+        assert!(!is_dragged(&mut cx));
+        let after = tabs_by_pane(&hq, &mut cx);
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[1], ["codex"]);
+
+        let widths = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let view = hq.read(cx).hq.view();
+                let widths = view.tabs.panes.iter().map(|pane| pane.place.width);
+                widths.collect::<Vec<_>>()
+            })
+        };
+        let halves = widths(&mut cx);
+        let line = cx.debug_bounds("line").expect("it is drawn").center();
+        let there = line - point(px(60.), px(0.));
+        cx.simulate_mouse_down(line, left, no_keys);
+        cx.simulate_mouse_move(there, left, no_keys);
+        cx.simulate_mouse_up(there, left, no_keys);
+        let dragged = widths(&mut cx);
+        assert_eq!(dragged[0] + dragged[1], halves[0] + halves[1]);
+        assert!((59..=61).contains(&(halves[0] - dragged[0])), "{dragged:?}");
+        assert_eq!(tabs_by_pane(&hq, &mut cx), after);
+
+        click(&mut cx, there, 1);
+        click(&mut cx, there, 2);
+        assert_eq!(widths(&mut cx), halves);
     }
 
     #[gpui::test]

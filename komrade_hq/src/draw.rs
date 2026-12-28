@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
-use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, px, size};
+use gpui::{
+    AnyWindowHandle, AppContext, HeadlessAppContext, InputEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, point, px, size,
+};
 use gpui_component::Root;
 use komrade_hq_theme::{icons, theme};
 
@@ -39,8 +42,11 @@ pub enum DrawError {
     NotWritten { into: PathBuf },
 }
 
+/// From where to where the mouse goes with its button down, in points from the top left of the window.
+pub type Drag = ((f32, f32), (f32, f32));
+
 /// Draws the window over `source` into the image file `into`, at `size` when there is one, after running `commands`,
-/// as a click would, pressing `keys`, and running `then`, as a scroll would. Nothing shows on the screen. The window starts on the settings as they
+/// as a click would, pressing `keys`, and running `then`, as a scroll would, halfway the `drag` when there is one. Nothing shows on the screen. The window starts on the settings as they
 /// start, and keeps none.
 ///
 /// # Errors
@@ -53,6 +59,7 @@ pub fn draw(
     commands: Vec<Command>,
     keys: Vec<Keystroke>,
     then: Vec<Command>,
+    drag: Option<Drag>,
     into: PathBuf,
 ) -> exn::Result<(), DrawError> {
     let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
@@ -121,6 +128,28 @@ pub fn draw(
             hq.update(cx, |hq, cx| hq.command(command, window, cx));
         })
         .map_err(not_drawn)?;
+    }
+    if let Some(((x, y), (to_x, to_y))) = drag {
+        let (from, to) = (point(px(x), px(y)), point(px(to_x), px(to_y)));
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        let moves = MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            ..MouseMoveEvent::default()
+        };
+        for event in [down.to_platform_input(), moves.to_platform_input()] {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(event, cx);
+            })
+            .map_err(not_drawn)?;
+            cx.run_until_parked();
+        }
     }
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .map_err(not_drawn)?;

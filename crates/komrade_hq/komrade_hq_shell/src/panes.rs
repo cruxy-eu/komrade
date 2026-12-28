@@ -54,6 +54,15 @@ impl Room {
         width: 834,
         height: 900,
     };
+
+    pub(crate) fn place(self) -> PanePlace {
+        PanePlace {
+            left: 0,
+            top: 0,
+            width: self.width,
+            height: self.height,
+        }
+    }
 }
 
 /// Where a pane or a line between two is drawn, in points from the top left of the main area.
@@ -72,6 +81,41 @@ impl PanePlace {
 
     fn bottom(self) -> u32 {
         self.top + self.height
+    }
+
+    /// Where `at` is in it, from its top left, when it is in it.
+    fn within(self, at: Pointer) -> Option<(u32, u32)> {
+        let x = u32::try_from(at.x).ok()?.checked_sub(self.left)?;
+        let y = u32::try_from(at.y).ok()?.checked_sub(self.top)?;
+        (x < self.width && y < self.height).then_some((x, y))
+    }
+
+    /// The half of it on that side.
+    fn half(self, way: Way) -> Self {
+        let (width, height) = (self.width / 2, self.height / 2);
+        match way {
+            Way::Left => Self { width, ..self },
+            Way::Right => Self {
+                left: self.right() - width,
+                width,
+                ..self
+            },
+            Way::Up => Self { height, ..self },
+            Way::Down => Self {
+                top: self.bottom() - height,
+                height,
+                ..self
+            },
+        }
+    }
+
+    /// What is under its row of tabs.
+    fn under_the_tabs(self) -> Self {
+        Self {
+            top: self.top + TABS_HEIGHT,
+            height: self.height.saturating_sub(TABS_HEIGHT),
+            ..self
+        }
     }
 
     /// Whether `other` is on that side of it, next to some of it.
@@ -136,20 +180,103 @@ impl Pane {
     }
 }
 
+/// How the two sides of a split stand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Direction {
+pub enum Direction {
     /// The two sides stand next to each other.
     Across,
     /// One stands over the other.
     Down,
 }
 
+/// How much of the room of a split its first side has, in parts of a million.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Share(u32);
+
+impl Share {
+    const WHOLE: u32 = 1_000_000;
+    const HALF: Self = Self(Self::WHOLE / 2);
+
+    /// The least one that gives `points` of `all`.
+    fn that_gives(points: u32, all: u32) -> Self {
+        let parts = u64::from(points) * u64::from(Self::WHOLE);
+        let parts = parts.div_ceil(u64::from(all.max(1)));
+        Self(u32::try_from(parts).unwrap_or(Self::WHOLE).min(Self::WHOLE))
+    }
+
+    fn of(self, all: u32) -> u32 {
+        let points = u64::from(all) * u64::from(self.0) / u64::from(Self::WHOLE);
+        u32::try_from(points).unwrap_or(all)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Split {
     direction: Direction,
+    /// How much of the room `first` has, as far as no pane gets too small.
+    share: Share,
     /// The left side, or the upper one.
     first: Node,
     second: Node,
+}
+
+impl Split {
+    /// Two halves.
+    fn even(direction: Direction, first: Node, second: Node) -> Self {
+        Self {
+            direction,
+            share: Share::HALF,
+            first,
+            second,
+        }
+    }
+
+    /// `new` on that side of `node`.
+    fn with(new: Node, node: Node, way: Way) -> Self {
+        match way {
+            Way::Left => Self::even(Direction::Across, new, node),
+            Way::Right => Self::even(Direction::Across, node, new),
+            Way::Up => Self::even(Direction::Down, new, node),
+            Way::Down => Self::even(Direction::Down, node, new),
+        }
+    }
+
+    fn line(&self) -> LineId {
+        LineId(self.second.first_pane())
+    }
+
+    /// The room that the two sides share when it is drawn at `place`, and the least that each of them needs.
+    fn shares(&self, place: PanePlace) -> (u32, u32, u32) {
+        let (first, second) = (self.first.needs(), self.second.needs());
+        let (all, first, second) = match self.direction {
+            Direction::Across => (place.width, first.width, second.width),
+            Direction::Down => (place.height, first.height, second.height),
+        };
+        (all.saturating_sub(LINE), first, second)
+    }
+
+    /// Where its first side, the line and its second side are when it is drawn at `place`.
+    fn sides(&self, place: PanePlace) -> (PanePlace, PanePlace, PanePlace) {
+        let (all, first, second) = self.shares(place);
+        let first = self
+            .share
+            .of(all)
+            .max(first)
+            .min(all.saturating_sub(second));
+        let at = |from: u32, size: u32| match self.direction {
+            Direction::Across => PanePlace {
+                left: place.left + from,
+                width: size,
+                ..place
+            },
+            Direction::Down => PanePlace {
+                top: place.top + from,
+                height: size,
+                ..place
+            },
+        };
+        (at(0, first), at(first, LINE), at(first + LINE, all - first))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,41 +334,43 @@ impl Node {
         }
     }
 
-    /// Puts it at `place`: each split makes two halves, or gives a side more when a pane of it would get too small.
+    /// Puts it at `place`.
     fn lay_out(&self, place: PanePlace, laid: &mut LaidOut) {
         let split = match self {
             Self::Pane(pane) => return laid.panes.push((pane.id, place)),
             Self::Split(split) => split,
         };
-        let halved = |all: u32, first: u32, second: u32| {
-            let all = all.saturating_sub(LINE);
-            let half = (all / 2).max(first).min(all.saturating_sub(second));
-            (half, all - half)
-        };
-        let (first, second) = (split.first.needs(), split.second.needs());
-        let (first, line, second) = match split.direction {
-            Direction::Across => {
-                let (left, right) = halved(place.width, first.width, second.width);
-                let at = |left, width| PanePlace {
-                    left: place.left + left,
-                    width,
-                    ..place
-                };
-                (at(0, left), at(left, LINE), at(left + LINE, right))
-            }
-            Direction::Down => {
-                let (upper, lower) = halved(place.height, first.height, second.height);
-                let at = |top, height| PanePlace {
-                    top: place.top + top,
-                    height,
-                    ..place
-                };
-                (at(0, upper), at(upper, LINE), at(upper + LINE, lower))
-            }
-        };
+        let (first, line, second) = split.sides(place);
         split.first.lay_out(first, laid);
-        laid.lines.push(line);
+        laid.lines.push(LineView {
+            id: split.line(),
+            direction: split.direction,
+            place: line,
+        });
         split.second.lay_out(second, laid);
+    }
+
+    /// The pane at its top left.
+    fn first_pane(&self) -> PaneId {
+        match self {
+            Self::Pane(pane) => pane.id,
+            Self::Split(split) => split.first.first_pane(),
+        }
+    }
+
+    /// Finds the split that `line` is drawn in, and where that is when this is drawn at `place`.
+    fn split_at(&mut self, line: LineId, place: PanePlace) -> Option<(&mut Split, PanePlace)> {
+        let Self::Split(split) = self else {
+            return None;
+        };
+        if split.line() == line {
+            return Some((split.as_mut(), place));
+        }
+        let (first, _, second) = split.sides(place);
+        match split.first.has(line.0) {
+            true => split.first.split_at(line, first),
+            false => split.second.split_at(line, second),
+        }
     }
 
     /// The pane that takes the room of `gone`, one of its own: the first one with a tab on the other side of the split
@@ -268,12 +397,14 @@ impl Node {
             Self::Split(split) => {
                 let Split {
                     direction,
+                    share,
                     first,
                     second,
                 } = *split;
                 match (first.without_the_empty(), second.without_the_empty()) {
                     (Some(first), Some(second)) => Some(Self::Split(Box::new(Split {
                         direction,
+                        share,
                         first,
                         second,
                     }))),
@@ -286,22 +417,11 @@ impl Node {
     /// The same with `new` next to the pane `beside`, on that side of it.
     fn with_a_pane(self, new: Pane, beside: PaneId, way: Way) -> Self {
         match self {
-            Self::Pane(pane) if pane.id == beside => {
-                let (pane, new) = (Self::Pane(pane), Self::Pane(new));
-                let (first, second) = match way {
-                    Way::Left | Way::Up => (new, pane),
-                    Way::Right | Way::Down => (pane, new),
-                };
-                let direction = match way {
-                    Way::Left | Way::Right => Direction::Across,
-                    Way::Up | Way::Down => Direction::Down,
-                };
-                Self::Split(Box::new(Split {
-                    direction,
-                    first,
-                    second,
-                }))
-            }
+            Self::Pane(pane) if pane.id == beside => Self::Split(Box::new(Split::with(
+                Self::Pane(new),
+                Self::Pane(pane),
+                way,
+            ))),
             Self::Pane(pane) => Self::Pane(pane),
             Self::Split(split) => {
                 let mut split = *split;
@@ -320,8 +440,74 @@ impl Node {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LaidOut {
     pub panes: Vec<(PaneId, PanePlace)>,
-    pub lines: Vec<PanePlace>,
+    pub lines: Vec<LineView>,
 }
+
+/// What names a line between two panes: the pane at the top left of what is right of it or under it. No two lines have
+/// the same one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineId(PaneId);
+
+impl LineId {
+    /// Its number, to tell what is drawn of it from what is drawn of the others.
+    pub fn as_u64(self) -> u64 {
+        self.0.as_u64()
+    }
+}
+
+/// A line between two sides of a split, which can be dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineView {
+    pub id: LineId,
+    pub direction: Direction,
+    pub place: PanePlace,
+}
+
+/// Where the mouse is, in points from the top left of the main area. It may be outside of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pointer {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Where a tab is drawn in its row, in points from the left of the main area.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabPlace {
+    pub tab: Tab,
+    pub left: u32,
+    pub width: u32,
+}
+
+/// Where a tab that I drag lands when I let go of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Landing {
+    /// In the row of this pane, before this tab or after the last one.
+    InTheRow { pane: PaneId, before: Option<Tab> },
+    /// In this pane, after its tabs.
+    InThePane(PaneId),
+    /// In a new pane, on that side of this one.
+    Beside { pane: PaneId, way: Way },
+    /// In a new pane on that side of all of them.
+    BesideAll(Way),
+}
+
+/// What is drawn where a tab lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LandsAt {
+    /// A line in a row of tabs.
+    Line(PanePlace),
+    /// The room that the tab gets.
+    Room(PanePlace),
+}
+
+/// How high the row of tabs of a pane is.
+pub const TABS_HEIGHT: u32 = 46;
+
+/// How far from an edge of the main area a tab lands beside all panes.
+const EDGE: u32 = 22;
+
+/// How far from an edge of a pane a tab lands beside that one, in parts of a thousand of its size.
+const NEAR_AN_EDGE: u32 = 300;
 
 /// Where the tab in front goes when I move it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,12 +572,7 @@ impl Panes {
 
     /// Where everything is drawn. Folded panes are drawn as the one I am in.
     pub fn laid_out(&self, room: Room) -> LaidOut {
-        let all = PanePlace {
-            left: 0,
-            top: 0,
-            width: room.width,
-            height: room.height,
-        };
+        let all = room.place();
         if self.is_folded(room) {
             return LaidOut {
                 panes: vec![(self.at, all)],
@@ -572,14 +753,227 @@ impl Panes {
             return false;
         }
         self.remove(&tab);
+        self.put_in_a_pane(tab, new, |root, pane| root.with_a_pane(pane, beside, way));
+        true
+    }
+
+    /// Puts `tab`, which no pane has, alone in the pane `new`, which `join` puts among the others, and goes there.
+    fn put_in_a_pane(&mut self, tab: Tab, new: PaneId, join: impl FnOnce(Node, Pane) -> Node) {
         let pane = Pane {
             id: new,
             front: Some(tab.clone()),
             tabs: vec![tab],
         };
         let one = Node::Pane(Pane::default());
-        self.root = std::mem::replace(&mut self.root, one).with_a_pane(pane, beside, way);
+        self.root = join(std::mem::replace(&mut self.root, one), pane);
         self.at = new;
+    }
+
+    /// Where `tab` lands when I let go of it at `at`, with the tabs drawn at `tabs`, and what is drawn there. It lands
+    /// nowhere when that changes nothing or no pane fits.
+    fn landing(
+        &self,
+        tab: &Tab,
+        at: Pointer,
+        tabs: &[TabPlace],
+        room: Room,
+    ) -> Option<(Landing, LandsAt)> {
+        let panes = self.laid_out(room).panes;
+        let mut under = panes.iter().filter(|(_, place)| place.within(at).is_some());
+        let (pane, place) = *under.next()?;
+        let landing = if place.under_the_tabs().within(at).is_none() {
+            self.in_the_row(pane, place, at, tabs, room)
+        } else if self.is_folded(room) {
+            return None;
+        } else {
+            let beside_all = self.beside_all(at, room);
+            beside_all.or_else(|| self.in_the_pane(pane, place, at, room))?
+        };
+        self.may_land(tab, &landing.0).then_some(landing)
+    }
+
+    fn in_the_row(
+        &self,
+        pane: PaneId,
+        place: PanePlace,
+        at: Pointer,
+        tabs: &[TabPlace],
+        room: Room,
+    ) -> (Landing, LandsAt) {
+        let row = self.row_of(pane, room);
+        let in_it = || tabs.iter().filter(|it| row.contains(&&it.tab));
+        let x = u32::try_from(at.x).unwrap_or_default();
+        let before = in_it().find(|it| x < it.left + it.width / 2);
+        let left = match (before, in_it().next_back()) {
+            (Some(before), _) => before.left.saturating_sub(2),
+            (None, Some(last)) => last.left + last.width + 1,
+            (None, None) => place.left + 8,
+        };
+        let before = before.map(|it| it.tab.clone());
+        // Folded panes show the tabs of all of them in one row.
+        let pane = match &before {
+            Some(before) => self.holder_of(before).unwrap_or(pane),
+            None if self.is_folded(room) => self.root.panes().last().map_or(pane, |it| it.id),
+            None => pane,
+        };
+        let line = PanePlace {
+            left,
+            top: place.top + 9,
+            width: 2,
+            height: 28,
+        };
+        (Landing::InTheRow { pane, before }, LandsAt::Line(line))
+    }
+
+    /// Beside all the panes, near an edge of the main area: not at its top, where a row of tabs is.
+    fn beside_all(&self, at: Pointer, room: Room) -> Option<(Landing, LandsAt)> {
+        if !matches!(self.root, Node::Split(_)) {
+            return None;
+        }
+        let (x, y) = room.place().within(at)?;
+        let way = if x < EDGE {
+            Way::Left
+        } else if room.width - x <= EDGE {
+            Way::Right
+        } else if room.height - y <= EDGE {
+            Way::Down
+        } else {
+            return None;
+        };
+        let needs = self.root.needs();
+        let fits = match way {
+            Way::Left | Way::Right => needs.width + LINE + NARROWEST <= room.width,
+            Way::Up | Way::Down => needs.height + LINE + LOWEST <= room.height,
+        };
+        let drawn = LandsAt::Room(room.place().half(way));
+        fits.then_some((Landing::BesideAll(way), drawn))
+    }
+
+    /// Beside the pane when that is near an edge of it where another one fits, and in it otherwise.
+    fn in_the_pane(
+        &self,
+        pane: PaneId,
+        place: PanePlace,
+        at: Pointer,
+        room: Room,
+    ) -> Option<(Landing, LandsAt)> {
+        let body = place.under_the_tabs();
+        let (x, y) = body.within(at)?;
+        let near = |way: &Way| {
+            let (far, all) = match way {
+                Way::Left => (x, body.width),
+                Way::Right => (body.width - x, body.width),
+                Way::Up => (y, body.height),
+                Way::Down => (body.height - y, body.height),
+            };
+            far * 1000 / all
+        };
+        let ways = [Way::Left, Way::Right, Way::Up, Way::Down].into_iter();
+        let way = ways
+            .filter(|way| near(way) < NEAR_AN_EDGE && self.has_room_in(pane, *way, room))
+            .min_by_key(near);
+        Some(match way {
+            Some(way) => {
+                let drawn = LandsAt::Room(place.half(way));
+                (Landing::Beside { pane, way }, drawn)
+            }
+            None => (Landing::InThePane(pane), LandsAt::Room(body)),
+        })
+    }
+
+    /// Whether the panes are others once `tab` landed there.
+    fn may_land(&self, tab: &Tab, landing: &Landing) -> bool {
+        let holder = self.holder_of(tab).and_then(|id| self.pane(id));
+        let Some(from) = holder else {
+            return false;
+        };
+        let is_alone = from.tabs.len() == 1;
+        match landing {
+            Landing::InTheRow { pane, before } => {
+                let is = from.place_of(tab);
+                let before = match before {
+                    Some(before) => from.place_of(before),
+                    None => Some(from.tabs.len()),
+                };
+                *pane != from.id || (before != is && before != is.map(|is| is + 1))
+            }
+            Landing::InThePane(pane) => *pane != from.id,
+            Landing::Beside { pane, .. } => !is_alone || *pane != from.id,
+            Landing::BesideAll(_) => !is_alone || matches!(self.root, Node::Split(_)),
+        }
+    }
+
+    /// What is drawn where `tab` lands when I let go of it at `at`.
+    pub fn lands_at(
+        &self,
+        tab: &Tab,
+        at: Pointer,
+        tabs: &[TabPlace],
+        room: Room,
+    ) -> Option<LandsAt> {
+        self.landing(tab, at, tabs, room).map(|(_, drawn)| drawn)
+    }
+
+    /// Lets `tab` land where I let go of it, and goes there. A pane that is made for it is `new`. Returns whether it
+    /// landed.
+    pub fn land(
+        &mut self,
+        tab: Tab,
+        at: Pointer,
+        tabs: &[TabPlace],
+        room: Room,
+        new: PaneId,
+    ) -> bool {
+        let Some((landing, _)) = self.landing(&tab, at, tabs, room) else {
+            return false;
+        };
+        self.remove(&tab);
+        let (pane, before) = match landing {
+            Landing::InTheRow { pane, before } => (pane, before),
+            Landing::InThePane(pane) => (pane, None),
+            Landing::Beside { pane, way } => {
+                self.put_in_a_pane(tab, new, |root, it| root.with_a_pane(it, pane, way));
+                return true;
+            }
+            Landing::BesideAll(way) => {
+                let beside =
+                    |root, it| Node::Split(Box::new(Split::with(Node::Pane(it), root, way)));
+                self.put_in_a_pane(tab, new, beside);
+                return true;
+            }
+        };
+        self.at = pane;
+        if let Some(pane) = self.pane_mut(pane) {
+            let before = before.and_then(|before| pane.place_of(&before));
+            pane.tabs
+                .insert(before.unwrap_or(pane.tabs.len()), tab.clone());
+            pane.front = Some(tab);
+        }
         true
+    }
+
+    /// Draws the line `line` at `at`, or as near to it as the panes on both sides allow.
+    pub fn drag_the_line(&mut self, line: LineId, at: Pointer, room: Room) {
+        if self.is_folded(room) {
+            return;
+        }
+        let Some((split, place)) = self.root.split_at(line, room.place()) else {
+            return;
+        };
+        let (all, first, second) = split.shares(place);
+        let (at, from) = match split.direction {
+            Direction::Across => (at.x, place.left),
+            Direction::Down => (at.y, place.top),
+        };
+        let points = u32::try_from(at).unwrap_or_default().saturating_sub(from);
+        let points = points.max(first).min(all.saturating_sub(second));
+        split.share = Share::that_gives(points, all);
+    }
+
+    /// Gives both sides of the line `line` a half.
+    pub fn halve(&mut self, line: LineId, room: Room) {
+        if let Some((split, _)) = self.root.split_at(line, room.place()) {
+            split.share = Share::HALF;
+        }
     }
 }

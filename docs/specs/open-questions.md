@@ -120,6 +120,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | A session is attached to once it was in front for a quarter of a second. | [Terminal panes](domains/hq.md#terminal-panes) |
 | `⌥` types the character that the keyboard has there, and `esc` serves as Meta. | [Who gets the keys](domains/hq.md#who-gets-the-keys) |
 | Closing a tab leaves its session running. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
+| `esc` lets go of a tab that I drag, and each side of a line between two panes keeps its share of the room when the window gets another size. | [Terminal panes](domains/hq.md#terminal-panes) |
 | The tabs and the panes are kept for each workspace, by each HQ. | [The tabs](domains/hq.md#the-tabs-of-a-workspace) |
 | Headings stay in one order, by name. Under a heading the order stays: what needs me, then the newest. | [The inbox list](domains/hq.md#the-inbox-list) |
 | A folder that begins with a version starts from the branch `release/<version>`. | [The dialog](domains/hq.md#starting-a-workspace-and-a-session) |

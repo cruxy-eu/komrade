@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use komrade_kernel::SessionId;
 
 use crate::names::RowId;
-use crate::panes::{PaneId, PanePlace, Panes, Room, Way};
+use crate::panes::{
+    LandsAt, LineId, LineView, PaneId, PanePlace, Panes, Pointer, Room, TabPlace, Way,
+};
 use crate::shell::SelectedBy;
 
 /// What a tab shows.
@@ -106,6 +108,25 @@ pub enum TabCommand {
     StartShellBeside,
 }
 
+/// What I do with the mouse held down on a tab, or on the line between two panes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DragCommand {
+    /// Hold this tab at `at`, over the tabs that are drawn at `tabs`.
+    Tab {
+        tab: Tab,
+        at: Pointer,
+        tabs: Vec<TabPlace>,
+    },
+    /// Let the tab that I hold land where it is.
+    Drop,
+    /// Let go of it, and leave it where it was.
+    LetGo,
+    /// Draw this line at `at`.
+    Line { line: LineId, at: Pointer },
+    /// Make two halves of what is on both sides of this line.
+    Halve(LineId),
+}
+
 /// What happened to the tabs that the features they show care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabsEvent {
@@ -140,7 +161,9 @@ pub struct TabsView<'a> {
     /// From the top left on. There is always one, which has no tab when none is open.
     pub panes: Vec<PaneView<'a>>,
     /// The lines between two of them.
-    pub lines: Vec<PanePlace>,
+    pub lines: Vec<LineView>,
+    /// The tab that I am dragging.
+    pub dragged: Option<DraggedTab<'a>>,
     /// The sessions of the workspace that have none, in the order of its card, but for those that I am ending.
     pub without_a_tab: Vec<&'a SessionName>,
     /// Whether a plain shell can start in the workspace now: not while one that I asked for there is not answered.
@@ -167,6 +190,16 @@ impl<'a> TabsView<'a> {
     pub fn has_changes(&self) -> bool {
         self.open.is_some_and(|open| open.has_changes)
     }
+}
+
+/// A tab that I hold with the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DraggedTab<'a> {
+    pub tab: &'a Tab,
+    pub name: &'a str,
+    pub at: Pointer,
+    /// Where it lands when I let go of it, unless that changes nothing.
+    pub lands_at: Option<LandsAt>,
 }
 
 /// One pane.
@@ -253,6 +286,15 @@ pub(crate) struct AllTabs {
     last_start: StartId,
     /// The shells that are not answered yet, by the row of their workspace.
     starting: BTreeMap<RowId, Starting>,
+    dragged: Option<Dragged>,
+}
+
+/// The tab of the open workspace that I hold, where the mouse is, and where the tabs are drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dragged {
+    tab: Tab,
+    at: Pointer,
+    tabs: Vec<TabPlace>,
 }
 
 impl Default for AllTabs {
@@ -268,6 +310,7 @@ impl Default for AllTabs {
             coming: None,
             last_start: StartId::default(),
             starting: BTreeMap::new(),
+            dragged: None,
         }
     }
 }
@@ -289,6 +332,9 @@ impl AllTabs {
         sessions_at: BTreeMap<SessionId, RowId>,
     ) -> (Vec<TabsEvent>, KeysGo) {
         let before = self.in_sight();
+        if open.as_ref().map(|it| &it.row) != before.0.as_ref() {
+            self.dragged = None;
+        }
         self.open = open;
         let were_at = std::mem::replace(&mut self.sessions_at, sessions_at);
         let left = were_at
@@ -623,6 +669,42 @@ impl AllTabs {
         (events, KeysGo::ToTheTab)
     }
 
+    pub fn drag(&mut self, command: DragCommand) -> (Vec<TabsEvent>, KeysGo) {
+        let nothing = (Vec::new(), KeysGo::Nowhere);
+        let room = self.room;
+        match command {
+            DragCommand::Tab { tab, at, tabs } => self.dragged = Some(Dragged { tab, at, tabs }),
+            DragCommand::LetGo => self.dragged = None,
+            DragCommand::Line { line, at } => {
+                if let Some((_, panes)) = self.shown_mut() {
+                    panes.drag_the_line(line, at, room);
+                }
+            }
+            DragCommand::Halve(line) => {
+                if let Some((_, panes)) = self.shown_mut() {
+                    panes.halve(line, room);
+                }
+            }
+            DragCommand::Drop => {
+                let before = self.in_sight();
+                let new = self.last_pane.next();
+                let Some(Dragged { tab, at, tabs }) = self.dragged.take() else {
+                    return nothing;
+                };
+                let panes = self.shown_mut().map(|(_, panes)| panes);
+                if !panes.is_some_and(|panes| panes.land(tab, at, &tabs, room, new)) {
+                    return nothing;
+                }
+                self.last_pane = new;
+                self.stay_here();
+                let mut events = Vec::new();
+                self.say_what_is_in_sight(before, SelectedBy::Me, &mut events);
+                return (events, KeysGo::ToTheTab);
+            }
+        }
+        nothing
+    }
+
     /// Says what is in sight when that is something else than `before`, and which of it `by` opened.
     fn say_what_is_in_sight(&self, before: InSight, by: SelectedBy, events: &mut Vec<TabsEvent>) {
         let now = self.in_sight();
@@ -631,13 +713,12 @@ impl AllTabs {
         }
         let (row, tabs, at) = now;
         let (row_before, in_sight_before, at_before) = before;
+        // One that another tab leaves behind in another pane is in sight too, and I did not go there.
         let is_new = |tab: &&Tab| {
-            row != row_before
-                || !in_sight_before.contains(tab)
-                || (at.as_ref() == Some(*tab) && at != at_before)
+            row != row_before || !in_sight_before.contains(tab) || at.as_ref() != at_before.as_ref()
         };
         let opened = match by {
-            SelectedBy::Me => tabs.iter().filter(is_new).cloned().collect(),
+            SelectedBy::Me => at.iter().filter(is_new).cloned().collect(),
             SelectedBy::Itself => Vec::new(),
         };
         events.push(TabsEvent::InSight {
@@ -719,22 +800,17 @@ impl AllTabs {
 
     pub fn view(&self) -> TabsView<'_> {
         let Some((open, panes)) = self.shown() else {
-            let Room { width, height } = self.room;
             let nothing = PaneView {
                 id: PaneId::default(),
                 tabs: Vec::new(),
                 is_mine: true,
-                place: PanePlace {
-                    left: 0,
-                    top: 0,
-                    width,
-                    height,
-                },
+                place: self.room.place(),
             };
             return TabsView {
                 open: None,
                 panes: vec![nothing],
                 lines: Vec::new(),
+                dragged: None,
                 without_a_tab: Vec::new(),
                 can_start_a_shell: false,
             };
@@ -763,6 +839,16 @@ impl AllTabs {
             open: Some(open),
             panes: laid.panes.into_iter().map(pane).collect(),
             lines: laid.lines,
+            dragged: self
+                .dragged
+                .as_ref()
+                .filter(|it| panes.holder_of(&it.tab).is_some())
+                .map(|it| DraggedTab {
+                    tab: &it.tab,
+                    name: name_of(open, &it.tab),
+                    at: it.at,
+                    lands_at: panes.lands_at(&it.tab, it.at, &it.tabs, self.room),
+                }),
             without_a_tab: open.sessions.iter().filter(has_no_tab).collect(),
             can_start_a_shell: self.can_start_a_shell(),
         }

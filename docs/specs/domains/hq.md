@@ -400,6 +400,10 @@ A pane has tabs of its own, and shows one of them.
 
 - **Tabs can be dragged**: to another place in the row, to another pane, or to an edge of a pane, where they make a new pane.
   While I drag, the place where the tab would land is drawn.
+  At the left, right or bottom edge of the whole main area it makes a pane beside all the others.
+  In the middle of another pane it comes after the tabs that are there.
+  The tab that I let go of is in front, and has the keys.
+  *Assumed*: `esc` lets go of it, and it stays where it was.
 - **A pane is at least 320 points wide and 170 high.**
   An edge at which no pane fits offers none.
   When the window gets too small for its panes they fold into one with all the tabs, and come back when there is room.
@@ -414,6 +418,8 @@ A pane has tabs of its own, and shows one of them.
   The "+" of a pane opens a tab in that pane.
 - **The first pane has the button that shows the list, and the one at the top right the button that shows the files.**
 - **The line between two panes can be dragged**, and a double click on it makes two halves.
+  It goes as far as the panes on both sides may shrink.
+  *Assumed*: each side keeps its share of the room when the window gets another size.
 - **A pane whose last tab goes is gone**, and what is next to it takes its room.
   *Assumed*: when I was in it, I am in the pane that takes its room.
 - **A session is in one pane at most.**
@@ -730,6 +736,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   A push does not: the selection stays on its lines, or on the nearest ones when its file is another one now, and ends when its file is gone.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
+  `--drag 600x20..1200x450` holds the mouse down at one point, moves it to another, and draws the window before it is let go.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
   Collapsing or expanding a folder costs one step for each row in sight.
