@@ -770,6 +770,8 @@ Delivers:
   Built. A wait is none of them: it looks, and looks again when something arrived.
 - **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
   Until then every message wakes everybody who waits, and each of them has the addresses worked out again.
+- **An archive that is damaged for good is told from one that cannot be read now.**
+  Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
 
