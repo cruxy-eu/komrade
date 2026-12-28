@@ -200,7 +200,7 @@ pub trait ByteSubject {
     /// The kind of subject in a path: `terminal`.
     const KIND: &'static str;
     type Name;
-    /// How one follower looks at it: the size of its pane.
+    /// How one follower looks at it: the size of its pane, and whether the terminal has to fit it.
     type View;
     /// Why there are no more bytes.
     type End;
@@ -351,11 +351,12 @@ A client opens the bytes of one subject with `GET /api/<feature>/subjects/<kind>
 | Text | The server | The end, with its reason. It is the last frame before the close frame. |
 
 ```json
-{ "message": "view", "view": { "columns": 120, "rows": 40 } }
+{ "message": "view", "view": { "columns": 120, "rows": 40, "sizing": "fits" } }
 { "message": "ended", "end": { "reason": "session-ended" } }
 ```
 
 What is in `view` and in `end` is a type of the feature.
+For a terminal the view is the size of the pane, and whether the session [fits it or gives way](fleet.md#a-terminal-in-hq).
 The names in the example are not final.
 
 - **A request is refused as one for the stream of a subject is**: `501` for a kind that has no bytes, and `400` for a query that is no name.

@@ -206,14 +206,14 @@ sequenceDiagram
   participant Home as my daemon
   participant M as the session's machine
   participant T as tmux
-  HQ->>Home: follow the terminal of claude@gmq/kafka-4-upgrade, with the size of the pane
+  HQ->>Home: follow the terminal of claude@gmq/kafka-4-upgrade, with the size of the pane and whether HQ is in front
   Home->>M: the same stream, over the mesh
   M->>T: attach, in a PTY of its own
   T-->>M: bytes of the screen
   M-->>Home: bytes
   Home-->>HQ: bytes
-  HQ->>Home: keys, and the size when it changes
-  Home->>M: keys and size
+  HQ->>Home: keys, and the size or being in front when that changes
+  Home->>M: the same
   M->>T: written to the PTY, resized
 ```
 
@@ -232,9 +232,13 @@ sequenceDiagram
   Which emulator, and its licence, is [open](../open-questions.md#the-terminal-emulator).
 - **Quitting HQ detaches.**
   The attach ends, the session runs on, and `tmux attach` from a shell still reaches it.
-- **tmux decides the size.**
-  Each client has its own size, and tmux sizes the window as its `window-size` option says.
-  A pane in HQ and a terminal window on the same session are two clients, as two terminal windows are today.
+- **The window I am in always fits.**
+  A pane in HQ and a terminal window on the same session are two clients, each with its own size, and the session has one size for both.
+  While HQ is in front, its attach has a say over that size: the session fits the pane, until I use another client that shows it.
+  While HQ is behind, its attach gives way to my terminal windows, and the pane shows the session cut off or with room to spare.
+  When no terminal window is open, the session fits the pane also then.
+- **HQ says which of the two holds with the size, in the view of its stream**, and says it again when it comes to the front or goes behind.
+  The attach stays open, and tmux does the sizing: its `window-size` option stays at `latest`, the default.
 - **`komrade attach <address>` does the same from a shell.**
   A local session switches or attaches the tmux client; a session on another machine opens the stream through my daemon and puts my terminal in raw mode.
 
