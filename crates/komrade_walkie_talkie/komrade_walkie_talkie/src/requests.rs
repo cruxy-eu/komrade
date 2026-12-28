@@ -1,0 +1,277 @@
+//! What can be asked of the Walkie Talkie, and what it answers.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::num::NonZeroU64;
+
+use chrono::{DateTime, Utc};
+use komrade_kernel::{
+    Address, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
+};
+
+use crate::addresses::FindAddressError;
+use crate::contracts::KeptSafehouse;
+use crate::message::{Kind, Message};
+use crate::text::{Body, Options, RequestId, Subject};
+
+/// Who asks, as it was proven.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    Me,
+    Session {
+        id: SessionId,
+        /// The address that it has now: none in no workspace.
+        address: Option<SessionAddress>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Send(Box<SendMessage>),
+    Check(CheckMail),
+    List(ListSafehouses),
+    Read(Reference),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    Sent(Result<Sent, SendError>),
+    Checked(Result<CheckedMail, CheckError>),
+    Listed(Result<ListedSafehouses, ListError>),
+    Read(Result<ReadSafehouse, ReadError>),
+}
+
+/// Sends a message, which opens a safehouse, or goes on in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendMessage {
+    pub request: RequestId,
+    /// As it was typed: a short form is no [`Address`].
+    pub to: String,
+    /// The workspace that my own short forms start from. That of a session is known.
+    pub near: Option<WorkspaceAddress>,
+    pub says: Says,
+    pub subject: Subject,
+    pub body: Body,
+    /// The safehouse that the sender is in and goes on in.
+    pub within: Option<SafehouseId>,
+}
+
+/// What a new message can be. An answer is a reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Says {
+    Note,
+    Question { options: Option<Options> },
+    Escalation,
+}
+
+impl From<Says> for Kind {
+    fn from(says: Says) -> Self {
+        match says {
+            Says::Note => Self::Note,
+            Says::Question { options } => Self::Question { options },
+            Says::Escalation => Self::Escalation,
+        }
+    }
+}
+
+/// A message that was kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub id: MessageId,
+    pub safehouse: SafehouseId,
+    /// Whom it is for, in full.
+    pub to: Address,
+    pub reaches: Reaches,
+}
+
+/// Who reads a message that was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reaches {
+    Me,
+    Session(SessionAddress),
+    /// It is for a workspace, in which no session gets its mail.
+    NobodyYet,
+}
+
+/// Why nothing was sent.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SendError {
+    #[error("this session is in no workspace, so it has no address and sends no mail")]
+    NoAddress,
+    #[error("{error}")]
+    Address { error: FindAddressError },
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    #[error("`{address}` is your own address")]
+    ToYourself { address: Address },
+    /// Also when the sender is not in it.
+    #[error("you are in no safehouse `{safehouse}`")]
+    NoSuchSafehouse { safehouse: SafehouseId },
+    #[error(
+        "you sent something else with the request `{request}` before: another message takes another ID"
+    )]
+    RequestUsed { request: RequestId },
+    #[error(
+        "this safehouse has {most} messages, and takes no more: start another one, or ask the user"
+    )]
+    SafehouseFull { most: usize },
+    #[error(
+        "{most} messages wait for `{address}`, and no more fit: write to somebody else, or ask the user"
+    )]
+    MailboxFull { address: Address, most: usize },
+    #[error(
+        "you sent {most} messages in a short time: the next one can be sent at {}",
+        again_at.format("%H:%M:%S UTC")
+    )]
+    TooMany {
+        most: usize,
+        again_at: DateTime<Utc>,
+    },
+    #[error("it could not be kept: {reason}")]
+    NotKept { reason: String },
+}
+
+/// Hands over the unread mail of whoever asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckMail {
+    pub request: RequestId,
+    pub then: Then,
+    /// How much text the reader takes. One message is always handed over.
+    pub characters: usize,
+}
+
+/// What becomes of the messages that are handed over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    MarkRead,
+    LeaveUnread,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedMail {
+    /// Whose mail it is.
+    pub address: Address,
+    pub messages: Vec<HandedMessage>,
+    /// Those that are there and that this build cannot read. They stay unread.
+    pub unreadable: Vec<MessageId>,
+    /// How many more are unread.
+    pub left: usize,
+    /// Why the messages stay unread, when that could not be kept. They come again.
+    pub not_marked: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedMessage {
+    /// With the beginning of its body alone when it is `cut_of`.
+    pub message: Message,
+    /// How many characters its body has, when they are not all here.
+    pub cut_of: Option<usize>,
+}
+
+/// Why no mail was handed over. That is never the same as there being none.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CheckError {
+    #[error("this session is in no workspace, so it has no address and gets no mail")]
+    NoAddress,
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+/// Lists the safehouses of an address, the one with the newest message first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSafehouses {
+    pub of: Whose,
+    /// Those alone for which all of these hold.
+    pub only: BTreeSet<Only>,
+    pub most: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whose {
+    /// Of whoever asks.
+    Own,
+    /// Of an address as it was typed, near a workspace.
+    Of {
+        address: String,
+        near: Option<WorkspaceAddress>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Only {
+    Unread,
+    /// Somebody waits for the address to answer or to act.
+    Waiting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedSafehouses {
+    pub of: Address,
+    pub safehouses: Vec<ListedSafehouse>,
+    /// Whether there are more than were asked for.
+    pub more: bool,
+}
+
+/// A safehouse as one address has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedSafehouse {
+    pub safehouse: KeptSafehouse,
+    pub unread: usize,
+    /// The oldest question in it that waits for an answer of that address.
+    pub open_question: Option<MessageId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ListError {
+    #[error("this session is in no workspace, so it has no address and no mail")]
+    NoAddress,
+    #[error("{error}")]
+    Address { error: FindAddressError },
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    #[error("the mail of `{address}` is for the user alone")]
+    NotYours { address: Address },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}
+
+/// What names a safehouse: itself, or a message in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reference {
+    Safehouse(SafehouseId),
+    Message(MessageId),
+    /// The number of a message of this daemon.
+    Number(NonZeroU64),
+}
+
+impl fmt::Display for Reference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Safehouse(id) => id.fmt(f),
+            Self::Message(id) => id.fmt(f),
+            Self::Number(number) => number.fmt(f),
+        }
+    }
+}
+
+/// A safehouse as far as whoever asked took part in it. I took part in every one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadSafehouse {
+    pub id: SafehouseId,
+    pub messages: Vec<Message>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReadError {
+    #[error("this session is in no workspace, so it has no address and no mail")]
+    NoAddress,
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    /// Also when whoever asks is not in it, so nobody learns what is there.
+    #[error("you have no safehouse and no message `{named}`")]
+    NotFound { named: String },
+    #[error("the mail could not be read: {reason}")]
+    NotRead { reason: String },
+}

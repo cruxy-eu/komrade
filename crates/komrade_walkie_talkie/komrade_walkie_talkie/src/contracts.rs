@@ -1,0 +1,143 @@
+//! Where mail is kept.
+//!
+//! The core calls none of it: it says what to read and to keep in its outputs, and the edge does it.
+
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+
+use chrono::{DateTime, Utc};
+use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
+
+use crate::mailbox::Mailbox;
+use crate::message::{Message, Safehouse};
+use crate::text::{RequestId, Subject};
+
+/// What the IDs of the messages of a daemon are made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailBook {
+    pub mark: MailMark,
+    /// The number of the last message that was kept.
+    pub last: NonZeroU64,
+}
+
+impl MailBook {
+    /// The book once one more message was kept.
+    pub fn next(&self) -> Self {
+        Self {
+            mark: self.mark.clone(),
+            last: self.last.saturating_add(1),
+        }
+    }
+}
+
+/// A message to keep, which was kept nowhere before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMessage {
+    /// The book with this message, whose number is its place after every other.
+    pub book: MailBook,
+    pub message: Message,
+}
+
+/// What one request changes, which is kept whole or not at all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailChanges {
+    pub sent: Option<NewMessage>,
+    /// Each in place of the one that was kept.
+    pub mailboxes: Vec<Mailbox>,
+}
+
+/// Which safehouses to list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListFilter {
+    /// Those in which this address sent or received a message.
+    pub of: Address,
+    pub among: Among,
+    pub most: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Among {
+    All,
+    Only(BTreeSet<SafehouseId>),
+}
+
+/// A safehouse in a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptSafehouse {
+    pub id: SafehouseId,
+    pub subject: Subject,
+    /// Everybody who sent or received a message in it.
+    pub with: BTreeSet<Address>,
+    pub messages: usize,
+    /// When its newest message was sent.
+    pub last_at: DateTime<Utc>,
+}
+
+/// Where a daemon keeps the mail of its addresses. Nothing is ever removed.
+pub trait MailStore: Send + Sync {
+    /// `None` before the first message.
+    fn book(&self) -> impl Future<Output = Result<Option<MailBook>, MailStoreError>> + Send;
+
+    fn message(
+        &self,
+        id: &MessageId,
+    ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
+
+    /// The safehouse with every message in it. One of which a message cannot be read is an error.
+    fn safehouse(
+        &self,
+        id: &SafehouseId,
+    ) -> impl Future<Output = Result<Option<Safehouse>, MailStoreError>> + Send;
+
+    /// What `from` sent with `request`, when it did.
+    fn sent_with(
+        &self,
+        from: &Address,
+        request: &RequestId,
+    ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
+
+    /// The mailbox of `address`, an empty one when nothing was kept of it.
+    ///
+    /// # Errors
+    ///
+    /// [`MailStoreError::Unreadable`] when what was kept is no mailbox that this build reads: it is never taken for an
+    /// empty one, in which every message was read.
+    fn mailbox(
+        &self,
+        address: &Address,
+    ) -> impl Future<Output = Result<Mailbox, MailStoreError>> + Send;
+
+    /// The safehouses that `filter` lets through, the one with the newest message first.
+    fn list(
+        &self,
+        filter: &ListFilter,
+    ) -> impl Future<Output = Result<Vec<KeptSafehouse>, MailStoreError>> + Send;
+
+    /// Keeps all of `changes`, or none of it.
+    ///
+    /// # Errors
+    ///
+    /// [`MailStoreError`] also when the number of a new message is not after that of every other: a number names one
+    /// message.
+    fn save(
+        &self,
+        changes: &MailChanges,
+    ) -> impl Future<Output = Result<(), MailStoreError>> + Send;
+}
+
+/// Why mail was not read or kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MailStoreError {
+    #[error("the mail could not be read or written where it is kept: {reason}")]
+    Unavailable { reason: String },
+    /// One thing that is kept is nothing that this build reads. The others are not held up by it.
+    #[error("{what} cannot be read: {reason}")]
+    Unreadable { what: String, reason: String },
+}
+
+/// Every store of the Walkie Talkie, as one trait: what it keeps in a daemon's archive.
+pub trait MailStores: Send + Sync {
+    type MailStore: MailStore;
+
+    fn mail(&self) -> &Self::MailStore;
+}

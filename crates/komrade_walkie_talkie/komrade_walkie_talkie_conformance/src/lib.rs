@@ -1,0 +1,414 @@
+//! What every [`MailStore`] does, as one check: the store in memory and the archive on SQLite both pass it.
+//!
+//! ```ignore
+//! komrade_walkie_talkie_conformance::check::<MyStoreUnderTest>().await;
+//! ```
+
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
+use komrade_walkie_talkie::{
+    Among, Body, Entry, Handed, KeptSafehouse, Kind, ListFilter, MailBook, MailChanges, MailStore,
+    Mailbox, Message, NewMessage, Options, Read, RequestId, Subject, Wants, Writer,
+};
+
+/// The store to check, made empty for each part of the check.
+pub trait StoreUnderTest {
+    type Store: MailStore;
+
+    /// A new store that has kept nothing, with whatever it needs to live.
+    fn new() -> impl Future<Output = Self>;
+
+    fn store(&self) -> &Self::Store;
+}
+
+/// Runs every part of the check, each on a store of its own, and panics at the first that fails.
+pub async fn check<T: StoreUnderTest>() {
+    an_empty_store_holds_nothing::<T>().await;
+    a_message_is_kept_whole_whatever_it_is::<T>().await;
+    a_safehouse_grows_in_the_order_in_which_its_messages_are_kept::<T>().await;
+    a_request_is_found_by_its_sender_alone::<T>().await;
+    a_mailbox_replaces_the_one_before_and_no_other::<T>().await;
+    a_save_is_kept_whole_or_not_at_all::<T>().await;
+    a_list_has_the_newest_message_first::<T>().await;
+    a_list_has_what_its_filter_lets_through::<T>().await;
+}
+
+const API: &str = "claude@kp/0.19/api";
+const MAIN: &str = "claude@kp/0.19/main";
+const ME: &str = "tom";
+
+fn address(text: &str) -> Address {
+    text.parse().expect("an address")
+}
+
+fn mark() -> MailMark {
+    MailMark::new("7f3a9c").expect("a mark")
+}
+
+fn number(number: u64) -> NonZeroU64 {
+    NonZeroU64::new(number).expect("a number")
+}
+
+fn message_id(of: u64) -> MessageId {
+    MessageId::new(mark(), number(of))
+}
+
+fn safehouse_id(of: u64) -> SafehouseId {
+    SafehouseId::new(mark(), number(of))
+}
+
+fn request(of: u64) -> RequestId {
+    RequestId::new(&format!("r-{of:08}")).expect("a request ID")
+}
+
+fn sent_at(of: u64) -> DateTime<Utc> {
+    // A clock that is set back does not change the order in which messages were kept.
+    let seconds = i64::try_from(of).expect("a small number");
+    DateTime::UNIX_EPOCH + TimeDelta::days(1) - TimeDelta::seconds(seconds)
+}
+
+/// The message with the number `of`, which opens a safehouse, or answers another one in its safehouse.
+fn message(of: u64, from: &str, to: &str, answers: Option<&Message>) -> Message {
+    Message {
+        id: message_id(of),
+        safehouse: answers.map_or_else(|| safehouse_id(of), |it| it.safehouse.clone()),
+        from: address(from),
+        by: if from == ME {
+            Writer::Me
+        } else {
+            Writer::Session
+        },
+        to: address(to),
+        kind: Kind::Note,
+        subject: Subject::new(&format!("Message {of}")).expect("a subject"),
+        body: Body::new("One line.\n\n\t> \"Another\" one, with 'quotes' and é.\n")
+            .expect("a body"),
+        in_reply_to: answers.map(|it| it.id.clone()),
+        request: request(of),
+        sent_at: sent_at(of),
+    }
+}
+
+/// The save that keeps `message`, and nothing else.
+fn sending(message: &Message) -> MailChanges {
+    MailChanges {
+        sent: Some(NewMessage {
+            book: MailBook {
+                mark: mark(),
+                last: message.id.number(),
+            },
+            message: message.clone(),
+        }),
+        mailboxes: Vec::new(),
+    }
+}
+
+async fn keep(store: &impl MailStore, messages: &[&Message]) {
+    for message in messages {
+        let kept = store.save(&sending(message)).await;
+        kept.expect("a message is kept");
+    }
+}
+
+fn entry(of: &Message, read: Read, wants: Wants) -> Entry {
+    Entry {
+        message: of.id.clone(),
+        safehouse: of.safehouse.clone(),
+        from: of.from.clone(),
+        position: of.id.number().get(),
+        read,
+        wants,
+    }
+}
+
+fn all_of(of: &str) -> ListFilter {
+    ListFilter {
+        of: address(of),
+        among: Among::All,
+        most: 10,
+    }
+}
+
+async fn listed(store: &impl MailStore, filter: &ListFilter) -> Vec<SafehouseId> {
+    let listed = store.list(filter).await.expect("the store lists");
+    listed.into_iter().map(|it| it.id).collect()
+}
+
+async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+
+    assert_eq!(store.book().await, Ok(None), "it has no book");
+    assert_eq!(store.message(&message_id(1)).await, Ok(None));
+    assert_eq!(store.safehouse(&safehouse_id(1)).await, Ok(None));
+    assert_eq!(store.sent_with(&address(ME), &request(1)).await, Ok(None));
+    assert_eq!(
+        store.mailbox(&address(ME)).await,
+        Ok(Mailbox::empty(address(ME))),
+        "an address with nothing kept has an empty mailbox"
+    );
+    assert_eq!(listed(store, &all_of(ME)).await, []);
+}
+
+async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let options = Options::new(&["release/0.19", "main"]).expect("options");
+    let first = Message {
+        kind: Kind::Question {
+            options: Some(options),
+        },
+        ..message(1, API, ME, None)
+    };
+    let kinds = [
+        Kind::Answer,
+        Kind::Question { options: None },
+        Kind::Escalation,
+    ];
+    let mut messages = vec![first];
+    for (kind, of) in kinds.into_iter().zip(2..) {
+        messages.push(Message {
+            kind,
+            body: Body::default(),
+            ..message(of, ME, API, Some(&messages[0]))
+        });
+    }
+    keep(store, &messages.iter().collect::<Vec<_>>()).await;
+
+    for message in &messages {
+        assert_eq!(
+            store.message(&message.id).await,
+            Ok(Some(message.clone())),
+            "a message is read as it was kept"
+        );
+    }
+    let book = store.book().await.expect("the store has a book");
+    let last = MailBook {
+        mark: mark(),
+        last: number(4),
+    };
+    assert_eq!(book, Some(last), "the book has the last number");
+}
+
+async fn a_safehouse_grows_in_the_order_in_which_its_messages_are_kept<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, MAIN, None);
+    let other = message(2, API, ME, None);
+    let second = message(3, MAIN, API, Some(&first));
+    let third = message(12, API, MAIN, Some(&second));
+    keep(store, &[&first, &other, &second, &third]).await;
+
+    let safehouse = store.safehouse(&first.safehouse).await;
+
+    let safehouse = safehouse.expect("the store reads it").expect("it was kept");
+    assert_eq!(
+        safehouse.messages().collect::<Vec<_>>(),
+        [&first, &second, &third],
+        "the messages of one safehouse are read in the order in which they were kept"
+    );
+}
+
+async fn a_request_is_found_by_its_sender_alone<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let mine = message(1, ME, API, None);
+    let theirs = Message {
+        request: mine.request.clone(),
+        ..message(2, API, ME, None)
+    };
+    keep(store, &[&mine, &theirs]).await;
+
+    let found = async |from: &str, of: &RequestId| {
+        let found = store.sent_with(&address(from), of).await;
+        found.expect("the store looks").map(|it| it.id)
+    };
+    assert_eq!(found(ME, &mine.request).await, Some(mine.id.clone()));
+    assert_eq!(found(API, &mine.request).await, Some(theirs.id.clone()));
+    assert_eq!(found(MAIN, &mine.request).await, None);
+    assert_eq!(found(ME, &request(2)).await, None);
+}
+
+async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let (one, two) = (message(1, API, ME, None), message(2, MAIN, ME, None));
+    let mailbox = |of: &str, entries: Vec<Entry>, checks: Vec<Handed>| {
+        Mailbox::kept(address(of), entries, checks).expect("a mailbox")
+    };
+    let mine = mailbox(
+        ME,
+        vec![
+            entry(&one, Read::Unread, Wants::Action),
+            entry(&two, Read::Read, Wants::AnAnswer),
+        ],
+        vec![Handed {
+            request: request(7),
+            messages: vec![two.id.clone()],
+        }],
+    );
+    let of_api = mailbox(
+        API,
+        vec![entry(&one, Read::Unread, Wants::Nothing)],
+        Vec::new(),
+    );
+    let save = async |mailboxes: Vec<Mailbox>| {
+        let changes = MailChanges {
+            sent: None,
+            mailboxes,
+        };
+        store.save(&changes).await.expect("the mailboxes are kept");
+    };
+
+    save(vec![mine.clone(), of_api.clone()]).await;
+    assert_eq!(store.mailbox(&address(ME)).await, Ok(mine));
+    assert_eq!(store.mailbox(&address(API)).await, Ok(of_api.clone()));
+
+    let read = Mailbox::empty(address(ME));
+    save(vec![read.clone()]).await;
+    assert_eq!(
+        store.mailbox(&address(ME)).await,
+        Ok(read),
+        "a mailbox is replaced whole"
+    );
+    assert_eq!(store.mailbox(&address(API)).await, Ok(of_api));
+    assert_eq!(store.book().await, Ok(None), "no message was kept");
+}
+
+async fn a_save_is_kept_whole_or_not_at_all<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(5, API, ME, None);
+    let with_mailbox = |message: &Message| {
+        let entries = vec![entry(message, Read::Unread, Wants::Nothing)];
+        MailChanges {
+            mailboxes: vec![Mailbox::kept(address(ME), entries, Vec::new()).expect("a mailbox")],
+            ..sending(message)
+        }
+    };
+    let both = with_mailbox(&first);
+    store.save(&both).await.expect("both are kept");
+    assert_eq!(
+        store.message(&first.id).await,
+        Ok(Some(first.clone())),
+        "the message is kept with the mailbox"
+    );
+    assert_eq!(
+        store.mailbox(&address(ME)).await,
+        Ok(both.mailboxes[0].clone())
+    );
+
+    // The book never goes back, so neither number is given to a message again.
+    for used in [5, 4] {
+        let again = Message {
+            request: request(99),
+            ..message(used, MAIN, ME, None)
+        };
+        let refused = store.save(&with_mailbox(&again)).await;
+
+        assert!(refused.is_err(), "a number that was used is refused");
+        assert_eq!(
+            store.mailbox(&address(ME)).await,
+            Ok(both.mailboxes[0].clone()),
+            "nothing of a save that failed is kept"
+        );
+        assert_eq!(store.message(&first.id).await, Ok(Some(first.clone())));
+        assert_eq!(
+            store.sent_with(&address(MAIN), &request(99)).await,
+            Ok(None)
+        );
+    }
+    let book = store.book().await.expect("the store has a book");
+    assert_eq!(book.map(|it| it.last), Some(number(5)));
+}
+
+async fn a_list_has_the_newest_message_first<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, ME, None);
+    let second = message(2, MAIN, ME, None);
+    let third = message(3, ME, MAIN, Some(&first));
+    keep(store, &[&first, &second, &third]).await;
+
+    let listed = store.list(&all_of(ME)).await.expect("the store lists");
+
+    let safehouse = |of: &Message, with: &[&str], messages, last: &Message| KeptSafehouse {
+        id: of.safehouse.clone(),
+        subject: of.subject.clone(),
+        with: with.iter().map(|it| address(it)).collect(),
+        messages,
+        last_at: last.sent_at,
+    };
+    assert_eq!(
+        listed,
+        [
+            safehouse(&first, &[API, MAIN, ME], 2, &third),
+            safehouse(&second, &[MAIN, ME], 1, &second),
+        ],
+        "each has the subject of its first message, everybody in it, and the time of its last"
+    );
+}
+
+async fn a_list_has_what_its_filter_lets_through<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, ME, None);
+    let second = message(2, API, MAIN, None);
+    let third = message(3, ME, API, None);
+    keep(store, &[&first, &second, &third]).await;
+
+    let ids = |messages: &[&Message]| -> Vec<SafehouseId> {
+        messages.iter().map(|it| it.safehouse.clone()).collect()
+    };
+    let among = |messages: &[&Message], of: &str| ListFilter {
+        among: Among::Only(ids(messages).into_iter().collect::<BTreeSet<_>>()),
+        ..all_of(of)
+    };
+    assert_eq!(
+        listed(store, &all_of(API)).await,
+        ids(&[&third, &second, &first]),
+        "both what an address sent and what it received"
+    );
+    assert_eq!(listed(store, &all_of(ME)).await, ids(&[&third, &first]));
+    assert_eq!(listed(store, &all_of("claude@kp/other")).await, []);
+    assert_eq!(
+        listed(store, &among(&[&first, &second], ME)).await,
+        ids(&[&first]),
+        "those that are named and that the address is in"
+    );
+    assert_eq!(listed(store, &among(&[], ME)).await, []);
+    let two = ListFilter {
+        most: 2,
+        ..all_of(API)
+    };
+    assert_eq!(listed(store, &two).await, ids(&[&third, &second]));
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_walkie_talkie::MemoryMailStore;
+
+    use super::*;
+
+    struct InMemory(MemoryMailStore);
+
+    impl StoreUnderTest for InMemory {
+        type Store = MemoryMailStore;
+
+        async fn new() -> Self {
+            Self(MemoryMailStore::new())
+        }
+
+        fn store(&self) -> &MemoryMailStore {
+            &self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn the_store_in_memory_passes() {
+        check::<InMemory>().await;
+    }
+}

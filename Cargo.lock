@@ -6180,6 +6180,7 @@ dependencies = [
  "komrade_fleet",
  "komrade_review",
  "komrade_session",
+ "komrade_walkie_talkie",
  "komrade_workspaces",
 ]
 
@@ -6198,6 +6199,8 @@ dependencies = [
  "komrade_session",
  "komrade_session_conformance",
  "komrade_session_files",
+ "komrade_walkie_talkie",
+ "komrade_walkie_talkie_conformance",
  "komrade_workspaces",
  "komrade_workspaces_conformance",
  "rustix 1.1.6",
@@ -6357,6 +6360,7 @@ dependencies = [
  "komrade_session",
  "komrade_sessions_api",
  "komrade_sessions_server",
+ "komrade_walkie_talkie",
  "komrade_workspaces",
  "komrade_workspaces_server",
  "tokio",
@@ -6883,6 +6887,28 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.17",
  "tracing",
+]
+
+[[package]]
+name = "komrade_walkie_talkie"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_walkie_talkie",
+ "strsim",
+ "thiserror 2.0.17",
+ "tokio",
+]
+
+[[package]]
+name = "komrade_walkie_talkie_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_walkie_talkie",
+ "tokio",
 ]
 
 [[package]]
