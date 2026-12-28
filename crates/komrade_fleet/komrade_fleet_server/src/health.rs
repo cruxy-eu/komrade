@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use komrade_control_api::{Revision, RunId, Snapshot};
-use komrade_control_server::{SubjectPublisher, SubjectServer, SubjectSnapshotResult};
+use komrade_control_api::{Actor, Revision, RunId, Snapshot};
+use komrade_control_server::{MayFollow, SubjectPublisher, SubjectServer, SubjectSnapshotResult};
 use komrade_fleet::{DaemonHealth, Health};
 use komrade_fleet_api::{self as api, Daemon, ThisDaemon};
 
@@ -63,6 +63,10 @@ impl HealthServer {
 
 impl SubjectServer for HealthServer {
     type Subject = Daemon;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
 
     async fn snapshot(&self, _: &ThisDaemon) -> SubjectSnapshotResult<api::Health> {
         let last = self.last();

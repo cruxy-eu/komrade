@@ -1728,6 +1728,10 @@ struct Listing {
 impl SubjectServer for Listing {
     type Subject = WorktreeFiles;
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(&self, _: &FilesIn) -> exn::Result<Snapshot<FileList>, SubjectSnapshotError> {
         match self.was_asked.swap(true, Ordering::SeqCst) {
             false => Err(SubjectSnapshotError::NotKnown.into()),
@@ -1809,6 +1813,10 @@ impl FeatureServer for Keeping {
 
 impl SubjectServer for Keeping {
     type Subject = WorkspaceLayouts;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
 
     async fn snapshot(
         &self,

@@ -360,6 +360,10 @@ pub struct ReviewInboxes {
 impl SubjectServer for ReviewInboxes {
     type Subject = api::CountedInbox;
 
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
     async fn snapshot(
         &self,
         name: &InboxName,
@@ -452,6 +456,10 @@ impl FeatureServer for ReviewServer {
 
 impl SubjectServer for ReviewServer {
     type Subject = api::Change;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
 
     async fn snapshot(
         &self,

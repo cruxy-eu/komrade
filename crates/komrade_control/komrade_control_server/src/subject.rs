@@ -1,16 +1,17 @@
 //! What a feature gives the control server to serve the streams of one kind of subject.
 
-use komrade_control_api::{Snapshot, Subject};
+use komrade_control_api::{Actor, Snapshot, Subject};
 
-use crate::{SubjectPublisher, SubjectSnapshotError};
+use crate::{MayFollow, SubjectPublisher, SubjectSnapshotError};
 
 /// The live state of a subject, or why a feature gives none.
 pub type SubjectSnapshotResult<S> = exn::Result<Snapshot<S>, SubjectSnapshotError>;
 
-/// The three things a feature gives the control server to serve the stream of every subject of one kind.
+/// The four things a feature gives the control server to serve the stream of every subject of one kind.
 ///
 /// | The feature gives | The control server does with it |
 /// |---|---|
+/// | [`may_follow`](Self::may_follow) | It asks before it opens a stream, and refuses one that is not for who asks. |
 /// | [`publisher`](Self::publisher) and [`snapshot`](Self::snapshot) | For each follower of a subject: it follows the publisher for that subject, takes the snapshot after that so no change falls between the two, sends both, keeps the backlog, and sends a resync when it overflows. |
 /// | [`followers_changed`](Self::followers_changed) | It counts the streams of each subject, and says so whenever a count changes. |
 ///
@@ -21,6 +22,9 @@ pub type SubjectSnapshotResult<S> = exn::Result<Snapshot<S>, SubjectSnapshotErro
 pub trait SubjectServer: Send + Sync + 'static {
     /// The kind of subject, as the types that travel for it.
     type Subject: Subject;
+
+    /// Whether the subjects of the kind are for `actor`. Every kind says so itself, so that none forgets to.
+    fn may_follow(&self, actor: &Actor) -> MayFollow;
 
     /// The whole live state of `subject` now, with the revision of the last change of that subject that it holds,
     /// and the run of the daemon.
