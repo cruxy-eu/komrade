@@ -1,0 +1,251 @@
+//! The version of an archive: an earlier one is copied and brought up to date, and a later one is left as it is.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use komrade_archive_sqlite::{OpenArchiveError, SqliteArchive};
+use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
+use tempfile::TempDir;
+use turso::{Builder, Connection};
+
+/// The version that a later komrade gives an archive.
+const LATER: i64 = 1000;
+
+/// The database of review as komrade v0.1.0 wrote it, statement by statement: its two tables, what a forge last said,
+/// and the marks of a change. Its documents are those that the tests of v0.1.0 fix.
+const V0_1_0: [&str; 4] = [
+    "CREATE TABLE IF NOT EXISTS review_known_pull_requests (
+    host TEXT PRIMARY KEY,
+    root TEXT NOT NULL
+)",
+    "CREATE TABLE IF NOT EXISTS review_change_marks (
+    repository TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY (repository, branch)
+)",
+    r#"INSERT INTO review_known_pull_requests (host, root) VALUES ('example.com', '{"status":{"kind":"current","at":"2026-11-30T09:02:00Z"},"pull_requests":[{"repository":"example.com/acme/widgets","number":104,"title":"Add the login form","author":"me","draft":true,"head":"feature/login","head_commit":"1111111111111111111111111111111111111111","base":"main","from_fork":false,"checks":{"passed":3,"failed":1,"running":2},"updated_at":"2026-11-30T08:30:00Z","url":"https://example.com/acme/widgets/pull/104","concern":"opened-by-me","fetch":{"address":"https://example.com/acme/widgets.git","head_ref":"refs/pull/104/head"},"stack":{"id":"stack-7","position":2,"size":3}}]}')"#,
+    r#"INSERT INTO review_change_marks (repository, branch, root) VALUES ('example.com/acme/widgets', 'feature/login', '{"read":"1111111111111111111111111111111111111111","gone_since":null}')"#,
+];
+
+/// Where a daemon has its archive.
+struct Data {
+    directory: TempDir,
+}
+
+impl Data {
+    fn new() -> Self {
+        Self {
+            directory: tempfile::tempdir().expect("a temporary directory"),
+        }
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    /// Opens the archive as the daemon does.
+    async fn open(&self) -> Result<SqliteArchive, OpenArchiveError> {
+        SqliteArchive::open_moving(
+            self.file("archive.db"),
+            self.file("workspace.db"),
+            self.file("backups"),
+        )
+        .await
+    }
+
+    /// Writes `statements` to a database, and leaves its files here under `name` as a daemon that was killed does:
+    /// what was written is in the log alone.
+    async fn left_behind(&self, name: &str, statements: &[&str]) {
+        let writing = tempfile::tempdir().expect("a temporary directory");
+        let written = writing.path().join("written.db");
+        let connection = connect(&written).await;
+        write(&connection, statements).await;
+        for suffix in ["", "-wal"] {
+            std::fs::copy(
+                format!("{}{suffix}", written.display()),
+                self.file(&format!("{name}{suffix}")),
+            )
+            .expect("the file is copied while the database is open");
+        }
+        let log = std::fs::metadata(self.file(&format!("{name}-wal"))).expect("a log");
+        assert!(log.len() > 0, "the log holds what was written");
+    }
+
+    /// Every file here, with what is in it.
+    fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        std::fs::read_dir(self.directory.path())
+            .expect("the directory")
+            .map(|entry| entry.expect("an entry").path())
+            .filter(|path| path.is_file())
+            .map(|path| (path.clone(), std::fs::read(&path).expect("a file")))
+            .collect()
+    }
+
+    fn copies(&self) -> Vec<PathBuf> {
+        match std::fs::read_dir(self.file("backups")) {
+            Ok(entries) => entries
+                .map(|entry| entry.expect("an entry").path())
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+async fn connect(database: &Path) -> Connection {
+    Builder::new_local(database.to_str().expect("a path"))
+        .build()
+        .await
+        .expect("a database")
+        .connect()
+        .expect("a connection")
+}
+
+async fn write(connection: &Connection, statements: &[&str]) {
+    for statement in statements {
+        connection.execute(statement, ()).await.expect("written");
+    }
+}
+
+async fn number(database: &Path, query: &str) -> i64 {
+    let connection = connect(database).await;
+    let mut rows = connection.query(query, ()).await.expect("an answer");
+    let row = rows.next().await.expect("a row").expect("a row");
+    row.get(0).expect("a number")
+}
+
+async fn version(database: &Path) -> i64 {
+    number(database, "PRAGMA user_version").await
+}
+
+/// That `archive` holds what [`V0_1_0`] wrote.
+async fn assert_holds_what_v0_1_0_wrote(archive: &SqliteArchive) {
+    let known = archive.known_pull_requests().load().await.expect("loaded");
+    let marks = archive.change_marks().load().await.expect("loaded");
+    let titles: Vec<&str> = known
+        .iter()
+        .flat_map(|known| known.pull_requests())
+        .map(|pull_request| pull_request.title.as_str())
+        .collect();
+    let marked: Vec<String> = marks
+        .iter()
+        .map(|marks| marks.change().branch.to_string())
+        .collect();
+    assert_eq!(titles, ["Add the login form"]);
+    assert_eq!(marked, ["feature/login"]);
+}
+
+#[tokio::test]
+async fn an_archive_of_v0_1_0_is_copied_and_brought_up_to_date_with_what_was_in_its_log() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+    drop(archive);
+    assert!(version(&data.file("archive.db")).await > 0);
+    let copy = data.file("backups/archive-schema-0.db");
+    assert_eq!(data.copies(), std::slice::from_ref(&copy));
+    assert_eq!(version(&copy).await, 0);
+    let rows = "SELECT count(*) FROM review_change_marks";
+    assert_eq!(number(&copy, rows).await, 1);
+}
+
+#[tokio::test]
+async fn a_copy_that_is_put_back_by_hand_is_the_archive_again() {
+    let data = Data::new();
+    data.left_behind("workspace.db", &V0_1_0).await;
+    drop(data.open().await.expect("the archive opens"));
+    for file in ["archive.db", "archive.db-wal"] {
+        std::fs::remove_file(data.file(file)).expect("removed");
+    }
+
+    std::fs::copy(
+        data.file("backups/archive-schema-0.db"),
+        data.file("archive.db"),
+    )
+    .expect("put back");
+
+    let archive = data.open().await.expect("the archive opens");
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+}
+
+#[tokio::test]
+async fn a_new_archive_and_one_that_is_up_to_date_are_not_copied() {
+    let data = Data::new();
+    for _ in 0..2 {
+        drop(data.open().await.expect("the archive opens"));
+    }
+
+    assert!(version(&data.file("archive.db")).await > 0);
+    assert_eq!(data.copies(), Vec::<PathBuf>::new());
+}
+
+#[tokio::test]
+async fn an_archive_of_a_later_komrade_is_refused_and_not_touched() {
+    let later = format!("PRAGMA user_version = {LATER}");
+    let in_its_log = Data::new();
+    in_its_log
+        .left_behind("archive.db", &[V0_1_0[0], &later])
+        .await;
+    let in_its_log_past_our_version = Data::new();
+    drop(in_its_log_past_our_version.open().await.expect("it opens"));
+    let database = in_its_log_past_our_version.file("archive.db");
+    write(&connect(&database).await, &[&later]).await;
+    let in_its_file = Data::new();
+    {
+        let connection = connect(&in_its_file.file("archive.db")).await;
+        write(&connection, &[V0_1_0[0], &later]).await;
+        let mut rows = connection
+            .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+            .await
+            .expect("a checkpoint");
+        while rows.next().await.expect("a row").is_some() {}
+    }
+
+    for data in [in_its_log, in_its_log_past_our_version, in_its_file] {
+        let before = data.files();
+
+        let refused = data.open().await.err().expect("it is refused");
+
+        assert!(
+            matches!(&refused, OpenArchiveError::Newer { version: LATER, .. }),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("newer komrade"), "{refused}");
+        assert_eq!(data.files(), before);
+        assert_eq!(data.copies(), Vec::<PathBuf>::new());
+    }
+}
+
+#[tokio::test]
+async fn an_archive_that_cannot_be_copied_is_not_changed() {
+    let data = Data::new();
+    data.left_behind("archive.db", &V0_1_0).await;
+    std::fs::write(data.file("backups"), "a file where the copies would be").expect("written");
+    let before = data.files();
+
+    let refused = data.open().await.err().expect("it is not opened");
+
+    assert!(
+        matches!(&refused, OpenArchiveError::NotCopied { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(data.files(), before);
+}
+
+#[tokio::test]
+async fn a_copy_that_a_killed_daemon_left_half_made_is_made_again() {
+    let data = Data::new();
+    data.left_behind("archive.db", &V0_1_0).await;
+    std::fs::create_dir(data.file("backups")).expect("made");
+    for half in ["archive.db.copying", "archive.db.copying-wal"] {
+        std::fs::write(data.file("backups").join(half), "half a copy").expect("written");
+    }
+
+    let archive = data.open().await.expect("the archive opens");
+
+    assert_holds_what_v0_1_0_wrote(&archive).await;
+    assert_eq!(data.copies(), [data.file("backups/archive-schema-0.db")]);
+}

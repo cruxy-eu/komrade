@@ -407,7 +407,7 @@ See [the archive context](#the-archive-context).
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_archive` | The [archive context](#the-archive-context): one trait that requires the stores trait of every feature that keeps something in a daemon's database: review, workspaces, the Walkie Talkie, orchestration, Komrades and the fleet. It holds no store, no logic and no implementation: it is the one place that says what a komrade keeps. | `komrade_review`, `komrade_workspaces`, `komrade_walkie_talkie`, `komrade_orchestration`, `komrade_komrades`, `komrade_fleet` |
-| `komrade_archive_sqlite` | The stores of a daemon in one SQLite database, `archive.db`, at the path it is handed. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. Its `SqliteArchive` is the archive context over that database. It moves the database a daemon kept before the archive had its name, `workspace.db`, to `archive.db` once. It passes the conformance check of each feature in its tests. This crate does IO. | `komrade_archive`, `komrade_review`, `komrade_workspaces`, `komrade_walkie_talkie`, `komrade_orchestration`, `komrade_komrades`, `komrade_fleet`, `komrade_kernel` |
+| `komrade_archive_sqlite` | The stores of a daemon in one SQLite database, `archive.db`, at the path it is handed. It implements the store contracts of each feature, one aggregate root at a time, and the tables of one feature know nothing of another's. Its `SqliteArchive` is the archive context over that database. It moves the database a daemon kept before the archive had its name, `workspace.db`, to `archive.db` once. It holds the steps from each [version of the archive](../domains/reviewing.md#the-version-of-the-archive) to the next, and copies an archive before it takes one. It passes the conformance check of each feature in its tests. This crate does IO. | `komrade_archive`, `komrade_review`, `komrade_workspaces`, `komrade_walkie_talkie`, `komrade_orchestration`, `komrade_komrades`, `komrade_fleet`, `komrade_kernel` |
 
 The journal is not in the archive: its entries are files, where `jq` and scripts find them.
 
@@ -462,7 +462,7 @@ None is rewritten: `komrade_session` and `komrade_machine`, which [step A4b](../
 | `komrade_github` | GitHub: the one crate where GitHub lives in komrade, asked over its GraphQL API with the token that `gh` hands out. This crate does IO. It also says what has a number in some repositories. | — |
 | `komrade_pty` | A terminal runtime as a contract: `PtyBackend`, `Pty`, `PtyName`, with typing a line into a session once its shell reads, and attaching to a session as a stream of bytes, `PtyStream`. This crate does IO. | — |
 | `komrade_tmux` | tmux behind that contract: the commands, `TmuxPtyBackend`, windows. A stream is `tmux attach` in a PTY of its own, `TmuxStream`, and tmux itself holds which of its clients are streams. This crate does IO. | `komrade_pty` |
-| `komrade_dirs` | komrade's directories, and the database of the archive, `archive.db`, with where it was before, `workspace.db`. It comes to name the journal, the homes of Komrades and the root of workspaces. This crate does IO. | — |
+| `komrade_dirs` | komrade's directories, and the database of the archive, `archive.db`, with its copies in `backups` and where it was before, `workspace.db`. It comes to name the journal, the homes of Komrades and the root of workspaces. This crate does IO. | — |
 | `komrade_logging` | The setup of logging. This crate does IO. | — |
 
 ### Applications
@@ -709,7 +709,7 @@ The crates that do IO are async, and run on Tokio.
 | `komrade_control_server` | HTTP and WebSocket, on the listener it is handed. |
 | `komrade_control_client` | HTTP and WebSocket, over a Unix socket. |
 | `komrade_review_server` | One task, its channels and the system clock. |
-| `komrade_archive_sqlite` | One database file. |
+| `komrade_archive_sqlite` | One database file, and the copies of it. |
 | `komrade_events` | None outside its process: the bus in memory awaits its own channels. |
 | `komrade_review_client` | Nothing of its own: it calls `komrade_control_client`. |
 | `komrade_review_github` | GitHub through `komrade_github`. No timer. |

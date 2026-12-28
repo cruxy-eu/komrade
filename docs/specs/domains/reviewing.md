@@ -317,6 +317,32 @@ They were kept in the archive of the daemon I review on, the one the app talks t
 - **An agent on another machine hears of a review as a message of the Walkie Talkie**, which is handed over until it has arrived.
 - **Nothing copies an archive between machines.**
 
+### The version of the archive
+
+`archive.db` says which version its tables have, in the `user_version` of SQLite.
+An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-releases) wrote, or a build before versions.
+
+- **A daemon brings an earlier archive up to date in steps, one for each version.**
+  A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
+  A step never changes once a release has it.
+- **The archive is copied before a step changes it.**
+  The copy is `backups/archive-schema-<version>.db` in komrade's data directory: one file, which also holds what was only in the log that SQLite keeps next to the database.
+  Without a copy nothing is changed, and the daemon does not start, and says why.
+- *Assumed*: **there is one copy for each version that an archive was brought from, and komrade removes none.**
+  A step that is tried again replaces the copy of its own version, so a daemon that starts over and over does not fill the disk.
+- **An archive of a later komrade is refused, and never touched.**
+  The daemon does not start, and says which version it found and which it knows.
+
+To put a copy back:
+
+1. Stop the daemon.
+2. Remove `archive.db` and `archive.db-wal`.
+   The log has to go too, or it is read as if it belonged to the copy.
+3. Copy `backups/archive-schema-<version>.db` to `archive.db`.
+4. Start a komrade of that version. A later one brings the archive up to date again.
+
+`v0.1.0` reads `workspace.db` instead: copy `archive-schema-0.db` there, and remove `workspace.db-wal`.
+
 ## Aggregates
 
 The rule for all of them is in [changes](changes.md#aggregates): a store works on an aggregate root, and on nothing inside one.

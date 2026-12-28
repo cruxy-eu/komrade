@@ -5,12 +5,6 @@ use turso::Database;
 
 use crate::kept_directory::{self, LeftOut};
 
-/// The table of this store: the document of the directory, in the one row whose `id` is [`ROW`].
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fleet_directory (
-    id INTEGER PRIMARY KEY,
-    root TEXT NOT NULL
-)";
-
 /// The `id` of the row that holds the directory: a daemon holds one copy of it.
 const ROW: i64 = 1;
 

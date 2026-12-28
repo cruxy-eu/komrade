@@ -398,13 +398,14 @@ Depends on: A5.
 
 Two pieces of work follow A6, in this order, and both come before [B1](#b1-hooks-and-status).
 
-1. `archive.db` gets a schema version, and a daemon makes a backup of it before it migrates it.
+1. `archive.db` gets [a schema version](domains/reviewing.md#the-version-of-the-archive), and a daemon makes a backup of it before it migrates it.
+   This is built.
 2. The sessions are kept in the archive, in SQLite, instead of in a file for each.
    What the files hold is imported once.
 
 **Only what a release wrote is kept readable.**
 What a build of `main` wrote in between may change its form, with no reader of the old one and no migration.
-Until the first of the two is there, what [`v0.1.0`](#a0-releases) wrote gets new tables or optional fields only: its database of review, which is `archive.db` now.
+What [`v0.1.0`](#a0-releases) wrote is its database of review, which is `archive.db` now, and an archive with no version.
 
 ### The main screen
 

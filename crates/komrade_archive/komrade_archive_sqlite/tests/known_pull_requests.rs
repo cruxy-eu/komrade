@@ -258,7 +258,7 @@ async fn the_database_of_before_the_archive_is_moved_to_it_once() {
             .expect("the root is saved");
     }
 
-    let moved = SqliteArchive::open_moving(&database, &former)
+    let moved = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 
@@ -282,7 +282,7 @@ async fn an_archive_that_is_there_is_not_replaced_by_the_database_of_before_it()
             .expect("the root is saved");
     }
 
-    let opened = SqliteArchive::open_moving(&database, &former)
+    let opened = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 
@@ -322,7 +322,7 @@ async fn what_the_log_of_the_database_of_before_held_is_moved_with_it() {
     let former = former_with_its_log_holding(directory.path(), &said).await;
     let database = directory.path().join("archive.db");
 
-    let moved = SqliteArchive::open_moving(&database, &former)
+    let moved = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 
@@ -342,7 +342,7 @@ async fn a_move_that_was_cut_off_is_finished_by_the_next_opening() {
     )
     .expect("the log alone is moved");
 
-    let moved = SqliteArchive::open_moving(&database, &former)
+    let moved = SqliteArchive::open_moving(&database, &former, directory.path().join("backups"))
         .await
         .expect("the archive opens");
 

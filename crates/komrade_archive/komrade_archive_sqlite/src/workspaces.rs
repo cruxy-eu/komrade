@@ -10,21 +10,6 @@ use turso::{Database, Row};
 
 use crate::kept_workspace;
 
-/// The table of this store: the document of each workspace under its address, and none where one was removed.
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces (
-    address TEXT PRIMARY KEY,
-    project TEXT NOT NULL,
-    root TEXT
-)";
-
-/// The directory of each workspace that was forgotten and stayed on the disk. A row counts only while the one of its
-/// address in `workspaces` holds nothing.
-pub(crate) const FORGOTTEN_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workspaces_forgotten (
-    address TEXT PRIMARY KEY,
-    project TEXT NOT NULL,
-    directory TEXT NOT NULL
-)";
-
 /// [`WorkspaceStore`] in the database of the archive: one row for each workspace.
 ///
 /// A save replaces its row whole, in one statement. A removed workspace leaves its row with no document, so its
@@ -224,7 +209,7 @@ mod tests {
     use komrade_workspaces::WorkspaceStores;
 
     use super::*;
-    use crate::SqliteArchive;
+    use crate::{SqliteArchive, schema};
 
     #[tokio::test]
     async fn a_row_that_is_no_workspace_is_said_with_its_address_and_holds_up_no_other() {
@@ -287,7 +272,7 @@ mod tests {
                 .expect("a database");
             let connection = before.connect().expect("a connection");
             connection
-                .execute(SCHEMA, ())
+                .execute(schema::WORKSPACES, ())
                 .await
                 .expect("the table is made");
             for (address, root) in [("kp/main", Some(document)), ("kp/old", None)] {
@@ -349,7 +334,7 @@ mod tests {
             .expect("dropped");
         let not_kept = store.forget(&main, Path::new("/git/kp/main")).await;
         connection
-            .execute(FORGOTTEN_SCHEMA, ())
+            .execute(schema::WORKSPACES_FORGOTTEN, ())
             .await
             .expect("made again");
         let after_the_failure = store.load(&kp).await.expect("loaded");

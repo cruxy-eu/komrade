@@ -205,10 +205,13 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("The daemon cannot listen"))?;
     // An archive that cannot be opened is an error: the daemon does not run with nowhere to keep what it must not
     // lose.
-    let archive =
-        SqliteArchive::open_moving(dirs.archive_database(), dirs.former_workspace_database())
-            .await
-            .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
+    let archive = SqliteArchive::open_moving(
+        dirs.archive_database(),
+        dirs.former_workspace_database(),
+        dirs.archive_backups(),
+    )
+    .await
+    .or_raise(|| CmdError::failed("The archive cannot be opened"))?;
     let fleet = FleetParts::new(
         archive.clone(),
         MeshPairing::new(mesh.clone()),

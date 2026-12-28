@@ -131,6 +131,11 @@ impl KomradeDirs {
         self.data.join("archive.db")
     }
 
+    /// The copies of the archive, each of before a new komrade changed its tables.
+    pub fn archive_backups(&self) -> PathBuf {
+        self.data.join("backups")
+    }
+
     /// Where the archive was kept before it had its name, as `workspace.db`: a daemon moves it to
     /// [`archive_database`](Self::archive_database) once.
     pub fn former_workspace_database(&self) -> PathBuf {
@@ -195,6 +200,7 @@ mod tests {
         assert_eq!(dirs.review_clones(), Path::new("/k/data/review/clones"));
         assert_eq!(dirs.projects(), Path::new("/k/data/projects"));
         assert_eq!(dirs.archive_database(), Path::new("/k/data/archive.db"));
+        assert_eq!(dirs.archive_backups(), Path::new("/k/data/backups"));
         assert_eq!(
             dirs.former_workspace_database(),
             Path::new("/k/data/workspace.db")
