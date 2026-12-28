@@ -165,6 +165,13 @@ pub struct MailMomentOfTurn {
     pub prompt: String,
 }
 
+impl MailMomentOfTurn {
+    /// Whether the turn goes on when the hook hands something over. Before that nobody knows whether it ends.
+    pub fn may_hold_the_turn(&self) -> bool {
+        self.moment == MailMoment::TurnEnd && self.does == MailOfHook::HandOver
+    }
+}
+
 /// A file of the plugin that hands an agent CLI its hooks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginFile {

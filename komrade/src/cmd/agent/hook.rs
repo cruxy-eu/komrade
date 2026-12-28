@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use clap::ValueEnum;
 use komrade_agents::environment::{RUN, SESSION};
-use komrade_agents::{AgentCli, AgentEvent, MailMoment, MailOfHook};
+use komrade_agents::{AgentCli, AgentEvent, MailOfHook};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_session::{AgentReport, AgentRun, Moment};
@@ -59,12 +59,7 @@ pub async fn hook(cli: AgentCliArg, mail: Option<MailOfHookArg>) -> ExitCode {
 }
 
 /// `None` when there is nothing to say.
-async fn say(
-    cli: AgentCli,
-    mail: Option<MailOfHook>,
-    moment: Moment,
-    since: Instant,
-) -> Option<()> {
+async fn say(cli: AgentCli, may: Option<MailOfHook>, moment: Moment, since: Instant) -> Option<()> {
     // It is a copy of the agent, or was moved out of the terminal of the session.
     if std::env::var_os(cli.background_variable()).is_some() {
         return None;
@@ -79,61 +74,114 @@ async fn say(
     });
     let told = told.await.ok()?.ok()?;
     let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
-    let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket.clone());
-    let answered_by = since
-        + match mail {
-            Some(MailOfHook::HandOver) => ANSWERED_WITHIN,
-            Some(MailOfHook::Confirm) | None => DONE_WITHIN,
-        };
-    let hook = process.and_then(|process| {
-        let agent = AgentProcess {
-            run: run.as_str().to_owned(),
-            process,
-        };
-        hook_of_mail(cli, mail, agent, &told, moment)
-    });
-    let event = cli.read_hook(&told);
-    let may_hold_the_turn = hook.as_ref().is_some_and(|hook| {
-        hook.at.moment == MailMoment::TurnEnd && hook.at.does == MailOfHook::HandOver
-    });
-    let report = async |event: Option<AgentEvent>, told_by| {
-        if let Some(event) = event {
-            let report = AgentReport {
-                cli,
-                run,
-                process,
-                moment,
-                conversation: cli.read_conversation(&told),
-                event,
-            };
-            let sent = reports.send_and_tell_until(session, report, told_by);
-            sent.await;
-        }
+    let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket);
+    let called = Called {
+        cli,
+        may,
+        session,
+        run,
+        process,
+        told,
+        moment,
+        since,
+        answered_within: ANSWERED_WITHIN,
     };
-    let mail = async {
-        match hook {
-            Some(hook) => hand_over(hook, socket).await,
-            None => None,
-        }
+    let print = |answer: &str| {
+        let mut out = std::io::stdout().lock();
+        out.write_all(answer.as_bytes())?;
+        out.flush()
     };
-    let handed = match may_hold_the_turn {
-        true => {
-            let report = async |turn| {
-                let event = match turn {
-                    Turn::Held => event.map(AgentEvent::held),
-                    Turn::Ends => event,
-                };
-                report(event, Instant::now() + ANSWERED_WITHIN).await;
-            };
-            mail_then_report(report, mail, answered_by).await
-        }
-        false => side_by_side(report(event, answered_by), mail, answered_by).await,
-    };
-    if let Some((radio, Handed::Mail(printed))) = handed {
-        let said = printed.say(&radio, now().order);
-        let _ = tokio::time::timeout(ANSWERED_WITHIN, said).await;
-    }
+    called.answer(&reports, Asks::from_env().ok(), print).await;
     Some(())
+}
+
+/// A hook that an agent CLI called.
+struct Called {
+    cli: AgentCli,
+    may: Option<MailOfHook>,
+    session: SessionId,
+    run: AgentRun,
+    process: Option<u32>,
+    /// What the agent CLI wrote on its input.
+    told: String,
+    moment: Moment,
+    since: Instant,
+    /// [`ANSWERED_WITHIN`], but for a test, which may run on a machine that is busy.
+    answered_within: Duration,
+}
+
+impl Called {
+    async fn answer(
+        self,
+        reports: &Reports,
+        asks: Option<Asks>,
+        print: impl FnOnce(&str) -> std::io::Result<()>,
+    ) {
+        let Self {
+            cli,
+            may,
+            session,
+            run,
+            process,
+            told,
+            moment,
+            since,
+            answered_within,
+        } = self;
+        let answered_by = since
+            + match may {
+                Some(MailOfHook::HandOver) => answered_within,
+                Some(MailOfHook::Confirm) | None => DONE_WITHIN,
+            };
+        let hook = process.and_then(|process| {
+            let agent = AgentProcess {
+                run: run.as_str().to_owned(),
+                process,
+            };
+            hook_of_mail(cli, may, agent, &told, moment)
+        });
+        let event = cli.read_hook(&told);
+        let may_hold_the_turn = hook.as_ref().is_some_and(|it| it.at.may_hold_the_turn());
+        let report = async |event: Option<AgentEvent>, told_by| {
+            if let Some(event) = event {
+                let report = AgentReport {
+                    cli,
+                    run,
+                    process,
+                    moment,
+                    conversation: cli.read_conversation(&told),
+                    event,
+                };
+                let sent = reports.send_and_tell_until(session, report, told_by);
+                sent.await;
+            }
+        };
+        let mail = async {
+            match (hook, asks) {
+                (Some(hook), Some(asks)) => {
+                    hand_over(hook, reports.socket.clone(), asks, print).await
+                }
+                _ => None,
+            }
+        };
+        let handed = match may_hold_the_turn {
+            true => {
+                let report = async |turn| {
+                    let event = match turn {
+                        Turn::Held => event.map(AgentEvent::held),
+                        Turn::Ends => event,
+                    };
+                    report(event, Instant::now() + answered_within).await;
+                };
+                mail_then_report(report, mail, answered_by).await
+            }
+            false => side_by_side(report(event, answered_by), mail, answered_by).await,
+        };
+        if let Some((radio, Handed::Mail(printed))) = handed {
+            let said = printed.say(&radio, now().order);
+            let _ = tokio::time::timeout(answered_within, said).await;
+        }
+    }
 }
 
 /// The hook that asks for the mail of `agent`. One that was not told what it `may` do with it asks for none: it is of an
@@ -190,18 +238,17 @@ async fn mail_then_report<T>(
 }
 
 /// What was printed, with whom to tell. `None` when nothing was.
-async fn hand_over(hook: Hook, socket: PathBuf) -> Option<(WalkieTalkieClient, Handed)> {
-    let asks = Asks::from_env().ok()?;
+async fn hand_over(
+    hook: Hook,
+    socket: PathBuf,
+    asks: Asks,
+    print: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Option<(WalkieTalkieClient, Handed)> {
     // Whoever shows no token is the user, whose mail is not for an agent.
     if asks == Asks::Me {
         return None;
     }
     let daemon = as_who_asks(Some(socket).into(), asks).await.ok()?;
-    let print = |answer: &str| {
-        let mut out = std::io::stdout().lock();
-        out.write_all(answer.as_bytes())?;
-        out.flush()
-    };
     let radio = daemon.walkie_talkie();
     let handed = hook.hand_over(&radio, print).await?;
     Some((radio, handed))
@@ -212,9 +259,83 @@ mod tests {
     use std::cell::Cell;
 
     use komrade_agents::{AgentState, Speaker};
+    use komrade_sessions_client::{Place, Token};
+    use komrade_walkie_talkie_client::DeliveryError;
     use tokio::sync::Barrier;
 
     use super::*;
+    use crate::cmd::agent::mail::tests::delivery;
+    use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
+    use crate::local_daemon::tests::soon;
+
+    /// What a whole hook at the end of a turn prints and asks the daemon, which has `mail` for the agent or none.
+    async fn ends_its_turn(mail: Option<&str>, active: bool) -> (Option<String>, Vec<String>) {
+        let delivered = mail.map(delivery).ok_or(DeliveryError::NotItsAgent);
+        let daemon = FakeDaemon::with(Answers {
+            session: session_in(Place::Workspace {
+                workspace: "kp/main".parse().unwrap(),
+            }),
+            mail: Some(Mail {
+                delivered,
+                ..Mail::default()
+            }),
+            ..Answers::default()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let socket = daemon.socket().socket.unwrap();
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
+        let called = Called {
+            cli: AgentCli::Claude,
+            may: Some(MailOfHook::HandOver),
+            session: "a1b2c3d4".into(),
+            run: AgentRun::new("one"),
+            process: Some(31),
+            told: format!(
+                r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400",
+                    "stop_hook_active": {active}, "background_tasks": [] }}"#
+            ),
+            moment: now(),
+            since: Instant::now(),
+            answered_within: Duration::from_secs(20),
+        };
+        let mut printed = None;
+        let print = |text: &str| {
+            printed = Some(text.to_owned());
+            Ok(())
+        };
+        let asks = Asks::WithToken(Token::new(TOKEN_OF_THE_SESSION).unwrap());
+        soon(called.answer(&reports, Some(asks), print)).await;
+        (printed, daemon.asked())
+    }
+
+    #[tokio::test]
+    async fn an_agent_with_mail_at_the_end_of_its_turn_is_reported_as_working_and_never_as_done() {
+        let (printed, asked) = ends_its_turn(Some("Since noon."), false).await;
+
+        assert!(printed.unwrap().contains("Since noon."));
+        let [take, report, printed] = &asked[..] else {
+            panic!("{asked:?}");
+        };
+        assert!(take.contains(r#""moment":"turn-end","takes":"mail""#));
+        assert!(
+            report.contains(r#""status":{"state":"working"}"#),
+            "{report}"
+        );
+        assert!(printed.contains(r#""taken":"#), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_is_not_held_is_reported_as_done() {
+        let long = "x".repeat(9_000);
+        for (mail, active) in [(None, false), (Some(&*long), false), (Some("Hi"), true)] {
+            let (printed, asked) = ends_its_turn(mail, active).await;
+
+            assert_eq!(printed, None);
+            assert_eq!(asked.len(), 2, "{asked:?}");
+            let is_done = |it: &String| it.contains(r#""status":{"state":"done"}"#);
+            assert!(asked.iter().any(is_done), "{asked:?}");
+        }
+    }
 
     #[test]
     fn a_hook_of_an_agent_that_an_older_komrade_started_asks_for_no_mail() {

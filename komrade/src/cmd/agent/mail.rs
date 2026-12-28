@@ -82,25 +82,24 @@ impl Hook {
         if take.takes == Takes::Nothing {
             return None;
         }
-        let answer = |text: &str| cli.hook_answer(at.moment, text);
-        match cli.handed_over_text(&handed_over(&delivery)) {
-            HandedOverText::Nothing => None,
-            HandedOverText::TooLong(text) => {
-                print(&answer(&text)?).ok()?;
-                Some(Handed::Note)
-            }
+        let (text, handed) = match cli.handed_over_text(&handed_over(&delivery)) {
+            HandedOverText::Nothing => return None,
+            HandedOverText::TooLong(text) => (text, Handed::Note),
+            HandedOverText::Whole(text) if delivery.messages.is_empty() => (text, Handed::Note),
             HandedOverText::Whole(text) => {
-                print(&answer(&text)?).ok()?;
                 let printed = Printed {
                     agent,
                     taken: order,
                 };
-                Some(match delivery.messages.is_empty() {
-                    true => Handed::Note,
-                    false => Handed::Mail(printed),
-                })
+                (text, Handed::Mail(printed))
             }
+        };
+        // Whatever is printed there makes the agent go on, and a note is not worth a turn.
+        if at.moment == MailMoment::TurnEnd && matches!(handed, Handed::Note) {
+            return None;
         }
+        print(&cli.hook_answer(at.moment, &text)?).ok()?;
+        Some(handed)
     }
 }
 
@@ -122,7 +121,7 @@ fn handed_over(delivery: &Delivery) -> MailHandedOver<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use komrade_agents::ConversationId;
     use komrade_sessions_client::{Place, Token};
     use komrade_walkie_talkie_client::{DeliveryError, Kind, MailText, Message, Timestamp, Writer};
@@ -136,7 +135,7 @@ mod tests {
     const PRINTED: &str =
         r#"login@kp/main: {"agent":{"run":"one","process":31},"taken":9,"order":12}"#;
 
-    fn delivery(body: &str) -> Delivery {
+    pub fn delivery(body: &str) -> Delivery {
         Delivery {
             messages: vec![Message {
                 id: "msg-7f3a9c-813".parse().unwrap(),
@@ -235,6 +234,14 @@ mod tests {
         let (printed, asked) = ends(MailOfHook::Confirm).await;
         assert_eq!((printed, asked.len()), (None, 1));
         assert!(asked[0].contains(r#""takes":"nothing""#), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_message_that_is_too_long_to_print_does_not_hold_a_turn() {
+        let at_the_end = (MailMoment::TurnEnd, MailOfHook::HandOver);
+        let long = "x".repeat(9_000);
+        let (printed, asked) = handed(at_the_end, Ok(delivery(&long)), |_| Ok(())).await;
+        assert_eq!((printed, asked.len()), (None, 1));
     }
 
     #[tokio::test]

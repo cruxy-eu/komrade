@@ -594,12 +594,13 @@ mod tests {
             let input = format!(
                 r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400"{active} }}"#
             );
-            read_mail_moment(&input, MailOfHook::HandOver).map(|it| it.does)
+            let at = read_mail_moment(&input, MailOfHook::HandOver).unwrap();
+            (at.does, at.may_hold_the_turn())
         };
         let held = does(r#", "stop_hook_active": true"#);
-        assert_eq!(held, Some(MailOfHook::Confirm));
+        assert_eq!(held, (MailOfHook::Confirm, false));
         for not_held in [r#", "stop_hook_active": false"#, ""] {
-            assert_eq!(does(not_held), Some(MailOfHook::HandOver), "{not_held}");
+            assert_eq!(does(not_held), (MailOfHook::HandOver, true), "{not_held}");
         }
     }
 
