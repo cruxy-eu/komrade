@@ -326,7 +326,9 @@ They were kept in the archive of the daemon I review on, the one the app talks t
 - **It is locked while it is moved**, so it is safe by itself once `komrade.db` is gone.
 - **A move that was cut off is made again or finished by the next start.**
   The log next to the database is copied first, and then the database is renamed, so `workspace.db` is whole until `archive.db` is.
-  A log that is at `archive.db-wal` with no `archive.db` belongs to nothing, and is removed.
+  While `workspace.db` is there, a log at `archive.db-wal` with no `archive.db` is what a cut-off move left, and is replaced or removed.
+- **A log with neither database is kept.**
+  It may be the last of what I had, so the daemon moves it to `archive.db-wal.without-database`, warns with that name, and starts.
 
 ### The version of the archive
 

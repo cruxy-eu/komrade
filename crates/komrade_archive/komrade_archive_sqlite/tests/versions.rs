@@ -415,6 +415,30 @@ async fn a_log_that_no_archive_has_is_not_read_into_the_database_that_is_moved_t
 }
 
 #[tokio::test]
+async fn a_log_without_any_database_is_moved_aside_and_never_removed() {
+    let data = Data::new();
+    let mut logs = Vec::new();
+    for _ in 0..2 {
+        data.left_behind("archive.db", &V0_1_0).await;
+        std::fs::remove_file(data.file("archive.db")).expect("removed");
+        logs.push(std::fs::read(data.file("archive.db-wal")).expect("the log"));
+
+        let archive = data.open().await.expect("the archive opens");
+
+        let known = archive.known_pull_requests().load().await.expect("loaded");
+        assert!(known.is_empty(), "{known:?}");
+        drop(archive);
+        std::fs::remove_file(data.file("archive.db")).expect("removed");
+    }
+
+    let aside = ["", "-2"].map(|which| {
+        let name = format!("archive.db-wal.without-database{which}");
+        std::fs::read(data.file(&name)).expect("the log is aside")
+    });
+    assert_eq!(aside.as_slice(), logs);
+}
+
+#[tokio::test]
 async fn a_move_that_was_cut_off_before_the_log_was_removed_is_finished() {
     let data = Data::new();
     data.left_behind("workspace.db", &V0_1_0).await;

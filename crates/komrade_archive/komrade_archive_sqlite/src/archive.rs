@@ -92,7 +92,8 @@ impl SqliteArchive {
     /// Opens the archive in the database file at `database`, as `archive.db` in komrade's data directory, and keeps
     /// its copies in the directory `backups` next to it.
     ///
-    /// A file that is not there is made, with its directory, and holds nothing.
+    /// A file that is not there is made, with its directory, and holds nothing. A log that is there without its
+    /// database is moved aside first, to its name with `.without-database`, and never removed.
     /// An archive of an earlier version is brought to the version of this build in steps, each whole or not at all.
     /// Before that it is copied to `archive-schema-<version>.db` in `backups`: one file, which holds all of it. There
     /// is one copy for each version that an archive was brought from, and none is ever removed. A step that is tried
@@ -108,6 +109,7 @@ impl SqliteArchive {
     pub async fn open(database: impl AsRef<Path>) -> Result<Self, OpenArchiveError> {
         let database = database.as_ref();
         make_directory(database)?;
+        former::set_aside_log_without_database(database)?;
         let backups = database.with_file_name("backups");
         Self::open_looked_at(Before::look(schema::STEPS, database, &backups).await?).await
     }
@@ -136,6 +138,7 @@ impl SqliteArchive {
         let before = if former::is_to_be_moved(former, database) {
             former::copy_and_move(schema::STEPS, former, database, backups).await?
         } else {
+            former::set_aside_log_without_database(database)?;
             Before::look(schema::STEPS, database, backups).await?
         };
         Self::open_looked_at(before).await

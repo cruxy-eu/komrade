@@ -14,7 +14,7 @@ use std::sync::Arc;
 use turso::core::{self, IO, LimboError, OpenFlags, SyscallIO};
 
 use crate::OpenArchiveError;
-use crate::migration::{Before, LOG, next_to, sync_directory_of};
+use crate::migration::{Before, LOG, has_a_log, next_to, sync_directory_of};
 use crate::schema::Step;
 
 /// Whether the database at `former` is still to be moved to `database`: it is there, and `database` is not.
@@ -31,6 +31,34 @@ pub(crate) fn is_to_be_moved(former: &Path, database: &Path) -> bool {
         (false, false) => {}
     }
     false
+}
+
+/// Moves a log that is at `database` with no database aside, under a name that says so, and never over another one.
+/// It may be the last of what somebody had, and it would be read into the archive that is made there.
+///
+/// # Errors
+///
+/// [`OpenArchiveError::NotMoved`], about the log.
+pub(crate) fn set_aside_log_without_database(database: &Path) -> Result<(), OpenArchiveError> {
+    if database.exists() || !has_a_log(database) {
+        return Ok(());
+    }
+    let log = next_to(database, LOG);
+    let mut aside = next_to(&log, ".without-database");
+    let mut earlier = 1;
+    while aside.exists() {
+        earlier += 1;
+        aside = next_to(&log, &format!(".without-database-{earlier}"));
+    }
+    fs::rename(&log, &aside)
+        .and_then(|()| sync_directory_of(&aside))
+        .map_err(|error| not_moved(&log, &aside, error.to_string()))?;
+    tracing::warn!(
+        log = %log.display(),
+        aside = %aside.display(),
+        "a log of the archive was there without its database, and was moved aside"
+    );
+    Ok(())
 }
 
 /// Copies the database at `former` to `backups` when `steps` are going to change it, and then moves it and its log to
