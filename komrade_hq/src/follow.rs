@@ -1,6 +1,7 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
-//! the fleet and the stream of each change that the window looks at, send the operations of review, ask the sessions to open one, and ask
-//! the workspaces to adopt a worktree or to add a repository.
+//! the fleet, the stream of each change that the window looks at and the [terminals](crate::attached) that it is
+//! attached to, send the operations of review, ask the sessions to open one, and ask the workspaces to adopt a
+//! worktree or to add a repository.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
@@ -34,6 +35,7 @@ use komrade_workspaces_client::{
 use tokio::sync::mpsc as from_the_window;
 use tokio::task::JoinHandle;
 
+use crate::attached::Attached;
 use crate::hq::{Effect, Input};
 use crate::starting::Starting;
 
@@ -62,6 +64,14 @@ impl FollowConfiguration {
             first_wait: Duration::from_millis(500),
             longest_wait: Duration::from_secs(5),
         }
+    }
+
+    /// How long the app waits between its tries to open a stream, for as long as it takes.
+    pub(crate) fn waits(&self) -> ExponentialBuilder {
+        ExponentialBuilder::default()
+            .with_min_delay(self.first_wait)
+            .with_max_delay(self.longest_wait)
+            .without_max_times()
     }
 }
 
@@ -173,6 +183,7 @@ async fn serve(
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
+    let mut attached = Attached::new(sessions.clone(), configuration.clone(), arrived.clone());
     while let Some(effect) = asked.recv().await {
         match effect {
             Effect::LookAt { changes, unread } => {
@@ -266,6 +277,24 @@ async fn serve(
                         }
                     }
                 });
+            }
+            Effect::Attach {
+                attach,
+                session,
+                size,
+                weight,
+                when_down,
+            } => attached.attach(attach, session, size, weight, when_down),
+            Effect::Resize {
+                attach,
+                size,
+                weight,
+            } => attached.resize(attach, size, weight),
+            Effect::Write { attach, bytes } => attached.write(attach, bytes),
+            Effect::Detach { attach } => attached.detach(attach),
+            Effect::Paste => {
+                // The window reads the clipboard itself.
+                tracing::error!("the tasks that reach review were asked for the clipboard");
             }
             Effect::Copy { .. } => {
                 // The window puts what I copy on the clipboard itself.
@@ -531,10 +560,7 @@ async fn follow_change(
         branch: change.branch.clone(),
         unread: unread(counts),
     };
-    let waits = ExponentialBuilder::default()
-        .with_min_delay(configuration.first_wait)
-        .with_max_delay(configuration.longest_wait)
-        .without_max_times();
+    let waits = configuration.waits();
     let opened = (|| open_change(&review, &name))
         .retry(waits)
         .when(|error: &Exn<SubjectStreamError>| change_refusal(error) == Refusal::Unreachable)
@@ -611,10 +637,7 @@ async fn follow(
         // A window that is gone needs no input.
         let _ = arrived.unbounded_send((input, chrono::Utc::now()));
     };
-    let waits = ExponentialBuilder::default()
-        .with_min_delay(configuration.first_wait)
-        .with_max_delay(configuration.longest_wait)
-        .without_max_times();
+    let waits = configuration.waits();
     let opened = (|| open(&review, counts))
         .retry(waits)
         .notify(|error: &Exn<SubjectStreamError>, _| {
@@ -678,10 +701,7 @@ async fn follow_state<F: Feature, Opening>(
         // A window that is gone needs no input.
         let _ = arrived.unbounded_send((input, chrono::Utc::now()));
     };
-    let waits = ExponentialBuilder::default()
-        .with_min_delay(configuration.first_wait)
-        .with_max_delay(configuration.longest_wait)
-        .without_max_times();
+    let waits = configuration.waits();
     let opened = (|| async {
         let mut stream = open().await?;
         let first = stream.next().await?;

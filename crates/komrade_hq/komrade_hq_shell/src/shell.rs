@@ -1,9 +1,10 @@
 //! The state of one window that no feature owns.
 
-use crate::commands::{Group, Kind, Named, command_for};
+use crate::commands::{Group, KeyLine, Kind, Named, command_for};
 use crate::keymap::Focus;
 use crate::names::ChangeRef;
 use crate::palette::{Done, Offer, Page, Palette, PaletteCommand, PaletteView, Symbol, Then};
+use crate::tabs::{AllTabs, KeysGo, OpenWorkspace, Tab, TabCommand, TabsEvent, TabsView};
 use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 
 /// A moment. Review writes its moments as the same type.
@@ -84,9 +85,20 @@ pub enum SelectedBy {
     Itself,
 }
 
+/// The part of the window that the keys are in, also while something is open over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    /// The list, or its search field.
+    List,
+    /// The main area.
+    Main,
+}
+
 /// Something I did that no feature runs, by a key or a click.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellCommand {
+    /// Do something with the tabs of the main area.
+    Tabs(TabCommand),
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
     /// Open the palette on this page.
@@ -156,6 +168,72 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     .with_keys("⌘R", &["cmd-r"])
     .in_fields_too(),
     Named::new(
+        "Go to its session",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::Tabs(TabCommand::GoToSession),
+        |shell: &Shell| shell.tabs.session().is_some(),
+    )
+    .with_symbol(Symbol::Session)
+    .with_keys("T", &["t"]),
+    Named::new(
+        "Open in my terminal",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::Tabs(TabCommand::OpenInMyTerminal),
+        |shell: &Shell| shell.tabs.session().is_some(),
+    )
+    .with_symbol(Symbol::Session),
+    Named::new(
+        "Leave the session, to the list",
+        Group::GoTo,
+        Kind::Moves,
+        ShellCommand::Tabs(TabCommand::GoToTheList),
+        |_| true,
+    )
+    .with_keys("⌘L", &["cmd-l"])
+    .in_fields_too(),
+    // ⇧⌘] is ⌘} to an app, where ⇧ and ] are }.
+    Named::new(
+        "Next tab",
+        Group::Tabs,
+        Kind::Moves,
+        ShellCommand::Tabs(TabCommand::Next),
+        |shell: &Shell| shell.tabs.has_several(),
+    )
+    .with_keys("⇧⌘]", &["cmd-}", "cmd-shift-]"])
+    .in_fields_too()
+    .repeating(),
+    Named::new(
+        "Previous tab",
+        Group::Tabs,
+        Kind::Moves,
+        ShellCommand::Tabs(TabCommand::Previous),
+        |shell: &Shell| shell.tabs.has_several(),
+    )
+    .with_keys("⇧⌘[", &["cmd-{", "cmd-shift-["])
+    .in_fields_too()
+    .repeating(),
+    Named::new(
+        "Close the tab",
+        Group::Tabs,
+        Kind::Acts,
+        ShellCommand::Tabs(TabCommand::CloseFront),
+        |shell: &Shell| shell.tabs.front().is_some(),
+    )
+    .with_keys("⌘W", &["cmd-w"])
+    .in_fields_too(),
+    Named::new(
+        "Open Changes",
+        Group::Changes,
+        Kind::Often,
+        ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes)),
+        |shell: &Shell| shell.tabs.has_changes(),
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("⇧⌘D", &["cmd-shift-d"])
+    .in_fields_too(),
+    Named::new(
         "Hide or show the list",
         Group::Window,
         Kind::Acts,
@@ -181,6 +259,19 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_keys("?", &["?", "shift-/"]),
 ];
+
+/// The keys that go to a tab by its place, as one line of the list of every key.
+pub const TABS_BY_PLACE: KeyLine = KeyLine {
+    group: Group::Tabs,
+    name: "Tab 1 to 9",
+    caps: "⌘1–9",
+};
+
+/// The place of the tab that `key` goes to.
+fn place_of_the_tab(key: &str) -> Option<usize> {
+    let place = key.strip_prefix("cmd-")?.parse().ok()?;
+    (1..=9).contains(&place).then_some(place)
+}
 
 /// How long after the first of two keys the second one counts as pressed after it.
 pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1200);
@@ -220,6 +311,11 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// I went to a line of the list, which takes the keys out of the main area.
+    WentToTheList,
+    /// The main area is about this from now on, or about nothing: the selection came to another tile, or that one has
+    /// other sessions.
+    Opened(Option<OpenWorkspace>),
     /// A feature opened its dialog, which has the keys until it closes.
     DialogOpened,
     /// The dialog closed.
@@ -248,6 +344,8 @@ pub enum ShellEffect {
     LookAt(Vec<ChangeRef>),
     /// Put `text` on the clipboard.
     Copy { text: String },
+    /// Tell the features whose views the tabs show.
+    Tell(TabsEvent),
 }
 
 /// How one stream stands, and when it last said something.
@@ -267,6 +365,7 @@ pub struct Shell {
     /// Where the keys go back to when that closes.
     beneath: Focus,
     list: Panel,
+    tabs: AllTabs,
     /// The key I pressed last, while it waits for the one after it.
     first_key: Option<FirstKey>,
     inbox: Followed,
@@ -309,6 +408,7 @@ impl Shell {
             over: Over::Nothing,
             beneath: Focus::Commands,
             list: Panel::Shown,
+            tabs: AllTabs::default(),
             first_key: None,
             inbox: OPENING,
             sessions: OPENING,
@@ -349,6 +449,18 @@ impl Shell {
                     .into_iter()
                     .collect()
             }
+            ShellInput::Command(ShellCommand::Tabs(command)) => {
+                if command == TabCommand::GoToTheList {
+                    self.list = Panel::Shown;
+                }
+                let done = self.tabs.run(command);
+                self.tell(done)
+            }
+            ShellInput::Opened(open) => {
+                let done = self.tabs.open(open);
+                self.tell(done)
+            }
+            ShellInput::WentToTheList => self.tell((Vec::new(), KeysGo::ToTheList)),
             ShellInput::Command(ShellCommand::Open(page)) => {
                 self.open(Over::Palette(Palette::on(page, String::new())));
                 Vec::new()
@@ -462,13 +574,7 @@ impl Shell {
                 if focus == Focus::Text {
                     self.list = Panel::Shown;
                 }
-                match self.over {
-                    Over::Nothing => self.focus = focus,
-                    // What is open keeps them until it closes.
-                    Over::Palette(_) | Over::Keys | Over::Factories | Over::Dialog => {
-                        self.beneath = focus;
-                    }
-                }
+                self.put_the_keys(focus);
                 Vec::new()
             }
             ShellInput::Looked(changes) => {
@@ -500,6 +606,34 @@ impl Shell {
                 effects
             }
         }
+    }
+
+    /// Puts the keys at `focus`. What is open over the window keeps them until it closes.
+    fn put_the_keys(&mut self, focus: Focus) {
+        match self.over {
+            Over::Nothing => self.focus = focus,
+            Over::Palette(_) | Over::Keys | Over::Factories | Over::Dialog => self.beneath = focus,
+        }
+    }
+
+    /// Moves the keys as the tabs say, and hands on what they tell the features.
+    fn tell(&mut self, (events, keys): (Vec<TabsEvent>, KeysGo)) -> Vec<ShellEffect> {
+        let before = self.area();
+        let mut events = events;
+        match (keys, before) {
+            (KeysGo::ToTheTab, _) => {
+                self.put_the_keys(match self.tabs.front() {
+                    Some(Tab::Session(_)) => Focus::Session,
+                    Some(Tab::Changes) | None => Focus::Tab,
+                });
+                if before == Area::List {
+                    events.push(TabsEvent::KeysTaken);
+                }
+            }
+            (KeysGo::ToTheList, Area::Main) => self.put_the_keys(Focus::Commands),
+            (KeysGo::ToTheList, Area::List) | (KeysGo::Nowhere, _) => {}
+        }
+        events.into_iter().map(ShellEffect::Tell).collect()
     }
 
     /// Opens `over`, which takes the keys. When something is open already, it takes its place.
@@ -627,7 +761,8 @@ impl Shell {
     /// in the window.
     pub fn dismissed_by(&self, key: &str) -> Option<ShellCommand> {
         let newest = self.toasts.in_sight().last()?;
-        (key == "escape" && self.focus == Focus::Commands).then_some(ShellCommand::Toast {
+        let is_a_command = matches!(self.focus, Focus::Commands | Focus::Tab);
+        (key == "escape" && is_a_command).then_some(ShellCommand::Toast {
             id: newest.id,
             command: ToastCommand::Dismiss,
         })
@@ -637,8 +772,12 @@ impl Shell {
     /// ones that close it, and those of [`COMMANDS`] elsewhere.
     pub fn command_for(&self, key: &str) -> Option<ShellCommand> {
         let named = |focus| command_for(COMMANDS, key, focus);
+        let place = || {
+            let place = TabCommand::GoToPlace(place_of_the_tab(key)?);
+            Some(ShellCommand::Tabs(place))
+        };
         match &self.over {
-            Over::Nothing => named(self.focus),
+            Over::Nothing => named(self.focus).or_else(place),
             Over::Palette(_) | Over::Dialog => None,
             Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
             Over::Factories if key == "escape" => Some(ShellCommand::ToggleFactories),
@@ -661,6 +800,28 @@ impl Shell {
     /// Where the keys go now.
     pub fn focus(&self) -> Focus {
         self.focus
+    }
+
+    /// The part of the window that they are in, or come back to when what is open over it closes.
+    pub fn area(&self) -> Area {
+        let focus = match self.over {
+            Over::Nothing => self.focus,
+            Over::Palette(_) | Over::Keys | Over::Factories | Over::Dialog => self.beneath,
+        };
+        match focus {
+            Focus::Tab | Focus::Session => Area::Main,
+            Focus::Commands | Focus::Text | Focus::Menu => Area::List,
+        }
+    }
+
+    /// The tabs of the main area.
+    pub fn tabs(&self) -> TabsView<'_> {
+        self.tabs.view()
+    }
+
+    /// The tab in front.
+    pub fn tab(&self) -> Option<&Tab> {
+        self.tabs.front()
     }
 
     /// How `stream` stands. The one of a change that the window does not look at is not open.

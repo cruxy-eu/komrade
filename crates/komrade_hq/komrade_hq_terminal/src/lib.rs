@@ -72,7 +72,7 @@ pub use mouse::{Half, MouseButton, MouseDid, MouseInput, Pointed};
 pub use size::{Size, SizeError, SizeWeight};
 pub use state::{
     AttachId, Attention, KeysAt, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent,
-    TerminalInput, TerminalState,
+    TerminalInput, TerminalState, WhenDown,
 };
 pub use view::{
     Cell, Cursor, CursorShape, End, Place, Row, Screen, Selected, ShownTerminal, Stand, Style,

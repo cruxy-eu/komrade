@@ -19,14 +19,18 @@ use komrade_hq_inbox::{
     InboxState, InboxView, SessionsMessage,
 };
 use komrade_hq_shell::{
-    ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
+    Area, ChangeRef, Connection, Focus, KeyLine, Offer, Over, PALETTE_KEYS, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, RowId, SelectedBy, Shell, ShellCommand, ShellEffect,
-    ShellInput, ShownToast, Stream, Timestamp, UnreadCounts, Zoom, bound_to, command_for,
-    is_a_first_key, key_lines, offered, repeats,
+    ShellInput, ShownToast, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp,
+    UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
     StartState, StartView,
+};
+use komrade_hq_terminal::{
+    AttachId, KeysAt, Palette, Size, SizeWeight, TerminalCommand, TerminalConfig, TerminalEvent,
+    TerminalInput, TerminalState, TerminalView, WhenDown,
 };
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_workspaces_client::{
@@ -119,8 +123,8 @@ pub enum Input {
     TimePassed,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
-    /// I chose another size for the text of the terminals.
-    TerminalZoomed(Zoom),
+    /// What reaches the terminals of the sessions: what their streams say, and what I type and do in the one in front.
+    Terminal(TerminalInput),
 }
 
 /// Something I did, as a command of the feature that runs it, or of the shell.
@@ -129,6 +133,8 @@ pub enum Command {
     Shell(ShellCommand),
     Inbox(InboxCommand),
     Change(ChangeCommand),
+    /// Something I did in the terminal in front.
+    Terminal(TerminalCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
     /// Something I did with the switch of factories.
@@ -194,8 +200,29 @@ pub enum Effect {
     KeepRecentlyOpened(RecentlyOpened),
     /// Put `text` on the clipboard, in the place of what is there.
     Copy { text: String },
+    /// Hand the state the text that is on the clipboard, as [`TerminalInput::Paste`].
+    Paste,
     /// Show `session` in my terminal, and bring the terminal to the front.
     OpenSession { session: SessionId },
+    /// Follow the terminal of `session` until [`Effect::Detach`], and open its stream again when it breaks off. What it
+    /// says comes back as [`TerminalInput::Stream`] of `attach`.
+    Attach {
+        attach: AttachId,
+        session: SessionId,
+        size: Size,
+        weight: SizeWeight,
+        when_down: WhenDown,
+    },
+    /// The window has another size for the terminal of `attach`, or counts for more or less.
+    Resize {
+        attach: AttachId,
+        size: Size,
+        weight: SizeWeight,
+    },
+    /// Write `bytes` to the terminal of `attach`.
+    Write { attach: AttachId, bytes: Vec<u8> },
+    /// Let go of `attach`. Its session runs on.
+    Detach { attach: AttachId },
     /// Ask the workspaces to add `repository` to `workspace`. What comes of it comes back as [`Input::Addition`].
     AddRepository {
         workspace: WorkspaceAddress,
@@ -243,6 +270,8 @@ pub enum Effect {
 pub enum Event {
     Inbox(InboxEvent),
     Change(ChangeEvent),
+    Terminal(TerminalEvent),
+    Tabs(TabsEvent),
     Start(StartEvent),
     Factories(FactoriesEvent),
 }
@@ -253,9 +282,12 @@ pub enum Routed {
     Shell(ShellInput),
     Inbox(InboxInput),
     Change(ChangeInput),
+    Terminal(TerminalInput),
     Start(StartInput),
     Factories(FactoriesInput),
     Task(Effect),
+    /// Hand the terminals [`TerminalInput::Woke`] at this moment.
+    WakeTheTerminals(Timestamp),
     /// Keep the settings as the shell and the features hold them now.
     Keep,
 }
@@ -316,8 +348,67 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
         Event::Inbox(InboxEvent::SessionChosen(session)) => {
+            vec![in_the_tabs(TabCommand::GoTo(Tab::Session(session)))]
+        }
+        Event::Inbox(InboxEvent::ChangesChosen) | Event::Change(ChangeEvent::FileChosen) => {
+            vec![in_the_tabs(TabCommand::GoTo(Tab::Changes))]
+        }
+        Event::Inbox(InboxEvent::Entered) => vec![in_the_tabs(TabCommand::Enter)],
+        Event::Tabs(TabsEvent::InFront { row, tab, by }) => {
+            let changes = row.map(|row| {
+                Routed::Change(ChangeInput::Tab {
+                    row,
+                    tab: match tab {
+                        Some(Tab::Changes) => Attention::InFront,
+                        Some(Tab::Session(_)) | None => Attention::Behind,
+                    },
+                    by,
+                })
+            });
+            let session = match tab {
+                Some(Tab::Session(session)) => Some(session),
+                Some(Tab::Changes) | None => None,
+            };
+            let terminal = Routed::Terminal(TerminalInput::Show { session });
+            changes.into_iter().chain([terminal]).collect()
+        }
+        Event::Tabs(TabsEvent::SessionLeft(session)) => {
+            vec![Routed::Terminal(TerminalInput::Forget { session })]
+        }
+        Event::Tabs(TabsEvent::KeysTaken) => vec![Routed::Inbox(InboxInput::KeysLeft)],
+        Event::Tabs(TabsEvent::TerminalAsked(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
         }
+        Event::Terminal(event) => vec![match event {
+            TerminalEvent::Attach {
+                attach,
+                session,
+                size,
+                weight,
+                when_down,
+            } => Routed::Task(Effect::Attach {
+                attach,
+                session,
+                size,
+                weight,
+                when_down,
+            }),
+            TerminalEvent::Resize {
+                attach,
+                size,
+                weight,
+            } => Routed::Task(Effect::Resize {
+                attach,
+                size,
+                weight,
+            }),
+            TerminalEvent::Write { attach, bytes } => Routed::Task(Effect::Write { attach, bytes }),
+            TerminalEvent::Detach { attach } => Routed::Task(Effect::Detach { attach }),
+            TerminalEvent::Copied { text } => Routed::Task(Effect::Copy { text }),
+            TerminalEvent::PasteAsked => Routed::Task(Effect::Paste),
+            TerminalEvent::Zoomed(_) => Routed::Keep,
+            TerminalEvent::WakeAt(at) => Routed::WakeTheTerminals(at),
+        }],
         Event::Inbox(InboxEvent::DisplayOptionsChanged(display)) => {
             // The streams are followed with the head that counts, and the change reads the one it was opened at.
             vec![
@@ -405,6 +496,10 @@ pub fn route(event: Event) -> Vec<Routed> {
     }
 }
 
+fn in_the_tabs(command: TabCommand) -> Routed {
+    Routed::Shell(ShellInput::Command(ShellCommand::Tabs(command)))
+}
+
 /// What the window shows now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View<'a> {
@@ -417,7 +512,13 @@ pub struct View<'a> {
     pub sessions_as_of: Option<Timestamp>,
     /// Where the keys go.
     pub focus: Focus,
+    /// The part of the window that they are in, or come back to when what is open over it closes.
+    pub keys_in: Area,
     pub inbox: &'a InboxView,
+    /// The tabs of the main area.
+    pub tabs: TabsView<'a>,
+    /// The terminal of the session in front.
+    pub terminal: &'a TerminalView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
     /// What heads the change that I am at.
@@ -443,15 +544,18 @@ pub struct View<'a> {
 }
 
 /// The state of one window of komrade HQ: the shell, and every feature.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Default)]
 pub struct Hq {
     shell: Shell,
     inbox: InboxState,
     change: ChangeState,
     start: StartState,
     factories: Factories,
-    /// How large the text of the terminals is, which is kept with the settings of the features.
-    terminal_zoom: Zoom,
+    terminal: TerminalState,
+    /// When the terminals have to be told that time passed.
+    terminal_wakes_at: Option<Timestamp>,
+    /// Who has the keys, as the terminals were last told.
+    told_keys: Option<KeysAt>,
     /// The workspaces that I opened last.
     opening: Opening,
     /// What the window shows of the palette, while it is open.
@@ -476,10 +580,27 @@ impl Hq {
             change,
             start: StartState::preferring(settings.start),
             factories: Factories::default(),
-            terminal_zoom: settings.terminal_zoom,
+            terminal: TerminalState::with_config(TerminalConfig {
+                zoom: settings.terminal_zoom,
+                ..TerminalConfig::default()
+            }),
+            terminal_wakes_at: None,
+            told_keys: None,
             opening: Opening::default(),
             palette: None,
             last_key: LastKey::default(),
+        }
+    }
+
+    /// The same window, whose terminals have the colours of `palette`. It says nothing of any session yet.
+    pub fn coloured(self, palette: Palette) -> Self {
+        Self {
+            terminal: TerminalState::with_config(TerminalConfig {
+                palette,
+                zoom: self.terminal.zoom(),
+                ..TerminalConfig::default()
+            }),
+            ..self
         }
     }
 
@@ -496,11 +617,15 @@ impl Hq {
         let time_passed = input == Input::TimePassed;
         let mut effects = Vec::new();
         // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
-        let mut waiting: Vec<Routed> = self.routed(input).into_iter().rev().collect();
+        let mut waiting: Vec<Routed> = self.routed(input, now).into_iter().rev().collect();
         while let Some(next) = waiting.pop() {
             let events = self.take(next, now, &mut effects);
             let set_off = events.into_iter().flat_map(route);
             waiting.extend(set_off.collect::<Vec<_>>().into_iter().rev());
+            // The terminal in front is the one it stays before that hears whether it has the keys.
+            if waiting.is_empty() {
+                waiting.extend(self.keys_moved());
+            }
         }
         self.opening.shows(self.inbox.view().open.as_ref(), now);
         if time_passed && let Some(recently) = self.opening.time_passed(now) {
@@ -511,20 +636,36 @@ impl Hq {
     }
 
     /// Whom `input` concerns.
-    fn routed(&mut self, input: Input) -> Vec<Routed> {
+    fn routed(&mut self, input: Input, now: Timestamp) -> Vec<Routed> {
         match input {
             Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
             Input::WindowActivated => vec![
                 Routed::Shell(ShellInput::WindowActivated),
                 Routed::Change(ChangeInput::Window(Attention::InFront)),
+                Routed::Terminal(TerminalInput::Window(
+                    komrade_hq_terminal::Attention::InFront,
+                )),
             ],
-            Input::WindowLeft => vec![Routed::Change(ChangeInput::Window(Attention::Behind))],
+            Input::WindowLeft => vec![
+                Routed::Change(ChangeInput::Window(Attention::Behind)),
+                Routed::Terminal(TerminalInput::Window(
+                    komrade_hq_terminal::Attention::Behind,
+                )),
+            ],
             Input::Command(Command::Shell(command)) => {
                 vec![Routed::Shell(ShellInput::Command(command))]
             }
             Input::Command(Command::Inbox(command)) => {
-                vec![Routed::Inbox(InboxInput::Command(command))]
+                let goes_to_the_list = command.goes_to_a_line();
+                let to_the_list =
+                    goes_to_the_list.then_some(Routed::Shell(ShellInput::WentToTheList));
+                let command = Routed::Inbox(InboxInput::Command(command));
+                to_the_list.into_iter().chain([command]).collect()
             }
+            Input::Command(Command::Terminal(command)) => {
+                vec![Routed::Terminal(TerminalInput::Command(command))]
+            }
+            Input::Terminal(input) => vec![Routed::Terminal(input)],
             Input::Command(Command::Factories(command)) => vec![
                 Routed::Shell(ShellInput::FactoriesClosed),
                 Routed::Factories(FactoriesInput::Command(command)),
@@ -532,7 +673,7 @@ impl Hq {
             Input::Command(Command::Palette(command)) => {
                 let shown = self.palette.take();
                 let chosen = shown.and_then(|shown| self.shell.in_the_palette(command, &shown));
-                chosen.map_or_else(Vec::new, |chosen| self.routed(Input::Command(chosen)))
+                chosen.map_or_else(Vec::new, |chosen| self.routed(Input::Command(chosen), now))
             }
             Input::Command(Command::Change(command)) => {
                 vec![Routed::Change(ChangeInput::Command(command))]
@@ -594,10 +735,6 @@ impl Hq {
                 repository,
                 outcome,
             })],
-            Input::TerminalZoomed(zoom) => {
-                self.terminal_zoom = zoom;
-                vec![Routed::Keep]
-            }
             Input::Adoption { row, outcome } => {
                 vec![Routed::Inbox(InboxInput::Adoption { row, outcome })]
             }
@@ -616,7 +753,12 @@ impl Hq {
             Input::WorkStarted { question, outcome } => {
                 vec![Routed::Start(StartInput::Ended { question, outcome })]
             }
-            Input::TimePassed => vec![Routed::Shell(ShellInput::TimePassed)],
+            Input::TimePassed => {
+                let shell = Routed::Shell(ShellInput::TimePassed);
+                let terminals = self.terminal_wakes_at.take_if(|at| now >= *at);
+                let woke = terminals.map(|_| Routed::Terminal(TerminalInput::Woke));
+                [shell].into_iter().chain(woke).collect()
+            }
             Input::CodeResized { columns } => {
                 vec![Routed::Change(ChangeInput::CodeResized { columns })]
             }
@@ -651,11 +793,13 @@ impl Hq {
         let of_the_inbox = self.inbox.commands().into_iter();
         let of_the_shell = offered(komrade_hq_shell::COMMANDS, &self.shell).into_iter();
         let of_the_change = self.change.commands().into_iter();
+        let of_the_terminal = offered(komrade_hq_terminal::COMMANDS, &self.terminal).into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
             .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
+            .chain(of_the_terminal.map(|offer| offer.map(Command::Terminal)))
             .collect();
         commands.sort_by_key(|offer| offer.kind);
         let mut offers = match query.trim().is_empty() {
@@ -694,37 +838,63 @@ impl Hq {
                     self.shell.handle(ShellInput::RefreshAsksNoForge, now);
                 }
                 let unread = self.shell.unread_counts();
-                effects.extend(asked.into_iter().map(|effect| match effect {
-                    ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
-                    ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
-                    ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
-                    ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
-                        changes: self.shell.looking().cloned().collect(),
-                        unread,
-                    },
-                    // Review asks its forges for the inbox and for every followed change with one operation.
-                    ShellEffect::Refresh(_) => Effect::Refresh,
-                    ShellEffect::LookAt(changes) => Effect::LookAt { changes, unread },
-                    ShellEffect::Copy { text } => Effect::Copy { text },
+                let mut events = Vec::new();
+                effects.extend(asked.into_iter().filter_map(|effect| {
+                    Some(match effect {
+                        ShellEffect::Tell(event) => {
+                            events.push(Event::Tabs(event));
+                            return None;
+                        }
+                        ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
+                        ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
+                        ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
+                        ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
+                            changes: self.shell.looking().cloned().collect(),
+                            unread,
+                        },
+                        // Review asks its forges for the inbox and for every followed change with one operation.
+                        ShellEffect::Refresh(_) => Effect::Refresh,
+                        ShellEffect::LookAt(changes) => Effect::LookAt { changes, unread },
+                        ShellEffect::Copy { text } => Effect::Copy { text },
+                    })
                 }));
-                Vec::new()
+                events
             }
             Routed::Task(effect) => {
                 effects.push(effect);
                 Vec::new()
+            }
+            Routed::WakeTheTerminals(at) => {
+                let earlier = self.terminal_wakes_at.filter(|earlier| *earlier < at);
+                self.terminal_wakes_at = Some(earlier.unwrap_or(at));
+                Vec::new()
+            }
+            Routed::Terminal(input) => {
+                let events = self.terminal.handle(input, now);
+                events.into_iter().map(Event::Terminal).collect()
             }
             Routed::Keep => {
                 effects.push(Effect::Keep(self.settings()));
                 Vec::new()
             }
             Routed::Inbox(input) => {
-                let is_chosen = matches!(input, InboxInput::Command(InboxCommand::GoTo { .. }));
+                let is_chosen = matches!(
+                    input,
+                    InboxInput::Command(
+                        InboxCommand::GoTo { .. }
+                            | InboxCommand::GoToSession { .. }
+                            | InboxCommand::GoToChanges { .. }
+                    )
+                );
                 let events = self.inbox.handle(input, now);
                 self.opening.shows(self.inbox.view().open.as_ref(), now);
                 if is_chosen && let Some(recently) = self.opening.chosen() {
                     effects.push(Effect::KeepRecentlyOpened(recently));
                 }
-                events.into_iter().map(Event::Inbox).collect()
+                // The tabs are those of the selected tile before anything goes to one of them.
+                let mut told = self.open_the_main_area(now, effects);
+                told.extend(events.into_iter().map(Event::Inbox));
+                told
             }
             Routed::Change(input) => {
                 let events = self.change.handle(input);
@@ -752,6 +922,26 @@ impl Hq {
         }
     }
 
+    /// Tells the shell what the main area is about, when that is something else now.
+    fn open_the_main_area(&mut self, now: Timestamp, effects: &mut Vec<Effect>) -> Vec<Event> {
+        let main = self.inbox.view().main.as_ref();
+        if main == self.shell.tabs().open {
+            return Vec::new();
+        }
+        let main = main.cloned();
+        self.take(Routed::Shell(ShellInput::Opened(main)), now, effects)
+    }
+
+    /// Tells the terminals who has the keys, when that is another than they were last told.
+    fn keys_moved(&mut self) -> Option<Routed> {
+        let keys = match self.shell.focus() {
+            Focus::Session => KeysAt::Terminal,
+            Focus::Commands | Focus::Tab | Focus::Text | Focus::Menu => KeysAt::Elsewhere,
+        };
+        let moved = self.told_keys.replace(keys) != Some(keys);
+        moved.then_some(Routed::Terminal(TerminalInput::Keys(keys)))
+    }
+
     /// What the window shows now.
     pub fn view(&self) -> View<'_> {
         View {
@@ -760,7 +950,10 @@ impl Hq {
             sessions_connection: self.shell.connection(&Stream::Sessions),
             sessions_as_of: self.shell.heard_at(&Stream::Sessions),
             focus: self.shell.focus(),
+            keys_in: self.shell.area(),
             inbox: self.inbox.view(),
+            tabs: self.shell.tabs(),
+            terminal: self.terminal.view(),
             change: self.change.view(),
             change_head: self.change.head(),
             streams: self
@@ -800,8 +993,19 @@ impl Hq {
             .command_for(key)
             .map(Command::Shell)
             .or_else(|| self.inbox.command_for(key, focus).map(Command::Inbox))
-            .or_else(|| command_for(komrade_hq_change::COMMANDS, key, focus).map(Command::Change))
+            .or_else(|| self.in_the_tab(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
+    }
+
+    /// The command that `key` runs of what is in front. The terminal and the code have the same keys for what both can do.
+    fn in_the_tab(&self, key: &str, focus: Focus) -> Option<Command> {
+        let of_the_terminal = match self.shell.tab() {
+            Some(Tab::Session(_)) => command_for(komrade_hq_terminal::COMMANDS, key, focus),
+            Some(Tab::Changes) | None => None,
+        };
+        of_the_terminal
+            .map(Command::Terminal)
+            .or_else(|| self.change.command_for(key, focus).map(Command::Change))
     }
 
     /// What `key` does when I press it at `now`: alone, or after the one I pressed just before it.
@@ -838,7 +1042,7 @@ impl Hq {
         let focus = self.shell.focus();
         let waits = is_a_first_key(komrade_hq_shell::COMMANDS, key, focus)
             || is_a_first_key(komrade_hq_inbox::COMMANDS, key, focus)
-            || is_a_first_key(komrade_hq_change::COMMANDS, key, focus);
+            || self.change.is_in_front() && is_a_first_key(komrade_hq_change::COMMANDS, key, focus);
         if waits {
             self.shell.wait_after(key, now);
             return Pressed::Waits;
@@ -848,7 +1052,11 @@ impl Hq {
 
     /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        let wakes = [self.shell.wakes_at(), self.opening.wakes_at()];
+        let wakes = [
+            self.shell.wakes_at(),
+            self.opening.wakes_at(),
+            self.terminal_wakes_at,
+        ];
         wakes.into_iter().flatten().min()
     }
 
@@ -865,7 +1073,7 @@ impl Hq {
         Settings {
             display: self.inbox.display(),
             change: self.change.options(),
-            terminal_zoom: self.terminal_zoom,
+            terminal_zoom: self.terminal.zoom(),
             start: self.start.preferences().clone(),
         }
     }
@@ -882,6 +1090,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
+        Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
         Command::Factories(_) => false,
         Command::Palette(command) => command.repeats(),
@@ -892,8 +1101,15 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
 fn every_key() -> Vec<KeyLine> {
     let mut keys: Vec<KeyLine> = key_lines(komrade_hq_shell::COMMANDS)
         .chain(key_lines(komrade_hq_inbox::COMMANDS))
+        .chain([TABS_BY_PLACE])
         .chain(key_lines(komrade_hq_change::COMMANDS))
         .collect();
+    // What a terminal and the code can both do has one line.
+    for line in key_lines(komrade_hq_terminal::COMMANDS) {
+        if keys.iter().all(|other| other.caps != line.caps) {
+            keys.push(line);
+        }
+    }
     keys.sort_by_key(|line| line.group);
     keys
 }
@@ -909,6 +1125,11 @@ pub mod fixtures {
     use komrade_hq_shell::ChangeRef;
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
+    use komrade_hq_terminal::fixtures::Fixture;
+    use komrade_hq_terminal::{
+        End, Half, Modifiers, MouseButton, MouseDid, MouseInput, Place, Pointed, Size, StreamSaid,
+        TerminalInput, WhenDown,
+    };
 
     use super::{Effect, FleetMessage, Input};
 
@@ -945,6 +1166,80 @@ pub mod fixtures {
         pub adopting: Adopting,
         pub creating: Creating,
         pub projects: Projects,
+        pub terminal: TerminalScene,
+    }
+
+    /// What the terminal of each session shows. Its program says again what I type, as one that waits for a line does.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TerminalScene {
+        Session(Fixture),
+        /// An agent, with some of what it said selected.
+        Selected,
+        /// A stream that does not open.
+        Connecting,
+        /// A stream that broke off.
+        Lost,
+        /// A session that ended, until I ask to see it again.
+        Ended,
+    }
+
+    impl Default for TerminalScene {
+        fn default() -> Self {
+            Self::Session(Fixture::Agent)
+        }
+    }
+
+    impl TerminalScene {
+        /// What the program draws in a terminal of `size`.
+        fn draws(self, size: Size) -> StreamSaid {
+            let fixture = match self {
+                Self::Session(fixture) => fixture,
+                Self::Selected | Self::Connecting | Self::Lost | Self::Ended => Fixture::Agent,
+            };
+            StreamSaid::Bytes(fixture.bytes(size))
+        }
+
+        /// What the stream says when the window attaches to it.
+        fn opens(self, size: Size, when_down: WhenDown) -> Vec<StreamSaid> {
+            let (opened, drawn) = (StreamSaid::Opened, self.draws(size));
+            match self {
+                Self::Connecting => Vec::new(),
+                Self::Lost => {
+                    let reason = "the daemon does not answer".to_owned();
+                    vec![opened, drawn, StreamSaid::Lost { reason }]
+                }
+                Self::Ended if when_down == WhenDown::SaysSo => {
+                    vec![opened, drawn, StreamSaid::Ended(End::SessionEnded)]
+                }
+                Self::Ended | Self::Session(_) | Self::Selected => vec![opened, drawn],
+            }
+        }
+
+        /// A drag with shift, which selects here whatever the program does with the mouse.
+        fn selects(self) -> Vec<TerminalInput> {
+            if self != Self::Selected {
+                return Vec::new();
+            }
+            let mouse = |did, row, column| {
+                TerminalInput::Mouse(MouseInput {
+                    did,
+                    at: Pointed {
+                        place: Place { row, column },
+                        half: Half::Left,
+                    },
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..Modifiers::default()
+                    },
+                })
+            };
+            let button = MouseButton::Left;
+            vec![
+                mouse(MouseDid::Pressed { button, clicks: 1 }, 6, 2),
+                mouse(MouseDid::Moved, 9, 35),
+                mouse(MouseDid::Released { button }, 9, 35),
+            ]
+        }
     }
 
     /// Whether the made up machine has a project.
@@ -956,8 +1251,32 @@ pub mod fixtures {
     }
 
     impl MadeUp {
-        /// What comes of `effect`, or none when nothing does.
-        pub fn answer(self, effect: Effect) -> Option<Input> {
+        /// What comes of `effect`, in this order.
+        pub fn answers(self, effect: Effect) -> Vec<Input> {
+            let says = |attach, said| Input::Terminal(TerminalInput::Stream { attach, said });
+            match effect {
+                Effect::Attach {
+                    attach,
+                    size,
+                    when_down,
+                    ..
+                } => {
+                    let said = self.terminal.opens(size, when_down).into_iter();
+                    let selects = self.terminal.selects().into_iter().map(Input::Terminal);
+                    said.map(|said| says(attach, said)).chain(selects).collect()
+                }
+                Effect::Resize { attach, size, .. } => {
+                    vec![says(attach, self.terminal.draws(size))]
+                }
+                Effect::Write { attach, bytes } if !bytes.starts_with(b"\x1b") => {
+                    let echo = String::from_utf8_lossy(&bytes).replace('\r', "\r\n");
+                    vec![says(attach, StreamSaid::Bytes(echo.into_bytes()))]
+                }
+                effect => self.answer(effect).into_iter().collect(),
+            }
+        }
+
+        fn answer(self, effect: Effect) -> Option<Input> {
             use komrade_hq_start::fixtures;
             match effect {
                 Effect::AdoptWorktree { row, .. } => {

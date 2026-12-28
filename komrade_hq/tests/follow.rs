@@ -1,8 +1,10 @@
 //! The app following review on a daemon's socket: the state and the tasks of `follow` together, as the window
 //! joins them, against review mounted on a control server over parts in memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::TimeZone;
@@ -10,16 +12,17 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use komrade_control_api::{Feature, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Publisher, Reply,
-    SnapshotResult,
+    AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, Output,
+    Publisher, Reply, SnapshotResult,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Hq, Input, View};
 use komrade_hq_change::{ChangeView, FetchFailure};
 use komrade_hq_inbox::InboxCommand;
-use komrade_hq_shell::{Connection, Toast, ToastTone};
+use komrade_hq_shell::{Connection, ShellCommand, TabCommand, Toast, ToastTone};
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
+use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput, TerminalView as InFront};
 use komrade_kernel::{ItemReference, Repository};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
@@ -29,8 +32,11 @@ use komrade_review_client::SourceStatus;
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
 use komrade_review_server::{ReviewContext, ReviewServer, Titled};
-use komrade_sessions_client::{OpenTerminal, OpenTerminalError, Opened, SessionId, TerminalOf};
-use komrade_sessions_server::{SessionsContext, SessionsServer};
+use komrade_sessions_client::{
+    OpenTerminal, OpenTerminalError, Opened, SessionId, Sizing, TerminalEnd, TerminalOf,
+    TerminalSize, TerminalView,
+};
+use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
     ListBranches, Placement, Proposal, Proposals, ProposeWorkspace, StartWorkspace,
@@ -38,6 +44,7 @@ use komrade_workspaces_api::{
 };
 use tempfile::TempDir;
 use tokio::net::UnixListener;
+use tokio::sync::Notify;
 
 const WIDGETS: &str = "example.com/acme/widgets";
 const PROJECT: &str = "configured-project:acme/widgets";
@@ -548,37 +555,115 @@ async fn the_app_follows_every_repository_of_a_workspace_at_once_and_lets_go_of_
     server.stop().await;
 }
 
+/// What was done with the terminal of the session.
+#[derive(Debug, PartialEq, Eq)]
+enum Did {
+    Attached(TerminalView),
+    Resized(TerminalSize),
+    Weighed(Sizing),
+    LetGo,
+    Started,
+}
+
+/// The one session of a test, whose terminal says again what is typed there until that is `exit`. It tells the test what
+/// is done with it. A clone is the same one, as a session is for the daemon after this one.
+#[derive(Clone)]
+struct Echoing {
+    runs: Arc<AtomicBool>,
+    did: tokio::sync::mpsc::UnboundedSender<Did>,
+}
+
+impl Echoing {
+    /// One whose terminal runs, and what is done with it.
+    fn start() -> (Self, tokio::sync::mpsc::UnboundedReceiver<Did>) {
+        let (did, told) = tokio::sync::mpsc::unbounded_channel();
+        let runs = Arc::new(AtomicBool::new(true));
+        (Self { runs, did }, told)
+    }
+
+    fn tell(&self, did: Did) {
+        // A test that is over hears nothing more.
+        let _ = self.did.send(did);
+    }
+}
+
+/// The terminal of [`Echoing`] as one client is attached to it.
+struct Echo {
+    session: Echoing,
+    drawn: Mutex<VecDeque<Output<TerminalEnd>>>,
+    draws: Notify,
+}
+
+impl Echo {
+    fn draw(&self, output: Output<TerminalEnd>) {
+        self.drawn.lock().unwrap().push_back(output);
+        self.draws.notify_one();
+    }
+}
+
+impl Drop for Echo {
+    fn drop(&mut self) {
+        self.session.tell(Did::LetGo);
+    }
+}
+
+impl AttachedTerminal for Echo {
+    async fn next(&self) -> Output<TerminalEnd> {
+        loop {
+            let drawn = self.drawn.lock().unwrap().pop_front();
+            match drawn {
+                Some(output) => return output,
+                None => self.draws.notified().await,
+            }
+        }
+    }
+
+    async fn type_bytes(&self, bytes: Vec<u8>) {
+        if bytes == b"exit" {
+            self.session.runs.store(false, Ordering::SeqCst);
+            self.draw(Output::Ended(TerminalEnd::SessionEnded));
+        } else {
+            self.draw(Output::Bytes(bytes));
+        }
+    }
+
+    async fn resize(&self, size: TerminalSize) {
+        self.session.tell(Did::Resized(size));
+    }
+
+    async fn set_sizing(&self, sizing: Sizing) {
+        self.session.tell(Did::Weighed(sizing));
+    }
+}
+
 /// Sessions that open each one they are asked to, and tell the test which.
 struct Opening {
     opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
     seen: komrade_sessions_server::SessionsSeen,
-}
-
-/// No session has a terminal here, so none is ever attached.
-enum NoTerminal {}
-
-impl komrade_sessions_server::AttachedTerminal for NoTerminal {
-    async fn next(&self) -> komrade_control_server::Output<komrade_sessions_client::TerminalEnd> {
-        match *self {}
-    }
-
-    async fn type_bytes(&self, _: Vec<u8>) {}
-
-    async fn resize(&self, _: komrade_sessions_client::TerminalSize) {}
-
-    async fn set_sizing(&self, _: komrade_sessions_client::Sizing) {}
+    session: Echoing,
 }
 
 impl SessionsContext for Opening {
-    type Attached = NoTerminal;
+    type Attached = Echo;
 
     async fn attach(
         &self,
-        _: SessionId,
-        _: komrade_sessions_client::TerminalView,
-    ) -> Result<NoTerminal, komrade_control_server::AttachError<komrade_sessions_client::TerminalEnd>>
-    {
-        Err(komrade_control_server::AttachError::NotKnown)
+        id: SessionId,
+        view: TerminalView,
+    ) -> Result<Echo, AttachError<TerminalEnd>> {
+        if self.seen.sessions.iter().all(|session| session.id != id) {
+            return Err(AttachError::NotKnown);
+        }
+        if !self.session.runs.load(Ordering::SeqCst) {
+            let end = TerminalEnd::SessionEnded;
+            return Err(AttachError::Ended { end });
+        }
+        self.session.tell(Did::Attached(view));
+        Ok(Echo {
+            session: self.session.clone(),
+            drawn: Mutex::new(VecDeque::from([Output::Bytes(b"$ ".to_vec())])),
+            draws: Notify::new(),
+        })
     }
 
     async fn list(
@@ -625,7 +710,12 @@ impl SessionsContext for Opening {
         _: komrade_kernel::SessionId,
     ) -> Result<komrade_sessions_client::StartedTerminal, komrade_sessions_client::StartTerminalError>
     {
-        Err(komrade_sessions_client::StartTerminalError::UnknownSession)
+        self.session.runs.store(true, Ordering::SeqCst);
+        self.session.tell(Did::Started);
+        Ok(komrade_sessions_client::StartedTerminal {
+            outcome: komrade_sessions_client::TerminalOutcome::Started,
+            session: self.seen.sessions[0].clone(),
+        })
     }
 
     async fn start_shell(
@@ -680,10 +770,14 @@ impl SessionsContext for Opening {
     }
 }
 
-#[tokio::test]
-async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it() {
-    let dir = TempDir::new().unwrap();
-    let socket = dir.path().join("daemon.sock");
+/// Serves a row with `session` in it on `socket`, as the run `run` of a daemon, and tells `opened` when it is asked to
+/// open that in my terminal.
+fn serve_a_session(
+    socket: &Path,
+    run: u64,
+    session: Echoing,
+    opened: tokio::sync::mpsc::UnboundedSender<OpenTerminal>,
+) -> ControlServer {
     let in_session = StatedRow {
         attachments: vec![Attachment::Session {
             id: SessionId::from("a1b2c3d4"),
@@ -700,9 +794,8 @@ async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it()
         clones: MemoryClones::default(),
         stores: MemoryStores::new(),
     };
-    let run = RunId::from_random_bits(FIRST_RUN);
+    let run = RunId::from_random_bits(run);
     let (review, _events) = ReviewServer::start(memory, run);
-    let (opened, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let seen = komrade_sessions_server::SessionsSeen {
         sessions: vec![komrade_sessions_client::Session {
             id: SessionId::from("a1b2c3d4"),
@@ -717,19 +810,31 @@ async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it()
         }],
         ..komrade_sessions_server::SessionsSeen::default()
     };
+    let context = Opening {
+        opened,
+        seen,
+        session,
+    };
+    let sessions = SessionsServer::new(context, run);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
-    plane
-        .mount(SessionsServer::new(Opening { opened, seen }, run))
-        .unwrap();
-    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    plane.mount(sessions.clone()).unwrap();
+    plane.mount_byte_subject(sessions).unwrap();
+    ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+}
+
+#[tokio::test]
+async fn a_row_says_what_its_session_is_about_and_the_daemon_opens_it_in_my_terminal() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, _did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
     let mut app = App::open(&socket);
     let named = |view: &View| {
-        view.inbox
-            .session
-            .as_ref()
-            .map(|session| session.name.clone())
+        let front = view.tabs.tabs.first();
+        front.map(|tab| tab.name.to_owned())
     };
     let view = app.until(|view| named(view).is_some()).await;
     assert_eq!(named(&view).as_deref(), Some("widgets/one"));
@@ -743,8 +848,8 @@ async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it()
     };
     app.until(is_said).await;
 
-    let command = app.hq.command_for("t").expect("T runs a command");
-    app.take(Input::Command(command), nine());
+    let open = ShellCommand::Tabs(TabCommand::OpenInMyTerminal);
+    app.take(Input::Command(Command::Shell(open)), nine());
 
     let open = tokio::time::timeout(PATIENCE, asked.recv())
         .await
@@ -756,6 +861,151 @@ async fn a_row_says_what_its_session_is_about_and_t_asks_the_daemon_to_open_it()
         client: None,
     };
     assert_eq!(open, Some(in_the_client_i_used_last));
+    server.stop().await;
+}
+
+/// The next thing that is done with the terminal.
+async fn next(did: &mut tokio::sync::mpsc::UnboundedReceiver<Did>) -> Did {
+    tokio::time::timeout(PATIENCE, did.recv())
+        .await
+        .expect("something is done with the terminal")
+        .expect("the test holds the session")
+}
+
+/// What the terminal in front has in its first row, and how it stands.
+fn terminal(view: &View) -> Option<(String, Stand)> {
+    match view.terminal {
+        InFront::Terminal(shown) => {
+            let first = shown.screen.rows.first()?;
+            Some((first.text().trim_end().to_owned(), shown.stand.clone()))
+        }
+        InFront::Nothing => None,
+    }
+}
+
+fn shows(text: &str, stand: Stand) -> impl Fn(&View<'_>) -> bool {
+    let shown = Some((text.to_owned(), stand));
+    move |view| terminal(view) == shown
+}
+
+/// Has the window draw a terminal of this size.
+fn resize(app: &mut App, columns: u16, rows: u16) -> TerminalSize {
+    let size = komrade_hq_terminal::Size::new(columns, rows).unwrap();
+    app.take(Input::Terminal(TerminalInput::Resized(size)), nine());
+    TerminalSize::new(columns, rows).unwrap()
+}
+
+/// Types `text` in the terminal in front.
+fn types(app: &mut App, text: &str) {
+    let text = text.to_owned();
+    app.take(Input::Terminal(TerminalInput::Typed { text }), nine());
+}
+
+/// An app that is attached to the session of [`serve_a_session`], with the size it is drawn at.
+async fn attached(
+    socket: &Path,
+    did: &mut tokio::sync::mpsc::UnboundedReceiver<Did>,
+) -> (App, TerminalSize) {
+    let mut app = App::open(socket);
+    app.until(|view| view.tabs.front().is_some()).await;
+    let size = resize(&mut app, 90, 30);
+    // The window attaches once the session was in front for a moment.
+    let at = app.hq.wakes_at().expect("it waits for that moment");
+    app.take(Input::TimePassed, at);
+    let sizing = Sizing::Fits;
+    assert_eq!(
+        next(did).await,
+        Did::Attached(TerminalView { size, sizing })
+    );
+    app.until(shows("$", Stand::Live)).await;
+    (app, size)
+}
+
+#[tokio::test]
+async fn a_session_in_front_is_drawn_takes_what_i_type_and_is_let_go_of_with_its_tab() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let (mut app, _) = attached(&socket, &mut did).await;
+
+    types(&mut app, "hello");
+    app.until(shows("$ hello", Stand::Live)).await;
+
+    app.take(Input::WindowLeft, nine());
+    assert_eq!(next(&mut did).await, Did::Weighed(Sizing::GivesWay));
+    let size = resize(&mut app, 100, 40);
+    assert_eq!(next(&mut did).await, Did::Resized(size));
+
+    let close = app.hq.command_for("cmd-w").expect("⌘W runs a command");
+    app.take(Input::Command(close), nine());
+    assert_eq!(next(&mut did).await, Did::LetGo);
+    assert_eq!(app.hq.view().tabs.front(), None);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_terminal_whose_stream_breaks_off_is_opened_again_as_it_was_last_drawn() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session.clone(), opened.clone());
+    let (mut app, _) = attached(&socket, &mut did).await;
+    types(&mut app, "before");
+    app.until(shows("$ before", Stand::Live)).await;
+
+    server.stop().await;
+    std::fs::remove_file(&socket).unwrap();
+    assert_eq!(next(&mut did).await, Did::LetGo);
+    let is_lost = |view: &View| matches!(terminal(view), Some((_, Stand::Lost { .. })));
+    let view = app.until(is_lost).await;
+    let text = terminal(&view).map(|(text, _)| text);
+    assert_eq!(text.as_deref(), Some("$ before"), "what was drawn stays");
+    let size = resize(&mut app, 100, 40);
+    app.take(Input::WindowLeft, nine());
+
+    let server = serve_a_session(&socket, SECOND_RUN, session, opened);
+    // A try that began before I made the window larger is told of that once it is open.
+    let mut last = None;
+    while last
+        != Some(TerminalView {
+            size,
+            sizing: Sizing::GivesWay,
+        })
+    {
+        last = match (next(&mut did).await, last) {
+            (Did::Attached(view), _) => Some(view),
+            (Did::Resized(size), Some(view)) => Some(TerminalView { size, ..view }),
+            (Did::Weighed(sizing), Some(view)) => Some(TerminalView { sizing, ..view }),
+            (other, _) => panic!("the terminal is opened again, and not {other:?}"),
+        };
+    }
+    app.until(shows("$", Stand::Live)).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_session_that_ended_is_started_again_only_when_i_ask_to_see_it_again() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (opened, _asked) = tokio::sync::mpsc::unbounded_channel();
+    let (session, mut did) = Echoing::start();
+    let server = serve_a_session(&socket, FIRST_RUN, session, opened);
+    let (mut app, size) = attached(&socket, &mut did).await;
+
+    types(&mut app, "exit");
+    app.until(shows("$", Stand::Ended(End::SessionEnded))).await;
+    assert_eq!(next(&mut did).await, Did::LetGo);
+
+    let again = Command::Terminal(TerminalCommand::ShowAgain);
+    app.take(Input::Command(again), nine());
+    assert_eq!(next(&mut did).await, Did::Started);
+    let sizing = Sizing::Fits;
+    let attached = Did::Attached(TerminalView { size, sizing });
+    assert_eq!(next(&mut did).await, attached);
+    app.until(shows("$", Stand::Live)).await;
     server.stop().await;
 }
 
@@ -1131,7 +1381,11 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     let socket = dir.path().join("daemon.sock");
     let (made, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let (opened, _) = tokio::sync::mpsc::unbounded_channel();
-    let seen = komrade_sessions_server::SessionsSeen::default();
+    let context = Opening {
+        opened,
+        seen: komrade_sessions_server::SessionsSeen::default(),
+        session: Echoing::start().0,
+    };
     let run = RunId::from_random_bits(FIRST_RUN);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(OneProject(Publisher::new())).unwrap();
@@ -1143,9 +1397,7 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
             changes: Publisher::new(),
         })
         .unwrap();
-    plane
-        .mount(SessionsServer::new(Opening { opened, seen }, run))
-        .unwrap();
+    plane.mount(SessionsServer::new(context, run)).unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
     let mut app = App::open(&socket);
 

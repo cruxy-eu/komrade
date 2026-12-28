@@ -61,6 +61,8 @@ pub enum InboxInput {
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
     CameTo { change: ChangeRef },
+    /// The keys left the list for the main area: they are at no heading any more, and a search with no word ends.
+    KeysLeft,
     /// List what is within this alone. When the selected tile is not, the selection goes to the first workspace that is.
     ListWithin(Within),
 }
@@ -102,8 +104,12 @@ pub enum InboxCommand {
     ShowItems { show: Show },
     /// List the items that changed in this window of time.
     ChangeIn { changed_in: ChangedIn },
-    /// Do what the selected line does: the last line of the list widens the window of time one step, and a heading
-    /// collapses or expands. A tile does nothing yet.
+    /// Go to the tile of `row`, and to `session` of it.
+    GoToSession { row: RowId, session: SessionId },
+    /// Go to the tile of `row`, and to what that row changes.
+    GoToChanges { row: RowId },
+    /// Do what the selected line does: the last line of the list widens the window of time one step, a heading
+    /// collapses or expands, and a tile is entered.
     OpenSelected,
     /// Select `heading`. The tile that is selected stays so, and the window goes on showing it.
     SelectHeading { heading: HeadingId },
@@ -132,8 +138,25 @@ pub enum InboxCommand {
     StartWorkBesideTheOpen,
     /// Start work under `heading`.
     StartWorkUnder { heading: HeadingId },
-    /// Open the session of the selected row in my terminal. A row without a session has none to open.
-    OpenSession,
+}
+
+impl InboxCommand {
+    /// Whether it goes to a line of the list, where the keys are then.
+    pub fn goes_to_a_line(&self) -> bool {
+        matches!(
+            self,
+            Self::NextRow
+                | Self::PreviousRow
+                | Self::NextWorkspace
+                | Self::PreviousWorkspace
+                | Self::GoTo { .. }
+                | Self::GoToSession { .. }
+                | Self::GoToChanges { .. }
+                | Self::SelectRow { .. }
+                | Self::SelectHeading { .. }
+                | Self::CollapseOrLeave
+        )
+    }
 }
 
 /// What names the last line of the list, which says what the time filter leaves out. It is selected as a row is,
@@ -156,8 +179,12 @@ pub enum InboxEvent {
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
-    /// I chose to open this session, the session of the selected row, in my terminal.
+    /// I chose this session of the selected tile.
     SessionChosen(SessionId),
+    /// I chose what the selected row changes.
+    ChangesChosen,
+    /// I want to go into the selected tile.
+    Entered,
     /// Open the palette on this page of the inbox, with `query` typed in it.
     PageAsked { page: Page, query: String },
     /// I chose a worktree to adopt: the row that names it, and its directory on the daemon's machine. What comes of
@@ -330,6 +357,11 @@ impl InboxState {
                 }
             }
             InboxInput::ListWithin(within) => self.list_within(within, &mut events),
+            InboxInput::KeysLeft => {
+                self.heading = None;
+                self.search
+                    .take_if(|query| arrange::words(query).is_empty());
+            }
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Addition {
@@ -678,6 +710,14 @@ impl InboxState {
             InboxCommand::NextWorkspace => self.step_over_the_headings(Way::On, events),
             InboxCommand::PreviousWorkspace => self.step_over_the_headings(Way::Back, events),
             InboxCommand::GoTo { row } => self.go_there(row.as_str(), events),
+            InboxCommand::GoToSession { row, session } => {
+                self.go_there(row.as_str(), events);
+                events.push(InboxEvent::SessionChosen(session));
+            }
+            InboxCommand::GoToChanges { row } => {
+                self.go_there(row.as_str(), events);
+                events.push(InboxEvent::ChangesChosen);
+            }
             InboxCommand::SelectRow { row } => self.select_the_tile_of(&row),
             InboxCommand::NextRepository => {
                 let selectable = self.selectable();
@@ -690,6 +730,7 @@ impl InboxState {
                 });
                 if let Some(next) = next {
                     self.select(next);
+                    events.push(InboxEvent::ChangesChosen);
                 }
             }
             InboxCommand::OpenSearch => {
@@ -762,13 +803,9 @@ impl InboxState {
                         self.change_in(wider, events);
                     }
                 }
-                Some(At::Row(_)) | None => {}
+                Some(At::Row(_)) => events.push(InboxEvent::Entered),
+                None => {}
             },
-            InboxCommand::OpenSession => {
-                if let Some(session) = &self.view.session {
-                    events.push(InboxEvent::SessionChosen(session.id.clone()));
-                }
-            }
             InboxCommand::StartWork => {
                 let heading = self.heading_here().or_else(|| self.heading_over_the_open());
                 Self::start_work(heading, events);

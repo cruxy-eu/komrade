@@ -8,7 +8,7 @@ use komrade_hq_terminal::{
     AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
     MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen, ShownTerminal, Size,
     SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent, TerminalInput,
-    TerminalState, TerminalView, UnderlineShape, Width,
+    TerminalState, TerminalView, UnderlineShape, WhenDown, Width,
 };
 use komrade_kernel::SessionId;
 
@@ -191,6 +191,7 @@ fn a_session_is_attached_to_once_it_rested_in_front_and_there_is_room_for_it() {
             session: SessionId::from("claude"),
             size: size(90, 30),
             weight: SizeWeight::Decides,
+            when_down: WhenDown::SaysSo,
         }]
     );
     assert_eq!(shown(&state).screen.rows.len(), 30);
@@ -367,7 +368,15 @@ fn a_terminal_that_ended_is_shown_again_when_i_say_so() {
     assert_eq!(window.shown().stand, Stand::Ended(End::Detached));
 
     let ended = window.attach;
-    assert_ne!(attached(&window.take(again)), ended);
+    let events = window.take(again);
+    assert_ne!(attached(&events), ended);
+    assert!(matches!(
+        events[..],
+        [TerminalEvent::Attach {
+            when_down: WhenDown::StartsIt,
+            ..
+        }]
+    ));
     assert_eq!(window.shown().stand, Stand::Connecting);
 }
 

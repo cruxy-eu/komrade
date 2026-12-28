@@ -12,6 +12,9 @@
 //! | [`ShellCommand`], [`COMMANDS`] | What I do that no feature runs, such as a refresh, with its names and its keys. |
 //! | [`Over`], [`Panel`] | What is open over the window, the palette, the list of every key or the one of the factories, and whether a part of the window is drawn. |
 //! | [`Refreshing`], [`REFRESH_SHOWN_FOR`], [`REFRESH_WITHOUT_FORGE_SHOWN_FOR`] | Whether a refresh that I asked for waits for the sources, and how long it shows so at most, also when it asks no forge. |
+//! | [`Tab`], [`TabCommand`], [`TabsEvent`], [`TabsView`] | A tab of the main area, what I do with the tabs, what that tells the features, and the row of them as it is drawn. |
+//! | [`OpenWorkspace`] | What the main area is about, with the sessions that have a tab there. |
+//! | [`Area`] | The part of the window that the keys are in. |
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
@@ -45,6 +48,7 @@ mod names;
 mod order;
 mod palette;
 mod shell;
+mod tabs;
 mod toasts;
 pub mod words;
 mod zoom;
@@ -59,9 +63,12 @@ pub use palette::{
     Mark, Offer, PALETTE_KEYS, Page, Palette, PaletteCommand, PaletteView, Symbol, Then,
 };
 pub use shell::{
-    COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR,
+    Area, COMMANDS, Connection, NEXT_KEY_WITHIN, Over, Panel, REFRESH_SHOWN_FOR,
     REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand,
-    ShellEffect, ShellInput, Stream, Timestamp, UnreadCounts,
+    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, Timestamp, UnreadCounts,
+};
+pub use tabs::{
+    OpenWorkspace, SessionName, Tab, TabCommand, TabView, TabsEvent, TabsView, WorkspaceKind,
 };
 pub use toasts::{
     CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,

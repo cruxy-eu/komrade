@@ -73,12 +73,6 @@ fn places(inbox: &InboxState) -> Vec<Offer<InboxCommand>> {
     workspaces
 }
 
-fn go_to(row: &Row) -> InboxCommand {
-    InboxCommand::GoTo {
-        row: RowId::new(&row.id),
-    }
-}
-
 /// The workspace of `tile`, by the name of its row alone, which is how the app knows it among the ones I opened.
 fn workspace(
     inbox: &InboxState,
@@ -104,7 +98,9 @@ fn workspace(
         right: changed_at.map_or_else(String::new, |at| words::age(at, inbox.now())),
         mark: None,
         words: of_changes.collect::<Vec<_>>().join(" "),
-        command: go_to(tile.row),
+        command: InboxCommand::GoTo {
+            row: RowId::new(&tile.row.id),
+        },
         then: Then::Closes,
     }
 }
@@ -131,7 +127,10 @@ fn sessions_of(
             right: stands.unwrap_or_default().to_owned(),
             mark: None,
             words: about.into_iter().flatten().collect::<Vec<_>>().join(" "),
-            command: go_to(row),
+            command: InboxCommand::GoToSession {
+                row: RowId::new(&row.id),
+                session: id.clone(),
+            },
             then: Then::Closes,
         }
     })
@@ -160,7 +159,9 @@ fn pull_request(row: &Row, tile: &Tile<'_>) -> Option<Offer<InboxCommand>> {
             ChecksMark::NoChecks => None,
         },
         words: format!("{branch} {author} {workspace}"),
-        command: go_to(row),
+        command: InboxCommand::GoToChanges {
+            row: RowId::new(&row.id),
+        },
         then: Then::Closes,
     })
 }

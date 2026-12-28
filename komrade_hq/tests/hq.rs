@@ -14,10 +14,13 @@ use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, NEXT_KEY_WITHIN, Named, Page, PaletteCommand,
     PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, Refusal, RowId, SelectedBy, ShellCommand,
-    ShellInput, Timestamp, ToastCommand, UnreadCounts, Zoom,
+    ShellInput, Tab, TabCommand, Timestamp, ToastCommand, UnreadCounts, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, StartCommand, StartView};
-use komrade_kernel::{Repository, WorkspaceAddress};
+use komrade_hq_terminal::{
+    AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, TerminalView, WhenDown,
+};
+use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -259,7 +262,13 @@ fn what_i_copy_of_the_code_goes_to_the_clipboard() {
 
 #[test]
 fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window() {
-    let hq = over_the_fixtures();
+    let mut hq = over_the_fixtures();
+    assert_eq!(
+        hq.command_for("cmd-c"),
+        Some(Command::Terminal(TerminalCommand::Copy)),
+        "a session is in front"
+    );
+    open_changes(&mut hq);
 
     assert_eq!(
         hq.command_for("cmd-c"),
@@ -272,14 +281,15 @@ fn command_c_copies_and_command_a_selects_all_while_the_keys_are_at_the_window()
 }
 
 #[test]
-fn option_f_hides_and_shows_the_files_and_command_1_does_nothing() {
+fn option_f_hides_and_shows_the_files_and_command_1_goes_to_the_first_tab() {
     let hq = over_the_fixtures();
 
     assert_eq!(
         hq.command_for("alt-f"),
         Some(Command::Change(ChangeCommand::ToggleFileTree))
     );
-    assert_eq!(hq.command_for("cmd-1"), None);
+    let first_tab = ShellCommand::Tabs(TabCommand::GoToPlace(1));
+    assert_eq!(hq.command_for("cmd-1"), Some(Command::Shell(first_tab)));
 }
 
 #[test]
@@ -488,6 +498,10 @@ fn a_key_runs_the_command_of_the_feature_that_binds_it_and_is_text_in_the_search
         hq.command_for("j"),
         Some(Command::Inbox(InboxCommand::NextRow))
     );
+    assert_eq!(hq.command_for("x"), None, "a session is in front");
+    open_changes(&mut hq);
+    press(&mut hq, "cmd-l");
+    assert_eq!(hq.focus(), Focus::Commands);
     assert_eq!(
         hq.command_for("x"),
         Some(Command::Change(ChangeCommand::ToggleFold))
@@ -541,43 +555,116 @@ fn the_sessions_say_what_each_session_of_the_list_is_and_their_stream_is_followe
     );
 }
 
+/// Opens Changes of the selected workspace, as I do when I want to see them.
+fn open_changes(hq: &mut Hq) -> Vec<Effect> {
+    let effects = press(hq, "cmd-shift-d");
+    assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
+    effects
+}
+
+/// The session of the workspace that the fixtures have selected.
+fn first_session() -> SessionId {
+    SessionId::from("a1b2c3d4")
+}
+
+/// The window has room for this terminal.
+fn has_room(hq: &mut Hq) {
+    let size = Size::new(90, 30).unwrap();
+    let resized = hq.handle(Input::Terminal(TerminalInput::Resized(size)), morning());
+    assert_eq!(resized, [], "nothing is attached to yet");
+}
+
+/// Lets the time pass that a session is in front before it is attached to, and returns that attach.
+fn attached(hq: &mut Hq, session: &SessionId) -> AttachId {
+    let at = hq.wakes_at().expect("the session will be attached to");
+    let effects = hq.handle(Input::TimePassed, at);
+    let [
+        Effect::Attach {
+            attach,
+            session: of,
+            weight: SizeWeight::Decides,
+            when_down: WhenDown::SaysSo,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("the session in front is attached to: {effects:?}");
+    };
+    assert_eq!(of, session);
+    *attach
+}
+
 #[test]
-fn choosing_the_session_of_a_row_asks_the_tasks_to_open_it() {
-    let session = komrade_kernel::SessionId::from("a1b2c3d4");
+fn choosing_a_session_or_what_a_row_changes_goes_to_its_tab() {
+    let session = first_session();
+    let goes_to = |tab| {
+        let command = ShellCommand::Tabs(TabCommand::GoTo(tab));
+        [Routed::Shell(ShellInput::Command(command))]
+    };
 
     assert_eq!(
         route(Event::Inbox(InboxEvent::SessionChosen(session.clone()))),
-        [Routed::Task(Effect::OpenSession { session })]
+        goes_to(Tab::Session(session))
+    );
+    assert_eq!(
+        route(Event::Inbox(InboxEvent::ChangesChosen)),
+        goes_to(Tab::Changes)
+    );
+    assert_eq!(
+        route(Event::Change(ChangeEvent::FileChosen)),
+        goes_to(Tab::Changes)
     );
 }
 
 #[test]
-fn t_on_a_row_with_a_session_opens_that_session() {
+fn t_goes_into_the_session_and_closing_its_tab_lets_go_of_the_terminal() {
     let mut hq = over_the_fixtures();
-    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
-    hq.handle(sessions, morning());
-    let in_session = hq
-        .view()
-        .inbox
-        .groups
-        .iter()
-        .flat_map(|group| group.tiles())
-        .find(|row| !row.sessions.is_empty())
-        .map(|row| (row.id.clone(), row.sessions.first().map(|it| it.id.clone())))
-        .expect("a row of the fixtures has a session");
-    let (row, session) = in_session;
-    hq.handle(
-        Input::Command(Command::Inbox(InboxCommand::SelectRow { row })),
-        morning(),
-    );
+    has_room(&mut hq);
+    let session = first_session();
+    let attach = attached(&mut hq, &session);
+    let opened = TerminalInput::Stream {
+        attach,
+        said: StreamSaid::Opened,
+    };
+    assert_eq!(hq.handle(Input::Terminal(opened), morning()), []);
 
-    let command = hq.command_for("t").expect("T runs a command");
-    let effects = hq.handle(Input::Command(command), morning());
+    assert_eq!(press(&mut hq, "t"), []);
+    assert_eq!(hq.focus(), Focus::Session);
+    for key in ["j", "x", "escape", "enter", "\\", "?"] {
+        assert_eq!(hq.command_for(key), None, "{key} is the session's");
+    }
+    let text = "j".to_owned();
+    assert_eq!(
+        hq.handle(Input::Terminal(TerminalInput::Typed { text }), morning()),
+        [Effect::Write {
+            attach,
+            bytes: b"j".to_vec()
+        }]
+    );
+    assert_eq!(press(&mut hq, "cmd-v"), [Effect::Paste]);
+
+    press(&mut hq, "cmd-l");
+    assert_eq!(hq.focus(), Focus::Commands);
+    press(&mut hq, "cmd-1");
+    assert_eq!(hq.focus(), Focus::Session);
+    assert_eq!(press(&mut hq, "cmd-w"), [Effect::Detach { attach }]);
+    assert_eq!(hq.view().tabs.front(), None);
+    assert_eq!(hq.view().terminal, &TerminalView::Nothing);
+    assert_eq!(hq.focus(), Focus::Commands, "no tab is left");
+
+    press(&mut hq, "t");
+    assert_ne!(attached(&mut hq, &session), attach);
+}
+
+#[test]
+fn a_session_opens_in_my_terminal_when_i_ask_for_that() {
+    let mut hq = over_the_fixtures();
+    let command = ShellCommand::Tabs(TabCommand::OpenInMyTerminal);
 
     assert_eq!(
-        effects,
+        hq.handle(Input::Command(Command::Shell(command)), morning()),
         [Effect::OpenSession {
-            session: session.unwrap()
+            session: first_session()
         }]
     );
 }
@@ -590,7 +677,8 @@ fn every_command() -> Vec<(&'static str, &'static [&'static str], bool)> {
         let commands = commands.iter();
         commands.map(|it| {
             assert_eq!(it.keys.is_empty(), it.caps.is_empty(), "{}", it.name);
-            (it.name, it.keys, it.works_at(Focus::Text))
+            let in_a_field = it.keys.iter().any(|key| it.has(key, Focus::Text));
+            (it.name, it.keys, in_a_field)
         })
     }
     of(komrade_hq_shell::COMMANDS)
@@ -609,7 +697,12 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
             assert!(!keys.contains(&first), "`{first}` does something alone");
         }
     }
-    let names: Vec<&str> = commands.iter().map(|it| it.0).collect();
+    let of_the_terminal = komrade_hq_terminal::COMMANDS.iter().map(|it| it.name);
+    let names: Vec<&str> = commands
+        .iter()
+        .map(|it| it.0)
+        .chain(of_the_terminal)
+        .collect();
     for (at, name) in names.iter().enumerate() {
         assert!(!names[at + 1..].contains(name), "two are called `{name}`");
     }
@@ -649,17 +742,21 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
     let mut hq = over_the_fixtures();
     let sessions = Input::Sessions(fixtures::sessions_at(morning()));
     hq.handle(sessions, morning());
+    open_changes(&mut hq);
+    press(&mut hq, "cmd-l");
     press(&mut hq, "cmd-k");
     assert_eq!(hq.focus(), Focus::Menu);
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..7],
+        commands[..9],
         [
             "Filter: Inbox",
-            "Open in my terminal",
             "New workspace",
             "Refresh",
+            "Go to its session",
+            "Open in my terminal",
+            "Open Changes",
             "Display options",
             "Hide or show the files",
             "Split or unified diff",
@@ -711,6 +808,9 @@ fn the_palette_opens_in_the_search_field_and_gives_the_keys_back_to_it() {
 fn the_palette_and_enter_go_back_to_the_workspace_before_this_one() {
     let mut hq = over_the_fixtures();
     let first = open(&hq);
+    let attaches_at = hq.wakes_at().expect("its session will be attached to");
+    let passed = hq.handle(Input::TimePassed, attaches_at);
+    assert_eq!(passed, [], "there is no room for a terminal yet");
     let at = hq.wakes_at().expect("the workspace will count as opened");
     let kept = hq.handle(Input::TimePassed, at);
     assert!(
@@ -822,7 +922,8 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     press(&mut hq, "?");
     let keys = hq.view().keys.expect("the list of every key");
     let with_a_key = every_command().iter().filter(|it| !it.1.is_empty()).count();
-    assert_eq!(keys.len(), with_a_key);
+    // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not.
+    assert_eq!(keys.len(), with_a_key + 2);
     assert!(keys.windows(2).all(|pair| pair[0].group <= pair[1].group));
     assert_eq!(hq.command_for("j"), None, "it has the keys");
     press(&mut hq, "escape");
@@ -852,6 +953,8 @@ fn g_and_then_i_filters_the_list_when_they_follow_each_other_closely() {
 #[test]
 fn a_key_that_i_hold_runs_its_command_again_only_when_that_goes_one_further() {
     let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    press(&mut hq, "cmd-l");
     for key in ["j", "up", "cmd-]", "cmd-["] {
         let pressed = hq.key(key, morning());
         assert!(matches!(pressed, Pressed::Runs(_)), "{key}");
@@ -937,7 +1040,7 @@ fn unread_at(pushed: &str, local: &str) -> Box<komrade_hq_change::ChangeMessage>
 }
 
 #[test]
-fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_its_row() {
+fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_open_its_changes() {
     const PUSHED: &str = "1111111111111111111111111111111111111111";
     const LOCAL: &str = "2222222222222222222222222222222222222222";
     let mut hq = Hq::new();
@@ -970,9 +1073,8 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
         },
         morning(),
     );
-    hq.handle(Input::WindowLeft, morning());
-    let behind = hq.handle(select(), morning());
-    let opened = hq.handle(Input::WindowActivated, morning());
+    let selected = hq.handle(select(), morning());
+    let opened = open_changes(&mut hq);
     let again = hq.handle(select(), morning());
     let said_again = hq.handle(
         Input::Change {
@@ -984,10 +1086,7 @@ fn an_unread_change_is_marked_read_once_at_the_head_that_counts_when_i_select_it
 
     assert_eq!(shown, [], "the selection came to it by itself");
     let reads = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
-    assert!(
-        !behind.iter().any(reads),
-        "the window is behind another one"
-    );
+    assert!(!selected.iter().any(reads), "its session is in front");
     let opened: Vec<Effect> = opened.into_iter().filter(reads).collect();
     assert_eq!(
         opened,
@@ -1182,18 +1281,22 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
         assert_eq!(said, [], "nobody opened it");
     }
 
-    let mut read_by = |command: InboxCommand| -> Vec<ChangeRef> {
-        let effects = hq.handle(Input::Command(Command::Inbox(command)), now);
+    let mut read_by = |command: Command| -> Vec<ChangeRef> {
+        let effects = hq.handle(Input::Command(command), now);
         let read = effects.into_iter().filter_map(|effect| match effect {
             Effect::MarkRead { change, .. } => Some(change),
             _ => None,
         });
         read.collect()
     };
-    let first = read_by(InboxCommand::SelectRow { row: row.clone() });
-    let again = read_by(InboxCommand::SelectRow { row });
-    let second = read_by(InboxCommand::NextRepository);
+    let select = || Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
+    let selected = read_by(select());
+    let changes_tab = TabCommand::GoTo(Tab::Changes);
+    let first = read_by(Command::Shell(ShellCommand::Tabs(changes_tab)));
+    let again = read_by(select());
+    let second = read_by(Command::Inbox(InboxCommand::NextRepository));
 
+    assert_eq!(selected, [], "no tab is open");
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(again, []);
     assert_eq!(second.len(), 1, "{second:?}");
@@ -1307,7 +1410,7 @@ fn answered(hq: &mut Hq, effects: Vec<Effect>, made_up: fixtures::MadeUp) -> Vec
     let mut left = Vec::new();
     let mut effects = effects;
     while let Some(effect) = effects.pop() {
-        match made_up.answer(effect.clone()) {
+        match made_up.answers(effect.clone()).pop() {
             Some(input) => effects.extend(hq.handle(input, morning())),
             None => left.push(effect),
         }
@@ -1531,9 +1634,11 @@ fn work_that_i_start_nowhere_starts_in_the_factory_that_the_list_is_about() {
 #[test]
 fn the_size_of_the_text_of_the_terminals_is_kept_with_every_setting() {
     let mut hq = over_the_fixtures();
-    let zoom = Zoom::try_from(125).unwrap();
-    let kept = hq.handle(Input::TerminalZoomed(zoom), noon());
+    let larger = Command::Terminal(TerminalCommand::ZoomIn);
+    let kept = hq.handle(Input::Command(larger), noon());
     assert_eq!(kept, [Effect::Keep(hq.settings())]);
+    let zoom = hq.settings().terminal_zoom;
+    assert_ne!(zoom, Zoom::ACTUAL);
 
     // Another setting that changes later leaves it as it is.
     let mut started = Hq::with_settings(hq.settings());

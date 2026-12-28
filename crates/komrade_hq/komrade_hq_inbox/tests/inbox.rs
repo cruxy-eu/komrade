@@ -11,8 +11,8 @@ use komrade_hq_inbox::{
     fixtures, words,
 };
 use komrade_hq_shell::{
-    ChangeRef, Focus, Mark, Offer, Page, RowId, SelectedBy, Symbol, Then, Toast, ToastTone,
-    UnreadCounts, bound_to, command_for,
+    ChangeRef, Focus, Mark, Offer, OpenWorkspace, Page, RowId, SelectedBy, SessionName, Symbol,
+    Then, Toast, ToastTone, UnreadCounts, WorkspaceKind, bound_to, command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -1798,44 +1798,42 @@ fn login_in_session(session: Attachment) -> Vec<Group> {
 }
 
 #[test]
-fn a_session_is_named_by_its_tmux_session_and_by_its_id_when_its_source_names_none() {
+fn the_main_area_is_about_the_selected_tile_with_its_sessions_by_name() {
     let id = SessionId::from("a1b2c3d4");
-    let name = |session: Attachment| {
-        let inbox = holding(login_in_session(session));
-        let session = inbox.view().session.clone();
-        session.map(|session| session.name)
+    let named = |name: Option<&str>| {
+        let session = Attachment::Session {
+            id: id.clone(),
+            name: name.map(str::to_owned),
+        };
+        holding(login_in_session(session)).view().main.clone()
+    };
+    let login = |session: &str| OpenWorkspace {
+        row: RowId::new(LOGIN),
+        name: LOGIN.to_owned(),
+        kind: WorkspaceKind::Workspace,
+        sessions: vec![SessionName {
+            id: id.clone(),
+            name: session.to_owned(),
+        }],
+        has_changes: true,
     };
 
-    let named = name(Attachment::Session {
-        id: id.clone(),
-        name: Some("gmq/main".to_owned()),
-    });
-    let unnamed = name(Attachment::Session {
-        id: id.clone(),
-        name: None,
-    });
-
-    assert_eq!(named.as_deref(), Some("gmq/main"));
-    assert_eq!(unnamed.as_deref(), Some("a1b2c3d4"));
+    assert_eq!(named(Some("gmq/main")), Some(login("gmq/main")));
+    assert_eq!(named(None), Some(login("a1b2c3d4")));
 }
 
 #[test]
-fn opening_the_session_of_the_selected_row_chooses_it_and_a_row_without_one_opens_nothing() {
-    let id = SessionId::from("a1b2c3d4");
-    let mut inbox = holding(login_in_session(Attachment::Session {
-        id: id.clone(),
-        name: Some("widgets/login".to_owned()),
-    }));
-    assert_eq!(selected(inbox.view()), Some(LOGIN));
-
+fn enter_goes_into_a_tile_and_the_main_area_has_the_keys_until_i_go_to_a_line() {
+    let mut inbox = with_folders();
     assert_eq!(
-        command(&mut inbox, InboxCommand::OpenSession),
-        [InboxEvent::SessionChosen(id)]
+        command(&mut inbox, InboxCommand::OpenSelected),
+        [InboxEvent::Entered]
     );
 
-    command(&mut inbox, InboxCommand::NextRow);
-    assert_eq!(selected(inbox.view()), Some(SCRATCH));
-    assert_eq!(command(&mut inbox, InboxCommand::OpenSession), []);
+    command(&mut inbox, InboxCommand::CollapseOrLeave);
+    assert_ne!(at_heading(inbox.view()), None);
+    inbox.handle(InboxInput::KeysLeft, morning());
+    assert_eq!(at_heading(inbox.view()), None, "the list has no keys");
 }
 
 /// The names of the commands that can be done now.
@@ -1847,31 +1845,6 @@ fn offered(inbox: &InboxState) -> Vec<String> {
 fn is_offered(inbox: &InboxState, name: &str) -> bool {
     assert!(COMMANDS.iter().any(|it| it.name == name), "{name} is one");
     offered(inbox).iter().any(|title| title == name)
-}
-
-#[test]
-fn t_opens_the_session_and_is_offered_while_the_selected_row_has_one() {
-    let mut inbox = holding(login_in_session(Attachment::Session {
-        id: SessionId::from("a1b2c3d4"),
-        name: None,
-    }));
-
-    assert_eq!(
-        command_for(COMMANDS, "t", Focus::Commands),
-        Some(InboxCommand::OpenSession)
-    );
-    assert_eq!(
-        command_for(COMMANDS, "t", Focus::Text),
-        None,
-        "T is a letter of a search"
-    );
-    assert!(is_offered(&inbox, "Open in my terminal"));
-
-    command(&mut inbox, InboxCommand::NextRow);
-    assert!(
-        !is_offered(&inbox, "Open in my terminal"),
-        "the selected row has no session"
-    );
 }
 
 #[test]
@@ -2141,22 +2114,25 @@ fn sessions_and_pull_requests_are_offered_with_where_they_are() {
         ..row(LOGIN)
     };
     let inbox = holding(vec![group(WIDGETS_GROUP, "acme/widgets", vec![login])]);
-    let go = InboxCommand::GoTo {
-        row: RowId::new(LOGIN),
+    let row = RowId::new(LOGIN);
+    let main = inbox.view().main.clone().expect("a tile is selected");
+    let to_the_session = InboxCommand::GoToSession {
+        row: row.clone(),
+        session: main.sessions[0].id.clone(),
     };
 
     let sessions = places(&inbox, "Sessions");
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].symbol, Some(Symbol::Session));
     assert_eq!(sessions[0].beside, "in login");
-    assert_eq!(sessions[0].command, go);
+    assert_eq!(sessions[0].command, to_the_session);
 
     let pull_requests = places(&inbox, "Pull requests");
     assert_eq!(titles(&pull_requests), ["Add the form"]);
     assert_eq!(pull_requests[0].right, "widgets #12");
     assert_eq!(pull_requests[0].mark, Some(Mark::Running));
     assert!(pull_requests[0].words.contains("feat/login"));
-    assert_eq!(pull_requests[0].command, go);
+    assert_eq!(pull_requests[0].command, InboxCommand::GoToChanges { row });
 }
 
 #[test]
@@ -2440,7 +2416,7 @@ fn enter_on_the_last_line_widens_the_window_one_step_and_a_row_widens_nothing() 
 
     let widened = command(&mut inbox, InboxCommand::OpenSelected);
 
-    assert_eq!(on_a_row, []);
+    assert_eq!(on_a_row, [InboxEvent::Entered]);
     assert_eq!(
         widened.first(),
         Some(&InboxEvent::DisplayOptionsChanged(DisplayOptions {
@@ -2685,8 +2661,12 @@ fn a_line_and_a_key_select_the_tile_at_one_repository_and_name_no_other() {
     );
     assert_eq!(inbox.view().repositories, 2);
     assert_eq!(
-        inbox.view().session.as_ref().map(|it| it.name.as_str()),
-        Some("platform/0.19/links/claude"),
+        inbox
+            .view()
+            .main
+            .as_ref()
+            .map(|it| it.sessions[0].name.as_str()),
+        Some("claude"),
         "a repository has no session of its own"
     );
     assert_eq!(

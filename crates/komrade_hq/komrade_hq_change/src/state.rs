@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Offer, Page, RowId, SelectedBy, UnreadCounts, Zoom, offered,
+    ChangeRef, FilePath, Focus, Offer, Page, RowId, SelectedBy, UnreadCounts, Zoom, command_for,
+    offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
@@ -102,6 +103,14 @@ pub enum ChangeInput {
     /// The window came to the front, or left it. Only a window in front reads a change: what I would have read in one
     /// that is not is read when it comes back, if I am at it or see the whole of it then.
     Window(Attention),
+    /// The tab of Changes of the workspace that `row` names came to the front, or another one of it did. Only a change
+    /// whose tab is in front is read: going to that tab myself opens the change I am at, and one that comes there by
+    /// itself has what I selected meanwhile read. An app that never says it has Changes always in sight.
+    Tab {
+        row: RowId,
+        tab: Attention,
+        by: SelectedBy,
+    },
     /// These repositories of the shown row have a code. Review says it with the rows of the inbox, and not on the stream
     /// of a change.
     Coded(BTreeMap<Repository, RepositoryCode>),
@@ -180,6 +189,8 @@ pub enum ChangeCommand {
 pub enum ChangeEvent {
     /// I came to the file at `path` of the row `row`: its diff is what the window shows.
     FileOpened { row: RowId, path: FilePath },
+    /// I chose a file at the side of the window: its diff is to be in front.
+    FileChosen,
     /// I came to the files of `change`, another one of the shown row, by scrolling or by choosing a file.
     CameTo { change: ChangeRef },
     /// I opened `change`, which was unread, so I read it up to `head`: the commit of the head that counts, or of the
@@ -364,6 +375,8 @@ pub struct ChangeState {
     /// The changes of the shown row that I opened since I selected it.
     opened: BTreeSet<ChangeRef>,
     attention: Attention,
+    /// The row whose tabs are drawn, and whether Changes is in front of them, once the app said so.
+    tab: Option<(RowId, Attention)>,
     /// The changes whose whole is in sight in the code as it is laid out now.
     in_sight: Vec<ChangeRef>,
     /// The change that I came to among the files while the window was behind another one.
@@ -422,6 +435,7 @@ impl ChangeState {
             opening: BTreeSet::new(),
             opened: BTreeSet::new(),
             attention: Attention::default(),
+            tab: None,
             in_sight: Vec::new(),
             came_to_behind: None,
             options,
@@ -439,7 +453,11 @@ impl ChangeState {
         let mut events = Vec::new();
         match input {
             ChangeInput::Show { subject, by } => self.show(subject, by),
-            ChangeInput::Window(attention) => self.window_is(attention),
+            ChangeInput::Window(attention) => {
+                self.attention = attention;
+                self.come_in_sight();
+            }
+            ChangeInput::Tab { row, tab, by } => self.tab_is(row, tab, by),
             ChangeInput::Coded(codes) => self.codes = codes,
             ChangeInput::Content { change, message } => {
                 let shown = self.subject.changes().contains(&change);
@@ -538,11 +556,36 @@ impl ChangeState {
         }
     }
 
-    /// What came in sight, or what I came to, while the window was behind another one is opened when it is in front
-    /// again, as far as that is still so.
-    fn window_is(&mut self, attention: Attention) {
-        self.attention = attention;
-        if attention == Attention::Behind {
+    /// Whether the main area shows the changes of the shown row: their tab is in front.
+    pub fn is_in_front(&self) -> bool {
+        match &self.tab {
+            Some((row, tab)) => *tab == Attention::InFront && self.subject.row() == Some(row),
+            None => true,
+        }
+    }
+
+    /// Whether I can see it: its tab is in front, and so is the window.
+    fn is_in_sight(&self) -> bool {
+        self.attention == Attention::InFront && self.is_in_front()
+    }
+
+    fn tab_is(&mut self, row: RowId, tab: Attention, by: SelectedBy) {
+        self.tab = Some((row, tab));
+        // I went to the tab, so what it shows is what I chose, also when the selection had come there by itself.
+        if by == SelectedBy::Me && self.is_in_front() {
+            self.selected_by = by;
+            self.went_by = by;
+            if let Some(on) = self.on.clone() {
+                self.open(on);
+            }
+        }
+        self.come_in_sight();
+    }
+
+    /// What came in sight, or what I came to, while the window was behind another one or the tab behind another is
+    /// opened when both are in front again, as far as that is still so.
+    fn come_in_sight(&mut self) {
+        if !self.is_in_sight() {
             return;
         }
         let came_to = self.came_to_behind.take();
@@ -576,10 +619,10 @@ impl ChangeState {
 
     /// The changes I opened, each read up to its head, once its stream says how I stand with it.
     /// A change that is read already, or has no head to read, is read by opening it too: nothing is said then.
-    /// While the window is behind another one, none is read.
+    /// While I cannot see it, none is read.
     fn read_on_opening(&mut self) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
-        if self.attention == Attention::Behind {
+        if !self.is_in_sight() {
             return events;
         }
         let (held, counting) = (&self.held, self.counting);
@@ -608,9 +651,9 @@ impl ChangeState {
             return None;
         }
         *at = Some(on.clone());
-        match self.attention {
-            Attention::InFront => self.see(on.clone()),
-            Attention::Behind => self.came_to_behind = Some(on.clone()),
+        match self.is_in_sight() {
+            true => self.see(on.clone()),
+            false => self.came_to_behind = Some(on.clone()),
         }
         Some(ChangeEvent::CameTo { change: on })
     }
@@ -665,6 +708,16 @@ impl ChangeState {
     /// The commands of the change that can be done now, as the palette offers them.
     pub fn commands(&self) -> Vec<Offer<ChangeCommand>> {
         offered(COMMANDS, self)
+    }
+
+    /// The command that `key` runs while the keys are at `focus`. What is about the code runs while that is in front.
+    pub fn command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
+        let command = command_for(COMMANDS, key, focus)?;
+        let is_of_the_files = matches!(
+            command,
+            ChangeCommand::ToggleFileTree | ChangeCommand::ToggleFolderOfFile
+        );
+        (is_of_the_files || self.is_in_front()).then_some(command)
     }
 
     /// What the palette has of the change on `page` next to its commands.
@@ -998,7 +1051,10 @@ impl ChangeState {
 
     fn run(&mut self, command: ChangeCommand) -> Option<ChangeEvent> {
         match command {
-            ChangeCommand::SelectFile { path } => self.go_to(path, Jumping::ToTheFile),
+            ChangeCommand::SelectFile { path } => {
+                self.go_to(path, Jumping::ToTheFile);
+                return Some(ChangeEvent::FileChosen);
+            }
             ChangeCommand::InView { path } => {
                 if self.options.scope == DiffScope::AllFiles {
                     self.go_to(path, Jumping::Stays);
@@ -1007,7 +1063,7 @@ impl ChangeState {
             ChangeCommand::ChangeInView { change } => self.come_to_no_files(change),
             ChangeCommand::WholeInSight { changes } => {
                 self.in_sight = changes;
-                if self.attention == Attention::InFront {
+                if self.is_in_sight() {
                     self.see_what_is_in_sight();
                 }
             }

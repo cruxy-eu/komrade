@@ -15,7 +15,7 @@ const OF_THE_WINDOW: f32 = 0.88;
 /// The groups of each column, from the top.
 const COLUMNS: [&[Group]; 2] = [
     &[Group::GoTo, Group::Workspace],
-    &[Group::Changes, Group::Window],
+    &[Group::Tabs, Group::Changes, Group::Window],
 ];
 
 pub(crate) fn keys(

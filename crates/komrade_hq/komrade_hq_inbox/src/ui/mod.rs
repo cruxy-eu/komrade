@@ -12,7 +12,7 @@ use std::rc::Rc;
 use chrono::FixedOffset;
 use gpui::{AnyElement, App, AppContext, Entity, Focusable, IntoElement, ScrollHandle, Window};
 use gpui_component::input::{InputEvent, InputState};
-use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_shell::{Area, Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 
 use crate::state::InboxCommand;
@@ -37,6 +37,8 @@ pub struct Around<'a> {
     /// Where the daemon listens whose review the window follows, or none over fixtures.
     pub socket: Option<&'a Path>,
     pub focus: Focus,
+    /// The part of the window that the keys are in.
+    pub keys: Area,
     pub now: Timestamp,
     /// The zone in which the window writes a moment.
     pub zone: FixedOffset,

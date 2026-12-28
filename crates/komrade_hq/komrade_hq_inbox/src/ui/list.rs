@@ -38,7 +38,7 @@ pub(super) fn list(
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
-    let rows = tiles::tiles(&pane.rows, inbox, around.now, theme, run);
+    let rows = tiles::tiles(&pane.rows, inbox, around, theme, run);
     let notice = notice(around, theme);
     // The notice says it of the daemon, which has the sessions too.
     let sessions_missing = match notice {

@@ -24,7 +24,9 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Changes,
         Kind::Moves,
         ChangeCommand::ToggleFold,
-        |change: &ChangeState| files(change).is_some_and(|files| files.code.head().is_some()),
+        |change: &ChangeState| {
+            code_in_front(change).is_some_and(|files| files.code.head().is_some())
+        },
     )
     .with_keys("X", &["x"]),
     Named::new(
@@ -40,7 +42,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Changes,
         Kind::Acts,
         ChangeCommand::ToggleScope,
-        |change: &ChangeState| files(change).is_some(),
+        |change: &ChangeState| code_in_front(change).is_some(),
     )
     .with_symbol(Symbol::File)
     .with_keys("⌥A", &["alt-a"]),
@@ -49,7 +51,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Group::Changes,
         Kind::Often,
         ChangeCommand::ToggleLayout,
-        |change: &ChangeState| files(change).is_some(),
+        |change: &ChangeState| code_in_front(change).is_some(),
     )
     .with_symbol(Symbol::Columns),
     // ⌘+ is ⌘= on a keyboard that has + over =, and reaches the app as either, with or without its shift.
@@ -83,7 +85,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Kind::Acts,
         ChangeCommand::Copy,
         |change: &ChangeState| {
-            let selection = files(change).and_then(|files| files.selection);
+            let selection = code_in_front(change).and_then(|files| files.selection);
             selection.is_some_and(|selection| !selection.is_empty())
         },
     )
@@ -94,7 +96,7 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         Kind::Acts,
         ChangeCommand::SelectAll,
         |change: &ChangeState| {
-            files(change).is_some_and(|files| !matches!(files.code, Code::NoFile))
+            code_in_front(change).is_some_and(|files| !matches!(files.code, Code::NoFile))
         },
     )
     .with_keys("⌘A", &["cmd-a"]),
@@ -106,6 +108,11 @@ fn files(change: &ChangeState) -> Option<&FilesView> {
         ChangeView::Files(files) => Some(files),
         _ => None,
     }
+}
+
+/// The same, while the code of them is what the main area shows.
+fn code_in_front(change: &ChangeState) -> Option<&FilesView> {
+    files(change).filter(|_| change.is_in_front())
 }
 
 /// Whether the file I am at is in a folder of the file tree that is drawn.
@@ -127,7 +134,7 @@ fn is_in_a_folder(files: &FilesView) -> bool {
 /// Whether the code is drawn, and `other` is another size of it than it has.
 fn can_zoom(change: &ChangeState, other: impl Fn(Zoom) -> Zoom) -> bool {
     let zoom = change.options().zoom;
-    files(change).is_some() && other(zoom) != zoom
+    code_in_front(change).is_some() && other(zoom) != zoom
 }
 
 /// What the palette offers of the change on `page`, next to its commands: its lines of Display options, each with the

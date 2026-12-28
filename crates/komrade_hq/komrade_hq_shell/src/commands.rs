@@ -8,17 +8,25 @@ use crate::palette::{Mark, Offer, Symbol, Then};
 pub enum Group {
     GoTo,
     Workspace,
+    Tabs,
     Changes,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [Self::GoTo, Self::Workspace, Self::Changes, Self::Window];
+    pub const ALL: [Self; 5] = [
+        Self::GoTo,
+        Self::Workspace,
+        Self::Tabs,
+        Self::Changes,
+        Self::Window,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::GoTo => "Go to",
             Self::Workspace => "Workspace",
+            Self::Tabs => "Tabs",
             Self::Changes => "Changes",
             Self::Window => "Window",
         }
@@ -122,10 +130,16 @@ impl<C, S> Named<C, S> {
         self
     }
 
-    /// Whether its keys work while the keys are at `focus`.
-    pub fn works_at(&self, focus: Focus) -> bool {
+    /// Whether `key` is one of its keys, and works while the keys are at `focus`.
+    pub fn has(&self, key: &str, focus: Focus) -> bool {
+        self.works_at(key, focus) && self.keys.contains(&key)
+    }
+
+    fn works_at(&self, key: &str, focus: Focus) -> bool {
         match focus {
-            Focus::Commands => true,
+            Focus::Commands | Focus::Tab => true,
+            // The others are the session's.
+            Focus::Session => key.contains("cmd-"),
             Focus::Text => self.reach == Reach::Fields,
             Focus::Menu => false,
         }
@@ -136,7 +150,7 @@ impl<C, S> Named<C, S> {
 pub fn command_for<C: Clone, S>(commands: &[Named<C, S>], key: &str, focus: Focus) -> Option<C> {
     commands
         .iter()
-        .find(|named| named.works_at(focus) && named.keys.contains(&key))
+        .find(|named| named.has(key, focus))
         .map(|named| named.command.clone())
 }
 
@@ -151,7 +165,7 @@ pub fn repeats<C: PartialEq, S>(commands: &[Named<C, S>], command: &C) -> bool {
 pub fn is_a_first_key<C, S>(commands: &[Named<C, S>], key: &str, focus: Focus) -> bool {
     commands
         .iter()
-        .filter(|named| named.works_at(focus))
+        .filter(|named| named.works_at(key, focus))
         .flat_map(|named| named.keys)
         .any(|keys| keys.split_once(' ').is_some_and(|(first, _)| first == key))
 }
@@ -229,6 +243,17 @@ mod tests {
         );
         assert_eq!(command_for(&COMMANDS, "cmd-r", Focus::Menu), None);
         assert_eq!(command_for(&COMMANDS, "q", Focus::Commands), None);
+    }
+
+    #[test]
+    fn a_session_leaves_the_keys_with_command_to_the_app_and_has_every_other_one() {
+        assert_eq!(
+            command_for(&COMMANDS, "cmd-r", Focus::Session),
+            Some("refresh")
+        );
+        assert_eq!(command_for(&COMMANDS, "j", Focus::Session), None);
+        assert!(!is_a_first_key(&COMMANDS, "g", Focus::Session));
+        assert_eq!(command_for(&COMMANDS, "j", Focus::Tab), Some("next"));
     }
 
     #[test]

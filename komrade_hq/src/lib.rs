@@ -1,7 +1,7 @@
 //! komrade HQ: the desktop app that shows what my sessions changed.
 //!
 //! `docs/specs/domains/hq.md` describes the app. Each feature of it is a crate of its own that holds its state
-//! and its view: `komrade_hq_inbox`, `komrade_hq_change` and `komrade_hq_start`. What they share is in `komrade_hq_shell`, and their
+//! and its view: `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_terminal` and `komrade_hq_start`. What they share is in `komrade_hq_shell`, and their
 //! look in `komrade_hq_theme`.
 //! This crate is their composition root: it holds the features side by side and routes what one says happened to
 //! the others, opens the window that draws their views, hands the state the keys and the clicks, and runs the
@@ -12,12 +12,12 @@
 //! | [`hq`] | The app as one state: the shell and every feature, and the one place that routes their events. |
 //! | [`factories`] | The switch of factories: which factory the list is about. |
 //! | [`follow`] | The tasks that follow the live streams of the daemon and send its operations. |
+//! | `attached` | One of those tasks for each terminal that the window is attached to. |
 //! | `starting` | What those tasks ask of the daemon for the dialog that starts work. |
 //! | [`settings`] | The settings of the app, as it keeps them in `hq.toml`. |
 //! | [`recent`] | The workspaces that I opened last, as the app keeps them. |
 //! | [`typed`] | The names of a key on a keyboard that has the characters elsewhere. |
-//! | `window`, `parts` | The window, its title bar, the command palette and the list of every key, on macOS. |
-//! | `terminal` | A terminal over a made-up session, which no daemon feeds yet. |
+//! | `window`, `parts` | The window, its title bar, its tabs, the command palette and the list of every key, on macOS. |
 //! | `native_key` | What macOS knows of a pressed key and gpui does not say. |
 //! | `draw` | The window drawn into an image with nothing on the screen, on macOS, behind the feature `screenshot`. |
 //!
@@ -27,6 +27,7 @@
 //! of its own thread. [`factories`], [`hq`], [`recent`], [`settings`] and
 //! [`typed`] are sans-IO.
 
+mod attached;
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 mod draw;
 pub mod factories;
@@ -44,16 +45,12 @@ mod parts;
 #[cfg(target_os = "macos")]
 mod sides;
 #[cfg(target_os = "macos")]
-mod terminal;
-#[cfg(target_os = "macos")]
 mod window;
 
 #[cfg(target_os = "macos")]
 pub use app::{Source, run};
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
 pub use draw::{DrawError, draw};
-#[cfg(target_os = "macos")]
-pub use terminal::TerminalScene;
 #[cfg(target_os = "macos")]
 pub use window::KeptIn;
 
@@ -67,9 +64,8 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use crate::hq::fixtures::{Adopting, Creating};
+    use crate::hq::fixtures::{Adopting, Creating, TerminalScene};
     use crate::parts::top::LIGHTS;
-    use crate::terminal::TerminalScene;
     use crate::window::{Feed, HqWindow, KeptIn};
 
     /// Where the window gets its inbox from.
@@ -88,7 +84,7 @@ mod app {
         FixturesAdopting(Adopting),
         /// The inbox that the state holds itself, with this as what comes of creating a workspace.
         FixturesCreating(Creating),
-        /// The inbox that the state holds itself, with this terminal in the place of Changes.
+        /// The inbox that the state holds itself, with this as what each session shows.
         FixturesTerminal(TerminalScene),
     }
 

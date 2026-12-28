@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
-use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button};
+use gpui::{Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use komrade_hq_theme::bits::icon_button;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::Layout;
 
@@ -14,13 +14,10 @@ use crate::state::ChangeCommand;
 use crate::view::{About, ChangeHead, ChangeView, ChecksMark, Code};
 use crate::words;
 
-/// The head of the change I am at, over the code, with the switch between one column and two while there is code, and
-/// the button that brings the files back while they are hidden. `before` is what the window has at its left.
+/// The head of the change I am at, over the code, with the switch between one column and two while there is code.
 pub(super) fn head(
-    before: Option<AnyElement>,
     head: Option<&ChangeHead>,
     view: &ChangeView,
-    files: FileTree,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -33,32 +30,20 @@ pub(super) fn head(
         _ => None,
     };
     div()
-        .h(px(HEAD_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
         .justify_between()
         .gap(px(10.))
-        .pl(px(if before.is_some() { 0. } else { 16. }))
-        .pr(px(10.))
+        .pt(px(16.))
+        .pb(px(12.))
+        .px(px(24.))
         .child(
             div()
                 .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .children(before)
                 .children(head.map(|head| named(head, theme))),
         )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .children(layout.map(|layout| other_layout(layout, theme, run)))
-                .children((files == FileTree::Hidden).then(|| files_button(files, theme, run))),
-        )
+        .children(layout.map(|layout| other_layout(layout, theme, run)))
 }
 
 /// What names a change: the number, the title and the checks of its pull request, with who opened it when I did not and
@@ -121,11 +106,7 @@ fn other_layout(layout: Layout, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     div()
         .id("lay-out")
-        // A press on it does not move the window.
-        .occlude()
         .flex_none()
-        .px(px(6.))
-        .py(px(4.))
         .cursor_pointer()
         .text_color(theme.muted)
         .hover(|it| it.text_color(theme.text))
@@ -133,8 +114,8 @@ fn other_layout(layout: Layout, theme: &Theme, run: &Run) -> Stateful<Div> {
         .child(label)
 }
 
-/// The button that hides the files at the side, or shows them again.
-pub(super) fn files_button(files: FileTree, theme: &Theme, run: &Run) -> Stateful<Div> {
+/// The button that hides the files at the side, or shows them again. It stands in a head that moves the window.
+pub fn files_button(files: FileTree, theme: &Theme, run: &Run) -> Stateful<Div> {
     let says = match files {
         FileTree::Shown => "Hide the files  ⌥F",
         FileTree::Hidden => "Show the files  ⌥F",
