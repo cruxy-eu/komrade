@@ -313,12 +313,14 @@ fn on_its_way_again() -> (Replies, RequestNumber) {
 
 #[test]
 fn what_i_let_go_of_while_a_try_was_on_its_way_says_when_it_was_sent_after_all() {
-    let (mut replies, request) = on_its_way_again();
-    replies.handle(let_go(1), at(3));
+    for outcome in [sent(None), Outcome::Damaged { reason: why() }] {
+        let (mut replies, request) = on_its_way_again();
+        replies.handle(let_go(1), at(3));
 
-    let (message, came) = (message(1), Came::AfterILetGo);
-    let events = replies.handle(answered(request, sent(None)), at(4));
-    assert_eq!(events, [RepliesEvent::Sent { message, came }]);
+        let (message, came) = (message(1), Came::AfterILetGo);
+        let events = replies.handle(answered(request, outcome), at(4));
+        assert_eq!(events, [RepliesEvent::Sent { message, came }]);
+    }
 }
 
 #[test]

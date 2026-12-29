@@ -673,7 +673,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             Came::AfterAnAnswer => vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("answer:{message}")),
                 tone: ToastTone::Warning,
-                title: "Your answer came second".to_owned(),
+                title: "Your answer came later".to_owned(),
                 reason: "The question was closed already. Yours was sent as a later answer."
                     .to_owned(),
                 button: None,

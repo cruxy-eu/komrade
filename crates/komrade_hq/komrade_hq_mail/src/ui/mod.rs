@@ -18,12 +18,11 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, nothing};
-use komrade_kernel::Address;
 use komrade_walkie_talkie_api::{Kind, MailText};
 
 use crate::state::MailCommand;
 use crate::view::MailView;
-use crate::words;
+use crate::words::{self, on_one_line};
 
 use open::Messages;
 
@@ -52,7 +51,7 @@ pub struct Around {
 /// scrolled.
 pub struct MailPane {
     search: Entity<InputState>,
-    /// The one field of the replies, which is in the card of the message that I write to.
+    /// The one field of the replies, which is under the messages.
     reply: Entity<TextareaState>,
     /// What has the keys while they are in that field.
     reply_keys: FocusHandle,
@@ -164,7 +163,9 @@ impl MailPane {
         }
         if let Some(writes) = view.writes() {
             let words = writes.draft.words.as_str().to_owned();
-            let invites = words::invites(writes);
+            let open = view.open.as_ref();
+            let to = open.map_or_else(|| writes.to.to_string(), |it| it.names.of(&writes.to));
+            let invites = words::invites(writes, &to);
             self.reply.update(cx, |reply, cx| {
                 if reply.value().as_ref() != words {
                     reply.set_value(words, window, cx);
@@ -264,27 +265,4 @@ fn kind(kind: Kind, theme: &Theme) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(colour)
         .child(words::kind(kind))
-}
-
-/// An address, mine in another colour. Mine is short, so where there is no room for both of a message, the other one is cut.
-fn address(address: &Address, me: Option<&Address>, theme: &Theme) -> Div {
-    let is_me = me == Some(address);
-    let colour = match is_me {
-        true => theme.accent,
-        false => theme.text_2,
-    };
-    div()
-        .map(|it| match is_me {
-            true => it.flex_none(),
-            false => it.min_w_0().truncate(),
-        })
-        .font_family(theme.mono.clone())
-        .text_size(px(12.))
-        .text_color(colour)
-        .child(address.to_string())
-}
-
-/// `text` on one line.
-fn on_one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

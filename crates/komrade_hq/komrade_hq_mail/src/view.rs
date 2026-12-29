@@ -1,5 +1,6 @@
 //! What the window shows of the mail, as plain values. A moment is written by the window, which knows the zone.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use komrade_hq_replies::Draft;
@@ -9,6 +10,7 @@ use komrade_walkie_talkie_api::{KeptMessage, Kind, LastMessage, MailText, Opener
 
 use crate::answering::Brings;
 use crate::list::Filter;
+use crate::names::Names;
 
 /// Where mail is in sight.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,12 +34,12 @@ pub struct MailView {
 impl MailView {
     /// The reply whose field has the keys. While there is none, a field of the mail that has them is the one of the search.
     pub fn writes(&self) -> Option<&ReplyView> {
-        let mut replies = self.open.as_ref()?.replies.iter();
-        replies.find(|it| it.is_at == ReplyAt::Field)
+        let field = self.open.as_ref()?.field.as_ref();
+        field.filter(|it| it.is_at == ReplyAt::Field)
     }
 }
 
-/// What I can send to a message, which is drawn in its card.
+/// What I can send to a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyView {
     pub message: MessageId,
@@ -51,7 +53,8 @@ pub struct ReplyView {
 /// What something that I send to a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyIs {
-    /// The answer to a question that waits for me, whose options I can choose from.
+    /// The answer to a question that waits for me, whose options I can choose from, or to an escalation to me that nobody
+    /// answered.
     Answer,
     /// It may answer a question or an escalation, and close it: one that is not to me, or a question that my mailbox does not
     /// know yet. Whether that is open is not known.
@@ -170,13 +173,21 @@ pub struct OpenView {
     pub goes_on_at: Option<usize>,
     /// Those of them that wait for me, the oldest first.
     pub waits: Vec<MessageId>,
+    /// Those of them that waited for me at some time since the safehouse was opened, which keep their box.
+    pub waited: BTreeSet<MessageId>,
     /// The questions to me among them that do not wait any more, and why.
     pub over: Vec<(MessageId, Over)>,
     /// The message that a key asked for, which comes on the screen whole each time that this is another value.
     pub brings: Option<Brings>,
-    /// What I can send to some of them: to each question that waits for me, and where I began something. The one that I
-    /// write is here also while its message is on its way again.
+    /// What those who take part are called.
+    pub names: Names,
+    /// What I can send to some of them: to each question that waits for me, and where I began something.
     pub replies: Vec<ReplyView>,
+    /// The reply that the field under the messages is for: the one that I am at, also while its message is on its way again,
+    /// or else the one that I would go to with the key. Missing when there is no message to go to by itself.
+    pub field: Option<ReplyView>,
+    /// The message of that reply, when it is marked: I am at it, or it is one of several that wait for me.
+    pub marked: Option<MessageId>,
     pub contact: Contact,
     /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.
     pub window: Attention,

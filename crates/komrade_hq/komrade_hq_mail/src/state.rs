@@ -14,8 +14,9 @@ use komrade_walkie_talkie_api::{
 
 use crate::answering::{Answering, Brings, ReplyTo};
 use crate::list::{Filter, List, Listed, Toward};
+use crate::names::Names;
 use crate::reading::{Knows, QuestionId, Reading};
-use crate::view::{Contact, MailView, Older, OpenView, Shown};
+use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, ReplyView, Shown};
 
 /// How many safehouses of a workspace are listed.
 const MOST_OF_A_WORKSPACE: usize = 50;
@@ -142,7 +143,7 @@ pub enum MailCommand {
     },
     /// Send the reply that I am at. When its message is not on the screen, that comes there, and nothing is sent.
     Send,
-    /// Send what I have for `message`, by a click.
+    /// Send what I have for `message`, by a click. When that is not on the screen, it comes there, and nothing is sent.
     SendTo {
         message: MessageId,
     },
@@ -423,6 +424,7 @@ impl MailState {
         }
         self.renew_the_list();
         self.keep_what_is_open();
+        self.remember_what_waits();
         self.open_at_what_is_unread();
         events.extend(self.leaves_a_reply_that_is_over());
         self.go_on_to_what_came();
@@ -624,6 +626,17 @@ impl MailState {
         }
     }
 
+    /// An escalation waits until it is read, which is as soon as I see it.
+    fn remember_what_waits(&mut self) {
+        let Some(mine) = &self.mine else {
+            return;
+        };
+        for (id, reading) in &mut self.readings {
+            let waits = mine.waits.iter().filter(|it| it.safehouse == *id);
+            reading.waits(waits.map(|it| it.message.clone()));
+        }
+    }
+
     /// When the last message of `safehouse` was sent that my mailbox knows of.
     pub(crate) fn mailbox_knows_up_to(&self, safehouse: &SafehouseId) -> Option<Timestamp> {
         knows_up_to(self.mine.as_ref()?, safehouse)
@@ -672,19 +685,33 @@ impl MailState {
         let reading = self.readings.get(&safehouse.id);
         let waits = self.mine.iter().flat_map(|it| &it.waits);
         let waits = waits.filter(|it| it.safehouse == safehouse.id);
+        let waits: Vec<_> = waits.map(|it| it.message.clone()).collect();
+        let messages = reading.map(|it| it.messages().clone()).unwrap_or_default();
+        let replies = self.replies();
+        let field = self.field(&replies);
+        let is_marked = |it: &&ReplyView| it.is_at != ReplyAt::Elsewhere || waits.len() > 1;
+        let marked = field.as_ref().filter(is_marked);
+        let wrote = messages.iter().filter_map(|it| it.message.as_ref());
+        let wrote = wrote.flat_map(|it| [&it.from, &it.to]);
+        let take_part = safehouse.with.iter().chain([&safehouse.opened_by.from]);
+        let me = self.mine.as_ref().map(|it| &it.me);
         Some(OpenView {
             id: safehouse.id.clone(),
             opened: reading.map(Reading::opened),
             subject: safehouse.subject.clone(),
             opened_by: safehouse.opened_by.clone(),
             with: safehouse.with.clone(),
-            messages: reading.map(|it| it.messages().clone()).unwrap_or_default(),
+            names: Names::new(take_part.chain(wrote), me),
+            marked: marked.map(|it| it.message.clone()),
+            field,
+            messages: messages.clone(),
             opens_at: reading.and_then(Reading::opens_at),
             goes_on_at: reading.and_then(Reading::goes_on_at),
             brings: self.brings.clone(),
-            waits: waits.map(|it| it.message.clone()).collect(),
+            waits,
+            waited: reading.map(|it| it.waited().clone()).unwrap_or_default(),
             over: self.questions_that_are_over(),
-            replies: self.replies(),
+            replies,
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
             window: self.window,
         })

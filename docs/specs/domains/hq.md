@@ -684,9 +684,27 @@ One that my mailbox does not know yet is one that I did not read.
   When they do not, the first one is at the top, and those below are read as I scroll to them.
 - **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
   Its message says so, and since when.
-  I [answer it](#answering-in-a-safehouse) in its card.
+  I [answer it](#answering-in-a-safehouse) with its options, or in the field under the messages.
+- **A safehouse reads as a chat**: who wrote a message, when, and its text, with no box around it.
+  My own messages have the accent colour.
+  They are not at another side, because agents write long texts to each other too.
+- **Notes of one writer to one recipient that follow each other are a group**, with the name and the time over the first one alone.
+  *Assumed*: a group ends after five minutes without a message, with the day, and at a message of another type.
+- **Only what is asked of me has a box**: a question to me with its options, and whatever waits for me.
+  An escalation keeps it for as long as I have the safehouse open, also once I read it.
+  A question between two agents has its type, and no box.
+- **Everybody has a short name**: the workspace.
+  Two sessions of one workspace add the session.
+  *Assumed*: two workspaces of one name add as much of the path as tells them apart.
+  I am "You", and the whole address shows when I point at the name.
+- **Who a message is to is said when it is not obvious**: it is when only two take part, and when it is the writer of the message before.
+- **Every type but a note is said**, and an answer names the question that it answers.
 - **A message has its own subject over its text**, unless that is the subject of the safehouse, or the "Re:" of it: an agent asks its question there.
-- **A message is shown as plain text**, whole, as it was written, and one that the daemon cannot read has a card that says so.
+- **A message is shown as plain text**, whole, as it was written, but for its blocks of code between fences.
+  Those have a frame of their own, never wrap and scroll sideways.
+  The name of a language next to a fence is not shown, and anything else there is a line of the code.
+  One that the daemon cannot read has a box that says so.
+- **A text is no wider than reads well**, also in a wide window.
 - **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
 - **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
   When the daemon is back with an archive of before, the safehouse is read from its start.
@@ -694,24 +712,36 @@ One that my mailbox does not know yet is one that I did not read.
 
 ### Answering in a safehouse
 
-A question that waits for me has its options, a field and a button in its card.
+A question that waits for me has its options in its box.
+Under the messages is one field with its button, and it is always there.
+
+- **The field is for one message**: the one I am at, or else the oldest question that waits for me.
+  *Assumed*: when nothing waits, it is the newest message to me.
+  A line over it says what it does before I send: "Answers fail-fetch: How do we number the records?", or "Reply to spike".
+  It names the option that I chose too.
+  When no message is to me, it says how I choose one.
+- **The message that I am at is marked**, and so is the one that the field is for when several wait.
+- **It grows with what I write, up to eight lines**, and the messages stay where they are.
+  They move only as far as it takes to keep the one I am at in sight.
+- **What I began for another message is under that message**, with what became of it, and a click goes on with it.
 
 | Key | Does |
 |---|---|
 | `1` to `8` | Chooses that option of the question I am at, or of the oldest one that waits for me, and leaves the keys where they are. The same key again lets go of it. When the question is not whole on the screen, the first press only brings it there. |
-| `M` | My own words: puts the keys in the field of the question I am at, or of the oldest one that waits for me, or else of the newest message to me. |
-| `⏎` | Sends what I chose and wrote, while I am at the reply. When its message is not on the screen, the first press only brings it there. |
+| `M` | My own words: puts the keys in the field of the question I am at, or of the oldest one that waits for me, or else of the newest message to me. That message comes in sight. |
+| `⏎` | Sends what I chose and wrote, while I am at the reply. When its message is not on the screen, the first press only brings it there. A click on the button does the same. |
 | `⇧⏎` | Is a line break in the field. |
 | `esc` | Leaves the reply. What I chose and wrote stays. |
 
 - **An answer is an option, words, or both.**
   With both, it is the option, an empty line and the words.
-- **To a message that asks nothing I write a reply**, also in mail between two agents: a click on "Reply" in its card begins one.
+- **What I write to an escalation to me is its answer**, for as long as nobody answered it.
+- **To a message that asks nothing I write a reply**, also in mail between two agents: a click on "Reply" begins one, which shows while I point at the message.
 - **What I write to a question or an escalation between two agents may be its answer, and close it.**
-  Its field says so before I send, and its button says "Answer".
+  The line over the field says so before I send, and its button says "Answer".
   No key goes to such a message by itself.
   A question to me that my mailbox does not know yet says the same.
-- **When the newest message to me says that its asker [went on without me](walkie-talkie.md#a-question-that-its-asker-closes), `M` is for the question**: a reply to that message would be a note.
+- **When the newest message to me says that its asker [went on without me](walkie-talkie.md#a-question-that-its-asker-closes), `M` is for the question**, and so is a click on "Reply" at that message: a reply to it would be a note.
 - **`⏎` sends only while I am at the reply.**
   When I come back to one that I left, it reads the safehouse, as everywhere in the list.
   I left it too when the keys went to another part of the window.
@@ -724,7 +754,8 @@ A question that waits for me has its options, a field and a button in its card.
   When no daemon answers it is not sent, and HQ does not send it later by itself.
 - **What may have been sent goes out again by itself**, with the same request ID, so it is never there twice.
   It does so when the daemon is heard again, and after ten seconds.
-  Its field is closed until it is known, and I can copy it, or let go of it.
+  It stands under its message and cannot be changed until it is known, and the field is for the next message meanwhile.
+  I can copy it, or let go of it.
   Then no other try is made, and when one that was on its way still sends it, a [toast](#toasts) says so.
 - **What I let go of is on the clipboard**, and a toast says that too, so a wrong click costs nothing.
 - **What was sent and cannot be read any more** says so, also in a [toast](#toasts).
