@@ -20,6 +20,7 @@ pub enum WalkieTalkieOperation {
     Safehouses(ListSafehouses),
     Read(Read),
     Messages(ListMessages),
+    Mark(Mark),
 }
 
 impl AnyOperation for WalkieTalkieOperation {
@@ -32,6 +33,7 @@ impl AnyOperation for WalkieTalkieOperation {
         ListSafehouses::NAME,
         Read::NAME,
         ListMessages::NAME,
+        Mark::NAME,
     ];
 }
 
@@ -591,6 +593,48 @@ pub enum ReadError {
     NotFound { of: String },
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
+}
+
+/// `mark`: marks what I was shown of a safehouse, in my own mailbox alone. It is refused to a session.
+///
+/// `{ "operation": "mark", "safehouse": "sh-7f3a9c-813", "up_to": 815, "as": "read" }`
+///
+/// It needs no ID of the request: the same one again changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub safehouse: SafehouseId,
+    /// The position of the last message that I was shown, as `messages` says it. What came after it stays as it is.
+    pub up_to: u64,
+    pub r#as: MarkAs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkAs {
+    Read,
+}
+
+impl Operation for Mark {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "mark";
+    type Answer = ();
+    type Error = MarkError;
+}
+
+/// Why nothing is known to be marked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum MarkError {
+    #[error("marking mail is for the user alone")]
+    NotYours,
+    #[error("whose mail that is is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    /// The mailbox is damaged, and is so the next time too.
+    #[error("the mailbox could not be read: {reason}")]
+    NotRead { reason: String },
+    /// It may be marked the next time.
+    #[error("it could not be marked now: {reason}")]
+    NotMarked { reason: String },
 }
 
 fn not_known(address: &str, nearest: &[Address]) -> String {

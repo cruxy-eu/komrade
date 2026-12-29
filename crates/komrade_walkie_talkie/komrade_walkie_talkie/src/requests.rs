@@ -50,6 +50,8 @@ pub enum Request {
     Read(Reference),
     /// The messages of a scope one after the other, for me alone. It marks nothing.
     Hear(HearMail),
+    /// Marks what I was shown of a safehouse as read, in my own mailbox alone. The same one again changes nothing.
+    Mark(MarkRead),
     /// What of my mail is left to do, and what is new in it. It is the same whoever asks.
     Mine,
 }
@@ -65,6 +67,7 @@ pub enum Answer {
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Heard(Result<HeardMail, HearError>),
+    Marked(Result<(), MarkError>),
     Mine(Result<MyMail, MyMailError>),
 }
 
@@ -444,6 +447,29 @@ pub enum HearError {
     NoSuchSafehouse { safehouse: SafehouseId },
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkRead {
+    pub safehouse: SafehouseId,
+    /// The position of the last message that I was shown, so one that came since stays unread. A damaged one has no ID to
+    /// name, and has a position.
+    pub up_to: u64,
+}
+
+/// Why nothing is known to be marked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MarkError {
+    #[error("marking mail is for the user alone")]
+    NotYours,
+    #[error("which addresses there are is not known now: {reason}")]
+    AddressesNotKnown { reason: String },
+    /// The mailbox is damaged, and is so the next time too.
+    #[error("the mailbox could not be read: {reason}")]
+    NotRead { reason: String },
+    /// It may be marked the next time.
+    #[error("it could not be marked now: {reason}")]
+    NotMarked { reason: String },
 }
 
 /// My mailbox as a window shows it.

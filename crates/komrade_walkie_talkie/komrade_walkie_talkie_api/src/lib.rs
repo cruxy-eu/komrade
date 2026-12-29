@@ -15,6 +15,7 @@
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
 //! | [`ListMessages`] | Reads the messages of a [`Scope`] one after the other, for me alone, answered with [`ListedMessages`]. |
+//! | [`Mark`] | Marks what I was shown of a safehouse as read, for me alone. |
 //! | [`Messages`] | The kind of subject whose stream says that a scope has another message. |
 //! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
 //! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
@@ -36,9 +37,9 @@ pub use messages::{
 pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, Message, NotMarked, Only, Opener, Reaches, Read, ReadError,
-    ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then, WaitForMail, Waited, WaitsForMain,
-    WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    ListedSafehouse, ListedSafehouses, Mark, MarkAs, MarkError, Message, NotMarked, Only, Opener,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
+    WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 pub use text::{
     MailReference, MailReferenceError, MailText, MessageReference, MessageReferenceError,

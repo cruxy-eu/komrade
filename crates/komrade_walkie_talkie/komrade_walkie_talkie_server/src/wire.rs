@@ -74,6 +74,12 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
             },
             most: list.most,
         })),
+        WalkieTalkieOperation::Mark(mark) => match mark.r#as {
+            wire::MarkAs::Read => Ok(Request::Mark(mail::MarkRead {
+                safehouse: mark.safehouse,
+                up_to: mark.up_to,
+            })),
+        },
     }
 }
 
@@ -191,6 +197,7 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
         Answer::Heard(heard) => {
             Reply::of::<wire::ListMessages>(heard.map(heard_to).map_err(hear_error))
         }
+        Answer::Marked(marked) => Reply::of::<wire::Mark>(marked.map_err(mark_error)),
         // No operation asks for these.
         Answer::Mine(_) | Answer::Delivered(_) | Answer::PrintedNoted => return None,
     })
@@ -499,6 +506,17 @@ fn hear_error(error: mail::HearError) -> wire::MessagesError {
             wire::MessagesError::NoSuchSafehouse { safehouse }
         }
         mail::HearError::NotRead { reason } => wire::MessagesError::NotRead { reason },
+    }
+}
+
+fn mark_error(error: mail::MarkError) -> wire::MarkError {
+    match error {
+        mail::MarkError::NotYours => wire::MarkError::NotYours,
+        mail::MarkError::AddressesNotKnown { reason } => {
+            wire::MarkError::AddressesNotKnown { reason }
+        }
+        mail::MarkError::NotRead { reason } => wire::MarkError::NotRead { reason },
+        mail::MarkError::NotMarked { reason } => wire::MarkError::NotMarked { reason },
     }
 }
 

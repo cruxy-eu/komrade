@@ -479,7 +479,8 @@ impl FeatureServer for ScriptedMail {
             }
             other @ (WalkieTalkieOperation::Read(_)
             | WalkieTalkieOperation::WaitForMail(_)
-            | WalkieTalkieOperation::Messages(_)) => {
+            | WalkieTalkieOperation::Messages(_)
+            | WalkieTalkieOperation::Mark(_)) => {
                 panic!("the script has no answer to {other:?}")
             }
         }

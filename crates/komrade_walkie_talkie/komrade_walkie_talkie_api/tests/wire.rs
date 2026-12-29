@@ -6,11 +6,11 @@ use std::fmt::Debug;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, ListError, ListMessages,
-    ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText, Message,
-    MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
-    Reaches, Read, ReadError, ReadSafehouse, Reply, Scope, Send, SendError, SendKind, Sent, Since,
-    Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation,
-    WorkspaceNotKnown, Writer,
+    ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText, Mark, MarkAs,
+    MarkError, Message, MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange,
+    NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Scope, Send,
+    SendError, SendKind, Sent, Since, Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain,
+    WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -103,6 +103,7 @@ fn name(operation: &WalkieTalkieOperation) -> &'static str {
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
         WalkieTalkieOperation::Messages(_) => ListMessages::NAME,
+        WalkieTalkieOperation::Mark(_) => Mark::NAME,
     }
 }
 
@@ -214,6 +215,14 @@ fn every_operation_is_its_name_and_its_keys() {
             json!({
                 "operation": "messages", "of": { "scope": "everything" }, "since": { "after": 871 }, "most": 100,
             }),
+        ),
+        (
+            request(&Mark {
+                safehouse: "sh-7f3a9c-813".parse().unwrap(),
+                up_to: 815,
+                r#as: MarkAs::Read,
+            }),
+            json!({ "operation": "mark", "safehouse": "sh-7f3a9c-813", "up_to": 815, "as": "read" }),
         ),
     ];
 
@@ -647,6 +656,11 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
             of: "813".to_owned(),
         },
         json!({ "error": "not-found", "of": "813" }),
+    );
+    travels(&MarkError::NotYours, json!({ "error": "not-yours" }));
+    travels(
+        &MarkError::NotMarked { reason: reason() },
+        json!({ "error": "not-marked", "reason": "the disk is full" }),
     );
 }
 
