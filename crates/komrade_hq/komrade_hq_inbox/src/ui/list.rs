@@ -25,6 +25,8 @@ pub const WIDTH: f32 = 330.;
 
 /// The height of the line of the two views under the search.
 const VIEWS_HEIGHT: f32 = 37.;
+/// The height of one line of its words.
+const WORDS_HEIGHT: f32 = 22.;
 
 /// The height of the last line of the list.
 pub(super) const ROW_HEIGHT: f32 = 34.;
@@ -101,6 +103,7 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
     let view = |id: &'static str, name: &'static str, filter: Filter| {
         div()
             .id(id)
+            .flex_none()
             .flex()
             .gap(px(5.))
             .cursor_pointer()
@@ -109,7 +112,7 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                 view.text_color(bright).font_weight(FontWeight::MEDIUM)
             })
             .on_click(show(filter, run))
-            .child(div().min_w_0().truncate().child(name))
+            .child(name)
     };
     let number = |of: usize| {
         (of > 0).then(|| {
@@ -119,9 +122,6 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                 .child(of.to_string())
         })
     };
-    let inbox_view = view("show-inbox", "Inbox", Filter::Inbox)
-        .flex_none()
-        .children(number(inbox.need_me));
     let run_hotline = Rc::clone(run);
     // It is no view of the list, so it is never the one that is on.
     let hotline = div()
@@ -148,14 +148,19 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
             div()
                 .flex_1()
                 .min_w_0()
+                // Of the words that have no room next to the others, the first one goes: from the right, it is the last,
+                // and wraps to a line that is not drawn.
+                .h(px(WORDS_HEIGHT))
                 .overflow_hidden()
                 .flex()
+                .flex_row_reverse()
+                .flex_wrap()
+                .justify_end()
                 .items_center()
                 .gap(px(16.))
-                // In a narrow list this word gives way, and not the numbers or the button.
-                .child(view("show-all", "Workspaces", Filter::All).min_w_0())
-                .child(inbox_view)
-                .child(hotline),
+                .child(hotline)
+                .child(view("show-inbox", "Inbox", Filter::Inbox).children(number(inbox.need_me)))
+                .child(view("show-all", "Workspaces", Filter::All)),
         )
         .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).flex_none())
 }

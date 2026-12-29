@@ -2718,6 +2718,29 @@ fn a_row_of_another_factory_opens_its_safehouse_and_the_switch_goes_there() {
 }
 
 #[test]
+fn a_row_of_somebody_of_no_factory_has_every_list_be_about_all_of_them() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_hotline(made_up);
+    let mut mail = fixtures::mail_with_questions_at(morning());
+    if let StreamMessage::Snapshot(snapshot) = &mut mail {
+        for safehouse in &mut snapshot.state.safehouses {
+            safehouse.with = vec!["yuri".parse().unwrap()];
+        }
+    }
+    does(&mut hq, Input::Mail(mail), made_up);
+    hq.handle(Input::Fleet(fixtures::fleet()), morning());
+    let all = groups(&hq).len();
+    choose_factory(&mut hq, Some("acme"));
+    assert_ne!(groups(&hq).len(), all);
+
+    opens_the_row(&mut hq, 829, made_up);
+
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+    assert_eq!(hq.view().switch.expect("there is one").chosen, None);
+    assert_eq!(groups(&hq).len(), all);
+}
+
+#[test]
 fn a_row_whose_safehouse_is_not_listed_stays_on_the_hotline_and_a_toast_says_why() {
     let made_up = &mut fixtures::MadeUp::default();
     let mut hq = at_the_hotline(made_up);

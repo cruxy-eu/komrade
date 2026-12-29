@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Mail, mine, newest};
+use komrade_control_api::{Change, Revision, StreamMessage};
 use komrade_hq_mail::{
     ANSWERS_REST_FOR, MailCommand, MailEvent, MailInput, Over, ReplyAt, ReplyIs, ReplyTo,
     ReplyView, Shown, fixtures,
@@ -11,7 +12,7 @@ use komrade_hq_replies::{ChosenOption, Outcome, RepliesInput, ReplyCommand, Stan
 use komrade_hq_shell::{Focus, Within};
 use komrade_kernel::{MessageId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
-    KeptMessage, Kind, ListedMessages, MailText, MyMail, Scope, Waiting,
+    KeptMessage, Kind, ListedMessages, MailText, MyMail, MyMailChange, Scope, Waiting,
 };
 
 /// The question to me, which has two options.
@@ -24,7 +25,7 @@ fn message(number: u64) -> MessageId {
 /// My mailbox as the fixtures have it.
 fn my_mail() -> MyMail {
     match fixtures::mine_at(fixtures::as_of()) {
-        komrade_control_api::StreamMessage::Snapshot(snapshot) => snapshot.state,
+        StreamMessage::Snapshot(snapshot) => snapshot.state,
         _ => unreachable!("it is the first message of a stream"),
     }
 }
@@ -913,6 +914,35 @@ fn the_keys_answer_the_question_that_another_screen_opened_and_not_the_oldest_on
 }
 
 #[test]
+fn a_question_that_came_since_i_had_its_safehouse_open_is_the_one_that_i_am_at_once_it_is_there() {
+    let (mine, mut listed) = two_questions();
+    let mut mail = at_the_question();
+    mail.takes(MailInput::InSight(None));
+    let waiting = mine.waits.iter().find(|it| it.message == message(SECOND));
+    let waiting = Box::new(waiting.unwrap().clone());
+    mail.takes(MailInput::Mine(StreamMessage::Change(Change {
+        revision: Revision::new(100),
+        change: MyMailChange::WaitingChanged { waiting },
+    })));
+
+    opens_at(&mut mail, 813, SECOND);
+    mail.shows(Shown::Place);
+    mail.now += ANSWERS_REST_FOR * 5;
+    assert_eq!(press(&mut mail, "1"), [], "it is not there yet");
+
+    let before = listed.messages.len() - 1;
+    listed.after = listed.messages[before - 1].position;
+    listed.messages.drain(..before);
+    brings(&mut mail, 813, listed);
+
+    assert_eq!(brought(&mail), Some(message(SECOND)));
+    assert_eq!(press(&mut mail, "1"), [], "I did not read it yet");
+    mail.now += ANSWERS_REST_FOR;
+    let field = mail.open().field.as_ref().map(|it| it.message.clone());
+    assert_eq!(field, Some(message(SECOND)));
+}
+
+#[test]
 fn the_second_of_rest_begins_once_the_question_is_there() {
     let mut mail = Mail::with(my_mail());
     mail.shows(Shown::Place);
@@ -945,4 +975,86 @@ fn a_safehouse_that_the_list_is_not_about_is_opened_and_the_list_is_about_everyt
     assert_eq!(events, [outside, MailEvent::PlaceAsked]);
     mail.shows(Shown::Place);
     assert_eq!(mail.selected(), Some(common::id(1)));
+}
+
+/// My mailbox tells of `change`, as the number `revision`.
+fn mailbox_says(mail: &mut Mail, revision: u64, change: MyMailChange) {
+    mail.takes(MailInput::Mine(StreamMessage::Change(Change {
+        revision: Revision::new(revision),
+        change,
+    })));
+}
+
+/// The place at the second question of its safehouse, which another screen opened, with the keys awake.
+fn at_the_second_question() -> Mail {
+    let (mine, listed) = two_questions();
+    let mut mail = Mail::with(mine);
+    mail.shows(Shown::Place);
+    opens_at(&mut mail, 813, SECOND);
+    brings(&mut mail, 813, listed);
+    mail.now += ANSWERS_REST_FOR;
+    mail
+}
+
+#[test]
+fn a_question_that_is_taken_back_while_i_read_it_lets_the_keys_rest_before_they_answer_another() {
+    let mut mail = at_the_second_question();
+    let message = message(SECOND);
+    mailbox_says(&mut mail, 100, MyMailChange::WaitingLeft { message });
+
+    for key in ["1", "1"] {
+        assert_eq!(press(&mut mail, key), []);
+    }
+    mail.now += ANSWERS_REST_FOR;
+    assert_ne!(press(&mut mail, "1"), []);
+}
+
+#[test]
+fn the_keys_do_not_rest_after_an_answer_of_mine() {
+    let mut mail = at_the_second_question();
+    press(&mut mail, "1");
+    press(&mut mail, "enter");
+    let message = message(SECOND);
+    mailbox_says(&mut mail, 100, MyMailChange::WaitingLeft { message });
+
+    assert_ne!(press(&mut mail, "1"), []);
+}
+
+#[test]
+fn a_question_that_is_asked_anew_while_i_read_it_hands_the_keys_to_the_new_one() {
+    let mut mail = at_the_second_question();
+    press(&mut mail, "1");
+    let (mine, listed) = two_questions();
+    let anew = message(SECOND + 1);
+    let mut waiting = mine.waits.last().unwrap().clone();
+    waiting.message = anew.clone();
+    waiting.instead_of = Some(message(SECOND));
+    let waiting = Box::new(waiting);
+    mailbox_says(&mut mail, 100, MyMailChange::WaitingChanged { waiting });
+    assert_eq!(press(&mut mail, "1"), [], "it is not there yet");
+
+    let mut kept = listed.messages.last().unwrap().clone();
+    kept.position = SECOND + 1;
+    if let Some(it) = &mut kept.message {
+        it.id = anew.clone();
+        it.instead_of = Some(message(SECOND));
+    }
+    let answer = ListedMessages {
+        after: SECOND,
+        newest: Some(SECOND + 1),
+        messages: vec![kept],
+        ..listed
+    };
+    mail.said(in_safehouse(813), newest(SECOND + 1));
+    mail.takes(MailInput::Messages {
+        question: mail.last_asked(),
+        safehouse: common::id(813),
+        answer: Ok(answer),
+    });
+
+    assert_eq!(brought(&mail), Some(anew.clone()));
+    assert_eq!(press(&mut mail, "1"), [], "I did not read it yet");
+    mail.now += ANSWERS_REST_FOR;
+    let field = mail.open().field.as_ref().map(|it| it.message.clone());
+    assert_eq!(field, Some(anew));
 }
