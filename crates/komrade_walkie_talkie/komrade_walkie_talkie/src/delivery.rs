@@ -51,7 +51,7 @@ pub enum Moment {
     Prompt,
     /// Its tools are done, and it goes on with what they brought.
     ToolBoundary,
-    /// It is done, and read what it was given before.
+    /// It is done, and read what it was given before. It is told that mail waits, and goes on to read it.
     TurnEnd,
 }
 
@@ -59,7 +59,8 @@ pub enum Moment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Takes {
     Mail,
-    /// What its hook prints reaches nobody. It only says that the agent went on after what it was handed before.
+    /// It only says that the agent went on after what it was handed before: what its hook prints reaches nobody, or its
+    /// turn was held already.
     Nothing,
 }
 
@@ -85,9 +86,17 @@ pub struct DeliveryPrinted {
     pub order: u64,
 }
 
-/// What an agent is handed. It is unread until the agent is seen to go on with it.
+/// What an agent is answered that takes its mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Delivery {
+pub enum Delivery {
+    Mail(HandedMail),
+    /// Its turn would end, and goes on for this.
+    Unread(Unread),
+}
+
+/// Mail that an agent is handed, or none. It is unread until the agent is seen to go on with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedMail {
     pub address: Address,
     pub messages: Vec<HandedMessage>,
     /// As in a [`CheckedMail`](crate::CheckedMail).
@@ -101,9 +110,32 @@ pub struct Delivery {
     pub workspace_not_known: Option<String>,
 }
 
+/// Mail that waits for a check. The daemon may be unable to read some of it, which the check says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    /// Whose mail it is.
+    pub address: Address,
+    /// In the order in which they were kept.
+    pub messages: Vec<UnreadMessage>,
+}
+
+/// It has no subject, which is what another agent wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadMessage {
+    pub id: MessageId,
+    /// What whoever wrote it was called then.
+    pub from: Address,
+}
+
 impl Delivery {
     /// There is nothing for the agent at `address`.
     pub fn nothing(address: Address) -> Self {
+        Self::Mail(HandedMail::nothing(address))
+    }
+}
+
+impl HandedMail {
+    pub(crate) fn nothing(address: Address) -> Self {
         Self {
             address,
             messages: Vec::new(),
@@ -148,7 +180,7 @@ pub struct DeliveryLimits {
     pub messages_in_a_turn: usize,
     /// It is looked at before each delivery, so the last one may go past it.
     pub characters_in_a_turn: usize,
-    /// How often one message is given in one conversation.
+    /// How often one message is given in one conversation, and how often it keeps a turn from ending.
     pub times: usize,
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
@@ -180,6 +212,8 @@ pub(crate) struct Given {
     seen: BTreeSet<MessageId>,
     /// How often each message was given in this conversation.
     times: BTreeMap<MessageId, usize>,
+    /// How often each kept a turn from ending in this conversation, for an agent that did not check its mail then.
+    held_for: BTreeMap<MessageId, usize>,
     in_this_turn: InThisTurn,
 }
 
@@ -201,6 +235,7 @@ struct InThisTurn {
     named: BTreeSet<MessageId>,
     told_of_rest: bool,
     told_of_workspace: bool,
+    was_held: bool,
 }
 
 /// What of the unread mail an agent is given now.
@@ -221,6 +256,7 @@ impl Given {
             unconfirmed: Vec::new(),
             seen: BTreeSet::new(),
             times: BTreeMap::new(),
+            held_for: BTreeMap::new(),
             in_this_turn: InThisTurn::default(),
         }
     }
@@ -240,6 +276,7 @@ impl Given {
         if self.agent != take.agent || self.turn.conversation != take.turn.conversation {
             self.unconfirmed.clear();
             self.times.clear();
+            self.held_for.clear();
         }
         self.agent = take.agent.clone();
         self.last = take.order;
@@ -279,6 +316,7 @@ impl Given {
     pub(crate) fn keep_unread(&mut self, unread: &BTreeSet<&MessageId>) {
         self.seen.retain(|it| unread.contains(it));
         self.times.retain(|it, _| unread.contains(it));
+        self.held_for.retain(|it, _| unread.contains(it));
         for delivery in &mut self.unconfirmed {
             delivery.messages.retain(|it| unread.contains(it));
         }
@@ -297,6 +335,7 @@ impl Given {
         for id in read {
             self.seen.remove(id);
             self.times.remove(id);
+            self.held_for.remove(id);
         }
     }
 
@@ -310,6 +349,42 @@ impl Given {
         self.seen.is_empty() && self.unconfirmed.is_empty()
     }
 
+    /// Whether its agent has `message`, or may have it.
+    fn is_given(&self, message: &MessageId) -> bool {
+        let mut given = self.unconfirmed.iter();
+        self.seen.contains(message) || given.any(|it| it.messages.contains(message))
+    }
+
+    /// What of `unread` keeps the turn of the agent at `address` from ending, once in a turn. It names all that waits, and
+    /// is there only while a message is in it that did not do so too often yet: an agent may leave its mail alone.
+    ///
+    /// No delivery is on its way at the end of a turn, so one that nobody said was printed did not reach the agent.
+    pub(crate) fn hold(
+        &mut self,
+        address: &Address,
+        unread: &[(&MessageId, &Address)],
+        limits: &DeliveryLimits,
+    ) -> Option<Unread> {
+        let waits = unread.iter().filter(|(id, _)| !self.was_printed(id));
+        let waits: Vec<_> = waits.copied().collect();
+        let held_for = |id: &MessageId| self.held_for.get(id).copied().unwrap_or_default();
+        let is_new = waits.iter().any(|(id, _)| held_for(id) < limits.times);
+        if !is_new || std::mem::replace(&mut self.in_this_turn.was_held, true) {
+            return None;
+        }
+        for &(id, _) in &waits {
+            *self.held_for.entry(id.clone()).or_default() += 1;
+        }
+        let messages = waits.into_iter().map(|(id, from)| UnreadMessage {
+            id: id.clone(),
+            from: from.clone(),
+        });
+        Some(Unread {
+            address: address.clone(),
+            messages: messages.collect(),
+        })
+    }
+
     pub(crate) fn to_give(&self, unread: &[&MessageId], limits: &DeliveryLimits) -> ToGive {
         let mut give = ToGive::default();
         let turn = &self.in_this_turn;
@@ -317,9 +392,8 @@ impl Given {
             true => limits.messages_in_a_turn.saturating_sub(turn.messages),
             false => 0,
         };
-        let is_given = |id| self.unconfirmed.iter().any(|it| it.messages.contains(id));
         for &id in unread {
-            if self.seen.contains(id) || is_given(id) || turn.named.contains(id) {
+            if self.is_given(id) || turn.named.contains(id) {
                 continue;
             }
             if self.times.get(id).is_some_and(|it| *it >= limits.times) {
@@ -337,7 +411,7 @@ impl Given {
     pub(crate) fn give(
         &mut self,
         take: &TakeDelivery,
-        delivery: &mut Delivery,
+        delivery: &mut HandedMail,
         characters: usize,
         now: DateTime<Utc>,
     ) {

@@ -326,7 +326,7 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 | The recipient | What happens to the message |
 |---|---|
 | An agent that works | It is handed over at its next tool boundary, and the agent reads it before its next step. |
-| An agent whose turn ends | The end of the turn is held, the message is handed over, and the agent goes on. |
+| An agent whose turn ends | The end of the turn is held, one line says that mail waits, and the agent goes on and checks it. It is [held once in a row](../architecture/agents.md#how-mail-reaches-an-agent). |
 | An agent that is idle or done | It is woken with the message, when the type wakes. A note waits for its next turn. |
 | An agent blocked on a permission, or one I am typing in | The message waits until the agent is working or idle again. |
 | A session with no agent | The message waits in the mailbox, until an agent starts in that session. |
@@ -410,7 +410,7 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
   A question gets an `answer`, in its safehouse.
 - **Ask, then end the turn.**
   The answer wakes the asker.
-  Until [an idle agent is woken](../plan.md#b3-delivery) nothing does, and the skills say so: mail comes by itself while the agent works, and it checks before it ends its turn.
+  Until [an idle agent is woken](../plan.md#b3-delivery) nothing does, and the skills say so: mail comes by itself while the agent works and one line says that some waits as its turn ends, and it checks before it ends its turn.
   When it can do nothing without the answer, it waits for a moment with `--wait --timeout`.
 - **What may have been sent is sent once more with the request ID that was printed**, and never without it.
   When that fails too, the agent tells me.
@@ -493,7 +493,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `went-on` | Closes an open question of the caller that is not final, and says with what they went on, and which answer that is. | Whoever asked it. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
 | `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
-| `take-delivery` | Hands an agent its unread mail as it works, and says that it went on after what it was handed before. A hook whose output the agent does not read says the second alone. | The agent of a session, through its hooks. |
+| `take-delivery` | Hands an agent its unread mail as it works, or says as its turn ends which messages wait and from whom, and says that it went on after what it was handed before. A hook of a turn that was held already says the second alone. | The agent of a session, through its hooks. |
 | `delivery-printed` | Says that what was handed over was printed for the agent. | The same. |
 | `ask` | Sends a question, in a new safehouse or in one that the caller is in, with all that [it can say](#what-a-question-can-say). With a body the question is the subject. Without one its first line is, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. With `instead_of` it takes the place of an open question of the caller. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
@@ -716,7 +716,7 @@ Invariants:
 
 Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list`, `show` and `listen`.
 [Step B2](../plan.md#b2-mail) says what comes next.
-An agent that works is handed its mail by its hooks, at a tool boundary and with my prompt.
+An agent that works is handed its mail by its hooks, at a tool boundary and with my prompt, and is told at the end of a turn that some waits.
 
 | Part | Today |
 |---|---|
@@ -734,7 +734,7 @@ An agent that works is handed its mail by its hooks, at a tool boundary and with
 | `mark` | As read. As unread again is not there. HQ asks for it when I [read a safehouse](hq.md#reading-a-safehouse). |
 | The skills | Whole for what is built of mail. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
-| `take-delivery`, `delivery-printed` | Whole, for Claude Code. At the end of a turn an agent is handed nothing yet, and an idle one is not woken. |
+| `take-delivery`, `delivery-printed` | Whole, for Claude Code. An idle agent is not woken yet. |
 | Mail between machines, Komrades | Not there. |
 
 ## Decided and open

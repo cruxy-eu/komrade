@@ -115,9 +115,6 @@ enum Commands {
         /// The agent CLI whose hook it is
         #[arg(value_enum)]
         cli: cmd::AgentCliArg,
-        /// What the hook may do with the mail of the agent [default: nothing]
-        #[arg(long, value_enum)]
-        mail: Option<cmd::MailOfHookArg>,
     },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
@@ -529,7 +526,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         },
         Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
-        Commands::Hook { cli, mail } => cmd::hook(cli, mail).await,
+        Commands::Hook { cli } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
@@ -711,10 +708,7 @@ mod tests {
             .map(|command| command.trim_end_matches(" 2").trim())
             .collect();
 
-        assert!(
-            commands.contains(&"hook claude --mail hand-over"),
-            "{commands:?}"
-        );
+        assert!(commands.contains(&"hook claude"), "{commands:?}");
         for command in commands {
             let words = ["komrade"].into_iter().chain(command.split(' '));
             let taken = Cli::try_parse_from(words);

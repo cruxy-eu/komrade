@@ -15,15 +15,16 @@ use komrade_control_client::{
 
 pub use komrade_walkie_talkie_api::{
     Address, Advice, AgentProcess, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Delivery,
-    DeliveryError, DeliveryPrinted, Ended, Field, KeptMessage, Kind, Lacking, LastMessage,
-    ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses,
-    MailReference, MailReferenceError, MailText, Mark, MarkAs, MarkError, Message, MessageId,
-    MessageReference, MessageReferenceError, Messages, MessagesError, MessagesOf, Moment, MyMail,
-    MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
-    ReadSafehouse, Reply, Rest, SafehouseId, Scope, Send, SendError, SendKind, Sent,
-    SessionAddress, SessionId, Since, TakeBack, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn,
-    Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe,
-    WorkspaceAddress, WorkspaceNotKnown, Writer,
+    DeliveryError, DeliveryPrinted, Ended, Field, HandedMail, KeptMessage, Kind, Lacking,
+    LastMessage, ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse,
+    ListedSafehouses, MailReference, MailReferenceError, MailText, Mark, MarkAs, MarkError,
+    Message, MessageId, MessageReference, MessageReferenceError, Messages, MessagesError,
+    MessagesOf, Moment, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, Rest, SafehouseId, Scope, Send, SendError,
+    SendKind, Sent, SessionAddress, SessionId, Since, TakeBack, TakeDelivery, Takes, Then,
+    Timestamp, ToMark, Turn, Undoing, Unread, UnreadMessage, WaitForMail, Waited, Waiting,
+    WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe, WorkspaceAddress, WorkspaceNotKnown,
+    Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.

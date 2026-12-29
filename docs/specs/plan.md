@@ -781,6 +781,7 @@ Delivers:
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
   Until then the mail only logs it.
   When it misses that a session ended, it still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
+  The same happens when the record of a session becomes unreadable, or can be read again: no event says so, although another session may be the main one then.
 
 Depends on: A5.
 
@@ -789,10 +790,12 @@ Depends on: A5.
 Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
-  Built at a tool boundary and with my prompt.
+  Built at a tool boundary, at the end of a turn and with my prompt.
+- An agent is [told at the start](architecture/agents.md#what-an-agent-is-told-at-the-start) what session it is in and what mail is.
+  Built.
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
-  Built for an agent that works. Until mail reaches it at the end of a turn too, the skill `mail` says to check there.
+  Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
 - A question to a workspace that its main session was handed and left open is handed to the next main session.
   Built.
 - A wait for mail looks at once when a message was kept although its save failed.
@@ -800,6 +803,7 @@ Delivers:
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 - To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
   With another one, what was printed right before comes a second time.
+- To be seen too: what `Esc` does while the hook at the end of a turn runs, and under which `prompt_id` an agent goes on that a subagent in the background woke.
 
 Not in it: the line that is typed into the terminal of an agent CLI without hooks.
 The one agent CLI that komrade starts, Claude Code, has them, so nothing would use it.

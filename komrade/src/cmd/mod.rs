@@ -15,9 +15,7 @@ mod stop;
 mod whoami;
 pub mod workspace;
 
-pub use agent::{
-    AgentClaudeArgs, AgentCliArg, AgentWatchArgs, MailOfHookArg, agent_claude, agent_watch, hook,
-};
+pub use agent::{AgentClaudeArgs, AgentCliArg, AgentWatchArgs, agent_claude, agent_watch, hook};
 pub use config::{ConfigViewArgs, view};
 pub use daemon::{DaemonArgs, daemon, daemon_install, daemon_uninstall};
 pub use factory::{

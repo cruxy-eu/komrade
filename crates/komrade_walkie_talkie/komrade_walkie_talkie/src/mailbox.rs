@@ -50,6 +50,11 @@ impl Entry {
         self.read == Read::Unread || self.wants == Wants::AnAnswer
     }
 
+    /// Whether there is anything in it for `reader`: they did not write it themselves.
+    pub(crate) fn is_for(&self, reader: &Writer) -> bool {
+        self.by != *reader
+    }
+
     /// Whether somebody waits for its recipient to do something.
     pub fn waits(&self) -> bool {
         match self.wants {
@@ -149,7 +154,7 @@ impl Mailbox {
     /// What is unread and is handed to `reader`: nobody is handed what they wrote themselves, which a session may have done
     /// to its workspace before it was the main one there.
     pub fn unread_for<'a>(&'a self, reader: &'a Writer) -> impl Iterator<Item = &'a Entry> {
-        self.unread().filter(move |it| it.by != *reader)
+        self.unread().filter(|it| it.is_for(reader))
     }
 
     /// What `request` was handed, when it is one of the last.

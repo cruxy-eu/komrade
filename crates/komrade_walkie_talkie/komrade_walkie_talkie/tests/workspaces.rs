@@ -4,7 +4,8 @@ mod common;
 
 use chrono::Utc;
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, at, checking, message_id, note, numbers, replying, workspace,
+    API, MAIN, Mail, REVIEWER, agent, at, checking, handed, message_id, note, numbers, replying,
+    workspace,
 };
 use komrade_walkie_talkie::{
     Actor, Arrived, CheckError, CheckedMail, FindAddressError, Holder, Input, KnownWorkspace,
@@ -227,9 +228,9 @@ async fn a_session_that_becomes_the_main_one_is_not_handed_what_it_asked_itself(
 
         let arrived = mail.look_for(agent(REVIEWER), Sought::Unread).await;
         assert_eq!(arrived, Ok(Arrived::NotYet));
-        let handed = at(Moment::ToolBoundary, "p", 10);
-        let handed = mail.take(agent(REVIEWER), handed).await.unwrap();
-        assert_eq!(handed.messages.len(), 0);
+        let take = at(Moment::ToolBoundary, "p", 10);
+        let given = handed(mail.take(agent(REVIEWER), take).await.unwrap());
+        assert_eq!(given.messages.len(), 0);
         let main = checked(&mut mail, REVIEWER, "b").await;
         assert_eq!((numbers(&main), main.left), (vec![], 0));
         let listed = mail.list(agent(REVIEWER), None, &[]).await.unwrap();
@@ -252,11 +253,11 @@ async fn the_agent_of_the_next_main_session_is_handed_the_open_question_as_it_wo
     mail.send(agent(API), asked).await.unwrap();
     checked(&mut mail, MAIN, "a").await;
     let before = at(Moment::ToolBoundary, "p", 10);
-    let before = mail.take(agent(REVIEWER), before).await.unwrap();
+    let before = handed(mail.take(agent(REVIEWER), before).await.unwrap());
     end_the_main_session(&mut mail);
 
     let after = at(Moment::ToolBoundary, "p", 20);
-    let after = mail.take(agent(REVIEWER), after).await.unwrap();
+    let after = handed(mail.take(agent(REVIEWER), after).await.unwrap());
 
     assert_eq!(before.messages.len(), 0);
     let given: Vec<_> = (after.messages.iter())

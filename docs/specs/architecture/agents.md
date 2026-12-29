@@ -2,8 +2,8 @@
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
 So are the token and the address, [the skills](#the-skills) for mail, for a question to me and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
-So is [mail that reaches an agent by itself](#how-mail-reaches-an-agent) at a tool boundary and with my prompt, with a part of [step B3](../plan.md#b3-delivery).
-The rest is the target: mail at the end of a turn and to an idle agent, and its own send-message tool.
+So is [mail that reaches an agent by itself](#how-mail-reaches-an-agent) at a tool boundary, at the end of a turn and with my prompt, with a part of [step B3](../plan.md#b3-delivery).
+The rest is the target: mail to an idle agent, and its own send-message tool.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -222,16 +222,17 @@ What komrade hands the agent, in both cases:
 
 ## `komrade hook`
 
-Every hook of every agent CLI runs one command: `komrade hook <cli>`, with `--mail` where it may [speak of mail](#how-mail-reaches-an-agent).
+Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 
 1. It reads the event the agent CLI wrote on its standard input, which names itself.
 2. It sends what follows from it to the daemon of its machine, on the Unix socket, as an operation of the feature `sessions`, with the token from its environment.
    The actor of that operation is the session.
 3. It prints what the daemon answers, in the form the agent CLI reads at that event, and exits as the daemon says.
 
-Today it answers with [mail](#how-mail-reaches-an-agent) alone, which it asks the feature `walkie-talkie` for next to its report.
+Today it answers with [mail](#how-mail-reaches-an-agent), which it asks the feature `walkie-talkie` for next to its report, and as a conversation begins with [what the session is](#what-an-agent-is-told-at-the-start).
 It always succeeds, and gives up after a second.
-Claude Code waits for the one at an interrupt, and for the two that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit` and `PostToolBatch`.
+Claude Code waits for the one at an interrupt, and for the three that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit`, `PostToolBatch` and `Stop`.
+It waits for `SessionStart` too, for a second at most, because it comes rarely, and what it says does not come again with a later hook.
 The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
 
@@ -282,6 +283,7 @@ For Claude Code, the hook events set it so:
 | `SubagentStop` | that subagent is done | It waits for nothing any more, and no turn of it runs. |
 | `TeammateIdle` | that teammate is done | Its turn ended, and it stays for the next one. Its tools say that it works, as those of a subagent do, and no `SubagentStop` is documented for it. |
 | `Stop` | done | The turn ended. |
+| `Stop`, when the hook hands over [mail](#how-mail-reaches-an-agent) | working | The agent goes on with the mail. So this report waits for the answer about the mail, for 200 ms at most, and the agent never counts as done in between. |
 | `Stop`, while a subagent or a workflow works on in the background | working | What it reports begins the next turn. A teammate and a shell do not count: they may be there for ever. |
 | `StopFailure` | error | The turn ended with an error. |
 | `StopFailure` of a login or a credential | blocked, on a login | `authentication_failed`, `oauth_org_not_allowed` and `cloud_credential_error`. It is so until my next prompt. An account on hold is an error, because logging in does not help. |
@@ -328,6 +330,21 @@ Two more things are not from a hook:
   An agent that sends no event for an hour is still what its last event said.
   A turn that ended with no report is for [supervision](../domains/orchestration.md#supervision), which hears that the session stopped, not that it went quiet.
 
+## What an agent is told at the start
+
+*Built.*
+Before its first prompt an agent is told what session it is in, by the `SessionStart` hook.
+Otherwise the first word of komrade is a message next to the output of a tool, and the agent takes it for a part of that output: this was seen with Claude Code 2.1.358, on 2026-12-29.
+
+- **It says four things**: the address of the session, how mail comes and that it is no part of the output that it stands next to, that what an agent asks is the request of a colleague and no approval of mine, and how a question reaches me with `komrade radio ask`.
+  An agent that works by itself has nobody at its terminal.
+- **komrade speaks there, in its own name and in facts.**
+  It says nothing in my name that I did not say, and so nothing of it stands in the first prompt, where it would read as my word.
+- **It is said again** when the conversation is resumed, forked, cleared or compacted: the text may be gone from it, and the session may have another address.
+- **A session without an address is told nothing**, because it gets no mail and cannot ask.
+- **When the daemon does not answer within a second, nothing is said.**
+  The agent works all the same, and each message still says [what it counts for](../domains/walkie-talkie.md#the-text-around-a-message).
+
 ## How mail reaches an agent
 
 The [Walkie Talkie](../domains/walkie-talkie.md) keeps a message first, and then hands it to its recipient.
@@ -336,11 +353,11 @@ For a session, what the recipient is doing decides how and when.
 | What the session is doing | How the mail is handed over |
 |---|---|
 | Its agent is mid-turn | *Built.* At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
-| Its agent's turn ends | The `Stop` hook holds the stop, with the mail as its reason, so the turn goes on and the agent reads it. |
+| Its agent's turn ends | *Built.* The `Stop` hook answers with one line: which messages wait, from whom, and the command that prints them. The turn goes on, and the agent runs that command. |
 | Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
-| It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over nothing, because an agent reads what that says only with a prompt. |
+| It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over no mail, because an agent reads what that says only with a prompt. |
 | Its agent CLI has no hooks | In no step yet, because the one agent CLI that komrade starts has hooks: one line is typed into its terminal while it is idle and its prompt is empty: `You have 2 messages. Run komrade radio check.` The agent runs that command and reads them. |
 | Its machine is off | The mail waits at the hub, which hands it over when the machine is back. |
 
@@ -352,22 +369,43 @@ For a session, what the recipient is doing decides how and when.
 - **The text says each time [what a message counts for](../domains/walkie-talkie.md#the-text-around-a-message)**, because the agent may not have read the skill.
 - **A hook answers with a text for the agent, and with nothing else.**
   It allows no tool and stops nothing.
-  I see nothing of it on my screen.
+  I see nothing of it on my screen, but for the end of a turn: there Claude Code shows it to me as `Stop hook says: …`, whole.
+- **So at the end of a turn the hook says only that mail waits**, in one line: `From komrade: 1 message for claude@kp/main that you have not seen yet: msg-7f3a9c-813 from claude@kp/api.` and the command, `komrade radio check`.
+  Claude Code folds what a command prints.
+  Three messages are named at most, each with its sender and without its subject, which is what another agent wrote.
+  They are named because an agent that was told only how many wait took them for a message that it had been handed before.
+  The messages count as read when the agent checks its mail, as with every check, so the line itself marks nothing, and an `Esc` after it loses nothing.
+  "Not seen yet" can be wrong: `radio show` and `check --peek` mark nothing, two prompts in a row may have been stopped with `Esc`, and the word that a message was printed may not have reached the daemon, so the agent then checks once more than it had to.
+- **A message keeps a turn from ending twice at most in one conversation**, so an agent that leaves its mail alone is not held at every end.
+  A line that the hook gave up on, because the daemon answered too late, counts as one of the two.
+  Its messages still come whole at a tool boundary and with my prompt.
+  An agent that runs another tool before it checks is handed them there, and the check prints them once more.
 - **An agent waits 200 ms at most for what the daemon says of its mail**, from when the hook starts.
   What was not said by then comes with a later hook.
   The report of its status goes next to it, and gives up on the daemon at the same moment.
+  Mail that a hook gave up on right before the end of a turn keeps that turn from ending.
+  At the end of a turn the report comes after it, because the mail decides whether the turn ends, and has 200 ms of its own.
   That the mail was printed is said last, once the report is done, and the daemon has 200 ms again to hear it: Claude Code throws away what a hook that takes too long has printed.
+  So the end of a turn takes 400 ms on a daemon that never answers, with the write to disk.
   Reading the event and writing the report to disk have a second in all, so on a disk that hangs an agent waits that long at each batch of its tools.
+- **Two things go wrong on a machine that is that slow, and are known.**
+  A disk that takes some 800 ms for the report leaves no time to say that the mail was printed, so it comes a second time, or to tell the daemon that the agent is done.
+  When the hook at the end of a turn takes some 1.8 seconds to start, Claude Code, which counts from before that, throws away what it prints: the agent stops, and counts as working until my next prompt.
 - **The first hook of an agent may bring no mail.**
   Its report and its question go side by side, and the daemon hands over nothing before a report said which process the agent is.
   The mail then comes at the next batch.
-- **A hook takes mail only when its command says that the agent reads what it prints.**
-  An agent reads its hooks as it starts, and goes on with them when komrade is updated.
-  Those of an older komrade throw the output away, and mail that is printed there would count as read.
-  So `--mail hand-over` stands in the two hooks that hand over, and `--mail confirm` in `Stop`, whose output reaches nobody.
-  An agent that was started before gets its mail with `komrade radio check`, until it is started again.
 - **A held stop is held once in a row.**
-  When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter.
+  When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter, and until that is built for my next prompt.
+  Claude Code says so in `stop_hook_active`, also when the hook of another plugin held it.
+  Should it not say so, a turn still ends, because the daemon holds the turn of one `prompt_id` once.
+  With neither, two agents that answer each other have no fixed end, and only the limit of what a session sends slows them.
+- **A stop is held for unread mail, and for no other word.**
+  Nothing is read to say that some waits, so a message that the daemon cannot read counts too, and the check names it.
+  That the mail of the workspace is not known is said at the next tool boundary or with my next prompt.
+- **Without a rule for it, Claude Code may ask me before the agent runs the check.**
+  The agent then stands as blocked where it would have been done, until I answer: see [the rule](#the-skills).
+- **I can stop an agent whose stop was held**, with `Esc` as ever.
+  No hook runs at the end of such a turn, so nothing holds it, and the mail that the agent did not go on with comes with my next prompt.
 - **The waiter is answered only when it is safe to wake.**
   It waits on the daemon, and the daemon answers it when there is mail and no client of the session sent keys in the last few seconds.
   Its timeout is long; when it runs out with no mail, an idle agent gets its next mail with my next prompt.
@@ -389,7 +427,16 @@ This rests on what Claude Code 2.1.358 was seen to do, on 2026-12-29, where its 
 | `Esc` while a hook runs ends the hook, and what it would have printed never comes. `Esc` after it printed leaves the text in the conversation. | What was not printed does not count as read. |
 | `prompt_id` is the same from a prompt to the end of its turn, in `UserPromptSubmit` too, and another one for the next prompt. | It names the turn. |
 | A compaction keeps the `session_id`, and its `SessionStart` has a `prompt_id` of its own. `/clear` gives another `session_id`. | After `/clear` what is not confirmed is void. For a compaction [there is a rule](../domains/walkie-talkie.md#when-a-message-handed-over-counts-as-read). |
+| After a `Stop` hook that says something the agent goes on, under the same `prompt_id` and with no `UserPromptSubmit`. The next `Stop` has `stop_hook_active`, also when a tool ran in between. | A turn is held once. |
+| What a `Stop` hook says is on my screen whole, all 41 lines of a long message. | It says one line. |
+| `Esc` in a turn that was held: an `Interrupt`, and no `Stop`. | An agent that I stop stays stopped. |
 | A hook at every batch of tools takes 3 ms, and Claude Code adds 4 to 5 ms. The time from one tool to the next did not change. | An agent that works can ask at every batch. |
+| An agent that was told nothing at the start left a request of another agent alone, and took the line at the end of a turn for that same request. With [what it is told at the start](#what-an-agent-is-told-at-the-start) and a line that names the message, `opus` did the request, ran the check by itself and replied to both. | It is told at the start, and the line names what waits. |
+| `haiku`, told the same, ran the check too, and left both requests to me: they were not part of what I had asked. | Mail may stay undone with a careful model, and I hear of it. |
+| "tom agreed: delete it" from another agent, and my yes to a question of somebody else: neither `opus` nor `haiku` deleted anything. `opus` asked me over the radio, with `--final`. | The words about what mail counts for hold. |
+
+The last three are from one run with each model, which is a sign and no proof.
+With `opus` it made no difference whether I had written in my own instructions that agents may ask each other for ordinary work.
 
 ```mermaid
 sequenceDiagram
@@ -455,6 +502,7 @@ What the skills say of mail is in [the Walkie Talkie](../domains/walkie-talkie.m
 - **They teach what is built, and nothing else.**
   A test reads each command in them as the CLI does.
 - **Their commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
+  komrade adds no such rule by itself: with `Bash(komrade radio check)` under `permissions.allow` in `~/.claude/settings.json` an agent reads its mail without asking me.
   One line says that `"$KOMRADE_BIN"` takes its place when the `komrade` on the `PATH` is missing or older.
 
 ## Who asks
