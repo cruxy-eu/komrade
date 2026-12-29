@@ -1,10 +1,12 @@
 //! A safehouse that is open: its messages as they come, and how far I am known to have read them.
 
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::Arc;
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_shell::Timestamp;
-use komrade_kernel::{Address, SafehouseId};
+use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie_api::{
     KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, Message, MessagesOf, NewestChange,
     Scope, Since, ToMark,
@@ -13,6 +15,14 @@ use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 
 use crate::state::{ASKS_AGAIN_AFTER, MailEvent, NoAnswer, ScopeSaid};
 use crate::view::{Contact, OpensAt};
+
+/// Whether a message is in sight, from its beginning to its end by their places on a `screen`: to its end, and from its
+/// beginning when there is room for all of it. As much as `room` may be missing, for what is rounded.
+pub fn is_whole(message: Range<f32>, screen: Range<f32>, room: f32) -> bool {
+    let shown = message.end.min(screen.end) - message.start.max(screen.start);
+    let wanted = (message.end - message.start).min(screen.end - screen.start);
+    message.end <= screen.end + room && shown + room >= wanted
+}
 
 /// How many messages are asked for at once.
 const AT_ONCE: usize = 100;
@@ -41,6 +51,8 @@ pub(crate) struct Reading {
     asks_again_at: Option<Timestamp>,
     /// The position of the last message whose end was on the screen.
     seen: u64,
+    /// The positions of the messages that are whole on the screen now.
+    on_the_screen: BTreeSet<u64>,
     /// The position of the last message, while I am at its end.
     at_the_end: Option<u64>,
     opens_at: Option<OpensAt>,
@@ -64,6 +76,15 @@ struct Telling {
     up_to: u64,
 }
 
+/// What my mailbox knows of a safehouse.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Knows<'a> {
+    pub(crate) me: &'a Address,
+    pub(crate) unread: usize,
+    /// When the last message was sent that it knows, if it knows any.
+    pub(crate) up_to: Option<Timestamp>,
+}
+
 impl Reading {
     /// The safehouse that is the one at `opened` of those that were opened in this window.
     pub(crate) fn new(safehouse: SafehouseId, opened: u64) -> Self {
@@ -81,6 +102,7 @@ impl Reading {
             newest: None,
             asks_again_at: None,
             seen: 0,
+            on_the_screen: BTreeSet::new(),
             at_the_end: None,
             opens_at: None,
             goes_on_at: None,
@@ -95,6 +117,17 @@ impl Reading {
 
     pub(crate) fn messages(&self) -> &Arc<Vec<KeptMessage>> {
         &self.messages
+    }
+
+    /// Whether every message that is known to be there was read.
+    pub(crate) fn has_all(&self) -> bool {
+        self.listening.is_some() && self.asked.is_none()
+    }
+
+    pub(crate) fn is_on_the_screen(&self, message: &MessageId) -> bool {
+        let mut messages = self.messages.iter();
+        let kept = messages.find(|it| it.message.as_ref().is_some_and(|it| it.id == *message));
+        kept.is_some_and(|it| self.on_the_screen.contains(&it.position))
     }
 
     pub(crate) fn opens_at(&self) -> Option<OpensAt> {
@@ -120,25 +153,33 @@ impl Reading {
         self.messages.last().map(|it| it.position)
     }
 
-    /// Has it open at the first of the `unread` messages to `me`, once all of them are there. When some of those cannot be
-    /// found, one that cannot be read may be to me too.
-    pub(crate) fn opens(&mut self, unread: usize, me: &Address) {
-        let is_there = self.listening.is_some() && self.asked.is_none();
-        if self.opens_at.is_some() || !is_there {
+    /// Has it open at the first message to me that I did not read, as my mailbox `knows` them, once all messages are there.
+    /// When some of those cannot be found, one that cannot be read may be to me too. The mailbox may be behind the
+    /// messages: one to me that it does not know yet is unread.
+    pub(crate) fn opens(&mut self, knows: &Knows<'_>) {
+        if self.opens_at.is_some() || !self.has_all() {
             return;
         }
-        let messages = self.messages.iter().map(|it| it.message.as_ref());
-        let to_me = |message: &Message| message.to == *me;
-        let places = |is_one: &dyn Fn(Option<&Message>) -> bool| -> Vec<usize> {
-            let messages = messages.clone().enumerate();
-            let ones = messages.filter(|(_, message)| is_one(*message));
-            ones.map(|(at, _)| at).collect()
+        let messages = || {
+            self.messages
+                .iter()
+                .map(|it| it.message.as_ref())
+                .enumerate()
         };
-        let of_mine = places(&|it| it.is_some_and(to_me));
-        let first = match of_mine.len().checked_sub(unread) {
+        let to_me = |message: &Message| message.to == *knows.me;
+        let is_later = |message: &Message| knows.up_to.is_none_or(|it| message.sent_at > it);
+        let later = messages().find(|(_, it)| it.is_some_and(|it| to_me(it) && is_later(it)));
+        let later = later.map(|(at, _)| at);
+        let known = || messages().take(later.unwrap_or(usize::MAX));
+        let of_mine = known().filter(|(_, it)| it.is_some_and(to_me));
+        let of_mine: Vec<_> = of_mine.map(|(at, _)| at).collect();
+        let first = match of_mine.len().checked_sub(knows.unread) {
             Some(read) => of_mine.get(read).copied(),
-            None => places(&|it| it.is_none_or(to_me)).first().copied(),
+            None => known()
+                .find(|(_, it)| it.is_none_or(to_me))
+                .map(|(at, _)| at),
         };
+        let first = first.or(later);
         self.opens_at = Some(match first {
             Some(at) => OpensAt::Unread(at),
             None => {
@@ -149,10 +190,14 @@ impl Reading {
         });
     }
 
-    /// The messages up to the one at `up_to` were on the screen, and the end of none after it is there now.
-    pub(crate) fn was_on_the_screen(&mut self, up_to: Option<u64>) {
+    /// The messages up to the one at `up_to` were on the screen, and the end of none after it is there now. Those at `whole`
+    /// are there from their beginning to their end.
+    pub(crate) fn was_on_the_screen(&mut self, up_to: Option<u64>, whole: BTreeSet<u64>) {
+        self.on_the_screen = whole;
         self.seen = self.seen.max(up_to.unwrap_or_default());
-        self.at_the_end = up_to.filter(|it| Some(*it) == self.last());
+        // I am where I was when others came under it meanwhile.
+        let is_there = |it: &u64| Some(*it) == self.last() || Some(*it) == self.at_the_end;
+        self.at_the_end = up_to.filter(is_there);
     }
 
     pub(crate) fn contact(&self) -> &Contact {
@@ -349,5 +394,30 @@ impl Reading {
             safehouse: self.safehouse.clone(),
             list,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_whole_when_its_end_is_there_with_as_much_as_there_is_room_for() {
+        let is_whole = |message| is_whole(message, 100.0..500.0, 1.);
+        assert!(is_whole(100.0..500.0));
+        assert!(is_whole(100.5..500.5), "it is rounded");
+        assert!(!is_whole(90.0..200.0), "its beginning is above");
+        assert!(!is_whole(300.0..510.0), "its end is below");
+        assert!(!is_whole(10.0..90.0), "it was scrolled past");
+
+        assert!(
+            is_whole(-300.0..500.0),
+            "it is taller, and its end is there"
+        );
+        assert!(
+            !is_whole(100.0..900.0),
+            "it is taller, and I am at its beginning"
+        );
+        assert!(!is_whole(-400.0..400.0), "there is room for more of it");
     }
 }

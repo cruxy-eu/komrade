@@ -13,7 +13,7 @@ use gpui::{
     Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, SharedString, Subscription, Task,
     Window, div, font, prelude::*, px, relative, size,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
@@ -266,6 +266,7 @@ impl HqWindow {
         let mut subscriptions = vec![
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
+            cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 let input = match window.is_window_active() {
@@ -617,8 +618,8 @@ impl HqWindow {
             Focus::Text if !self.inbox.has_the_keys(window, cx) => {
                 self.inbox.take_the_keys(window, cx);
             }
-            Focus::TextInPlace if !self.mail.has_the_keys(window, cx) => {
-                self.mail.take_the_keys(window, cx);
+            Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
+                self.mail.take_the_keys(view.mail, window, cx);
             }
             Focus::Menu if view.palette.is_some() => {
                 if !self.palette.has_the_keys(window, cx) {
@@ -787,6 +788,24 @@ impl HqWindow {
             return;
         }
         let command = self.mail.command_of(event, view.mail, view.focus, cx);
+        if let Some(command) = command {
+            self.command(Command::Mail(command), window, cx);
+        }
+    }
+
+    /// The field of the replies of the mail changed, or the keys left it.
+    fn mail_reply_changed(
+        &mut self,
+        _: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.mail.command_of_the_reply(event, view.mail, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
         }

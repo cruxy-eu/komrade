@@ -6,7 +6,7 @@ use komrade_hq_shell::{Timestamp, Within};
 use komrade_kernel::SafehouseId;
 use komrade_walkie_talkie_api::{LastMessage, ListedSafehouse, MyMail};
 
-use crate::view::{Empty, FilterView, ListView, Older, RowView, Shown};
+use crate::view::{AsksView, Empty, FilterView, ListView, Older, RowView, Shown};
 
 /// What has to be left for me in a safehouse for it to be listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,7 @@ impl Left {
 struct Row {
     safehouse: ListedSafehouse,
     left: Left,
+    asks: Option<AsksView>,
 }
 
 impl Row {
@@ -59,9 +60,16 @@ impl Row {
             },
             |mine| Left::in_mine(mine, &safehouse.id),
         );
+        let waits = mine.into_iter().flat_map(|it| &it.waits);
+        let waits = waits.filter(|it| it.safehouse == safehouse.id);
+        let asks = waits.min_by_key(|it| it.sent_at).map(|it| AsksView {
+            kind: it.kind,
+            subject: it.subject.as_ref().unwrap_or(&it.body).clone(),
+        });
         Self {
             safehouse: safehouse.clone(),
             left,
+            asks,
         }
     }
 
@@ -351,17 +359,27 @@ impl List {
         let selected = self.selected.as_ref().map(Selected::id);
         let rows: Vec<_> = self
             .drawn()
-            .map(|Row { safehouse, left }| RowView {
-                id: safehouse.id.clone(),
-                subject: safehouse.subject.clone(),
-                opened_by: safehouse.opened_by.clone(),
-                with: safehouse.with.clone(),
-                unread: left.unread,
-                waits: left.waits,
-                last_at: safehouse.last_at,
-                last: safehouse.last.clone(),
-                is_selected: Some(&safehouse.id) == selected,
-            })
+            .map(
+                |Row {
+                     safehouse,
+                     left,
+                     asks,
+                 }| RowView {
+                    id: safehouse.id.clone(),
+                    subject: safehouse.subject.clone(),
+                    opened_by: safehouse.opened_by.clone(),
+                    with: safehouse.with.clone(),
+                    unread: left.unread,
+                    waits: left.waits,
+                    last_at: safehouse.last_at,
+                    last: safehouse.last.clone(),
+                    asks: match self.filter {
+                        Filter::WaitsForMe => asks.clone(),
+                        Filter::Unread | Filter::All => None,
+                    },
+                    is_selected: Some(&safehouse.id) == selected,
+                },
+            )
             .collect();
         ListView {
             shown,

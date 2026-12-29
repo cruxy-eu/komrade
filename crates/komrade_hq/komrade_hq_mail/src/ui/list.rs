@@ -189,6 +189,9 @@ fn row(row: &RowView, around: Around, theme: &Theme, run: &Run) -> Stateful<Div>
         false => (theme.text_2, FontWeight::NORMAL),
     };
     let last = match &row.last {
+        _ if let Some(asks) = &row.asks => {
+            Some((Some(asks.kind), on_one_line(asks.subject.as_str())))
+        }
         Some(LastMessage::Read { kind, text, .. }) => {
             Some((Some(*kind), on_one_line(text.as_str())))
         }

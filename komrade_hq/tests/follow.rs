@@ -22,12 +22,13 @@ use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
+use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
-use komrade_kernel::{ItemNumber, ItemReference, Repository};
+use komrade_kernel::{ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
     FetchSource, FileAtHead, ForgeHost, Looked, PullRequestNumber, PullRequestSummary, SourceId,
@@ -43,8 +44,10 @@ use komrade_sessions_client::{
     TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
+use komrade_walkie_talkie_api::WalkieTalkieOperation;
 use komrade_walkie_talkie_client::{
-    Kind, MailText, MyMail, MyMailChange, Newest, Scope, Waiting, WalkieTalkie,
+    Kind, MailText, MessageReference, Messages, MyMail, MyMailChange, Newest, Reply as ReplyToMail,
+    Scope, SendError as MailSendError, Waiting, WalkieTalkie,
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
@@ -1600,6 +1603,9 @@ impl FeatureServer for OneProject {
 struct MyMailbox {
     questions: u64,
     changes: Publisher<MyMailChange>,
+    /// What I sent. The daemon does not know whether the first one was kept.
+    replies: tokio::sync::mpsc::UnboundedSender<ReplyToMail>,
+    was_asked: std::sync::atomic::AtomicBool,
 }
 
 /// A daemon on `socket` that serves this mailbox alone.
@@ -1608,9 +1614,26 @@ fn serve_my_mailbox(
     questions: u64,
     changes: &Publisher<MyMailChange>,
 ) -> ControlServer {
+    let (replies, _) = tokio::sync::mpsc::unbounded_channel();
+    serve_my_mailbox_that_takes(socket, questions, changes, replies)
+}
+
+/// The same, which tells the test of each reply.
+fn serve_my_mailbox_that_takes(
+    socket: &Path,
+    questions: u64,
+    changes: &Publisher<MyMailChange>,
+    replies: tokio::sync::mpsc::UnboundedSender<ReplyToMail>,
+) -> ControlServer {
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let changes = changes.clone();
-    plane.mount(MyMailbox { questions, changes }).unwrap();
+    let mailbox = MyMailbox {
+        questions,
+        changes,
+        replies,
+        was_asked: std::sync::atomic::AtomicBool::new(false),
+    };
+    plane.mount(mailbox).unwrap();
     ControlServer::start(plane, UnixListener::bind(socket).unwrap())
 }
 
@@ -1618,7 +1641,21 @@ impl FeatureServer for MyMailbox {
     type Feature = WalkieTalkie;
 
     async fn carry_out(&self, _: Actor, operation: <WalkieTalkie as Feature>::Operation) -> Reply {
-        panic!("the app asks nothing of the mail: {operation:?}");
+        let WalkieTalkieOperation::Reply(reply) = operation else {
+            panic!("the app asks nothing else of the mail: {operation:?}");
+        };
+        let request = reply.request.clone();
+        let message = reply.message.clone();
+        let _ = self.replies.send(reply);
+        let was_asked = &self.was_asked;
+        let answer = match was_asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            true => Err(MailSendError::NoSuchMessage { message }),
+            false => Err(MailSendError::NotKept {
+                request,
+                reason: "the disk is slow".to_owned(),
+            }),
+        };
+        Reply::of::<ReplyToMail>(answer)
     }
 
     fn may_follow(&self, _: &Actor) -> MayFollow {
@@ -2363,6 +2400,167 @@ async fn said_of_the_mail<T>(app: &mut App, wanted: impl Fn(&MailInput) -> Optio
     said.expect("the question is answered")
 }
 
+/// Every scope of the mail, whose newest message is the first one.
+struct OneMessage(SubjectPublisher<Messages>);
+
+impl SubjectServer for OneMessage {
+    type Subject = Messages;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self, _: &Scope) -> exn::Result<Snapshot<Newest>, SubjectSnapshotError> {
+        Ok(Snapshot {
+            run: RunId::from_random_bits(FIRST_RUN),
+            revision: Revision::new(1),
+            state: Newest { position: Some(1) },
+        })
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<Messages> {
+        &self.0
+    }
+
+    fn followers_changed(&self, _: &Scope, _: usize) {}
+}
+
+#[tokio::test]
+async fn messages_that_one_daemon_does_not_serve_are_asked_for_again_when_my_mailbox_is_back() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let changes = Publisher::new();
+    let server = serve_my_mailbox(&socket, 1, &changes);
+    let mut app = App::open(&socket);
+    // The inbox has a card for it only once review said its rows, and nothing serves those here.
+    let is_there = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if matches!(arrived.input, Input::Mail(_)) {
+                return;
+            }
+        }
+    };
+    let is_there = tokio::time::timeout(PATIENCE, is_there).await;
+    is_there.expect("my mailbox is followed");
+    let safehouse: SafehouseId = "sh-7f3a9c-1".parse().unwrap();
+    let scopes = [Scope::Safehouse { id: safehouse }];
+    app.effects.run(Effect::FollowMessages {
+        scopes: scopes.into(),
+    });
+    let refused = said_of_the_mail(&mut app, |input| match input {
+        MailInput::Scope { said, .. } => Some(matches!(said, ScopeSaid::Ended { .. })),
+        _ => None,
+    });
+    assert!(refused.await);
+
+    server.stop().await;
+    std::fs::remove_file(&socket).unwrap();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let (replies, _) = tokio::sync::mpsc::unbounded_channel();
+    let mailbox = MyMailbox {
+        questions: 1,
+        changes: Publisher::new(),
+        replies,
+        was_asked: AtomicBool::new(false),
+    };
+    plane.mount(mailbox).unwrap();
+    plane
+        .mount_subject(OneMessage(SubjectPublisher::new()))
+        .unwrap();
+    let _server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+
+    let opened = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if let Input::Messages(MailInput::Scope {
+                said: ScopeSaid::Message(_),
+                ..
+            }) = arrived.input
+            {
+                return;
+            }
+            app.take(arrived.input, arrived.at);
+        }
+    };
+    let opened = tokio::time::timeout(PATIENCE, opened).await;
+    opened.expect("the messages are followed again");
+}
+
+#[tokio::test]
+async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (told, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let changes = Publisher::new();
+    let _server = serve_my_mailbox_that_takes(&socket, 1, &changes, told);
+    let mut app = App::open(&socket);
+    let message: MessageId = "msg-7f3a9c-1".parse().unwrap();
+    let write = ReplyCommand::Write {
+        message: message.clone(),
+        words: MailText::new("Yes"),
+    };
+    app.take(Input::Replies(RepliesInput::Command(write)), nine());
+    let send = ReplyCommand::Send {
+        message: message.clone(),
+    };
+    app.take(Input::Replies(RepliesInput::Command(send)), nine());
+
+    let first = next_of(&mut app, &mut replies).await;
+    assert_eq!(first.message, MessageReference::Id(message));
+    assert_eq!(first.body.as_str(), "Yes");
+    let id = first.request.as_str();
+    let is_known = |it: u8| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'-';
+    assert!(
+        (8..=64).contains(&id.len()) && id.bytes().all(is_known),
+        "{id}"
+    );
+    comes_back(&mut app).await;
+    app.take(
+        Input::TimePassed,
+        chrono::Utc::now() + chrono::TimeDelta::hours(1),
+    );
+
+    let second = next_of(&mut app, &mut replies).await;
+    assert_eq!(second, first);
+}
+
+/// The next reply that reaches the daemon.
+async fn next_of(
+    app: &mut App,
+    replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>,
+) -> ReplyToMail {
+    let next = async {
+        loop {
+            tokio::select! {
+                reply = replies.recv() => return reply.expect("the daemon runs"),
+                arrived = app.inputs.next() => {
+                    let arrived = arrived.expect("the tasks run");
+                    app.take(arrived.input, arrived.at);
+                }
+            }
+        }
+    };
+    let next = tokio::time::timeout(PATIENCE, next).await;
+    next.expect("a reply")
+}
+
+/// Takes what the tasks bring until something came of a reply.
+async fn comes_back(app: &mut App) {
+    let waiting = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            let is_it = matches!(arrived.input, Input::Replies(_));
+            app.take(arrived.input, arrived.at);
+            if is_it {
+                return;
+            }
+        }
+    };
+    let came = tokio::time::timeout(PATIENCE, waiting).await;
+    came.expect("the reply is answered");
+}
+
 /// Until each is answered, the mail asks nothing more of that safehouse.
 #[tokio::test]
 async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere() {
@@ -2417,7 +2615,12 @@ async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere
         }),
     );
     asks(&mut app, mail(MailCommand::OpenSelected));
-    let read = asks(&mut app, mail(MailCommand::InView { safehouse, up_to }));
+    let in_view = MailCommand::InView {
+        safehouse,
+        up_to,
+        whole: std::collections::BTreeSet::new(),
+    };
+    let read = asks(&mut app, mail(in_view));
     let marked = read.iter().find_map(|effect| match effect {
         Effect::MarkMail { question, .. } => Some(*question),
         _ => None,

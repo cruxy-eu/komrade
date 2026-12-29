@@ -13,7 +13,8 @@ use komrade_hq_mail::{
 };
 use komrade_hq_shell::Attention;
 use komrade_walkie_talkie_api::{
-    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Scope, Since, ToMark,
+    KeptMessage, ListMessages, ListedMessages, ListedSafehouse, Mark, MarkAs, MessagesOf, MyMail,
+    Scope, Since, ToMark,
 };
 
 /// Two unread safehouses, of which the newer one is selected by itself.
@@ -273,6 +274,37 @@ fn a_safehouse_opens_at_its_first_message_that_may_be_unread_and_at_its_end_when
     mail.said(in_safehouse(3), opened(Some(5)));
     mail.takes(answers(&mail, 0, &[3, 5], 5));
     assert_eq!(mail.open().opens_at, Some(OpensAt::End));
+}
+
+/// The mailbox of before the last messages of the safehouse at 813, of which `unread` were unread then.
+fn opens_with_a_mailbox_of_before(unread: usize) -> Option<OpensAt> {
+    let now = fixtures::as_of();
+    let id = id(813);
+    let messages = fixtures::messages_at(&id, now).unwrap();
+    let sent_at = |at: usize| messages.messages[at].message.as_ref().unwrap().sent_at;
+    let before = ListedSafehouse {
+        last_at: sent_at(1),
+        ..safehouse(813, DOCS, unread)
+    };
+    let me = "dev".parse().unwrap();
+    let mut mail = Mail::with(MyMail {
+        me,
+        ..mine(&[before], &[])
+    });
+    mail.shows(Shown::Place);
+    mail.does(choose(813));
+    mail.said(in_safehouse(813), opened(messages.newest));
+    mail.takes(MailInput::Messages {
+        question: mail.last_asked(),
+        safehouse: id,
+        answer: Ok(messages),
+    });
+    mail.open().opens_at
+}
+
+#[test]
+fn a_message_that_my_mailbox_does_not_know_yet_is_unread() {
+    assert_eq!(opens_with_a_mailbox_of_before(0), Some(OpensAt::Unread(2)));
 }
 
 /// The safehouse at 3, which I read to its end at 5, on a screen for two messages.

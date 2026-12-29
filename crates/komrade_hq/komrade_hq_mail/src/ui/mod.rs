@@ -5,20 +5,21 @@
 
 mod list;
 mod open;
+mod reply;
 
 use std::rc::Rc;
 
 use chrono::FixedOffset;
 use gpui::{
-    AnyElement, App, AppContext, Div, Entity, Focusable, FontWeight, IntoElement, ScrollHandle,
-    SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, AppContext, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
+    ScrollHandle, SharedString, Window, div, prelude::*, px, relative,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, nothing};
 use komrade_kernel::Address;
-use komrade_walkie_talkie_api::Kind;
+use komrade_walkie_talkie_api::{Kind, MailText};
 
 use crate::state::MailCommand;
 use crate::view::MailView;
@@ -32,6 +33,9 @@ pub type Run = Rc<dyn Fn(MailCommand, &mut Window, &mut App)>;
 /// The width of the list of the mockup. In a small window it has half of the room at most.
 const LIST_WIDTH: f32 = 360.;
 
+/// How many lines the field of a reply grows to before it scrolls.
+const MOST_LINES: usize = 8;
+
 /// What the view is told that the mail does not hold.
 #[derive(Debug, Clone, Copy)]
 pub struct Around {
@@ -44,17 +48,27 @@ pub struct Around {
     pub zone: FixedOffset,
 }
 
-/// What the view of the mail holds between two frames: its search field, and how far its list and its messages are
+/// What the view of the mail holds between two frames: its fields, and how far its list and its messages are
 /// scrolled.
 pub struct MailPane {
     search: Entity<InputState>,
+    /// The one field of the replies, which is in the card of the message that I write to.
+    reply: Entity<TextareaState>,
+    /// What has the keys while they are in that field.
+    reply_keys: FocusHandle,
     rows: ScrollHandle,
     messages: Messages,
 }
 
 impl MailPane {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let reply = cx.new(|cx| {
+            let field = TextareaState::new(window, cx);
+            field.auto_grow(1, MOST_LINES).submit_on_enter(true)
+        });
         Self {
+            reply_keys: reply.focus_handle(cx),
+            reply,
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Search the mail")),
             rows: ScrollHandle::new(),
             messages: Messages::new(),
@@ -65,6 +79,33 @@ impl MailPane {
     /// means.
     pub fn field(&self) -> &Entity<InputState> {
         &self.search
+    }
+
+    /// The field of the replies, as [`field`](Self::field) is that of the search.
+    pub fn reply_field(&self) -> &Entity<TextareaState> {
+        &self.reply
+    }
+
+    /// The command that something that happened to the field of the replies runs, while the mail shows `view`.
+    pub fn command_of_the_reply(
+        &self,
+        event: &InputEvent,
+        view: &MailView,
+        window: &Window,
+        cx: &App,
+    ) -> Option<MailCommand> {
+        let reply = view.writes()?;
+        match event {
+            InputEvent::Change => {
+                let words = self.reply.read(cx).value();
+                let is_new = words.as_ref() != reply.draft.words.as_str();
+                let words = MailText::new(words.to_string());
+                is_new.then_some(MailCommand::Write { words })
+            }
+            // Behind another window I am where I was.
+            InputEvent::Blur => window.is_window_active().then_some(MailCommand::LeaveReply),
+            InputEvent::Focus | InputEvent::PressEnter { .. } => None,
+        }
     }
 
     /// The command that something that happened to the search field runs, while the mail shows `view` and the keys are at
@@ -83,23 +124,35 @@ impl MailPane {
                 (held.unwrap_or_default() != query).then_some(MailCommand::Search { query })
             }
             (InputEvent::Focus, Focus::Commands | Focus::Tab) => Some(MailCommand::OpenSearch),
-            (InputEvent::Blur, Focus::TextInPlace) => Some(MailCommand::KeepSearch),
+            (InputEvent::Focus, Focus::TextInPlace) if view.writes().is_some() => {
+                Some(MailCommand::OpenSearch)
+            }
+            (InputEvent::Blur, Focus::TextInPlace) if view.writes().is_none() => {
+                Some(MailCommand::KeepSearch)
+            }
             (InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. }, _) => None,
         }
     }
 
-    /// Whether the search field has the keys.
-    pub fn has_the_keys(&self, window: &Window, cx: &App) -> bool {
-        self.search.focus_handle(cx).is_focused(window)
+    /// Whether the field that I am at in `view` has the keys: that of the reply that I write, or that of the search.
+    pub fn has_the_keys(&self, view: &MailView, window: &Window, cx: &App) -> bool {
+        match view.writes() {
+            Some(_) => self.reply_keys.is_focused(window),
+            None => self.search.focus_handle(cx).is_focused(window),
+        }
     }
 
-    /// Puts the keys in the search field.
-    pub fn take_the_keys(&self, window: &mut Window, cx: &mut App) {
-        self.search
-            .update(cx, |search, cx| search.focus(window, cx));
+    /// Puts the keys in that field.
+    pub fn take_the_keys(&self, view: &MailView, window: &mut Window, cx: &mut App) {
+        match view.writes() {
+            Some(_) => self.reply.update(cx, |reply, cx| reply.focus(window, cx)),
+            None => self
+                .search
+                .update(cx, |search, cx| search.focus(window, cx)),
+        }
     }
 
-    /// Puts the words of the search of `view` in its field.
+    /// Puts the words of the search of `view` in its field, and those of the reply that I write in the other one.
     pub fn show(&self, view: &MailView, window: &mut Window, cx: &mut App) {
         let list = view.list.as_ref();
         let query = list.and_then(|it| it.search.as_deref());
@@ -108,6 +161,16 @@ impl MailPane {
             let query = query.to_owned();
             self.search
                 .update(cx, |search, cx| search.set_value(query, window, cx));
+        }
+        if let Some(writes) = view.writes() {
+            let words = writes.draft.words.as_str().to_owned();
+            let invites = words::invites(writes);
+            self.reply.update(cx, |reply, cx| {
+                if reply.value().as_ref() != words {
+                    reply.set_value(words, window, cx);
+                }
+                reply.set_placeholder(invites, window, cx);
+            });
         }
     }
 
@@ -132,7 +195,7 @@ impl MailPane {
         let open = match &view.open {
             Some(open) => self
                 .messages
-                .open(open, view.me.as_ref(), around, theme, run),
+                .open(open, view.me.as_ref(), self, around, theme, run),
             None => div()
                 .size_full()
                 .child(div().h(px(HEAD_HEIGHT)))

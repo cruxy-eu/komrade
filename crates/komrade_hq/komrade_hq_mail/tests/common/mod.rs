@@ -6,10 +6,12 @@ use std::collections::BTreeSet;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_mail::{
-    ListView, MailCommand, MailEvent, MailInput, MailState, OpenView, OpensAt, QuestionId,
+    Brings, ListView, MailCommand, MailEvent, MailInput, MailState, OpenView, OpensAt, QuestionId,
     ScopeSaid, Shown,
 };
+use komrade_hq_replies::{Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::Timestamp;
+use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::{
     Kind, LastMessage, ListedSafehouse, ListedSafehouses, MailText, MyMail, MyMailChange, Newest,
     NewestChange, Opener, SafehouseId, Scope, Waiting, WorkspaceAddress, Writer,
@@ -131,6 +133,9 @@ pub struct Mail {
     pub mine: MyMail,
     /// What it follows.
     pub follows: BTreeSet<Scope>,
+    /// What the app holds for every feature.
+    pub replies: Replies,
+    request: Option<RequestNumber>,
     asked: Option<QuestionId>,
     marked: Option<QuestionId>,
     revision: u64,
@@ -147,6 +152,8 @@ struct Screen {
     opened: Option<u64>,
     top: At,
     goes_on_at: Option<usize>,
+    /// The message that a key asked for last.
+    brings: Option<Brings>,
 }
 
 /// Where the messages are on the screen.
@@ -158,9 +165,14 @@ pub enum At {
 }
 
 impl Screen {
-    /// The position up to which the ends of the messages of `open` are on the screen, or above it.
-    fn shows(&mut self, open: &OpenView) -> Option<Option<u64>> {
-        let opens_at = open.opens_at?;
+    /// The position up to which the ends of the messages of `open` are on the screen, or above it, and those of the messages
+    /// that are whole on it.
+    fn shows(&mut self, open: &OpenView) -> Option<(Option<u64>, BTreeSet<u64>)> {
+        let Some(opens_at) = open.opens_at else {
+            // The messages are read again from the first one, and the view makes its list anew.
+            self.opened = None;
+            return None;
+        };
         if self.opened != open.opened {
             self.opened = open.opened;
             self.goes_on_at = None;
@@ -176,19 +188,37 @@ impl Screen {
             self.top = At::Top(at);
         }
         let positions: Vec<_> = open.messages.iter().map(|it| it.position).collect();
+        if self.brings != open.brings {
+            self.brings.clone_from(&open.brings);
+            let is_it = |id: &MessageId| {
+                let mut messages = open.messages.iter();
+                messages.position(|it| it.message.as_ref().is_some_and(|it| it.id == *id))
+            };
+            if let Some(at) = open.brings.as_ref().and_then(|it| is_it(&it.message)) {
+                self.top = At::Top(at);
+            }
+        }
         let At::Top(top) = self.top else {
             // Of a screen that is at the end, that is a place too.
-            self.top = At::Top(positions.len().saturating_sub(self.room));
-            return Some(positions.last().copied());
+            let top = positions.len().saturating_sub(self.room);
+            self.top = At::Top(top);
+            let whole = positions[top..].iter().copied();
+            return Some((positions.last().copied(), whole.collect()));
         };
+        let is_tall = |it: &&u64| self.tall.contains(it);
+        let from_the_end = positions.iter().rev().take(self.room);
+        let at_the_end = from_the_end.take_while(|it| !is_tall(it)).count();
+        // No list is scrolled further than to its end.
+        let top = top.min(positions.len().saturating_sub(at_the_end.max(1)));
         let below = positions.iter().skip(top).take(self.room);
-        let ends = below.take_while(|it| !self.tall.contains(it)).count();
+        let ends = below.take_while(|it| !is_tall(it)).count();
         let ends = match ends {
             0 => top,
             // The end is at the bottom when less than the screen is under the one at the top.
             _ => (top + ends).min(positions.len()),
         };
-        Some(ends.checked_sub(1).map(|at| positions[at]))
+        let whole = positions[top.min(ends)..ends].iter().copied().collect();
+        Some((ends.checked_sub(1).map(|at| positions[at]), whole))
     }
 }
 
@@ -200,6 +230,8 @@ impl Mail {
             now: at(1_000),
             mine: mine.clone(),
             follows: BTreeSet::new(),
+            replies: Replies::default(),
+            request: None,
             asked: None,
             marked: None,
             revision: 1,
@@ -209,6 +241,7 @@ impl Mail {
                 opened: None,
                 top: At::End,
                 goes_on_at: None,
+                brings: None,
             },
         };
         mail.takes(MailInput::Mine(StreamMessage::Snapshot(snapshot(mine))));
@@ -237,11 +270,15 @@ impl Mail {
         let Some(open) = &self.state.view().open else {
             return Vec::new();
         };
-        let Some(up_to) = self.screen.shows(open) else {
+        let Some((up_to, whole)) = self.screen.shows(open) else {
             return Vec::new();
         };
         let safehouse = open.id.clone();
-        let in_view = MailCommand::InView { safehouse, up_to };
+        let in_view = MailCommand::InView {
+            safehouse,
+            up_to,
+            whole,
+        };
         self.takes_alone(MailInput::Command(in_view))
     }
 
@@ -249,6 +286,14 @@ impl Mail {
     pub fn takes_alone(&mut self, input: MailInput) -> Vec<MailEvent> {
         let mut others = Vec::new();
         for event in self.state.handle(input, self.now) {
+            let of_the_replies = match &event {
+                MailEvent::Reply(command) => Some(RepliesInput::Command(command.clone())),
+                MailEvent::WaitsForMe(waits) => {
+                    let waits = waits.iter().map(|it| it.message.clone());
+                    Some(RepliesInput::Waits(waits.collect()))
+                }
+                _ => None,
+            };
             match &event {
                 MailEvent::MessagesAsked { question, .. } => self.asked = Some(*question),
                 MailEvent::MarkAsked { question, .. } => self.marked = Some(*question),
@@ -258,6 +303,28 @@ impl Mail {
                 MailEvent::Follow(scopes) => self.follows = scopes,
                 other => others.push(other),
             }
+            others.extend(
+                of_the_replies
+                    .into_iter()
+                    .flat_map(|it| self.replies_take(it)),
+            );
+        }
+        others
+    }
+
+    /// Has the app take in something of a reply, and hand back what I have then.
+    pub fn replies_take(&mut self, input: RepliesInput) -> Vec<MailEvent> {
+        let mut others = Vec::new();
+        for event in self.replies.handle(input, self.now) {
+            match event {
+                RepliesEvent::Changed(drafts) => {
+                    others.extend(self.takes_alone(MailInput::Drafts(drafts)));
+                }
+                RepliesEvent::Reply { request, .. } => self.request = Some(request),
+                RepliesEvent::Sent { .. }
+                | RepliesEvent::LetGo { .. }
+                | RepliesEvent::Damaged { .. } => {}
+            }
         }
         others
     }
@@ -265,6 +332,11 @@ impl Mail {
     /// The question for messages that was asked last.
     pub fn last_asked(&self) -> QuestionId {
         self.asked.expect("messages were asked for")
+    }
+
+    /// The last reply that went out.
+    pub fn last_request(&self) -> RequestNumber {
+        self.request.expect("something was sent")
     }
 
     pub fn last_marked(&self) -> QuestionId {
