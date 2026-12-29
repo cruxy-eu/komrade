@@ -221,11 +221,11 @@ fn a_question_to_a_forge() {
         (
             asked(
                 ForgeQuestion::Titles { repositories: 3 },
-                AskedBecause::PullRequestOpened,
+                AskedBecause::PullRequestLookedAt,
                 AskOutcome::NotSignedIn,
             ),
             json!({ "about": "titles", "repositories": 3 }),
-            "pull-request-opened",
+            "pull-request-looked-at",
             json!({ "is": "not-signed-in" }),
         ),
         (

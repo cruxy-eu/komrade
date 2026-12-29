@@ -209,7 +209,7 @@ where
 fn reason(because: AskedBecause) -> &'static str {
     match because {
         AskedBecause::BeganToWork => "review began to work",
-        AskedBecause::PullRequestOpened => "somebody looks at a pull request",
+        AskedBecause::PullRequestLookedAt => "somebody looks at a pull request",
         AskedBecause::ToldToAsk => "review was told to ask now",
         AskedBecause::BranchesJoined => "there are new branches",
         AskedBecause::SomebodyWaits => "somebody waits for it",
@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn a_question_to_a_forge_says_what_was_asked_what_it_cost_and_why() {
         use AskedBecause::{
-            BeganToWork, BranchesJoined, PullRequestOpened, SomebodyWaits, ToldToAsk,
+            BeganToWork, BranchesJoined, PullRequestLookedAt, SomebodyWaits, ToldToAsk,
         };
         let widgets = || "github.com/acme/widgets".parse().unwrap();
         for (line, expected) in [
@@ -446,7 +446,7 @@ mod tests {
             (
                 asking(
                     ForgeQuestion::Merges { branches: 1 },
-                    PullRequestOpened,
+                    PullRequestLookedAt,
                     AskOutcome::Answered { points: None },
                 ),
                 "asked github.com what was merged from 1 branch: \

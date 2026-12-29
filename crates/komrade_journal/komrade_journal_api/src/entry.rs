@@ -155,7 +155,7 @@ pub enum AskedBecause {
     /// The feed was told to work after a rest: somebody began to look, or the daemon keeps review current by itself.
     BeganToWork,
     /// Somebody opened a pull request to look at it.
-    PullRequestOpened,
+    PullRequestLookedAt,
     /// The feed was told to ask now: a refresh, the daemon's own round, or somebody who began to look while it worked.
     ToldToAsk,
     /// Checkouts have branches that the forge was not asked about yet.
