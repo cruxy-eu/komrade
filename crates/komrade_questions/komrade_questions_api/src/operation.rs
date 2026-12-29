@@ -3,8 +3,8 @@ use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AnsweredWhere, Asked, Facts, How, OpenQuestion, Part, PartGiven, Questions, ReadLog, Standing,
-    Timestamp,
+    AnsweredWhere, Asked, Facts, How, OpenQuestion, Part, PartGiven, Question, Questions, ReadLog,
+    Standing, Timestamp,
 };
 
 /// Any operation of the questions, as one value: what a server reads.
@@ -13,6 +13,8 @@ use crate::{
 pub enum QuestionsOperation {
     Ask(Ask),
     WaitForAnswer(WaitForAnswer),
+    TookAnswer(TookAnswer),
+    FindQuestion(FindQuestion),
     DialogOpened(DialogOpened),
     DialogEnded(DialogEnded),
     Answer(Answer),
@@ -23,6 +25,8 @@ impl AnyOperation for QuestionsOperation {
     const NAMES: &'static [&'static str] = &[
         Ask::NAME,
         WaitForAnswer::NAME,
+        TookAnswer::NAME,
+        FindQuestion::NAME,
         DialogOpened::NAME,
         DialogEnded::NAME,
         Answer::NAME,
@@ -134,6 +138,67 @@ pub enum WaitForAnswerError {
     #[error("only the session that asked waits for an answer")]
     NoSession,
     #[error("the daemon refused to wait, for a reason that this komrade does not know")]
+    #[serde(other)]
+    Unknown,
+}
+
+/// `took-answer`: says that the answer to a question of its own arrived, as once a command printed it. That ends the
+/// question. Said twice, or of one that has no answer, it does nothing.
+///
+/// `{ "operation": "took-answer", "id": "q-4k2m9x7a…" }`
+///
+/// It is for an agent that [works on](Standing::WorksOn). Of a dialog, [`DialogEnded`] says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TookAnswer {
+    pub id: QuestionId,
+}
+
+impl Operation for TookAnswer {
+    type Feature = Questions;
+    const NAME: &'static str = "took-answer";
+    type Answer = ();
+    type Error = TookAnswerError;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum TookAnswerError {
+    #[error("only the session that asked takes an answer")]
+    NoSession,
+    #[error("the daemon did not take it, for a reason that this komrade does not know")]
+    #[serde(other)]
+    Unknown,
+}
+
+/// `find-question`: which questions of its own a session means by the beginning of an ID. An ID is long, and what komrade
+/// prints of one is its beginning.
+///
+/// `{ "operation": "find-question", "typed": "q-4k2m9x7a" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindQuestion {
+    pub typed: String,
+}
+
+impl Operation for FindQuestion {
+    type Feature = Questions;
+    const NAME: &'static str = "find-question";
+    type Answer = Found;
+    type Error = FindQuestionError;
+}
+
+/// `{ "questions": [{ "id": "q-4k2m9x7a…", … }] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    /// Also those that are over, for as long as the daemon knows them.
+    pub questions: Vec<Question>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum FindQuestionError {
+    #[error("only a session has questions of its own")]
+    NoSession,
+    #[error("the daemon did not look for it, for a reason that this komrade does not know")]
     #[serde(other)]
     Unknown,
 }

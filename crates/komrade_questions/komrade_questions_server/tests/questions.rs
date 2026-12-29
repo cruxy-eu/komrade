@@ -9,18 +9,18 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
 };
-use komrade_kernel::{ItemNumber, QuestionId, SessionAddress};
+use komrade_kernel::{ItemNumber, QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    AgentStart, Asker, Askers, AskersError, InTerminal, KeptQuestion, MemoryQuestionStore, Parts,
-    QuestionRef, QuestionStore, QuestionsConfig, QuestionsEvent, SeenInTerminals, StandsStillOn,
-    StillAsks,
+    AgentStart, Asker, Askers, AskersError, Couriers, InTerminal, KeptQuestion, Letter, Mailed,
+    MemoryQuestionStore, Parts, QuestionRef, QuestionStore, QuestionsConfig, QuestionsEvent,
+    SeenInTerminals, StandsStillOn, StillAsks,
 };
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
     Facts, How, Keeping, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange,
-    QuestionsClient, ReadLog, ReadLogError, Speaker, Standing, Terminals, Waited,
+    QuestionsClient, ReadLog, ReadLogError, Speaker, Standing, Terminals, TookAnswerError, Waited,
 };
-use komrade_questions_server::{QuestionsEvents, QuestionsServer};
+use komrade_questions_server::{NoMail, QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -111,7 +111,18 @@ impl Askers for Said {
     }
 }
 
+/// Brings every letter to the test.
+struct Letterbox(tokio::sync::mpsc::UnboundedSender<(String, Letter)>);
+
+impl Couriers for Letterbox {
+    async fn mail(&self, session: &SessionId, _: &QuestionId, letter: &Letter) -> Mailed {
+        let sent = self.0.send((session.to_string(), letter.clone()));
+        sent.map_or(Mailed::NotNow, |()| Mailed::Sent)
+    }
+}
+
 struct Served {
+    brought: tokio::sync::mpsc::UnboundedReceiver<(String, Letter)>,
     said: Said,
     questions: QuestionsServer,
     events: QuestionsEvents,
@@ -148,7 +159,9 @@ impl Served {
         store: MemoryQuestionStore,
     ) -> Self {
         let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
-        let started = QuestionsServer::start(said.clone(), store, config, RUN).await;
+        let (letters, brought) = tokio::sync::mpsc::unbounded_channel();
+        let started =
+            QuestionsServer::start(said.clone(), Letterbox(letters), store, config, RUN).await;
         let (questions, events) = started.expect("the questions start");
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
@@ -158,6 +171,7 @@ impl Served {
         let listener = UnixListener::bind(&socket).expect("bound");
         Self {
             said,
+            brought,
             questions,
             events,
             socket,
@@ -326,6 +340,63 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     }
 }
 
+/// As `komrade ask` asks it.
+fn ask_and_work_on() -> Ask {
+    Ask {
+        standing: Standing::WorksOn,
+        ..ask()
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_a_command_took_ends_the_question_of_an_agent_that_works_on() {
+    let served = Served::start().await;
+    let agent = served.session(API);
+    agent.ask(ask_and_work_on()).await.unwrap().unwrap();
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+    let waited = agent.wait_for_answer(id()).await.unwrap().unwrap();
+    assert_eq!(waited, Waited::Answered { given: number(2) });
+    assert_eq!(served.me().list().await.unwrap().questions.len(), 1);
+
+    let found = agent.find_question("q-4k2m".to_owned()).await.unwrap();
+    let found: Vec<_> = found
+        .unwrap()
+        .questions
+        .into_iter()
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(found, [id()]);
+    let another = served.session(FREE);
+    let found = another.find_question("q-4k2m".to_owned()).await.unwrap();
+    assert_eq!(found.unwrap().questions, []);
+    agent.took_answer(id()).await.unwrap().unwrap();
+    let list = served.me().list().await.unwrap();
+    assert_eq!(list.questions, []);
+    assert_eq!(list.over(&id()).map(|it| &it.how), Some(&How::Answered));
+    let refused = served.me().took_answer(id()).await.unwrap();
+    assert_eq!(refused, Err(TookAnswerError::NoSession));
+}
+
+#[tokio::test]
+async fn an_answer_that_no_command_waits_for_goes_out_as_mail_and_ends_the_question() {
+    let config = QuestionsConfig {
+        mailed_after: Duration::from_millis(20),
+        ..Served::config()
+    };
+    let mut served = Served::with(TwoSessions, config, MemoryQuestionStore::new()).await;
+    let agent = served.session(API);
+    agent.ask(ask_and_work_on()).await.unwrap().unwrap();
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+
+    let (session, letter) = served.brought.recv().await.unwrap();
+    assert_eq!(session, "a1b2c3d4");
+    assert!(letter.body().ends_with("2. Blue"), "{}", letter.body());
+    served.list_once(|it| it.questions.is_empty()).await;
+    // A command that comes too late is told the same.
+    let waited = agent.wait_for_answer(id()).await.unwrap().unwrap();
+    assert_eq!(waited, Waited::Answered { given: number(2) });
+}
+
 #[tokio::test]
 async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known() {
     let served = Served::start().await;
@@ -483,7 +554,8 @@ impl Askers for NotKnown {
 #[tokio::test]
 async fn that_nobody_stands_still_is_not_said_when_it_is_not_known() {
     let store = MemoryQuestionStore::new();
-    let started = QuestionsServer::start(NotKnown, store, QuestionsConfig::default(), RUN).await;
+    let started =
+        QuestionsServer::start(NotKnown, NoMail, store, QuestionsConfig::default(), RUN).await;
     let (questions, _events) = started.expect("the questions start");
     let list = questions.snapshot().await.unwrap().state;
     assert_eq!(
@@ -594,7 +666,8 @@ async fn questions_that_cannot_be_loaded_do_not_start() {
     let store = MemoryQuestionStore::new();
     store.fails("the disk is gone");
     let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
-    let started = QuestionsServer::start(said, store, QuestionsConfig::default(), RUN).await;
+    let started =
+        QuestionsServer::start(said, NoMail, store, QuestionsConfig::default(), RUN).await;
     let error = started.err().expect("it does not start");
     assert_eq!(error.reason, "the disk is gone");
 }

@@ -4,7 +4,7 @@ A question is something that an agent wants of me.
 One that it asks in a dialog it does not go on without.
 All of them are in one list, which the daemon of their machine makes, and I answer from there without a look for the terminal.
 
-*Built today*: the list, the [decision log](#the-decision-log), `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
+*Built today*: the list, the [decision log](#the-decision-log), `komrade ask`, `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
 What agents ask over the Walkie Talkie, with `komrade radio ask`, is still [a question of the Walkie Talkie](walkie-talkie.md), and is not in this list yet.
 
 **No question is lost.**
@@ -15,7 +15,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 
 | Part | What it is |
 |---|---|
-| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
+| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it: of [the dialog](#the-dialog-of-a-question) that asks, or by chance in `komrade ask`. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
 | **Standing** | Whether its agent [stands still](#who-works-on-while-it-asks) until it has the answer, as in a dialog, or works on. |
 | **Parts** | 1 to 8, each with a text, a title, what is good to know for it, the answers to choose from with what each leads to, the one that the agent recommends and why, or that it recommends none and why, and whether I pick one or several. |
@@ -74,7 +74,7 @@ These are all the steps:
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |
 | It is not known what its agent does | Stays | Stays | Stays | |
 
-- **Only `dialog-ended` says that an answer arrived.**
+- **Only `dialog-ended` says that an answer arrived in a dialog.**
   That a hook took it says nothing of what the agent CLI did with it.
 - **I can correct an answer that nobody was told.**
   Once its asker was told, it may be in the dialog already, and another one would come too late.
@@ -106,7 +106,7 @@ These are all the steps:
 ### Who works on while it asks
 
 An agent that asks in a dialog does nothing until that ends, and all the steps above are of such a one.
-One that asked with a command works on, or ends its turn, and four things are different:
+One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or ends its turn, and four things are different:
 
 - **Nothing that its agent does ends its question**, because it proves nothing.
   It ends when its agent has my answer, or when its session is gone.
@@ -114,6 +114,22 @@ One that asked with a command works on, or ends its turn, and four things are di
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
 - One that is too many, or is no question here, is refused, and the command says so: it is in no terminal.
+
+**The answer reaches it once**, printed by its command or as mail:
+
+1. The command waits in the background, prints my answer, and says `took-answer`.
+   Only that ends the question as answered: a command that was stopped before it printed the answer has not taken it.
+2. When no command took it within 45 seconds after I gave it, or after one last waited for it, komrade sends it to the session as a [note](walkie-talkie.md#types) from me.
+   It is sent once [kept](#what-is-kept), repeats the question, and ends it as answered.
+   From the moment it is sent, no other answer takes its place, and a command that waits is told nothing.
+   When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
+   It may have arrived by then, so no other answer takes its place either.
+3. A free session has no mail, so my answer stays on the list until a command waits for it again.
+
+- A command that waits for one that is over and was answered is told the answer again.
+- The command ends when its agent does: it would print the answer to nobody.
+- After a restart the 45 seconds begin anew.
+- A note does not wake an agent whose turn is over, so it has the answer in its next turn.
 
 ### The dialog of a question
 
@@ -183,6 +199,8 @@ When a session cannot be read, or no look was through in time, there may be more
 |---|---|---|
 | `ask` | A session | Puts a question on the list. |
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
+| `took-answer` | The session that asked | Says that the answer arrived, which ends the question of one that works on. Said twice it does nothing. |
+| `find-question` | A session | Finds its own questions by the beginning of their ID, also those that are over. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, and returns once the answer is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |

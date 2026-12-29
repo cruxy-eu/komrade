@@ -97,7 +97,7 @@ fn question_ref(of: &core::QuestionRef) -> api::QuestionRef {
     }
 }
 
-fn question(question: &core::Question) -> api::Question {
+pub(crate) fn question(question: &core::Question) -> api::Question {
     let core::Asked::Choice(parts) = &question.asked;
     api::Question {
         id: question.id.clone(),

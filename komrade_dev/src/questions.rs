@@ -1,5 +1,5 @@
-//! What the seeded sessions of `komrade-dev` ask me: one with every part of a question, and one that asks in its terminal,
-//! and what is in the decision log: a question for each way in which one ends.
+//! What the seeded sessions of `komrade-dev` ask me: one with every part of a question, one that asks in its terminal, one of
+//! an agent that works on, and what is in the decision log: a question for each way in which one ends.
 //!
 //! No agent runs, so nobody takes an answer: a question that was answered stays on the list as that.
 
@@ -10,13 +10,14 @@ use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions::{
     Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Facts, Given, How, KeptQuestion,
     OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, QuestionStore,
-    QuestionStoreError, QuestionsConfig, Sent, Standing,
+    QuestionStoreError, QuestionsConfig, Sent, Standing, Undoing,
 };
 
 /// Nobody is behind the seeds, so none is ever silent.
 pub fn config() -> QuestionsConfig {
     QuestionsConfig {
         silent_for: Duration::MAX,
+        mailed_after: Duration::MAX,
         ..QuestionsConfig::default()
     }
 }
@@ -72,7 +73,45 @@ pub fn seeds() -> Vec<Ask> {
             vec![timeout],
             AnsweredWhere::InItsTerminal,
         ),
+        works_on(),
     ]
+}
+
+/// As `komrade ask` asks it.
+fn works_on() -> Ask {
+    let branch = Part::new(
+        "Which branch does the fix for the lost lock go on?",
+        None,
+        vec![
+            Choice::new(
+                "release/0.19",
+                Some("It ships on Friday, and I port it to main after."),
+            ),
+            Choice::new(
+                "main",
+                Some("0.19 ships with the bug, and nothing needs a port."),
+            ),
+        ],
+        Some(Advice::recommends(
+            1,
+            Some("Two customers lost data with it this week."),
+        )),
+        Pick::One,
+    );
+    let branch = branch.with_background("The lock is lost when the lease ends during a write.");
+    let mut ask = ask(
+        "q-2h7n5v0xj4b8e1k6p3s9w2z5c8f1i4l7",
+        ("d4e5f6a7", Some("claude@widgets/lock")),
+        vec![branch],
+        AnsweredWhere::Here,
+    );
+    ask.asker.standing = Standing::WorksOn;
+    ask.facts = Facts::new(
+        Some("the release of 0.19"),
+        Some("I put it on main, and go on with the tests."),
+        Some(Undoing::CanBeUndone),
+    );
+    ask
 }
 
 fn ask(

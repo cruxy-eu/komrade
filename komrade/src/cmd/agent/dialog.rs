@@ -450,7 +450,7 @@ mod tests {
         SeenInTerminals, StillAsks,
     };
     use komrade_questions_client::{Answer, How, OpenQuestions};
-    use komrade_questions_server::QuestionsServer;
+    use komrade_questions_server::{NoMail, QuestionsServer};
     use tokio::net::UnixListener;
 
     use super::*;
@@ -497,7 +497,7 @@ mod tests {
     async fn daemon_at(socket: &Path) -> ControlServer {
         let run = RunId::from_random_bits(7);
         let (store, config) = (MemoryQuestionStore::new(), QuestionsConfig::default());
-        let started = QuestionsServer::start(NotKnown, store, config, run).await;
+        let started = QuestionsServer::start(NotKnown, NoMail, store, config, run).await;
         let (questions, _) = started.unwrap();
         let mut plane = Served::new(ControlServerConfiguration::default());
         plane.prove_with(OneSession);

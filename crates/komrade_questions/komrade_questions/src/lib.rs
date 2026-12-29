@@ -17,6 +17,7 @@
 //! | [`Given`], [`PartGiven`] | An answer: numbers, own words or both, for each part. |
 //! | [`Over`], [`How`] | A question that ended, and how. |
 //! | [`KeptQuestion`], [`LogPage`] | A question as it is kept, and a part of the decision log. |
+//! | [`Letter`], [`Couriers`] | My answer as a message, for an agent whose command is gone, and who brings it. |
 //! | [`InTerminal`] | An agent that stands still in its terminal, and of which no question is on the list. |
 //! | [`QuestionsEvent`] | What the other features are told, which never says a text. |
 //!
@@ -27,6 +28,7 @@ mod asker;
 mod given;
 mod keeping;
 mod kept;
+mod letter;
 #[cfg(feature = "memory")]
 mod memory;
 mod questions;
@@ -45,6 +47,7 @@ pub use kept::{
     KeptQuestion, KeptQuestionError, LoadedQuestions, LogPage, LogRow, QuestionStore,
     QuestionStoreError, QuestionStores,
 };
+pub use letter::{Couriers, Letter, Mailed};
 #[cfg(feature = "memory")]
 pub use memory::MemoryQuestionStore;
 pub use questions::{

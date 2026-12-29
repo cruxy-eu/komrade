@@ -4,10 +4,11 @@ use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions_api::{
     Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogOpened, EndedWith, Facts, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
-    Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange,
-    QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, Standing, StandsStillOn, Terminals,
-    Timestamp, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
+    DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping, LogPage, OpenQuestion,
+    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
+    QuestionsChange, QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, Standing,
+    StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer,
+    Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -218,6 +219,20 @@ fn what_a_session_asks_for() {
         &json,
     );
 
+    let find = FindQuestion {
+        typed: "q-4k2m".to_owned(),
+    };
+    let json = json!({ "operation": "find-question", "typed": "q-4k2m" });
+    is_asked_as(
+        &find,
+        &QuestionsOperation::FindQuestion(find.clone()),
+        &json,
+    );
+
+    let took = TookAnswer { id: id() };
+    let json = json!({ "operation": "took-answer", "id": ID });
+    is_asked_as(&took, &QuestionsOperation::TookAnswer(took.clone()), &json);
+
     let opened = DialogOpened {
         speaker: speaker(),
         parts: vec![part()],
@@ -286,6 +301,8 @@ fn every_operation_is_one_that_a_server_reads() {
     let names = [
         "ask",
         "wait-for-answer",
+        "took-answer",
+        "find-question",
         "dialog-opened",
         "dialog-ended",
         "answer",

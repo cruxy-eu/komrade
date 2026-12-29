@@ -16,7 +16,7 @@ use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Advice, Answer, AnswerError, AnsweredWhere, Asked, Asker, Facts, How, InTerminal, Keeping,
     OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText,
-    Questions, QuestionsChange, StandsStillOn, Terminals, Timestamp, Undoing,
+    Questions, QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp, Undoing,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -153,9 +153,9 @@ async fn answered(
         },
         None => Ok((
             format!(
-                "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. It \
-                 may still ask in its terminal: {}{not_kept}",
-                opened_by(&question.question.asker)
+                "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. \
+                 {}{not_kept}",
+                not_taken_yet(&question.question)
             ),
             Heard::NothingInTime,
         )),
@@ -164,6 +164,20 @@ async fn answered(
 
 /// How many characters of an ID have to be typed, without its `q-`. A slip of the finger answers no question.
 const TYPED_AT_LEAST: usize = 4;
+
+/// Where the answer goes, or its agent still asks.
+fn not_taken_yet(question: &Question) -> String {
+    match question.standing {
+        Standing::WorksOn => {
+            "Its agent works on. When no command of it waits, it gets the answer as mail."
+                .to_owned()
+        }
+        Standing::StandsStill | Standing::Unknown => format!(
+            "It may still ask in its terminal: {}",
+            opened_by(&question.asker)
+        ),
+    }
+}
 
 /// The open question that somebody means who typed this beginning of its ID.
 fn meant<'a>(list: &'a OpenQuestions, typed: &str) -> Result<&'a OpenQuestion, CmdError> {
@@ -630,7 +644,7 @@ mod tests {
     use komrade_kernel::SessionAddress;
     use komrade_questions as core;
     use komrade_questions_client::{DialogEnded, EndedWith, Speaker, Waited};
-    use komrade_questions_server::QuestionsServer;
+    use komrade_questions_server::{NoMail, QuestionsServer};
     use tokio::net::UnixListener;
 
     use super::*;
@@ -732,7 +746,7 @@ mod tests {
         let run = RunId::from_random_bits(7);
         let store = core::MemoryQuestionStore::new();
         let askers = WentOn(Arc::clone(&went_on));
-        let started = QuestionsServer::start(askers, store, config, run).await;
+        let started = QuestionsServer::start(askers, NoMail, store, config, run).await;
         let (questions, _) = started.unwrap();
         let ask = core::Ask {
             id: id(),

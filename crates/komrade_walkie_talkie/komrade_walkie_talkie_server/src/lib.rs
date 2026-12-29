@@ -42,8 +42,8 @@ use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, Loaded, LoadedMailbox,
     LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output,
-    Reference, Request, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WalkieTalkie,
-    WalkieTalkieEvent, Wanted,
+    Reference, Request, SendError, SendMessage, Sent, Since, Sought, Speaks, TakeDelivery, Ticket,
+    ToHear, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -221,6 +221,15 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     /// The session `id` ended, and its record is gone.
     pub fn session_ended(&self, id: SessionId) {
         let _ = self.messages.send(Message::SessionEnded(id));
+    }
+
+    /// Sends `message` from me, for the host itself. None when the mail does not run.
+    pub async fn send(&self, message: SendMessage) -> Option<Result<Sent, SendError>> {
+        let request = Request::Send(Box::new(message));
+        match self.ask(komrade_walkie_talkie::Actor::Me, request).await? {
+            Answer::Sent(sent) => Some(sent),
+            _ => None,
+        }
     }
 
     /// What there is for the agent that says `take`, or none when the mail does not run. Without mail it asks nobody and

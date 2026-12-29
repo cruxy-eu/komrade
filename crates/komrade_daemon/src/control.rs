@@ -36,6 +36,7 @@ use tokio::sync::{mpsc, watch};
 use crate::askers::AskersHere;
 use crate::checkouts::{Attention, WorkspaceRows};
 use crate::configured_projects::InConfiguredProjectsAndSessions;
+use crate::couriers::CouriersHere;
 use crate::event::FeatureEvent;
 use crate::health::PollingHealth;
 use crate::journal::Entries;
@@ -99,7 +100,7 @@ pub(crate) struct Mounted {
     pub(crate) sessions: OnceLock<SessionsHandle>,
     pub(crate) served_sessions: OnceLock<Box<dyn ServedSessions>>,
     /// The mail, in which nobody waits for me any more from a workspace that ended.
-    mail: OnceLock<WalkieTalkieServer<AddressesHere>>,
+    pub(crate) mail: OnceLock<WalkieTalkieServer<AddressesHere>>,
     /// What happened, in which every event that is kept has an entry.
     journal: OnceLock<JournalServer>,
     pub(crate) questions: OnceLock<QuestionsServer>,
@@ -425,7 +426,11 @@ impl Control {
         let askers = AskersHere {
             mounted: Arc::clone(&self.mounted),
         };
-        let (questions, events) = QuestionsServer::start(askers, stores, config, self.run)
+        let couriers = CouriersHere {
+            mounted: Arc::clone(&self.mounted),
+        };
+        let questions = QuestionsServer::start(askers, couriers, stores, config, self.run);
+        let (questions, events) = questions
             .await
             .or_raise(|| ControlError::QuestionsNotLoaded)?;
         let not_mounted = || ControlError::NotMounted {

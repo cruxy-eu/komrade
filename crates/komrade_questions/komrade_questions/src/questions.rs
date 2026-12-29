@@ -9,6 +9,7 @@ use crate::asker::{Asker, InTerminal, SeenInTerminals, Standing, StandsStillOn, 
 use crate::given::{Given, NotGivenError, PartGiven};
 use crate::keeping::{Changed, Keeper, Keeping};
 use crate::kept::{KeptQuestion, LoadedQuestions, QuestionStoreError};
+use crate::letter::{Letter, Mailed};
 
 /// The moment at which something happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +83,8 @@ pub struct QuestionsConfig {
     /// How long whoever asked may say nothing, until an answer from here would reach nobody. They ask for it several times
     /// in it.
     pub silent_for: Duration,
+    /// How long an answer to one that works on waits for a command of theirs to take it, until it is sent as mail.
+    pub mailed_after: Duration,
     /// How often it is looked what those who ask do, while one of them stands still, or while it is not known of every
     /// agent whether it does.
     pub look_while_open: Duration,
@@ -105,6 +108,7 @@ impl Default for QuestionsConfig {
     fn default() -> Self {
         Self {
             silent_for: Duration::from_secs(45),
+            mailed_after: Duration::from_secs(45),
             look_while_open: Duration::from_secs(2),
             look_every: Duration::from_secs(30),
             stands_still_for: Duration::from_secs(3),
@@ -200,6 +204,16 @@ pub enum Input {
         session: SessionId,
         id: QuestionId,
     },
+    /// `session` has what I answered to its question, and printed it.
+    Took {
+        session: SessionId,
+        id: QuestionId,
+    },
+    /// What came of [`Output::Mail`].
+    Mailed {
+        id: QuestionId,
+        mailed: Mailed,
+    },
     DialogOpened(Box<DialogOpened>),
     DialogEnded(Box<DialogEnded>),
     /// I answer the open question with this ID.
@@ -247,6 +261,12 @@ pub enum Output {
     Look(Vec<(QuestionId, Asker)>),
     /// Say that time passed after so long.
     WakeIn(Duration),
+    /// Have a [courier](crate::Couriers) bring this to `session`, and say what came of it.
+    Mail {
+        session: SessionId,
+        id: QuestionId,
+        letter: Letter,
+    },
     /// Keep this, in place of what was kept with its ID, and say what came of it. At most one is not answered at a time.
     Save(Box<KeptQuestion>),
     /// Say [`Input::KeepingWoke`] after so long.
@@ -262,6 +282,7 @@ pub enum Output {
 pub enum Replied {
     Asked(Result<(), AskError>),
     Waited(Waited),
+    Took,
     /// The question that the dialog asks, whose answer is waited for from then on. `None` when no question is known to be
     /// its own: the dialog can only be answered where it is.
     DialogOpened(Option<QuestionId>),
@@ -365,6 +386,7 @@ struct Held {
     answered: AnsweredWhere,
     dialog: Dialog,
     hand_over: HandOver,
+    mail: Mail,
     /// When whoever asked was heard last, by [`Now::awake`].
     heard: Duration,
 }
@@ -374,6 +396,21 @@ struct Held {
 enum HandOver {
     NotYet,
     Done,
+}
+
+/// Whether what I answered goes to its agent as mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mail {
+    /// There is no answer, or its dialog waits for it.
+    No,
+    /// It does once nobody took it for long enough since then, by [`Now::awake`].
+    Since(Duration),
+    /// Whoever waits meanwhile is told nothing, so the answer comes once.
+    OnItsWay,
+    /// It was not sent, or that is not known, and is tried again once nobody took the answer for long enough since then.
+    MayHaveArrived(Duration),
+    /// Its session has no mail, so the answer waits for a command that asks for it.
+    NoMailbox,
 }
 
 /// Whether the dialog of a question waits for its answer.
@@ -423,6 +460,18 @@ impl Questions {
     /// Those that are kept as open, and that nobody can read.
     pub fn unreadable(&self) -> impl Iterator<Item = &QuestionId> {
         self.unreadable.iter()
+    }
+
+    /// The questions of `session` that whoever typed this may mean, also those that are over.
+    pub fn asked_by<'a>(
+        &'a self,
+        session: &'a SessionId,
+        typed: &'a str,
+    ) -> impl Iterator<Item = &'a Question> {
+        let open = self.held.iter().map(|it| &it.open.question);
+        let over = self.over.by_id.values().map(|it| &it.question);
+        open.chain(over)
+            .filter(move |it| it.asker.session == *session && it.id.begins_with(typed))
     }
 
     /// Who stands still in a terminal, and has no question on the list.
@@ -484,6 +533,11 @@ impl Questions {
                 let waited = self.wait(&session, &id, now, &mut out);
                 out.push(Output::Reply(Replied::Waited(waited)));
             }
+            Input::Took { session, id } => {
+                self.took(&session, &id, now, &mut out);
+                out.push(Output::Reply(Replied::Took));
+            }
+            Input::Mailed { id, mailed } => self.mailed(&id, mailed, now, &mut out),
             Input::DialogOpened(opened) => {
                 let question = self.dialog_opened(&opened, now, &mut out);
                 out.push(Output::Reply(Replied::DialogOpened(question)));
@@ -563,7 +617,11 @@ impl Questions {
                 .checked_sub(it.stands_for(now))?;
             (!left.is_zero()).then(|| now.awake.saturating_add(left))
         });
-        silent.chain(named).chain([self.next_look()]).min()
+        let kept = self.held.iter();
+        let kept = kept.filter(|it| !self.keeper.holds_back(&it.open.question.id));
+        let mailed = kept.filter_map(|it| it.is_mailed_at(self.config.mailed_after));
+        let all = silent.chain(named).chain(mailed);
+        all.chain([self.next_look()]).min()
     }
 
     fn next_look(&self) -> Duration {
@@ -644,6 +702,10 @@ impl Questions {
                         // gets it.
                         Some(_) => (Dialog::Waits { given_to: None }, HandOver::Done),
                     };
+                    let mail = match (&sent, question.asker.standing) {
+                        (Some(_), Standing::WorksOn) => Mail::Since(now.awake),
+                        (None, _) | (_, Standing::StandsStill) => Mail::No,
+                    };
                     self.held.push(Held {
                         open: OpenQuestion {
                             answered: before_it_is_heard(&question.asker),
@@ -653,6 +715,7 @@ impl Questions {
                         answered: AnsweredWhere::Here,
                         dialog,
                         hand_over,
+                        mail,
                         heard: now.awake,
                     });
                 }
@@ -803,6 +866,7 @@ impl Questions {
                 answered,
                 dialog: Dialog::NotYet,
                 hand_over: HandOver::NotYet,
+                mail: Mail::No,
                 heard: now.awake,
             },
         );
@@ -827,15 +891,61 @@ impl Questions {
             let Some(sent) = &held.open.sent else {
                 return Waited::Open;
             };
-            if self.keeper.holds_back(id) {
+            if self.keeper.holds_back(id) || held.mail == Mail::OnItsWay {
                 return Waited::Open;
+            }
+            if let Mail::Since(since) | Mail::MayHaveArrived(since) = &mut held.mail {
+                *since = now.awake;
             }
             held.hand_over = HandOver::Done;
             return Waited::Answered(sent.given.clone());
         }
         match self.over.by_id.get(id) {
-            Some(over) if is_it(&over.question) => Waited::Over,
+            Some(over) if is_it(&over.question) => match (&over.how, &over.sent) {
+                // Nothing else says it to them again. A dialog has it already.
+                (How::Answered, Some(sent))
+                    if over.question.asker.standing == Standing::WorksOn =>
+                {
+                    Waited::Answered(sent.given.clone())
+                }
+                _ => Waited::Over,
+            },
             _ => Waited::NotKnown,
+        }
+    }
+
+    /// Only an answer that was given to somebody can have been taken.
+    fn took(&mut self, session: &SessionId, id: &QuestionId, now: Now, out: &mut Vec<Output>) {
+        let mut held = self.held.iter();
+        let is_it = |it: &&Held| {
+            let question = &it.open.question;
+            question.id == *id
+                && question.asker.session == *session
+                && question.asker.standing == Standing::WorksOn
+        };
+        if held
+            .find(is_it)
+            .is_some_and(|it| it.hand_over == HandOver::Done)
+        {
+            self.end(id, How::Answered, now, out);
+        }
+    }
+
+    fn mailed(&mut self, id: &QuestionId, mailed: Mailed, now: Now, out: &mut Vec<Output>) {
+        let mut held = self.held.iter_mut();
+        let Some(held) = held.find(|it| it.open.question.id == *id) else {
+            return;
+        };
+        match mailed {
+            Mailed::Sent => self.end(id, How::Answered, now, out),
+            Mailed::NoMailbox => {
+                held.mail = Mail::NoMailbox;
+                out.push(Output::LookAgain);
+            }
+            Mailed::NotNow => {
+                held.mail = Mail::MayHaveArrived(now.awake);
+                out.push(Output::LookAgain);
+            }
         }
     }
 
@@ -923,8 +1033,12 @@ impl Questions {
                 None => AnswerError::NoSuchQuestion { id },
             });
         };
+        let hand_over = match held.mail {
+            Mail::OnItsWay | Mail::MayHaveArrived(_) => HandOver::Done,
+            Mail::No | Mail::Since(_) | Mail::NoMailbox => held.hand_over,
+        };
         let open = &mut held.open;
-        match (&open.sent, held.hand_over, open.answered) {
+        match (&open.sent, hand_over, open.answered) {
             (Some(sent), HandOver::Done, _) => {
                 let given = sent.given.clone();
                 return Err(AnswerError::Answered { id, given });
@@ -941,6 +1055,10 @@ impl Questions {
             Err(error) => return Err(AnswerError::NotGiven { id, error }),
         };
         open.sent = Some(Sent { given, at: now.at });
+        held.mail = match open.question.asker.standing {
+            Standing::StandsStill => Mail::No,
+            Standing::WorksOn => Mail::Since(now.awake),
+        };
         self.keeper.hold_back(&open.question.id, now.awake);
         // Another save may run, so the one that follows this answer comes too late to say it.
         out.push(Output::WakeKeepingIn(self.config.kept_within));
@@ -980,6 +1098,21 @@ impl Questions {
         for held in self.held.iter_mut().filter(|it| it.is_silenced()) {
             if now.awake.saturating_sub(held.heard) >= self.config.silent_for {
                 held.open_in_its_terminal(out);
+            }
+        }
+        for held in &mut self.held {
+            let is_due = held.is_mailed_at(self.config.mailed_after);
+            if let Some(sent) = &held.open.sent
+                && is_due.is_some_and(|it| it <= now.awake)
+                && !self.keeper.holds_back(&held.open.question.id)
+            {
+                let question = &held.open.question;
+                out.push(Output::Mail {
+                    session: question.asker.session.clone(),
+                    id: question.id.clone(),
+                    letter: Letter::of(question, &sent.given),
+                });
+                held.mail = Mail::OnItsWay;
             }
         }
         if self.is_at_work() && self.next_look() <= now.awake {
@@ -1053,6 +1186,14 @@ impl Held {
         match self.open.question.asker.standing {
             Standing::StandsStill => true,
             Standing::WorksOn => false,
+        }
+    }
+
+    /// When what I answered goes out as mail, unless somebody takes it before.
+    fn is_mailed_at(&self, after: Duration) -> Option<Duration> {
+        match self.mail {
+            Mail::Since(since) | Mail::MayHaveArrived(since) => since.checked_add(after),
+            Mail::No | Mail::OnItsWay | Mail::NoMailbox => None,
         }
     }
 
@@ -1314,6 +1455,14 @@ mod tests {
     }
 
     /// The questions once `a` was asked by an agent that works on, and it is known of every agent whether it waits.
+    /// A store with `kept` alone.
+    fn only(kept: KeptQuestion) -> LoadedQuestions {
+        LoadedQuestions {
+            questions: vec![kept],
+            ..LoadedQuestions::default()
+        }
+    }
+
     fn with_one_that_works_on() -> Questions {
         let mut questions = Questions::new(QuestionsConfig::default());
         questions.handle(works_on('a'), at(0));
@@ -1343,8 +1492,168 @@ mod tests {
             question,
             sent: None,
         };
-        questions.handle(Input::Loaded(vec![kept]), at(0));
+        questions.handle(Input::Loaded(only(kept)), at(0));
         assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    /// The same, once I answered it at second 1 and that is kept.
+    fn answered_one_that_works_on() -> Questions {
+        let mut questions = with_one_that_works_on();
+        questions.handle(Input::Saved, at(0));
+        questions.handle(answer(2), at(1));
+        questions.handle(Input::Saved, at(1));
+        questions
+    }
+
+    fn took() -> Input {
+        Input::Took {
+            session: api(),
+            id: id('a'),
+        }
+    }
+
+    fn mailed(mailed: Mailed) -> Input {
+        Input::Mailed {
+            id: id('a'),
+            mailed,
+        }
+    }
+
+    fn letter(out: &[Output]) -> Option<&Letter> {
+        out.iter().find_map(|it| match it {
+            Output::Mail { letter, .. } => Some(letter),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn an_answer_is_taken_once_the_command_says_so_and_not_when_it_is_told() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(took(), at(2));
+        assert_eq!(questions.open().count(), 1, "nobody was told it yet");
+        let told = Replied::Waited(Waited::Answered(given(2)));
+        assert_eq!(replied(&questions.handle(wait(), at(3))), &told);
+        assert_eq!(questions.open().count(), 1);
+
+        let out = questions.handle(took(), at(4));
+        assert_eq!(how(&out), Some(&How::Answered));
+        assert_eq!(how(&questions.handle(took(), at(5))), None);
+        let out = questions.handle(wait(), at(6));
+        assert_eq!(
+            replied(&out),
+            &told,
+            "one that waits again is told it again"
+        );
+    }
+
+    #[test]
+    fn an_answer_that_nobody_took_goes_out_as_mail_once() {
+        let mut questions = answered_one_that_works_on();
+        // This command is told it, and is gone before it prints it.
+        questions.handle(wait(), at(10));
+        let out = questions.handle(Input::TimePassed, at(54));
+        assert_eq!((letter(&out), wakes_in(&out)), (None, Some(1)));
+
+        let out = questions.handle(Input::TimePassed, at(55));
+        let letter_of_it = letter(&out).unwrap();
+        assert_eq!(
+            letter_of_it.subject(),
+            "Your question q-aaaaaaaa was answered"
+        );
+        let body = "You asked:\nWhich secret?\n\nThe answer:\n2. blue";
+        assert_eq!(letter_of_it.body(), body);
+        assert!(!format!("{letter_of_it:?}").contains("blue"));
+
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(200))), None);
+        let out = questions.handle(wait(), at(201));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Open));
+        let out = questions.handle(answer(1), at(202));
+        let refused = matches!(
+            replied(&out),
+            Replied::Answered(Err(AnswerError::Answered { .. }))
+        );
+        assert!(refused, "another answer comes too late");
+
+        let out = questions.handle(mailed(Mailed::Sent), at(203));
+        assert_eq!(how(&out), Some(&How::Answered));
+    }
+
+    #[test]
+    fn an_answer_goes_out_as_mail_only_once_it_is_kept() {
+        let mut questions = with_one_that_works_on();
+        questions.handle(Input::Saved, at(0));
+        questions.handle(answer(2), at(1));
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(60))), None);
+        questions.handle(Input::Saved, at(61));
+        assert!(letter(&questions.handle(Input::TimePassed, at(61))).is_some());
+    }
+
+    #[test]
+    fn a_session_finds_its_own_questions_by_the_beginning_of_their_id_also_once_they_are_over() {
+        let mut questions = answered_one_that_works_on();
+        let found = |questions: &Questions, session: &str, typed: &str| {
+            let session = session.into();
+            questions.asked_by(&session, typed).count()
+        };
+        assert_eq!(found(&questions, api().as_str(), "q-aaa"), 1);
+        assert_eq!(found(&questions, api().as_str(), "b"), 0);
+        assert_eq!(found(&questions, "another", "q-aaa"), 0);
+        questions.handle(wait(), at(2));
+        questions.handle(took(), at(2));
+        assert_eq!(found(&questions, api().as_str(), "q-aaa"), 1);
+    }
+
+    #[test]
+    fn mail_that_cannot_go_out_now_is_tried_again_and_whoever_waits_is_told_meanwhile() {
+        let mut questions = answered_one_that_works_on();
+        assert!(letter(&questions.handle(Input::TimePassed, at(46))).is_some());
+        questions.handle(mailed(Mailed::NotNow), at(47));
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(91))), None);
+        assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
+        questions.handle(mailed(Mailed::NotNow), at(93));
+        let out = questions.handle(answer(1), at(93));
+        let refused = matches!(
+            replied(&out),
+            Replied::Answered(Err(AnswerError::Answered { .. }))
+        );
+        assert!(refused, "the first one may have arrived");
+        let out = questions.handle(wait(), at(94));
+        let told = Replied::Waited(Waited::Answered(given(2)));
+        assert_eq!(replied(&out), &told);
+    }
+
+    #[test]
+    fn the_answer_to_a_session_without_mail_stays_until_a_command_takes_it() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(Input::TimePassed, at(46));
+        questions.handle(mailed(Mailed::NoMailbox), at(47));
+        assert_eq!(
+            letter(&questions.handle(Input::TimePassed, at(4_000))),
+            None
+        );
+        questions.handle(wait(), at(4_001));
+        let out = questions.handle(took(), at(4_002));
+        assert_eq!(how(&out), Some(&How::Answered));
+    }
+
+    #[test]
+    fn an_answer_that_nobody_took_before_a_restart_goes_out_as_mail_after_it() {
+        let before = answered_one_that_works_on();
+        let open = before.open().next().unwrap().clone();
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let kept = KeptQuestion::Open {
+            question: open.question,
+            sent: open.sent,
+        };
+        questions.handle(Input::Loaded(only(kept)), at(0));
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(44))), None);
+        assert!(letter(&questions.handle(Input::TimePassed, at(45))).is_some());
+    }
+
+    #[test]
+    fn an_answer_to_a_dialog_never_goes_out_as_mail() {
+        let (mut questions, _) = after(vec![(1, answer(2)), (1, Input::Saved)]);
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(300))), None);
     }
 
     #[test]

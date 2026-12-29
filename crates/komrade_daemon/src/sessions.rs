@@ -1733,8 +1733,14 @@ pub(crate) mod tests {
         };
         let run = komrade_control_api::RunId::from_random_bits(7);
         let store = komrade_questions::MemoryQuestionStore::new();
-        let started =
-            komrade_questions_server::QuestionsServer::start(Looks(looks), store, config, run);
+        let no_mail = komrade_questions_server::NoMail;
+        let started = komrade_questions_server::QuestionsServer::start(
+            Looks(looks),
+            no_mail,
+            store,
+            config,
+            run,
+        );
         let (questions, _events) = started.await.unwrap();
         let mounted = Arc::new(Mounted::default());
         mounted.questions.get_or_init(|| questions.clone());
