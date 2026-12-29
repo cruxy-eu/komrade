@@ -813,14 +813,15 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 `⌘L` and `\` do nothing there, and the way back at the top says where it leads.
 
 - **It begins as a table that fills the window**, one line for each question: its kind, what is asked, what waits for it, what is recommended, who asks and for how long that one stands still.
-  In `Decided` the columns are what waited, my answer and the time.
+  What waits is the number of a pull request when it names one, and its words otherwise.
+  In `Decided` the columns are what waited, my answer and the time, with my own words in quotation marks.
   A question that nobody answered says so there, and never looks like one that I answered.
 - **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
   `esc` goes back to the table, and from there to where I came from.
   *Assumed*: the design shows the table alone, and not how a question is opened.
 - **No key answers in the table**, since the answers are not in sight there.
 - **What is open is in groups**: what holds something up, whose agent stands still, and what can wait.
-  In each of them who stands still longest is first.
+  [The order](#the-order) is the one of the Briefing too.
 - **`Open` has what waits for me, with its number, and `Decided` what is over.**
   `A` goes to the other one, and back to the question that I was at.
 - **The number is the one of the menu bar**, less what I answered in this window and the daemon has not said yet.
@@ -926,7 +927,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
   In the list the one that I answered stays in its row.
 - **A question of several parts shows one part at a time**, and goes on to the next one that has nothing yet.
   It is sent as a whole, once each part has an answer.
-  `⌘Z` goes [one part back](#taking-an-answer-back) there, and `D`, `P` and `0` are for a question of one part.
+  `⌘Z` goes [one part back](#taking-an-answer-back) there, though not from the table, where the part is not in sight, and `D`, `P` and `0` are for a question of one part.
 - **The field keeps the keys and my words until `esc`**, or until I go elsewhere, whatever becomes of its question.
   When the question ended, it says how, and that nothing is sent any more, and `⏎` sends nothing.
   Otherwise the rest of my sentence would be commands, and could land in the terminal of an agent.
@@ -939,13 +940,12 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 
 ### The order
 
-Both have one order: who stands still longest is first, and who works on comes after.
-What an answer holds up is not weighed.
+Both screens have one order, by the groups of [the table](#the-screen-of-the-questions): what holds something up is first, then whose agent stands still, then what can wait.
+In each group who stands still longest is first, and who works on comes after, the one that waits longest before the others.
 
-- *Assumed*: **when nobody says whether the one who asks stands still, it comes last.**
-
+- *Assumed*: **when nobody says whether the one who asks stands still, it comes last in its group.**
 - **It is sorted when I come in from the workspaces**, and not while I go between the two, or to a safehouse and back.
-- The cost: a release that holds up much stands below a small question.
+- The cost: an agent that stands still for an hour is below one that holds something up for a minute.
 
 ### One state
 

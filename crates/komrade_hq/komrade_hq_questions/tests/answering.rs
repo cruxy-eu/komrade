@@ -711,3 +711,48 @@ fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
         .handle(QuestionsInput::TimePassed, at(left + 5_000));
     assert_eq!(desk.questions.command_for("cmd-z", Focus::Commands), None);
 }
+
+#[test]
+fn enter_opens_what_came_after_all_was_over_and_does_not_stop_at_the_table() {
+    let mut questions = QuestionsState::default();
+    questions.handle(QuestionsInput::Open(Vec::new()), at(0));
+    questions.handle(QuestionsInput::Shown(Shown::List), at(0));
+    let open = fixtures::open_at(at(0));
+    questions.handle(QuestionsInput::Open(open), at(1_000));
+    if questions.view().selected.is_some() {
+        panic!("nobody chose one")
+    }
+    let go_on = QuestionsInput::Command(QuestionsCommand::GoOn);
+    questions.handle(go_on, at(2_000));
+    assert_eq!(questions.view().look, Look::WithTheQuestion);
+    assert!(questions.view().selected.is_some());
+}
+
+#[test]
+fn undo_in_the_table_takes_back_no_part_that_is_out_of_sight() {
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    assert_eq!(desk.does(QuestionsCommand::Choose(1), 1_000), None);
+    let part = |desk: &Desk| {
+        let writing = desk.questions.view().writing.as_ref();
+        writing.map(|it| it.part)
+    };
+    assert_eq!(part(&desk), Some(1));
+
+    desk.does(QuestionsCommand::ShowTable, 2_000);
+    let undo = || QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
+    assert_eq!(desk.questions.handle(undo(), at(3_000)), []);
+    desk.does(QuestionsCommand::GoOn, 4_000);
+    assert_eq!(part(&desk), Some(1), "it is as it was");
+    desk.questions.handle(undo(), at(5_000));
+    assert_eq!(part(&desk), Some(0));
+}
+
+#[test]
+fn no_key_answers_for_a_moment_when_i_come_back_from_what_is_decided() {
+    let mut desk = Desk::new(Shown::List);
+    desk.does(QuestionsCommand::ToggleDecided, 0);
+    desk.does(QuestionsCommand::ToggleDecided, 1_000);
+    assert_eq!(desk.does(QuestionsCommand::Choose(1), 1_100), None);
+    assert!(desk.does(QuestionsCommand::Choose(1), 1_300).is_some());
+}

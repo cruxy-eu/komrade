@@ -22,6 +22,7 @@ use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{QuestionText, Terminals};
 
+use crate::lines;
 use crate::state::{Field, Filter, Kept, Look, QuestionsCommand, QuestionsView, RowView};
 use crate::wheel::{Distance, Turn};
 use crate::words;
@@ -152,7 +153,7 @@ impl QuestionsPane {
 
     /// Has the row that I am at in sight, and its question from the top.
     pub fn show_the_selected(&self, view: &QuestionsView, now: Timestamp, zone: FixedOffset) {
-        if let Some(at) = list::place_of_the_selected(view, now, zone) {
+        if let Some(at) = lines::place_of_the_selected(&lines::lines(view, now, zone), view) {
             self.rows.scroll_to_item(at);
         }
         self.leaves.set_offset(self.question.offset());

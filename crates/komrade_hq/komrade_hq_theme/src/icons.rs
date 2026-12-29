@@ -28,6 +28,8 @@ pub enum Icon {
     Branch,
     Stack,
     File,
+    /// What somebody means to do, written down.
+    Plan,
     Folder,
     Chevron,
     ChevronDown,
@@ -67,7 +69,7 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 36] = [
+const ICONS: [(Icon, &str, &[u8]); 37] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -142,6 +144,11 @@ const ICONS: [(Icon, &str, &[u8]); 36] = [
         Icon::File,
         "icons/file.svg",
         include_bytes!("../assets/icons/file.svg"),
+    ),
+    (
+        Icon::Plan,
+        "icons/plan.svg",
+        include_bytes!("../assets/icons/plan.svg"),
     ),
     (
         Icon::Chevron,

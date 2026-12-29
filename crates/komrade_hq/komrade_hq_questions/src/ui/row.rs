@@ -102,7 +102,7 @@ fn icon_of(kind: Kind, theme: &Theme) -> Option<(Icon, Hsla)> {
     match kind {
         Kind::Question => None,
         Kind::Final => Some((Icon::Lock, theme.muted)),
-        Kind::Plan => Some((Icon::File, theme.muted)),
+        Kind::Plan => Some((Icon::Plan, theme.muted)),
         Kind::Permission | Kind::SomethingElse => Some((Icon::Session, theme.muted)),
         Kind::Alarm => Some((Icon::Alert, theme.orange)),
     }

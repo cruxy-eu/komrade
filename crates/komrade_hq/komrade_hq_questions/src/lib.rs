@@ -17,6 +17,7 @@
 //! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |
 //! | [`Writing`], [`Began`] | What I have for a question and did not answer yet. |
 //! | [`MyAnswer`], [`AnswerIs`], [`AnswerOutcome`] | What I answered in this window: it is held for a while, leaves once, and is remembered. |
+//! | [`Line`], [`lines()`] | The list from top to bottom, with its headings. |
 //! | [`Saying`] | What I say with one key. |
 //! | [`words`] | What the screen says, in words. |
 //! | [`fixtures`] | Questions to show without a daemon. |
@@ -24,6 +25,7 @@
 mod answers;
 mod commands;
 pub mod fixtures;
+mod lines;
 mod log;
 mod motion;
 mod open;
@@ -40,6 +42,7 @@ pub use answers::{AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, MyAnsw
 pub use commands::COMMANDS;
 pub use komrade_kernel::QuestionId;
 pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};
+pub use lines::{Line, lines, place_of_the_selected};
 pub use log::LogSaid;
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{

@@ -2081,7 +2081,7 @@ pub mod fixtures {
         EachKind,
         /// Nothing.
         Silence,
-        /// The same as of each kind, and the daemon does not keep what I decide, nor read all that it kept.
+        /// Those of each kind that are questions, and the daemon does not keep what I decide, nor read all that it kept.
         Faults,
     }
 
@@ -2092,10 +2092,7 @@ pub mod fixtures {
             let said = match self {
                 Self::EachKind => vec![QuestionsInput::Open(open_at(now))],
                 Self::Silence => vec![QuestionsInput::Open(Vec::new())],
-                Self::Faults => vec![
-                    QuestionsInput::Said(not_kept()),
-                    QuestionsInput::Open(open_at(now)),
-                ],
+                Self::Faults => vec![QuestionsInput::Said(not_kept(now))],
             };
             said.into_iter().map(Input::Questions).collect()
         }

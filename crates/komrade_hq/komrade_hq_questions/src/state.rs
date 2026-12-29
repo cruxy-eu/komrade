@@ -573,7 +573,8 @@ impl QuestionsState {
             self.moving.come(was_at.clone(), from, now);
         }
         self.view.motion = self.moving.motion().clone();
-        self.settles_the_keys(was_asked, was_at.as_ref(), (was_shown, was_look), now);
+        let was_in_sight = (was_shown, was_look, was_filter);
+        self.settles_the_keys(was_asked, was_at.as_ref(), was_in_sight, now);
         events.extend(match (was_field, self.field) {
             (Field::HasNot, Field::HasTheKeys) => Some(QuestionsEvent::FieldEntered),
             // Whoever brought another screen put the keys there.
@@ -597,10 +598,11 @@ impl QuestionsState {
         &mut self,
         was_asked: Option<Option<(ItemId, Asked)>>,
         was_at: Option<&ItemId>,
-        was_shown: (Shown, Look),
+        was_in_sight: (Shown, Look, Filter),
         now: Timestamp,
     ) {
-        let is_another = self.open.selected() != was_at || (self.shown, self.look) != was_shown;
+        let in_sight = (self.shown, self.look, self.filter);
+        let is_another = self.open.selected() != was_at || in_sight != was_in_sight;
         if was_asked.is_some_and(|before| before != self.asks_me()) {
             self.rests_until = Some(now + ANSWERS_REST_FOR);
         } else if is_another {
@@ -877,6 +879,9 @@ impl QuestionsState {
                         return Some(Wants::Event(QuestionsEvent::Done));
                     }
                     self.open.go_to_the_first();
+                    if self.shown == Shown::List {
+                        self.look = Look::WithTheQuestion;
+                    }
                     return None;
                 }
                 return self.answers(now, |it, question| it.go_on(question));
@@ -933,7 +938,7 @@ impl QuestionsState {
                 }
             }
             QuestionsCommand::TakeBackTheLast => {
-                if self.takes_a_part_back() {
+                if self.takes_a_part_back() || self.has_only_a_part_out_of_sight() {
                     return None;
                 }
                 return Some(Wants::Answer(AnswerCommand::TakeBackTheLast));
@@ -1113,7 +1118,7 @@ impl QuestionsState {
 
     /// Goes back to the part that I answered last, when I did nothing after it.
     fn takes_a_part_back(&mut self) -> bool {
-        if !matches!(self.shown, Shown::List | Shown::Briefing) {
+        if !self.shows_the_question() {
             return false;
         }
         while let Some(did) = self.did.last().cloned() {
@@ -1147,13 +1152,26 @@ impl QuestionsState {
 
     /// Whether `⌘Z` does something on the screens, or says why not.
     pub(crate) fn takes_something_back(&self) -> bool {
+        match self.shows_the_question() {
+            true => self.did_a_part_last() || self.takes_an_answer_back(),
+            false => !self.has_only_a_part_out_of_sight() && self.takes_an_answer_back(),
+        }
+    }
+
+    /// Whether what I did last is a part of a question that the table does not show, and no answer is held.
+    fn has_only_a_part_out_of_sight(&self) -> bool {
+        let is_in_the_table = self.shown == Shown::List && !self.shows_the_question();
+        is_in_the_table && self.did_a_part_last() && self.mine.last().is_none()
+    }
+
+    fn did_a_part_last(&self) -> bool {
         let mut did = self.did.iter().rev();
         // An answer that I have back, or that was dropped, hides nothing that I did before it.
         let last = did.find(|it| match it {
             Did::Part { .. } => true,
             Did::Answer(question) => self.is_there_to_take_back(question),
         });
-        matches!(last, Some(Did::Part { .. })) || self.takes_an_answer_back()
+        matches!(last, Some(Did::Part { .. }))
     }
 
     /// The same from anywhere.

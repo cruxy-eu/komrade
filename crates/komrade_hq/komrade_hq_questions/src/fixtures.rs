@@ -26,6 +26,26 @@ pub fn id_of(name: &str) -> QuestionId {
 /// The questions that are open, the one that was asked first at the end.
 pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
     let minutes = |minutes| now - TimeDelta::minutes(minutes);
+    let mut can_wait = open(
+        question(
+            "metrics",
+            "claude@gadgets/metrics",
+            "f0f1f2f3",
+            choice(Part {
+                advice: recommends(2, "nothing else uses it."),
+                ..part(
+                    "Which port do the metrics use?",
+                    vec![
+                        ("9100", "The usual one. Taken on the build machine."),
+                        ("9464", "Free on every machine."),
+                    ],
+                )
+            }),
+            minutes(52),
+        ),
+        minutes(52),
+    );
+    can_wait.standing = Standing::WorksOn;
     vec![
         open(
             question(
@@ -256,6 +276,7 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
             },
             minutes(38),
         ),
+        can_wait,
     ]
 }
 
@@ -295,17 +316,59 @@ pub fn damaged_log_at(now: Timestamp, read: &ReadLog) -> LogSaid {
     }
 }
 
-/// A daemon that does not keep what I decide now.
-pub fn not_kept() -> QuestionsMessage {
+/// A daemon that does not keep what I decide now, with the questions of [`open_at`] that it takes an answer to.
+pub fn not_kept(now: Timestamp) -> QuestionsMessage {
+    let questions = open_at(now).into_iter().filter_map(as_the_daemon_says);
     StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
         state: OpenQuestions {
+            questions: questions.collect(),
+            terminals: api::Terminals::Known,
             keeping: Keeping::NotKept {
                 reason: "the disk is full".to_owned(),
             },
             ..OpenQuestions::default()
         },
+    })
+}
+
+fn as_the_daemon_says(open: OpenQuestion) -> Option<api::OpenQuestion> {
+    let question = open.question;
+    let (ItemId::Question(id), Asked::Choice { parts }) = (question.id, question.asked) else {
+        return None;
+    };
+    let parts = parts.into_iter().map(|it| api::Part {
+        text: it.text,
+        title: it.title,
+        background: it.more,
+        choices: it.choices,
+        advice: it.advice,
+        pick: it.pick,
+        is_cut: it.is_cut,
+    });
+    Some(api::OpenQuestion {
+        question: api::Question {
+            id,
+            asker: api::Asker {
+                session: question.asker.session,
+                address: question.asker.address,
+                helper: None,
+            },
+            refs: Vec::new(),
+            standing: match open.standing {
+                Standing::StandsStill { .. } => api::Standing::StandsStill,
+                Standing::WorksOn => api::Standing::WorksOn,
+                Standing::NotKnown => api::Standing::Unknown,
+            },
+            asked: api::Asked::Choice {
+                parts: parts.collect(),
+            },
+            facts: question.facts,
+            asked_at: question.asked_at,
+        },
+        sent: open.sent,
+        answered: open.answered,
     })
 }
 

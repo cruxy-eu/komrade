@@ -6,7 +6,7 @@ use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{self as api, Over, PartGiven};
 
 use crate::question::{Asked, Asker, Ended, How, Part, Question, Reference, Standing, Undoing};
-use crate::state::{NotKnown, RowView, Section, address_of};
+use crate::state::{Filter, NotKnown, RowIs, RowView, Section, address_of};
 
 pub const SILENCE: &str = "Radio silence";
 pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
@@ -161,10 +161,114 @@ pub fn recommended(question: &Question) -> Option<String> {
     let part = question.parts().first()?;
     let (number, _) = part.recommends()?;
     let choice = part.choices.get(number.checked_sub(1)?)?;
-    Some(on_one_line(choice.answer.as_str()))
+    Some(in_a_row(choice.answer.as_str()))
 }
 
-/// What came of a question, on its row.
+/// What waits for the answer, on its row: the number of the pull request when it names one, and all the words otherwise.
+pub fn holds_up(question: &Question) -> Option<String> {
+    let says = question.facts.holds_up.as_ref()?.as_str();
+    let mut numbers: Vec<_> = says.split_whitespace().filter_map(pull_request).collect();
+    numbers.dedup();
+    Some(match numbers[..] {
+        [number] => number.to_owned(),
+        _ => in_a_row(says),
+    })
+}
+
+/// `#108` or `g#412`, without what stands around it.
+fn pull_request(word: &str) -> Option<&str> {
+    let word = word.trim_matches(|it: char| !it.is_alphanumeric() && it != '#');
+    let (repository, number) = word.split_once('#')?;
+    let is_a_code = repository.chars().all(|it| it.is_ascii_alphabetic());
+    let is_a_number = !number.is_empty() && number.chars().all(|it| it.is_ascii_digit());
+    (is_a_code && is_a_number).then_some(word)
+}
+
+/// What a line of the table says, on one line and without the full stop at its end.
+fn in_a_row(text: &str) -> String {
+    let line = on_one_line(text);
+    match line.strip_suffix('.') {
+        Some(short) if !short.ends_with('.') => short.to_owned(),
+        _ => line,
+    }
+}
+
+/// What the columns of the table are called.
+pub struct Columns {
+    pub question: &'static str,
+    pub waits: &'static str,
+    pub answer: &'static str,
+    pub who: &'static str,
+    pub when: &'static str,
+}
+
+pub fn columns(filter: Filter) -> Columns {
+    let (waits, answer, when) = match filter {
+        Filter::Open => ("Waits", "Recommended", "Still for"),
+        Filter::Decided => ("Waited", "Answer", "At"),
+    };
+    Columns {
+        question: "Question",
+        waits,
+        answer,
+        who: "From",
+        when,
+    }
+}
+
+/// What the column of the answer says of a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InTheAnswer<'a> {
+    Nothing,
+    Recommended(String),
+    /// What its agent wants to run.
+    Command(String),
+    /// What I answered here, and how that says it.
+    Mine(&'a MyAnswer, String),
+    CameOfIt(Outcome),
+}
+
+/// The same, and what the last column says: for how long its agent stands still, how my answer stands, or when it ended.
+pub fn answer_and_when(
+    row: &RowView,
+    now: Timestamp,
+    zone: FixedOffset,
+) -> (InTheAnswer<'_>, Option<String>) {
+    let question = &row.question;
+    if let Some(given) = &row.mine
+        && let Some((says, is)) = mine(question, given, now, zone)
+    {
+        return (InTheAnswer::Mine(given, says), Some(is));
+    }
+    match &row.is {
+        RowIs::Open { standing: is, .. } => {
+            let says = match &question.asked {
+                Asked::Permission { wants: Some(wants) } => {
+                    InTheAnswer::Command(on_one_line(wants.as_str()))
+                }
+                Asked::Choice { .. }
+                | Asked::Plan { .. }
+                | Asked::Permission { wants: None }
+                | Asked::Alarm { .. }
+                | Asked::SomethingElse => {
+                    recommended(question).map_or(InTheAnswer::Nothing, InTheAnswer::Recommended)
+                }
+            };
+            let when = standing(*is, now).map(|(does, so_long)| match so_long.is_empty() {
+                true => does.to_owned(),
+                false => so_long,
+            });
+            (says, when)
+        }
+        RowIs::Left => (InTheAnswer::Nothing, None),
+        RowIs::Decided(ended) => {
+            let came = InTheAnswer::CameOfIt(outcome(question, ended));
+            (came, Some(time(ended.at, zone)))
+        }
+    }
+}
+
+/// What came of a question, on its row, in a few words. [`without_an_answer`] says it in full.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// This is what I answered.
@@ -175,24 +279,23 @@ pub enum Outcome {
 }
 
 pub fn outcome(question: &Question, ended: &Ended) -> Outcome {
-    let Some(says) = without_an_answer(ended) else {
-        let said = said(Some(question), ended.given());
-        return Outcome::Answered(match said.is_empty() {
-            true => ended_by(&ended.how).to_owned(),
-            false => said,
-        });
-    };
+    let not_known = |says: &str| Outcome::NotKnown(says.to_owned());
+    let not_answered = |says: &str| Outcome::NotAnswered(says.to_owned());
     match (&ended.how, &ended.sent) {
-        (How::WentOn | How::AskerGone, None) => Outcome::NotAnswered(says),
-        (
-            How::Answered
-            | How::InItsTerminal { .. }
-            | How::WentOn
-            | How::NotKnown
-            | How::AskerGone
-            | How::Unknown,
-            _,
-        ) => Outcome::NotKnown(says),
+        (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
+            let said = said_in_a_row(question, ended.given());
+            Outcome::Answered(match said.is_empty() {
+                true => ended_by(&ended.how).to_owned(),
+                false => said,
+            })
+        }
+        (How::InItsTerminal { given: None }, _) => not_known("Answered in its terminal"),
+        (How::WentOn, None) => not_answered("Not answered, it went on"),
+        (How::AskerGone, None) => not_answered("Not answered, its agent is gone"),
+        (How::WentOn, Some(_)) => not_known("Answered, and it went on without it"),
+        (How::NotKnown | How::AskerGone, Some(_)) => not_known("Answered, not known if taken"),
+        (How::NotKnown, None) => not_known("It went on, not known if answered"),
+        (How::Unknown, _) => not_known("Over, and not known how"),
     }
 }
 
@@ -285,6 +388,22 @@ pub fn show(so_many: usize) -> &'static str {
 
 /// What I said, on one line: the answers that I took and my words, one part after the other.
 pub fn said(question: Option<&Question>, given: &[PartGiven]) -> String {
+    said_with(question, given, on_one_line, on_one_line)
+}
+
+/// The same on a row, which has my own words in quotation marks.
+fn said_in_a_row(question: &Question, given: &[PartGiven]) -> String {
+    let quoted = |words: &str| format!("“{}”", in_a_row(words));
+    said_with(Some(question), given, in_a_row, quoted)
+}
+
+fn said_with(
+    question: Option<&Question>,
+    given: &[PartGiven],
+    answer: impl Fn(&str) -> String,
+    my_words: impl Fn(&str) -> String,
+) -> String {
+    let (answer, my_words) = (&answer, &my_words);
     let parts = question.map(Question::parts).unwrap_or_default();
     let says = given.iter().enumerate().flat_map(|(at, given)| {
         let choices = parts.get(at).map(|it| it.choices.as_slice());
@@ -292,10 +411,10 @@ pub fn said(question: Option<&Question>, given: &[PartGiven]) -> String {
             let choice = choices.and_then(|it| it.get(number.checked_sub(1)?));
             choice.map_or_else(
                 || format!("answer {number}"),
-                |it| on_one_line(it.answer.as_str()),
+                |it| answer(it.answer.as_str()),
             )
         });
-        answers.chain(given.words.iter().map(|it| on_one_line(it.as_str())))
+        answers.chain(given.words.iter().map(|it| my_words(it.as_str())))
     });
     says.collect::<Vec<_>>().join(" · ")
 }
@@ -351,7 +470,7 @@ pub fn mine(
     };
     let says = match &mine.is {
         AnswerIs::Later { .. } => "Later".to_owned(),
-        _ => said(Some(question), &mine.given),
+        _ => said_in_a_row(question, &mine.given),
     };
     Some((says, is))
 }

@@ -293,7 +293,12 @@ fn a_row_tells_an_answer_from_none_and_from_one_that_is_not_known() {
         of("format"),
         Outcome::Answered("CSV · Number · Total".to_owned())
     );
-    assert_eq!(of("name"), Outcome::Answered("A stray order.".to_owned()));
+    assert_eq!(of("name"), Outcome::Answered("“A stray order”".to_owned()));
+    let short = Outcome::NotKnown("Answered in its terminal".to_owned());
+    assert_eq!(of("examples"), short);
+    let with_words =
+        Outcome::Answered("Delete them · “But leave those of the last week”".to_owned());
+    assert_eq!(of("branches"), with_words);
     for name in ["failures", "cache"] {
         assert!(matches!(of(name), Outcome::NotAnswered(_)), "{name}");
     }
@@ -317,4 +322,20 @@ fn a_pull_request_that_it_refers_to_is_shown_and_a_kind_that_is_not_known_is_not
         panic!("one is known")
     };
     assert_eq!(words::reference(it), "#108");
+}
+
+#[test]
+fn what_waits_is_the_number_of_the_pull_request_when_it_names_one() {
+    let says = |waits: &str| {
+        let mut over = over("a", api::How::WentOn);
+        over.question.facts.holds_up = Some(api::QuestionText::new(waits));
+        let question = komrade_hq_questions::DecidedQuestion::from(&over).question;
+        words::holds_up(&question).expect("something waits")
+    };
+    assert_eq!(says("#108 cannot be merged"), "#108");
+    assert_eq!(says("Nobody can merge w#1694."), "w#1694");
+    for all in ["#108 and #109 wait", "Two tasks on the board", "Task #next"] {
+        assert_eq!(says(all), all);
+    }
+    assert_eq!(says("The export stands still."), "The export stands still");
 }

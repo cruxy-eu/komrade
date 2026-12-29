@@ -6,13 +6,14 @@ use gpui::{AnyElement, Div, FontWeight, Hsla, ScrollHandle, Stateful, div, prelu
 use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 use komrade_hq_theme::{Icon, Theme};
 
-use super::list::{self, Child};
+use super::list;
 use super::question::{dot, ring};
 use super::{Around, DIMMED, LIGHTS, Leave, Run, row};
 use crate::answers::{AnswerIs, MyAnswer};
-use crate::question::{Asked, Kind, Standing};
+use crate::lines::{Line, lines};
+use crate::question::{Kind, Standing};
 use crate::state::{Filter, QuestionsCommand, QuestionsView, RowIs, RowView, Section};
-use crate::words::{self, Outcome};
+use crate::words::{self, InTheAnswer, Outcome};
 
 const ROW_HEIGHT: f32 = 38.;
 const GROUP_HEIGHT: f32 = 34.;
@@ -22,6 +23,13 @@ const NAMES_HEIGHT: f32 = 28.;
 const MARGIN: f32 = 20.;
 const GAP: f32 = 12.;
 const ICON_WIDTH: f32 = 18.;
+
+/// The room of the mark before what came of a question.
+const MARK_WIDTH: f32 = 16.;
+
+/// How much of what a window is wider than a small one goes to what waits, and how much at most.
+const WAITS_GROWS_BY: f32 = 0.25;
+const WAITS_GROWS_TO: f32 = 100.;
 
 /// Below which width a window has narrower columns, so that a question can still be read.
 const SMALL_WINDOW: f32 = 1100.;
@@ -37,9 +45,10 @@ struct Columns {
 impl Columns {
     fn of(filter: Filter, window: f32) -> Self {
         let is_small = window < SMALL_WINDOW;
+        let more = ((window - SMALL_WINDOW) * WAITS_GROWS_BY).min(WAITS_GROWS_TO);
         let (waits, answer) = match (filter, is_small) {
-            (Filter::Open, false) => (150., 246.),
-            (Filter::Decided, false) => (130., 313.),
+            (Filter::Open, false) => (150. + more, 246.),
+            (Filter::Decided, false) => (130. + more, 313.),
             (Filter::Open | Filter::Decided, true) => (100., 180.),
         };
         let who = if is_small { 105. } else { 135. };
@@ -61,19 +70,19 @@ pub(super) fn table(
     leave: Leave,
 ) -> Div {
     let columns = Columns::of(view.filter, around.width);
-    let children = list::children(view, around.now, around.zone).into_iter();
+    let children = lines(view, around.now, around.zone).into_iter();
     let children = children.map(|child| match child {
-        Child::Group(section, waits) => {
+        Line::Group(section, waits) => {
             let says = words::section(section).to_owned();
             group(says, Some(waits), Some(icon_of(section, theme)), theme).into_any_element()
         }
-        Child::Day(day, many) => group(day, many, None, theme).into_any_element(),
-        Child::Row(it) => {
+        Line::Day(day, many) => group(day, many, None, theme).into_any_element(),
+        Line::Row(it) => {
             let is_at = view.selected.as_ref() == Some(&it.question.id);
             line(it, is_at, view, &columns, around, theme, run).into_any_element()
         }
-        Child::Older => under(list::older(theme, run)).into_any_element(),
-        Child::Later(count) => {
+        Line::Older => under(list::older(theme, run)).into_any_element(),
+        Line::Later(count) => {
             under(list::later(count, view.is_at_later, theme, run)).into_any_element()
         }
     });
@@ -84,11 +93,7 @@ pub(super) fn table(
         .flex_col()
         .bg(theme.bg)
         .child(head(view, around, theme, run, leave))
-        .children(
-            list::faults(view)
-                .into_iter()
-                .map(|says| list::fault(says, theme).pb(px(8.))),
-        );
+        .children(list::faults_in_lines(view, theme).map(|it| it.px(px(MARGIN)).pb(px(8.))));
     if view.rows.is_empty() && view.for_later == 0 {
         return screen.child(super::no_question(view, theme, run));
     }
@@ -131,19 +136,16 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
 
 /// The line that says what each column has.
 fn names(filter: Filter, columns: &Columns, theme: &Theme) -> Div {
-    let (waits, answer, when) = match filter {
-        Filter::Open => ("Waits", "Recommended", "Still for"),
-        Filter::Decided => ("Waited", "Answer", "At"),
-    };
+    let names = words::columns(filter);
     cells(
         div().h(px(NAMES_HEIGHT)).border_t_1(),
         [
             div(),
-            div().child("Question"),
-            div().child(waits),
-            div().child(answer),
-            div().child("From"),
-            div().child(when),
+            div().child(names.question),
+            div().child(names.waits),
+            div().child(names.answer),
+            div().child(names.who),
+            div().child(names.when),
         ],
         columns,
     )
@@ -238,7 +240,7 @@ fn line(
     let cells_of_it = [
         div().child(kind(row, theme)),
         faint(asks(row, theme)),
-        faint(waits(row, theme)),
+        faint(waits(row, is_at, theme)),
         answer,
         faint(who(row, view, theme)),
         div()
@@ -256,7 +258,7 @@ fn kind(row: &RowView, theme: &Theme) -> gpui::Svg {
     }
     match row.question.kind() {
         Kind::Question | Kind::Final => Icon::Question.in_colour(theme.muted),
-        Kind::Plan => Icon::File.in_colour(theme.muted),
+        Kind::Plan => Icon::Plan.in_colour(theme.muted),
         Kind::Permission | Kind::SomethingElse => Icon::Session.in_colour(theme.muted),
         Kind::Alarm => Icon::Alert.in_colour(theme.orange),
     }
@@ -276,12 +278,17 @@ fn asks(row: &RowView, theme: &Theme) -> Div {
 }
 
 /// What else waits for the answer, or did.
-fn waits(row: &RowView, theme: &Theme) -> Div {
+fn waits(row: &RowView, is_at: bool, theme: &Theme) -> Div {
     let colour = match &row.is {
         RowIs::Open { .. } => theme.orange,
         RowIs::Left | RowIs::Decided(_) => theme.faint,
     };
-    let holds_up = row.question.facts.holds_up.as_ref();
+    let holds_up = words::holds_up(&row.question);
+    let border = match is_at {
+        // The row is nearly as light as the border is otherwise.
+        true => theme.faint,
+        false => theme.line_2,
+    };
     div().flex().children(holds_up.map(|it| {
         div()
             .min_w_0()
@@ -292,11 +299,11 @@ fn waits(row: &RowView, theme: &Theme) -> Div {
             .py(px(2.))
             .rounded_full()
             .border_1()
-            .border_color(theme.line_2)
+            .border_color(border)
             .text_size(px(12.))
             .text_color(theme.text_2)
             .child(dot(colour))
-            .child(div().min_w_0().truncate().child(it.as_str().to_owned()))
+            .child(div().min_w_0().truncate().child(it))
     }))
 }
 
@@ -336,38 +343,33 @@ fn answer_and_when(
     theme: &Theme,
     run: &Run,
 ) -> (Div, Option<String>) {
-    let mine = row.mine.as_ref();
-    let said = mine.and_then(|it| words::mine(&row.question, it, around.now, around.zone));
-    if let (Some(mine), Some((says, is))) = (mine, said) {
-        let undo = row::undo(row, mine, theme, run);
-        let answer = answer(None, says, colour_of(mine, theme)).gap(px(10.));
-        return (answer.children(undo), Some(is));
-    }
-    match &row.is {
-        RowIs::Open { standing, .. } => (
-            before_an_answer(row, theme),
-            words::standing(*standing, around.now).map(|(does, so_long)| {
-                match so_long.is_empty() {
-                    true => does.to_owned(),
-                    false => so_long,
-                }
-            }),
-        ),
-        RowIs::Left => (div(), None),
-        RowIs::Decided(ended) => {
-            let answer = match words::outcome(&row.question, ended) {
-                Outcome::Answered(says) => answer(Some(Icon::Tick), says, theme.green),
-                Outcome::NotKnown(says) => answer(None, says, theme.muted).italic(),
-                Outcome::NotAnswered(says) => {
-                    let arrow = div().flex_none().child("→");
-                    let says = div().min_w_0().truncate().italic().child(says);
-                    let line = div().flex().gap(px(7.)).text_color(theme.muted);
-                    line.child(arrow).child(says)
-                }
-            };
-            (answer, Some(words::time(ended.at, around.zone)))
+    let quiet = div().truncate().text_color(theme.muted);
+    let (says, when) = words::answer_and_when(row, around.now, around.zone);
+    let cell = match says {
+        InTheAnswer::Nothing => div(),
+        InTheAnswer::Recommended(says) => quiet.child(says),
+        InTheAnswer::Command(says) => quiet
+            .font_family(theme.mono.clone())
+            .text_size(theme.code_size)
+            .child(says),
+        InTheAnswer::Mine(mine, says) => {
+            let undo = row::undo(row, mine, theme, run);
+            answer(None, says, colour_of(mine, theme))
+                .gap(px(10.))
+                .children(undo)
         }
-    }
+        InTheAnswer::CameOfIt(Outcome::Answered(says)) => {
+            let tick = Icon::Tick.in_colour(theme.green);
+            answer(Some(div().child(tick)), says, theme.green)
+        }
+        InTheAnswer::CameOfIt(Outcome::NotAnswered(says)) => {
+            answer(Some(div().child("→")), says, theme.muted).italic()
+        }
+        InTheAnswer::CameOfIt(Outcome::NotKnown(says)) => {
+            answer(Some(div()), says, theme.muted).italic()
+        }
+    };
+    (cell, when)
 }
 
 fn colour_of(mine: &MyAnswer, theme: &Theme) -> Hsla {
@@ -379,28 +381,13 @@ fn colour_of(mine: &MyAnswer, theme: &Theme) -> Hsla {
     }
 }
 
-fn answer(icon: Option<Icon>, says: String, colour: Hsla) -> Div {
+/// `mark` has the same room whatever it is, so that all answers begin in one line.
+fn answer(mark: Option<Div>, says: String, colour: Hsla) -> Div {
     div()
         .flex()
         .items_center()
         .gap(px(7.))
         .text_color(colour)
-        .children(icon.map(|it| it.in_colour(colour)))
+        .children(mark.map(|it| it.w(px(MARK_WIDTH)).flex_none().flex().justify_center()))
         .child(div().min_w_0().truncate().child(says))
-}
-
-/// What is recommended, or the command that its agent wants to run.
-fn before_an_answer(row: &RowView, theme: &Theme) -> Div {
-    let quiet = div().truncate().text_color(theme.muted);
-    match &row.question.asked {
-        Asked::Permission { wants: Some(wants) } => quiet
-            .font_family(theme.mono.clone())
-            .text_size(theme.code_size)
-            .child(words::on_one_line(wants.as_str())),
-        Asked::Choice { .. }
-        | Asked::Plan { .. }
-        | Asked::Permission { wants: None }
-        | Asked::Alarm { .. }
-        | Asked::SomethingElse => quiet.children(words::recommended(&row.question)),
-    }
 }
