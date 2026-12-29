@@ -385,15 +385,16 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         .filter(|it| arrange::is_within(it, within));
     let nothing_is_here = listed_groups.all(|group| group.rows.is_empty());
     let on_no_card = inbox.mail_on_no_card(within);
-    let need_me = arranged.need_me + usize::from(!on_no_card.is_empty());
-    // A search lists what it finds, and that is on another card.
-    let mail =
-        MailCard::of(&on_no_card).filter(|_| inbox.filter() == Filter::Inbox && words.is_empty());
+    // A search lists and counts what it finds, and this is on no card that it could find.
+    let has_a_card = !on_no_card.is_empty() && words.is_empty();
+    let need_me = arranged.need_me + usize::from(has_a_card);
+    let mail = MailCard::of(&on_no_card).filter(|_| has_a_card && inbox.filter() == Filter::Inbox);
     let mut waiting = arrange::waiting(&apart.inbox, listing);
     waiting.everywhere += usize::from(!inbox.mail_on_no_card(&Within::Everything).is_empty());
     // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
     let nothing_needs_me = inbox.filter() == Filter::Inbox
-        && need_me == 0
+        && arranged.need_me == 0
+        && on_no_card.is_empty()
         && items_left_out == 0
         && (arranged.all > 0 || some_are_behind || nothing_is_here);
     let empty = match rows_in_the_inbox {

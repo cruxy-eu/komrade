@@ -4492,6 +4492,10 @@ fn a_message_of_no_session_in_the_list_has_a_card_over_the_inbox() {
     let query = "one".to_owned();
     command(&mut inbox, InboxCommand::Search { query });
     assert_eq!(inbox.view().mail, None, "a search lists what it finds");
+    assert_eq!(inbox.view().need_me, 0, "and counts that alone");
+    let query = "nothing has this".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(inbox.view().empty, Some(Empty::NoneKept));
     command(&mut inbox, InboxCommand::CloseSearch);
     command(&mut inbox, filter(Filter::All));
     assert_eq!(inbox.view().mail, None);
