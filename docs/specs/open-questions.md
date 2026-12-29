@@ -153,8 +153,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 |---|---|
 | What can be decided on the row comes first, then what needs a closer look, then what went on without me. In each, who stands still is first, and then what more waits for. | [The order](domains/hq.md#the-order) |
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
-| An answer that could not be sent puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
-| An agent goes on by itself only where it can be turned round. | [When its agent does not wait](domains/hq.md#when-its-agent-does-not-wait) |
+| An answer that the daemon refuses puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 
 #### What is assumed of projects
 

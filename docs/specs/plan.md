@@ -823,17 +823,19 @@ It lands as several pull requests, in this order.
 
 Delivers:
 
-1. A question [says more](domains/walkie-talkie.md#what-a-question-can-say): what each answer leads to, what is recommended and why, what it is about, whether it can be turned round, and what waits for it.
-   One to me that lacks the first two [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
+1. A question [says more](domains/walkie-talkie.md#what-a-question-can-say): what each answer leads to, what is recommended and why, whether it can be turned round, whether the code has to be looked at first, and what waits for it.
+   One to me with answers that lacks the first two [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
    My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
    It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill for asking.
    It is first, because without it every row of the Hotline would send me to the Briefing.
 2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
    `komrade_hq_shell` gets the two places with the way back and their keys, `komrade_hq_inbox` the word above the list with its number and the click on "waits for you", and `komrade_hq` routes between them and sends the answers.
+   `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
    The filter `Waits for me` of [the safehouses](domains/hq.md#the-safehouses-in-a-list) goes.
-3. The Briefing, as a second view of the same crate, without code at first.
-4. [Code in the Briefing](open-questions.md#code-in-the-briefing), at the commit that the question names.
-5. An asker takes a question back, says that it went on, or replaces it by another one.
+3. The Briefing, as a second view of the same crate, without code.
+4. An asker takes a question back, says that it went on, or replaces it by another one.
+   My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
+5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:
 
@@ -841,6 +843,7 @@ Later:
   Until then both say only that a session is blocked on a permission.
   [Allowing it there](open-questions.md#allowing-a-command-without-its-terminal) is a question of its own.
 - Gates, with [step D4](#d4-the-board-in-hq).
+- A time at which an agent [goes on by itself](open-questions.md#an-agent-that-goes-on-by-itself), when that is settled.
 - [One question over everything](open-questions.md#one-question-over-everything), when it is missed.
 
 Depends on: B4, and on B3, because until mail reaches an agent by itself an answer waits until the agent checks.

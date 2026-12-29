@@ -164,7 +164,7 @@ Each received message is read or unread, for its recipient alone.
 
 - **A message is unread until its recipient read it.**
   An agent read it once it [went on](#when-a-message-handed-over-counts-as-read) after it was handed the message, or when it checked its mail.
-  For me, [choosing the safehouse in HQ](hq.md#reading-a-safehouse), or `komrade radio check`, is.
+  For me, [choosing the safehouse in HQ](hq.md#reading-a-safehouse), [answering there](hq.md#one-state) or `komrade radio check` is.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
 - **A safehouse is unread for an address while a message to it in there is unread.**
@@ -211,7 +211,7 @@ The [Hotline and the Briefing](hq.md#the-hotline-and-the-briefing) show it, and 
 
 Today a question has a subject, a body and the answers to choose from.
 What follows is needed next to those, and none of it is built: it comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), which gives each its field.
-All of it is optional, so a question of today stays a question.
+All of it is optional, but for what makes a question to me [go back](#a-question-that-goes-back).
 
 | A question can say | Because |
 |---|---|
@@ -220,9 +220,9 @@ All of it is optional, so a question of today stays a question.
 | That it recommends nothing, and why. | An honest question is told from a careless one, and no answer is taken by the quick key. |
 | What it is about: the files at a commit, and the lines. | The code is shown where I decide, and the commit says which code, also when the agent commits again. |
 | That the code has to be looked at first. | Most questions are about code, and few need it. komrade cannot tell which. |
-| Whether what I decide can be turned round. | What is final is never taken by the quick key, nor by a time that passes. |
+| Whether what I decide can be turned round. | What is final is never taken by the quick key. |
 | What else waits for the answer, such as a pull request or another session. | It says what a delay costs. |
-| A time, and what the asker does then. | The asker need not stand still for something small. |
+| *Open*: [a time](../open-questions.md#an-agent-that-goes-on-by-itself), and what the asker does then. | The asker need not stand still for something small. |
 
 And after it was asked, its asker can say:
 
@@ -249,12 +249,13 @@ And after it was asked, its asker can say:
 
 A question to me that is hard to answer goes back to its asker once, before I see it.
 
-- **It goes back when it does not say what its answers lead to, or neither recommends one nor says why not.**
+- **It goes back when it has answers to choose from, and does not say what they lead to, or neither recommends one nor says why not.**
+  One with nothing to choose from lacks nothing.
   komrade sees whether that was said, and judges nothing of what the question means.
 - **It is refused as it is sent**, with what is missing, as a [limit](#limits) is.
   Nothing was kept, and the asker asks again in the same turn.
-- **An agent that cannot say more sends it again with the reason why.**
-  Then it always reaches me, and I see the reason with the question.
+- **An agent that cannot say what the answers lead to sends it again with the reason why.**
+  Then it reaches me, and I see the reason with the question.
   So the daemon remembers nothing of a question that went back.
 - **Only a question of an agent to me goes back**, and never an escalation.
 - **Several questions in one cannot be counted**, so the skill for asking says to ask one.
@@ -654,6 +655,6 @@ Open:
 
 - [What is assumed of the Hotline and the Briefing](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing).
 - [Whether an answer becomes a rule](../open-questions.md#answers-as-rules).
-- [Whether an agent may go on by itself](../open-questions.md#an-agent-that-goes-on-by-itself) at a time that it named.
+- [Whether an agent goes on by itself](../open-questions.md#an-agent-that-goes-on-by-itself) at a time that it named.
 - Proposed: the agent's own send-message tool is caught by a hook, which hands the message to the Walkie Talkie: [the agent's own send-message tool](../open-questions.md#the-agents-own-send-message-tool).
 - Proposed: daemons speak the control plane to each other over the mesh, which carries mail between machines: [the control plane over the mesh](../open-questions.md#the-control-plane-over-the-mesh).

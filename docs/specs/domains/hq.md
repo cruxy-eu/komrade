@@ -716,10 +716,10 @@ The Hotline is a [place](#places), so the list of workspaces stays next to it.
 | A row shows | |
 |---|---|
 | The question | With one sentence next to it. |
-| The answers | Each with its number and what it leads to. |
+| The answers | Each with its number and what it leads to, or why its agent [cannot say that](walkie-talkie.md#a-question-that-goes-back). |
 | The recommendation | Which answer, and why. When there is none, why not. |
 | Who asks | With what else waits for the answer, and since when its agent stands still. |
-| A time | When its agent goes on by itself, if it named one. |
+| *Open*: a time | When its agent [goes on by itself](../open-questions.md#an-agent-that-goes-on-by-itself). |
 
 - **Every row shows all of that**, so nothing opens or grows when I select it.
 - **I answer in any order**, with the mouse on any row or with the keys on the selected one.
@@ -742,7 +742,8 @@ Such a row takes no answer: it says why, and `⏎` or `B` opens it in the Briefi
 |---|---|---|
 | Cannot be turned round, such as a release | A quick key must not do what nothing takes back. | Its number takes it, and `⏎` never does. |
 | Needs a look at the code, as its agent says | The row has the size of the change, and not the code. | The lines it is about, and the rest of the change. |
-| Has nothing to choose from, or is an escalation | The row says what is missing, and why its agent [could not say more](walkie-talkie.md#a-question-that-goes-back). | The whole text, and my own words. |
+| Has nothing to choose from | It takes words, and often all of its text. | The whole text, and my own words. |
+| Is an escalation | It wants me to act, and not to choose. | The same, and `⏎` says that I read it. |
 | Is a command to allow | It is answered in the terminal of its session. | The command, and `T` goes to that terminal. |
 
 - **komrade does not guess that the code is needed.**
@@ -796,6 +797,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **`P` is no answer.**
   It is a question of mine in the same safehouse, so the one that I was asked stays open.
 - **`M` writes a message elsewhere**, and here it does nearly that.
+- **HQ alone holds what is for later**, in memory, so it is back when HQ starts again.
 - **A gate and a permission are not left to the agent**, so `D` does nothing on them.
 - **A key that I hold answers once.**
 
@@ -817,9 +819,8 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **Coming back is to the same question.**
   One line says what came and what went since I left.
 - **An answer from elsewhere counts here at once**, as one in the [safehouse](#reading-a-safehouse) or by `komrade radio reply`.
-- **A question that I answered, or opened in the Briefing, is [read](walkie-talkie.md#read-and-unread).**
-  A row that I only saw is not.
-  An escalation waits until I read it, so the Briefing keeps it in front until I go on.
+- **What I answered, or went on from with `⏎`, is [read](walkie-talkie.md#read-and-unread).**
+  What I only saw or left for later is not, so an escalation goes on waiting.
 
 ### When its agent does not wait
 
@@ -827,10 +828,12 @@ Both screens are two views of one state: an answer on one is there on the other.
 |---|---|---|
 | Its session ended | The question stays until I go on, with its answers off. A [question waits](walkie-talkie.md#a-question-and-its-answer) only while its asker is there. | `⏎` goes on. |
 | It was answered elsewhere | The same, and where. | `⏎` goes on. |
-| Its agent went on: at the time it named, or because it found the answer | What it went on with. The answers keep their numbers, and the question goes to "Went on without you". | `⏎` leaves it so. Another number turns it round. |
+| It was taken back, or replaced by another question | Its row goes, and the new question is in the list. | Nothing. |
+| Its agent went on, because it found the answer | What it went on with. The answers keep their numbers, and the question goes to "Went on without you". | `⏎` leaves it so. Another number turns it round. |
 
 - **When that happens to the question I am at, keys do nothing for 0.7 seconds**, so a key that was on its way does not land on something else.
-- *Assumed*: **an agent goes on by itself only where it can be turned round**, never with a permission, a gate or something final: see [the open question](../open-questions.md#an-agent-that-goes-on-by-itself).
+- **An answer that did not leave yet then leaves as any [later answer](walkie-talkie.md#a-question-and-its-answer) does**, or is dropped where nobody is left to read it.
+- **The first of my answers that leaves counts**: when I answered elsewhere, as in the window of another HQ, this one drops its own.
 
 ### Taking an answer back
 
@@ -842,7 +845,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   `esc` leaves the first as it was, and the same answer again sends nothing.
 - **What cannot be turned round cannot be changed**: a release that I agreed to, or a command that I allowed.
 - **Quitting HQ within the 8 seconds sends nothing**, and the question still waits.
-- *Assumed*: **an answer that could not be sent puts its question back**, with what I said, and a [toast](#toasts) says why.
+- **An answer that could not be sent is sent again with the same [request](walkie-talkie.md#requests-that-can-be-sent-twice)**, because it may have arrived.
+- *Assumed*: **an answer that the daemon refuses puts its question back**, with what I said, and a [toast](#toasts) says why.
 
 ## Starting a workspace and a session
 
@@ -1494,7 +1498,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The terminal** | `komrade_hq_terminal` | The grid of each session that I looked at, from a terminal emulator, for as long as its tab is open, and what is typed into it. |
 | **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
-| **The Hotline and the Briefing** | `komrade_hq_hotline` | The questions that wait for me and their order, the one I am at, the words that I did not send, the answers that did not leave yet, and which question may be decided on its row. Both screens are views of it. |
+| **The Hotline and the Briefing** | `komrade_hq_hotline` | The questions that wait for me and their order, the one I am at, the words that I did not send, what I left for later, the answers that did not leave yet, and which question may be decided on its row. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
 | **The journal** | `komrade_hq_journal` | The entries from a number, the tail, and the filter. |
