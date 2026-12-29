@@ -76,7 +76,7 @@ komrade daemon uninstall
 komrade hq
 
 # macOS: show in the menu bar whether the daemon is active, idle or not
-# running, from login on (needs `cargo install --path komrade_menubar`).
+# running, and how many agents wait for you, from login on (needs `cargo install --path komrade_menubar`).
 # Its menu starts polling (everything is kept current with nothing open,
 # until idle_after) and stops it (until HQ or the picker is opened), and
 # disables or enables polling GitHub: disabled, GitHub is asked nothing

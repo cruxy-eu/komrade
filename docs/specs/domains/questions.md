@@ -114,6 +114,13 @@ It looks while a question is open or somebody follows, and whenever somebody ask
 The list says whether it is known of every agent if it stands still.
 When a session cannot be read, or no look was through in time, there may be more than it names.
 
+## How I notice
+
+- **The menu bar item has a number next to its icon**, on macOS: how many agents wait for me.
+  It counts what is on the list, with who asks in a terminal, and leaves out what I answered, for as long as its agent can take the answer.
+  A line of its menu says of what they are: "2 questions, 1 permission".
+  At none there is no number and no line, and neither is there while no daemon answers.
+
 ## What the feature serves
 
 | Operation | By | Does |
