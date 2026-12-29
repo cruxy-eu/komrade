@@ -815,6 +815,51 @@ async fn the_log_is_read_in_parts_the_last_first_and_by_me_alone() {
 }
 
 #[tokio::test]
+async fn a_change_whose_letter_waits_goes_out_after_a_restart_also_when_others_ended_since() {
+    let store = MemoryQuestionStore::new();
+    let mut served = Served::over(store.clone()).await;
+    // No letter is sent from here on.
+    served.brought.close();
+    let agent = served.asked().await;
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+    let ended = DialogEnded {
+        id: id(),
+        speaker: speaker(20),
+        at: Utc::now(),
+        ended: EndedWith::Answer {
+            reads: vec![number(2)],
+        },
+    };
+    agent.dialog_ended(ended).await.unwrap().unwrap();
+    let list = served.me().list().await.unwrap();
+    let instead_of = list
+        .over(&id())
+        .and_then(|it| it.last_answer())
+        .map(|it| it.at);
+    let another = Answer {
+        instead_of,
+        ..answer(1)
+    };
+    served.me().answer(another).await.unwrap().unwrap();
+    served.questions.stop(Duration::from_secs(20)).await;
+    let KeptQuestion::Over(mut last) = over(5) else {
+        panic!("it is over")
+    };
+    last.at = Utc::now();
+    store.save(&KeptQuestion::Over(last)).await.unwrap();
+
+    let config = QuestionsConfig {
+        over_known: 1,
+        ..Served::config()
+    };
+    let mut next = Served::with(TwoSessions, config, store).await;
+    let brought = tokio::time::timeout(Duration::from_secs(20), next.brought.recv()).await;
+    let (session, letter) = brought.expect("in time").expect("a letter");
+    assert_eq!(session, "a1b2c3d4");
+    assert!(letter.body().contains("does not count any more"));
+}
+
+#[tokio::test]
 async fn a_question_that_ended_long_ago_is_read_by_its_id_and_takes_another_answer() {
     let store = MemoryQuestionStore::new();
     let served = Served::over(store.clone()).await;

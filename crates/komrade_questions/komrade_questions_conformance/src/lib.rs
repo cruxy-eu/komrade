@@ -11,13 +11,13 @@ mod examples;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::QuestionId;
 use komrade_questions::{
-    How, KeptQuestion, LoadedQuestions, LogPage, LogRow, Over, Question, QuestionStore,
-    QuestionStoreError, Sent,
+    Change, How, KeptQuestion, LoadedQuestions, LogPage, LogRow, Over, Question, QuestionStore,
+    QuestionStoreError, Reached, Sent,
 };
 
 pub use examples::examples;
 
-use examples::{bare, given, number};
+use examples::{bare, given, number, words};
 
 /// The store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -43,6 +43,7 @@ pub async fn check<T: StoreUnderTest>() {
     a_page_after_a_question_that_is_not_in_the_log_is_none::<T>().await;
     a_question_that_is_damaged_holds_up_no_other::<T>().await;
     one_question_of_the_log_is_found_by_its_id::<T>().await;
+    one_whose_asker_is_still_to_be_told_is_loaded_however_long_ago_it_ended::<T>().await;
 }
 
 /// The ID that is `character` alone, again and again.
@@ -236,6 +237,42 @@ async fn what_is_loaded_is_every_question_that_is_not_over_and_the_last_ones_tha
         [a.clone(), c.clone(), d.clone(), e.clone()]
     );
     assert_eq!(loaded(store, 10).await, [a, b, c, d, e]);
+}
+
+async fn one_whose_asker_is_still_to_be_told_is_loaded_however_long_ago_it_ended<
+    T: StoreUnderTest,
+>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let changed = |character, at, reached| {
+        let question = bare(character);
+        let sent = |answer, at| Sent {
+            given: given(&question, vec![answer]),
+            at: later(at),
+        };
+        // It has the words that say in a document that one waits.
+        let quoted = words(&[], r#""reached":"not-yet""#);
+        let first = Some(sent(quoted, 1));
+        let ended = Some((How::Answered, later(at)));
+        let kept = KeptQuestion::new(question.clone(), first, ended).expect("a question");
+        let change = Change {
+            sent: sent(number(1), at + 1),
+            reached,
+        };
+        kept.with_changes(vec![change]).expect("a change to keep")
+    };
+    let waits = changed('a', 10, Reached::NotYet);
+    let told = changed('b', 11, Reached::ItsSession);
+    let last = changed('c', 12, Reached::NotYet);
+    save(store, &[waits.clone(), told.clone(), last.clone()]).await;
+
+    assert_eq!(loaded(store, 0).await, [waits.clone(), last.clone()]);
+    assert_eq!(
+        loaded(store, 1).await,
+        [waits.clone(), last.clone()],
+        "once"
+    );
+    assert_eq!(loaded(store, 10).await, [waits, told, last]);
 }
 
 async fn pages_follow_one_another_the_last_first<T: StoreUnderTest>() {

@@ -167,7 +167,8 @@ impl Over {
         }
     }
 
-    fn has_a_change_to_tell(&self) -> bool {
+    /// Whether its asker is still to be told what I answered after it was over.
+    pub fn has_a_change_to_tell(&self) -> bool {
         self.changes.iter().any(|it| it.reached == Reached::NotYet)
     }
 }

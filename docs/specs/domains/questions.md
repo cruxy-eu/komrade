@@ -99,7 +99,7 @@ These are all the steps:
   That its agent went on, or is gone, says least, then that nothing was answered, then that something was, and with what is all there is to say.
   So an answer in the terminal that is heard after an interrupt counts.
 - One that is over never comes back.
-  The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
+  The daemon knows the last 1,000 and each one whose agent is still to be told a [change](#another-answer), and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
   So it is with one that cannot be a question here, such as one with nine parts.

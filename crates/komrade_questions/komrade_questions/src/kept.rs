@@ -72,7 +72,8 @@ impl KeptQuestion {
 /// What a store has for a daemon that starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoadedQuestions {
-    /// Every question that is not over, and the last ones that are.
+    /// Every question that is not over, the last ones that are, and every other one whose asker is still to be told what I
+    /// answered after that.
     pub questions: Vec<KeptQuestion>,
     /// Those that are not over, and are nothing that this build reads.
     pub unreadable: Vec<QuestionId>,
@@ -121,8 +122,9 @@ impl LogPage {
 
 /// Where the questions of a daemon are kept.
 pub trait QuestionStore: Send + Sync {
-    /// Every question that is not over, and of those that are the last `over`. One of these that cannot be read is left out:
-    /// a [`page`](Self::page) has it.
+    /// Every question that is not over, and of those that are the last `over` and each one that [waits to be
+    /// told](Over::has_a_change_to_tell), however long ago it ended. One of these that cannot be read is left out: a
+    /// [`page`](Self::page) has it.
     fn load(
         &self,
         over: usize,

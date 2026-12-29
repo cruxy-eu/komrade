@@ -7,7 +7,7 @@ use komrade_questions::{
 use turso::{Connection, IntoParams, Row};
 
 use crate::connection::{SharedDatabase, first_row};
-use crate::kept_question::{self, QuestionRow};
+use crate::kept_question::{self, QuestionRow, WAITS_TO_BE_TOLD};
 
 /// [`QuestionStore`] in the database of the archive: one row for each question.
 ///
@@ -104,6 +104,10 @@ impl QuestionStore for SqliteQuestionStore {
         let open = questions(&transaction, "WHERE over_at IS NULL", ()).await?;
         let last = format!("WHERE over_at IS NOT NULL {LAST_FIRST} LIMIT ?1");
         let last = questions(&transaction, &last, [limit(over)]).await?;
+        // They have no column of their own: a daemon starts once, and reads each of them for it.
+        let waits = "WHERE over_at IS NOT NULL AND instr(question, ?1) > 0";
+        let mut waits = questions(&transaction, waits, [WAITS_TO_BE_TOLD]).await?;
+        waits.retain(|(id, _)| last.iter().all(|(it, _)| it != id));
         transaction.commit().await.map_err(failed)?;
         let mut loaded = LoadedQuestions::default();
         for (id, read) in open {
@@ -115,8 +119,10 @@ impl QuestionStore for SqliteQuestionStore {
                 }
             }
         }
-        let last = last.into_iter().filter_map(|(_, read)| read.ok());
-        loaded.questions.extend(last);
+        let over = last.into_iter().chain(waits);
+        loaded
+            .questions
+            .extend(over.filter_map(|(_, read)| read.ok()));
         Ok(loaded)
     }
 

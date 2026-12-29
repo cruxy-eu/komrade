@@ -591,7 +591,7 @@ impl Questions {
         let mut out = Vec::new();
         match input {
             Input::Loaded(kept) => self.load(kept, now, &mut out),
-            Input::Recalled(over) => self.recall(*over, now),
+            Input::Recalled(over) => self.recall(*over),
             Input::Ask(ask) => {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
@@ -804,18 +804,16 @@ impl Questions {
         over.sort_by_key(|it| it.at);
         for over in over {
             self.telling.begin(&over, now.awake);
-            self.over.keep(over, self.config.over_known, |_| false);
+            self.knows_from_now_on(over);
         }
         self.look(now, out);
     }
 
-    fn recall(&mut self, over: Over, now: Now) {
+    fn recall(&mut self, over: Over) {
         // What is known here may be newer than what was read.
         if self.knows(&over.question.id) {
             return;
         }
-        // One that waits since before the daemon started goes out now.
-        self.telling.begin(&over, now.awake);
         self.knows_from_now_on(over);
     }
 
@@ -2098,6 +2096,38 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_waited_when_the_daemon_stopped_goes_out_however_many_ended_since() {
+        let mut before = answered_in_a_dialog();
+        before.handle(instead(1, 1), at(10));
+        let waits = before.over_one(&id('a')).unwrap().clone();
+        let newer = |character, second| {
+            let mut newer = waits.clone();
+            newer.question.id = id(character);
+            newer.changes.clear();
+            newer.at = at(second).at;
+            KeptQuestion::Over(newer)
+        };
+        let kept = vec![
+            newer('b', 20),
+            newer('c', 21),
+            KeptQuestion::Over(waits.clone()),
+        ];
+
+        let mut questions = Questions::new(QuestionsConfig {
+            over_known: 1,
+            ..QuestionsConfig::default()
+        });
+        questions.handle(loads(kept), at(30));
+        let out = questions.handle(Input::TimePassed, at(30));
+        assert!(letter(&out).is_some_and(|it| it.body().contains("red")));
+        questions.handle(change_mailed(10, Mailed::Sent), at(31));
+        let told = questions
+            .over_one(&id('a'))
+            .expect("it is known until then");
+        assert!(!told.has_a_change_to_tell());
+    }
+
+    #[test]
     fn a_question_that_is_recalled_takes_another_answer_and_one_that_is_known_stays() {
         let first = answered_in_a_dialog().over_one(&id('a')).unwrap().clone();
         let mut questions = Questions::new(QuestionsConfig::default());
@@ -2286,6 +2316,22 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_that_may_have_arrived_is_not_replaced_once_its_session_has_no_mailbox() {
+        for (first, is_replaced) in [(Mailed::NotKnown, false), (Mailed::NotSent, true)] {
+            let mut questions = answered_one_that_works_on();
+            questions.handle(Input::TimePassed, at(46));
+            questions.handle(mailed(first), at(47));
+            assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
+            questions.handle(mailed(Mailed::NoMailbox), at(93));
+            let out = questions.handle(answer(1), at(94));
+            let Replied::Answered(answered) = replied(&out) else {
+                panic!("{out:?}")
+            };
+            assert_eq!(answered.is_ok(), is_replaced, "after {first:?}");
+        }
+    }
+
+    #[test]
     fn mail_that_was_not_sent_is_tried_again_in_its_time_when_its_agent_is_gone() {
         let mut questions = answered_one_that_works_on();
         questions.handle(Input::TimePassed, at(46));
@@ -2315,22 +2361,6 @@ mod tests {
         let open = before.open().next().unwrap().clone();
         let mut questions = Questions::new(QuestionsConfig::default());
         let kept = KeptQuestion::Open {
-    #[test]
-    fn an_answer_that_may_have_arrived_is_not_replaced_once_its_session_has_no_mailbox() {
-        for (first, is_replaced) in [(Mailed::NotKnown, false), (Mailed::NotSent, true)] {
-            let mut questions = answered_one_that_works_on();
-            questions.handle(Input::TimePassed, at(46));
-            questions.handle(mailed(first), at(47));
-            assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
-            questions.handle(mailed(Mailed::NoMailbox), at(93));
-            let out = questions.handle(answer(1), at(94));
-            let Replied::Answered(answered) = replied(&out) else {
-                panic!("{out:?}")
-            };
-            assert_eq!(answered.is_ok(), is_replaced, "after {first:?}");
-        }
-    }
-
             question: open.question,
             sent: open.sent,
         };

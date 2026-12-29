@@ -848,7 +848,6 @@ Delivers:
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
 4. To change an answer that left, with "Change": built.
-   Not built: after a restart the daemon has the last 1,000 questions that are over, so a change to an older one that still waits is not told.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:
