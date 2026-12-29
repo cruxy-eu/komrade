@@ -54,7 +54,7 @@ pub enum Outcome {
     Sent { closes: Option<MessageId> },
     /// The daemon says that it was not sent, and why. The same request will not be either.
     Refused { reason: String },
-    /// Nobody was asked this time.
+    /// Nobody was asked this time, or could read what was asked.
     NotAsked { reason: String },
     /// It may have been sent.
     NotKnown { reason: String },

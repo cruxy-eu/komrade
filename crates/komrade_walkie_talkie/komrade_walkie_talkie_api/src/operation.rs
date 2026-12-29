@@ -205,6 +205,8 @@ impl Operation for WentOn {
 ///
 /// `{ "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "…" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// What a later version asks for in a field must not close a question as an answer here.
+#[serde(deny_unknown_fields)]
 pub struct Reply {
     /// As in [`Send`].
     pub request: String,

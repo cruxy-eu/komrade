@@ -444,7 +444,10 @@ fn a_request_that_says_who_asks_is_refused() {
     let question = json!({
         "operation": "ask", "request": "r-8f2k1q9z", "to": "tom", "question": "Which base?",
     });
-    for mut request in [note, question] {
+    let reply = json!({
+        "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "On main.",
+    });
+    for mut request in [note, question, reply] {
         assert!(serde_json::from_value::<WalkieTalkieOperation>(request.clone()).is_ok());
         request["from"] = json!("tom");
 

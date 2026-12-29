@@ -15,6 +15,7 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
     FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
 };
+use komrade_hq_hotline::{HotlineEvent, HotlineInput, HotlineState};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WaitingMail,
@@ -421,6 +422,7 @@ pub enum Event {
     Factories(FactoriesEvent),
     Mail(MailEvent),
     Replies(RepliesEvent),
+    Hotline(HotlineEvent),
     /// This screen came to the front.
     Screen(Screen),
 }
@@ -436,6 +438,7 @@ pub enum Routed {
     Factories(FactoriesInput),
     Mail(MailInput),
     Replies(RepliesInput),
+    Hotline(HotlineInput),
     Task(Effect),
     /// Hand the terminals [`TerminalInput::Woke`] at this moment.
     WakeTheTerminals(Timestamp),
@@ -524,7 +527,8 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
-        Event::Inbox(InboxEvent::MailAsked) => vec![
+        // The Hotline has no place yet: the safehouses show each question that waits.
+        Event::Inbox(InboxEvent::MailAsked | InboxEvent::HotlineAsked) => vec![
             Routed::Shell(ShellInput::Command(ShellCommand::Show(
                 Screen::WalkieTalkie,
             ))),
@@ -655,6 +659,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Mail(MailEvent::WaitsNotKnown) => {
             vec![Routed::Inbox(InboxInput::MailWaits(Vec::new()))]
+        }
+        Event::Hotline(HotlineEvent::Waits(waits)) => {
+            vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }
         Event::Replies(RepliesEvent::Changed(drafts)) => {
             vec![Routed::Mail(MailInput::Drafts(drafts))]
@@ -910,6 +917,7 @@ pub struct Hq {
     mail: MailState,
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
+    hotline: HotlineState,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -945,6 +953,7 @@ impl Hq {
             factories: Factories::default(),
             mail: MailState::new(),
             replies: Replies::default(),
+            hotline: HotlineState::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
                 ..TerminalConfig::default()
@@ -1091,6 +1100,7 @@ impl Hq {
             Input::StreamEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Inbox))],
             Input::Sessions(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Sessions)),
+                Routed::Hotline(HotlineInput::Sessions(message.clone())),
                 Routed::Inbox(InboxInput::Sessions(message)),
                 Routed::Start(StartInput::DaemonHeard),
             ],
@@ -1101,7 +1111,11 @@ impl Hq {
                 });
                 match refusal {
                     Refusal::NotServed | Refusal::NotKnown => {
-                        vec![refused, Routed::Inbox(InboxInput::SessionsNotServed)]
+                        vec![
+                            refused,
+                            Routed::Inbox(InboxInput::SessionsNotServed),
+                            Routed::Hotline(HotlineInput::SessionsNotServed),
+                        ]
                     }
                     // It may be back in a moment.
                     Refusal::Unreachable => vec![refused],
@@ -1126,6 +1140,7 @@ impl Hq {
                 let heard = opened.then_some(Routed::Replies(RepliesInput::DaemonHeard));
                 let mine = [
                     Routed::Shell(ShellInput::Heard(Stream::Mail)),
+                    Routed::Hotline(HotlineInput::Mine(message.clone())),
                     Routed::Mail(MailInput::Mine(message)),
                 ];
                 mine.into_iter().chain(heard).collect()
@@ -1137,7 +1152,11 @@ impl Hq {
                 });
                 match refusal {
                     Refusal::NotServed | Refusal::NotKnown => {
-                        vec![refused, Routed::Mail(MailInput::NotServed)]
+                        vec![
+                            refused,
+                            Routed::Mail(MailInput::NotServed),
+                            Routed::Hotline(HotlineInput::MailNotServed),
+                        ]
                     }
                     // What waited for me does so still, as far as anybody knows.
                     Refusal::Unreachable => vec![refused],
@@ -1440,6 +1459,10 @@ impl Hq {
             Routed::Factories(input) => {
                 let events = self.factories.handle(input);
                 events.into_iter().map(Event::Factories).collect()
+            }
+            Routed::Hotline(input) => {
+                let events = self.hotline.handle(input);
+                events.into_iter().map(Event::Hotline).collect()
             }
             Routed::Mail(input) => {
                 let events = self.mail.handle(input, now);

@@ -2523,6 +2523,31 @@ fn the_card_over_the_inbox_opens_the_place_on_what_waits_for_me() {
 }
 
 #[test]
+fn the_word_hotline_counts_what_waits_for_my_answer_and_leads_to_it() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Sessions(fixtures::sessions_at(morning())), morning());
+    assert_eq!(
+        hq.view().inbox.hotline,
+        1,
+        "a session asks for a permission"
+    );
+    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+    assert_eq!(hq.view().inbox.hotline, 2, "and one asks me a question");
+
+    let answer = Command::Inbox(InboxCommand::OpenHotline);
+    hq.handle(Input::Command(answer), morning());
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+
+    hq.handle(Input::MailEnded, noon());
+    hq.handle(Input::MailRefused(Refusal::Unreachable), noon());
+    assert_eq!(hq.view().inbox.hotline, 2, "they wait still");
+    hq.handle(Input::MailRefused(Refusal::NotServed), noon());
+    assert_eq!(hq.view().inbox.hotline, 1);
+    hq.handle(Input::SessionsRefused(Refusal::NotServed), noon());
+    assert_eq!(hq.view().inbox.hotline, 0);
+}
+
+#[test]
 fn the_card_over_the_inbox_ends_a_search_of_before() {
     let mut hq = at_my_mail();
     press(&mut hq, "/");
