@@ -1466,7 +1466,6 @@ mod tests {
         )
     }
 
-    /// The questions once `a` was asked by an agent that works on, and it is known of every agent whether it waits.
     /// A store with `kept` alone.
     fn only(kept: KeptQuestion) -> LoadedQuestions {
         LoadedQuestions {
@@ -1475,6 +1474,7 @@ mod tests {
         }
     }
 
+    /// The questions once `a` was asked by an agent that works on, and it is known of every agent whether it waits.
     fn with_one_that_works_on() -> Questions {
         let mut questions = Questions::new(QuestionsConfig::default());
         questions.handle(works_on('a'), at(0));
