@@ -67,6 +67,7 @@ fn marked(outputs: &[Output], at: &str) -> FileMarks {
             ChangeUpdate::FilesMarked {
                 at: files_of,
                 marks,
+                fetched_at: None,
             },
         ] => {
             assert_eq!(files_of, range(at));
@@ -79,7 +80,7 @@ fn marked(outputs: &[Output], at: &str) -> FileMarks {
 /// The files that the followers are told, and how I stand with them, when they are told nothing else of them.
 fn files_said(outputs: &[Output]) -> (ChangeFiles, FileMarks) {
     match <[ChangeUpdate; 1]>::try_from(told(outputs)).expect("one update") {
-        [ChangeUpdate::Files { files, marks }] => (files, marks),
+        [ChangeUpdate::Files { files, marks, .. }] => (files, marks),
         [update] => panic!("the files are new: {update:?}"),
     }
 }

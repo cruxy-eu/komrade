@@ -134,6 +134,10 @@ pub struct FilesAtHead {
     pub commits: Vec<Commit>,
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
+    /// When the clones fetched the head from the checkout of the change. It is not there for a head that its forge has: how
+    /// old that is stands with the forge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
     /// How I stand with them.
     pub marks: FileMarks,
 }
@@ -195,12 +199,15 @@ pub struct LineRange {
     pub count: u32,
 }
 
-/// How I stand now with the files at a head: what `files-marked` says. The files are not in it, so a patch travels once.
+/// How I stand now with the files at a head, and when it was fetched: what `files-marked` says. The files are not in it, so a patch travels once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesMarked {
     /// The head that they are the files of, and the commit it is compared with: the ones of the last `files-changed`.
     pub head: String,
     pub base: String,
+    /// As the files say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
     #[serde(flatten)]
     pub marks: FileMarks,
 }
@@ -306,10 +313,16 @@ impl ChangeContent {
         match change {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
             ContentChange::FilesChanged(files) => self.files = files,
-            ContentChange::FilesMarked(FilesMarked { head, base, marks }) => {
+            ContentChange::FilesMarked(FilesMarked {
+                head,
+                base,
+                fetched_at,
+                marks,
+            }) => {
                 if let ChangeFiles::Ready(files) = &mut self.files
                     && (&files.head, &files.base) == (&head, &base)
                 {
+                    files.fetched_at = fetched_at;
                     files.marks = marks;
                 }
             }

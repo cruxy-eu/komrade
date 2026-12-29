@@ -23,6 +23,9 @@ pub struct ChangeContent {
     pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+    /// When its local head was fetched, while the files are the ones of that head. Nothing says that a pushed head is as of
+    /// a moment: its forge does, in the summary.
+    pub fetched_at: Option<Timestamp>,
     /// How I stand with those files. While they are not there, it says nothing of them.
     pub marks: FileMarks,
     pub threads: ChangeThreads,
@@ -76,10 +79,15 @@ pub enum ChangeUpdate {
     /// How its commits and its files stand now, and how I stand with them.
     Files {
         files: ChangeFiles,
+        fetched_at: Option<Timestamp>,
         marks: FileMarks,
     },
-    /// How I stand now with the files of `at`, which are the ones that its follower was told.
-    FilesMarked { at: CommitRange, marks: FileMarks },
+    /// How I stand now with the files of `at`, which are the ones that its follower was told, and when they were fetched.
+    FilesMarked {
+        at: CommitRange,
+        fetched_at: Option<Timestamp>,
+        marks: FileMarks,
+    },
     /// What I wrote on its code, with where each thread is now.
     Threads(ChangeThreads),
     /// The change is no longer known: no checkout has its branch, and no forge an open pull request of it.

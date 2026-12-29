@@ -271,6 +271,7 @@ pub(crate) fn snapshot(patch: &str) -> ChangeMessage {
         }
     });
     said(ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.to_owned(),
         base: BASE.to_owned(),
         commits: Vec::new(),

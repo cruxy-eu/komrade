@@ -44,6 +44,7 @@ fn content() -> ChangeMessage {
         revision: Revision::new(1),
         state: ChangeContent {
             files: ChangeFiles::Ready(FilesAtHead {
+                fetched_at: None,
                 head: "1".repeat(40),
                 base: "0".repeat(40),
                 commits: Vec::new(),

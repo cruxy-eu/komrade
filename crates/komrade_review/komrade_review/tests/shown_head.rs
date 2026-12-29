@@ -10,7 +10,7 @@ use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId,
     CommitRange, FetchError, HeadToFetch, Input, MarkViewedError, Output, Request, Review,
-    StatedBranch, Ticket, ViewState,
+    StatedBranch, Ticket, Timestamp, ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -162,16 +162,32 @@ impl Stage {
     }
 
     fn fetched(&mut self, which: ChangeHead, head: &str) -> Vec<Output> {
+        self.fetched_at(which, range(which, head))
+    }
+
+    fn fetched_at(&mut self, which: ChangeHead, range: CommitRange) -> Vec<Output> {
         self.handle(Input::Fetched {
             change: self.one.clone(),
             which,
-            range: range(which, head),
+            range,
             diff: ChangeDiff {
                 commits: Vec::new(),
                 patch: PATCH.to_owned(),
             },
             counted: None,
         })
+    }
+
+    fn refresh(&mut self) -> Vec<Output> {
+        self.handle(Input::Requested {
+            id: Ticket::new(1),
+            request: Request::Refresh { repository: None },
+        })
+    }
+
+    /// The moment that the files are as of, for a follower with `unread`.
+    fn as_of(&self, unread: ChangeHead) -> Option<Timestamp> {
+        self.review.content(&self.one, unread)?.fetched_at
     }
 
     fn files(&self, unread: ChangeHead) -> ChangeFiles {
@@ -441,4 +457,72 @@ fn a_branch_that_is_its_own_base_has_nothing_to_compare_with() {
         stage.files(ChangeHead::Local),
         ChangeFiles::NoBase { .. }
     ));
+}
+
+#[test]
+fn a_refresh_fetches_the_local_head_of_a_followed_change_again_and_says_the_new_moment_alone() {
+    let mut stage = Stage::on_this_machine();
+    assert_eq!(fetches(&stage.refresh()), []);
+    stage.followed(ChangeHead::Local, 1);
+    stage.fetched(ChangeHead::Local, LOCAL_HEAD);
+    let first = stage.scene.at(stage.minute);
+    assert_eq!(stage.as_of(ChangeHead::Local), Some(first));
+
+    let refreshed = stage.refresh();
+    let again = stage.fetched(ChangeHead::Local, LOCAL_HEAD);
+
+    assert_eq!(fetches(&refreshed), [local(LOCAL_HEAD)]);
+    // What is there stays on the screen meanwhile, and the files are not sent twice.
+    assert_eq!(told(&refreshed), []);
+    assert_eq!(told(&again), []);
+    let second = stage.scene.at(stage.minute);
+    let moments: Vec<Option<Timestamp>> = again
+        .iter()
+        .filter_map(|output| match output {
+            Output::PublishChange {
+                update: ChangeUpdate::FilesMarked { fetched_at, .. },
+                ..
+            } => Some(*fetched_at),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moments, [Some(second)]);
+    assert_eq!(fetches(&stage.checkout_at(LOCAL_HEAD)), []);
+}
+
+#[test]
+fn a_refresh_that_finds_another_base_shows_the_files_against_it_and_one_that_fails_leaves_them() {
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+    stage.fetched(ChangeHead::Local, LOCAL_HEAD);
+    let on_another = range(ChangeHead::Pushed, LOCAL_HEAD);
+
+    stage.refresh();
+    let moved = stage.fetched_at(ChangeHead::Local, on_another.clone());
+    assert_eq!(told(&moved).len(), 1);
+    assert_eq!(stage.shown(ChangeHead::Local), Some(on_another.clone()));
+    let fetched = stage.as_of(ChangeHead::Local);
+
+    stage.refresh();
+    let failed = stage.handle(Input::FetchFailed {
+        change: stage.one.clone(),
+        which: ChangeHead::Local,
+        head: commit(LOCAL_HEAD),
+        error: FetchError::Failed,
+    });
+    assert_eq!(told(&failed), []);
+    assert_eq!(stage.shown(ChangeHead::Local), Some(on_another));
+    assert_eq!(stage.as_of(ChangeHead::Local), fetched);
+}
+
+#[test]
+fn a_pushed_head_has_no_moment_and_a_refresh_leaves_it_to_the_feed_of_its_forge() {
+    let mut stage = Stage::with_both_heads();
+    stage.followed(ChangeHead::Pushed, 1);
+    stage.fetched(ChangeHead::Pushed, HEAD);
+
+    let refreshed = stage.refresh();
+
+    assert_eq!(fetches(&refreshed), []);
+    assert_eq!(stage.as_of(ChangeHead::Pushed), None);
 }

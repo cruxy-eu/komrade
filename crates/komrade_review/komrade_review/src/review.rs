@@ -548,6 +548,10 @@ pub struct Review {
     /// How the commits and the files stand of each head that review asked its clones about.
     /// One that is not here has none: nobody was shown it.
     files: HeldFiles,
+    /// When the clones last fetched the local head of each change whose files at it are held.
+    fetched_at: BTreeMap<ChangeId, Timestamp>,
+    /// The followed changes that I refreshed with the input that is being taken.
+    refreshed: BTreeSet<ChangeId>,
     /// Which head the one who began to follow each change last followed it with. What I write on the change is about that one.
     followed_last: BTreeMap<ChangeId, ChangeHead>,
     /// What is new in the files of each head since the seen mark of its change, or that it is being worked out.
@@ -711,6 +715,8 @@ impl Review {
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
+            fetched_at: BTreeMap::new(),
+            refreshed: BTreeSet::new(),
             followed_last: BTreeMap::new(),
             compared: BTreeMap::new(),
             ahead: FetchingAhead::default(),
@@ -872,7 +878,7 @@ impl Review {
                         error: FetchError::Failed,
                     },
                 };
-                self.fetched(change, which, &head, files);
+                self.fetched(change, which, &head, files, now);
             }
             Input::FetchFailed {
                 change,
@@ -884,7 +890,7 @@ impl Review {
                     head: head.clone(),
                     error,
                 };
-                self.fetched(change, which, &head, files);
+                self.fetched(change, which, &head, files, now);
             }
             Input::FetchedAhead {
                 change,
@@ -984,11 +990,14 @@ impl Review {
                         Request::Refresh { repository } => {
                             let refreshed = self.refresh(repository.clone(), &mut outputs);
                             if refreshed.is_ok() {
-                                self.ask_again_for_missing_files(|change| {
+                                let is_meant = |change: &ChangeId| {
                                     repository
                                         .as_ref()
                                         .is_none_or(|repository| change.repository == *repository)
-                                });
+                                };
+                                self.ask_again_for_missing_files(is_meant);
+                                self.refreshed = self.followed();
+                                self.refreshed.retain(is_meant);
                             }
                             Some(Answer::Refreshed(refreshed))
                         }
@@ -1072,6 +1081,7 @@ impl Review {
             state: self.read_state(change, &content.heads, unread),
             marks: self.file_marks(change, &files),
             threads: self.drafts.threads(change, range_of(&files)),
+            fetched_at: self.local_fetched_at(change, content, unread),
             files,
             ..content.clone()
         })
@@ -1437,6 +1447,7 @@ impl Review {
                 self.ask_what_is_new(&change, outputs);
             }
         }
+        self.refreshed.clear();
         self.let_go_of_comparisons();
         self.counted.retain(|(change, head), _| {
             self.contents.get(change).is_some_and(|content| {
@@ -1471,13 +1482,16 @@ impl Review {
                     if was.map(|was| &was.files) != Some(&now.files) {
                         updates.push(ChangeUpdate::Files {
                             files: now.files.clone(),
+                            fetched_at: now.fetched_at,
                             marks: now.marks.clone(),
                         });
-                    } else if was.map(|was| &was.marks) != Some(&now.marks)
+                    } else if was.map(|was| (&was.marks, was.fetched_at))
+                        != Some((&now.marks, now.fetched_at))
                         && let Some(files) = now.files.ready()
                     {
                         updates.push(ChangeUpdate::FilesMarked {
                             at: files.range.clone(),
+                            fetched_at: now.fetched_at,
                             marks: now.marks.clone(),
                         });
                     }
@@ -2146,6 +2160,7 @@ impl Review {
                     state: None,
                     // They depend on the head that somebody follows with.
                     files: ChangeFiles::default(),
+                    fetched_at: None,
                     marks: FileMarks::default(),
                     // It is worked out for those that somebody follows alone.
                     threads: ChangeThreads::Loading,

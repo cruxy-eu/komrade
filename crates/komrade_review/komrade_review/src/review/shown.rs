@@ -11,7 +11,7 @@ use crate::commits::{CommitRange, HeadToFetch};
 use crate::content::ChangeContent;
 use crate::event::ChangeHead;
 use crate::files::{ChangeFiles, FilesAtHead};
-use crate::vocabulary::{CommitId, ForgeHost};
+use crate::vocabulary::{CommitId, ForgeHost, Timestamp};
 
 /// The files that review holds or waits for, of each head of a change that somebody followed it with.
 pub(super) type HeldFiles = BTreeMap<(ChangeId, ChangeHead), ChangeFiles>;
@@ -40,6 +40,20 @@ impl Review {
         held.cloned().unwrap_or_default()
     }
 
+    /// When the files that who follows the change of `content` with `unread` is shown were fetched, when they are the ones of
+    /// its local head.
+    pub(super) fn local_fetched_at(
+        &self,
+        change: &ChangeId,
+        content: &ChangeContent,
+        unread: ChangeHead,
+    ) -> Option<Timestamp> {
+        let is_local = content.heads.shown(unread) == Some(ChangeHead::Local);
+        let files = self.files_shown(change, content, unread);
+        files.ready().filter(|_| is_local)?;
+        self.fetched_at.get(change).copied()
+    }
+
     /// Asks for the heads of the followed `change`: for the files at each that someone is shown, when they are not held,
     /// and for the commits past the read mark at both, since the inbox counts them for either.
     pub(super) fn ask_for_heads(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
@@ -58,10 +72,15 @@ impl Review {
         for head in shown {
             let count_from = self.count_from(change, &head.head);
             let key = (change.clone(), head.which);
-            if self.files.get(&key).and_then(ChangeFiles::head) != Some(&head.head) {
+            let held = self.files.get(&key);
+            let is_held = held.and_then(ChangeFiles::ready).is_some();
+            // The feed of a forge brings a pushed head up to date. Nobody else does it for a local one.
+            let is_refreshed =
+                is_held && head.which == ChangeHead::Local && self.refreshed.contains(change);
+            if held.and_then(ChangeFiles::head) != Some(&head.head) {
                 let head = head.head.clone();
                 self.files.insert(key, ChangeFiles::Fetching { head });
-            } else if count_from.is_none() {
+            } else if count_from.is_none() && !is_refreshed {
                 continue;
             }
             outputs.push(self.fetch(change, head, count_from));
@@ -118,21 +137,30 @@ impl Review {
 
     /// The clones answered about the commit `head`, as the head `which` of `change`.
     /// An answer about another commit than the one review waits for came too late, and is left out.
+    /// A local head that is held and was asked for again can have another base by now. When that fails, what is held stays.
     pub(super) fn fetched(
         &mut self,
         change: ChangeId,
         which: ChangeHead,
         head: &CommitId,
         files: ChangeFiles,
+        now: Timestamp,
     ) {
         let key = (change, which);
-        let waited_for = matches!(
-            self.files.get(&key),
-            Some(ChangeFiles::Fetching { head: asked }) if asked == head
-        );
-        if waited_for {
-            self.files.insert(key, files);
+        let is_waited_for = match (self.files.get(&key), which) {
+            (Some(ChangeFiles::Fetching { head: asked }), _) => asked == head,
+            (Some(ChangeFiles::Ready(held)), ChangeHead::Local) => {
+                held.range.head == *head && files.ready().is_some()
+            }
+            _ => false,
+        };
+        if !is_waited_for {
+            return;
         }
+        if which == ChangeHead::Local && files.ready().is_some() {
+            self.fetched_at.insert(key.0.clone(), now);
+        }
+        self.files.insert(key, files);
     }
 
     /// Someone starts to follow `change` with `unread`: the files that were not there are asked for again.
@@ -154,6 +182,7 @@ impl Review {
 
     pub(super) fn let_go_of_files(&mut self, change: &ChangeId) {
         self.files.retain(|(held, _), _| held != change);
+        self.fetched_at.remove(change);
         self.followed_last.remove(change);
     }
 
