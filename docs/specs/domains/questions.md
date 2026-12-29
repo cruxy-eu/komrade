@@ -83,9 +83,10 @@ These are all the steps:
   Nor does what its agent does: after `Esc` or `/clear` a helper in the background may ask still, so its question stays.
   The hook that says that its turn is over may start late, so one within two seconds after a question proves nothing either.
 - **No answer is no decision.**
-  After `Esc`, or once the time that an agent CLI gives a dialog is over, its agent went on without me, and that is what the list says.
+  Once the time that an agent CLI gives a dialog is over, the dialog ends with no answer, and the list says that its agent went on without one.
 - **That I did not answer is said only when the dialog says so.**
   I may answer in the terminal while the daemon is away, or too slow to hear it.
+  Nor does a dialog that I leave with `Esc` say how it ended: Claude Code reports no more than that I interrupted its agent.
   When it is only seen that an agent went on, the list says that it is not known whether I answered.
 - **An end that says more replaces one that says less, and never the other way round**, also after the daemon started again.
   That its agent went on, or is gone, says least, then that I answered, and what its dialog ended with is all there is to say.

@@ -67,7 +67,7 @@ pub enum How {
     /// Its agent says that its dialog ended with this, or with an answer that is not known. That is what an agent says,
     /// and proves no decision of mine.
     InItsTerminal { given: Option<Given> },
-    /// Its agent says that its dialog ended without an answer, as after `Esc`.
+    /// Its agent says that its dialog ended without an answer, as when the time for it was over.
     WentOn,
     /// Its agent went on, and nobody said what its dialog ended with, so I may have answered in its terminal.
     NotKnown,
