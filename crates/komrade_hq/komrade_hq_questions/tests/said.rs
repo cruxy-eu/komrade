@@ -390,3 +390,22 @@ fn an_empty_list_says_when_it_is_not_known_of_every_agent_whether_it_waits() {
     let not_known = with(OpenQuestions::default());
     assert_eq!(not_known.view().terminals, Terminals::NotKnown);
 }
+
+#[test]
+fn an_agent_that_could_not_be_woken_says_so_and_what_i_can_do() {
+    let id = ItemId::Terminal {
+        session: SessionId::from("b7b8b9c0"),
+        helper: None,
+    };
+    let mut open = fixtures::open_at(at(0)).into_iter();
+    let not_woken = open.find(|it| it.question.id == id).unwrap();
+
+    let Asked::Alarm { title, more } = &not_woken.question.asked else {
+        panic!("it is something that I have to do");
+    };
+    assert_eq!(title.as_str(), "Its agent has mail and could not be woken");
+    let more = more.as_ref().unwrap().as_str();
+    assert_eq!(more, "Write anything to it, and it has its mail.");
+    assert_eq!(not_woken.answered, AnsweredWhere::InItsTerminal);
+    assert!(not_woken.waits_for_me);
+}

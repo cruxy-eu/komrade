@@ -13,7 +13,7 @@ use komrade_machine::agent_files::{self, AgentFiles};
 use komrade_machine::{Client, Context};
 use komrade_session::{AgentIs, Session, SessionStoreError, TerminalState};
 use komrade_sessions_api as api;
-use komrade_sessions_server::{AskedAt, Rests, WaitsForMe, WaitsSince};
+use komrade_sessions_server::{AskedAt, RestingAgent, Rests, WaitsForMe, WaitsSince};
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
 /// did not hear, as before it ran.
@@ -30,6 +30,13 @@ pub(crate) struct AgentsSeen {
     other_ones_wait: AtomicBool,
     /// Held while changes are told, so that they keep that order.
     telling: tokio::sync::Mutex<()>,
+}
+
+/// Who of an agent waits for me, or that it does nothing.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct OfAgent {
+    pub(crate) waiting: Vec<WaitsForMe>,
+    pub(crate) resting: Option<RestingAgent>,
 }
 
 /// What the hooks of an agent left cannot be read, and this daemon heard nothing of it.
@@ -254,18 +261,19 @@ impl AgentsSeen {
         }
     }
 
-    /// Who of the agent of `session`, which is called `address`, waits for me at `now`. It waits for the disk.
+    /// Who of the agent of `session`, which is called `address`, waits for me at `now`, or that it rests. It waits for the
+    /// disk.
     pub(crate) fn waiting(
         &self,
         session: &SessionId,
         address: Option<&SessionAddress>,
         now: Moment,
-    ) -> Result<Vec<WaitsForMe>, NotRead> {
+    ) -> Result<OfAgent, NotRead> {
         let Some(standing) = self.standing(session, now) else {
             let files = self.files.as_ref();
             return match files.is_some_and(|files| files.read(session).is_err()) {
                 true => Err(NotRead),
-                false => Ok(Vec::new()),
+                false => Ok(OfAgent::default()),
             };
         };
         let waiting = standing.waiting().into_iter();
@@ -276,7 +284,10 @@ impl AgentsSeen {
             on: on.map(on_to),
             since,
         });
-        Ok(waiting.collect())
+        Ok(OfAgent {
+            waiting: waiting.collect(),
+            resting: address.and_then(|address| resting(session, address, &standing)),
+        })
     }
 
     /// Whether an agent works in `session` at `now`. It waits for the disk.
@@ -427,6 +438,23 @@ fn on_from(on: api::BlockedOn) -> BlockedOn {
     }
 }
 
+fn resting(
+    session: &SessionId,
+    address: &SessionAddress,
+    standing: &AgentStanding,
+) -> Option<RestingAgent> {
+    let conversation = standing.conversation.as_ref()?.id.as_str();
+    standing.rests(conversation).then_some(())?;
+    Some(RestingAgent {
+        session: session.clone(),
+        address: address.clone(),
+        run: standing.run.as_str().to_owned(),
+        process: standing.process?,
+        conversation: conversation.to_owned(),
+        since: standing.status()?.since,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -556,6 +584,30 @@ mod tests {
         assert_eq!(state(&agents, 5), Some(api::AgentState::Idle));
         let next = AgentsSeen::over(files);
         assert_eq!(state(&next, 6), Some(api::AgentState::Idle));
+    }
+
+    #[test]
+    fn an_agent_that_rested_before_this_daemon_started_is_known_to_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let _runs = files.run(&id()).unwrap();
+        files.take(&id(), report(1, AgentEvent::Started)).unwrap();
+        let conversation = Some(ConversationId::new("7c41e0b2").unwrap());
+        let done = AgentReport {
+            process: Some(std::process::id()),
+            conversation,
+            ..report(2, own(AgentState::Done))
+        };
+        files.take(&id(), done).unwrap();
+        let agents = AgentsSeen::over(files);
+        let address = "claude@kp/main".parse().unwrap();
+
+        let of_it = |address| agents.waiting(&id(), address, at(3)).ok().unwrap();
+
+        let resting = of_it(Some(&address)).resting.unwrap();
+        assert_eq!(resting.conversation, "7c41e0b2");
+        assert_eq!(resting.since, at(2).at);
+        assert_eq!(of_it(None).resting, None, "it has no mail");
     }
 
     #[test]
