@@ -16,6 +16,7 @@ use komrade_hq_inbox::{
     Sign,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
+use komrade_hq_replies::{Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber};
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
     PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
@@ -26,8 +27,9 @@ use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartComm
 use komrade_hq_terminal::{
     AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, WhenDown,
 };
-use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_review_client::{Attachment, Row, SourceStatus};
+use komrade_walkie_talkie_client::MailText;
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
@@ -2529,6 +2531,95 @@ fn the_card_over_the_inbox_ends_a_search_of_before() {
     assert_eq!(list.search, None);
     assert_eq!((list.empty, list.rows.len()), (None, 1));
     assert_eq!(hq.view().focus, Focus::Tab);
+}
+
+/// The request and the body of the one reply among `effects`.
+fn reply_of(effects: &[Effect]) -> (RequestNumber, &str) {
+    let mut replies = effects.iter().filter_map(|effect| match effect {
+        Effect::Reply { request, body, .. } => Some((*request, body.as_str())),
+        _ => None,
+    });
+    let reply = replies.next().expect("a reply");
+    assert_eq!(replies.next(), None);
+    reply
+}
+
+fn comes_of(hq: &mut Hq, request: RequestNumber, outcome: AnswerOutcome) -> Vec<Effect> {
+    let answered = RepliesInput::Answered { request, outcome };
+    hq.handle(Input::Replies(answered), morning())
+}
+
+/// Sends an answer to the question to me of the fixtures, whichever feature I do it in.
+fn sends_an_answer(hq: &mut Hq) -> Vec<Effect> {
+    let message: MessageId = "msg-7f3a9c-816".parse().unwrap();
+    let write = ReplyCommand::Write {
+        message: message.clone(),
+        words: MailText::new("Yes"),
+    };
+    hq.handle(Input::Replies(RepliesInput::Command(write)), morning());
+    let send = ReplyCommand::Send { message };
+    hq.handle(Input::Replies(RepliesInput::Command(send)), morning())
+}
+
+#[test]
+fn what_may_be_sent_goes_out_again_once_the_daemon_is_heard_or_after_a_while() {
+    let mut hq = at_my_mail();
+    let effects = sends_an_answer(&mut hq);
+    let first = reply_of(&effects);
+    let not_known = || AnswerOutcome::NotKnown {
+        reason: "it gave no answer".to_owned(),
+    };
+    comes_of(&mut hq, first.0, not_known());
+
+    let heard = hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+    assert_eq!(reply_of(&heard), first);
+
+    comes_of(&mut hq, first.0, not_known());
+    let at = morning() + komrade_hq_replies::ASKS_AGAIN_AFTER;
+    assert!(hq.wakes_at().is_some_and(|it| it <= at));
+    assert_eq!(reply_of(&hq.handle(Input::TimePassed, at)), first);
+}
+
+#[test]
+fn an_answer_that_came_after_another_one_is_said_in_a_toast() {
+    let mut hq = at_my_mail();
+    let effects = sends_an_answer(&mut hq);
+    let (request, _) = reply_of(&effects);
+
+    comes_of(&mut hq, request, AnswerOutcome::Sent { closes: None });
+
+    assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn what_i_let_go_of_is_on_the_clipboard_and_a_toast_says_so() {
+    let mut hq = at_my_mail();
+    let effects = sends_an_answer(&mut hq);
+    let (request, _) = reply_of(&effects);
+    let reason = "it gave no answer".to_owned();
+    comes_of(&mut hq, request, AnswerOutcome::NotKnown { reason });
+
+    let message = "msg-7f3a9c-816".parse().unwrap();
+    let let_go = RepliesInput::Command(ReplyCommand::LetGo { message });
+    let effects = hq.handle(Input::Replies(let_go), morning());
+
+    let text = "Yes".to_owned();
+    assert!(effects.contains(&Effect::Copy { text }));
+    assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn what_was_sent_and_is_damaged_is_said_in_a_toast_and_not_sent_again() {
+    let mut hq = at_my_mail();
+    let effects = sends_an_answer(&mut hq);
+    let (request, _) = reply_of(&effects);
+
+    let reason = "a line is missing".to_owned();
+    comes_of(&mut hq, request, AnswerOutcome::Damaged { reason });
+
+    assert_eq!(hq.view().toasts.len(), 1);
+    let heard = hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+    assert!(!heard.iter().any(|it| matches!(it, Effect::Reply { .. })));
 }
 
 #[test]

@@ -6514,6 +6514,7 @@ dependencies = [
  "komrade_hq_change",
  "komrade_hq_inbox",
  "komrade_hq_mail",
+ "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_start",
  "komrade_hq_terminal",
@@ -6527,12 +6528,14 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_client",
  "komrade_sessions_server",
+ "komrade_walkie_talkie_api",
  "komrade_walkie_talkie_client",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "rand 0.10.3",
  "serde",
  "tempfile",
  "thiserror 2.0.17",
@@ -6585,6 +6588,16 @@ dependencies = [
  "komrade_kernel",
  "komrade_walkie_talkie_api",
  "komrade_walkie_talkie_listening",
+]
+
+[[package]]
+name = "komrade_hq_replies"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_hq_shell",
+ "komrade_kernel",
+ "komrade_walkie_talkie_api",
 ]
 
 [[package]]

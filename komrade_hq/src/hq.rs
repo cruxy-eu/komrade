@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use std::time::Duration;
 
+use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
     FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
@@ -23,13 +24,15 @@ use komrade_hq_mail::{
     Filter as MailFilter, MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView,
     QuestionId, Shown as MailShown,
 };
+use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy, SessionMenuView,
     SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast,
-    StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp,
-    UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered, repeats,
+    StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, Toast,
+    ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines,
+    offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -41,7 +44,7 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{Repository, SafehouseId, SessionId, WorkspaceAddress};
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
-use komrade_walkie_talkie_client::{ListMessages, Mark, Scope};
+use komrade_walkie_talkie_client::{ListMessages, MailText, Mark, MessageId, Scope};
 use komrade_workspaces_client::{
     BranchesToStartFrom, Consent, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
 };
@@ -90,6 +93,8 @@ pub enum Input {
     MailEnded,
     /// What the streams of the messages say, and the answers to what the mail asked and told.
     Messages(MailInput),
+    /// What came of a reply that I sent.
+    Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
     Layouts(LayoutMessage),
     /// That stream did not open. The tasks try again, and say so each time.
@@ -275,6 +280,13 @@ pub enum Effect {
         safehouse: SafehouseId,
         mark: Mark,
     },
+    /// Send this reply to `message`. What comes of it comes back as [`Input::Replies`], always. The same request has the
+    /// same ID each time, which no other window has.
+    Reply {
+        request: RequestNumber,
+        message: MessageId,
+        body: MailText,
+    },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
     /// [`Input::Layouts`].
@@ -408,6 +420,7 @@ pub enum Event {
     Start(StartEvent),
     Factories(FactoriesEvent),
     Mail(MailEvent),
+    Replies(RepliesEvent),
     /// This screen came to the front.
     Screen(Screen),
 }
@@ -422,6 +435,7 @@ pub enum Routed {
     Start(StartInput),
     Factories(FactoriesInput),
     Mail(MailInput),
+    Replies(RepliesInput),
     Task(Effect),
     /// Hand the terminals [`TerminalInput::Woke`] at this moment.
     WakeTheTerminals(Timestamp),
@@ -632,13 +646,67 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Factories(FactoriesEvent::Gone) => {
             vec![Routed::Shell(ShellInput::FactoriesClosed)]
         }
+        // No feature shows them yet.
+        Event::Replies(RepliesEvent::Changed(_)) => Vec::new(),
+        Event::Replies(RepliesEvent::Reply {
+            request,
+            message,
+            body,
+        }) => vec![Routed::Task(Effect::Reply {
+            request,
+            message,
+            body,
+        })],
+        Event::Replies(RepliesEvent::Sent { message, came }) => match came {
+            Came::AsSent => Vec::new(),
+            Came::AfterAnAnswer => vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{message}")),
+                tone: ToastTone::Warning,
+                title: "Your answer came second".to_owned(),
+                reason: "The question was closed already. Yours was sent as a later answer."
+                    .to_owned(),
+                button: None,
+            }))],
+            Came::AfterILetGo => vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{message}")),
+                tone: ToastTone::Warning,
+                title: "It was sent after all".to_owned(),
+                reason: "It was on its way when you let go of it.".to_owned(),
+                button: None,
+            }))],
+        },
+        Event::Replies(RepliesEvent::LetGo { message, body }) => vec![
+            Routed::Task(Effect::Copy {
+                text: body.as_str().to_owned(),
+            }),
+            Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{message}")),
+                tone: ToastTone::Done,
+                title: "Your words are on the clipboard".to_owned(),
+                reason: "You let go of what you wrote.".to_owned(),
+                button: None,
+            })),
+        ],
+        Event::Replies(RepliesEvent::Damaged { message, reason }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{message}")),
+                tone: ToastTone::Warning,
+                title: "What you sent cannot be read any more".to_owned(),
+                reason,
+                button: None,
+            }))]
+        }
         Event::Mail(MailEvent::WaitsForMe(waits)) => {
+            let messages = waits.iter().map(|it| it.message.clone()).collect();
             let waits = waits.into_iter().map(|it| WaitingMail {
                 session: it.session,
                 from: it.from,
                 since: it.sent_at,
             });
-            vec![Routed::Inbox(InboxInput::MailWaits(waits.collect()))]
+            vec![
+                Routed::Inbox(InboxInput::MailWaits(waits.collect())),
+                Routed::Replies(RepliesInput::Waits(messages)),
+            ]
         }
         Event::Mail(MailEvent::Follow(scopes)) => {
             vec![Routed::Task(Effect::FollowMessages { scopes })]
@@ -829,6 +897,8 @@ pub struct Hq {
     start: StartState,
     factories: Factories,
     mail: MailState,
+    /// What I have to send, which every feature that shows messages is handed.
+    replies: Replies,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -861,6 +931,7 @@ impl Hq {
             start: StartState::preferring(settings.start),
             factories: Factories::default(),
             mail: MailState::new(),
+            replies: Replies::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
                 ..TerminalConfig::default()
@@ -964,6 +1035,7 @@ impl Hq {
                 vec![Routed::Mail(MailInput::Command(command))]
             }
             Input::Messages(input) => vec![Routed::Mail(input)],
+            Input::Replies(input) => vec![Routed::Replies(input)],
             Input::Command(Command::Terminal(command)) => {
                 vec![Routed::Terminal(TerminalInput::Command(command))]
             }
@@ -1034,10 +1106,16 @@ impl Hq {
                 refusal,
             })],
             Input::FleetEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Fleet))],
-            Input::Mail(message) => vec![
-                Routed::Shell(ShellInput::Heard(Stream::Mail)),
-                Routed::Mail(MailInput::Mine(message)),
-            ],
+            Input::Mail(message) => {
+                // A stream that opened says that the daemon can be asked again.
+                let opened = matches!(message, StreamMessage::Snapshot(_));
+                let heard = opened.then_some(Routed::Replies(RepliesInput::DaemonHeard));
+                let mine = [
+                    Routed::Shell(ShellInput::Heard(Stream::Mail)),
+                    Routed::Mail(MailInput::Mine(message)),
+                ];
+                mine.into_iter().chain(heard).collect()
+            }
             Input::MailRefused(refusal) => {
                 let refused = Routed::Shell(ShellInput::Refused {
                     stream: Stream::Mail,
@@ -1156,7 +1234,9 @@ impl Hq {
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
                 let mail = self.mail.wakes_at().is_some_and(|at| now >= at);
                 let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
-                let others = woke.into_iter().chain(settled).chain(mail);
+                let answers = self.replies.wakes_at().is_some_and(|at| now >= at);
+                let answers = answers.then_some(Routed::Replies(RepliesInput::TimePassed));
+                let others = woke.into_iter().chain(settled).chain(mail).chain(answers);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
@@ -1298,6 +1378,10 @@ impl Hq {
                     })
                 }));
                 events
+            }
+            Routed::Replies(input) => {
+                let events = self.replies.handle(input, now);
+                events.into_iter().map(Event::Replies).collect()
             }
             Routed::Task(effect) => {
                 effects.push(effect);
@@ -1561,6 +1645,7 @@ impl Hq {
             self.terminal_wakes_at,
             self.inbox.wakes_at(),
             self.mail.wakes_at(),
+            self.replies.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
     }
@@ -1649,6 +1734,7 @@ pub mod fixtures {
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::fixtures::messages_at;
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
+    use komrade_hq_replies::{Outcome, RepliesInput};
     use komrade_hq_shell::{ChangeRef, Timestamp};
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
@@ -1993,6 +2079,12 @@ pub mod fixtures {
                         safehouse,
                         answer,
                     }))
+                }
+                Effect::Reply { request, .. } => {
+                    let reason = "these are fixtures: no daemon is followed".to_owned();
+                    let outcome = Outcome::NotAsked { reason };
+                    let answered = RepliesInput::Answered { request, outcome };
+                    Some(Input::Replies(answered))
                 }
                 Effect::MarkMail {
                     question,
