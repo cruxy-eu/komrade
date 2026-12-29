@@ -9,6 +9,7 @@
 //! `cargo xtask version` and `cargo xtask release-gate` are no checks either: the release workflow runs them.
 //! Nor is `cargo xtask hq-needed`, by which CI decides whether its macOS job runs.
 
+mod agents_md;
 mod ci_parity;
 mod crate_layout;
 mod crate_names;
@@ -58,6 +59,8 @@ enum Check {
     Errors(ErrorRule),
     /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
     TestSupport,
+    /// `AGENTS.md` at the root is there, and stays short.
+    AgentsMd,
     /// CI runs every check and every recipe of `just ci`, and each of its jobs blocks a merge.
     CiParity,
 }
@@ -81,7 +84,7 @@ enum ErrorRule {
 }
 
 impl Check {
-    const ALL: [Check; 12] = [
+    const ALL: [Check; 13] = [
         Check::WorkspaceRules,
         Check::CrateNames,
         Check::SansIo,
@@ -93,6 +96,7 @@ impl Check {
         Check::Errors(ErrorRule::ErrorMessages),
         Check::Errors(ErrorRule::ErrorConversions),
         Check::TestSupport,
+        Check::AgentsMd,
         Check::CiParity,
     ];
 
@@ -109,6 +113,7 @@ impl Check {
             Check::Errors(ErrorRule::ErrorMessages) => "error-messages",
             Check::Errors(ErrorRule::ErrorConversions) => "error-conversions",
             Check::TestSupport => "test-support",
+            Check::AgentsMd => "agents-md",
             Check::CiParity => "ci-parity",
         }
     }
@@ -127,6 +132,7 @@ impl Check {
             Check::Errors(ErrorRule::ErrorMessages) => "an error writes its error and reason once",
             Check::Errors(ErrorRule::ErrorConversions) => "no From from the error of a library",
             Check::TestSupport => "nothing that ships builds with test support",
+            Check::AgentsMd => "AGENTS.md is 12 KB at most",
             Check::CiParity => "CI runs every check and recipe of just ci",
         }
     }
@@ -178,6 +184,11 @@ impl Check {
                 Ok(lines)
             }
             Check::TestSupport => Ok(lines(&test_support::violations(workspace))),
+            Check::AgentsMd => {
+                let violations =
+                    agents_md::violations(&workspace.root).map_err(|error| error.to_string())?;
+                Ok(lines(&violations))
+            }
             Check::CiParity => {
                 let checks = Check::ALL.map(Check::name);
                 let violations = ci_parity::violations(&workspace.root, &checks)

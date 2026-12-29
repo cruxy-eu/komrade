@@ -17,6 +17,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 | `error-messages` | The message of an error leaves out its `error` or its `reason`, or writes it more than once. |
 | `error-conversions` | A `From` makes an error type from an error of a library or of the system. |
 | `test-support` | A crate that ships builds with a [test-support crate](../architecture/crates.md#test-support-crates), or a crate whose name ends in `_conformance` does not declare itself. |
+| `agents-md` | `AGENTS.md` at the root is larger than 12 KB (12,288 bytes), or is not there. What a crate holds belongs in its row, in the file of [its group](../architecture/crates.md#the-groups). |
 | `ci-parity` | The CI workflow leaves a check without a job. |
 
 A check reads the names in the code, and not what the code does.
