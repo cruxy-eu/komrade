@@ -141,6 +141,17 @@ mod mac {
         #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag)]
         drag: Option<komrade_hq::Drag>,
 
+        /// Open the ring of the stamps with the right button at one point of the code, move to another with the button down,
+        /// and draw the window before it is let go. It comes after `--select` and the keys: `600x300..660x300`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag)]
+        ring: Option<komrade_hq::Drag>,
+
+        /// Leave the ring open at one point of the code with a short press, and point at another
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag, conflicts_with = "ring")]
+        ring_left_open: Option<komrade_hq::Drag>,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -460,6 +471,10 @@ mod mac {
                 then,
                 then_keys: args.then_keys,
                 drag: args.drag,
+                ring: args
+                    .ring
+                    .map(komrade_hq::RingDrawn::Held)
+                    .or(args.ring_left_open.map(komrade_hq::RingDrawn::LeftOpen)),
             };
             return match komrade_hq::draw(source, args.size, before, into) {
                 Ok(()) => ExitCode::SUCCESS,
