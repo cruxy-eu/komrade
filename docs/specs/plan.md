@@ -825,6 +825,8 @@ Delivers:
 - The host routes the events of review, workspaces, sessions and the Walkie Talkie into entries, and what `komrade_review_github` asked GitHub, with what it cost.
 - `komrade journal`, which prints the tail and follows it.
 
+Built, all of it.
+
 Depends on: A5.
 
 ### C2. Who asks

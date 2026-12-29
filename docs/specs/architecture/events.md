@@ -200,7 +200,7 @@ flowchart LR
   ROUTE -->|a workspace that wants a first session · one that goes| SE
   ROUTE -->|ChangeReviewed · a session that stopped| OR
   ROUTE -->|a task that became ready · mail| KO["komrades"]
-  ROUTE -->|an entry, or none| JO["journal"]
+  BUS -->|an entry, or none, by a match of its own| JO["journal"]
 ```
 
 - **Features never name each other.**

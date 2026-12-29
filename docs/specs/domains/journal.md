@@ -105,23 +105,28 @@ flowchart LR
   SE["komrade_session<br/>its events"] --> BUS
   WT["komrade_walkie_talkie<br/>its events"] --> BUS
   OR["komrade_orchestration<br/>its events"] --> BUS
-  BUS(["the bus of the host"]) --> ROUTE["route, in komrade_daemon<br/>one exhaustive match"]
-  ROUTE -->|an input| J["komrade_journal"]
+  BUS(["the bus of the host"]) --> WHICH["which entry, in komrade_daemon<br/>one exhaustive match,<br/>next to the one that routes"]
+  WHICH -->|an entry, or none| J["komrade_journal"]
   J --> ST["the journal's live stream"] --> HQ["HQ, the CLI"]
 ```
 
 - **Whoever does something states it, as an event of its own closed set.**
   No feature names the journal.
-- **The routing of the host says which entry each event becomes, or that it becomes none.**
+- **The host says which entry each event becomes, or that it becomes none.**
   One exhaustive `match` in `komrade_daemon` forces a decision for every event of every feature.
   See [events](../architecture/events.md).
 - **What was there before the daemon started is no entry.**
   A daemon that starts finds every branch and every pull request that is there, and none of them happened then.
+  Neither did [the merges of before](../architecture/events.md#what-was-there-before-the-start), of which a project that I add may have hundreds.
 - **A session that ends without having started is no entry.**
   One whose terminal did not start keeps its record until I remove it, and nothing said that it started.
 - **A workspace that was placed and not made after all has two entries**, `workspace-placed` and `workspace-withdrawn`: an entry never changes.
 - **No entry holds the title of a pull request.**
   Its number names it.
+- **Later: a disk that goes away and comes back** writes that its branches left and appeared, because nothing tells it apart from one that is empty.
+- **Later: a session whose terminal did not start and that I open after that** has no entry of its start and none of its end: opening is no event.
+- **Later: the end of a session says whether it ever started**, in `SessionEnded` itself.
+  Until then the host works it out, from the starts of its run and the records that were there as it began.
 - **The journal states nothing about itself.**
   Reading the journal, following it and dropping old days are no entries.
 - **The journal records while nobody follows.**
