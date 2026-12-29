@@ -197,6 +197,61 @@ fn a_question_that_ended_stays_on_its_row_and_an_answer_to_it_names_it_also_when
 }
 
 #[test]
+fn an_answer_from_elsewhere_that_is_another_one_than_mine_is_told_with_what_counts() {
+    let mut questions = with(all(vec![asked("a", 0)]));
+    let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
+    questions.handle(give, at(2));
+    let question = Box::new(answered("a", api::AnsweredWhere::Here));
+    let answered = change(QuestionsChange::QuestionChanged { question });
+    let events = questions.handle(QuestionsInput::Said(answered), at(3));
+    let told = events.iter().find_map(|it| match it {
+        QuestionsEvent::NotAnswered { reason, .. } => Some(reason),
+        _ => None,
+    });
+    let reason = told.expect("it is told");
+    assert!(
+        reason.contains("Red") && reason.contains("Blue"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn the_number_is_the_one_of_the_daemon_less_what_i_answered_here() {
+    let state = all(vec![
+        asked("a", 0),
+        asked("b", 1),
+        answered("c", api::AnsweredWhere::InItsTerminal),
+        answered("d", api::AnsweredWhere::Here),
+    ]);
+    assert_eq!(state.waiting().total(), 3);
+    let mut questions = with(state);
+    assert_eq!(questions.view().waits, 3);
+    let give = QuestionsInput::Command(QuestionsCommand::GoTo(ItemId::Question(fixtures::id_of(
+        "a",
+    ))));
+    questions.handle(give, at(1));
+    questions.handle(QuestionsInput::Command(QuestionsCommand::Choose(2)), at(5));
+    assert_eq!(questions.view().waits, 2);
+}
+
+#[test]
+fn a_daemon_that_starts_again_with_an_empty_list_drops_no_answer_of_mine() {
+    let mut questions = with(all(vec![asked("a", 0)]));
+    let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
+    questions.handle(give, at(2));
+    questions.handle(QuestionsInput::Away, at(3));
+    let events = questions.handle(QuestionsInput::Said(snapshot(all(Vec::new()))), at(4));
+    let is_told = |it: &QuestionsEvent| matches!(it, QuestionsEvent::NotAnswered { .. });
+    assert!(!events.iter().any(is_told));
+    questions.handle(QuestionsInput::TimePassed, at(10));
+
+    let back = snapshot(all(vec![asked("a", 0)]));
+    let events = questions.handle(QuestionsInput::Said(back), at(12));
+    let is_sent = |it: &QuestionsEvent| matches!(it, QuestionsEvent::Answer { .. });
+    assert!(events.iter().any(is_sent));
+}
+
+#[test]
 fn a_kind_that_the_app_does_not_know_is_answered_in_its_terminal() {
     let mut unknown = asked("a", 0);
     unknown.question.asked = api::Asked::Unknown;

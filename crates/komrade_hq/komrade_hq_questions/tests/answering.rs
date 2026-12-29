@@ -364,7 +364,8 @@ fn later_leaves_the_question_out_until_it_is_back() {
     let waits = desk.questions.view().waits;
     desk.key("l", 0);
     assert_eq!(desk.place(), Some(1));
-    assert_eq!(desk.questions.view().waits, waits - 1);
+    assert_eq!(desk.questions.view().waits, waits, "it is open still");
+    assert_eq!(desk.questions.view().for_later, 0, "its row is there");
 
     // I come in anew.
     for shown in [Shown::Away, Shown::List] {
@@ -376,6 +377,9 @@ fn later_leaves_the_question_out_until_it_is_back() {
         rows.any(|it| Some(&it.question.id) == first.as_ref())
     };
     assert!(!is_there(&desk));
+    let view = desk.questions.view();
+    assert_eq!((view.for_later, view.waits), (1, waits));
+    assert_eq!(view.rows.len() + view.for_later, waits);
     let back_at = at(0) + komrade_hq_questions::LATER_IS;
     desk.questions.handle(QuestionsInput::TimePassed, back_at);
     assert!(is_there(&desk));
@@ -383,16 +387,169 @@ fn later_leaves_the_question_out_until_it_is_back() {
 }
 
 #[test]
-fn what_i_said_to_a_question_that_ended_is_told_with_its_words() {
+fn a_line_under_the_list_brings_back_what_is_for_later() {
     let mut desk = Desk::new(Shown::List);
-    assert!(desk.writes("1, but not on Friday", 0).is_some());
-    let mut open = fixtures::open_at(at(0));
-    open.remove(0);
-    let events = desk.questions.handle(QuestionsInput::Open(open), at(1_000));
-    let told = events.iter().find_map(|it| match it {
-        QuestionsEvent::NotAnswered { reason, .. } => Some(reason),
-        _ => None,
-    });
-    let reason = told.expect("it is told");
-    assert!(reason.contains("but not on Friday"), "{reason}");
+    let first = desk.questions.view().selected.clone();
+    desk.key("l", 0);
+    for shown in [Shown::Away, Shown::List] {
+        desk.questions
+            .handle(QuestionsInput::Shown(shown), at(10_000));
+    }
+    let many = desk.questions.view().rows.len();
+    for _ in 0..many {
+        assert!(!desk.questions.view().is_at_later);
+        desk.key("j", 20_000);
+    }
+    assert!(desk.questions.view().is_at_later);
+    desk.key("j", 20_000);
+    assert!(desk.questions.view().is_at_later, "it is the last line");
+    desk.key("k", 20_000);
+    assert_eq!(desk.place(), Some(many - 1));
+
+    desk.key("j", 20_000);
+    desk.key("enter", 20_000);
+    let view = desk.questions.view();
+    assert_eq!((view.for_later, view.is_at_later), (0, false));
+    assert_eq!(view.selected, first);
+}
+
+#[test]
+fn when_all_that_is_open_is_for_later_enter_brings_it_back_and_it_is_no_silence() {
+    for shown in [Shown::List, Shown::Briefing] {
+        let mut desk = Desk::new(shown);
+        let mut open = fixtures::open_at(at(0));
+        let first = desk.questions.view().selected.clone();
+        open.retain(|it| Some(&it.question.id) == first.as_ref());
+        desk.questions.handle(QuestionsInput::Open(open), at(0));
+        desk.key("l", 1_000);
+        let view = desk.questions.view();
+        assert_eq!((view.waits, view.later, view.is_at_later), (1, 1, true));
+        desk.key("enter", 5_000);
+        let view = desk.questions.view();
+        assert_eq!((view.later, view.is_at_later), (0, false));
+        assert!(view.selected.is_some());
+    }
+}
+
+/// Types `sentence` as the window does: a key that runs a command does that, and writes nothing.
+fn types(desk: &mut Desk, sentence: &str, now: i64) {
+    for letter in sentence.chars() {
+        let key = letter.to_string();
+        let focus = match desk.questions.view().field {
+            Field::HasTheKeys => Focus::TextInPlace,
+            Field::HasNot => Focus::Tab,
+        };
+        assert_eq!(focus, Focus::TextInPlace, "{key} would be a command");
+        assert_eq!(desk.questions.command_for(&key, focus), None);
+        let words = format!("{}{key}", typed(desk));
+        desk.does(QuestionsCommand::Write(QuestionText::new(words)), now);
+    }
+}
+
+fn typed(desk: &Desk) -> String {
+    let writing = desk.questions.view().writing.as_ref();
+    let here = writing
+        .and_then(|it| it.here())
+        .expect("the field is there");
+    here.words.as_str().to_owned()
+}
+
+#[test]
+fn the_rest_of_my_sentence_stays_in_the_field_when_its_question_ends() {
+    let first = Desk::new(Shown::List).questions.view().selected.clone();
+    let is_first =
+        |it: &komrade_hq_questions::OpenQuestion| Some(&it.question.id) == first.as_ref();
+    let fewer = || {
+        let mut open = fixtures::open_at(at(0));
+        open.retain(|it| !is_first(it));
+        QuestionsInput::Open(open)
+    };
+    let answered = || {
+        let mut open = fixtures::open_at(at(0));
+        let mine = open.iter_mut().find(|it| is_first(it));
+        let mine = mine.expect("I am at one");
+        mine.waits_for_me = false;
+        mine.sent = Some(komrade_hq_questions::Sent {
+            given: number(1),
+            at: at(0),
+        });
+        QuestionsInput::Open(open)
+    };
+    let none = || QuestionsInput::Open(Vec::new());
+    let not_served = || QuestionsInput::NotServed;
+    let ends: [&dyn Fn() -> QuestionsInput; 4] = [&fewer, &answered, &none, &not_served];
+    for shown in [Shown::List, Shown::Briefing] {
+        for end in ends {
+            let mut desk = Desk::new(shown);
+            desk.key("m", 0);
+            types(&mut desk, "do not ", 0);
+            let events = desk.questions.handle(end(), at(1_000));
+            assert!(!events.contains(&QuestionsEvent::FieldLeft));
+            let rest = "touch the old table, just add 1";
+            types(&mut desk, rest, 5_000);
+
+            assert_eq!(typed(&desk), format!("do not {rest}"));
+            assert_eq!(desk.place(), Some(0));
+        }
+        let mut desk = Desk::new(shown);
+        desk.key("m", 0);
+        types(&mut desk, "do not ", 0);
+        desk.questions.handle(fewer(), at(1_000));
+        types(&mut desk, "touch", 5_000);
+        assert_eq!(desk.key("enter", 5_000), None, "nobody waits for it");
+        assert_eq!(typed(&desk), "do not touch");
+        assert!(desk.questions.view().rows[0].ended.is_some());
+        desk.key("escape", 5_000);
+        assert_eq!(desk.questions.view().field, Field::HasNot);
+    }
+}
+
+#[test]
+fn undo_takes_back_what_i_did_last_whether_it_is_a_part_or_an_answer() {
+    let mut desk = Desk::new(Shown::List);
+    let part = |desk: &Desk| {
+        let writing = desk.questions.view().writing.as_ref();
+        writing.map(|it| it.part)
+    };
+    // An answer, and then a part of another question.
+    desk.key("1", 0);
+    desk.goes_to(has_several_parts, 1_000);
+    desk.key("1", 2_000);
+    desk.key("cmd-z", 2_100);
+    assert_eq!(part(&desk), Some(0));
+    assert_eq!(desk.answers().len(), 1);
+    desk.key("cmd-z", 2_200);
+    assert!(desk.answers().is_empty());
+    assert_eq!(desk.place(), Some(0));
+
+    // A part, and then the answer to another one.
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    desk.key("1", 1_000);
+    desk.goes_to(|it| !has_several_parts(it), 2_000);
+    desk.key("1", 3_000);
+    desk.goes_to(has_several_parts, 4_000);
+    desk.key("cmd-z", 4_100);
+    assert!(desk.answers().is_empty());
+    desk.key("cmd-z", 4_200);
+    assert_eq!(part(&desk), Some(0));
+}
+
+#[test]
+fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
+    let mut desk = Desk::new(Shown::List);
+    desk.key("1", 0);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(1_000));
+    let left = 8_000;
+    desk.questions.handle(QuestionsInput::TimePassed, at(left));
+    let undo = desk.questions.command_for("cmd-z", Focus::Commands);
+    assert_eq!(undo, Some(QuestionsCommand::TakeBackTheLast));
+    let undo = QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
+    let events = desk.questions.handle(undo, at(left + 100));
+    assert!(matches!(events[..], [QuestionsEvent::TooLate { .. }]));
+
+    desk.questions
+        .handle(QuestionsInput::TimePassed, at(left + 5_000));
+    assert_eq!(desk.questions.command_for("cmd-z", Focus::Commands), None);
 }

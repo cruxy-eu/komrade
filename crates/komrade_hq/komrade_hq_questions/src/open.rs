@@ -13,6 +13,11 @@ pub(crate) struct OpenRows {
     rows: Vec<RowView>,
     selected: Option<ItemId>,
     chosen: Chosen,
+    /// How many I left for later, and how many of those have no row.
+    later: usize,
+    later_without_a_row: usize,
+    /// Whether I went to the line that counts those without one.
+    is_at_their_line: bool,
 }
 
 /// Who chose the row that I am at. One that nobody chose gives way to the first one while the rows are made anew.
@@ -39,6 +44,18 @@ impl OpenRows {
         if self.chosen == Chosen::ByItself || !is_there {
             self.selected = self.rows.first().map(|it| it.question.id.clone());
         }
+        self.counts_the_later(now, mine);
+    }
+
+    fn counts_the_later(&mut self, now: &[OpenQuestion], mine: &MyAnswers) {
+        let has_no_row = |it: &&OpenQuestion| {
+            let mut rows = self.rows.iter();
+            !rows.any(|row| row.question.id == it.question.id)
+        };
+        let later = now.iter().filter(|it| is_for_later(it, mine));
+        self.later = later.clone().count();
+        self.later_without_a_row = later.filter(has_no_row).count();
+        self.is_at_their_line &= self.later_without_a_row > 0;
     }
 
     /// I went away: the next time I begin at the first row.
@@ -61,9 +78,10 @@ impl OpenRows {
         let came = in_order(now.iter().filter(is_new));
         self.rows.extend(came);
         self.take(mine);
+        self.counts_the_later(now, mine);
     }
 
-    fn take(&mut self, mine: &MyAnswers) {
+    pub(crate) fn take(&mut self, mine: &MyAnswers) {
         for row in &mut self.rows {
             row.mine = answer_to(&row.question.id, mine).cloned();
         }
@@ -76,17 +94,30 @@ impl OpenRows {
         let mut others = after.iter().skip(1).chain(before);
         let next = others.find(|it| it.is_open());
         self.selected = next.map(|it| it.question.id.clone());
+        self.is_at_their_line = false;
         self.chosen = Chosen::ByMe;
     }
 
     pub(crate) fn go(&mut self, toward: Toward) {
-        go(&self.rows, &mut self.selected, toward);
+        let is_at_the_last = self.at().map_or(0, |at| at + 1) == self.rows.len();
+        match toward {
+            Toward::Next if self.is_at_their_line => {}
+            Toward::Next if self.later_without_a_row > 0 && is_at_the_last => {
+                self.selected = None;
+                self.is_at_their_line = true;
+            }
+            Toward::Next | Toward::Previous => {
+                go(&self.rows, &mut self.selected, toward);
+                self.is_at_their_line &= self.selected.is_none();
+            }
+        }
         self.chosen = Chosen::ByMe;
     }
 
     pub(crate) fn select(&mut self, id: &ItemId) {
         if self.rows.iter().any(|it| it.question.id == *id) {
             self.selected = Some(id.clone());
+            self.is_at_their_line = false;
             self.chosen = Chosen::ByMe;
         }
     }
@@ -127,6 +158,21 @@ impl OpenRows {
     fn at(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.rows.iter().position(|it| it.question.id == *selected)
+    }
+
+    pub(crate) fn later(&self) -> usize {
+        self.later
+    }
+
+    pub(crate) fn later_without_a_row(&self) -> usize {
+        self.later_without_a_row
+    }
+
+    /// Whether I am where those for later can be had back. It is no silence as long as there are any.
+    pub(crate) fn is_at_later(&self) -> bool {
+        let nothing_is_open = !self.rows.iter().any(RowView::is_open);
+        let is_at_none = self.selected.is_none() && self.later > 0;
+        is_at_none && (self.is_at_their_line || nothing_is_open)
     }
 
     pub(crate) fn selected(&self) -> Option<&ItemId> {

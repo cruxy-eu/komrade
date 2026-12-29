@@ -1165,7 +1165,7 @@ impl Render for HqWindow {
                 let back_to = match view.behind {
                     Screen::Workspace => view.tabs.open.map(|it| it.name.clone()),
                     Screen::WalkieTalkie => Some("Walkie Talkie".to_owned()),
-                    Screen::Questions => Some("Questions".to_owned()),
+                    Screen::Questions => Some("Hotline".to_owned()),
                     Screen::Briefing => None,
                 };
                 let around = komrade_hq_questions::ui::Around {
@@ -1475,6 +1475,41 @@ mod tests {
         assert_eq!(written(&mut cx), mine);
         let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
         assert_eq!(in_the_field.as_ref(), "1 of them, j");
+    }
+
+    #[gpui::test]
+    fn the_rest_of_a_sentence_stays_in_the_field_when_its_question_ends(cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g h m");
+        cx.run_until_parked();
+        cx.simulate_input("do not ");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let now = Utc::now();
+                let mut open = komrade_hq_questions::fixtures::open_at(now);
+                let at = hq.hq.view().questions.selected.clone();
+                open.retain(|it| Some(&it.question.id) != at.as_ref());
+                let ended = komrade_hq_questions::QuestionsInput::Open(open);
+                hq.arrive(Input::Questions(ended), now, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_input("touch the old table, just 1");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let hq = hq.read(cx);
+            let words = hq.questions.field().read(cx).value();
+            assert_eq!(words.as_ref(), "do not touch the old table, just 1");
+            assert_eq!(hq.hq.view().front, Screen::Questions);
+            assert_eq!(hq.hq.view().questions.place_of_the_selected(), Some(0));
+        });
     }
 
     #[gpui::test]

@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use komrade_hq_shell::{PullRequestRef, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_kernel::{SessionAddress, SessionId};
+pub use komrade_questions_api::{AnsweredWhere, Choice, Pick, Sent};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 /// What names one thing on the list.
@@ -127,12 +128,6 @@ pub struct Part {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Choice {
-    pub answer: QuestionText,
-    pub leads_to: Option<QuestionText>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Advice {
     /// The number of the answer, from 1.
     Recommends {
@@ -142,12 +137,6 @@ pub enum Advice {
     Nothing {
         why: QuestionText,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pick {
-    One,
-    Several,
 }
 
 /// What its agent said around a question, as far as it did.
@@ -174,6 +163,8 @@ pub struct OpenQuestion {
     pub answered: AnsweredWhere,
     /// What I answered, when its agent does not have it yet.
     pub sent: Option<Sent>,
+    /// Whether it needs me, as the daemon counts it: also when nobody took what I answered.
+    pub waits_for_me: bool,
 }
 
 /// Whether the agent that asks stands still.
@@ -185,18 +176,6 @@ pub enum Standing {
     WorksOn,
     /// Nobody says it.
     NotKnown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnsweredWhere {
-    Here,
-    InItsTerminal,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Sent {
-    pub given: Vec<PartGiven>,
-    pub at: Timestamp,
 }
 
 /// A question that is over, and is kept.
@@ -252,11 +231,6 @@ impl Question {
 }
 
 impl OpenQuestion {
-    /// Whether I answered it, and nobody is there any more to take that answer. It waits for me again.
-    pub fn is_back(&self) -> bool {
-        self.sent.is_some() && self.answered_where() == AnsweredWhere::InItsTerminal
-    }
-
     /// Where it is answered: whatever is no choice has to be in its terminal, also when nobody says so.
     pub fn answered_where(&self) -> AnsweredWhere {
         match &self.question.asked {

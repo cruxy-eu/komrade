@@ -359,6 +359,7 @@ fn open(question: Question, stands_still: Timestamp) -> OpenQuestion {
         },
         answered: AnsweredWhere::Here,
         sent: None,
+        waits_for_me: true,
     }
 }
 

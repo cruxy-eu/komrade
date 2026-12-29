@@ -618,7 +618,7 @@ A place is a screen of its own that is about no workspace.
 
 | Place | Shows |
 |---|---|
-| **Questions** and **Briefing** | What waits for my answer, as a list and one by one: see [Questions and the Briefing](#questions-and-the-briefing). |
+| **Hotline** and **Briefing** | What waits for my answer, as a list and one by one: see [Questions and the Briefing](#questions-and-the-briefing). |
 | **Walkie Talkie** | Every [safehouse](walkie-talkie.md) I am in, the unread ones and the ones that wait for me first, each message with its type, and a question or a gate to answer. |
 | **Board** | The [board](orchestration.md) of one factory: its tasks in columns, by mission, the gates that wait for me, and who works it. |
 | **Komrades** | Each [Komrade](komrades.md), under its factory: its home, its agent CLI and model, what wakes it, whether it works the board, its missions with their workers, and what it last did. |
@@ -632,13 +632,13 @@ A place is a screen of its own that is about no workspace.
 - **`esc` leaves a place** for what I came from, which may be another place, and the keys that go to a session or to Changes leave every one.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
-- **Questions and the Walkie Talkie are built**, and the others come with what they show.
+- **The Hotline and the Walkie Talkie are built**, and the others come with what they show.
 - **The main screen draws none of them**, and the list has no rows for them.
-  Questions and the Briefing are [reached](#reaching-them) by one word above it.
+  The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie.
 - *Assumed*: **a place follows the [switch of factories](#the-switch-of-factories)** where it is about a factory: the Komrades, the board and the safehouses.
 - **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter), the workspaces to look at.
-  What waits for an answer is one: Questions.
+  What waits for an answer is one: the Hotline.
 
 ### The safehouses in a list
 
@@ -650,7 +650,7 @@ The place is built, and the tab is not yet.
 | `Unread` | The safehouses with a message to me that I did not read, and those that wait for me though I read them. The place opens on it. |
 | `All` | Every one: of mine the 50 newest, next to those with something left to do. A tab opens on it, because the mail between its sessions is never unread for me. |
 
-- **What waits for my answer has no filter**, because [Questions](#the-screen-of-the-questions) is that list.
+- **What waits for my answer has no filter**, because the [Hotline](#the-screen-of-the-questions) is that list.
 - **What is left for me comes first**, and the newest first among those, and among the others.
 - **The one that I am at stays where it is once I read it**, until I go to another one.
   Opening the search or choosing the same filter again is not going to another one.
@@ -772,17 +772,17 @@ Under the messages is one field with its button, and it is always there.
 
 ## Questions and the Briefing
 
-What agents ask me is on one screen, `Questions`, and one by one in the Briefing.
+What agents ask me is on one screen, `Hotline`, and one by one in the Briefing.
 Both show the same questions.
 
 | Screen | For |
 |---|---|
-| **Questions** | All of them: what is open and what I decided at the left, and the question that I am at next to it. |
+| **Hotline** | All of them: what is open and what I decided at the left, and the question that I am at next to it. |
 | **The Briefing** | One question fills the window, and after my answer the next one does. |
 
 An older design of both is [`hotline-and-briefing.html`](../hotline-and-briefing.html).
 Where it differs from this section, this section holds: the Hotline had its answers on its rows, and Tom found that too busy.
-Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) and [the Briefing](#the-briefing) with [the keys that answer](#the-keys-that-answer), over [what the daemon says](questions.md): the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
+Built are the word [`Hotline`](#reaching-them) with its number, and [its screen](#the-screen-of-the-questions) and [the Briefing](#the-briefing) with [the keys that answer](#the-keys-that-answer), over [what the daemon says](questions.md): the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
 
 Both hold every question that an agent asks me and waits with, every plan that waits for a yes, every command to allow, and whatever else a session waits for in its terminal.
 A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-and-its-answer) is answered in its safehouse.
@@ -794,14 +794,14 @@ A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-an
   The Briefing has no word there, because it is one key further.
 - **`Hotline` is no view of the list**, as the two words before it are.
   Its number counts what is open, one by one, where that of `Inbox` counts cards.
-- **`G` `H` goes to Questions and `G` `B` to the Briefing**, and the same keys go back.
+- **`G` `H` goes to the Hotline and `G` `B` to the Briefing**, and the same keys go back.
   From the Briefing `G` `H` goes to the list, and from there nothing goes back into the Briefing.
   The palette has both.
 - **From a session it is `⌘L` first**, or the palette, because a session has every key without `⌘`.
   Whether one key brings a question over everything is [open](../open-questions.md#one-question-over-everything).
 - **`B` goes from one to the other**, at the same question and with the words that I typed.
   Each has the way to the other at its top.
-- **`esc` goes back to where I came from**: from the Briefing to Questions or to the workspace, whichever it was.
+- **`esc` goes back to where I came from**: from the Briefing to the Hotline or to the workspace, whichever it was.
 - **A click on "waits for you" on a card opens that question in the Briefing.**
   The [card for the mail of no workspace](#the-inbox-is-a-filter) opens my mail.
 - **Both show what waits for me in every factory**, whatever the [switch](#the-switch-of-factories) says.
@@ -816,6 +816,9 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   *Open*: Tom wants it as a table later, with columns and groups.
 - **`Open` has what waits for me, with its number, and `Decided` what is over.**
   `A` goes to the other one, and back to the question that I was at.
+- **The number is the one of the menu bar**, less what I answered in this window and the daemon has not said yet.
+  What I left for later is open still and counts, so when it has no row, a quiet last line says "1 for later".
+  A click or `⏎` on it brings those back.
 - **`Decided` has the newest first, under its day**, and only questions: no permission, no plan and nothing that wants me to act.
   What I chose is marked, what I wrote is in a box, and the rest is faint.
   One that its agent did not wait for says that it went on, and with what.
@@ -838,6 +841,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   A second `⏎` within a second of the one that went back does nothing, because the keys may be in a session again.
 - **It says so only when that is known.**
   A daemon that serves no questions says nothing of them.
+  While something is for later, the last page says that in place of the silence, and `⏎` brings it back.
 
 ### What is answered in its terminal
 
@@ -905,7 +909,10 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
   In the list the one that I answered stays in its row.
 - **A question of several parts shows one part at a time**, and goes on to the next one that has nothing yet.
   It is sent as a whole, once each part has an answer.
-  `⌘Z` goes one part back there, and `D`, `P` and `0` are for a question of one part.
+  `⌘Z` goes [one part back](#taking-an-answer-back) there, and `D`, `P` and `0` are for a question of one part.
+- **The field keeps the keys and my words until `esc`**, or until I go elsewhere, whatever becomes of its question.
+  When the question ended, it says how, and that nothing is sent any more, and `⏎` sends nothing.
+  Otherwise the rest of my sentence would be commands, and could land in the terminal of an agent.
 - **HQ alone holds what is for later**, in memory, so it is back when HQ starts again.
 - **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
   The number works once the question stood there for one second.
@@ -937,6 +944,9 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **A question that is over stays on its row** until I leave, says that it waits no more, and takes no answer.
 - **When that happens to the question I am at, keys do nothing for 0.7 seconds**, so a key that was on its way does not land on something else.
 - **An answer that did not leave yet is dropped then**: the first answer that reaches its agent counts, wherever it was given.
+  A [toast](#toasts) says which one that is, when it is known.
+- **A question is over only when the daemon says so.**
+  One that is missing from its list, as after it started again, keeps my answer until it is there again.
 
 ### Taking an answer back
 
@@ -950,15 +960,16 @@ Both screens are two views of one state: an answer on one is there on the other.
   It has "Undo" and "Send all the same".
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
-- **`⌘Z` takes back the last thing that I answered, and pressed again the one before.**
+- **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
   I am at its question again then, with what I wrote.
-  Once the last one left it takes back nothing older, and a [toast](#toasts) says so.
+  Once the last one left it takes back nothing older, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
+  From outside the two screens the key is for this until 5 seconds after an answer left.
 - **After that it can be changed, and not taken back.**
   "Change" opens the question again, and what I say now is sent as a second answer that says which one it takes the place of.
   `esc` leaves the first as it was, and the same answer again sends nothing.
 - **What cannot be turned round cannot be changed**: a release that I agreed to, or a command that I allowed.
 - **Quitting HQ within the 8 seconds sends nothing**, and the question still waits.
-- **An answer that could not be sent is sent again as it is**, because it may have arrived.
+- **An answer that could not be sent is sent again as it is**, because it may have arrived, and only while the daemon says that its question is open and has no answer.
   A question takes one answer, so the daemon that has it already says with what, and the same one counts as sent.
 - **What I answered and nobody took waits for me again**, in the terminal of its agent, because [its hook is silent](questions.md#the-states).
   One that the daemon does not know my answer to, as after a restart, can be answered again.
@@ -1883,7 +1894,7 @@ Decided:
 - A switch at the top of the sidebar chooses one factory or all of them, and the list, the inbox and the search follow it.
 - The list is headings and cards: one heading for each project and folder, each with a "+", and a card for each workspace.
 - `Inbox` is a filter on the list, and no screen.
-- What waits for my answer has two screens: Questions, a list with the question that I am at, and the Briefing, one question at a time.
+- What waits for my answer has two screens: the Hotline, a list with the question that I am at, and the Briefing, one question at a time.
   The word `Hotline` next to `Inbox` leads to both.
 - Machines are hidden in the sidebar unless I group by them, and appear where they are the subject.
 - HQ has the terminals of my sessions, so I work in one with no terminal window of its own.

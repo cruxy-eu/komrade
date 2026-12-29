@@ -305,15 +305,21 @@ fn no_question(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
                     (Terminals::Known, true) => words::NOTHING_WAITS,
                     (Terminals::Known, false) => words::NOTHING_MORE_WAITS,
                 };
-                silence(view.came, under, theme, run)
+                silence(view, under, theme, run)
             }
         },
     }
 }
 
 /// That nothing is open any more, with the way back, or how many came since.
-fn silence(came: usize, waits: &str, theme: &Theme, run: &Run) -> Div {
+fn silence(view: &QuestionsView, waits: &str, theme: &Theme, run: &Run) -> Div {
+    let came = view.came;
     let (title, under, button) = match came {
+        _ if view.is_at_later => (
+            words::for_later(view.later),
+            words::LATER_WAITS,
+            words::BRING_BACK,
+        ),
         0 => (words::SILENCE.to_owned(), waits, words::GO_BACK),
         _ => (words::came(came), "", words::show(came)),
     };

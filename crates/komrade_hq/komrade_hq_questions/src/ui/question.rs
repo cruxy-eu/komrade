@@ -41,7 +41,8 @@ pub(super) fn question(
     run: &Run,
 ) -> Div {
     let has_room = width >= WIDTH + GAP + FACTS_WIDTH + 2. * MARGIN;
-    let is_over = row.is == RowIs::Left;
+    let is_typed_on = answering.is_some() && !row.takes_an_answer();
+    let is_over = row.is == RowIs::Left && !is_typed_on;
     let given = given_of(row);
     let several = row.question.parts().len() > 1;
     let asked = div()
@@ -54,7 +55,7 @@ pub(super) fn question(
         })
         .child(who_asks(row, around, theme))
         .map(|it| match &row.question.asked {
-            Asked::Choice { parts } if row.takes_an_answer() => {
+            Asked::Choice { parts } if row.takes_an_answer() || is_typed_on => {
                 it.child(to_answer(row, parts, answering, theme, run))
             }
             Asked::Choice { parts } => it.children(parts.iter().enumerate().map(|(at, part)| {
@@ -76,7 +77,10 @@ pub(super) fn question(
                 })),
             Asked::SomethingElse => it.child(heading(words::title(&row.question), theme)),
         })
-        .children(how_it_stands(row, around, theme, run));
+        .children(how_it_stands(row, around, theme, run))
+        .children(
+            is_typed_on.then(|| div().text_color(theme.orange).child(words::NOTHING_IS_SENT)),
+        );
     let facts = facts(row, around, theme, run);
     div()
         .w_full()
@@ -270,7 +274,7 @@ fn to_answer(
         .flex_col()
         .children(steps.map(|it| it.mb(px(12.))))
         .child(part_of(part, false, None, began, theme, run))
-        .child(
+        .children(row.takes_an_answer().then(|| {
             div()
                 .mt(px(12.))
                 .flex()
@@ -280,8 +284,8 @@ fn to_answer(
                 .children(you_decide)
                 .children(explain)
                 .child(later)
-                .children(none),
-        )
+                .children(none)
+        }))
         .child(
             div()
                 .mt(px(9.))
@@ -542,7 +546,7 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
                 })),
         ),
         RowIs::Open { .. } => None,
-        RowIs::Left => Some(quiet(words::LEFT.to_owned())),
+        RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
         RowIs::Decided(ended) => match &ended.how {
             How::WentOn { with } => Some(quiet(words::went_on(with.as_ref())).italic()),
             How::AnsweredInItsTerminal { given: None } => {

@@ -20,6 +20,9 @@ const LATE: TimeDelta = TimeDelta::seconds(2);
 /// When an answer that may have been sent goes out again.
 const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
 
+/// For how long it is said that an answer left, to whoever wants to take it back.
+pub const TOO_LATE_FOR: TimeDelta = TimeDelta::seconds(5);
+
 /// How long a question stays away that I left for later.
 pub const LATER_IS: TimeDelta = TimeDelta::hours(1);
 
@@ -33,6 +36,8 @@ pub enum AnswerCommand {
     },
     /// Ask me again after [`LATER_IS`]. Its agent is told nothing.
     Later { question: QuestionId },
+    /// Have all of those back that I left for later.
+    BringBackTheLater,
     /// Send what is held for `question` now.
     SendAllTheSame { question: QuestionId },
     /// Take back what is held for `question`, or have it back that was for later.
@@ -45,10 +50,8 @@ pub enum AnswerCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswersInput {
     Command(AnswerCommand),
-    /// These are all the questions that wait now.
-    Waits(BTreeSet<QuestionId>),
-    /// The daemon said something of the questions, and which of them wait was taken in before.
-    Heard,
+    /// The daemon said something of the questions, and this is all that it says now.
+    Heard(Known),
     /// Nobody says which questions wait, until it is heard again.
     Away,
     /// What came of an [`AnswersEvent::Answer`].
@@ -60,14 +63,29 @@ pub enum AnswersInput {
     TimePassed,
 }
 
+/// What the daemon says of the questions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Those that nobody answered yet.
+    pub waits: BTreeSet<QuestionId>,
+    /// Those that are answered and not over, with what.
+    pub answered: BTreeMap<QuestionId, Vec<PartGiven>>,
+    /// Those that are over, with what they were answered when that is known.
+    pub over: BTreeMap<QuestionId, Option<Vec<PartGiven>>>,
+}
+
 /// What came of sending an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerOutcome {
     Sent,
     /// The question was over already, with an answer from here. An earlier try may have been that one.
     Over,
-    /// It ended with something else, or has another answer.
-    EndedOtherwise,
+    /// It ended without this one, or has another answer, which counts.
+    EndedOtherwise {
+        counts: Option<Vec<PartGiven>>,
+    },
+    /// The daemon does not know the question, as one that started again a moment ago. Its agent asks it again.
+    NotThere,
     /// The daemon says why it does not take it.
     Refused {
         reason: String,
@@ -94,9 +112,17 @@ impl AnswerOutcome {
             AnswerError::Over {
                 how: How::Answered, ..
             } => Self::Over,
-            AnswerError::Answered { .. }
-            | AnswerError::Over { .. }
-            | AnswerError::NoSuchQuestion { .. } => Self::EndedOtherwise,
+            AnswerError::Answered { given, .. } => Self::EndedOtherwise {
+                counts: Some(given.clone()),
+            },
+            AnswerError::Over {
+                how: How::InItsTerminal { given },
+                ..
+            } => Self::EndedOtherwise {
+                counts: given.clone(),
+            },
+            AnswerError::Over { .. } => Self::EndedOtherwise { counts: None },
+            AnswerError::NoSuchQuestion { .. } => Self::NotThere,
             AnswerError::InItsTerminal { .. } => Self::Refused {
                 reason: "It can be answered in its terminal alone now.".to_owned(),
             },
@@ -141,15 +167,16 @@ pub enum AnswersEvent {
         question: QuestionId,
         reason: String,
     },
-    /// It was not sent, because its question does not wait any more.
+    /// It was not sent, because its question does not wait any more. This is what counts, when that is known.
     Dropped {
         question: QuestionId,
         given: Vec<PartGiven>,
+        counts: Option<Vec<PartGiven>>,
     },
     TookBack {
         question: QuestionId,
     },
-    /// The last one is not held any more. Nothing was taken back.
+    /// It is not held any more. Nothing was taken back.
     TooLate {
         question: QuestionId,
     },
@@ -197,6 +224,7 @@ pub enum AnswerIs {
 pub struct MyAnswers {
     all: Arc<BTreeMap<QuestionId, MyAnswer>>,
     last: Option<QuestionId>,
+    just_left: bool,
 }
 
 impl MyAnswers {
@@ -208,6 +236,11 @@ impl MyAnswers {
     pub fn last(&self) -> Option<&QuestionId> {
         self.last.as_ref()
     }
+
+    /// Whether one left a moment ago, which a key that takes back has to say.
+    pub fn has_just_left(&self) -> bool {
+        self.just_left
+    }
 }
 
 /// The state of what I answered in one window.
@@ -218,8 +251,10 @@ pub struct Answers {
     leaves_at: BTreeMap<QuestionId, Timestamp>,
     /// When each that may be sent goes out again.
     again_at: BTreeMap<QuestionId, Timestamp>,
-    waits: BTreeSet<QuestionId>,
+    known: Known,
     daemon: Daemon,
+    /// Until when one that left has just left.
+    just_left_until: Option<Timestamp>,
     /// Those that I answered, the last one at the end. Nothing older than one that left is among them.
     order: Vec<QuestionId>,
     /// When what is said of one that is held changes, or it leaves.
@@ -233,6 +268,7 @@ impl Answers {
         MyAnswers {
             all: Arc::clone(&self.all),
             last: last.filter(is_there).cloned(),
+            just_left: self.just_left_until.is_some(),
         }
     }
 
@@ -245,23 +281,25 @@ impl Answers {
             | AnswerIs::Sent
             | AnswerIs::Dropped => None,
         });
-        let again = self.again_at.values().copied();
-        later.chain(again).chain(self.counts_at).min()
+        let again = self.again_at.iter().filter(|(id, _)| self.can_go_again(id));
+        let again = again.map(|(_, at)| *at);
+        let sooner = self.counts_at.into_iter().chain(self.just_left_until);
+        later.chain(again).chain(sooner).min()
     }
 
     pub fn handle(&mut self, input: AnswersInput, now: Timestamp) -> Vec<AnswersEvent> {
         let before = self.all();
+        // The clock may have been set back.
+        self.just_left_until
+            .take_if(|it| *it <= now || *it > now + TOO_LATE_FOR);
         let mut events: Vec<_> = match input {
             AnswersInput::Command(command) => self.command(command, now).into_iter().collect(),
-            AnswersInput::Waits(waits) => {
-                self.asks_again(&waits);
-                self.waits = waits;
-                Vec::new()
-            }
-            AnswersInput::Heard => {
+            AnswersInput::Heard(known) => {
+                self.asks_again(&known.waits);
+                self.known = known;
                 self.daemon = Daemon::Live { heard_at: now };
                 self.again_at.values_mut().for_each(|it| *it = now);
-                Vec::new()
+                self.hears_of_mine()
             }
             AnswersInput::Away => {
                 self.daemon = Daemon::Away;
@@ -299,9 +337,21 @@ impl Answers {
             }
             AnswerCommand::SendAllTheSame { question } => {
                 self.leaves_at.get(&question)?;
-                return self.leaves(question);
+                return self.leaves(question, now);
             }
-            AnswerCommand::TakeBack { question } => return self.takes_back(question),
+            AnswerCommand::BringBackTheLater => {
+                let all = self.all.iter();
+                let later = all.filter(|(_, it)| matches!(it.is, AnswerIs::Later { .. }));
+                let later: Vec<_> = later.map(|(id, _)| id.clone()).collect();
+                later.iter().for_each(|it| self.forgets(it));
+            }
+            AnswerCommand::TakeBack { question } => {
+                let is_gone = self.all.get(&question).is_some_and(has_left);
+                let too_late = AnswersEvent::TooLate {
+                    question: question.clone(),
+                };
+                return self.takes_back(question).or(is_gone.then_some(too_late));
+            }
             AnswerCommand::TakeBackTheLast => {
                 let question = self.order.last()?.clone();
                 let too_late = AnswersEvent::TooLate {
@@ -321,6 +371,39 @@ impl Answers {
         };
         let again: Vec<_> = waits.iter().filter(|it| is_done(it)).cloned().collect();
         again.iter().for_each(|it| self.forgets(it));
+    }
+
+    /// Takes in what the daemon has of those that I answered. What is missing in it says nothing: a daemon that started a
+    /// moment ago does not have each question yet.
+    fn hears_of_mine(&mut self) -> Vec<AnswersEvent> {
+        let mut events = Vec::new();
+        for (question, answer) in Arc::clone(&self.all).iter() {
+            let is_on_its_way = match answer.is {
+                AnswerIs::Held(_) | AnswerIs::MayBeSent { .. } => false,
+                AnswerIs::OnItsWay => true,
+                AnswerIs::Sent | AnswerIs::Dropped | AnswerIs::Later { .. } => continue,
+            };
+            let answered = self.known.answered.get(question).cloned().map(Some);
+            let Some(counts) = answered.or_else(|| self.known.over.get(question).cloned()) else {
+                continue;
+            };
+            if counts
+                .as_ref()
+                .is_some_and(|it| is_the_same(&answer.given, it))
+            {
+                self.is_not_held_any_more(question);
+                self.again_at.remove(question);
+                self.becomes(question, AnswerIs::Sent);
+            } else if !is_on_its_way {
+                events.extend(self.drops(question.clone(), counts));
+            }
+        }
+        events
+    }
+
+    /// Whether one that may be sent can go out again. It would take the place of a newer answer otherwise.
+    fn can_go_again(&self, question: &QuestionId) -> bool {
+        matches!(self.daemon, Daemon::Live { .. }) && self.known.waits.contains(question)
     }
 
     fn is_closed(&self, question: &QuestionId) -> bool {
@@ -363,18 +446,30 @@ impl Answers {
         }
     }
 
-    fn leaves(&mut self, question: QuestionId) -> Option<AnswersEvent> {
+    fn leaves(&mut self, question: QuestionId, now: Timestamp) -> Option<AnswersEvent> {
+        self.just_left_until = Some(now + TOO_LATE_FOR);
         self.is_not_held_any_more(&question);
         self.becomes(&question, AnswerIs::OnItsWay);
         let given = self.all.get(&question)?.given.clone();
         Some(AnswersEvent::Answer { question, given })
     }
 
-    fn drops(&mut self, question: QuestionId) -> Option<AnswersEvent> {
-        self.is_not_held_any_more(&question);
+    fn drops(
+        &mut self,
+        question: QuestionId,
+        counts: Option<Vec<PartGiven>>,
+    ) -> Option<AnswersEvent> {
+        self.leaves_at.remove(&question);
+        self.again_at.remove(&question);
+        // It did not reach its agent, so what I answered before it can be taken back still.
+        self.order.retain(|it| *it != question);
         self.becomes(&question, AnswerIs::Dropped);
         let given = self.all.get(&question)?.given.clone();
-        Some(AnswersEvent::Dropped { question, given })
+        Some(AnswersEvent::Dropped {
+            question,
+            given,
+            counts,
+        })
     }
 
     /// An outcome of one that is known to be done says nothing.
@@ -402,7 +497,18 @@ impl Answers {
                 self.becomes(&question, AnswerIs::Sent);
                 None
             }
-            AnswerOutcome::Over | AnswerOutcome::EndedOtherwise => self.drops(question),
+            AnswerOutcome::Over => {
+                let counts = self.known.over.get(&question).cloned().flatten();
+                self.drops(question, counts)
+            }
+            AnswerOutcome::EndedOtherwise { counts } => self.drops(question, counts),
+            // It leaves again once the question is on the list, which it may still be as nobody said otherwise yet.
+            AnswerOutcome::NotThere => {
+                self.known.waits.remove(&question);
+                self.becomes(&question, AnswerIs::Held(Holds::NotKnown));
+                self.leaves_at.insert(question, now);
+                None
+            }
             // Only the daemon knows what became of an earlier try.
             AnswerOutcome::NotAsked { .. } if may_be_sent => {
                 self.again_at.insert(question, now + ASKS_AGAIN_AFTER);
@@ -421,7 +527,8 @@ impl Answers {
     }
 
     fn sends_again(&mut self, now: Timestamp) -> Vec<AnswersEvent> {
-        let due = self.again_at.iter().filter(|(_, at)| **at <= now);
+        let due = self.again_at.iter();
+        let due = due.filter(|(id, at)| **at <= now && self.can_go_again(id));
         let due: Vec<_> = due.map(|(question, _)| question.clone()).collect();
         let again = due.into_iter().filter_map(|question| {
             self.again_at.remove(&question);
@@ -473,9 +580,6 @@ impl Answers {
             Daemon::Away => None,
             Daemon::Live { heard_at } => Some(heard_at),
         };
-        if is_heard.is_some() && !self.waits.contains(&question) {
-            return self.drops(question);
-        }
         // The clock was set back.
         let leaves_at = leaves_at.min(now + LEAVES_AFTER);
         self.leaves_at.insert(question.clone(), leaves_at);
@@ -487,9 +591,11 @@ impl Answers {
         } else {
             match is_heard {
                 None => Holds::NotHeard,
+                // It may be a daemon that started again, and does not have it yet.
+                Some(_) if !self.known.waits.contains(&question) => Holds::NotKnown,
                 // When it is later still, the machine slept.
                 Some(heard_at) if now <= leaves_at + LATE || heard_at >= leaves_at => {
-                    return self.leaves(question);
+                    return self.leaves(question, now);
                 }
                 Some(_) => Holds::NotKnown,
             }
@@ -525,6 +631,14 @@ impl Daemon {
 /// The most whole seconds that are less than `left`, which is more than none.
 fn whole_seconds_below(left: TimeDelta) -> TimeDelta {
     TimeDelta::seconds((left.num_milliseconds() - 1).max(0) / 1000)
+}
+
+/// Whether its agent has it, or may have it.
+fn has_left(answer: &MyAnswer) -> bool {
+    match answer.is {
+        AnswerIs::OnItsWay | AnswerIs::MayBeSent { .. } | AnswerIs::Sent => true,
+        AnswerIs::Held(_) | AnswerIs::Later { .. } | AnswerIs::Dropped => false,
+    }
 }
 
 fn can_be_taken_back(answer: &MyAnswer) -> bool {
@@ -567,9 +681,25 @@ mod tests {
 
     fn waits(answers: &mut Answers, names: &[&str], now: i64) -> Vec<AnswersEvent> {
         let waits = names.iter().map(|it| id(it)).collect();
-        let mut events = answers.handle(AnswersInput::Waits(waits), at(now));
-        events.extend(answers.handle(AnswersInput::Heard, at(now)));
-        without_changes(events)
+        let known = Known {
+            waits,
+            ..Known::default()
+        };
+        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+    }
+
+    /// The daemon says that `name` is over, and with what it was answered.
+    fn ends(
+        answers: &mut Answers,
+        name: &str,
+        counts: Option<Vec<PartGiven>>,
+        now: i64,
+    ) -> Vec<AnswersEvent> {
+        let known = Known {
+            over: BTreeMap::from([(id(name), counts)]),
+            ..Known::default()
+        };
+        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
     }
 
     fn does(answers: &mut Answers, command: AnswerCommand, now: i64) -> Vec<AnswersEvent> {
@@ -629,6 +759,10 @@ mod tests {
         assert_eq!(passes(&mut answers, 9), []);
         assert_eq!(comes(&mut answers, "a", AnswerOutcome::Sent, 9), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
+        assert!(answers.all().has_just_left());
+        assert_eq!(answers.wakes_at(), Some(at(8) + TOO_LATE_FOR));
+        passes(&mut answers, 13);
+        assert!(!answers.all().has_just_left());
         assert_eq!(answers.wakes_at(), None);
     }
 
@@ -700,10 +834,70 @@ mod tests {
         let dropped = AnswersEvent::Dropped {
             question: id("a"),
             given: says("Go on"),
+            counts: Some(says("Stop")),
         };
-        assert_eq!(waits(&mut answers, &["b"], 3), [dropped]);
+        assert_eq!(ends(&mut answers, "a", Some(says("Stop")), 3), [dropped]);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Dropped));
         assert_eq!(passes(&mut answers, 20), []);
+    }
+
+    #[test]
+    fn a_daemon_that_started_again_drops_no_answer_and_gets_it_once_the_question_is_back() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        assert_eq!(waits(&mut answers, &[], 3), [], "it has none yet");
+        assert_eq!(passes(&mut answers, 8), []);
+        assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotKnown)));
+        assert_eq!(waits(&mut answers, &["a"], 12), [sends("a")]);
+
+        // It was on its way as the daemon stopped.
+        assert_eq!(comes(&mut answers, "a", AnswerOutcome::NotThere, 13), []);
+        assert_eq!(passes(&mut answers, 14), [], "nothing says that it is back");
+        assert_eq!(waits(&mut answers, &["a"], 15), [sends("a")]);
+    }
+
+    #[test]
+    fn one_that_may_be_sent_goes_out_again_only_while_its_question_has_no_answer() {
+        let may_be_sent = || {
+            let mut answers = answers();
+            gives(&mut answers, "a", 0);
+            passes(&mut answers, 8);
+            let reason = "nothing came".to_owned();
+            comes(&mut answers, "a", AnswerOutcome::NotKnown { reason }, 9);
+            answers
+        };
+        let answered = |words| {
+            let answered = BTreeMap::from([(id("a"), says(words))]);
+            AnswersInput::Heard(Known {
+                answered,
+                ..Known::default()
+            })
+        };
+        let mut answers = may_be_sent();
+        let events = without_changes(answers.handle(answered("Stop"), at(10)));
+        assert!(matches!(events[..], [AnswersEvent::Dropped { .. }]));
+        assert_eq!(passes(&mut answers, 30), []);
+
+        let mut answers = may_be_sent();
+        let events = without_changes(answers.handle(answered("Go on"), at(10)));
+        assert_eq!(events, []);
+        assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
+
+        let mut answers = may_be_sent();
+        assert_eq!(waits(&mut answers, &[], 10), []);
+        assert_eq!(passes(&mut answers, 30), []);
+        assert!(answers.wakes_at().is_none(), "it waits for the daemon");
+        assert_eq!(waits(&mut answers, &["a"], 40), [sends("a")]);
+    }
+
+    #[test]
+    fn undo_on_one_that_left_says_so_wherever_i_press_it() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        passes(&mut answers, 8);
+        let question = id("a");
+        let events = does(&mut answers, AnswerCommand::TakeBack { question }, 9);
+        assert_eq!(events, [AnswersEvent::TooLate { question: id("a") }]);
     }
 
     #[test]
@@ -748,11 +942,16 @@ mod tests {
             reason: "nothing came".to_owned(),
         };
         comes(&mut answers, "a", not_known(), 9);
+        assert_eq!(
+            passes(&mut answers, 13),
+            [],
+            "it has not just left any more"
+        );
         let again_at = at(9) + ASKS_AGAIN_AFTER;
         assert_eq!(answers.wakes_at(), Some(again_at));
         assert_eq!(passes(&mut answers, 19), [sends("a")]);
         comes(&mut answers, "a", not_known(), 20);
-        assert_eq!(waits(&mut answers, &["b"], 21), [sends("a")], "it is heard");
+        assert_eq!(waits(&mut answers, &["a"], 21), [sends("a")], "it is heard");
         // The first try is what ended it.
         assert_eq!(comes(&mut answers, "a", AnswerOutcome::Over, 22), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
@@ -793,7 +992,8 @@ mod tests {
         passes(&mut answers, 8);
         let reason = "nothing came".to_owned();
         comes(&mut answers, "a", AnswerOutcome::NotKnown { reason }, 9);
-        let events = comes(&mut answers, "a", AnswerOutcome::EndedOtherwise, 20);
+        let otherwise = AnswerOutcome::EndedOtherwise { counts: None };
+        let events = comes(&mut answers, "a", otherwise, 20);
         assert!(matches!(events[..], [AnswersEvent::Dropped { .. }]));
     }
 
@@ -806,11 +1006,12 @@ mod tests {
         };
         let over = |how| AnswerError::Over { id: id("a"), how };
         assert_eq!(of(answered(" Go  on ")), AnswerOutcome::Sent);
-        assert_eq!(of(answered("Stop")), AnswerOutcome::EndedOtherwise);
+        let otherwise = |counts| AnswerOutcome::EndedOtherwise { counts };
+        assert_eq!(of(answered("Stop")), otherwise(Some(says("Stop"))));
         assert_eq!(of(over(How::Answered)), AnswerOutcome::Over);
-        assert_eq!(of(over(How::WentOn)), AnswerOutcome::EndedOtherwise);
+        assert_eq!(of(over(How::WentOn)), otherwise(None));
         let unknown = AnswerError::NoSuchQuestion { id: id("a") };
-        assert_eq!(of(unknown), AnswerOutcome::EndedOtherwise);
+        assert_eq!(of(unknown), AnswerOutcome::NotThere);
         let in_its_terminal = AnswerError::InItsTerminal { id: id("a") };
         assert!(matches!(of(in_its_terminal), AnswerOutcome::Refused { .. }));
     }

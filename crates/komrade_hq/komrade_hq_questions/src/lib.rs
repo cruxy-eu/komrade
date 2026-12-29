@@ -34,7 +34,7 @@ mod wheel;
 pub mod words;
 mod writing;
 
-pub use answers::{AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, MyAnswer};
+pub use answers::{AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, MyAnswer, TOO_LATE_FOR};
 pub use commands::COMMANDS;
 pub use komrade_kernel::QuestionId;
 pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};

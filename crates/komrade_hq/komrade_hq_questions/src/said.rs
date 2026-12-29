@@ -5,10 +5,10 @@
 
 use komrade_control_api::StreamMessage;
 use komrade_questions_api as api;
+use komrade_questions_api::PartGiven;
 
 use crate::question::{
-    Advice, AnsweredWhere, Asked, Asker, Choice, Facts, ItemId, OpenQuestion, Part, Pick, Question,
-    Sent, Standing,
+    Advice, AnsweredWhere, Asked, Asker, Facts, ItemId, OpenQuestion, Part, Question, Standing,
 };
 use crate::words;
 
@@ -22,6 +22,17 @@ pub(crate) fn open(all: &api::OpenQuestions) -> Vec<OpenQuestion> {
     questions.chain(in_terminals).collect()
 }
 
+/// What was answered to a question that is over, when that is known.
+pub(crate) fn counts(over: &api::Over) -> Option<Vec<PartGiven>> {
+    let sent = || over.sent.as_ref().map(|it| it.given.clone());
+    match &over.how {
+        api::How::InItsTerminal { given } => given.clone(),
+        api::How::WentOn => None,
+        // The daemon has what I sent, whatever its agent did with it.
+        api::How::Answered | api::How::NotKnown | api::How::AskerGone | api::How::Unknown => sent(),
+    }
+}
+
 impl From<&api::OpenQuestion> for OpenQuestion {
     fn from(open: &api::OpenQuestion) -> Self {
         Self {
@@ -30,14 +41,9 @@ impl From<&api::OpenQuestion> for OpenQuestion {
             standing: Standing::StandsStill {
                 since: open.question.asked_at,
             },
-            answered: match open.answered {
-                api::AnsweredWhere::Here => AnsweredWhere::Here,
-                api::AnsweredWhere::InItsTerminal => AnsweredWhere::InItsTerminal,
-            },
-            sent: open.sent.as_ref().map(|it| Sent {
-                given: it.given.clone(),
-                at: it.at,
-            }),
+            answered: open.answered,
+            sent: open.sent.clone(),
+            waits_for_me: open.waits_for_me(),
         }
     }
 }
@@ -69,6 +75,7 @@ impl From<&api::InTerminal> for OpenQuestion {
             standing: Standing::StandsStill { since: waits.since },
             answered: AnsweredWhere::InItsTerminal,
             sent: None,
+            waits_for_me: true,
         }
     }
 }
@@ -115,20 +122,13 @@ fn advice(it: &api::Advice) -> Option<Advice> {
 
 impl From<&api::Part> for Part {
     fn from(part: &api::Part) -> Self {
-        let choices = part.choices.iter().map(|it| Choice {
-            answer: it.answer.clone(),
-            leads_to: it.leads_to.clone(),
-        });
         Self {
             title: part.title.clone(),
             text: part.text.clone(),
             more: None,
-            choices: choices.collect(),
+            choices: part.choices.clone(),
             advice: part.advice.as_ref().and_then(advice),
-            pick: match part.pick {
-                api::Pick::One => Pick::One,
-                api::Pick::Several => Pick::Several,
-            },
+            pick: part.pick,
             is_cut: part.is_cut,
         }
     }

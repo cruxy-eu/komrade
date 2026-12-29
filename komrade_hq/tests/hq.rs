@@ -2638,6 +2638,27 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
     assert!(is_sent(&hq.handle(says_open(&["a"]), later)));
 }
 
+/// The same, of which `over` ended without an answer.
+fn says_over(ids: &[&str], over: &str) -> Input {
+    let mut said = says_open(ids);
+    let ended = says_open(&[over]);
+    let (
+        Input::QuestionsSaid(StreamMessage::Snapshot(said_now)),
+        Input::QuestionsSaid(StreamMessage::Snapshot(ended)),
+    ) = (&mut said, ended)
+    else {
+        panic!("both are snapshots")
+    };
+    let ended = ended.state.questions.into_iter().map(|it| api::Over {
+        question: it.question,
+        sent: None,
+        how: api::How::WentOn,
+        at: noon(),
+    });
+    said_now.state.over.extend(ended);
+    said
+}
+
 #[test]
 fn an_answer_whose_question_is_over_when_the_daemon_is_back_is_not_sent() {
     let made_up = &mut fixtures::MadeUp::default();
@@ -2648,7 +2669,7 @@ fn an_answer_whose_question_is_over_when_the_daemon_is_back_is_not_sent() {
     keys(&mut hq, &["1"], noon(), made_up);
     hq.handle(Input::QuestionsEnded, noon());
 
-    let effects = hq.handle(says_open(&["b"]), noon() + LEAVES_AFTER);
+    let effects = hq.handle(says_over(&["b"], "a"), noon() + LEAVES_AFTER);
     assert!(!effects.iter().any(|it| matches!(it, Effect::Answer { .. })));
     let toasts = hq.view().toasts;
     assert!(
@@ -2656,6 +2677,33 @@ fn an_answer_whose_question_is_over_when_the_daemon_is_back_is_not_sent() {
             .iter()
             .any(|it| it.toast.title == "Your answer was not sent")
     );
+}
+
+#[test]
+fn what_i_type_goes_to_no_terminal_and_to_no_other_question_when_mine_ends() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(says_open(&["a", "b"]), morning());
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["m"], noon(), made_up);
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+
+    hq.handle(says_over(&["b"], "a"), noon());
+    let later = noon() + TimeDelta::seconds(5);
+    for key in ["t", "j", "k", "d", "1", "l", "enter"] {
+        if let Pressed::Runs(command) = hq.key(key, later) {
+            let effects = hq.handle(Input::Command(command), later);
+            assert_eq!(effects, [], "{key}");
+        }
+        assert_eq!(hq.focus(), Focus::TextInPlace, "{key}");
+    }
+    let questions = hq.view().questions;
+    assert_eq!(questions.place_of_the_selected(), Some(0));
+    assert!(questions.rows.iter().all(|it| it.mine.is_none()));
+
+    keys(&mut hq, &["escape"], later, made_up);
+    assert_eq!(hq.focus(), Focus::Tab);
 }
 
 #[test]
@@ -2849,11 +2897,17 @@ fn an_answer_that_was_not_sent_says_so_with_what_i_wrote() {
     let words = QuestionText::new("Ask Yuri first");
     let write = Command::Questions(QuestionsCommand::Write(words));
     does(&mut hq, Input::Command(write), made_up);
+    let Some(ItemId::Question(question)) = hq.view().questions.selected.clone() else {
+        panic!("I answer a question")
+    };
     keys(&mut hq, &["enter"], noon(), made_up);
     assert_eq!(hq.focus(), Focus::Tab, "the keys are commands again");
 
-    let none = Input::Questions(QuestionsInput::Open(Vec::new()));
-    hq.handle(none, noon());
+    let outcome = komrade_hq_questions::AnswerOutcome::EndedOtherwise { counts: None };
+    let came = QuestionsInput::Came { question, outcome };
+    let left = noon() + LEAVES_AFTER;
+    hq.handle(Input::TimePassed, left);
+    hq.handle(Input::Questions(came), left);
     let toasts = hq.view().toasts;
     let toast = toasts
         .iter()

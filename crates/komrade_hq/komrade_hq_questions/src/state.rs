@@ -1,6 +1,6 @@
 //! The state of the questions in one window.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
@@ -12,8 +12,8 @@ use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
 use crate::answers::{
-    AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, MyAnswer,
-    MyAnswers,
+    AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, Known,
+    MyAnswer, MyAnswers,
 };
 use crate::motion::{COMES_IN, Motion, Moving, Side};
 use crate::open::{self, OpenRows, Toward};
@@ -108,6 +108,8 @@ pub enum QuestionsCommand {
     Say(Saying),
     /// Ask me again in an hour.
     Later,
+    /// Have those back that I left for later.
+    BringBackTheLater,
     /// Go to this part of the question, from 0.
     GoToPart(usize),
     /// Put the keys in the field.
@@ -150,7 +152,7 @@ pub enum QuestionsEvent {
         question: QuestionId,
         given: Vec<PartGiven>,
     },
-    /// I wanted to take back the last answer, which left already.
+    /// I wanted to take back an answer that left already.
     TooLate {
         question: QuestionId,
     },
@@ -166,9 +168,9 @@ pub enum QuestionsEvent {
 }
 
 /// The questions, as the window shows them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestionsView {
-    /// How many are open.
+    /// How many wait for me, as the daemon counts them, less those that I answered here since.
     pub waits: usize,
     pub filter: Filter,
     /// The rows of the list, from top to bottom.
@@ -176,6 +178,11 @@ pub struct QuestionsView {
     pub selected: Option<ItemId>,
     /// How many came while I was at none, because none was open.
     pub came: usize,
+    /// How many are for later, and how many of those have no row.
+    pub later: usize,
+    pub for_later: usize,
+    /// Whether I am where they can be had back: at their line, or at none because nothing else is open.
+    pub is_at_later: bool,
     /// Whether it is known of every agent if it waits.
     pub terminals: Terminals,
     /// Why nobody can say that nothing is open.
@@ -189,6 +196,29 @@ pub struct QuestionsView {
     pub field: Field,
     /// The question whose answer `⌘Z` takes back.
     pub answered_last: Option<ItemId>,
+}
+
+impl Default for QuestionsView {
+    fn default() -> Self {
+        Self {
+            waits: 0,
+            filter: Filter::Open,
+            rows: Vec::new(),
+            selected: None,
+            came: 0,
+            later: 0,
+            for_later: 0,
+            is_at_later: false,
+            terminals: Terminals::Known,
+            not_known: Some(NotKnown::NotSaidYet),
+            kept: Kept::NotYet,
+            names: Names::default(),
+            motion: Motion::Still,
+            writing: None,
+            field: Field::HasNot,
+            answered_last: None,
+        }
+    }
 }
 
 /// Whether the keys are in the field of the question.
@@ -221,6 +251,8 @@ pub struct RowView {
     pub is: RowIs,
     /// What I answered in this window.
     pub mine: Option<MyAnswer>,
+    /// Why it waits no more, for one that left.
+    pub ended: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +262,7 @@ pub enum RowIs {
         answered: AnsweredWhere,
         /// What I answered, when its agent does not have it yet.
         sent: Option<Sent>,
+        waits_for_me: bool,
     },
     /// It ended while I was there.
     Left,
@@ -244,8 +277,10 @@ impl From<&OpenQuestion> for RowView {
                 standing: open.standing,
                 answered: open.answered_where(),
                 sent: open.sent.clone(),
+                waits_for_me: open.waits_for_me,
             },
             mine: None,
+            ended: None,
         }
     }
 }
@@ -254,13 +289,13 @@ impl RowView {
     /// Whether it waits for my answer.
     pub fn is_open(&self) -> bool {
         match &self.is {
-            // Nobody took what I answered, and it asks in its terminal again.
             RowIs::Open {
-                sent: Some(_),
-                answered: AnsweredWhere::InItsTerminal,
-                ..
-            } => true,
-            RowIs::Open { sent, .. } => sent.is_none() && self.mine.is_none(),
+                sent, waits_for_me, ..
+            } => {
+                // Nobody took what I answered, and it asks in its terminal again.
+                let is_back = |it: &MyAnswer| it.is == AnswerIs::Sent && sent.is_some();
+                *waits_for_me && self.mine.as_ref().is_none_or(is_back)
+            }
             RowIs::Left | RowIs::Decided(_) => false,
         }
     }
@@ -324,6 +359,8 @@ pub struct QuestionsState {
     moving: Moving,
     wheel: Wheel,
     filter: Filter,
+    /// What I did that `⌘Z` takes back, the last one at the end.
+    did: Vec<Did>,
     answers: Answers,
     mine: MyAnswers,
     /// What I have for each question that I did not answer. It is there for as long as the window.
@@ -419,6 +456,18 @@ impl QuestionsState {
             }
             QuestionsInput::Command(command) => match self.command(command, now) {
                 Some(Wants::Event(event)) => events.push(event),
+                Some(Wants::Answer(AnswerCommand::BringBackTheLater)) => {
+                    let first = self.open.rows().len();
+                    let bring = AnswersInput::Command(AnswerCommand::BringBackTheLater);
+                    events.extend(self.tells(bring, now));
+                    self.renew(Listing::GoesOn);
+                    let first = self.open.rows().get(first).map(|it| it.question.id.clone());
+                    match first {
+                        Some(first) => self.open.select(&first),
+                        // Those that I left for later since I came in have their rows still.
+                        None => self.open.go_to_the_next_open(),
+                    }
+                }
                 Some(Wants::Answer(command)) => {
                     events.extend(self.tells(AnswersInput::Command(command), now));
                 }
@@ -482,7 +531,12 @@ impl QuestionsState {
         if is_another {
             self.stands_since = Some(now);
         }
-        let writing = self.selected().filter(|it| it.takes_an_answer());
+        // What I type stays in the field until I leave it, whatever becomes of its question: the rest of a sentence would
+        // be commands otherwise, and could go to a terminal.
+        let is_typing = self.is_typing() && !is_another && self.filter == Filter::Open;
+        let writing = self
+            .selected()
+            .filter(|it| it.takes_an_answer() || is_typing);
         let writing = writing.and_then(|it| self.writing_to(&it.question));
         if is_another || writing.is_none() {
             self.field = Field::HasNot;
@@ -491,14 +545,17 @@ impl QuestionsState {
         self.view.writing = writing;
     }
 
+    fn is_typing(&self) -> bool {
+        self.field == Field::HasTheKeys
+    }
+
     fn writing_to(&self, question: &Question) -> Option<Writing> {
         let ItemId::Question(id) = &question.id else {
             return None;
         };
         let began = self.writing.get(id);
-        // Its parts can be others than they were.
-        let began = began.filter(|it| it.parts.len() == question.parts().len());
-        Some(began.cloned().unwrap_or_else(|| Writing::to(question)))
+        let began = began.map(|it| it.fits(question));
+        Some(began.unwrap_or_else(|| Writing::to(question)))
     }
 
     /// The question `id`, also when it ended while I was away.
@@ -528,28 +585,30 @@ impl QuestionsState {
         }
     }
 
-    /// Which of them wait is taken in before the rest, so no answer leaves for one that is over.
     fn hears_what_waits(&mut self, now: Timestamp) -> Vec<QuestionsEvent> {
         let Said::Open(open) = &self.said else {
             return Vec::new();
         };
-        let (mut waits, mut answered) = (BTreeSet::new(), BTreeSet::new());
+        let mut known = Known::default();
         for it in open {
             if let ItemId::Question(id) = &it.question.id {
-                let into = match it.sent {
-                    Some(_) => &mut answered,
-                    None => &mut waits,
-                };
-                into.insert(id.clone());
+                match &it.sent {
+                    Some(sent) => {
+                        known.answered.insert(id.clone(), sent.given.clone());
+                    }
+                    None => {
+                        known.waits.insert(id.clone());
+                    }
+                }
             }
         }
-        let answered = answered.into_iter().map(|question| AnswersInput::Came {
-            question,
-            outcome: AnswerOutcome::Sent,
-        });
-        let waits = [AnswersInput::Waits(waits)].into_iter();
-        let inputs = waits.chain(answered).chain([AnswersInput::Heard]);
-        inputs.flat_map(|it| self.tells(it, now)).collect()
+        let over = self.followed.iter().flat_map(|it| &it.over);
+        // One that is asked again under its ID is open, whatever became of it before.
+        let over = over.filter(|it| !known.waits.contains(&it.question.id));
+        known.over = over
+            .map(|it| (it.question.id.clone(), said::counts(it)))
+            .collect();
+        self.tells(AnswersInput::Heard(known), now)
     }
 
     /// Has the answers take in `input`, and takes in what they say of it.
@@ -576,10 +635,14 @@ impl QuestionsState {
                 self.can_be_written_again(&question);
                 Some(QuestionsEvent::NotAnswered { question, reason })
             }
-            AnswersEvent::Dropped { question, given } => {
+            AnswersEvent::Dropped {
+                question,
+                given,
+                counts,
+            } => {
                 self.writing.remove(&question);
                 let known = self.question(&question);
-                let reason = words::dropped(known.as_ref(), &given);
+                let reason = words::dropped(known.as_ref(), &given, counts.as_deref());
                 Some(QuestionsEvent::NotAnswered { question, reason })
             }
             AnswersEvent::TookBack { question } => {
@@ -630,9 +693,15 @@ impl QuestionsState {
             return None;
         };
         let mut writing = self.writing_to(&question)?;
+        let part = writing.part;
         let given = with(&mut writing, &question);
+        if given.is_none() && writing.part != part {
+            let question = id.clone();
+            self.did.push(Did::Part { question, part });
+        }
         self.writing.insert(id.clone(), writing);
         let given = given?;
+        self.did.push(Did::Answer(id.clone()));
         self.open.go_to_the_next_open();
         Some(Wants::Answer(AnswerCommand::Give {
             question: id,
@@ -654,6 +723,10 @@ impl QuestionsState {
             if begins == Begins::AtTheFirst {
                 self.open.go_to_the_first();
             }
+        }
+        if self.shown != shown {
+            // I went elsewhere myself.
+            self.field = Field::HasNot;
         }
         self.shown = shown;
     }
@@ -701,6 +774,9 @@ impl QuestionsState {
                 }
             }
             QuestionsCommand::GoOn => {
+                if self.filter == Filter::Open && self.open.is_at_later() {
+                    return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
+                }
                 let is_at_none = self.filter == Filter::Open && self.open.selected().is_none();
                 if is_at_none && self.view.not_known.is_none() {
                     if self.view.came == 0 {
@@ -724,18 +800,24 @@ impl QuestionsState {
                 return self.answers(now, |it, question| it.submit(question));
             }
             QuestionsCommand::GoToPart(part) => {
-                return self.answers(now, |it, _| {
-                    it.go_to(part);
-                    None
-                });
+                let question = self.takes_an_answer(now)?.clone();
+                let mut writing = self.writing_to(&question)?;
+                if let ItemId::Question(id) = question.id {
+                    writing.go_to(part);
+                    self.writing.insert(id, writing);
+                }
             }
             QuestionsCommand::Later => {
                 let ItemId::Question(question) = self.takes_an_answer(now)?.id.clone() else {
                     return None;
                 };
                 self.open.go_to_the_next_open();
+                self.did.push(Did::Answer(question.clone()));
                 let later = AnswerCommand::Later { question };
                 return Some(Wants::Answer(later));
+            }
+            QuestionsCommand::BringBackTheLater => {
+                return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
             }
             // A click has put the keys there already, so this waits for no rest: only sending does.
             QuestionsCommand::EnterField => {
@@ -745,7 +827,10 @@ impl QuestionsState {
             QuestionsCommand::LeaveField => self.field = Field::HasNot,
             // What I type is mine, also while no key answers.
             QuestionsCommand::Write(words) => {
-                let row = self.selected().filter(|it| it.takes_an_answer())?;
+                let is_typing = self.is_typing();
+                let row = self
+                    .selected()
+                    .filter(|it| it.takes_an_answer() || is_typing)?;
                 let mut writing = self.writing_to(&row.question)?;
                 if let ItemId::Question(id) = row.question.id.clone() {
                     writing.write(words);
@@ -753,14 +838,7 @@ impl QuestionsState {
                 }
             }
             QuestionsCommand::TakeBackTheLast => {
-                let row = self.selected().filter(|it| it.takes_an_answer());
-                let began = row
-                    .and_then(|it| Some((it.question.id.clone(), self.writing_to(&it.question)?)));
-                if let Some((ItemId::Question(id), mut writing)) = began
-                    && self.shown != Shown::Away
-                    && writing.go_back()
-                {
-                    self.writing.insert(id, writing);
+                if self.takes_a_part_back() {
                     return None;
                 }
                 return Some(Wants::Answer(AnswerCommand::TakeBackTheLast));
@@ -837,19 +915,32 @@ impl QuestionsState {
             Said::NotYet => (&[], Some(NotKnown::NotSaidYet)),
             Said::NotServed => (&[], Some(NotKnown::NotServed)),
         };
-        match list {
-            Listing::Anew => self.open.anew(now, &self.mine),
-            Listing::GoesOn => self.open.go_on(now, &self.mine),
+        match (list, not_known) {
+            // Nobody ended the question that I type an answer to.
+            (_, Some(_)) if self.is_typing() => self.open.take(&self.mine),
+            (Listing::Anew, _) if !self.is_typing() => self.open.anew(now, &self.mine),
+            (Listing::Anew | Listing::GoesOn, _) => self.open.go_on(now, &self.mine),
         }
-        let waits = now.iter().filter(|it| self.waits(it)).count();
+        let over = |id: &ItemId| match id {
+            ItemId::Question(id) => self.followed.as_ref()?.over(id),
+            ItemId::Terminal { .. } => None,
+        };
+        let waits = self.how_many_wait();
         let (rows, selected) = match self.filter {
-            Filter::Open => (self.open.rows().to_vec(), self.open.selected()),
+            Filter::Open => {
+                let mut rows = self.open.rows().to_vec();
+                for row in rows.iter_mut().filter(|it| it.is == RowIs::Left) {
+                    row.ended = Some(words::left(over(&row.question.id)));
+                }
+                (rows, self.open.selected())
+            }
             Filter::Decided => (
                 self.decided.clone().unwrap_or_default(),
                 self.at_decided.as_ref(),
             ),
         };
-        let is_at_none = self.filter == Filter::Open && selected.is_none();
+        let is_at_later = self.filter == Filter::Open && self.open.is_at_later();
+        let is_at_none = self.filter == Filter::Open && selected.is_none() && !is_at_later;
         let addresses: Vec<_> = rows.iter().filter_map(address_of).collect();
         self.view = QuestionsView {
             waits,
@@ -859,6 +950,12 @@ impl QuestionsState {
                 true => rows.iter().filter(|it| it.is_open()).count(),
                 false => 0,
             },
+            later: self.open.later(),
+            for_later: match self.filter {
+                Filter::Open => self.open.later_without_a_row(),
+                Filter::Decided => 0,
+            },
+            is_at_later,
             terminals: match &self.followed {
                 Some(followed) => followed.terminals,
                 None => Terminals::Known,
@@ -877,14 +974,82 @@ impl QuestionsState {
         };
     }
 
-    /// Whether it needs me: also when I answered it, and only I can say whether that leaves.
-    fn waits(&self, open: &OpenQuestion) -> bool {
-        let mine = match &open.question.id {
-            ItemId::Question(id) => self.mine.to(id),
-            ItemId::Terminal { .. } => None,
+    fn how_many_wait(&self) -> usize {
+        let Said::Open(open) = &self.said else {
+            return 0;
         };
-        let is_stuck = mine.is_none_or(|it| it.is == AnswerIs::Held(Holds::NotKnown));
-        open.is_back() || (open.sent.is_none() && is_stuck)
+        let open = open.iter().filter(|it| it.waits_for_me);
+        let answered_here = open.clone().filter(|it| self.is_answered_here(it)).count();
+        let all = match &self.followed {
+            Some(followed) => followed.waiting().total(),
+            None => open.count(),
+        };
+        all.saturating_sub(answered_here)
+    }
+
+    /// Whether I answered it in this window, and the daemon does not say so yet. One for later waits as before, and so does
+    /// one of which only I can say whether its answer leaves.
+    fn is_answered_here(&self, open: &OpenQuestion) -> bool {
+        let ItemId::Question(id) = &open.question.id else {
+            return false;
+        };
+        self.mine.to(id).is_some_and(|it| match &it.is {
+            AnswerIs::Held(Holds::NotKnown) | AnswerIs::Later { .. } | AnswerIs::Dropped => false,
+            AnswerIs::Held(Holds::Until(_) | Holds::NotHeard)
+            | AnswerIs::OnItsWay
+            | AnswerIs::MayBeSent { .. } => true,
+            AnswerIs::Sent => open.sent.is_none(),
+        })
+    }
+
+    /// Goes back to the part that I answered last, when I did nothing after it.
+    fn takes_a_part_back(&mut self) -> bool {
+        if !matches!(self.shown, Shown::List | Shown::Briefing) {
+            return false;
+        }
+        while let Some(did) = self.did.last().cloned() {
+            match did {
+                Did::Answer(question) if self.is_there_to_take_back(&question) => return false,
+                Did::Answer(_) => {
+                    self.did.pop();
+                }
+                Did::Part { question, part } => {
+                    self.did.pop();
+                    let id = ItemId::Question(question.clone());
+                    let mut rows = self.open.rows().iter();
+                    let can = rows.any(|it| it.question.id == id && it.takes_an_answer());
+                    if can && let Some(writing) = self.writing.get_mut(&question) {
+                        writing.go_to(part);
+                        self.filter = Filter::Open;
+                        self.open.select(&id);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether `⌘Z` is about my answer to `question`, also when it is too late. One that was dropped is over.
+    fn is_there_to_take_back(&self, question: &QuestionId) -> bool {
+        let mine = self.mine.to(question);
+        mine.is_some_and(|it| it.is != AnswerIs::Dropped)
+    }
+
+    /// Whether `⌘Z` does something on the screens, or says why not.
+    pub(crate) fn takes_something_back(&self) -> bool {
+        let mut did = self.did.iter().rev();
+        // An answer that I have back, or that was dropped, hides nothing that I did before it.
+        let last = did.find(|it| match it {
+            Did::Part { .. } => true,
+            Did::Answer(question) => self.is_there_to_take_back(question),
+        });
+        matches!(last, Some(Did::Part { .. })) || self.takes_an_answer_back()
+    }
+
+    /// The same from anywhere.
+    pub(crate) fn takes_an_answer_back(&self) -> bool {
+        self.mine.last().is_some() || self.mine.has_just_left()
     }
 
     fn says_how_many_wait(&mut self) -> Option<QuestionsEvent> {
@@ -900,8 +1065,18 @@ impl From<DecidedQuestion> for RowView {
             question: decided.question,
             is: RowIs::Decided(decided.ended),
             mine: None,
+            ended: None,
         }
     }
+}
+
+/// Something I did, which can be taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Did {
+    /// I answered this part of a question, and went on to another one of it.
+    Part { question: QuestionId, part: usize },
+    /// I answered it, or left it for later.
+    Answer(QuestionId),
 }
 
 /// What comes of something I did.

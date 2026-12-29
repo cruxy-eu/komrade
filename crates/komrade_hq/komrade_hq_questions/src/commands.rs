@@ -89,7 +89,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::TakeBackTheLast,
-        |it: &QuestionsState| it.view().answered_last.is_some(),
+        QuestionsState::takes_something_back,
     )
     .with_keys("⌘Z", &["cmd-z"]),
     Named::new(
@@ -147,7 +147,7 @@ impl QuestionsState {
             }
             // An answer that did not leave yet can be taken back from anywhere.
             (Shown::BehindAnotherPlace | Shown::Away, Focus::Commands | Focus::Tab) => {
-                let is_it = key == "cmd-z" && self.view().answered_last.is_some();
+                let is_it = key == "cmd-z" && self.takes_an_answer_back();
                 is_it.then_some(QuestionsCommand::TakeBackTheLast)
             }
             (Shown::BehindAnotherPlace | Shown::Away, _) => None,

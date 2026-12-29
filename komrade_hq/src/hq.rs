@@ -743,9 +743,8 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("question:{}", question.as_str())),
                 tone: ToastTone::Warning,
-                title: "Too late to take it back".to_owned(),
-                reason: "What you answered last left already. Nothing older was taken back."
-                    .to_owned(),
+                title: "Too late, it has gone to the agent".to_owned(),
+                reason: "Nothing was taken back.".to_owned(),
                 button: None,
             }))]
         }

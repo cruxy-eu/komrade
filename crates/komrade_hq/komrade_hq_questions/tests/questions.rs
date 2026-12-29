@@ -120,7 +120,7 @@ fn a_question_that_comes_into_the_silence_waits_until_i_ask_for_it() {
     assert_eq!(does(&mut state, enter.clone()), [], "I pressed it twice");
     let later = at(0) + COMES_IN;
     let events = state.handle(QuestionsInput::Command(enter), later);
-    assert!(events.is_empty());
+    assert_eq!(events, [QuestionsEvent::Waits(0)], "now it is answered");
     assert!(state.view().rows[0].mine.is_some());
 }
 
@@ -167,6 +167,7 @@ fn a_question_that_i_answered_is_not_counted() {
         given: Vec::new(),
         at: at(3),
     });
+    answered.waits_for_me = false;
     let events = state.handle(QuestionsInput::Open(vec![answered]), at(0));
     assert!(events.contains(&QuestionsEvent::Waits(0)));
     assert!(!state.view().rows[0].is_open());

@@ -6,7 +6,7 @@ use chrono::FixedOffset;
 use gpui::{AnyElement, Div, FontWeight, ScrollHandle, Stateful, div, prelude::*, px};
 use komrade_hq_shell::Timestamp;
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::HEAD_HEIGHT;
+use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 
 use super::{Around, LIGHTS, Run, row};
 use crate::state::{Filter, QuestionsCommand, QuestionsView, RowIs, RowView};
@@ -41,6 +41,7 @@ pub(super) fn list(
             let is_at = view.selected.as_ref() == Some(&it.question.id);
             row::row(it, is_at, view, around, theme, run).into_any_element()
         }
+        Child::Later(count) => later(count, view.is_at_later, theme, run).into_any_element(),
     });
     let children: Vec<AnyElement> = children.collect();
     div()
@@ -60,7 +61,7 @@ pub(super) fn list(
                 .items_center()
                 .pl(px(LIGHTS))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Questions"),
+                .child("Hotline"),
         )
         .child(filters(view, theme, run))
         .child(
@@ -122,6 +123,8 @@ enum Child<'a> {
     /// What was decided on a day is under it.
     Day(String),
     Row(&'a RowView),
+    /// So many are for later.
+    Later(usize),
 }
 
 fn children(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Child<'_>> {
@@ -137,6 +140,9 @@ fn children(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Chil
         }
         children.push(Child::Row(it));
     }
+    if view.for_later > 0 {
+        children.push(Child::Later(view.for_later));
+    }
     children
 }
 
@@ -149,10 +155,34 @@ pub(super) fn place_of_the_selected(
     let children = children(view, now, zone);
     let at = children.iter().position(|it| match it {
         Child::Row(row) => view.selected.as_ref() == Some(&row.question.id),
+        Child::Later(_) => view.is_at_later,
         Child::Day(_) => false,
     })?;
     let is_the_first = !children[..at].iter().any(|it| matches!(it, Child::Row(_)));
     Some(if is_the_first { 0 } else { at })
+}
+
+fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    let (bright, hover) = (theme.text, theme.hover);
+    div()
+        .id("for-later")
+        .flex_none()
+        .px(px(10.))
+        .py(px(8.))
+        .rounded(px(7.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .map(|it| match is_at {
+            true => it.bg(theme.select).text_color(bright),
+            false => it
+                .text_color(theme.muted)
+                .hover(move |style| style.bg(hover)),
+        })
+        .on_click(once(move |window, cx| {
+            run(QuestionsCommand::BringBackTheLater, window, cx);
+        }))
+        .child(words::for_later(count))
 }
 
 fn heading(says: String, theme: &Theme) -> Div {

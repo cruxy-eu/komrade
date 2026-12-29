@@ -68,7 +68,11 @@ fn answered(open: Vec<OpenQuestion>) -> Vec<OpenQuestion> {
             at: at(0),
         })
     };
-    let answered = |it| OpenQuestion { sent: sent(), ..it };
+    let answered = |it| OpenQuestion {
+        sent: sent(),
+        waits_for_me: false,
+        ..it
+    };
     open.into_iter().map(answered).collect()
 }
 

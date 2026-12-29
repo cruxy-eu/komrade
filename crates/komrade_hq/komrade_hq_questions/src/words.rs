@@ -3,7 +3,7 @@
 use crate::answers::{AnswerIs, Holds, MyAnswer};
 use chrono::{DateTime, FixedOffset};
 use komrade_hq_shell::{Names, Timestamp};
-use komrade_questions_api::{PartGiven, QuestionText};
+use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
 
 use crate::question::{Asked, Asker, How, Question, Reference, Standing, Undoing};
 use crate::state::{NotKnown, RowView, address_of};
@@ -27,6 +27,11 @@ pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
 pub const NOT_TAKEN: &str =
     "You answered, and its agent did not take it. It can be answered in its terminal alone now.";
 pub const LEFT: &str = "It waits no more.";
+/// Under the field that I type in still.
+pub const NOTHING_IS_SENT: &str =
+    "Nothing that you type here is sent any more. esc leaves the field.";
+pub const LATER_WAITS: &str = "Each comes back by itself an hour after you left it.";
+pub const BRING_BACK: &str = "Bring back now";
 pub const SENT: &str = "You answered, and its agent does not have it yet.";
 pub const CUT: &str = "Some of it was too long, and is in its terminal alone.";
 pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody knows with what.";
@@ -189,12 +194,37 @@ pub fn said(question: Option<&Question>, given: &[PartGiven]) -> String {
     says.collect::<Vec<_>>().join(" · ")
 }
 
-/// Why an answer was not sent, with what it was, which is nowhere else.
-pub fn dropped(question: Option<&Question>, given: &[PartGiven]) -> String {
-    format!(
-        "The question does not wait any more. You said: “{}”",
-        said(question, given)
-    )
+/// Why an answer was not sent, with what it was, which is nowhere else, and what counts in its place.
+pub fn dropped(
+    question: Option<&Question>,
+    given: &[PartGiven],
+    counts: Option<&[PartGiven]>,
+) -> String {
+    let mine = said(question, given);
+    match counts {
+        Some(counts) => format!(
+            "The question has another answer, which counts: “{}”. You said: “{mine}”",
+            said(question, counts)
+        ),
+        None => format!("The question does not wait any more. You said: “{mine}”"),
+    }
+}
+
+/// Why a question waits no more, as far as the daemon says it.
+pub fn left(over: Option<&Over>) -> &'static str {
+    match over.map(|it| &it.how) {
+        Some(api::How::Answered) => "It was answered, and its agent has that.",
+        Some(api::How::InItsTerminal { .. }) => "It was answered in its terminal.",
+        Some(api::How::WentOn) => "Its agent went on without an answer.",
+        Some(api::How::NotKnown) => "Its agent went on.",
+        Some(api::How::AskerGone) => "Its agent runs no more.",
+        Some(api::How::Unknown) | None => LEFT,
+    }
+}
+
+/// How many are for later, on the last line of the list.
+pub fn for_later(count: usize) -> String {
+    format!("{count} for later")
 }
 
 /// What the row says of my answer, for as long as I can do something with it or do not know what became of it. Then what is

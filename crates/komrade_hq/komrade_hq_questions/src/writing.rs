@@ -78,11 +78,14 @@ impl Writing {
         }
     }
 
-    /// Goes one part back, and says whether there was one.
-    pub(crate) fn go_back(&mut self) -> bool {
-        let is_there = self.part > 0;
-        self.part = self.part.saturating_sub(1);
-        is_there
+    /// The same for the parts that `question` has now, which can be others than they were.
+    pub(crate) fn fits(&self, question: &Question) -> Self {
+        let mut parts = self.parts.clone();
+        parts.resize(question.parts().len(), Began::default());
+        Self {
+            part: self.part.min(parts.len().saturating_sub(1)),
+            parts,
+        }
     }
 
     pub(crate) fn write(&mut self, words: QuestionText) {
