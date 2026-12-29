@@ -15,6 +15,9 @@ use crate::{
 /// in the background prints comes too late for the request that follows. It holds a hook in the background to no `timeout`, so those name none:
 /// `komrade hook` ends itself.
 ///
+/// It waits for `PreToolUse` too, before it opens the dialog: what the agent asks me is said there, and has to be known by
+/// the time that the dialog waits for my answer.
+///
 /// `PreToolUse` names one tool on purpose: a hook that may match `ExitPlanMode` changes what `/plan` does.
 ///
 /// The agent reads the description of each [skill](https://code.claude.com/docs/en/skills) from the start, and the rest once
@@ -660,8 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_waits_for_the_hooks_that_say_something_and_for_the_one_that_it_always_waits_for()
-    {
+    fn claude_code_waits_for_the_hooks_that_say_something_for_a_question_and_for_an_interrupt() {
         let hooks: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
         let mut waited_for = BTreeSet::new();
         for (event, groups) in hooks["hooks"].as_object().unwrap() {
@@ -685,7 +687,7 @@ mod tests {
             }
         }
         let expected = MAIL_HOOKS.iter().map(|(event, _)| *event);
-        let expected = expected.chain([BEGINS, "Interrupt"]);
+        let expected = expected.chain([BEGINS, "PreToolUse", "Interrupt"]);
         assert_eq!(waited_for, expected.collect());
         assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], ASKS_ME);
     }

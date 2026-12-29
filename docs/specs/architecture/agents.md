@@ -232,6 +232,7 @@ Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 Today it answers with [mail](#how-mail-reaches-an-agent), which it asks the feature `walkie-talkie` for next to its report, and as a conversation begins with [what the session is](#what-an-agent-is-told-at-the-start).
 It always succeeds, and gives up after a second.
 Claude Code waits for the one at an interrupt, and for the three that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit`, `PostToolBatch` and `Stop`.
+It waits for `PreToolUse` of `AskUserQuestion`, for a second at most, so that [the question](../domains/questions.md#the-dialog-of-a-question) is known before its dialog opens.
 It waits for `SessionStart` too, for a second at most, because it comes rarely, and what it says does not come again with a later hook.
 The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.

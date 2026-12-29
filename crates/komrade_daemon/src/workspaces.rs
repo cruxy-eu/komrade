@@ -14,8 +14,8 @@ use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as 
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{
-    EndAllError, ListSessionsError, SessionAddresses, SessionOfWorkspace, SessionsContext,
-    SessionsServer, Speaks,
+    AskedAt, EndAllError, ListSessionsError, SessionAddresses, SessionOfWorkspace, SessionsContext,
+    SessionsServer, Speaks, Waiting, WaitsSince,
 };
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
@@ -258,6 +258,12 @@ pub(crate) trait ServedSessions: Send + Sync {
     /// Whether a process is the agent of the session `id`.
     fn speaks(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Speaks>;
 
+    /// Whether whoever asked something then still waits for me.
+    fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince>;
+
+    /// Every agent, and every helper of one, that waits for me now.
+    fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>>;
+
     /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
 }
@@ -281,6 +287,14 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
 
     fn speaks(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Speaks> {
         Box::pin(self.speaks(id, run, process))
+    }
+
+    fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince> {
+        Box::pin(self.waits_since(asked))
+    }
+
+    fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>> {
+        Box::pin(self.waiting())
     }
 
     fn end(&self, id: SessionId) -> Answered<'_, ()> {

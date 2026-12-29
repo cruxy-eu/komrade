@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude >/dev/null 2>&1 || true",
-            "async": true
+            "timeout": 2
           }
         ]
       }

@@ -1362,7 +1362,7 @@ fn with(safehouse: &ListedSafehouse, own: &Address) -> String {
     others.join(", ")
 }
 
-fn ago(since: chrono::TimeDelta) -> String {
+pub fn ago(since: chrono::TimeDelta) -> String {
     match since.num_minutes() {
         ..1 => "now".to_owned(),
         minutes @ 1..60 => format!("{minutes}m ago"),

@@ -12,6 +12,7 @@ use komrade_journal::{
     Points, PullRequestBecame, Subject, WaitsFor,
 };
 use komrade_kernel::{Address, ItemNumber, SessionAddress, SessionId};
+use komrade_questions::QuestionsEvent;
 use komrade_review::{
     self as review, ChangeHead, ChangeId, Checks, ForgeAsked, KnownSince, PullRequestNews,
     PullRequestNumber, ReviewEvent,
@@ -46,6 +47,12 @@ impl Entries {
             FeatureEvent::Workspaces(event) => of_workspaces(event),
             FeatureEvent::Sessions(event) => self.of_sessions(event, recorded),
             FeatureEvent::WalkieTalkie(event) => of_mail(event),
+            // No kind of the journal is about a question of theirs yet: what I answered goes into the decision log.
+            FeatureEvent::Questions(
+                QuestionsEvent::QuestionAsked { .. }
+                | QuestionsEvent::QuestionAnswered { .. }
+                | QuestionsEvent::QuestionOver { .. },
+            ) => None,
             // No kind of the journal is about a factory or a project.
             FeatureEvent::Fleet(
                 FleetEvent::FactoryDeclared { .. }

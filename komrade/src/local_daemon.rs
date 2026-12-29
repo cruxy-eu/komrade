@@ -13,6 +13,7 @@ use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
 use komrade_journal_client::JournalClient;
 use komrade_machine::prelude::*;
+use komrade_questions_client::QuestionsClient;
 use komrade_review_client::{Inbox, Review, ReviewClient};
 use komrade_sessions_client::{SessionList, SessionsClient, Token};
 use komrade_walkie_talkie_client::WalkieTalkieClient;
@@ -149,6 +150,10 @@ impl ControlPlane {
 
     pub fn journal(&self) -> JournalClient {
         JournalClient::new(self.control.clone())
+    }
+
+    pub fn questions(&self) -> QuestionsClient {
+        QuestionsClient::new(self.control.clone())
     }
 
     pub fn walkie_talkie(&self) -> WalkieTalkieClient {

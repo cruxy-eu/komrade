@@ -22,6 +22,7 @@ komrade_workspaces = { workspace = true, features = ["memory"] }
 komrade_fleet_server.workspace = true
 komrade_journal = { workspace = true, features = ["memory"] }
 komrade_kernel.workspace = true
+komrade_questions.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
 komrade_review_memory.workspace = true

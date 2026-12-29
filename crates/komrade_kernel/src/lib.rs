@@ -12,6 +12,7 @@ mod machine;
 mod message;
 mod named_repository;
 mod names;
+mod question;
 mod remote_url;
 mod repository;
 mod session;
@@ -32,6 +33,7 @@ pub use names::{
     ProjectName, ProjectNameError, RepositoryCode, RepositoryCodeError, SessionName,
     SessionNameError, WorkspaceName, WorkspaceNameError,
 };
+pub use question::{QuestionId, QuestionIdError};
 pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};
 pub use session::SessionId;

@@ -19,19 +19,19 @@ use komrade_session::{
     AgentIs, AgentRun, AttachEnd, AttachTerminalError, AttachedTerminal as _,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
-    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, Sessions, Sizing,
-    StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStoreError,
+    Sessions, Sizing, StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
+    AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
     SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, Speaks, TerminalsSeen,
-    WhileWorking,
+    Waiting, WaitsSince, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::agents_seen::{AgentsSeen, cli_from, conversation_to, report_from};
+use crate::agents_seen::{AgentsSeen, NotRead, cli_from, conversation_to, report_from};
 use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
@@ -568,6 +568,53 @@ where
             Ok(false) => Speaks::ForAnother,
             Err(reason) => Speaks::NotKnown { reason },
         }
+    }
+
+    async fn waits_since(&self, asked: AskedAt) -> WaitsSince {
+        let agents = Arc::clone(&self.agents);
+        let known = self.carry_out(move |client| async move {
+            let waits = agents.waits_since(&asked, now());
+            if waits != WaitsSince::NotKnown {
+                return waits;
+            }
+            // Nothing is left of the agent of a session that ended.
+            match client.addresses_kept().await {
+                Ok(kept)
+                    if !kept.of.contains_key(&asked.session)
+                        && !kept.not_read.contains(&asked.session) =>
+                {
+                    WaitsSince::Gone
+                }
+                _ => WaitsSince::NotKnown,
+            }
+        });
+        known.await.unwrap_or(WaitsSince::NotKnown)
+    }
+
+    async fn waiting(&self) -> Result<Waiting, ListSessionsError> {
+        let agents = Arc::clone(&self.agents);
+        let waiting = self.carry_out(move |client| async move {
+            let kept = client.addresses_kept().await?;
+            let mut waiting = Waiting {
+                all: Vec::new(),
+                not_read: kept.not_read,
+            };
+            for (id, address) in kept.of {
+                match agents.waiting(&id, address.as_ref(), now()) {
+                    Ok(of_it) => waiting.all.extend(of_it),
+                    Err(NotRead) => {
+                        waiting.not_read.insert(id);
+                    }
+                }
+            }
+            Ok(waiting)
+        });
+        let waiting = waiting
+            .await
+            .map_err(|reason| ListSessionsError { reason })?;
+        waiting.map_err(|error: SessionStoreError| ListSessionsError {
+            reason: error.reason,
+        })
     }
 
     async fn report_agent(
@@ -1646,6 +1693,27 @@ pub(crate) mod tests {
         ] {
             sessions.report_agent(report).await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn who_asked_is_gone_with_the_session_and_not_known_while_nobody_reported_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let since = async |session: &str| {
+            let asked = AskedAt {
+                session: session.into(),
+                run: SESSION.to_owned(),
+                process: None,
+                helper: None,
+                order: 3,
+            };
+            sessions.waits_since(asked).await
+        };
+
+        assert_eq!(since(SESSION).await, WaitsSince::NotKnown);
+        works(&sessions, SESSION).await;
+        assert_eq!(since(SESSION).await, WaitsSince::Waits);
+        assert_eq!(since("0c7e55aa").await, WaitsSince::Gone);
     }
 
     #[tokio::test]

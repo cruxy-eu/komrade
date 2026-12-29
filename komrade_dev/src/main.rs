@@ -19,6 +19,7 @@ mod archive;
 mod dev;
 mod fleet;
 mod mail;
+mod questions;
 mod review;
 mod sessions;
 mod terminal;
@@ -90,7 +91,13 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
         .with_sessions(DevSessions::seeded(token_key))?
         .with_workspaces_and(workspaces, outside, bus.clone())
         .await?
-        .with_walkie_talkie(mail, bus)?;
+        .with_walkie_talkie(mail, bus.clone())?
+        .with_questions(questions::config(), bus)?;
+    if let Some(asked) = control.questions() {
+        for ask in questions::seeds() {
+            asked.take(ask)?;
+        }
+    }
     Ok(control)
 }
 

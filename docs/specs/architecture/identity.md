@@ -85,6 +85,14 @@ See [orchestration](../domains/orchestration.md).
 | Gate | Made | Its factory and a `GateId`, which its hub gives. | |
 | Board | Made | Its factory. It is worked out from the tasks, and nothing refers to it. | |
 
+### Questions
+
+See [questions](../domains/questions.md).
+
+| Entity | Type | Identified by | Example |
+|---|---|---|---|
+| Question | Made | A `QuestionId`, which whoever asks gives: at random, or made of the ID that its agent CLI gives the dialog, so that it is the same each time. Its text never names it. | `q-4k2m9x7a` |
+
 ### Komrades
 
 See [Komrades](../domains/komrades.md).

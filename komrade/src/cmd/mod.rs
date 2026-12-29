@@ -9,6 +9,7 @@ mod machine;
 mod menubar;
 mod pick;
 mod project;
+mod questions;
 mod radio;
 pub mod session;
 mod stop;
@@ -34,6 +35,7 @@ pub use project::{
     ProjectAddArgs, ProjectArgs, ProjectRmArgs, ProjectSetArgs, project_add, project_list,
     project_rm, project_set,
 };
+pub use questions::{AnswerArgs, QuestionsArgs, answer, questions};
 pub use radio::{
     Heard, RadioAskArgs, RadioCheckArgs, RadioListArgs, RadioListenArgs, RadioReplyArgs,
     RadioSendArgs, RadioShowArgs, RadioTakeBackArgs, RadioWentOnArgs, radio_ask, radio_check,

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionAddress, SessionId};
 use komrade_machine::agent_files::{self, AgentFiles};
 use komrade_machine::{Client, Context};
 use komrade_session::{
@@ -12,6 +12,7 @@ use komrade_session::{
     Session, SessionStoreError, TerminalState,
 };
 use komrade_sessions_api as api;
+use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
 /// did not hear, as before it ran.
@@ -27,6 +28,10 @@ pub(crate) struct AgentsSeen {
     /// Held while changes are told, so that they keep that order.
     telling: tokio::sync::Mutex<()>,
 }
+
+/// What the hooks of an agent left cannot be read, and this daemon heard nothing of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NotRead;
 
 impl AgentsSeen {
     /// Reads what the hooks left in `files` before, of which nothing is a change. It waits for the disk.
@@ -180,6 +185,46 @@ impl AgentsSeen {
         standing.is_some_and(|it| it.is_process(run, process))
     }
 
+    /// Whether whoever asked something then still waits for me, at `now`. It waits for the disk.
+    pub(crate) fn waits_since(&self, asked: &AskedAt, now: Moment) -> WaitsSince {
+        let Some(standing) = self.standing(&asked.session, now) else {
+            return WaitsSince::NotKnown;
+        };
+        let run = AgentRun::new(asked.run.as_str());
+        let helper = asked.helper.as_deref();
+        match standing.waits_since(&run, asked.process, helper, asked.order) {
+            komrade_session::WaitsSince::Waits => WaitsSince::Waits,
+            komrade_session::WaitsSince::WentOn => WaitsSince::WentOn,
+            komrade_session::WaitsSince::Gone => WaitsSince::Gone,
+            komrade_session::WaitsSince::NotKnown => WaitsSince::NotKnown,
+        }
+    }
+
+    /// Who of the agent of `session`, which is called `address`, waits for me at `now`. It waits for the disk.
+    pub(crate) fn waiting(
+        &self,
+        session: &SessionId,
+        address: Option<&SessionAddress>,
+        now: Moment,
+    ) -> Result<Vec<WaitsForMe>, NotRead> {
+        let Some(standing) = self.standing(session, now) else {
+            let files = self.files.as_ref();
+            return match files.is_some_and(|files| files.read(session).is_err()) {
+                true => Err(NotRead),
+                false => Ok(Vec::new()),
+            };
+        };
+        let waiting = standing.waiting().into_iter();
+        let waiting = waiting.map(|(helper, on, since)| WaitsForMe {
+            session: session.clone(),
+            address: address.cloned(),
+            helper: helper.map(str::to_owned),
+            on: on.map(on_to),
+            since,
+        });
+        Ok(waiting.collect())
+    }
+
     /// Whether an agent works in `session` at `now`. It waits for the disk.
     pub(crate) fn works(&self, session: &SessionId, now: Moment) -> bool {
         let standing = self.standing(session, now);
@@ -295,13 +340,7 @@ fn state_to(state: AgentState) -> api::AgentState {
         AgentState::Idle => api::AgentState::Idle,
         AgentState::Working => api::AgentState::Working,
         AgentState::Done => api::AgentState::Done,
-        AgentState::Blocked { on } => api::AgentState::Blocked {
-            on: on.map(|on| match on {
-                BlockedOn::Permission => api::BlockedOn::Permission,
-                BlockedOn::Question => api::BlockedOn::Question,
-                BlockedOn::Auth => api::BlockedOn::Auth,
-            }),
-        },
+        AgentState::Blocked { on } => api::AgentState::Blocked { on: on.map(on_to) },
         AgentState::Error => api::AgentState::Error,
     }
 }
@@ -315,6 +354,14 @@ fn state_from(state: api::AgentState) -> AgentState {
             on: on.map(on_from),
         },
         api::AgentState::Error => AgentState::Error,
+    }
+}
+
+fn on_to(on: BlockedOn) -> api::BlockedOn {
+    match on {
+        BlockedOn::Permission => api::BlockedOn::Permission,
+        BlockedOn::Question => api::BlockedOn::Question,
+        BlockedOn::Auth => api::BlockedOn::Auth,
     }
 }
 

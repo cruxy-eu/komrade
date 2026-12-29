@@ -1,0 +1,171 @@
+use std::collections::BTreeSet;
+use std::fmt;
+
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use serde::{Deserialize, Serialize};
+
+use crate::Timestamp;
+
+/// What somebody asked or answered. With `serde` it is that text.
+///
+/// Its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuestionText(String);
+
+impl QuestionText {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for QuestionText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "QuestionText({} bytes)", self.0.len())
+    }
+}
+
+/// Something that an agent wants of me.
+///
+/// `{ "id": "q-4k2m9x7a", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" }, "asked": { … },
+/// "asked_at": "2026-12-29T13:58:02Z" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub id: QuestionId,
+    pub asker: Asker,
+    pub asked: Asked,
+    pub asked_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asker {
+    pub session: SessionId,
+    /// What the session was called when it asked. Missing for a free one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<SessionAddress>,
+    /// The helper of its agent that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
+}
+
+/// `{ "kind": "choice", "parts": [ … ] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Asked {
+    Choice {
+        parts: Vec<Part>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// `{ "text": "Which colour?", "title": "Colour", "choices": [{ "answer": "Red", "leads_to": "It stands out." }],
+/// "recommends": 1, "pick": "one" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub text: QuestionText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<QuestionText>,
+    /// The answers to choose from. Without any, only own words answer it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
+    /// The number of the answer that the agent advises, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommends: Option<usize>,
+    pub pick: Pick,
+    /// Whether something of it was too long, and is not all here.
+    #[serde(default, skip_serializing_if = "is_not")]
+    pub is_cut: bool,
+}
+
+fn is_not(it: &bool) -> bool {
+    !it
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub answer: QuestionText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leads_to: Option<QuestionText>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pick {
+    One,
+    Several,
+}
+
+/// The answer to one part: `{ "answers": [2], "words": "…" }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartGiven {
+    /// The numbers of the answers that were chosen, from 1.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub answers: BTreeSet<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<QuestionText>,
+}
+
+/// A question that is not over, with these two next to what the question says:
+/// `{ …, "sent": { "given": [{ "answers": [2] }], "at": "2026-12-29T14:02:11Z" }, "answered": "here" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenQuestion {
+    #[serde(flatten)]
+    pub question: Question,
+    /// What I answered from here. Its agent does not have it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Sent>,
+    /// Where an answer would reach its agent now.
+    pub answered: AnsweredWhere,
+}
+
+/// Where a question can be answered now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AnsweredWhere {
+    Here,
+    /// In its terminal alone.
+    InItsTerminal,
+}
+
+/// An answer from here: `{ "given": [{ "answers": [2] }], "at": "2026-12-29T14:02:11Z" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sent {
+    pub given: Vec<PartGiven>,
+    pub at: Timestamp,
+}
+
+/// A question that ended. How stands next to what the question says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Over {
+    #[serde(flatten)]
+    pub question: Question,
+    /// What I answered from here, whatever its agent went on with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Sent>,
+    pub how: How,
+    pub at: Timestamp,
+}
+
+/// `{ "is": "in-its-terminal", "given": [{ "answers": [1] }] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum How {
+    /// Its agent has the answer from here.
+    Answered,
+    /// Its agent says that its dialog ended with this. Without `given` it was answered, and with what is not known.
+    InItsTerminal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        given: Option<Vec<PartGiven>>,
+    },
+    /// Its agent went on, as after `Esc`, and no answer of mine to it is known.
+    WentOn,
+    /// Its agent runs no more.
+    AskerGone,
+    #[serde(other)]
+    Unknown,
+}

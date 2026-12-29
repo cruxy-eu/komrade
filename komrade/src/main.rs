@@ -95,6 +95,18 @@ enum Commands {
         #[command(subcommand)]
         command: RadioCommands,
     },
+    /// Print what agents ask you, and which ones stand still in their terminals. For the user alone
+    Questions {
+        #[command(flatten)]
+        args: cmd::QuestionsArgs,
+    },
+    /// Answer a question of an agent, as `komrade questions` lists them. For the user alone
+    ///
+    /// The exit code is 3 when the answer was given, and the agent did not take it within a few seconds.
+    Answer {
+        #[command(flatten)]
+        args: cmd::AnswerArgs,
+    },
     /// Print what happened on this machine, with who did it, the newest last. For the user alone
     ///
     /// The daemon holds the last 2000 entries, or as many as `journal.tail` in the config says, and all of them are
@@ -524,6 +536,8 @@ async fn carry_out(cli: Cli) -> ExitCode {
             RadioCommands::Listen { args } => run(cmd::radio_listen(args).await),
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
+        Commands::Questions { args } => run(cmd::questions(args).await),
+        Commands::Answer { args } => run_waiting(cmd::answer(args).await),
         Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
         Commands::Hook { cli } => cmd::hook(cli).await,
