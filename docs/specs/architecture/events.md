@@ -214,7 +214,7 @@ flowchart LR
 - **A reaction is an input.**
   What a feature does about another feature's event goes through its own `handle`, like everything else it does.
 - **The app has a root too.**
-  `komrade_hq` holds the features of the app side by side, hands what the live streams of the daemon bring to their inputs, and routes their events the same way: see [the app is features and a root](crates.md#the-app-is-features-and-a-root).
+  `komrade_hq` holds the features of the app side by side, hands what the live streams of the daemon bring to their inputs, and routes their events the same way: see [the app is features and a root](crates/hq.md#the-app-is-features-and-a-root).
   The app listens to no event of the daemon: it follows streams.
 
 Today what review shows does not come over the bus: a source of rows and the feed of a forge are contracts, streams that the edge follows.

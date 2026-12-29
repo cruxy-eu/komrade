@@ -1531,7 +1531,7 @@ The palette knows no feature: the app hands it what every feature offers.
 
 What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements.
 
-See [the crate layout](../architecture/crates.md#the-app-is-features-and-a-root).
+See [the crate layout](../architecture/crates/hq.md#the-app-is-features-and-a-root).
 
 ## Aggregates
 

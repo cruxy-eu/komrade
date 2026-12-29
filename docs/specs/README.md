@@ -19,7 +19,7 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 | [`domains/`](domains/README.md) | The concepts of each district and the aggregates they form, with a glossary. |
 | [`architecture/`](architecture/README.md) | The target runtime: the daemon and its roles, tmux, the mesh, agents and their hooks, addresses, the control plane, events, identity and the crate layout. |
 | [`cli.md`](cli.md) | The commands of the `komrade` CLI. |
-| [`guidelines/`](guidelines/README.md) | How the code is written where the design leaves a choice: [sans-IO](guidelines/sans-io.md) and [errors](guidelines/errors.md). |
+| [`guidelines/`](guidelines/README.md) | How the code is written where the design leaves a choice: [sans-IO](guidelines/sans-io.md), [errors](guidelines/errors.md) and [the checks](guidelines/checks.md). |
 | [`plan.md`](plan.md) | The build plan: six phases and the review track, in steps that each land as one pull request. |
 | [`open-questions.md`](open-questions.md) | What is still open, each with a recommendation, and what was settled. |
 | [`architecture/diagram.html`](architecture/diagram.html) | The target on one page: the model, where state lives, the components, six interactions, the crates and the build order. Open it in a browser. |

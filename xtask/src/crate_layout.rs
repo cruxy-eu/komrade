@@ -1,4 +1,5 @@
-//! The crate tables of `crates.md`, and the check that every new crate depends on what its row lists.
+//! The crate tables of `crates.md` and of the file of each group below `crates/`, and the check that every new crate
+//! has one row, and depends on what it lists.
 //!
 //! The tables of the new crates read `| `komrade_review_api` | what it holds | `komrade_control_api`, `komrade_kernel` |`,
 //! under the header `| Crate | Holds | Depends on |`, and `—` lists no crate.
@@ -7,8 +8,10 @@
 //! A row for a crate that does not exist yet is a plan, and passes.
 //! So does a dependency that a row lists on such a crate: a crate cannot depend on what is not there yet.
 //! The planned crate has a row of its own, so a name that no row and no crate carries still fails.
+//! A crate has one row in all of the files together: none fails, and so do two, also when they are in two files.
+//! A file of a group without a table fails too, because then its header is not the one that the check knows.
 //!
-//! The hyphenated crates that the plan removes have no such row, as `crates.md` says under "Checks",
+//! The hyphenated crates that the plan removes have no such row, as `checks.md` says,
 //! and the check passes over them.
 //! The tooling in `xtask/` is not product code, and needs no row either.
 //!
@@ -28,8 +31,11 @@ use crate::crate_names;
 use crate::table::{self, Row};
 use crate::workspace::Workspace;
 
-/// Where the crate tables live, relative to the workspace root.
-pub const PATH: &str = "docs/specs/architecture/crates.md";
+/// The directory with a file for each group of crates, relative to the workspace root.
+pub const GROUPS: &str = "docs/specs/architecture/crates";
+
+/// The rules for every crate, which have no table. It is read too, so that a row which a merge brings back is seen.
+const ENTRY: &str = "docs/specs/architecture/crates.md";
 
 /// The header row that starts a table of new crates.
 const HEADER: &str = "| Crate | Holds | Depends on |";
@@ -45,8 +51,41 @@ pub struct CrateLayout {
     rows: BTreeMap<String, CrateRow>,
 }
 
+/// A file that may hold crate tables.
+struct TableFile {
+    /// Relative to the workspace root.
+    path: String,
+    text: String,
+}
+
+impl TableFile {
+    fn read(root: &Path, path: String) -> Result<Self, CrateLayoutError> {
+        match std::fs::read_to_string(root.join(&path)) {
+            Ok(text) => Ok(TableFile { path, text }),
+            Err(error) => Err(CrateLayoutError::Unreadable {
+                path,
+                reason: error.to_string(),
+            }),
+        }
+    }
+}
+
+/// Where a row is: its file, relative to the workspace root, and its line there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    file: String,
+    line: usize,
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.file, self.line)
+    }
+}
+
 /// What one row says about its crate.
 struct CrateRow {
+    place: Place,
     /// Whether the row marks the crate as one that does IO.
     does_io: bool,
     dependencies: BTreeSet<String>,
@@ -54,29 +93,48 @@ struct CrateRow {
 
 impl CrateLayout {
     pub fn load(root: &Path) -> Result<Self, CrateLayoutError> {
-        let text = std::fs::read_to_string(root.join(PATH)).map_err(|error| {
-            CrateLayoutError::Unreadable {
-                reason: error.to_string(),
-            }
-        })?;
-        Self::parse(&text)
+        let mut files = vec![TableFile::read(root, ENTRY.to_owned())?];
+        for path in group_files(root)? {
+            files.push(TableFile::read(root, path)?);
+        }
+        Self::of(&files)
     }
 
-    pub fn parse(text: &str) -> Result<Self, CrateLayoutError> {
-        let mut rows = BTreeMap::new();
-        for row in table::rows(text, HEADER) {
-            let (name, crate_row) = parse_row(&row)?;
-            if rows.insert(name.clone(), crate_row).is_some() {
-                return Err(CrateLayoutError::TwoRows {
-                    line: row.line,
-                    name,
+    fn of(files: &[TableFile]) -> Result<Self, CrateLayoutError> {
+        let mut rows: BTreeMap<String, CrateRow> = BTreeMap::new();
+        for file in files {
+            let in_file = table::rows(&file.text, HEADER);
+            if in_file.is_empty() && file.path != ENTRY {
+                return Err(CrateLayoutError::NoTable {
+                    path: file.path.clone(),
                 });
             }
-        }
-        if rows.is_empty() {
-            return Err(CrateLayoutError::NoTables);
+            for row in in_file {
+                let place = Place {
+                    file: file.path.clone(),
+                    line: row.line,
+                };
+                let (name, crate_row) = parse_row(&row, place.clone())?;
+                if let Some(first) = rows.get(&name) {
+                    return Err(CrateLayoutError::TwoRows {
+                        name,
+                        first: first.place.clone(),
+                        second: place,
+                    });
+                }
+                rows.insert(name, crate_row);
+            }
         }
         Ok(CrateLayout { rows })
+    }
+
+    /// The layout of one group whose file holds `text`.
+    #[cfg(test)]
+    pub fn parse(text: &str) -> Result<Self, CrateLayoutError> {
+        Self::of(&[TableFile {
+            path: format!("{GROUPS}/review.md"),
+            text: text.to_owned(),
+        }])
     }
 
     /// Whether a crate has a row.
@@ -113,6 +171,7 @@ impl CrateLayout {
             };
             for dependency in member.dependencies.difference(&row.dependencies) {
                 violations.push(LayoutViolation::Unlisted {
+                    row: row.place.clone(),
                     name: name.clone(),
                     dependency: dependency.clone(),
                 });
@@ -123,6 +182,7 @@ impl CrateLayout {
                     continue;
                 }
                 violations.push(LayoutViolation::Missing {
+                    row: row.place.clone(),
                     name: name.clone(),
                     dependency: dependency.clone(),
                 });
@@ -132,8 +192,28 @@ impl CrateLayout {
     }
 }
 
-fn parse_row(row: &Row<'_>) -> Result<(String, CrateRow), CrateLayoutError> {
-    let malformed = || CrateLayoutError::MalformedRow { line: row.line };
+/// The file of each group, relative to the workspace root, in the order of their names.
+fn group_files(root: &Path) -> Result<Vec<String>, CrateLayoutError> {
+    let unreadable = |error: std::io::Error| CrateLayoutError::Unreadable {
+        path: GROUPS.to_owned(),
+        reason: error.to_string(),
+    };
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(root.join(GROUPS)).map_err(unreadable)? {
+        let name = entry.map_err(unreadable)?.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".md") {
+            paths.push(format!("{GROUPS}/{name}"));
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn parse_row(row: &Row<'_>, place: Place) -> Result<(String, CrateRow), CrateLayoutError> {
+    let malformed = || CrateLayoutError::MalformedRow {
+        place: place.clone(),
+    };
     let [name, holds, dependencies] = row.cells[..] else {
         return Err(malformed());
     };
@@ -149,6 +229,7 @@ fn parse_row(row: &Row<'_>) -> Result<(String, CrateRow), CrateLayoutError> {
         names.into_iter().collect()
     };
     let crate_row = CrateRow {
+        place,
         does_io: holds.contains(DOES_IO),
         dependencies,
     };
@@ -158,25 +239,44 @@ fn parse_row(row: &Row<'_>) -> Result<(String, CrateRow), CrateLayoutError> {
 /// A way in which a new crate of the workspace differs from the crate tables.
 #[derive(Debug, PartialEq)]
 pub enum LayoutViolation {
-    /// The crate has no row.
+    /// The crate has no row in any file.
     NoRow { name: String },
     /// The crate depends on a crate that its row does not list.
-    Unlisted { name: String, dependency: String },
+    Unlisted {
+        row: Place,
+        name: String,
+        dependency: String,
+    },
     /// The crate's row lists a crate that it does not depend on.
-    Missing { name: String, dependency: String },
+    Missing {
+        row: Place,
+        name: String,
+        dependency: String,
+    },
 }
 
 impl fmt::Display for LayoutViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoRow { name } => write!(f, "`{name}` has no row in {PATH}"),
-            Self::Unlisted { name, dependency } => write!(
+            Self::NoRow { name } => write!(
                 f,
-                "`{name}` depends on `{dependency}`, which its row in {PATH} does not list"
+                "`{name}` has no row in any file of {GROUPS}/: it goes in the one of its group"
             ),
-            Self::Missing { name, dependency } => write!(
+            Self::Unlisted {
+                row,
+                name,
+                dependency,
+            } => write!(
                 f,
-                "the row of `{name}` in {PATH} lists `{dependency}`, which `{name}` does not depend on"
+                "{row}: `{name}` depends on `{dependency}`, which its row does not list"
+            ),
+            Self::Missing {
+                row,
+                name,
+                dependency,
+            } => write!(
+                f,
+                "{row}: the row of `{name}` lists `{dependency}`, which `{name}` does not depend on"
             ),
         }
     }
@@ -185,17 +285,21 @@ impl fmt::Display for LayoutViolation {
 /// Why the crate tables could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum CrateLayoutError {
-    #[error("{PATH} cannot be read: {reason}")]
-    Unreadable { reason: String },
-    #[error("{PATH} has no table that starts with `{HEADER}`")]
-    NoTables,
+    #[error("{path} cannot be read: {reason}")]
+    Unreadable { path: String, reason: String },
+    #[error("{path} has no table that starts with `{HEADER}`")]
+    NoTable { path: String },
     #[error(
-        "{PATH}:{line}: a row of a crate table has three cells: \
+        "{place}: a row of a crate table has three cells: \
          the crate in backticks, what it holds, and its dependencies in backticks or `{NONE}`"
     )]
-    MalformedRow { line: usize },
-    #[error("{PATH}:{line}: `{name}` has a second row")]
-    TwoRows { line: usize, name: String },
+    MalformedRow { place: Place },
+    #[error("{second}: `{name}` has a second row, next to the one at {first}")]
+    TwoRows {
+        name: String,
+        first: Place,
+        second: Place,
+    },
 }
 
 #[cfg(test)]
@@ -236,6 +340,21 @@ Some prose in between.
         }
     }
 
+    fn file(path: &str, text: &str) -> TableFile {
+        TableFile {
+            path: path.to_owned(),
+            text: text.to_owned(),
+        }
+    }
+
+    /// A line of the one file that [`CrateLayout::parse`] reads.
+    fn at(line: usize) -> Place {
+        Place {
+            file: "docs/specs/architecture/crates/review.md".to_owned(),
+            line,
+        }
+    }
+
     fn following_the_tables() -> Vec<Member> {
         vec![
             member("komrade_kernel", &[]),
@@ -264,6 +383,7 @@ Some prose in between.
         assert_eq!(
             layout.violations(&Workspace::of(members)),
             [LayoutViolation::Unlisted {
+                row: at(6),
                 name: "komrade_review_diff".to_owned(),
                 dependency: "komrade_kernel".to_owned()
             }]
@@ -281,13 +401,14 @@ Some prose in between.
         assert_eq!(
             violations,
             [LayoutViolation::Missing {
+                row: at(7),
                 name: "komrade_review".to_owned(),
                 dependency: "komrade_kernel".to_owned()
             }]
         );
         assert_eq!(
             violations[0].to_string(),
-            "the row of `komrade_review` in docs/specs/architecture/crates.md lists `komrade_kernel`, \
+            "docs/specs/architecture/crates/review.md:7: the row of `komrade_review` lists `komrade_kernel`, \
              which `komrade_review` does not depend on"
         );
     }
@@ -311,6 +432,7 @@ Some prose in between.
         assert_eq!(
             layout.violations(&Workspace::of(vec![member("komrade_review", &[])])),
             [LayoutViolation::Missing {
+                row: at(3),
                 name: "komrade_review".to_owned(),
                 dependency: "komrade-kernal".to_owned()
             }]
@@ -353,7 +475,7 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(error, CrateLayoutError::MalformedRow { line: 3 }));
+        assert!(matches!(error, CrateLayoutError::MalformedRow { place } if place == at(3)));
     }
 
     #[test]
@@ -363,7 +485,7 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(error, CrateLayoutError::MalformedRow { line: 3 }));
+        assert!(matches!(error, CrateLayoutError::MalformedRow { place } if place == at(3)));
     }
 
     #[test]
@@ -373,14 +495,71 @@ Some prose in between.
 
         let error = CrateLayout::parse(text).err().unwrap();
 
-        assert!(matches!(error, CrateLayoutError::TwoRows { line: 4, .. }));
+        assert!(matches!(
+            error,
+            CrateLayoutError::TwoRows { first, second, .. } if first == at(3) && second == at(4)
+        ));
     }
 
     #[test]
-    fn a_text_without_crate_tables_fails() {
-        let error = CrateLayout::parse("# Crate layout\n").err().unwrap();
+    fn a_crate_with_a_row_in_two_files_fails_and_both_are_named() {
+        let rows = "| Crate | Holds | Depends on |\n|---|---|---|\n| `komrade_review` | A. | — |\n";
 
-        assert!(matches!(error, CrateLayoutError::NoTables));
+        let error = CrateLayout::of(&[
+            file(ENTRY, rows),
+            file("docs/specs/architecture/crates/review.md", rows),
+        ])
+        .err()
+        .unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            "docs/specs/architecture/crates/review.md:3: `komrade_review` has a second row, \
+             next to the one at docs/specs/architecture/crates.md:3"
+        );
+    }
+
+    #[test]
+    fn the_rows_of_every_file_count() {
+        let header = "| Crate | Holds | Depends on |\n|---|---|---|\n";
+        let layout = CrateLayout::of(&[
+            file(ENTRY, "# Crate layout\n"),
+            file(
+                "docs/specs/architecture/crates/review.md",
+                &format!("{header}| `komrade_review` | Review. | `komrade_kernel` |\n"),
+            ),
+            file(
+                "docs/specs/architecture/crates/shared.md",
+                &format!("{header}| `komrade_kernel` | The shared kernel. | — |\n"),
+            ),
+        ])
+        .unwrap();
+        let members = vec![
+            member("komrade_kernel", &["komrade_review"]),
+            member("komrade_review", &["komrade_kernel"]),
+        ];
+
+        let violations = layout.violations(&Workspace::of(members));
+
+        assert_eq!(violations.len(), 1);
+        assert_eq!(
+            violations[0].to_string(),
+            "docs/specs/architecture/crates/shared.md:3: `komrade_kernel` depends on `komrade_review`, \
+             which its row does not list"
+        );
+    }
+
+    #[test]
+    fn a_file_of_a_group_without_a_crate_table_fails() {
+        let error = CrateLayout::parse("# The crates of review\n")
+            .err()
+            .unwrap();
+
+        assert_eq!(
+            error.to_string(),
+            "docs/specs/architecture/crates/review.md has no table that starts with \
+             `| Crate | Holds | Depends on |`"
+        );
     }
 
     #[test]
@@ -394,8 +573,9 @@ Some prose in between.
 
     #[test]
     fn the_crate_tables_of_this_repository_parse() {
-        let layout =
-            CrateLayout::parse(include_str!("../../docs/specs/architecture/crates.md")).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+
+        let layout = CrateLayout::load(root).unwrap();
 
         assert_eq!(layout.does_io("komrade_review"), Some(false));
         assert_eq!(layout.does_io("komrade_review_server"), Some(true));

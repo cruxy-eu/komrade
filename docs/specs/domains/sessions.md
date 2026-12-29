@@ -322,7 +322,7 @@ Until version 2 of the archive, each session was a file, `sessions/<id>.toml` in
 ## What the feature serves
 
 The feature `sessions` is mounted on every machine, for the sessions that machine runs.
-Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, over `komrade_session`, the sans-IO core that decides, `komrade_archive_sqlite`, which keeps the records, and `komrade_machine`, the terminal runtime that carries out what the core asks: see [the crate layout](../architecture/crates.md#sessions).
+Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, over `komrade_session`, the sans-IO core that decides, `komrade_archive_sqlite`, which keeps the records, and `komrade_machine`, the terminal runtime that carries out what the core asks: see [the crate layout](../architecture/crates/sessions.md).
 
 | It serves | As | Built |
 |---|---|---|

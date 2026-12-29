@@ -291,7 +291,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 - **One context defines all the stores.**
   The archive has a context that names every store of every feature: review's five now, and those of the Walkie Talkie, orchestration and the Komrades as they are built.
   A feature reaches its stores through the context, and never names what is behind one.
-  See [the archive context](../architecture/crates.md#the-archive-context).
+  See [the archive context](../architecture/crates/archive.md#the-archive-context).
 - **The composition root picks what is behind them.**
   Today that is SQLite: one database file, `archive.db`, in komrade's data directory, through `komrade_archive_sqlite`.
   It does not build on `komrade-store-sqlite`, the old factory's SQLite for issues and counters, which leaves with that factory.

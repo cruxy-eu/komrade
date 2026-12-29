@@ -28,7 +28,7 @@ check: lint checks test
 # Everything CI runs, cheapest first; `.github/workflows/ci.yml` runs each of these recipes as a job
 ci: (fmt "--check") checks clippy test
 
-# The rules of docs/specs/architecture/crates.md that the compiler cannot see; name checks to run only those
+# The checks of docs/specs/guidelines/checks.md, of what the compiler cannot see; name checks to run only those
 checks *names:
     cargo xtask {{names}}
 
