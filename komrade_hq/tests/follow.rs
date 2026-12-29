@@ -68,6 +68,9 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
 
+#[path = "follow/stamps.rs"]
+mod stamps;
+
 /// No agent runs the app.
 struct NoAgentAsks;
 
