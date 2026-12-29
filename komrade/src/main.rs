@@ -164,7 +164,7 @@ enum RadioCommands {
         #[command(flatten)]
         args: cmd::RadioAskArgs,
     },
-    /// Reply to a message. The first answer to a question closes it
+    /// Reply to a message. The first answer to a question or an escalation closes it
     Reply {
         #[command(flatten)]
         args: cmd::RadioReplyArgs,

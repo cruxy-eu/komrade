@@ -21,7 +21,7 @@ pub enum Read {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wants {
     Nothing,
-    /// It is an escalation, which waits until it is read.
+    /// It is an escalation, which waits until it is read or answered.
     Action,
     /// It is a question that nobody answered.
     AnAnswer,
@@ -165,10 +165,10 @@ impl Mailbox {
             .retain(|entry| entry.read == Read::Unread || !is_gone(entry));
     }
 
-    /// Nobody waits for an answer to `question` any more. It is still read once.
-    pub(crate) fn close(&mut self, question: &MessageId) {
+    /// Nobody waits for its recipient to do something about `message` any more. It is still read once.
+    pub(crate) fn close(&mut self, message: &MessageId) {
         for entry in &mut self.entries {
-            if entry.message == *question && entry.wants == Wants::AnAnswer {
+            if entry.message == *message {
                 entry.wants = Wants::Nothing;
             }
         }
@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn a_question_that_is_closed_leaves_once_it_was_read() {
+    fn what_is_closed_waits_no_more_and_leaves_once_it_was_read() {
         let entries = vec![
             entry(1, read(), Wants::AnAnswer),
             entry(2, Read::Unread, Wants::AnAnswer),
@@ -275,7 +275,7 @@ mod tests {
             mailbox.entries(),
             [
                 entry(2, Read::Unread, Wants::Nothing),
-                entry(3, Read::Unread, Wants::Action)
+                entry(3, Read::Unread, Wants::Nothing)
             ]
         );
     }

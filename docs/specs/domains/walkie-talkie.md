@@ -65,7 +65,7 @@ komrade has five types of message.
 |---|---|---|---|
 | `note` | Something the recipient should know. | None. | No, unless the recipient is a sleeping Komrade with a trigger on mail. |
 | `question` | Something the sender needs answered before it goes on. | The task and the dispatch it is about, when it is about one. | Yes. |
-| `answer` | The answer to a question. | None: `in reply to` names the question. | Yes. |
+| `answer` | The answer to a question or to an escalation. | None: `in reply to` names what it answers. | Yes. |
 | `done` | A worker finished its dispatch. | The task, the dispatch, the outcome (`succeeded` or `failed`), the files it changed and the path of a report, when it wrote one. | Yes. |
 | `escalation` | Something is wrong, and the recipient must act. | The task and the dispatch, when it is about one, and the stop reason when komrade sent it. | Yes. |
 
@@ -197,6 +197,9 @@ A question is open until it has an answer.
   When its project was removed, the question of a session that goes on waits, and that of one that ended does not.
   With a damaged record and a removed project it waits too, because the session may run.
 - **An escalation waits until I read it**, also when whoever sent it ended: it wants me to act, and not to answer.
+- **A reply to an escalation is an answer all the same.**
+  Whoever sent it stands still until then, so "it is done, go on" has to wake them, also between two agents.
+  The first one closes the escalation, by the rules for a question, and one that is answered before it was read waits no more.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
   I answer them on [the Hotline and in the Briefing](hq.md#the-hotline-and-the-briefing), or in their safehouse, and HQ sends an `answer` from `tom`, as any reply is sent.
@@ -251,8 +254,6 @@ And after it was asked, its asker can say, once the part of B5 for it is there:
   Any reply of mine to a question is its answer today, so what I ask back has to be a question of mine in the same safehouse.
 - **My second answer says which one it takes the place of.**
   It is delivered and wakes the asker as it is, by the rule for a [later answer](#a-question-and-its-answer), and the asker has to know that it does not come next to the first.
-- **My reply to an escalation has to wake whoever sent it.**
-  Today it is a note, which wakes nobody, so "it is done, go on" would reach no agent that sleeps.
 - **The skill for asking teaches it**: one question, in one sentence, with answers to choose from, what each leads to, and which one the agent would take.
 
 #### A question that goes back

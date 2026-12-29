@@ -149,7 +149,7 @@ pub struct Sent {
     /// Whom it is for, in full.
     pub to: Address,
     pub reaches: Reaches,
-    /// The question that it closes, as the first answer to it.
+    /// The question or the escalation that it closes, as the first answer to it.
     pub closes: Option<MessageId>,
 }
 

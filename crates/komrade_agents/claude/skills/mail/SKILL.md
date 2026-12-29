@@ -49,8 +49,8 @@ Do not check in a loop.
 
 - **note**: something to know. It wants no reply.
 - **question**: answer it with a reply.
-- **answer**: what somebody says to a question of yours.
-- **escalation**: work of the sender stands still until somebody acts. Say so to the user when you cannot help.
+- **answer**: what somebody says to a question or an escalation of yours.
+- **escalation**: work of the sender stands still until somebody acts. Reply once it is done, which tells them to go on, or say so to the user when you cannot help.
 
 When the output was lost, the command that it printed first has the same messages again, as `komrade radio check --request r-4k2m9x7a`.
 A long message is cut, and says so. `komrade radio show 815` prints it whole, with every other message of its safehouse.

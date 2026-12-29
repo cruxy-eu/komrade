@@ -16,7 +16,7 @@ pub enum Kind {
     Note,
     /// Something the sender needs answered.
     Question { asks: Box<Asks> },
-    /// The answer to a question of somebody else.
+    /// The answer to a question of somebody else, or to an escalation of theirs.
     Answer { comes: Comes },
     /// Something is wrong, and the recipient must act.
     Escalation,
@@ -42,10 +42,10 @@ impl From<&Kind> for BareKind {
     }
 }
 
-/// Where an answer stands among those to its question.
+/// Where an answer stands among those to one message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comes {
-    /// It closes the question.
+    /// It closes what it answers.
     First,
     Later,
 }
@@ -206,9 +206,9 @@ impl From<&Message> for MessageSummary {
 }
 
 impl Message {
-    /// Who asked what this answers. Nothing when it is no answer.
+    /// Who wrote what this answers. Nothing when it is no answer.
     pub fn asked_by(&self) -> Option<&Address> {
-        // An answer goes to whoever asked.
+        // An answer goes to whoever waits for it.
         matches!(self.kind, Kind::Answer { .. }).then_some(&self.to)
     }
 
@@ -269,9 +269,11 @@ pub enum SafehouseError {
     Twice { message: MessageId },
     #[error("`{message}` answers no message before it")]
     AnswersNone { message: MessageId },
-    #[error("`{message}` is an answer to what is no question of somebody else")]
-    NoQuestion { message: MessageId },
-    #[error("`{message}` is not where it says that it is among the answers to its question")]
+    #[error(
+        "`{message}` is an answer to what is neither a question nor an escalation of somebody else"
+    )]
+    WantsNoAnswer { message: MessageId },
+    #[error("`{message}` is not where it says that it is among the answers to one message")]
     AnswerMisplaced { message: MessageId },
     /// It would be taken for words of whoever answered.
     #[error("`{message}` is an answer, and has a subject")]
@@ -310,7 +312,7 @@ impl Safehouse {
         Ok(draft.into_message(self.id().clone(), after, says.into(), Some(subject)))
     }
 
-    /// The reply to `message`: the answer when that is a question of somebody else, and a note otherwise. It has no
+    /// The reply to `message`: the answer when that is a question or an escalation of somebody else, and a note otherwise. It has no
     /// subject, so nothing that somebody else wrote is said by whoever replies.
     ///
     /// # Errors
@@ -318,7 +320,7 @@ impl Safehouse {
     /// [`NotInSafehouse`] when `message` is not in it.
     pub fn answer(&self, message: &MessageId, draft: Draft) -> Result<Message, NotInSafehouse> {
         let replied_to = self.holds(message)?;
-        let kind = if is_question_to(replied_to, &draft.by) {
+        let kind = if wants_answer_of(replied_to, &draft.by) {
             let comes = next_answer(self.messages(), message);
             Kind::Answer { comes }
         } else {
@@ -364,8 +366,8 @@ impl Safehouse {
                 return Err(SafehouseError::AnswersNone { message: id });
             };
             if let Kind::Answer { comes } = message.kind {
-                if !is_question_to(answered, &message.by) {
-                    return Err(SafehouseError::NoQuestion { message: id });
+                if !wants_answer_of(answered, &message.by) {
+                    return Err(SafehouseError::WantsNoAnswer { message: id });
                 }
                 if comes != next_answer(&later[..at], &answered.id) {
                     return Err(SafehouseError::AnswerMisplaced { message: id });
@@ -395,10 +397,10 @@ impl Safehouse {
     }
 }
 
-/// Where one more answer to `question` stands, after `messages`.
-fn next_answer<'a>(messages: impl IntoIterator<Item = &'a Message>, question: &MessageId) -> Comes {
+/// Where one more answer to `answered` stands, after `messages`.
+fn next_answer<'a>(messages: impl IntoIterator<Item = &'a Message>, answered: &MessageId) -> Comes {
     let is_answer = |it: &Message| {
-        matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
+        matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(answered)
     };
     if messages.into_iter().any(is_answer) {
         Comes::Later
@@ -407,9 +409,14 @@ fn next_answer<'a>(messages: impl IntoIterator<Item = &'a Message>, question: &M
     }
 }
 
-/// Whether `message` asks something that `writer` can answer: nobody answers themselves.
-pub(crate) fn is_question_to(message: &Message, writer: &Writer) -> bool {
-    matches!(message.kind, Kind::Question { .. }) && message.by != *writer
+/// Whether a reply of `writer` to `message` is its answer: whoever asked something, or cannot go on until somebody acts,
+/// waits for one. Nobody answers themselves.
+pub(crate) fn wants_answer_of(message: &Message, writer: &Writer) -> bool {
+    let waits = match message.kind {
+        Kind::Question { .. } | Kind::Escalation => true,
+        Kind::Note | Kind::Answer { .. } => false,
+    };
+    waits && message.by != *writer
 }
 
 #[cfg(test)]
@@ -543,17 +550,35 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_to_no_question_is_refused() {
+    fn an_answer_to_what_wants_none_is_refused() {
         let answer = Message {
             kind: Kind::Answer {
                 comes: Comes::First,
             },
+            subject: None,
             ..message(2, Some(1))
         };
 
         assert_eq!(
             Safehouse::new(vec![message(1, None), answer.clone()]),
-            Err(SafehouseError::NoQuestion { message: answer.id })
+            Err(SafehouseError::WantsNoAnswer {
+                message: answer.id.clone()
+            })
+        );
+        let escalation = |by| Message {
+            kind: Kind::Escalation,
+            by,
+            ..message(1, None)
+        };
+        let answered = |by| Safehouse::new(vec![escalation(by), answer.clone()]);
+        let agent = Writer::Session {
+            id: "a1b2c3d4".into(),
+        };
+        assert_eq!(answered(agent).map(|it| it.count()), Ok(2));
+        assert_eq!(
+            answered(Writer::Me),
+            Err(SafehouseError::WantsNoAnswer { message: answer.id }),
+            "nobody answers themselves"
         );
     }
 

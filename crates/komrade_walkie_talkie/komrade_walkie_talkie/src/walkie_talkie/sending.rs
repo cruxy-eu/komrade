@@ -13,7 +13,7 @@ use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
 use crate::mailbox::{Entry, Read, Wants};
 use crate::message::{
-    BareKind, Comes, Draft, Holder, Kind, Message, Safehouse, Says, Writer, is_question_to,
+    BareKind, Comes, Draft, Holder, Kind, Message, Safehouse, Says, Writer, wants_answer_of,
 };
 use crate::requests::{
     Actor, Answer, AskQuestion, Reaches, ReplyToMessage, SendError, SendMessage, Sent,
@@ -60,7 +60,7 @@ pub(super) enum Written {
         reply: ReplyToMessage,
         to: MessageId,
         safehouse: Box<Safehouse>,
-        /// Who was asked, when it answers a question.
+        /// Whose mailbox has what it answers, when it is an answer.
         asked: Option<Holder>,
     },
 }
@@ -189,7 +189,8 @@ impl WalkieTalkie {
             }
         };
         if let Writer::Session { id } = &by {
-            // Whoever took a question gets its answer: without it, the question would stay open for ever.
+            // Whoever took a question gets its answer: without it, the question would stay open for ever. So it is with an
+            // escalation, whose sender stands still until then.
             let closes = matches!(
                 message.kind,
                 Kind::Answer {
@@ -224,8 +225,8 @@ impl WalkieTalkie {
         });
         let mut mailboxes = vec![mailbox];
         let sent = sent(&message, &addresses);
-        if let (Some(question), Some(mut asked)) = (&sent.closes, found.asked) {
-            asked.close(question);
+        if let (Some(answered), Some(mut asked)) = (&sent.closes, found.asked) {
+            asked.close(answered);
             mailboxes.push(asked);
         }
         let stage = Stage::KeepSent {
@@ -409,7 +410,7 @@ pub(super) fn reply_in(
     let address = addresses
         .last_of(&holder, last)
         .map_err(|error| SendError::Address { error })?;
-    let asked = is_question_to(message, &by).then(|| message.holder.clone());
+    let asked = wants_answer_of(message, &by).then(|| message.holder.clone());
     let written = Written::Reply {
         to: message.id.clone(),
         asked,

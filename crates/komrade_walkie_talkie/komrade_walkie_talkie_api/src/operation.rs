@@ -141,7 +141,7 @@ impl Operation for Ask {
 }
 
 /// `reply`: replies to a message, which goes to whoever wrote it, or to whom one's own message went. The reply to a question
-/// of somebody else is its answer, and the first one closes it.
+/// or an escalation of somebody else is its answer, and the first one closes it.
 ///
 /// `{ "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "…" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,7 +193,7 @@ pub struct Sent {
     /// In full.
     pub to: Address,
     pub reaches: Reaches,
-    /// The question that it closes, as the first answer to it. Missing when it closes none.
+    /// The question or the escalation that it closes, as the first answer to it. Missing when it closes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closes: Option<MessageId>,
 }
@@ -426,7 +426,7 @@ pub struct Message {
     pub to: Address,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<MessageId>,
-    /// Who asked the question that this answers. Missing when it is no answer.
+    /// Who wrote the question or the escalation that this answers. Missing when it is no answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_by: Option<Address>,
     /// In the words of whoever wrote it. Missing in a reply: `safehouses` says what its safehouse is about, and who said
