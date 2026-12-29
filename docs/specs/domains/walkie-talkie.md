@@ -402,6 +402,7 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for a reply to th
   The daemon keeps nothing of it.
 - **A message has only those look again whose mail it is**: whoever it is to, and for a workspace its main session.
   Everybody else who waits goes on waiting, and nobody asks for their addresses.
+  A session of which it is not known whose main session it is looks for a message to any workspace.
   Those whose mail it is look also when keeping it failed, because it may be there all the same.
   What an agent does has whoever waits to wake that agent look again, and everybody looks again when the addresses change.
 - **Whoever waits for a reply is handed the replies to that message alone.**
