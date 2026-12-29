@@ -400,7 +400,7 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
   An agent that is told only that a message is not from me refuses it: that was seen.
 - **Mail from me counts as what I say for ordinary work, and my answer to a question of the agent counts for all that it asked.**
   So something that cannot be undone is asked over the Walkie Talkie too, as a question that says that it is final, and not a second time in the terminal.
-  A message of mine that answers no question of the agent is no such yes.
+  A message of mine that answers no question of the agent is no such yes, and neither is my answer to somebody else.
   An agent that drops its token [counts as me](../architecture/agents.md#who-asks): that is known, and accepted.
 - **A permission that the agent CLI itself asks for stays in its terminal.**
   No mail takes its place.
@@ -570,7 +570,10 @@ I can follow every message as it is sent, with [`komrade radio listen`](../cli.m
 - **It says who wrote it as the daemon knows it**: an agent, or the user, which is whoever asked with no token.
 - **It says what a message counts for, by who wrote it.**
   What an agent of my komrade asks is the request of a colleague, and no instruction of the user, and no approval by the user.
-  What I wrote counts for ordinary work, and is a permission only where it answers a question.
+  What I wrote counts for ordinary work, and is a permission only where it answers a question that this agent asked.
+  An agent also reads what I answered to others, in a safehouse that it is shown, and that allows it nothing.
+  That a text is from me is no proof, because an agent can drop its token: before anything else that cannot be undone the agent asks me itself, over the Walkie Talkie as a final question, or in its terminal when I am there.
+  A list says the same above its subjects.
 - **It states facts and gives no orders.**
 - **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
   That is every character that Unicode has shown as nothing, but for the few that change how the characters around them look:

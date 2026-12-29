@@ -156,7 +156,7 @@ pub fn read_conversation(input: &str) -> Option<ConversationId> {
 const MOST_HANDED_OVER: usize = 9_000;
 
 /// What komrade says above and below the messages takes no more than this.
-const AROUND_THE_MAIL: usize = 1_600;
+pub(crate) const AROUND_THE_MAIL: usize = 1_900;
 
 /// How much of a text of a hook is for messages.
 pub const MAIL_CHARACTERS: usize = MOST_HANDED_OVER - AROUND_THE_MAIL;

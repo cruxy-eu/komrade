@@ -143,7 +143,8 @@ fn messages(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AsksToRead, MailWriter};
+    use crate::claude::{AROUND_THE_MAIL, is_seen_whole};
+    use crate::{AsksToRead, MailWriter, message_text};
 
     fn is_short(text: &str) -> bool {
         text.len() <= 2_000
@@ -271,6 +272,36 @@ safehouse sh-7f3a9c-813
         for claim in ["before", "again", "already"] {
             assert!(!text.contains(claim), "{text}");
         }
+    }
+
+    #[test]
+    fn what_komrade_says_around_the_mail_has_room_when_it_says_everything() {
+        let by = |by| MailToRead {
+            by,
+            ..message("Yes")
+        };
+        let ids = || vec!["msg-7f3a9c-81300".to_owned(); 200];
+        let mail = MailHandedOver {
+            given_before: ids(),
+            unreadable: ids(),
+            rest: RestOfMail::ComesNext { messages: 4_000 },
+            workspace_not_known: Some("é".repeat(400)),
+            ..mail(vec![
+                by(MailWriter::Agent),
+                by(MailWriter::User),
+                by(MailWriter::Unknown),
+            ])
+        };
+
+        let HandedOverText::Whole(text) = handed_over_text(&mail, is_seen_whole) else {
+            panic!("it is handed over")
+        };
+
+        let characters = |text: &str| text.encode_utf16().count();
+        let messages = mail.messages.iter();
+        let messages = messages.map(|it| characters(&message_text(it, LineWidth::Any)));
+        let around = characters(&text) - messages.sum::<usize>();
+        assert!(around <= AROUND_THE_MAIL, "{around}");
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub use delivery::{HandedOverText, MailHandedOver, RestOfMail};
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 pub use mail::{
     AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,
-    mail_text, message_text, quoted_cell,
+    mail_text, message_text, quoted_cell, what_mail_counts_for,
 };
 
 /// An agent CLI that komrade starts.

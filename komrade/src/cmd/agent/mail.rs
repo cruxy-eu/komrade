@@ -121,7 +121,7 @@ mod tests {
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
 
-    const TAKEN: &str = r#"login@kp/main: {"agent":{"run":"one","process":31},"turn":{"conversation":"7c41e0b2","prompt":"550e8400"},"moment":"tool-boundary","takes":"mail","order":9,"characters":7400}"#;
+    const TAKEN: &str = r#"login@kp/main: {"agent":{"run":"one","process":31},"turn":{"conversation":"7c41e0b2","prompt":"550e8400"},"moment":"tool-boundary","takes":"mail","order":9,"characters":7100}"#;
     const PRINTED: &str =
         r#"login@kp/main: {"agent":{"run":"one","process":31},"taken":9,"order":12}"#;
 
