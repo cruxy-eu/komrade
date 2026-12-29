@@ -16,7 +16,7 @@ use komrade_machine::agent_files::now;
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Advice, AnsweredWhere, Ask, Asked, Choice, Facts, Part, PartGiven, Pick, Question, QuestionId,
-    QuestionText, Speaker, Standing, Undoing, Waited,
+    QuestionText, Speaker, Standing, Waited,
 };
 
 use crate::cmd::agent::exit_of;
@@ -197,8 +197,7 @@ fn part(question: Vec<String>, body: String, asks: &AsksArgs) -> Result<Part, Cm
     })
 }
 
-/// What is missing for somebody who has not seen the work. One without answers
-/// to choose from lacks nothing.
+/// What is missing for somebody who has not seen the work. One without answers to choose from lacks nothing.
 fn lacks(options: &[Choice], advice: Option<&Advice>) -> Vec<Lacking> {
     if options.is_empty() {
         return Vec::new();

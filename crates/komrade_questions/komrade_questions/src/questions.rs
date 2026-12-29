@@ -1555,7 +1555,7 @@ mod tests {
         questions.handle(Input::Ask(ask), at(0));
         let refs = |questions: &Questions| questions.open().next().unwrap().question.refs.clone();
         let ticket = QuestionRef::Ticket { key: ticket };
-        assert_eq!(refs(&questions), [ticket.clone()]);
+        assert_eq!(refs(&questions), std::slice::from_ref(&ticket));
 
         let pull_request = |number| QuestionRef::PullRequest {
             repository: "github.com/acme/widgets".parse().unwrap(),
