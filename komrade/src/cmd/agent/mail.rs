@@ -249,7 +249,8 @@ pub mod tests {
         assert_eq!(said["hookEventName"], "Stop");
         assert_eq!(
             said["additionalContext"],
-            "From komrade: 1 unread message for login@kp/main, from claude@kp/api. `komrade radio check` prints it."
+            "From komrade: 1 message for login@kp/main that you have not seen yet: msg-7f3a9c-813 from claude@kp/api. \
+             `komrade radio check` prints it."
         );
         assert_eq!(asked.len(), 1, "nothing was handed over: {asked:?}");
 
