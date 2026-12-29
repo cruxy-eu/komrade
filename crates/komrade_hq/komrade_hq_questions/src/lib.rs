@@ -14,6 +14,8 @@
 //! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
 //! | [`Motion`] | How the question in the Briefing moves. |
 //! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |
+//! | [`Writing`], [`Began`] | What I have for a question and did not answer yet. |
+//! | [`Saying`] | What I say with one key. |
 //! | [`words`] | What the screen says, in words. |
 //! | [`fixtures`] | Questions to show without a daemon. |
 
@@ -27,16 +29,19 @@ mod state;
 pub mod ui;
 mod wheel;
 pub mod words;
+mod writing;
 
 pub use commands::COMMANDS;
+pub use komrade_hq_replies::{Given, QuestionId, QuestionText};
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
-    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, Given, How, ItemId,
-    Kind, OpenQuestion, Part, Pick, Question, QuestionId, QuestionText, Reference, Sent, Standing,
-    TicketName, Undoing,
+    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,
+    OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, TicketName, Undoing,
 };
 pub use state::{
-    Filter, Kept, NotKnown, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
-    QuestionsView, RowIs, RowView, SessionsMessage, Shown,
+    ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, NotKnown, QuestionsCommand,
+    QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs, RowView, SessionsMessage,
+    Shown,
 };
 pub use wheel::{Distance, Fingers, Taller, Turn};
+pub use writing::{Began, Saying, Writing};

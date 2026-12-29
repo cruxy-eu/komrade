@@ -2,7 +2,9 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Symbol, command_for, offered};
 
-use crate::state::{Filter, QuestionsCommand, QuestionsState, Shown};
+use crate::question;
+use crate::state::{Filter, QuestionsCommand, QuestionsState, RowView, Shown};
+use crate::writing::Saying;
 
 /// Every named command of the questions. They are for the screen, and its keys work while the keys are in it.
 pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
@@ -43,6 +45,54 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     )
     .with_keys("A", &["a"]),
     Named::new(
+        "You decide",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::Say(Saying::YouDecide),
+        |it: &QuestionsState| has_one_part(it) && !is_final(it),
+    )
+    .with_keys("D", &["d"]),
+    Named::new(
+        "Explain it, and ask me again",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::Say(Saying::Explain),
+        has_one_part,
+    )
+    .with_keys("P", &["p"]),
+    Named::new(
+        "Later, in an hour",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::Later,
+        takes_an_answer,
+    )
+    .with_keys("L", &["l"]),
+    Named::new(
+        "None of these",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::Say(Saying::NoneOfThese),
+        has_one_part,
+    )
+    .with_keys("0", &["0"]),
+    Named::new(
+        "Answer in my own words",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::EnterField,
+        takes_an_answer,
+    )
+    .with_keys("M", &["m"]),
+    Named::new(
+        "Take my last answer back",
+        Group::Questions,
+        Kind::Often,
+        QuestionsCommand::TakeBackTheLast,
+        |it: &QuestionsState| it.view().answered_last.is_some(),
+    )
+    .with_keys("⌘Z", &["cmd-z"]),
+    Named::new(
         "Go to the session that asks",
         Group::Questions,
         Kind::Often,
@@ -57,16 +107,50 @@ fn has_rows(state: &QuestionsState) -> bool {
     !state.view().rows.is_empty()
 }
 
+fn takes_an_answer(state: &QuestionsState) -> bool {
+    state.selected().is_some_and(RowView::takes_an_answer)
+}
+
+fn has_one_part(state: &QuestionsState) -> bool {
+    let selected = state.selected().filter(|it| it.takes_an_answer());
+    selected.is_some_and(|it| it.question.parts().len() == 1)
+}
+
+fn is_final(state: &QuestionsState) -> bool {
+    let selected = state.selected();
+    selected.is_some_and(|it| it.question.kind() == question::Kind::Final)
+}
+
+/// The number that `key` answers with.
+fn number_of(key: &str) -> Option<usize> {
+    let number = key.parse().ok()?;
+    (key.len() == 1 && (1..=8).contains(&number)).then_some(number)
+}
+
 impl QuestionsState {
     /// The command that `key` runs while the keys are on the screen, at `focus`, also when there is nothing to do it
     /// with: no other feature may have the key then.
     pub fn command_for(&self, key: &str, focus: Focus) -> Option<QuestionsCommand> {
-        match self.shown() {
-            Shown::List | Shown::Briefing if key == "enter" && focus == Focus::Tab => {
+        match (self.shown(), focus) {
+            (Shown::List | Shown::Briefing, Focus::TextInPlace) => match key {
+                "enter" => Some(QuestionsCommand::Submit),
+                "escape" => Some(QuestionsCommand::LeaveField),
+                _ => None,
+            },
+            (Shown::List | Shown::Briefing, Focus::Tab) if key == "enter" => {
                 Some(QuestionsCommand::GoOn)
             }
-            Shown::List | Shown::Briefing => command_for(COMMANDS, key, focus),
-            Shown::BehindAnotherPlace | Shown::Away => None,
+            (Shown::List | Shown::Briefing, _) => {
+                let number = number_of(key).filter(|_| focus == Focus::Tab);
+                let number = number.map(QuestionsCommand::Choose);
+                number.or_else(|| command_for(COMMANDS, key, focus))
+            }
+            // An answer that did not leave yet can be taken back from anywhere.
+            (Shown::BehindAnotherPlace | Shown::Away, Focus::Commands | Focus::Tab) => {
+                let is_it = key == "cmd-z" && self.view().answered_last.is_some();
+                is_it.then_some(QuestionsCommand::TakeBackTheLast)
+            }
+            (Shown::BehindAnotherPlace | Shown::Away, _) => None,
         }
     }
 

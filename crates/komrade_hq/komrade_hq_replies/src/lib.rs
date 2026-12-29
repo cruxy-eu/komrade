@@ -20,16 +20,26 @@
 //! | [`Leaves`], [`Holds`] | When a reply leaves, and what one is held for. |
 //! | [`Questions`], [`Became`] | What my mailbox says of the questions to me, and what became of one. |
 //! | [`Outcome`] | What came of a request. |
+//! | [`Answers`] | What I answered to the questions of agents, a state of its own: [`AnswerCommand`], [`AnswersInput`], [`AnswersEvent`]. |
+//! | [`MyAnswers`], [`MyAnswer`] | Those answers, and how each stands. |
+//! | [`QuestionId`], [`Given`], [`QuestionText`] | What names such a question, and an answer to it. |
 //! | [`Came`] | Whether somebody else answered the question before me. |
 //! | [`words`] | What a view says of a draft. |
 
+mod answers;
 mod draft;
 mod held;
+mod question;
 mod replies;
 pub mod words;
 
+pub use answers::{
+    AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, LATER_IS,
+    MyAnswer, MyAnswers,
+};
 pub use draft::{ChosenOption, Draft, Drafts, RequestNumber, Standing};
 pub use held::{Became, Holds, LEAVES_AFTER, Leaves, Questions};
+pub use question::{Given, QuestionId, QuestionText};
 pub use replies::{
     ASKS_AGAIN_AFTER, Came, Outcome, Replies, RepliesEvent, RepliesInput, ReplyCommand,
 };

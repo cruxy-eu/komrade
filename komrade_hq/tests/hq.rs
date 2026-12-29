@@ -17,10 +17,12 @@ use komrade_hq_inbox::{
     Sign,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
-use komrade_hq_questions::{Kept, Kind, NotKnown, QuestionsCommand};
+use komrade_hq_questions::{
+    ItemId, Kept, Kind, NotKnown, QuestionText, QuestionsCommand, QuestionsInput,
+};
 use komrade_hq_replies::{
-    LEAVES_AFTER, Leaves, Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber,
-    Standing,
+    AnswerIs, Holds, LEAVES_AFTER, Leaves, Outcome as AnswerOutcome, RepliesInput, ReplyCommand,
+    RequestNumber, Standing,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
@@ -2697,6 +2699,77 @@ fn g_b_opens_the_briefing_at_the_first_question_and_escape_goes_back_to_the_work
     assert_eq!(hq.view().behind, Screen::Workspace);
     keys(&mut hq, &["escape"], noon(), made_up);
     assert_eq!(hq.view().front, Screen::Workspace);
+}
+
+#[test]
+fn an_answer_leaves_after_eight_seconds_and_its_row_is_over() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    let waits = hq.view().questions.waits;
+    let first = hq.view().questions.selected.clone();
+    keys(&mut hq, &["1"], noon(), made_up);
+    let mine = |hq: &Hq| {
+        let mut rows = hq.view().questions.rows.iter();
+        let row = rows.find(|it| Some(&it.question.id) == first.as_ref());
+        row.and_then(|it| it.mine.clone()).map(|it| it.is)
+    };
+    let leaves_at = noon() + LEAVES_AFTER;
+    let held = Holds::Until(leaves_at);
+    assert_eq!(mine(&hq), Some(AnswerIs::Held(held)));
+    assert_eq!(hq.view().questions.waits, waits - 1);
+    assert!(hq.wakes_at().is_some_and(|it| it <= leaves_at));
+
+    let effects = hq.handle(Input::TimePassed, leaves_at);
+    let sent = effects.iter().find_map(|it| match it {
+        Effect::Answer { question, .. } => Some(ItemId::Question(question.clone())),
+        _ => None,
+    });
+    assert_eq!(sent, first);
+    for effect in effects {
+        for answer in made_up.answers(effect, leaves_at) {
+            hq.handle(answer, leaves_at);
+        }
+    }
+    assert_eq!(mine(&hq), Some(AnswerIs::Sent));
+}
+
+#[test]
+fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    let waits = hq.view().questions.waits;
+    keys(&mut hq, &["1", "escape"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::Workspace);
+    assert_eq!(hq.view().questions.waits, waits - 1);
+    keys(&mut hq, &["cmd-z"], noon(), made_up);
+    assert_eq!(hq.view().questions.waits, waits);
+    assert_eq!(
+        hq.command_for("cmd-z"),
+        None,
+        "nothing is left to take back"
+    );
+}
+
+#[test]
+fn an_answer_that_was_not_sent_says_so_with_what_i_wrote() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    keys(&mut hq, &["m"], noon(), made_up);
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    let words = QuestionText::new("Ask Yuri first");
+    let write = Command::Questions(QuestionsCommand::Write(words));
+    does(&mut hq, Input::Command(write), made_up);
+    keys(&mut hq, &["enter"], noon(), made_up);
+    assert_eq!(hq.focus(), Focus::Tab, "the keys are commands again");
+
+    let none = Input::Questions(QuestionsInput::Open(Vec::new()));
+    hq.handle(none, noon());
+    let toasts = hq.view().toasts;
+    let toast = toasts
+        .iter()
+        .find(|it| it.toast.title == "Your answer was not sent");
+    let toast = toast.expect("it is told");
+    assert!(toast.toast.reason.contains("Ask Yuri first"));
 }
 
 #[test]

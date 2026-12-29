@@ -1,9 +1,10 @@
 //! What the screen says of the questions, in words.
 
 use chrono::{DateTime, FixedOffset};
+use komrade_hq_replies::{AnswerIs, Given, Holds, MyAnswer, QuestionText};
 use komrade_hq_shell::{Names, Timestamp};
 
-use crate::question::{Asked, Asker, How, Question, QuestionText, Reference, Standing, Undoing};
+use crate::question::{Asked, Asker, How, Question, Reference, Standing, Undoing};
 use crate::state::{NotKnown, RowView, address_of};
 
 pub const SILENCE: &str = "Radio silence";
@@ -22,6 +23,8 @@ pub const LEFT: &str = "It waits no more.";
 pub const SENT: &str = "You answered, and its agent does not have it yet.";
 pub const CUT: &str = "Some of it was too long, and is in its terminal alone.";
 pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody knows with what.";
+pub const THAT_IS_ALL: &str = "That is all";
+pub const OWN_WORDS: &str = "In your own words, or “1, but …”";
 pub const SEVERAL: &str = "Choose as many as you like.";
 
 /// What is asked, on one line.
@@ -161,6 +164,73 @@ pub fn show(so_many: usize) -> &'static str {
         1 => "Show it",
         _ => "Show them",
     }
+}
+
+/// What I said, on one line: the answers that I took and my words, one part after the other.
+pub fn said(question: Option<&Question>, given: &[Given]) -> String {
+    let parts = question.map(Question::parts).unwrap_or_default();
+    let says = given.iter().enumerate().flat_map(|(at, given)| {
+        let choices = parts.get(at).map(|it| it.choices.as_slice());
+        let answers = given.answers.iter().map(move |number| {
+            let choice = choices.and_then(|it| it.get(number.checked_sub(1)?));
+            choice.map_or_else(
+                || format!("answer {number}"),
+                |it| on_one_line(it.answer.as_str()),
+            )
+        });
+        answers.chain(given.words.iter().map(|it| on_one_line(it.as_str())))
+    });
+    says.collect::<Vec<_>>().join(" · ")
+}
+
+/// Why an answer was not sent, with what it was, which is nowhere else.
+pub fn dropped(question: Option<&Question>, given: &[Given]) -> String {
+    format!(
+        "The question does not wait any more. You said: “{}”",
+        said(question, given)
+    )
+}
+
+/// What the row says of my answer, for as long as I can do something with it or do not know what became of it. Then what is
+/// said of it, which is short.
+pub fn mine(
+    question: &Question,
+    mine: &MyAnswer,
+    now: Timestamp,
+    zone: FixedOffset,
+) -> Option<(String, String)> {
+    let is = match &mine.is {
+        AnswerIs::Held(Holds::Until(at)) => format!("{} s", seconds(*at, now)),
+        AnswerIs::Held(Holds::NotHeard | Holds::NotKnown) => "not sent yet".to_owned(),
+        AnswerIs::MayBeSent { .. } => "tries again".to_owned(),
+        AnswerIs::Later { until } => time(*until, zone),
+        AnswerIs::Dropped => "not sent".to_owned(),
+        AnswerIs::OnItsWay | AnswerIs::Sent => return None,
+    };
+    let says = match &mine.is {
+        AnswerIs::Later { .. } => "Later".to_owned(),
+        _ => said(Some(question), &mine.given),
+    };
+    Some((says, is))
+}
+
+/// How my answer stands, under the question.
+pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> String {
+    match mine {
+        AnswerIs::Held(holds) => komrade_hq_replies::words::held(holds, now),
+        AnswerIs::OnItsWay => "Sending…".to_owned(),
+        AnswerIs::MayBeSent { reason } => format!(
+            "It may have been sent: {reason}. HQ tries again by itself, and it counts once."
+        ),
+        AnswerIs::Sent => "You answered.".to_owned(),
+        AnswerIs::Dropped => "This was not sent: the question does not wait any more.".to_owned(),
+        AnswerIs::Later { until } => format!("It is back at {}.", time(*until, zone)),
+    }
+}
+
+/// How many whole seconds are left until `at`.
+fn seconds(at: Timestamp, now: Timestamp) -> i64 {
+    ((at - now).num_milliseconds().max(0) + 999) / 1000
 }
 
 fn on_one_line(text: &str) -> String {

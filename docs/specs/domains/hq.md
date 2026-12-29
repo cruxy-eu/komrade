@@ -781,7 +781,7 @@ Both show the same questions.
 
 An older design of both is [`hotline-and-briefing.html`](../hotline-and-briefing.html).
 Where it differs from this section, this section holds: the Hotline had its answers on its rows, and Tom found that too busy.
-Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) and [the Briefing](#the-briefing) to read: the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
+Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) and [the Briefing](#the-briefing) with [the keys that answer](#the-keys-that-answer), over questions that are made up: the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
 
 Both hold every question that an agent asks me and waits with, every plan that waits for a yes, every command to allow, and whatever else a session waits for in its terminal.
 A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-and-its-answer) is answered in its safehouse.
@@ -881,26 +881,33 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 
 | Key | Does |
 |---|---|
-| `⏎` | Takes what is recommended. With words in the field it sends those |
-| `1` … `8` | Takes that answer |
-| `0` | None of these, with a few words when I have them |
-| `D` | You decide: the agent chooses, and says in its report what it chose |
-| `P` | Asks back: explain it, ask again and shorter, or what do you recommend, by what the question lacks |
-| `M` | My own words. "1, but …" takes the first answer with them |
+| `⏎` | Takes what is recommended. With words in the field it sends those, and where I can choose several it says that this is all |
+| `1` … `8` | Takes that answer. Where I can choose several, the same key again leaves it out |
+| `0` | "None of these", with my words when I have them |
+| `D` | "You decide" |
+| `P` | "Explain it, and ask me again", or "What do you recommend?" where nothing is recommended |
+| `M` | My own words, which `⏎` sends |
 | `L` | Later: it is back in an hour, and its agent is told nothing |
 | `J` / `K` | Next and previous question |
 | `B` | The other screen |
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
-| `esc` | Leaves the field or a change of mind. Without one, goes back |
+| `esc` | Leaves the field. Without one, goes back |
 
-- **The number of an answer is on the screen**, and it is the one key that is: it names the answer.
-- **`P` is no answer.**
-  It is a question of mine in the same safehouse, so the one that I was asked stays open.
-- **`M` writes a message elsewhere**, and here it does nearly that.
+- **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
+- **"1, but …" takes the first answer with the words after the comma**, and `1` alone in the field takes it too.
+  Any other number is a part of what I say, as in "2:30" and "1,000 is enough".
+- **`D`, `P` and `0` are answers in words**, because its agent waits for one: it asks again when I ask it to explain.
+- **After an answer comes the next open question**, and after the last one the first that is still open.
+  In the list the one that I answered stays in its row.
+- **A question of several parts shows one part at a time**, and goes on to the next one that has nothing yet.
+  It is sent as a whole, once each part has an answer.
+  `⌘Z` goes one part back there, and `D`, `P` and `0` are for a question of one part.
 - **HQ alone holds what is for later**, in memory, so it is back when HQ starts again.
-- **A gate and a permission are not left to the agent**, so `D` does nothing on them.
+- **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
+  The number works once the question stood there for one second.
+- **No key and no click answers for a moment** where it could land on something else: 240 ms after an answer and while a question comes into the Briefing, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
 
 ### The order
@@ -957,10 +964,15 @@ Both screens are two views of one state: an answer on one is there on the other.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
   A line at the bottom of the window says what is about to leave.
   The safehouse of the question says how many seconds are left.
-- **It leaves only while my mailbox is live, and only when it is known that its question still waits**, or that the table above lets it leave.
+- **It leaves only while the daemon is heard, and only when it is known that its question still waits**, or that the table above lets it leave.
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
-- **`⌘Z` takes back the last thing that I sent, and pressed again the one before.**
+- **When nobody knows whether its question waits, only I can say what becomes of it**, so the question counts as one that waits for me again.
+  It has "Undo" and "Send all the same".
+- **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
+  The question shows it too while it is on the list.
+- **`⌘Z` takes back the last thing that I answered, and pressed again the one before.**
+  I am at its question again then, with what I wrote.
   Once the last one left it takes back nothing older, and a [toast](#toasts) says so.
 - **After that it can be changed, and not taken back.**
   "Change" opens the question again, and what I say now is sent as a second answer that says which one it takes the place of.
@@ -1577,7 +1589,7 @@ The bindings are fixed in the first version.
 
 - **`N` and `P` do not go to the next and the previous file any more.**
   I choose a file in the tree, or scroll to it.
-  `P` is free there, and asks back on [Questions and in the Briefing](#the-keys-that-answer).
+  `P` is free there, and asks for an explanation on [Questions and in the Briefing](#the-keys-that-answer).
 - **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
   A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
 - **A key that I hold goes on only when its command goes one further**, as `J`, `⌘]` and `↓` do.

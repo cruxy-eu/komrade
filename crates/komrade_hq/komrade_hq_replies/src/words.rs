@@ -29,7 +29,7 @@ pub fn held(holds: &Holds, now: Timestamp) -> String {
             let left = (*at - now).num_milliseconds().max(0);
             format!("Leaves in {} s", (left + 999) / 1000)
         }
-        Holds::MailIsAway => {
+        Holds::NotHeard => {
             "Not sent yet: HQ does not hear the daemon. It leaves once it does.".to_owned()
         }
         Holds::NotKnown => {

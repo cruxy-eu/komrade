@@ -8,7 +8,7 @@ use gpui::{
     Stateful, TouchPhase, Window, div, prelude::*, px,
 };
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::HEAD_HEIGHT;
+use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 
 use super::{
     Around, LIGHTS, Leave, Movement, OnTurn, QuestionsPane, Run, no_question, question, way_back,
@@ -46,7 +46,13 @@ pub(super) fn screen(
     let card = |id: Option<&ItemId>, name, scrolled: &ScrollHandle| {
         let row = id.and_then(|id| view.rows.iter().find(|it| it.question.id == *id));
         let shown = match row {
-            Some(row) => centred(row, name, scrolled, around, theme, run).into_any_element(),
+            Some(row) => {
+                // There is one field, and it is not for the question that leaves.
+                let is_here = view.selected.as_ref() == id;
+                let answering = pane.answering(view).filter(|_| is_here);
+                centred(row, answering.as_ref(), name, scrolled, around, theme, run)
+            }
+            .into_any_element(),
             None => no_question(view, theme, run).size_full().into_any_element(),
         };
         div().absolute().left_0().w_full().h_full().child(shown)
@@ -67,7 +73,9 @@ pub(super) fn screen(
                 .pl(px(LIGHTS + 8.))
                 .pr(px(16.))
                 .child(way_back(around, theme, leave))
-                .children(of.map(|of| div().text_color(theme.faint).child(of))),
+                .children(of.map(|of| div().text_color(theme.faint).child(of)))
+                .child(div().flex_1())
+                .children(answered_last(view, around, theme, run)),
         )
         .child(bars(view, theme, run))
         .child(
@@ -91,16 +99,60 @@ pub(super) fn screen(
         )
 }
 
+/// What I answered last, for as long as I can take it back.
+fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run) -> Option<Div> {
+    let id = view.answered_last.as_ref()?;
+    let row = view.rows.iter().find(|it| it.question.id == *id)?;
+    let mine = row.mine.as_ref()?;
+    let (says, _) = words::mine(&row.question, mine, around.now, around.zone)?;
+    let run = Rc::clone(run);
+    let bright = theme.text;
+    let undo = div()
+        .id("undo-the-last")
+        .occlude()
+        .flex_none()
+        .text_color(theme.text_2)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(bright))
+        .on_click(once(move |window, cx| {
+            run(QuestionsCommand::TakeBackTheLast, window, cx);
+        }))
+        .child("Undo");
+    Some(
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .text_size(px(12.5))
+            .text_color(theme.muted)
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.green)
+                    .child(says),
+            )
+            .child(div().flex_none().child(words::how_mine_stands(
+                &mine.is,
+                around.now,
+                around.zone,
+            )))
+            .child(undo),
+    )
+}
+
 /// The question in the middle of the height, or from its top where it is taller. The state says when it scrolls.
 fn centred(
     row: &RowView,
+    answering: Option<&question::Answering>,
     name: &'static str,
     scrolled: &ScrollHandle,
     around: &Around,
     theme: &Theme,
     run: &Run,
 ) -> Stateful<Div> {
-    let question = question::question(row, around, around.width, theme, run);
+    let question = question::question(row, answering, around, around.width, theme, run);
     div()
         .id(name)
         .size_full()
@@ -218,8 +270,8 @@ fn bars(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
         let is_here = view.selected.as_ref() == Some(&row.question.id);
         let colour = match (is_here, &row.is) {
             (true, _) => theme.accent,
-            (false, RowIs::Open { sent: None, .. }) => theme.faint,
-            (false, RowIs::Open { sent: Some(_), .. } | RowIs::Left | RowIs::Decided(_)) => {
+            (false, RowIs::Open { .. }) if row.is_open() => theme.faint,
+            (false, RowIs::Open { .. } | RowIs::Left | RowIs::Decided(_)) => {
                 theme.green.opacity(0.5)
             }
         };

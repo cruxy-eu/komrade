@@ -11,12 +11,17 @@ mod row;
 use std::rc::Rc;
 
 use chrono::FixedOffset;
-use gpui::{App, Div, ScrollHandle, SharedString, Stateful, Window, div, point, prelude::*, px};
+use gpui::{
+    App, Div, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Stateful, Window, div,
+    point, prelude::*, px,
+};
+use gpui_component::input::{InputEvent, TextareaState};
+use komrade_hq_replies::QuestionText;
 use komrade_hq_shell::Timestamp;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 
-use crate::state::{Filter, Kept, QuestionsCommand, QuestionsView, RowView};
+use crate::state::{Field, Filter, Kept, QuestionsCommand, QuestionsView, RowView};
 use crate::wheel::{Distance, Turn};
 use crate::words;
 
@@ -28,6 +33,9 @@ pub type OnTurn = Rc<dyn Fn(Turn, &mut Window, &mut App)>;
 
 /// What a click on the way back does.
 pub type Leave = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// How many lines the field grows to before it scrolls.
+const MOST_LINES: usize = 6;
 
 /// How much is left to see of what waits no more.
 const DIMMED: f32 = 0.45;
@@ -56,8 +64,11 @@ pub enum Movement {
 }
 
 /// What the view holds between two frames: how far the list and the question are scrolled.
-#[derive(Default)]
 pub struct QuestionsPane {
+    /// The one field for my own words, which is under the question that I am at.
+    field: Entity<TextareaState>,
+    /// What has the keys while they are in it.
+    field_keys: FocusHandle,
     rows: ScrollHandle,
     question: ScrollHandle,
     /// The question that leaves the Briefing stays as far scrolled as it was.
@@ -65,6 +76,78 @@ pub struct QuestionsPane {
 }
 
 impl QuestionsPane {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let field = cx.new(|cx| {
+            let field = TextareaState::new(window, cx).placeholder(words::OWN_WORDS);
+            field.auto_grow(1, MOST_LINES).submit_on_enter(true)
+        });
+        Self {
+            field_keys: field.focus_handle(cx),
+            field,
+            rows: ScrollHandle::new(),
+            question: ScrollHandle::new(),
+            leaves: ScrollHandle::new(),
+        }
+    }
+
+    /// The field. What happens to it is told to whoever subscribes, and [`QuestionsPane::command_of`] says what that means.
+    pub fn field(&self) -> &Entity<TextareaState> {
+        &self.field
+    }
+
+    /// The command that something that happened to the field runs, while the questions show `view`.
+    pub fn command_of(
+        &self,
+        event: &InputEvent,
+        view: &QuestionsView,
+        window: &Window,
+        cx: &App,
+    ) -> Option<QuestionsCommand> {
+        let here = view.writing.as_ref()?.here()?;
+        match (event, view.field) {
+            (InputEvent::Change, _) => {
+                let words = self.field.read(cx).value();
+                let is_new = words.as_ref() != here.words.as_str();
+                let words = QuestionText::new(words.to_string());
+                is_new.then_some(QuestionsCommand::Write(words))
+            }
+            (InputEvent::Focus, Field::HasNot) => Some(QuestionsCommand::EnterField),
+            // Behind another window I am where I was.
+            (InputEvent::Blur, Field::HasTheKeys) => window
+                .is_window_active()
+                .then_some(QuestionsCommand::LeaveField),
+            (InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. }, _) => None,
+        }
+    }
+
+    pub fn has_the_keys(&self, window: &Window) -> bool {
+        self.field_keys.is_focused(window)
+    }
+
+    pub fn take_the_keys(&self, window: &mut Window, cx: &mut App) {
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    /// Puts what I have for the question of `view` in the field.
+    pub fn show(&self, view: &QuestionsView, window: &mut Window, cx: &mut App) {
+        let here = view.writing.as_ref().and_then(|it| it.here());
+        let words = here.map_or("", |it| it.words.as_str());
+        if self.field.read(cx).value().as_ref() != words {
+            let words = words.to_owned();
+            self.field
+                .update(cx, |field, cx| field.set_value(words, window, cx));
+        }
+    }
+
+    /// What I have for the question that I am at in `view`, with the field.
+    fn answering<'a>(&'a self, view: &'a QuestionsView) -> Option<question::Answering<'a>> {
+        let writing = view.writing.as_ref()?;
+        Some(question::Answering {
+            writing,
+            field: &self.field,
+        })
+    }
+
     /// Has the row that I am at in sight, and its question from the top.
     pub fn show_the_selected(&self, view: &QuestionsView, now: Timestamp, zone: FixedOffset) {
         if let Some(at) = list::place_of_the_selected(view, now, zone) {
@@ -111,7 +194,7 @@ impl QuestionsPane {
             .iter()
             .find(|it| Some(&it.question.id) == selected);
         let shown = match selected {
-            Some(row) => self.scrolled(row, around, around.width - list_width, theme, run),
+            Some(row) => self.scrolled(row, view, around, around.width - list_width, theme, run),
             None => no_question(view, theme, run),
         };
         div()
@@ -134,12 +217,20 @@ impl QuestionsPane {
     fn scrolled(
         &self,
         row: &RowView,
+        view: &QuestionsView,
         around: &Around,
         width: f32,
         theme: &Theme,
         run: &Run,
     ) -> Div {
-        let question = question::question(row, around, width, theme, run);
+        let question = question::question(
+            row,
+            self.answering(view).as_ref(),
+            around,
+            width,
+            theme,
+            run,
+        );
         div().flex_1().min_h_0().child(
             div()
                 .id("question")

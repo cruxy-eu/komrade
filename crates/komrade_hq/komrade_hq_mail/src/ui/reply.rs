@@ -213,7 +213,7 @@ fn became(reply: &ReplyView, now: Timestamp, theme: &Theme, run: &Run) -> Option
     let says = komrade_hq_replies::words::standing(&draft.standing, now)?;
     let colour = match draft.standing {
         Standing::Writing | Standing::Held(Holds::Until(_)) | Standing::Sending => theme.muted,
-        Standing::Held(Holds::MailIsAway | Holds::NotKnown) | Standing::MayBeSent { .. } => {
+        Standing::Held(Holds::NotHeard | Holds::NotKnown) | Standing::MayBeSent { .. } => {
             theme.orange
         }
         Standing::NotSent { .. } | Standing::Damaged { .. } => theme.red,

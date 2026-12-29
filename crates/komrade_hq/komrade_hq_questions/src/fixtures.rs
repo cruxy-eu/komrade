@@ -5,10 +5,10 @@ use komrade_hq_shell::{PullRequestRef, Timestamp};
 use komrade_kernel::SessionId;
 
 use crate::question::{
-    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, Given, How, ItemId,
-    OpenQuestion, Part, Pick, Question, QuestionId, QuestionText, Reference, Standing, TicketName,
-    Undoing,
+    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId,
+    OpenQuestion, Part, Pick, Question, Reference, Standing, TicketName, Undoing,
 };
+use komrade_hq_replies::{Given, QuestionId, QuestionText};
 
 /// The questions that are open, the one that was asked first at the end.
 pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {

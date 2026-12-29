@@ -263,6 +263,7 @@ impl HqWindow {
         };
         let inbox = InboxPane::new(window, cx);
         let mail = MailPane::new(window, cx);
+        let questions = QuestionsPane::new(window, cx);
         let palette = PalettePane::new(window, cx);
         let start = StartPane::new(window, cx);
         let this = cx.weak_entity();
@@ -275,6 +276,7 @@ impl HqWindow {
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
+            cx.subscribe_in(questions.field(), window, Self::own_words_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 let input = match window.is_window_active() {
@@ -338,7 +340,7 @@ impl HqWindow {
             },
             inbox,
             mail,
-            questions: QuestionsPane::default(),
+            questions,
             change: ChangePane::new(),
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
@@ -638,6 +640,7 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
+        self.questions.show(view.questions, window, cx);
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
@@ -662,6 +665,11 @@ impl HqWindow {
         match view.focus {
             Focus::Text if !self.inbox.has_the_keys(window, cx) => {
                 self.inbox.take_the_keys(window, cx);
+            }
+            Focus::TextInPlace if matches!(view.front, Screen::Questions | Screen::Briefing) => {
+                if !self.questions.has_the_keys(window) {
+                    self.questions.take_the_keys(window, cx);
+                }
             }
             Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
                 self.mail.take_the_keys(view.mail, window, cx);
@@ -853,6 +861,24 @@ impl HqWindow {
         let command = self.mail.command_of_the_reply(event, view.mail, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
+        }
+    }
+
+    /// The field of the question that I am at changed, or the keys came or left.
+    fn own_words_changed(
+        &mut self,
+        _: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.questions.command_of(event, view.questions, window, cx);
+        if let Some(command) = command {
+            self.command(Command::Questions(command), window, cx);
         }
     }
 
@@ -1410,6 +1436,37 @@ mod tests {
         };
         assert_eq!(turn(-3.), Some(1), "what is below comes");
         assert_eq!(turn(-3.), Some(1), "it is of the same gesture");
+    }
+
+    #[gpui::test]
+    fn what_i_type_in_the_field_answers_the_question_and_undo_brings_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g b m");
+        cx.run_until_parked();
+        cx.simulate_input("1 of them, j");
+        cx.run_until_parked();
+        let written = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let questions = hq.read(cx).hq.view().questions;
+                let here = questions.writing.as_ref().and_then(|it| it.here());
+                let words = here.map(|it| it.words.as_str().to_owned());
+                (questions.place_of_the_selected(), words)
+            })
+        };
+        let mine = (Some(0), Some("1 of them, j".to_owned()));
+        assert_eq!(written(&mut cx), mine);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(written(&mut cx), (Some(1), Some(String::new())));
+        cx.simulate_keystrokes("cmd-z");
+        cx.run_until_parked();
+        assert_eq!(written(&mut cx), mine);
+        let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
+        assert_eq!(in_the_field.as_ref(), "1 of them, j");
     }
 
     #[gpui::test]

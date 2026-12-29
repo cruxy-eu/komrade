@@ -6605,8 +6605,10 @@ name = "komrade_hq_questions"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gpui-component",
  "gpui-pre",
  "komrade_control_api",
+ "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",

@@ -3,6 +3,8 @@
 
 use std::cmp::Ordering;
 
+use komrade_hq_replies::{AnswerIs, MyAnswer, MyAnswers};
+
 use crate::question::{ItemId, OpenQuestion, Standing};
 use crate::state::{RowIs, RowView};
 
@@ -29,8 +31,10 @@ pub(crate) enum Toward {
 
 impl OpenRows {
     /// The rows in their order, as I come in.
-    pub(crate) fn anew(&mut self, now: &[OpenQuestion]) {
-        self.rows = in_order(now.iter());
+    pub(crate) fn anew(&mut self, now: &[OpenQuestion], mine: &MyAnswers) {
+        let is_here = |it: &&OpenQuestion| !is_for_later(it, mine);
+        self.rows = in_order(now.iter().filter(is_here));
+        self.take(mine);
         let is_there = self.at().is_some();
         if self.chosen == Chosen::ByItself || !is_there {
             self.selected = self.rows.first().map(|it| it.question.id.clone());
@@ -43,7 +47,7 @@ impl OpenRows {
     }
 
     /// Takes in what is open `now`, and leaves every row where it is.
-    pub(crate) fn go_on(&mut self, now: &[OpenQuestion]) {
+    pub(crate) fn go_on(&mut self, now: &[OpenQuestion], mine: &MyAnswers) {
         for row in &mut self.rows {
             match now.iter().find(|it| it.question.id == row.question.id) {
                 Some(same) => *row = RowView::from(same),
@@ -52,10 +56,27 @@ impl OpenRows {
         }
         let is_new = |it: &&OpenQuestion| {
             let mut rows = self.rows.iter();
-            !rows.any(|row| row.question.id == it.question.id)
+            !rows.any(|row| row.question.id == it.question.id) && !is_for_later(it, mine)
         };
         let came = in_order(now.iter().filter(is_new));
         self.rows.extend(came);
+        self.take(mine);
+    }
+
+    fn take(&mut self, mine: &MyAnswers) {
+        for row in &mut self.rows {
+            row.mine = answer_to(&row.question.id, mine).cloned();
+        }
+    }
+
+    /// Goes from the row that I am at to the next one that is open, or else to the first one, or to none.
+    pub(crate) fn go_to_the_next_open(&mut self) {
+        let place = self.place();
+        let (before, after) = self.rows.split_at(place);
+        let mut others = after.iter().skip(1).chain(before);
+        let next = others.find(|it| it.is_open());
+        self.selected = next.map(|it| it.question.id.clone());
+        self.chosen = Chosen::ByMe;
     }
 
     pub(crate) fn go(&mut self, toward: Toward) {
@@ -115,6 +136,18 @@ impl OpenRows {
     pub(crate) fn rows(&self) -> &[RowView] {
         &self.rows
     }
+}
+
+fn answer_to<'a>(id: &ItemId, mine: &'a MyAnswers) -> Option<&'a MyAnswer> {
+    match id {
+        ItemId::Question(question) => mine.to(question),
+        ItemId::Terminal(_) => None,
+    }
+}
+
+fn is_for_later(it: &OpenQuestion, mine: &MyAnswers) -> bool {
+    let answer = answer_to(&it.question.id, mine);
+    answer.is_some_and(|it| matches!(it.is, AnswerIs::Later { .. }))
 }
 
 /// Moves `selected` one row on or back, and to the first or the last one when it is at none.

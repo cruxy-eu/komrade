@@ -13,11 +13,12 @@ io_features = ["ui"]
 
 [features]
 # The view of the questions, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
-ui = ["dep:gpui", "dep:komrade_hq_theme"]
+ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 
 [dependencies]
 chrono.workspace = true
 komrade_control_api.workspace = true
+komrade_hq_replies.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_sessions_api.workspace = true
@@ -25,4 +26,5 @@ komrade_sessions_api.workspace = true
 # The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { workspace = true, optional = true }
+gpui-component = { workspace = true, optional = true }
 komrade_hq_theme = { workspace = true, optional = true }

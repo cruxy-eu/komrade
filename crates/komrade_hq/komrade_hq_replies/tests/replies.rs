@@ -513,7 +513,7 @@ fn an_answer_stays_while_my_mailbox_is_away_and_leaves_once_it_is_back() {
     let mut replies = held();
     replies.handle(RepliesInput::MailboxAway, at(3));
     assert!(!has_a_reply(&passes(&mut replies, at(60))));
-    assert_eq!(draft(&replies).standing, Standing::Held(Holds::MailIsAway));
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotHeard));
     assert_eq!(replies.wakes_at(), None);
 
     replies.handle(waits(&[1, 2]), at(70));

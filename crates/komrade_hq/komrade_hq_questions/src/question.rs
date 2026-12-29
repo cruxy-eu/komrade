@@ -1,25 +1,10 @@
 //! What an agent asks me, and how that stands or ended.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
-use std::fmt;
 
+use komrade_hq_replies::{Given, QuestionId, QuestionText};
 use komrade_hq_shell::{PullRequestRef, Timestamp};
 use komrade_kernel::{ProjectName, SessionAddress, SessionId};
-
-/// What names a question.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct QuestionId(String);
-
-impl QuestionId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
 
 /// What names one thing on the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,28 +23,6 @@ impl ItemId {
             (Self::Question(_), Self::Terminal(_)) => Ordering::Less,
             (Self::Terminal(_), Self::Question(_)) => Ordering::Greater,
         }
-    }
-}
-
-/// What somebody asked or answered.
-///
-/// Its `Debug` says only how long it is.
-#[derive(Clone, PartialEq, Eq)]
-pub struct QuestionText(String);
-
-impl QuestionText {
-    pub fn new(text: impl Into<String>) -> Self {
-        Self(text.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for QuestionText {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "QuestionText({} bytes)", self.0.len())
     }
 }
 
@@ -224,14 +187,6 @@ pub struct Sent {
     pub at: Timestamp,
 }
 
-/// The answer to one part.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Given {
-    /// The numbers of the answers that I chose, from 1.
-    pub answers: BTreeSet<usize>,
-    pub words: Option<QuestionText>,
-}
-
 /// A question that is over, and is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecidedQuestion {
@@ -298,12 +253,17 @@ impl OpenQuestion {
 }
 
 impl Part {
+    /// Whether there is an answer with this number.
+    pub fn offers(&self, number: usize) -> bool {
+        (1..=self.choices.len()).contains(&number)
+    }
+
     /// The number of the answer that its agent recommends, and why.
     pub fn recommends(&self) -> Option<(usize, Option<&QuestionText>)> {
         match self.advice.as_ref()? {
-            Advice::Recommends { answer, why } => (1..=self.choices.len())
-                .contains(answer)
-                .then_some((*answer, why.as_ref())),
+            Advice::Recommends { answer, why } => {
+                self.offers(*answer).then_some((*answer, why.as_ref()))
+            }
             Advice::Nothing { .. } => None,
         }
     }

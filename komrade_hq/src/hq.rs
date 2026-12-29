@@ -26,10 +26,13 @@ use komrade_hq_mail::{
     Shown as MailShown,
 };
 use komrade_hq_questions::{
-    Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView,
-    Shown,
+    Distance, ItemId, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
+    QuestionsView, Shown,
 };
-use komrade_hq_replies::{Came, Questions, Replies, RepliesEvent, RepliesInput, RequestNumber};
+use komrade_hq_replies::{
+    Answers, AnswersEvent, AnswersInput, Came, Given, Questions, Replies, RepliesEvent,
+    RepliesInput, RequestNumber,
+};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
@@ -101,6 +104,8 @@ pub enum Input {
     /// What agents ask me, and what I decided.
     Questions(QuestionsInput),
     /// What came of a reply that I sent.
+    /// What came of an answer to a question, or when.
+    Answers(AnswersInput),
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
     Layouts(LayoutMessage),
@@ -121,16 +126,24 @@ pub enum Input {
     },
     /// The stream of `change` did not open. The tasks try again, and say so each time, unless the daemon does not
     /// know the change or serves no such stream.
-    ChangeRefused { change: ChangeRef, refusal: Refusal },
+    ChangeRefused {
+        change: ChangeRef,
+        refusal: Refusal,
+    },
     /// The stream of `change` ended after it was open.
-    ChangeEnded { change: ChangeRef },
+    ChangeEnded {
+        change: ChangeRef,
+    },
     /// The stream of the files of the worktree at `worktree` brought a message.
     Files {
         worktree: String,
         message: Box<FilesMessage>,
     },
     /// The stream of the files of the worktree at `worktree` is not open. The tasks try again, and say so each time.
-    FilesRefused { worktree: String, refusal: Refusal },
+    FilesRefused {
+        worktree: String,
+        refusal: Refusal,
+    },
     /// What came of [`Effect::ReadFile`]: what `head` has at `path`, or why nobody says it.
     FileRead {
         change: ChangeRef,
@@ -202,7 +215,9 @@ pub enum Input {
     /// The moment came that [`Hq::wakes_at`] named.
     TimePassed,
     /// The code has room for `columns` columns of its font.
-    CodeResized { columns: u32 },
+    CodeResized {
+        columns: u32,
+    },
     /// The main area, between the list and the files, is this large.
     Resized(Room),
     /// What reaches the terminals of the sessions: what their streams say, and what I type and do in
@@ -298,6 +313,12 @@ pub enum Effect {
         request: RequestNumber,
         message: MessageId,
         body: MailText,
+    },
+    /// Send this answer to a question of an agent. What comes of it comes back as [`Input::Answers`], always. The same
+    /// answer may come again, and has to count once.
+    Answer {
+        question: komrade_hq_replies::QuestionId,
+        given: Vec<Given>,
     },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
@@ -434,6 +455,7 @@ pub enum Event {
     Start(StartEvent),
     Factories(FactoriesEvent),
     Mail(MailEvent),
+    Answers(AnswersEvent),
     Replies(RepliesEvent),
     Questions(QuestionsEvent),
     /// This screen came to the front, and the place of the questions is there now.
@@ -453,6 +475,8 @@ pub enum Routed {
     Start(StartInput),
     Factories(FactoriesInput),
     Mail(MailInput),
+    /// What came of an answer to a question, or when.
+    Answers(AnswersInput),
     Replies(RepliesInput),
     Questions(QuestionsInput),
     Task(Effect),
@@ -703,6 +727,55 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::Scrolled(by)) => {
             vec![Routed::Task(Effect::ScrollBriefing(by))]
+        }
+        Event::Questions(QuestionsEvent::Answer(command)) => {
+            vec![Routed::Answers(AnswersInput::Command(command))]
+        }
+        Event::Questions(QuestionsEvent::FieldEntered) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
+        }
+        Event::Questions(QuestionsEvent::FieldLeft) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        Event::Questions(QuestionsEvent::NotAnswered { question, reason }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                tone: ToastTone::Warning,
+                title: "Your answer was not sent".to_owned(),
+                reason,
+                button: None,
+            }))]
+        }
+        Event::Answers(AnswersEvent::Changed(mine)) => {
+            vec![Routed::Questions(QuestionsInput::Answers(mine))]
+        }
+        Event::Answers(AnswersEvent::Answer { question, given }) => {
+            vec![Routed::Task(Effect::Answer { question, given })]
+        }
+        Event::Answers(AnswersEvent::NotSent { question, reason }) => {
+            vec![Routed::Questions(QuestionsInput::NotSent {
+                question,
+                reason,
+            })]
+        }
+        Event::Answers(AnswersEvent::Dropped { question, given }) => {
+            vec![Routed::Questions(QuestionsInput::Dropped {
+                question,
+                given,
+            })]
+        }
+        Event::Answers(AnswersEvent::TookBack { question }) => {
+            vec![Routed::Questions(QuestionsInput::TookBack(question))]
+        }
+        Event::Answers(AnswersEvent::TooLate { question }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                tone: ToastTone::Warning,
+                title: "Too late to take it back".to_owned(),
+                reason: "What you answered last left already. Nothing older was taken back."
+                    .to_owned(),
+                button: None,
+            }))]
         }
         Event::Questions(QuestionsEvent::Done) => {
             vec![Routed::Shell(ShellInput::Command(ShellCommand::LeavePlace))]
@@ -1006,6 +1079,8 @@ pub struct Hq {
     mail: MailState,
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
+    /// What I answered to the questions.
+    answers: Answers,
     questions: QuestionsState,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
@@ -1044,6 +1119,7 @@ impl Hq {
             factories: Factories::default(),
             mail: MailState::new(),
             replies: Replies::default(),
+            answers: Answers::default(),
             questions: QuestionsState::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
@@ -1161,7 +1237,24 @@ impl Hq {
             Input::Command(Command::Questions(command)) => {
                 vec![Routed::Questions(QuestionsInput::Command(command))]
             }
+            Input::Questions(QuestionsInput::Open(open)) => {
+                let waits = open.iter().filter(|it| it.sent.is_none());
+                let waits = waits.filter_map(|it| match &it.question.id {
+                    ItemId::Question(question) => Some(question.clone()),
+                    ItemId::Terminal(_) => None,
+                });
+                vec![
+                    Routed::Answers(AnswersInput::Waits(waits.collect())),
+                    Routed::Questions(QuestionsInput::Open(open)),
+                    Routed::Answers(AnswersInput::Heard),
+                ]
+            }
+            Input::Questions(QuestionsInput::NotServed) => vec![
+                Routed::Questions(QuestionsInput::NotServed),
+                Routed::Answers(AnswersInput::Away),
+            ],
             Input::Questions(input) => vec![Routed::Questions(input)],
+            Input::Answers(input) => vec![Routed::Answers(input)],
             Input::Messages(input) => vec![Routed::Mail(input)],
             Input::Replies(input) => vec![Routed::Replies(input)],
             Input::Command(Command::Terminal(command)) => {
@@ -1378,7 +1471,8 @@ impl Hq {
                 // Also before anything is due: only so do they learn that the clock was set back.
                 let answers = Routed::Replies(RepliesInput::TimePassed);
                 let others = woke.into_iter().chain(settled).chain(mail);
-                let others = others.chain(questions).chain([answers]);
+                let to_questions = Routed::Answers(AnswersInput::TimePassed);
+                let others = others.chain(questions).chain([answers, to_questions]);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
@@ -1535,6 +1629,10 @@ impl Hq {
                     })
                 }));
                 events
+            }
+            Routed::Answers(input) => {
+                let events = self.answers.handle(input, now);
+                events.into_iter().map(Event::Answers).collect()
             }
             Routed::Replies(input) => {
                 let events = self.replies.handle(input, now);
@@ -1720,8 +1818,16 @@ impl Hq {
                 false => self.inbox.command_for(key, focus).map(Command::Inbox),
             })
             .or_else(|| self.in_the_tab(key, focus))
+            .or_else(|| self.takes_an_answer_back(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
             .or_else(|| self.shell.left_by(key).map(Command::Shell))
+    }
+
+    /// An answer that did not leave yet can be taken back from anywhere.
+    fn takes_an_answer_back(&self, key: &str, focus: Focus) -> Option<Command> {
+        let command = self.questions.command_for(key, focus);
+        let command = command.filter(|it| *it == QuestionsCommand::TakeBackTheLast);
+        command.map(Command::Questions)
     }
 
     /// Whether the keys are in the place that is in front, and not in the list next to it.
@@ -1831,6 +1937,7 @@ impl Hq {
             self.mail.wakes_at(),
             self.questions.wakes_at(),
             self.replies.wakes_at(),
+            self.answers.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
     }
@@ -1920,7 +2027,7 @@ pub mod fixtures {
     use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-    use komrade_hq_replies::{Outcome, RepliesInput};
+    use komrade_hq_replies::{AnswerOutcome, AnswersInput, Outcome, RepliesInput};
     use komrade_hq_shell::{ChangeRef, Timestamp};
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
@@ -2295,6 +2402,10 @@ pub mod fixtures {
                     let outcome = Outcome::NotAsked { reason };
                     let answered = RepliesInput::Answered { request, outcome };
                     Some(Input::Replies(answered))
+                }
+                Effect::Answer { question, .. } => {
+                    let outcome = AnswerOutcome::Sent;
+                    Some(Input::Answers(AnswersInput::Came { question, outcome }))
                 }
                 Effect::MarkMail {
                     question,

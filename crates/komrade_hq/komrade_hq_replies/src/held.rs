@@ -15,7 +15,7 @@ pub const LEAVES_AFTER: TimeDelta = TimeDelta::seconds(8);
 
 /// How much later than its moment an answer may leave without another word of the daemon. When it is later still, the
 /// machine slept, and the stream of my mailbox may be dead without anybody knowing.
-const LATE: TimeDelta = TimeDelta::seconds(2);
+pub(crate) const LATE: TimeDelta = TimeDelta::seconds(2);
 
 /// When what I send leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,8 +30,8 @@ pub enum Leaves {
 pub enum Holds {
     /// It leaves then.
     Until(Timestamp),
-    /// Its moment is there, and nobody can say what is in my mailbox.
-    MailIsAway,
+    /// Its moment is there, and the daemon is not heard.
+    NotHeard,
     /// Nobody said yet whether its question still waits, or why it does not. It stays until somebody does, as
     /// [`RepliesInput::Became`](crate::RepliesInput::Became), or until I take it back or send it all the same.
     NotKnown,
@@ -104,7 +104,7 @@ impl Questions {
     }
 }
 
-/// Whether anybody says what is in my mailbox.
+/// Whether anybody says which questions wait.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Mailbox {
     #[default]
@@ -211,7 +211,7 @@ impl Held {
             return Fate::Stays(Holds::Until(self.leaves_at));
         }
         match mailbox {
-            Mailbox::Away => Fate::Stays(Holds::MailIsAway),
+            Mailbox::Away => Fate::Stays(Holds::NotHeard),
             Mailbox::Live { heard_at } => {
                 let is_in_time = now <= self.leaves_at + LATE || heard_at >= self.leaves_at;
                 // What was told may be something else than what my mailbox says.

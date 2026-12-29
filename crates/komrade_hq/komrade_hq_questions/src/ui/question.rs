@@ -2,16 +2,19 @@
 
 use std::rc::Rc;
 
-use gpui::{Div, FontWeight, Stateful, div, prelude::*, px};
+use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui_component::input::{Textarea, TextareaState};
+use komrade_hq_replies::{AnswerIs, Given, Holds, QuestionText};
 use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Around, DIMMED, Run};
 use crate::question::{
-    Advice, AnsweredWhere, Asked, Choice, Given, How, Part, Pick, QuestionText, Reference, Undoing,
+    Advice, AnsweredWhere, Asked, Choice, How, Kind, Part, Pick, Reference, Undoing,
 };
 use crate::state::{QuestionsCommand, RowIs, RowView};
 use crate::words;
+use crate::writing::{Began, Saying, Writing, says};
 
 /// How wide the question is, the facts next to it, and what is between them.
 const WIDTH: f32 = 680.;
@@ -21,9 +24,16 @@ const GAP: f32 = 44.;
 /// What stays free at both sides at least.
 const MARGIN: f32 = 24.;
 
+/// What I have for the question that I am at, and its field, of which there is one.
+pub(super) struct Answering<'a> {
+    pub writing: &'a Writing,
+    pub field: &'a Entity<TextareaState>,
+}
+
 /// The question of `row`, in the middle of so much `width`. Where the facts have no room next to it they are under it.
 pub(super) fn question(
     row: &RowView,
+    answering: Option<&Answering>,
     around: &Around,
     width: f32,
     theme: &Theme,
@@ -43,9 +53,12 @@ pub(super) fn question(
         })
         .child(who_asks(row, around, theme))
         .map(|it| match &row.question.asked {
+            Asked::Choice { parts } if row.takes_an_answer() => {
+                it.child(to_answer(row, parts, answering, theme, run))
+            }
             Asked::Choice { parts } => it.children(parts.iter().enumerate().map(|(at, part)| {
                 let given = given.map(|it| it.get(at));
-                part_of(part, several, given, theme)
+                part_of(part, several, given, None, theme, run)
             })),
             Asked::Plan { title: says, plan } => {
                 it.child(title(says, theme)).child(boxed(plan, theme))
@@ -62,7 +75,7 @@ pub(super) fn question(
                 })),
             Asked::SomethingElse => it.child(heading(words::title(&row.question), theme)),
         })
-        .children(how_it_stands(row, theme, run));
+        .children(how_it_stands(row, around, theme, run));
     let facts = facts(row, around, theme, run);
     div()
         .w_full()
@@ -90,6 +103,9 @@ pub(super) fn question(
 
 /// What I answered, when it is known.
 fn given_of(row: &RowView) -> Option<&[Given]> {
+    if let Some(mine) = &row.mine {
+        return Some(&mine.given);
+    }
     match &row.is {
         RowIs::Open { sent, .. } => sent.as_ref().map(|it| it.given.as_slice()),
         RowIs::Left => None,
@@ -203,12 +219,151 @@ fn boxed(says: &QuestionText, theme: &Theme) -> Div {
         .child(says.as_str().to_owned())
 }
 
-/// One part of a question. `given` is there once it is answered or over, and has what I said to it, if I did.
+/// The question while I can answer it: one part, with what I have for it, and under it what I can say else.
+fn to_answer(
+    row: &RowView,
+    parts: &[Part],
+    answering: Option<&Answering>,
+    theme: &Theme,
+    run: &Run,
+) -> Div {
+    let at = answering.map_or(0, |it| it.writing.part);
+    let Some(part) = parts.get(at) else {
+        return div();
+    };
+    let began = answering.and_then(|it| it.writing.here());
+    let is_taken = began.is_some_and(|it| !it.answers.is_empty());
+    let several = parts.len() > 1;
+    let steps = several.then(|| steps(parts, at, answering.map(|it| it.writing), theme, run));
+    let that_is_all = (part.pick == Pick::Several).then(|| {
+        let go_on = button("that-is-all", QuestionsCommand::GoOn, theme, run);
+        go_on
+            .when(is_taken, |it| it.bg(theme.accent).text_color(gpui::white()))
+            .child(words::THAT_IS_ALL)
+            .child(kbd("↵", theme))
+    });
+    let say = |name: &'static str, saying| {
+        button(name, QuestionsCommand::Say(saying), theme, run).child(name_of(saying, part))
+    };
+    let is_final = row.question.kind() == Kind::Final;
+    let you_decide = (!several && !is_final).then(|| say("you-decide", Saying::YouDecide));
+    let explain = (!several).then(|| say("explain", Saying::Explain));
+    let none = (!several).then(|| say("none-of-these", Saying::NoneOfThese));
+    let later = button("later", QuestionsCommand::Later, theme, run).child("Later");
+    let field = match answering {
+        Some(it) => div()
+            .flex_1()
+            .min_w_0()
+            .child(Textarea::new(it.field).appearance(false).bordered(false)),
+        None => div().text_color(theme.faint).child(words::OWN_WORDS),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .children(steps.map(|it| it.mb(px(12.))))
+        .child(part_of(part, false, None, began, theme, run))
+        .child(
+            div()
+                .mt(px(12.))
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(that_is_all)
+                .children(you_decide)
+                .children(explain)
+                .child(later)
+                .children(none),
+        )
+        .child(
+            div()
+                .mt(px(9.))
+                .min_h(px(38.))
+                .flex()
+                .items_center()
+                .px(px(12.))
+                .py(px(4.))
+                .rounded(px(9.))
+                .bg(theme.raised)
+                .child(field),
+        )
+}
+
+fn name_of(saying: Saying, part: &Part) -> &'static str {
+    match saying {
+        Saying::YouDecide => "You decide",
+        Saying::Explain if part.recommends().is_some() => "Explain",
+        Saying::Explain => says(saying, part),
+        Saying::NoneOfThese => "None of these",
+    }
+}
+
+/// The parts of a question by their names, of which I am at one. Those that I have something for have a tick.
+fn steps(parts: &[Part], at: usize, writing: Option<&Writing>, theme: &Theme, run: &Run) -> Div {
+    let step = |(number, part): (usize, &Part)| {
+        let is_here = number == at;
+        let began = writing.and_then(|it| it.parts.get(number));
+        let is_done = !is_here && began.is_some_and(|it| !it.is_empty());
+        let name = part.title.as_ref().map(|it| it.as_str().to_owned());
+        let name = name.unwrap_or_else(|| format!("{}", number + 1));
+        let run = Rc::clone(run);
+        let hover = theme.hover;
+        div()
+            .id(("part", number))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(26.))
+            .px(px(10.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .map(|it| match is_here {
+                true => it.bg(theme.select).text_color(theme.text),
+                false => it
+                    .text_color(theme.muted)
+                    .hover(move |style| style.bg(hover)),
+            })
+            .on_click(once(move |window, cx| {
+                run(QuestionsCommand::GoToPart(number), window, cx);
+            }))
+            .children(is_done.then(|| Icon::Tick.in_colour(theme.green)))
+            .child(name)
+    };
+    let steps = parts.iter().enumerate().map(step);
+    div().flex().flex_wrap().gap(px(4.)).children(steps)
+}
+
+pub(super) fn button(
+    name: &'static str,
+    command: QuestionsCommand,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    let hover = theme.hover;
+    div()
+        .id(name)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(30.))
+        .px(px(12.))
+        .rounded(px(7.))
+        .bg(theme.raised)
+        .text_color(theme.text_2)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_click(once(move |window, cx| run(command.clone(), window, cx)))
+}
+
+/// One part of a question. `began` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
 fn part_of(
     part: &Part,
     is_one_of_several: bool,
     given: Option<Option<&Given>>,
+    began: Option<&Began>,
     theme: &Theme,
+    run: &Run,
 ) -> Div {
     let quiet = |says: String| {
         div()
@@ -226,7 +381,7 @@ fn part_of(
     let words = given.flatten().and_then(|it| it.words.as_ref());
     let choices = part.choices.iter().zip(1..);
     let choices: Vec<_> = choices
-        .map(|(choice, number)| choice_of(part, choice, number, given, theme))
+        .map(|(choice, number)| choice_of(part, choice, number, given, began, theme, run))
         .collect();
     div()
         .flex()
@@ -252,12 +407,17 @@ fn choice_of(
     choice: &Choice,
     number: usize,
     given: Option<Option<&Given>>,
+    began: Option<&Began>,
     theme: &Theme,
-) -> Div {
+    run: &Run,
+) -> Stateful<Div> {
     let recommended = part.recommends().filter(|(answer, _)| *answer == number);
     let is_mine = given
         .flatten()
         .is_some_and(|it| it.answers.contains(&number));
+    let is_taken = began.is_some_and(|it| it.answers.contains(&number));
+    let run = Rc::clone(run);
+    let bright = theme.accent;
     // Once it is answered, what I took is what counts.
     let is_marked = recommended.is_some() && given.is_none();
     let label = match (is_mine, recommended.is_some()) {
@@ -271,6 +431,14 @@ fn choice_of(
             .child(words::because(why.as_str()))
     });
     div()
+        .id(SharedString::from(format!("choice:{number}")))
+        .when(began.is_some(), |it| {
+            it.cursor_pointer()
+                .hover(move |style| style.border_color(bright))
+                .on_click(once(move |window, cx| {
+                    run(QuestionsCommand::Choose(number), window, cx);
+                }))
+        })
         .flex()
         .items_start()
         .gap(px(12.))
@@ -278,7 +446,7 @@ fn choice_of(
         .py(px(10.))
         .rounded(px(8.))
         .border_1()
-        .map(|it| match (is_mine, is_marked) {
+        .map(|it| match (is_mine || is_taken, is_marked) {
             (true, _) => it.border_color(theme.green).bg(theme.green_soft),
             (false, true) => it.border_color(theme.accent).bg(theme.accent_soft),
             (false, false) => it.border_color(theme.line_2).bg(theme.panel_2),
@@ -312,11 +480,40 @@ fn choice_of(
                 )
                 .children(why),
         )
+        .children(is_taken.then(|| Icon::Tick.in_colour(theme.green)))
 }
 
 /// What is to say under it: where it is answered, or how it ended.
-fn how_it_stands(row: &RowView, theme: &Theme, run: &Run) -> Option<Div> {
+fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Option<Div> {
     let quiet = |says: String| div().text_color(theme.muted).child(says);
+    if let Some(mine) = &row.mine {
+        let id = &row.question.id;
+        let says = words::how_mine_stands(&mine.is, around.now, around.zone);
+        let undo = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. }).then(|| {
+            button(
+                "take-back",
+                QuestionsCommand::TakeBack(id.clone()),
+                theme,
+                run,
+            )
+            .child("Undo")
+        });
+        let all_the_same = matches!(mine.is, AnswerIs::Held(Holds::NotHeard | Holds::NotKnown));
+        let all_the_same = all_the_same.then(|| {
+            let send = QuestionsCommand::SendAllTheSame(id.clone());
+            button("all-the-same", send, theme, run).child("Send all the same")
+        });
+        return Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(quiet(says).mr(px(6.)))
+                .children(undo)
+                .children(all_the_same),
+        );
+    }
     match &row.is {
         RowIs::Open { sent: Some(_), .. } => Some(quiet(words::SENT.to_owned())),
         RowIs::Open {
@@ -343,24 +540,7 @@ fn how_it_stands(row: &RowView, theme: &Theme, run: &Run) -> Option<Div> {
 }
 
 fn to_its_terminal(theme: &Theme, run: &Run) -> Stateful<Div> {
-    let run = Rc::clone(run);
-    let hover = theme.hover;
-    div()
-        .id("its-terminal")
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .h(px(30.))
-        .px(px(12.))
-        .rounded(px(7.))
-        .bg(theme.raised)
-        .text_color(theme.text_2)
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .on_click(once(move |window, cx| {
-            run(QuestionsCommand::GoToSession, window, cx);
-        }))
+    button("its-terminal", QuestionsCommand::GoToSession, theme, run)
         .child(Icon::Session.in_colour(theme.muted))
         .child("Open its terminal")
         .child(kbd("T", theme))

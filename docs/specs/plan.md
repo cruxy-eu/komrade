@@ -844,14 +844,14 @@ Delivers:
    It is first, because without it a question would say too little to be answered.
    Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
 2. Questions, and the state that both screens share: `komrade_hq_questions`.
-   Built of it: what is open and what is decided as a list, and the question that I am at, to read, over fixtures.
+   Built of it, over fixtures: what is open and what is decided as a list, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
+   An answer is held for its 8 seconds in `komrade_hq_replies`, and can be taken back or left for later.
+   Not built: the line at the bottom of the window that says what is about to leave, and to change an answer that left.
    Over a daemon it says that questions are not served yet, and that nobody keeps what I decide.
-   An answer can be held for its 8 seconds in `komrade_hq_replies`, and nothing sends one that way yet.
-   The first key that does comes with a word on the screen for an answer that was dropped, with what I wrote in it.
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
-   Built of it: one question after the other, by the keys, the wheel and two fingers, to read as the list is.
+   Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
 4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 

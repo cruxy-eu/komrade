@@ -26,7 +26,7 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_replies::{Outcome, RepliesInput};
+use komrade_hq_replies::{AnswerOutcome, AnswersInput, Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
@@ -422,6 +422,13 @@ async fn serve(
                     // A window that is gone needs no input.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Replies(answered)));
                 });
+            }
+            Effect::Answer { question, .. } => {
+                let reason = "the daemon does not serve questions yet".to_owned();
+                let outcome = AnswerOutcome::NotAsked { reason };
+                let came = AnswersInput::Came { question, outcome };
+                // A window that is gone needs no input.
+                let _ = arrived.unbounded_send(Arrived::now(Input::Answers(came)));
             }
             Effect::FollowMail => {
                 if let Some(stream) = following_mail.take() {

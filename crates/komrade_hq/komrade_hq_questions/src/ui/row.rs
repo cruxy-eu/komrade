@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{Div, Hsla, SharedString, Stateful, div, prelude::*, px};
+use komrade_hq_replies::AnswerIs;
 use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
@@ -30,6 +31,7 @@ pub(super) fn row(
         ItemId::Question(question) => format!("question:{}", question.as_str()),
         ItemId::Terminal(session) => format!("terminal:{session}"),
     };
+    let run_of_it = Rc::clone(run);
     let run = Rc::clone(run);
     let hover = theme.hover;
     let title = div().flex_1().min_w_0().child(words::title(&row.question));
@@ -60,23 +62,55 @@ pub(super) fn row(
                 .text_color(theme.text_2)
                 .hover(move |style| style.bg(hover)),
         });
+    let mine = row.mine.as_ref();
+    let said = mine.and_then(|it| words::mine(&row.question, it, around.now, around.zone));
+    if let (Some(mine), Some((says, is))) = (mine, said) {
+        let takes_back = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. });
+        let undo = takes_back.then(|| {
+            let run = Rc::clone(&run_of_it);
+            let id = row.question.id.clone();
+            let bright = theme.text;
+            div()
+                .id("undo")
+                .flex_none()
+                .text_color(theme.text_2)
+                .hover(move |style| style.text_color(bright))
+                .on_click(once(move |window, cx| {
+                    // The row under it would go to the question.
+                    cx.stop_propagation();
+                    run(QuestionsCommand::TakeBack(id.clone()), window, cx);
+                }))
+                .child("Undo")
+        });
+        let says = div().flex_1().min_w_0().truncate().child(says);
+        let is_an_answer = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::MayBeSent { .. });
+        return line
+            .h(px(HEIGHT))
+            .child(says.when(is_an_answer, |it| it.text_color(theme.green)))
+            .child(quiet(is))
+            .children(undo);
+    }
+    let icon = match row.is_open() {
+        true => icon_of(row.question.kind(), theme),
+        false => Some((Icon::Tick, theme.green)),
+    };
     match &row.is {
         RowIs::Decided(ended) => line
             .min_h(px(DECIDED_HEIGHT))
             .py(px(6.))
             .child(title)
             .child(quiet(words::time(ended.at, around.zone))),
-        RowIs::Open { sent, .. } => {
-            let icon = match sent {
-                Some(_) => Some((Icon::Tick, theme.green)),
-                None => icon_of(row.question.kind(), theme),
-            };
-            line.h(px(HEIGHT))
-                .child(title.truncate())
-                .children(icon.map(|(icon, colour)| icon.in_colour(colour)))
-                .child(quiet(words::who(row, &view.names)))
-        }
-        RowIs::Left => line
+        // One that I answered is over for me, also when it left the list since.
+        RowIs::Open { .. } | RowIs::Left if row.mine.is_some() || row.is != RowIs::Left => line
+            .h(px(HEIGHT))
+            .child(
+                title
+                    .truncate()
+                    .when(!row.is_open(), |it| it.opacity(DIMMED)),
+            )
+            .children(icon.map(|(icon, colour)| icon.in_colour(colour)))
+            .child(quiet(words::who(row, &view.names))),
+        RowIs::Open { .. } | RowIs::Left => line
             .h(px(HEIGHT))
             .opacity(DIMMED)
             .child(title.truncate())

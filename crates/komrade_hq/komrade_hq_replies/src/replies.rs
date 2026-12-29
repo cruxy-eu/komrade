@@ -465,6 +465,6 @@ impl Replies {
 }
 
 /// The most whole seconds that are less than `left`, which is more than none.
-fn whole_seconds_below(left: TimeDelta) -> TimeDelta {
+pub(crate) fn whole_seconds_below(left: TimeDelta) -> TimeDelta {
     TimeDelta::seconds((left.num_milliseconds() - 1).max(0) / 1000)
 }
