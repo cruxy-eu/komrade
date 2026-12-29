@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use komrade_control_api::{Actor as Asks, Change, Revision, RunId, Snapshot, StreamMessage, Token};
-use komrade_control_client::{ControlClient, ControlClientConfiguration, LiveStream};
+use komrade_control_client::{ControlClient, ControlClientConfiguration, LiveStream, StreamError};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, NotProven, Proofs, StreamBacklog,
 };
@@ -16,22 +16,28 @@ use tokio::net::UnixListener;
 
 const RUN: RunId = RunId::from_random_bits(7);
 
-/// The one token of the tests, which is that of a session.
-const TOKEN: &str = "a1b2c3d4.5f0c";
+/// The token of a session in a workspace, and that of a free one.
+const PLACED: &str = "a1b2c3d4.5f0c";
+const FREE: &str = "b2c3d4e5.6a1d";
 
-struct OneSession;
+struct TwoSessions;
 
-impl Proofs for OneSession {
+impl Proofs for TwoSessions {
     async fn prove(&self, token: Token) -> Result<Asks, NotProven> {
-        if token.reveal() == TOKEN {
-            return Ok(Asks::Session {
-                id: "a1b2c3d4".into(),
-                address: None,
-            });
+        let session = |id: &str, address| Asks::Session {
+            id: id.into(),
+            address,
+        };
+        match token.reveal() {
+            PLACED => {
+                let address = "claude@kp/api".parse().expect("an address");
+                Ok(session("a1b2c3d4", Some(address)))
+            }
+            FREE => Ok(session("b2c3d4e5", None)),
+            _ => Err(NotProven {
+                reason: "no such session".to_owned(),
+            }),
         }
-        Err(NotProven {
-            reason: "no such session".to_owned(),
-        })
     }
 }
 
@@ -55,7 +61,7 @@ impl Served {
             backlog: StreamBacklog::new(backlog).expect("a backlog"),
             ..ControlServerConfiguration::default()
         });
-        plane.prove_with(OneSession);
+        plane.prove_with(TwoSessions);
         plane.mount(journal.clone()).expect("mounted");
         let listener = UnixListener::bind(&socket).expect("bound");
         Self {
@@ -211,15 +217,18 @@ async fn a_follower_that_falls_behind_gets_the_tail_as_it_is_now() {
 }
 
 #[tokio::test]
-async fn a_session_may_follow() {
+async fn i_may_follow_and_no_session_may_in_a_workspace_or_free() {
     let served = Served::start(2, 256);
-    let token = Token::new(TOKEN).expect("a token");
 
-    let tail = served.client_with(Some(token)).tail().await;
-
+    for token in [PLACED, FREE] {
+        let token = Token::new(token).expect("a token");
+        let session = served.client_with(Some(token));
+        assert_eq!(session.follow().await.err(), Some(StreamError::NotAllowed));
+        assert_eq!(session.tail().await, Err(StreamError::NotAllowed));
+    }
     let nothing = Tail {
         most: 2,
         entries: VecDeque::new(),
     };
-    assert_eq!(tail, Ok(nothing));
+    assert_eq!(served.client().tail().await, Ok(nothing));
 }

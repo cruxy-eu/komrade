@@ -1,6 +1,6 @@
 //! What the journal says over the control plane, as types of its own.
 //!
-//! The feature `journal` has a live state, the last entries, and no operation. Everybody may follow it.
+//! The feature `journal` has a live state, the last entries, and no operation. I alone may follow it.
 //!
 //! | Type | Is |
 //! |---|---|

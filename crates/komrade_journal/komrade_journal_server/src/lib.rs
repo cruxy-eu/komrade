@@ -1,7 +1,8 @@
 //! The journal inside a daemon.
 //!
 //! Whoever hosts the features [records](JournalServer::record) what happened, and the control server mounts the journal
-//! as a feature: its last entries as live state, and no operation. Me and every session may follow it.
+//! as a feature: its last entries as live state, and no operation. I alone may follow it: no
+//! session and no Komrade.
 //!
 //! The journal is behind a lock and not on a task of its own, because nothing in it waits. An entry is numbered and
 //! published under that lock, so the revisions of the live stream have the order of the numbers.
@@ -75,8 +76,12 @@ impl FeatureServer for JournalServer {
         match operation {}
     }
 
-    fn may_follow(&self, _: &Actor) -> MayFollow {
-        MayFollow::Yes
+    /// It names the mail, the branches and the sessions of every project, which are not for an agent.
+    fn may_follow(&self, actor: &Actor) -> MayFollow {
+        match actor {
+            Actor::Me => MayFollow::Yes,
+            Actor::Session { .. } => MayFollow::No,
+        }
     }
 
     async fn snapshot(&self) -> SnapshotResult<Tail> {

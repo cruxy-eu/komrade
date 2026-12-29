@@ -2,7 +2,8 @@
 
 The journal is a kept, numbered stream of facts: who did what, when, on which machine.
 Every daemon keeps one, for what happened there.
-Anyone reads it from a number onward and misses nothing: HQ's journal place, a Komrade's trigger, an agent that waits for something to happen.
+I read it from a number onward and miss nothing, in HQ's journal place and with the CLI.
+It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
 *Target.* Nothing of it is built yet; [the plan](../plan.md) builds it in phase C.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
@@ -102,7 +103,7 @@ flowchart LR
   OR["komrade_orchestration<br/>its events"] --> BUS
   BUS(["the bus of the host"]) --> ROUTE["route, in komrade_daemon<br/>one exhaustive match"]
   ROUTE -->|an input| J["komrade_journal"]
-  J --> ST["the journal's live stream"] --> HQ["HQ, a Komrade, the CLI"]
+  J --> ST["the journal's live stream"] --> HQ["HQ, the CLI"]
 ```
 
 - **Whoever does something states it, as an event of its own closed set.**
@@ -128,7 +129,18 @@ flowchart LR
   A filter is the reader's own: the journal keeps everything and sends what is asked.
 
 The feature `journal` serves this on the control plane: the operation `read` (older entries, by a filter, from a number) and the live state (`tail`, `totals`, `budgets`).
-`komrade journal` prints the tail and follows it, for me, for scripts and for agents.
+`komrade journal` prints the tail and follows it, for me and for my scripts.
+
+### Who reads it
+
+The journal is mine alone, all of it.
+It names the branches, the sessions and the mail of every project, and no agent needs those of another.
+
+- **No session may follow it**, in a workspace or free, and neither may a Komrade, whose agent is in a session too.
+  The daemon refuses such a stream with a `403` before it opens, as it does for [my mailbox](walkie-talkie.md).
+- **That is a rule, and no wall.**
+  An agent that drops its token [counts as me](../architecture/agents.md#who-asks), and may then read it.
+  It keeps an agent from reading the journal by the way, and not one that sets out to.
 
 ## Retention
 
@@ -158,6 +170,9 @@ The feature `journal` serves this on the control plane: the operation `read` (ol
   The journal read from a number is how one machine learns what happened on another.
 
 ## Triggers
+
+*Open*: these triggers were designed before the journal was [for me alone](#who-reads-it).
+What of an entry may reach a Komrade is decided with [step E2](../plan.md#e2-triggers).
 
 A [Komrade's trigger](komrades.md) is a filter on the journal.
 "A task became ready in `komrade`" is `task-ready` with the project `komrade`; "a pull request opened in `platform`" is `pull-request-changed`, opened, in a repository of the project `platform`.

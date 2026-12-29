@@ -67,6 +67,7 @@ A Komrade has several.
   A journal trigger then matches only that project's entries.
   A schedule that names one says so in its brief.
 - **A journal trigger is a filter on the journals of the fleet.**
+  The journal is [for me alone](journal.md#who-reads-it), so what of an entry may reach a Komrade is open until [step E2](../plan.md#e2-triggers).
   It names a kind of entry, and may name a project, an actor or a subject.
   The home machine reads every journal it needs from the number it last read, so an entry that came while the home machine was off still fires.
 - **komrade adds no trigger by itself**, except mail.
