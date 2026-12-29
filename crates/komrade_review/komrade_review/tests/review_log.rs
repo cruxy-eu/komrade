@@ -786,7 +786,7 @@ What follows \"I said\" was spoken, so a name in it may be spelled wrong.
 2. WHY?  src/a.rs, lines 3 to 4
     |     send(data);
     | }
-    Why is this here, and why in this way? Answer in a few sentences. Do not change it.
+    Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it.
     I said: does anyone reach this
 
 3. PUT BACK  src/a.rs, line 2 of the file before the change

@@ -60,7 +60,9 @@ impl StampKind {
                 "Is this tested? If it is, name the test. If not, write one that fails without it."
             }
             Self::Why => {
-                "Why is this here, and why in this way? Answer in a few sentences. Do not change it."
+                "Why is this here, and why in this way? The reason may stand in the whole message of the commit that \
+                 brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not \
+                 change it."
             }
             Self::ProveIt => {
                 "Show that this works. Run it, and say what you ran and what came out. Change nothing."
