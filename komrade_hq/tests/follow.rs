@@ -1593,8 +1593,23 @@ impl FeatureServer for OneProject {
     fn followers_changed(&self, _: usize) {}
 }
 
-/// My mailbox, with a question that waits for me from a session that no row has.
-struct MyMailbox(Publisher<MyMailChange>);
+/// My mailbox, with questions that wait for me from a session that no row has.
+struct MyMailbox {
+    questions: u64,
+    changes: Publisher<MyMailChange>,
+}
+
+/// A daemon on `socket` that serves this mailbox alone.
+fn serve_my_mailbox(
+    socket: &Path,
+    questions: u64,
+    changes: &Publisher<MyMailChange>,
+) -> ControlServer {
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let changes = changes.clone();
+    plane.mount(MyMailbox { questions, changes }).unwrap();
+    ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+}
 
 impl FeatureServer for MyMailbox {
     type Feature = WalkieTalkie;
@@ -1608,9 +1623,9 @@ impl FeatureServer for MyMailbox {
     }
 
     async fn snapshot(&self) -> SnapshotResult<MyMail> {
-        let question = Waiting {
-            message: "msg-7f3a9c-1".parse().unwrap(),
-            safehouse: "sh-7f3a9c-1".parse().unwrap(),
+        let question = |number| Waiting {
+            message: format!("msg-7f3a9c-{number}").parse().unwrap(),
+            safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
             kind: Kind::Question,
             from: "claude@platform/api".parse().unwrap(),
             session: Some(SessionId::from("elsewhere")),
@@ -1619,15 +1634,15 @@ impl FeatureServer for MyMailbox {
         };
         Ok(first_snapshot(MyMail {
             me: "tom".parse().unwrap(),
-            unread: 1,
-            waits: vec![question],
+            unread: self.questions.try_into().unwrap(),
+            waits: (1..=self.questions).map(question).collect(),
             safehouses: Vec::new(),
             unreadable: Vec::new(),
         }))
     }
 
     fn publisher(&self) -> &Publisher<MyMailChange> {
-        &self.0
+        &self.changes
     }
 
     fn followers_changed(&self, _: usize) {}
@@ -2268,12 +2283,12 @@ async fn the_switch_of_factories_follows_the_fleet() {
 }
 
 #[tokio::test]
-async fn a_question_to_me_reaches_the_inbox_by_the_stream_of_my_mailbox() {
+async fn a_question_to_me_is_in_the_inbox_while_my_mailbox_cannot_be_read_and_the_stream_opens_again()
+ {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-    plane.mount(MyMailbox(Publisher::new())).unwrap();
-    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let changes = Publisher::new();
+    let server = serve_my_mailbox(&socket, 1, &changes);
     let mut app = App::open(&socket);
     let now = nine();
     app.take(
@@ -2285,8 +2300,32 @@ async fn a_question_to_me_reaches_the_inbox_by_the_stream_of_my_mailbox() {
         filter: Filter::Inbox,
     });
     app.take(Input::Command(only_what_needs_me), now);
+    // `operations` and `keep-selection` have new commits.
+    let without_mail = app.hq.view().inbox.need_me;
+    assert_eq!(without_mail, 2);
 
-    let view = app.until(|view| view.inbox.mail.is_some()).await;
-    assert_eq!(view.inbox.need_me, 1);
+    let messages = |view: &View<'_>| view.inbox.mail.as_ref().map(|it| it.messages);
+    let view = app.until(|view| messages(view).is_some()).await;
+    assert_eq!(view.inbox.need_me, without_mail + 1);
+
+    changes.close();
+    let refused = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            let is_refused = matches!(arrived.input, Input::MailRefused(_));
+            app.take(arrived.input, arrived.at);
+            if is_refused {
+                return;
+            }
+        }
+    };
+    let refused = tokio::time::timeout(PATIENCE, refused).await;
+    refused.expect("the stream does not open again");
+    assert_eq!(messages(&app.hq.view()), Some(1), "it waits still");
+
+    server.stop().await;
+    std::fs::remove_file(&socket).unwrap();
+    let server = serve_my_mailbox(&socket, 2, &Publisher::new());
+    app.until(|view| messages(view) == Some(2)).await;
     server.stop().await;
 }

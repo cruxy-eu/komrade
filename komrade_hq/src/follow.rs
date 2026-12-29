@@ -301,7 +301,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Sessions,
-                        refused: Input::SessionsRefused,
+                        refused: |error| Input::SessionsRefused(state_refusal(error)),
                         ended: Input::SessionsEnded,
                     },
                     configuration.clone(),
@@ -320,7 +320,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Fleet,
-                        refused: Input::FleetRefused,
+                        refused: |error| Input::FleetRefused(state_refusal(error)),
                         ended: Input::FleetEnded,
                     },
                     configuration.clone(),
@@ -339,7 +339,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Mail,
-                        refused: Input::MailRefused,
+                        refused: |error| Input::MailRefused(mail_refusal(error)),
                         ended: Input::MailEnded,
                     },
                     configuration.clone(),
@@ -1087,7 +1087,7 @@ fn refusal(error: &SubjectStreamError) -> Refusal {
 /// What the live state of the feature `F` becomes for the window.
 struct Says<F: Feature> {
     message: fn(StreamMessage<F::State, F::Change>) -> Input,
-    refused: fn(Refusal) -> Input,
+    refused: fn(&StreamError) -> Input,
     ended: Input,
 }
 
@@ -1114,7 +1114,7 @@ async fn follow_state<F: Feature, Opening>(
     .retry(waits)
     .notify(|error: &Exn<StreamError>, _| {
         tracing::debug!(feature = F::NAME, "a stream did not open: {error:?}");
-        say((says.refused)(state_refusal(error)));
+        say((says.refused)(error));
     })
     .await;
     let Ok((mut stream, first)) = opened else {
@@ -1147,9 +1147,28 @@ fn state_refusal(error: &StreamError) -> Refusal {
     }
 }
 
+/// Why the stream of my mailbox did not open. A daemon that serves it and cannot read my mail now closes it: what waited
+/// for me does so still, as when no daemon answers.
+fn mail_refusal(error: &StreamError) -> Refusal {
+    match error {
+        StreamError::Closed { .. } => Refusal::Unreachable,
+        error => state_refusal(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_that_cannot_read_my_mail_now_serves_it_all_the_same() {
+        let closed = StreamError::Closed {
+            reason: "no snapshot".to_owned(),
+        };
+        assert_eq!(mail_refusal(&closed), Refusal::Unreachable);
+        assert_eq!(state_refusal(&closed), Refusal::NotServed);
+        assert_eq!(mail_refusal(&StreamError::Unreadable), Refusal::NotServed);
+    }
 
     #[test]
     fn a_daemon_that_is_not_there_is_unreachable_and_one_of_another_version_does_not_serve() {
