@@ -150,12 +150,13 @@ fn is_shaped_by_a_joiner(c: char) -> bool {
     is_of_such_a_script && can_be_joined(c)
 }
 
-/// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), which can spell a text to a
-/// model, and the braille blank, which looks like a space and is none. Those among them that say something of the
-/// characters around them are looked at first.
+/// Whether `c` is of the characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), which can
+/// spell a text to a model or turn it around, or is the braille blank, which looks like a space and is none. A control
+/// character is not among them.
 ///
-/// `is_not_seen` in the `words` of `komrade_journal_api` is a copy of this list: change both.
-fn hides_text(c: char) -> bool {
+/// Some of them say something of the characters around them, as a joiner in an emoji does. A text that is cleaned keeps
+/// those where they do.
+pub fn hides_text(c: char) -> bool {
     matches!(
         c,
         '\u{ad}'

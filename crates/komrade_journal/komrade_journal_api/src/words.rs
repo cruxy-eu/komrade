@@ -7,6 +7,7 @@ use std::fmt::Display;
 
 use chrono::TimeZone;
 use komrade_kernel::CommitId;
+use komrade_text::hides_text;
 
 use crate::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
@@ -165,7 +166,7 @@ where
 pub fn escaped_json(json: &str) -> String {
     let mut written = String::with_capacity(json.len());
     for c in json.chars() {
-        if c.is_control() || is_not_seen(c) {
+        if c.is_control() || hides_text(c) {
             let units = c.encode_utf16(&mut [0; 2]).to_vec();
             written.extend(units.iter().map(|unit| format!("\\u{unit:04x}")));
         } else {
@@ -312,7 +313,7 @@ fn name(name: impl Display) -> String {
     // Where to cut a name that turns out to be too long, so that the `…` fits and no escape is cut in two.
     let mut cut = 0;
     for c in name.to_string().chars() {
-        let part = if c.is_control() || is_not_seen(c) {
+        let part = if c.is_control() || hides_text(c) {
             c.escape_unicode().to_string()
         } else {
             c.to_string()
@@ -329,34 +330,6 @@ fn name(name: impl Display) -> String {
         }
     }
     written
-}
-
-/// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), those that turn the text
-/// around among them, and the braille blank, which looks like a space and is none.
-///
-/// `hides_text` of `komrade_text` is a copy of this list: change both.
-fn is_not_seen(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
 }
 
 #[cfg(test)]
