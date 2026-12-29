@@ -74,7 +74,8 @@ pub struct QuestionsConfig {
     /// How long whoever asked may say nothing, until an answer from here would reach nobody. They ask for it several times
     /// in it.
     pub silent_for: Duration,
-    /// How often it is looked what those who ask do, while a question is open.
+    /// How often it is looked what those who ask do, while a question is open, or while it is not known of every agent
+    /// whether it stands still.
     pub look_while_open: Duration,
     /// How often it is looked who stands still, while somebody follows the list and no question is open. What an agent
     /// reports has it looked at [once](Input::AgentsChanged), so this is for what none does, as one that crashed.
@@ -466,9 +467,10 @@ impl Questions {
     }
 
     fn next_look(&self) -> Duration {
-        let pause = match self.held.is_empty() && self.not_taken.is_empty() {
-            true => self.config.look_every,
-            false => self.config.look_while_open,
+        let is_open = !self.held.is_empty() || !self.not_taken.is_empty();
+        let pause = match self.terminals {
+            Terminals::Known if !is_open => self.config.look_every,
+            Terminals::Known | Terminals::NotKnown => self.config.look_while_open,
         };
         self.looked.saturating_add(pause)
     }
@@ -1461,6 +1463,7 @@ mod tests {
     #[test]
     fn an_agent_that_begins_to_wait_is_looked_at_at_once_and_named_after_three_seconds() {
         let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(sees(&[]), at(0));
         let out = questions.handle(Input::Watched(Watched::BySomebody), at(0));
         assert_eq!((looks(&out), wakes_in(&out)), (true, Some(30)));
         let permission = stands(None, StandsStillOn::Permission, at(10).at);
@@ -1489,6 +1492,7 @@ mod tests {
             ..QuestionsConfig::default()
         };
         let mut questions = Questions::new(config);
+        questions.handle(sees(&[]), at(0));
         let out = questions.handle(Input::Watched(Watched::BySomebody), at(0));
         assert_eq!(wakes_in(&out), Some(90));
 
@@ -1498,6 +1502,20 @@ mod tests {
         let out = questions.handle(Input::TimePassed, at(50));
         assert_eq!(states(&questions), [(id('a'), IN_ITS_TERMINAL)]);
         assert_eq!((looks(&out), wakes_in(&out)), (false, Some(10)));
+    }
+
+    #[test]
+    fn while_it_is_not_known_of_every_agent_whether_it_waits_the_next_look_comes_soon() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(Input::Watched(Watched::BySomebody), at(0));
+        questions.handle(NOTHING_SEEN, at(0));
+
+        let out = questions.handle(Input::TimePassed, at(2));
+        assert_eq!((looks(&out), wakes_in(&out)), (true, Some(2)));
+        questions.handle(sees(&[]), at(2));
+
+        let out = questions.handle(Input::TimePassed, at(4));
+        assert_eq!((looks(&out), wakes_in(&out)), (false, Some(28)));
     }
 
     #[test]
