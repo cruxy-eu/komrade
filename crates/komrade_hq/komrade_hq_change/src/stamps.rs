@@ -287,6 +287,24 @@ pub enum Strength {
     Faint,
 }
 
+/// What a stamp of `kind` asks for. Words alone have none.
+pub(crate) fn asks(kind: Option<StampKind>) -> Asks {
+    match kind {
+        Some(
+            StampKind::Delete
+            | StampKind::PutBack
+            | StampKind::Move
+            | StampKind::Bad
+            | StampKind::Overdone
+            | StampKind::Rename
+            | StampKind::Test,
+        ) => Asks::Change,
+        Some(StampKind::Why | StampKind::ProveIt) => Asks::Answer,
+        Some(StampKind::Keep) => Asks::Nothing,
+        Some(StampKind::Unknown) | None => Asks::MyWords,
+    }
+}
+
 /// A stamp or words of mine on the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StampView {
@@ -325,20 +343,7 @@ impl StampView {
     }
 
     pub fn asks(&self) -> Asks {
-        match self.kind {
-            Some(
-                StampKind::Delete
-                | StampKind::PutBack
-                | StampKind::Move
-                | StampKind::Bad
-                | StampKind::Overdone
-                | StampKind::Rename
-                | StampKind::Test,
-            ) => Asks::Change,
-            Some(StampKind::Why | StampKind::ProveIt) => Asks::Answer,
-            Some(StampKind::Keep) => Asks::Nothing,
-            Some(StampKind::Unknown) | None => Asks::MyWords,
-        }
+        asks(self.kind)
     }
 
     /// The columns that it has of the line `number` of `side`, a line of `length` characters: none when it is not on it.
@@ -416,6 +421,22 @@ pub fn on_line<'a>(
         })
     });
     on_it.collect()
+}
+
+/// The one of `stamps` that has the bar or the letter at a line that is whole in it: one that was not sent goes first, or a
+/// faint one would hide that there is something to send.
+pub fn at_the_numbers<'a, 'b>(
+    stamps: impl IntoIterator<Item = &'b OnLine<'a>>,
+) -> Option<&'b OnLine<'a>>
+where
+    'a: 'b,
+{
+    let stamps = stamps.into_iter();
+    let on_the_line = stamps.filter(|it| it.covers == Covers::TheLine);
+    on_the_line.min_by_key(|it| match it.stamp.strength {
+        Strength::Full => 0,
+        Strength::Faint => 1,
+    })
 }
 
 /// The smallest stamp whose part of the line at `point` of `code` is there. One on whole lines is chosen by its letter or

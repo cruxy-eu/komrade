@@ -1272,6 +1272,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    `⇧T` follows each change before it takes its stamps: review holds the files of a change that somebody follows, and takes nothing without them.
    What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
    After a restart the app learns that something is on its way from the answer of `take-comments-to-send`, and uses the address in that answer.
+   This is built, but for `⌘Z`, which needs step 20 as it does for the letters.
    It comes after 8: a log with comments that were sent has to say to whom they went, and one without that cannot be read.
    They go to the workspace unless I pick a session: one that is renamed after that may not resolve what went to its old address.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.

@@ -17,15 +17,16 @@ use komrade_review_diff::{FilePatch, Layout};
 
 use crate::all_files::{AllFiles, At, Place};
 use crate::commands::{self, COMMANDS, STAMPS};
-use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote};
+use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
+use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
 use crate::stamping::{MovedBy, Stamping, There};
-use crate::stamps::{self, NoPlace};
+use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
@@ -146,6 +147,8 @@ pub enum ChangeInput {
         path: FilePath,
         read: Result<FileAtHead, NotRead>,
     },
+    /// These can be sent what I write on the code of a row.
+    Agents(Agents),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
     /// The code has room for `columns` columns of its font.
@@ -239,6 +242,10 @@ pub enum ChangeCommand {
     LeaveWords,
     /// Select what the stamp `number` of `change` is on, which I clicked.
     ChooseStamp { change: ChangeRef, number: u32 },
+    /// Something in the list of the stamps.
+    InTheList(ListCommand),
+    /// Send what was not sent of every change of the row.
+    Send,
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -273,6 +280,8 @@ pub enum ChangeEvent {
     Copied { text: String },
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
     WriteAsked(Write),
+    /// The list of the stamps is open, and has the keys.
+    ListOpened,
     /// The field for my own words is there, and has the keys.
     FieldOpened,
     /// It is gone.
@@ -517,6 +526,10 @@ pub struct ChangeState {
     sideways: u32,
     /// What I write on the code.
     stamping: Stamping,
+    /// What the window says of it next to the code.
+    stamps: StampsView,
+    /// The stamp whose code I want to see, while its file is opened whole for that.
+    goes_to: Option<(ChangeRef, u32)>,
 }
 
 /// How many columns of the font of the code the sign of a line and the room around the numbers take, next to
@@ -579,6 +592,8 @@ impl ChangeState {
             options,
             sideways: 0,
             stamping: Stamping::default(),
+            stamps: StampsView::default(),
+            goes_to: None,
         }
     }
 
@@ -595,7 +610,9 @@ impl ChangeState {
             _ => MovedBy::TheFiles,
         };
         let was_writing = self.stamping.field();
+        let was_listed = self.stamping.is_listed();
         match input {
+            ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => events.extend(self.stamping.was_written(answer)),
             ChangeInput::Show { subject, by } => self.show(subject, by),
             ChangeInput::Window(attention) => {
@@ -658,6 +675,7 @@ impl ChangeState {
                         | ChangeCommand::InView { .. }
                         | ChangeCommand::ChangeInView { .. }
                 );
+                self.goes_to = None;
                 events.extend(self.run(command));
                 if goes {
                     events.extend(self.came_to_another());
@@ -669,6 +687,9 @@ impl ChangeState {
         events.extend(self.read_on_opening());
         self.keep_the_lines_in_sight();
         self.head_the_parts();
+        self.go_on_to_the_stamp();
+        let seen = self.subject.row().filter(|_| self.is_in_front());
+        self.stamping.stays_at(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
         self.stamping.follow_the_words(there, moved_by);
         let held = &self.held;
@@ -681,6 +702,10 @@ impl ChangeState {
                 None => ChangeEvent::FieldLeft,
             });
         }
+        if !was_listed && self.stamping.is_listed() {
+            events.push(ChangeEvent::ListOpened);
+        }
+        self.stamps = self.view_of_the_stamps();
         if let ChangeView::Files(files) = &mut self.view {
             self.stamping.show(self.subject.changes(), files);
             files.change.clone_from(&self.on);
@@ -967,6 +992,11 @@ impl ChangeState {
         &self.view
     }
 
+    /// What the window says of what I wrote on the code, next to the code: how much was not sent, and the list.
+    pub fn stamps(&self) -> &StampsView {
+        &self.stamps
+    }
+
     /// The commands of the change that can be done now, as the palette offers them.
     pub fn commands(&self) -> Vec<Offer<ChangeCommand>> {
         let mut commands = offered(COMMANDS, self);
@@ -980,13 +1010,16 @@ impl ChangeState {
             ChangeView::Files(files) => files.selection.is_some(),
             _ => false,
         };
-        is_there && self.is_in_front()
+        is_there && self.is_in_front() && !self.stamping.is_listed()
     }
 
     /// The command that `key` runs before any other feature is asked, while the keys are at `focus`: that of a stamp while
     /// the letters are theirs, or one in the field for my words.
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
+            Focus::Tab if self.stamping.is_listed() && self.is_in_front() => {
+                commands::in_the_list(key)
+            }
             Focus::Tab if self.has_the_letters() => commands::of_the_stamps(key),
             Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
             _ => None,
@@ -1682,7 +1715,14 @@ impl ChangeState {
             ChangeCommand::WordsTyped { words } => self.stamping.words_typed(words),
             ChangeCommand::KeepWords => self.stamping.keep_the_words(),
             ChangeCommand::LeaveWords => self.stamping.leave_the_words(),
-            ChangeCommand::ChooseStamp { change, number } => self.choose(&change, number),
+            ChangeCommand::ChooseStamp { change, number } => {
+                self.choose(&change, number);
+            }
+            ChangeCommand::Send => {
+                let row = self.subject.row();
+                self.stamping.send(row, self.subject.changes());
+            }
+            ChangeCommand::InTheList(command) => return self.run_in_the_list(command),
         }
         None
     }
@@ -1709,13 +1749,119 @@ impl ChangeState {
     }
 
     /// Selects what the stamp `number` of `change` is on.
-    fn choose(&mut self, change: &ChangeRef, number: u32) {
-        if let Some(files) = self.showing_code()
-            && let Some(place) = stamps::choose(files, change, number)
-        {
-            let there = self.there();
-            self.stamping.choose(there.ok(), place);
+    fn choose(&mut self, change: &ChangeRef, number: u32) -> Option<()> {
+        let place = stamps::choose(self.showing_code()?, change, number)?;
+        let there = self.there();
+        self.stamping.choose(there.ok(), place);
+        Some(())
+    }
+
+    fn run_in_the_list(&mut self, command: ListCommand) -> Option<ChangeEvent> {
+        match command {
+            ListCommand::Toggle if self.stamping.is_listed() => self.stamping.close_the_list(),
+            ListCommand::Toggle => {
+                let row = self.subject.row().cloned();
+                if let Some(row) = row.filter(|_| self.is_in_front()) {
+                    self.stamping.open_the_list(row);
+                }
+            }
+            ListCommand::Close => self.stamping.close_the_list(),
+            ListCommand::Next => self.step_in_the_list(Toward::Next),
+            ListCommand::Previous => self.step_in_the_list(Toward::Previous),
+            ListCommand::Choose => return self.choose_in_the_list(),
+            ListCommand::ChooseAt(at) => {
+                self.stamping.be_at(at);
+                return self.choose_in_the_list();
+            }
+            ListCommand::TakeOff => self.stamping.take_off_in_the_list(),
+            ListCommand::AskAgain(at) => {
+                self.stamping.be_at(at);
+                self.stamping.take_off_in_the_list();
+            }
+            ListCommand::WriteWords => return self.stamping.write_in_the_list(),
+            ListCommand::SendTo(session) => self.stamping.send_to(session),
+            ListCommand::Nothing => {}
         }
+        None
+    }
+
+    fn step_in_the_list(&mut self, toward: Toward) {
+        if let Some(list) = &self.stamps.list {
+            self.stamping.step(&list.rows, toward);
+        }
+    }
+
+    /// Goes to the code of the row that I am at in the list, and closes that. The file is opened whole when its diff does
+    /// not have that code.
+    fn choose_in_the_list(&mut self) -> Option<ChangeEvent> {
+        let (change, thread) = match self.stamping.at_in_the_list()?.clone() {
+            ListAt::Resolved => {
+                self.stamping.toggle_the_resolved();
+                return None;
+            }
+            ListAt::Thread { change, thread } => (change, thread),
+        };
+        let it = self.stamping.thread(&change, thread)?;
+        let number = it.thread.comment.number;
+        let is_on_the_code = StampView::of(&change, it).is_some();
+        let path = path_of(it);
+        let read = self.shown().cloned()?;
+        let at = self.subject.changes().iter().position(|it| *it == change)?;
+        let Some(position) = read.position_in(at, &path) else {
+            return Some(ChangeEvent::Say(words::no_code_of_it(&path)));
+        };
+        self.stamping.close_the_list();
+        if self.fold_of(&read, position) == Fold::Collapsed {
+            self.folds.insert((change.clone(), path), Fold::Expanded);
+            self.renew_the_code(Jumping::Stays);
+        }
+        if let Some(listed) = read.file(position).map(|file| file.view.path.clone()) {
+            self.go_to(listed, Jumping::ToTheFile);
+        }
+        let came = self.came_to_another();
+        if !is_on_the_code {
+            return came;
+        }
+        self.goes_to = Some((change.clone(), number));
+        if self.go_on_to_the_stamp().is_some() {
+            return came;
+        }
+        let is_whole = read
+            .file(position)
+            .is_some_and(|it| it.extent == Extent::Whole);
+        match is_whole {
+            true => came,
+            false => self.toggle_whole(position, None).or(came),
+        }
+    }
+
+    /// Selects the stamp that I want to see, once the code has it.
+    fn go_on_to_the_stamp(&mut self) -> Option<()> {
+        let (change, number) = self.goes_to.clone()?;
+        if let ChangeView::Files(files) = &mut self.view {
+            self.stamping.show(self.subject.changes(), files);
+        }
+        self.choose(&change, number)?;
+        self.goes_to = None;
+        let row = self.there().ok()?.rows.start;
+        self.stamping.acts_on(row);
+        Some(())
+    }
+
+    fn view_of_the_stamps(&mut self) -> StampsView {
+        let changes = self.subject.changes();
+        let named = changes.iter().zip(names(changes)).enumerate();
+        let on_changes = named.map(|(at, (change, name))| {
+            let files = self.shown().map_or_else(Vec::new, |read| {
+                let files = read.of_change(at).filter_map(|file| read.file(file));
+                files
+                    .map(|file| file.view.path_in_repository.clone())
+                    .collect()
+            });
+            (change.clone(), name, files)
+        });
+        let on_changes: Vec<_> = on_changes.collect();
+        self.stamping.view(self.subject.row(), &on_changes)
     }
 
     /// Where a stamp would be now.

@@ -411,6 +411,7 @@ Reply only when there is something to say, once and at the end: what they ask yo
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
+- **The first line of the text is the subject of the message**, and the rest its body.
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
   A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
@@ -419,9 +420,13 @@ Reply only when there is something to say, once and at the end: what they ask yo
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
   That needs neither the files nor the pull request, so it can end after that was closed.
+  It needs no workspace either: it goes to the address that it was taken for, because only the mail knows whether it went before.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
+- **One comment whose file cannot be read holds up the message of its change**, because nobody knows where it is now.
+  The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
+  The other changes of the workspace go all the same.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.

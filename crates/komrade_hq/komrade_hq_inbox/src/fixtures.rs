@@ -362,6 +362,8 @@ fn gadgets() -> Group {
                     }],
                     ..parcels.stacked(four(2))
                 }],
+                // Its stamps have somebody to go to.
+                full_title: Some("gadgets/operations".to_owned()),
                 ..operations.in_session("operations", "a1b2c3d4", four(1))
             },
             selection.in_session("keep-selection", "c3d4e5f6", None),

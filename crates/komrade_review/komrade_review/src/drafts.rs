@@ -51,10 +51,10 @@ pub enum DraftRequest {
     AskAgain {
         thread: ThreadId,
     },
-    /// Put what was not sent on its way to `to`, under `request`.
+    /// Put what was not sent on its way to `to`, under `request`. Without one, only say what is on its way already.
     TakeCommentsToSend {
         request: RequestId,
-        to: Address,
+        to: Option<Address>,
     },
     EndSending {
         request: RequestId,
@@ -759,6 +759,10 @@ impl Draft {
             // Its text is written already. The files may never come back, and without it nobody can end the sending.
             return Ok(Next::Now);
         }
+        if matches!(request, DraftRequest::TakeCommentsToSend { to: None, .. }) {
+            // It takes nothing, so it needs no file either.
+            return Ok(Next::Now);
+        }
         let wanted = match (self.files_for(request, about.files), about.without_files) {
             (Err(DraftError::NoFiles { .. }), WithoutFiles::Waits) => return Ok(Next::Later),
             (wanted, WithoutFiles::Waits | WithoutFiles::Refused) => wanted?,
@@ -875,6 +879,10 @@ impl Draft {
                 if let Some(sending) = log.sending() {
                     return Ok(DraftAnswer::Taken(sending.clone()));
                 }
+                let Some(to) = to else {
+                    let error = TakeError::NothingToSend;
+                    return Err(DraftError::NotTaken { error });
+                };
                 let send = ToSend {
                     request,
                     to,

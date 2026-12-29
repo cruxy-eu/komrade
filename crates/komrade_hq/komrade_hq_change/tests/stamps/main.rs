@@ -1,5 +1,7 @@
 //! Stamps and words of mine on the code, driven as the app drives the state, with a made-up review that answers.
 
+mod list;
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use komrade_control_api::StreamMessage;
@@ -937,6 +939,26 @@ fn a_click_on_a_part_chooses_the_smallest_stamp_there_and_one_on_its_letter_what
     assert_eq!(hq.files().selection.map(|it| it.rows()), Some(1..5));
     let events = hq.run(ChangeCommand::TakeOff);
     assert!(matches!(asked(&events)[..], [Write::Delete(it)] if it.comment == 4));
+}
+
+#[test]
+fn of_two_stamps_on_the_same_lines_the_one_that_was_not_sent_has_the_letter() {
+    let there = || new(lines(5, 1));
+    let sent = Stands::Sent { message: None };
+    let threads = [
+        thread(1, StampKind::Test, there(), sent),
+        thread(2, StampKind::Why, there(), Stands::NotSent),
+        thread(3, StampKind::Bad, new(part(5, 1, 1, 3)), Stands::NotSent),
+    ];
+    let mut hq = Desktop::in_one_column();
+    hq.arrives(message(GREETING, &threads));
+    let on_it = |stamps| komrade_hq_change::on_line(stamps, Side::New, 5, 80);
+    let stamps = on_it(&hq.files().stamps[..]);
+    let has_it = |stamps| komrade_hq_change::at_the_numbers(stamps).map(|it| it.stamp.number);
+    assert_eq!(stamps.len(), 3);
+    assert_eq!(has_it(&stamps[..]), Some(2));
+    assert_eq!(has_it(&stamps[..1]), Some(1), "the one that is there");
+    assert_eq!(has_it(&stamps[2..]), None, "a part has its mark under it");
 }
 
 #[test]
