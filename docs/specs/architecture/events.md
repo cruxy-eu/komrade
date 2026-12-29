@@ -283,15 +283,20 @@ Every other event goes to the journal, or to nobody.
 | `WorkspaceArchived`, `WorkspaceRemoved` | `workspaces` | `sessions` | The sessions that were started in it meanwhile end. The others ended before its worktrees went, through [a contract](#six-ways-one-part-tells-another). Built. |
 | `CheckoutRemoved` | `workspaces` | `sessions` | The shells that komrade started in it end, and those that I started there by hand go on. When it is lost, such a shell runs on in a directory that is gone. Built. |
 | `SessionEnded` | `sessions` | `workspaces` | The tab of the session leaves [the layout](../domains/workspaces.md#its-tabs-and-panes) of its workspace. When it is lost, the layout names a session that is not there, which no client shows, until the daemon starts again and tells the workspaces which sessions have a record. Built. |
-| `ConversationKept` | `sessions` | `walkie-talkie` | The session may be the main one of its workspace now, so who reads the mail of the workspace is looked up again. When it is lost, that happens with the next change of the addresses. Built. |
+| `ConversationKept` | `sessions` | `walkie-talkie` | The session may be the main one of its workspace now, so who reads the mail of the workspace is looked up again. When it is lost, that happens as soon as the host [learns that it missed events](#what-the-mail-does-after-missed-events). Built. |
 | `SessionsPlaced` | `sessions` | `walkie-talkie` | The same, for sessions that came into another workspace, or into their first one. The tree of the workspaces is stated before the sessions are in it, so that alone is too early. Built. |
 | `ChangeReviewed` | `review` | `orchestration` | A [verdict](#verdicts) completes the task of the change, or dispatches it again. |
-| `SessionStatusChanged` | `sessions` | `walkie-talkie` | An agent whose turn ended may be [woken for its mail](../domains/walkie-talkie.md#who-is-woken). When it is lost, whoever waits to wake it looks again within 20 seconds. |
+| `SessionStatusChanged` | `sessions` | `walkie-talkie` | An agent whose turn ended may be [woken for its mail](../domains/walkie-talkie.md#who-is-woken). When it is lost, whoever waits to wake it looks again as soon as the host [learns that it missed events](#what-the-mail-does-after-missed-events). Built. |
 | `SessionStatusChanged`, `SessionEnded` | `sessions` | `orchestration` | A worker whose turn ended while its dispatch is open is [supervised](../domains/orchestration.md#supervision). |
 | `AgentWentOn` | `walkie-talkie` | `questions` | The list of who waits for me is looked at again, and the agent leaves it. The mail says it because it hears a prompt first. When it is lost, the agent stays on the list for up to 30 seconds. Built. |
 | `TaskReady` | `orchestration` | `komrades` | The Komrade that works the board of the factory wakes with the task, when it has that trigger. |
 | `MessageArrived` | `walkie-talkie` | `komrades` | A Komrade wakes with its mail. |
 | Every event | Every feature | `journal` | It becomes one entry, or none. |
+
+### What the mail does after missed events
+
+The host does not know which events the bus dropped for it.
+So it tells the mail that the addresses changed: the mail forgets for whom nothing is unread, and everybody who waits looks again.
 
 ### Verdicts
 

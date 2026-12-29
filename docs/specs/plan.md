@@ -779,9 +779,10 @@ Delivers:
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
   So does another session while the record of the main one cannot be read.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
-  Until then the mail only logs it.
-  When it misses that a session ended, it still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
-  The same happens when the record of a session becomes unreadable, or can be read again: no event says so, although another session may be the main one then.
+  Built for the mail: [it forgets for whom nothing is unread](architecture/events.md#what-the-mail-does-after-missed-events), and whoever waits looks again.
+- **An event says that the record of a session became unreadable, or can be read again.**
+  Another session may be the main one then.
+  Until then the mail still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
 
 Depends on: A5.
 
