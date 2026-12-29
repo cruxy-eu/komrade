@@ -4,8 +4,9 @@ use std::num::NonZeroU64;
 
 use komrade_control_api::Feature;
 use komrade_journal_api::{
-    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal, JournalChange, Kind,
-    MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal,
+    JournalChange, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+    WaitsFor,
 };
 use komrade_kernel::{CommitId, ItemNumber};
 use serde::Serialize;
@@ -329,6 +330,47 @@ fn each_kind_with_nothing_more_to_say() {
     ] {
         kind_is_written_as(kind, json!({ "kind": called }));
     }
+}
+
+#[test]
+fn what_the_agent_of_a_session_became_says_what_it_was() {
+    let blocked = |on| AgentStatus::Blocked { on };
+    for (status, json) in [
+        (AgentStatus::NoStatus, json!({ "is": "none" })),
+        (AgentStatus::Idle, json!({ "is": "idle" })),
+        (AgentStatus::Working, json!({ "is": "working" })),
+        (AgentStatus::Done, json!({ "is": "done" })),
+        (AgentStatus::Failed, json!({ "is": "failed" })),
+        (blocked(None), json!({ "is": "blocked" })),
+        (
+            blocked(Some(WaitsFor::Permission)),
+            json!({ "is": "blocked", "on": "permission" }),
+        ),
+        (
+            blocked(Some(WaitsFor::Question)),
+            json!({ "is": "blocked", "on": "question" }),
+        ),
+        (
+            blocked(Some(WaitsFor::Login)),
+            json!({ "is": "blocked", "on": "login" }),
+        ),
+    ] {
+        let changed = Kind::SessionStatusChanged {
+            from: AgentStatus::Working,
+            to: status,
+        };
+        let json = json!({
+            "kind": "session-status-changed",
+            "from": { "is": "working" },
+            "to": json,
+        });
+        kind_is_written_as(changed, json);
+    }
+    let read = |json| serde_json::from_value::<AgentStatus>(json).expect("read");
+    let later = json!({ "is": "asleep", "until": AT });
+    assert_eq!(read(later), AgentStatus::Unknown);
+    let on_another = json!({ "is": "blocked", "on": "budget" });
+    assert_eq!(read(on_another), blocked(Some(WaitsFor::Unknown)));
 }
 
 #[test]

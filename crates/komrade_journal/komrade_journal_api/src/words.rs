@@ -9,8 +9,8 @@ use chrono::TimeZone;
 use komrade_kernel::CommitId;
 
 use crate::{
-    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind, Points,
-    PullRequestBecame, Subject, Timestamp,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
+    Points, PullRequestBecame, Subject, Timestamp, WaitsFor,
 };
 
 /// Who did it, as one word: `me`, `komrade` for the daemon, the address of a session, `unknown` for somebody of a later
@@ -100,6 +100,21 @@ where
         Kind::WorkspaceWithdrawn => format!("{it} was taken back: its worktrees were not made"),
         Kind::SessionStarted => format!("{it} started{}", no_address(subject)),
         Kind::SessionEnded => format!("{it} ended{}", no_address(subject)),
+        // What it was before is in the JSON alone. The words are those of a card in HQ.
+        Kind::SessionStatusChanged { to, .. } => match to {
+            AgentStatus::NoStatus => format!("the agent of {it} is gone"),
+            AgentStatus::Idle => format!("{it} is idle"),
+            AgentStatus::Working => format!("{it} works"),
+            AgentStatus::Done => format!("{it} is done"),
+            AgentStatus::Failed => format!("{it} failed"),
+            AgentStatus::Blocked {
+                on: Some(WaitsFor::Question),
+            } => format!("{it} waits for you"),
+            AgentStatus::Blocked { .. } => format!("{it} is blocked"),
+            AgentStatus::Unknown => {
+                format!("{it} does something that this komrade does not know")
+            }
+        },
         Kind::MessageSent { to, of } => {
             let kind = match of {
                 MessageKind::Note => "a note",
@@ -339,6 +354,11 @@ mod tests {
     use super::*;
 
     const DAY: &str = "2026-12-28";
+
+    fn agent_became(to: AgentStatus) -> Kind {
+        let from = AgentStatus::Working;
+        Kind::SessionStatusChanged { from, to }
+    }
 
     fn at(time: &str) -> Timestamp {
         format!("{DAY}T{time}Z").parse().unwrap()
@@ -673,6 +693,40 @@ mod tests {
                 started_in(),
                 Kind::SessionEnded,
                 "session claude@kp/0.19/radio ended",
+            ),
+            (
+                started_in(),
+                agent_became(AgentStatus::Blocked {
+                    on: Some(WaitsFor::Permission),
+                }),
+                "session claude@kp/0.19/radio is blocked",
+            ),
+            (
+                started_in(),
+                agent_became(AgentStatus::Blocked {
+                    on: Some(WaitsFor::Question),
+                }),
+                "session claude@kp/0.19/radio waits for you",
+            ),
+            (
+                started_in(),
+                agent_became(AgentStatus::Done),
+                "session claude@kp/0.19/radio is done",
+            ),
+            (
+                session(None),
+                agent_became(AgentStatus::Failed),
+                "session c3d4e5f6 failed",
+            ),
+            (
+                started_in(),
+                agent_became(AgentStatus::NoStatus),
+                "the agent of session claude@kp/0.19/radio is gone",
+            ),
+            (
+                started_in(),
+                agent_became(AgentStatus::Unknown),
+                "session claude@kp/0.19/radio does something that this komrade does not know",
             ),
             (
                 in_safehouse(),

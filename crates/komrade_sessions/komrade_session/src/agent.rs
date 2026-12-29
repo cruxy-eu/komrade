@@ -67,6 +67,16 @@ impl AgentStatus {
     }
 }
 
+/// That the agent of a session stopped, waits for me or is gone, by its [status](AgentStanding::status).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentStatusChange {
+    /// `None` when it had not said what it does.
+    pub from: Option<AgentState>,
+    /// `None` when it is gone.
+    pub to: Option<AgentState>,
+    pub at: DateTime<Utc>,
+}
+
 /// What is known of a helper of an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelperStanding {
@@ -312,6 +322,47 @@ impl AgentStanding {
         helper.or(self.own)
     }
 
+    /// What someone would look for in what became of the status since `before`, as is known at `now`: that the agent is
+    /// blocked, done, failed or gone. That it works or is idle is not, and neither is that I looked, which is no change
+    /// that this is asked about.
+    ///
+    /// The start of another agent ends nothing: its predecessor was gone before.
+    pub fn change_since(&self, before: Option<&Self>, now: Moment) -> Option<AgentStatusChange> {
+        let left = before.and_then(Self::status);
+        let from = left.map(|left| left.state);
+        let is_same_run = before.is_some_and(|before| before.run == self.run);
+        let Some(status) = self.status() else {
+            return (is_same_run && from.is_some()).then_some(AgentStatusChange {
+                from,
+                to: None,
+                at: now.at,
+            });
+        };
+        match status.state {
+            AgentState::Idle | AgentState::Working => return None,
+            AgentState::Blocked { .. } | AgentState::Done | AgentState::Error => {}
+        }
+        // A helper that waited hid what the status was before, and goes on.
+        let is_back = before.is_some_and(|before| before.has(status))
+            && left.is_some_and(|left| status.since < left.since);
+        let is_the_same = is_same_run && (from == Some(status.state) || is_back);
+        (!is_the_same).then_some(AgentStatusChange {
+            from,
+            to: Some(status.state),
+            at: status.since,
+        })
+    }
+
+    /// Whether the agent itself or a helper of it is in `status`, also while the status of the session is another one.
+    fn has(&self, status: AgentStatus) -> bool {
+        let mut helpers = self.helpers.values().filter_map(|helper| helper.blocked);
+        self.own == Some(status)
+            || helpers.any(|it| {
+                let state = AgentState::Blocked { on: it.on };
+                state == status.state && it.since == status.since
+            })
+    }
+
     /// Whether a turn of the agent itself or of a helper runs, also while its [status](Self::status) says that another
     /// one waits for me.
     pub fn works(&self) -> bool {
@@ -433,6 +484,152 @@ mod tests {
         let id = "a7".to_owned();
         let who = Speaker::Helper { id };
         AgentEvent::Became { state, who }
+    }
+
+    /// What each of `events` changes that someone would look for: what the status was, what it is, and since when.
+    fn changes(events: &[(u32, AgentEvent)]) -> Vec<(Option<AgentState>, Option<AgentState>, i64)> {
+        let mut standing = None;
+        let mut changes = Vec::new();
+        for (second, event) in events {
+            let after = AgentStanding::after(standing.clone(), report(*second, event.clone()));
+            let change = after
+                .as_ref()
+                .and_then(|after| after.change_since(standing.as_ref(), moment(*second)));
+            changes.extend(change.map(|it| (it.from, it.to, it.at.timestamp())));
+            standing = after;
+        }
+        changes
+    }
+
+    const QUESTION: AgentState = AgentState::Blocked {
+        on: Some(BlockedOn::Question),
+    };
+
+    #[test]
+    fn a_turn_changes_something_once_when_it_ends_and_once_for_each_time_that_it_waits() {
+        use AgentState::{Done, Error, Idle, Working};
+        let start = [
+            (1, AgentEvent::Started),
+            (2, AgentEvent::Opened),
+            (3, own(Working)),
+        ];
+        let rest_of = |events: &[(u32, AgentEvent)]| changes(&[&start[..], events].concat());
+
+        // Each batch of tools says that it works.
+        let ordinary = [(4, own(Working)), (5, own(Working)), (6, alone(Done))];
+        assert_eq!(rest_of(&ordinary), [(Some(Working), Some(Done), 6)]);
+        let asks = [
+            (4, own(PERMISSION)),
+            // The notification comes some seconds after what it is about.
+            (
+                5,
+                AgentEvent::Waits {
+                    on: BlockedOn::Permission,
+                },
+            ),
+            (6, own(Working)),
+            // It is told twice: before the tool, and as what needs a permission.
+            (7, own(QUESTION)),
+            (8, own(QUESTION)),
+            (9, own(Working)),
+            (10, alone(Done)),
+        ];
+        let expected = [
+            (Some(Working), Some(PERMISSION), 4),
+            (Some(Working), Some(QUESTION), 7),
+            (Some(Working), Some(Done), 10),
+        ];
+        assert_eq!(rest_of(&asks), expected);
+        assert_eq!(
+            rest_of(&[(4, alone(Error))]),
+            [(Some(Working), Some(Error), 4)]
+        );
+        assert_eq!(rest_of(&[(4, alone(Idle))]), [], "I interrupted it");
+    }
+
+    #[test]
+    fn what_was_overtaken_is_no_change_to_look_for() {
+        let done = AgentState::Done;
+        let events = [
+            (1, AgentEvent::Started),
+            (4, own(AgentState::Working)),
+            (3, own(PERMISSION)),
+            (6, own(done)),
+            (5, own(PERMISSION)),
+            (6, own(done)),
+        ];
+        assert_eq!(
+            changes(&events),
+            [(Some(AgentState::Working), Some(done), 6)]
+        );
+    }
+
+    #[test]
+    fn a_helper_changes_something_when_the_status_says_so_and_what_it_hid_is_not_said_again() {
+        use AgentState::{Done, Working};
+        let start = [(1, AgentEvent::Started), (2, own(Working))];
+        let rest_of = |events: &[(u32, AgentEvent)]| changes(&[&start[..], events].concat());
+
+        let hid_the_work = [
+            (3, of_helper(Working)),
+            (4, of_helper(PERMISSION)),
+            (5, of_helper(Working)),
+            (6, of_helper(Done)),
+        ];
+        let blocked = (Some(Working), Some(PERMISSION), 4);
+        assert_eq!(rest_of(&hid_the_work), [blocked]);
+
+        let was_done_before = [
+            (3, own(Done)),
+            (4, of_helper(PERMISSION)),
+            (5, of_helper(Working)),
+        ];
+        let expected = [
+            (Some(Working), Some(Done), 3),
+            (Some(Done), Some(PERMISSION), 4),
+        ];
+        assert_eq!(rest_of(&was_done_before), expected);
+
+        let ended_behind_it = [
+            (4, of_helper(PERMISSION)),
+            (5, own(Done)),
+            (6, of_helper(Working)),
+        ];
+        let expected = [blocked, (Some(PERMISSION), Some(Done), 5)];
+        assert_eq!(rest_of(&ended_behind_it), expected);
+    }
+
+    #[test]
+    fn an_agent_is_gone_once_unless_it_finished_something_that_i_did_not_see() {
+        use AgentState::{Done, Working};
+        let started = (1, AgentEvent::Started);
+        let ended = |second| (second, AgentEvent::Ended);
+
+        let at_work = [started.clone(), (2, own(Working)), ended(3), ended(4)];
+        assert_eq!(changes(&at_work), [(Some(Working), None, 3)]);
+        let after_it = [started.clone(), (2, own(Done)), ended(3)];
+        assert_eq!(changes(&after_it), [(None, Some(Done), 2)]);
+        assert_eq!(changes(&[started, ended(3)]), [], "it never said anything");
+    }
+
+    #[test]
+    fn the_start_of_another_agent_is_no_change_and_what_that_does_is_one() {
+        let done = own(AgentState::Done);
+        let first = after(&[(1, AgentEvent::Started), (2, done.clone())]);
+        let of_two = |second, event| AgentReport {
+            run: AgentRun::new("two"),
+            ..report(second, event)
+        };
+
+        let started = AgentStanding::after(first.clone(), of_two(3, AgentEvent::Started));
+        let started = started.unwrap();
+        assert_eq!(started.change_since(first.as_ref(), moment(3)), None);
+
+        // The daemon hears of both at once.
+        let done = AgentStanding::after(Some(started), of_two(4, done)).unwrap();
+        let change = done.change_since(first.as_ref(), moment(5)).unwrap();
+        assert_eq!(change.to, Some(AgentState::Done));
+        assert_eq!(change.at.timestamp(), 4);
     }
 
     #[test]

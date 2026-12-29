@@ -91,6 +91,10 @@ fn kind(kind: &core::Kind) -> api::Kind {
         core::Kind::WorkspaceWithdrawn => api::Kind::WorkspaceWithdrawn,
         core::Kind::SessionStarted => api::Kind::SessionStarted,
         core::Kind::SessionEnded => api::Kind::SessionEnded,
+        core::Kind::SessionStatusChanged { from, to } => api::Kind::SessionStatusChanged {
+            from: agent_status(*from),
+            to: agent_status(*to),
+        },
         core::Kind::MessageSent { to, of } => api::Kind::MessageSent {
             to: to.clone(),
             of: match of {
@@ -102,6 +106,23 @@ fn kind(kind: &core::Kind) -> api::Kind {
         },
         core::Kind::MessageHandedOver { to } => api::Kind::MessageHandedOver { to: to.clone() },
         core::Kind::EventsMissed { events } => api::Kind::EventsMissed { events: *events },
+    }
+}
+
+fn agent_status(status: core::AgentStatus) -> api::AgentStatus {
+    match status {
+        core::AgentStatus::NoStatus => api::AgentStatus::NoStatus,
+        core::AgentStatus::Idle => api::AgentStatus::Idle,
+        core::AgentStatus::Working => api::AgentStatus::Working,
+        core::AgentStatus::Done => api::AgentStatus::Done,
+        core::AgentStatus::Failed => api::AgentStatus::Failed,
+        core::AgentStatus::Blocked { on } => api::AgentStatus::Blocked {
+            on: on.map(|on| match on {
+                core::WaitsFor::Permission => api::WaitsFor::Permission,
+                core::WaitsFor::Question => api::WaitsFor::Question,
+                core::WaitsFor::Login => api::WaitsFor::Login,
+            }),
+        },
     }
 }
 
@@ -243,6 +264,30 @@ mod tests {
             ),
             (core::Kind::SessionStarted, api::Kind::SessionStarted),
             (core::Kind::SessionEnded, api::Kind::SessionEnded),
+            (
+                core::Kind::SessionStatusChanged {
+                    from: core::AgentStatus::Working,
+                    to: core::AgentStatus::Blocked {
+                        on: Some(core::WaitsFor::Login),
+                    },
+                },
+                api::Kind::SessionStatusChanged {
+                    from: api::AgentStatus::Working,
+                    to: api::AgentStatus::Blocked {
+                        on: Some(api::WaitsFor::Login),
+                    },
+                },
+            ),
+            (
+                core::Kind::SessionStatusChanged {
+                    from: core::AgentStatus::Idle,
+                    to: core::AgentStatus::NoStatus,
+                },
+                api::Kind::SessionStatusChanged {
+                    from: api::AgentStatus::Idle,
+                    to: api::AgentStatus::NoStatus,
+                },
+            ),
         ] {
             assert_eq!(kind(&said), expected);
         }

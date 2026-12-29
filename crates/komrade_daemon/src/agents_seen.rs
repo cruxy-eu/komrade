@@ -5,9 +5,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 use komrade_kernel::SessionId;
-use komrade_machine::agent_files::AgentFiles;
+use komrade_machine::agent_files::{self, AgentFiles};
+use komrade_machine::{Client, Context};
 use komrade_session::{
-    AgentIs, AgentReport, AgentRun, AgentStanding, Conversation, Moment, Session, TerminalState,
+    AgentIs, AgentReport, AgentRun, AgentStanding, AgentStatusChange, Conversation, Moment,
+    Session, SessionStoreError, TerminalState,
 };
 use komrade_sessions_api as api;
 
@@ -20,14 +22,56 @@ pub(crate) struct AgentsSeen {
     known: Mutex<BTreeMap<SessionId, AgentStanding>>,
     /// The conversation that is kept with each session, as far as this daemon saw it there.
     kept: Mutex<BTreeMap<SessionId, Conversation>>,
+    /// What changed and was not [told](Self::tell_changes) yet, in the order in which it was heard.
+    changes: Mutex<Vec<(SessionId, AgentStatusChange)>>,
+    /// Held while changes are told, so that they keep that order.
+    telling: tokio::sync::Mutex<()>,
 }
 
 impl AgentsSeen {
+    /// Reads what the hooks left in `files` before, of which nothing is a change. It waits for the disk.
     pub(crate) fn over(files: AgentFiles) -> Self {
-        Self {
+        let before = files.sessions().unwrap_or_else(|error| {
+            tracing::warn!(%error, "what the agents did before this daemon started is not known");
+            Vec::new()
+        });
+        let seen = Self {
             files: Some(files),
-            known: Mutex::default(),
-            kept: Mutex::default(),
+            ..Self::default()
+        };
+        for session in before {
+            seen.standing(&session, agent_files::now());
+        }
+        seen.changes().clear();
+        seen
+    }
+
+    /// Has `client` tell what the agents became since this was called last.
+    pub(crate) async fn tell_changes<C: Context>(
+        &self,
+        client: &Client<C>,
+    ) -> Result<(), SessionStoreError> {
+        if self.changes().is_empty() {
+            return Ok(());
+        }
+        let _telling = self.telling.lock().await;
+        let changes = std::mem::take(&mut *self.changes());
+        for (session, change) in changes {
+            client.tell_status_change(&session, change).await?;
+        }
+        Ok(())
+    }
+
+    /// `after` is known of the agent of `session` at `now`, of which `before` was.
+    fn heard(
+        &self,
+        session: &SessionId,
+        before: Option<&AgentStanding>,
+        after: &AgentStanding,
+        now: Moment,
+    ) {
+        if let Some(change) = after.change_since(before, now) {
+            self.changes().push((session.clone(), change));
         }
     }
 
@@ -37,9 +81,13 @@ impl AgentsSeen {
         let left = self.left(&session);
         let held = known.get(&session).cloned();
         let before = held.as_ref().and_then(AgentStanding::status);
-        let Some(after) = AgentStanding::after(AgentStanding::later(held, left), report) else {
+        let moment = report.moment;
+        let known_now = AgentStanding::later(held.clone(), left);
+        let Some(after) = AgentStanding::after(known_now, report) else {
             return api::Reported::Unchanged;
         };
+        // The hook left it on disk first, so what was held says what it was before.
+        self.heard(&session, held.as_ref(), &after, moment);
         let status = after.status();
         known.insert(session, after);
         if status == before {
@@ -52,13 +100,16 @@ impl AgentsSeen {
     /// Takes that I look at `session` at `now`. It waits for the disk.
     pub(crate) fn look(&self, session: &SessionId, now: Moment) {
         let mut known = self.known();
+        // It is read before that I looked is left there too: what the agent finished just now is still a change.
+        let left = self.left(session);
         if let Some(files) = &self.files
             && let Err(error) = files.look(session, now)
         {
             tracing::warn!(%error, "that I looked at a session is forgotten with this daemon");
         }
         let held = known.remove(session);
-        if let Some(mut standing) = AgentStanding::later(held, self.left(session)) {
+        if let Some(mut standing) = AgentStanding::later(held.clone(), left) {
+            self.heard(session, held.as_ref(), &standing, now);
             standing.look(now);
             known.insert(session.clone(), standing);
         }
@@ -143,11 +194,13 @@ impl AgentsSeen {
     /// All that is known of the agent of `session` at `now`. It waits for the disk.
     fn standing(&self, session: &SessionId, now: Moment) -> Option<AgentStanding> {
         let mut known = self.known();
-        let mut standing = AgentStanding::later(known.remove(session), self.left(session))?;
+        let held = known.remove(session);
+        let mut standing = AgentStanding::later(held.clone(), self.left(session))?;
         // Whoever says that an agent started holds it as running by then, so this is asked last.
         if !self.is_running(session) {
             standing.end(now);
         }
+        self.heard(session, held.as_ref(), &standing, now);
         known.insert(session.clone(), standing.clone());
         Some(standing)
     }
@@ -173,6 +226,10 @@ impl AgentsSeen {
 
     fn kept_ones(&self) -> MutexGuard<'_, BTreeMap<SessionId, Conversation>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn changes(&self) -> MutexGuard<'_, Vec<(SessionId, AgentStatusChange)>> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn known(&self) -> MutexGuard<'_, BTreeMap<SessionId, AgentStanding>> {
@@ -376,6 +433,73 @@ mod tests {
         // Another one starts, and did not say anything yet.
         let _runs = files.run(&id()).unwrap();
         assert_eq!(state(&agents, 5), None);
+    }
+
+    /// What the agent became in each change that was not told yet, and forgets them.
+    fn became(agents: &AgentsSeen) -> Vec<Option<AgentState>> {
+        let changes = std::mem::take(&mut *agents.changes());
+        changes.into_iter().map(|(_, change)| change.to).collect()
+    }
+
+    #[test]
+    fn what_an_agent_did_before_the_start_is_no_change_and_what_it_does_since_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let _runs = files.run(&id()).unwrap();
+        files.take(&id(), report(1, AgentEvent::Started)).unwrap();
+        let blocked = AgentState::Blocked {
+            on: Some(BlockedOn::Permission),
+        };
+        files.take(&id(), report(2, own(blocked))).unwrap();
+        let agents = AgentsSeen::over(files.clone());
+
+        state(&agents, 3);
+        agents.take(id(), report(2, own(blocked)));
+        assert_eq!(became(&agents), []);
+
+        // The hook leaves it on disk, and somebody looks at the list before the daemon is told.
+        let done = || report(4, own(AgentState::Done));
+        files.take(&id(), done()).unwrap();
+        state(&agents, 5);
+        agents.take(id(), done());
+        state(&agents, 6);
+        assert_eq!(became(&agents), [Some(AgentState::Done)]);
+    }
+
+    #[test]
+    fn that_i_look_is_no_change_and_hides_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let agents = AgentsSeen::over(files.clone());
+        let runs = files.run(&id()).unwrap();
+        files.take(&id(), report(1, AgentEvent::Started)).unwrap();
+        let done = || report(2, own(AgentState::Done));
+        files.take(&id(), done()).unwrap();
+
+        // I looked before the daemon was told.
+        agents.look(&id(), at(3));
+        agents.take(id(), done());
+        assert_eq!(became(&agents), [Some(AgentState::Done)]);
+
+        // Nobody says that it exited.
+        drop(runs);
+        state(&agents, 4);
+        state(&agents, 5);
+        assert_eq!(became(&agents), [None]);
+    }
+
+    #[test]
+    fn an_agent_that_exited_while_no_daemon_ran_is_not_gone_since_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        files.take(&id(), report(1, AgentEvent::Started)).unwrap();
+        let working = report(2, own(AgentState::Working));
+        files.take(&id(), working).unwrap();
+
+        let agents = AgentsSeen::over(files);
+
+        assert_eq!(state(&agents, 3), None);
+        assert_eq!(became(&agents), []);
     }
 
     #[test]

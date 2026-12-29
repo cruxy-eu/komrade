@@ -5,10 +5,11 @@
 
 use std::collections::BTreeSet;
 
+use komrade_agents::{AgentState, BlockedOn};
 use komrade_fleet::FleetEvent;
 use komrade_journal::{
-    Actor, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind, Points,
-    PullRequestBecame, Subject,
+    Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
+    Points, PullRequestBecame, Subject, WaitsFor,
 };
 use komrade_kernel::{Address, ItemNumber, SessionAddress, SessionId};
 use komrade_review::{
@@ -87,6 +88,21 @@ impl Entries {
             }
             // Which conversation it is in, and which address it has now, are states of a session that goes on.
             SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => None,
+            SessionsEvent::SessionStatusChanged {
+                session,
+                address,
+                change,
+            } => {
+                let became = Kind::SessionStatusChanged {
+                    from: agent_status(change.from),
+                    to: agent_status(change.to),
+                };
+                Some(Happened {
+                    // One in no workspace has no name to be called by, and the subject has its ID.
+                    actor: address.clone().map(|address| Actor::Session { address }),
+                    ..about_session(session, address, became)
+                })
+            }
         }
     }
 }
@@ -368,6 +384,23 @@ fn about_workspace(workspace: &Workspace, kind: Kind) -> Happened {
             address: workspace.address.clone(),
         }),
         kind,
+    }
+}
+
+fn agent_status(state: Option<AgentState>) -> AgentStatus {
+    match state {
+        None => AgentStatus::NoStatus,
+        Some(AgentState::Idle) => AgentStatus::Idle,
+        Some(AgentState::Working) => AgentStatus::Working,
+        Some(AgentState::Done) => AgentStatus::Done,
+        Some(AgentState::Error) => AgentStatus::Failed,
+        Some(AgentState::Blocked { on }) => AgentStatus::Blocked {
+            on: on.map(|on| match on {
+                BlockedOn::Permission => WaitsFor::Permission,
+                BlockedOn::Question => WaitsFor::Question,
+                BlockedOn::Auth => WaitsFor::Login,
+            }),
+        },
     }
 }
 
@@ -661,6 +694,53 @@ mod tests {
             };
             let event = FeatureEvent::Workspaces(Box::new(event));
             assert_eq!(entry(event), Some(expected));
+        }
+    }
+
+    #[test]
+    fn what_an_agent_became_is_done_by_its_session_and_one_without_an_address_is_its_id() {
+        let blocked = |on| Some(AgentState::Blocked { on });
+        let waits = |on| AgentStatus::Blocked { on };
+        for (state, status) in [
+            (blocked(None), waits(None)),
+            (
+                blocked(Some(BlockedOn::Permission)),
+                waits(Some(WaitsFor::Permission)),
+            ),
+            (
+                blocked(Some(BlockedOn::Question)),
+                waits(Some(WaitsFor::Question)),
+            ),
+            (blocked(Some(BlockedOn::Auth)), waits(Some(WaitsFor::Login))),
+            (Some(AgentState::Done), AgentStatus::Done),
+            (Some(AgentState::Error), AgentStatus::Failed),
+            (None, AgentStatus::NoStatus),
+        ] {
+            for address in [None, Some("claude@kp/api")] {
+                let address: Option<SessionAddress> = address.map(|it| it.parse().unwrap());
+                let event = SessionsEvent::SessionStatusChanged {
+                    session: session("a1b2c3d4"),
+                    address: address.clone(),
+                    change: komrade_session::AgentStatusChange {
+                        from: Some(AgentState::Working),
+                        to: state,
+                        at: at(),
+                    },
+                };
+                let expected = Happened {
+                    actor: address.clone().map(|address| Actor::Session { address }),
+                    subject: Some(Subject::Session {
+                        id: "a1b2c3d4".into(),
+                        address,
+                    }),
+                    kind: Kind::SessionStatusChanged {
+                        from: AgentStatus::Working,
+                        to: status,
+                    },
+                };
+                let event = FeatureEvent::Sessions(Box::new(event));
+                assert_eq!(entry(event), Some(expected));
+            }
         }
     }
 

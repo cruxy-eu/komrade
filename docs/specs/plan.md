@@ -859,6 +859,7 @@ Delivers:
 - `komrade_journal`, its `_api`, `_server` and `_client`, in memory.
 - The host routes the events of review, workspaces, sessions and the Walkie Talkie into entries, and what `komrade_review_github` asked GitHub, with what it cost.
 - `komrade journal`, which prints the tail and follows it.
+- An entry when the agent of a session is blocked, waits for me, is done, failed or is gone.
 
 Built, all of it.
 

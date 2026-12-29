@@ -72,7 +72,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
 | `workspace-adopted`, `workspace-withdrawn`, `workspace-archived`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
 | `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
-| `session-status-changed` | fact | The session, the status it left, the status it took | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done or none |
+| `session-status-changed` | fact | The session, the status it left, the status it took, and what it waits for when it is blocked | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |
 | `task-ready` | fact | The task, its mission, its project and its factory | `komrade_orchestration`, at the hub |
@@ -91,6 +91,10 @@ Each kind has its own fields, and the feature that states it is the one that did
   GitHub counts one login in several windows at once, each with its own reset, and an entry says what is left in the one that its question was counted in.
 - **Not every status is an entry.**
   A session goes from working to working at every tool call; only a change that someone would look for, such as a session that went blocked or done, is kept.
+  So an ordinary turn of an agent is one entry, when it is done, and one more for each time that it waited for me.
+  The status is the one that [a card shows](sessions.md#status), so a helper that waits for me makes one, and one that is done does not.
+  What an agent did before the daemon started is no entry, and neither is that I looked at what it finished.
+  An agent that exits after it was done or failed stays so until I look, and has no entry for its exit.
 - **The text of a message is never an entry.**
   `message-sent` says that a message went from whom to whom, of which type, in which safehouse.
   What it said is in [the Walkie Talkie](walkie-talkie.md).

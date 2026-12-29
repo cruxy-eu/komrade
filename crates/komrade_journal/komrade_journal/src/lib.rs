@@ -19,8 +19,8 @@ mod entry;
 mod journal;
 
 pub use entry::{
-    Actor, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened, Head, Kind,
-    MessageKind, Points, PullRequestBecame, Subject,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
+    Head, Kind, MessageKind, Points, PullRequestBecame, Subject, WaitsFor,
 };
 pub use journal::{Input, Journal, JournalConfig, Output, TailLimit, TailLimitError};
 

@@ -535,7 +535,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 }
             }
             // For whoever tells me of it: a window follows the sessions themselves.
-            SessionsEvent::SessionStarted { .. } => {}
+            SessionsEvent::SessionStarted { .. } | SessionsEvent::SessionStatusChanged { .. } => {}
             // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.
             // The tree tells of a workspace before the sessions are in it.
             SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => {
@@ -1855,6 +1855,8 @@ pub(crate) mod tests {
             let bus = MemoryBus::default();
             let review = Memory::with_the_worktree(forges, MemoryStores::new());
             let control = Control::default()
+                .with_journal(JournalConfig::default())
+                .unwrap()
                 .with_review(review, bus.clone())
                 .await
                 .unwrap()
@@ -2085,6 +2087,73 @@ pub(crate) mod tests {
             }))
             .await;
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_hook_reports_of_an_agent_is_an_entry_of_its_session_when_i_would_look_for_it() {
+        use journal_wire::{AgentStatus, WaitsFor};
+        use komrade_sessions_client::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let became = |status| AgentEvent::Became {
+            status,
+            who: Speaker::Agent,
+        };
+        let on_permission = AgentState::Blocked {
+            on: Some(BlockedOn::Permission),
+        };
+        let turn = [
+            AgentEvent::Started,
+            became(AgentState::Working),
+            became(on_permission),
+            became(AgentState::Working),
+            became(AgentState::Done),
+        ];
+        for (order, event) in (1..).zip(turn) {
+            let report = komrade_sessions_client::ReportAgent {
+                session: "a1b2c3d4".into(),
+                cli: AgentCli::Claude,
+                run: "one".to_owned(),
+                process: None,
+                at: nine(),
+                order,
+                conversation: None,
+                event,
+            };
+            served.sessions.report_agent(report).await.unwrap().unwrap();
+        }
+
+        let journal = journal_at(&served.socket);
+        let statuses = async {
+            loop {
+                let entries = journal.tail().await.unwrap().entries;
+                let of_agents = entries.into_iter().filter_map(|entry| match entry.kind {
+                    journal_wire::Kind::SessionStatusChanged { from, to } => {
+                        assert!(matches!(
+                            entry.subject,
+                            Some(journal_wire::Subject::Session { ref id, .. })
+                                if id.as_str() == "a1b2c3d4"
+                        ));
+                        Some((from, to))
+                    }
+                    _ => None,
+                });
+                let statuses: Vec<_> = of_agents.collect();
+                if statuses.iter().any(|(_, to)| *to == AgentStatus::Done) {
+                    return statuses;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let statuses = tokio::time::timeout(LONG_ENOUGH, statuses).await;
+        let statuses = statuses.expect("each report has its entry");
+
+        let blocked = AgentStatus::Blocked {
+            on: Some(WaitsFor::Permission),
+        };
+        let working = AgentStatus::Working;
+        assert_eq!(statuses, [(working, blocked), (working, AgentStatus::Done)]);
     }
 
     #[tokio::test]
