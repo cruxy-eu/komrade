@@ -16,6 +16,7 @@ members = [
     "crates/komrade_logging",
     "crates/komrade_picker",
     "crates/komrade_pty",
+    "crates/komrade_text",
     "crates/komrade_tmux",
     "crates/komrade_control/*",
     "crates/komrade_events",
@@ -85,6 +86,7 @@ komrade_logging = { path = "crates/komrade_logging" }
 komrade_pty = { path = "crates/komrade_pty" }
 komrade-store-sqlite = { path = "crates/komrade-store-sqlite" }
 komrade-issue = { path = "crates/komrade-issue" }
+komrade_text = { path = "crates/komrade_text" }
 komrade_tmux = { path = "crates/komrade_tmux" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }

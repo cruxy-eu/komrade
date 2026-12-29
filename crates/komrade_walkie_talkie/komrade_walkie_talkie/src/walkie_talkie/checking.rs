@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use komrade_kernel::{Address, MessageId};
+use komrade_text::printed_length;
 
 use super::{
     LoadedMailbox, LoadedMessage, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer,
@@ -16,7 +17,7 @@ use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
     Then, WaitsForMain,
 };
-use crate::text::{RequestId, printed};
+use crate::text::RequestId;
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;
@@ -536,8 +537,8 @@ pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let id = message.id.to_string().len();
     let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());
     let names = message.from.to_string().len() + message.to.to_string().len() + asked_by;
-    let subject = (message.subject.as_ref()).map_or(0, |it| printed(it.as_str()));
+    let subject = (message.subject.as_ref()).map_or(0, |it| printed_length(it.as_str()));
     // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
     let around = AROUND_A_MESSAGE + names + 4 * id;
-    around + subject + printed(message.body.as_str()) + asks
+    around + subject + printed_length(message.body.as_str()) + asks
 }

@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use komrade_kernel::SafehouseId;
+use komrade_text::printed_length;
 
 use super::listing::{id_of, left_in, with_left};
 use super::{LoadedMessage, Stage, Step, WalkieTalkie, Wanted};
@@ -11,7 +12,6 @@ use crate::contracts::{Among, InList, ListFilter, ListOf, MailOf};
 use crate::mailbox::{Mailbox, Wants};
 use crate::message::{Holder, Message, Writer};
 use crate::requests::{Answer, HandedMessage, MyMail, MyMailError, WentOn};
-use crate::text::printed;
 
 /// The messages that wait for me and the questions that went on without me, and the safehouses of those that cannot be
 /// read.
@@ -35,7 +35,10 @@ impl Room {
     /// it is always the oldest that are whole.
     fn hand(&mut self, message: Message) -> HandedMessage {
         let handed = HandedMessage::beginning(message.clone(), self.of_one);
-        match self.left.checked_sub(printed(handed.message.body.as_str())) {
+        match self
+            .left
+            .checked_sub(printed_length(handed.message.body.as_str()))
+        {
             Some(left) => {
                 self.left = left;
                 handed
