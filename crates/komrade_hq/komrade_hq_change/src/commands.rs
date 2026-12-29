@@ -229,6 +229,15 @@ pub(crate) fn in_the_list_while_i_type(key: &str) -> Option<ChangeCommand> {
     }
 }
 
+/// The same on the code: a key that is no text says first that I saw it, and does what it does from then on.
+pub(crate) fn on_the_code_while_i_type(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "down" | "up" | "left" | "right" | "escape" => Some(ChangeCommand::SeeTheFieldClosed),
+        key if key.starts_with("cmd-") || key.starts_with("ctrl-") => None,
+        _ => Some(ChangeCommand::InTheList(ListCommand::Nothing)),
+    }
+}
+
 /// The command that `key` runs in the field for my own words.
 pub(crate) fn in_the_field(key: &str) -> Option<ChangeCommand> {
     match key {

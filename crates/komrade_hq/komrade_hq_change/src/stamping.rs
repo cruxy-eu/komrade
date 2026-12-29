@@ -8,15 +8,15 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use komrade_hq_shell::{
-    ChangeRef, CopyButton, FilePath, RowId, Toast, ToastButton, ToastSubject, ToastTone,
+    ChangeRef, CopyButton, FilePath, RowId, SelectedBy, Toast, ToastButton, ToastSubject, ToastTone,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
 use crate::drafting::{Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Wrote, path_of};
 use crate::list::{
-    self, Agents, KeysAre, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList,
-    StampedFile, StampsView, Toward,
+    self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
+    StampsView, Toward,
 };
 use crate::ring::{Comes, Opens, Ring, RingInput};
 use crate::selection::Selection;
@@ -35,6 +35,7 @@ pub(crate) struct Stamping {
     drafting: Drafting,
     /// The words that I write.
     writing: Option<Writing>,
+    keys: KeysAre,
     /// How many fields for my words there were: the key of the last one.
     fields: u64,
     /// How often review did not take my words.
@@ -128,6 +129,15 @@ enum About {
 struct Chosen {
     /// The same rows are other lines in another file, and at another head.
     at: Spot,
+}
+
+/// What the keys that I press are meant for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum KeysAre {
+    #[default]
+    Commands,
+    /// The field for them closed by itself while I typed, and I may not have seen that yet.
+    MyWords,
 }
 
 /// Who changed what is selected.
@@ -293,8 +303,13 @@ impl Stamping {
     }
 
     /// The field for my words goes along with what it is about. When that ends, or another place comes in front, the
-    /// words are kept. `there` is what I selected, while Changes is in front.
-    pub(crate) fn follow_the_words(&mut self, there: Option<There>, moved_by: MovedBy) {
+    /// words are kept. `there` is what I selected, while Changes is in front, and `by` whose doing it is when it ends now.
+    pub(crate) fn follow_the_words(
+        &mut self,
+        there: Option<There>,
+        moved_by: MovedBy,
+        by: SelectedBy,
+    ) {
         let Some(writing) = &mut self.writing else {
             return;
         };
@@ -305,13 +320,9 @@ impl Stamping {
         } = &mut writing.about
         else {
             // What says that they cannot be kept has them to copy. In the row of another one they would be about that.
-            let can_go_on = self.is_written_in_a_row();
-            match &mut self.listed {
-                Some(_) if can_go_on => return,
-                Some(listed) => listed.cuts_me_off(),
-                None => {}
+            if self.listed.is_none() || !self.is_written_in_a_row() {
+                self.closes_the_field(by);
             }
-            self.keep_the_words();
             return;
         };
         let there = there.filter(|there| match moved_by {
@@ -319,12 +330,30 @@ impl Stamping {
             MovedBy::TheFiles => true,
         });
         let Some(there) = there else {
-            self.keep_the_words();
+            self.closes_the_field(by);
             return;
         };
         *selection = there.selection;
         *at = there.at;
         *rows = there.rows;
+    }
+
+    fn closes_the_field(&mut self, by: SelectedBy) {
+        self.keys = match by {
+            SelectedBy::Me => KeysAre::Commands,
+            SelectedBy::Itself => KeysAre::MyWords,
+        };
+        self.keep_the_words();
+    }
+
+    /// What the keys are meant for, in the list and on the code.
+    pub(crate) fn keys(&self) -> KeysAre {
+        self.keys
+    }
+
+    /// I did something that nobody types.
+    pub(crate) fn i_am_here(&mut self) {
+        self.keys = KeysAre::Commands;
     }
 
     /// Whether the row that I write words in is there, and they can still change.
@@ -515,8 +544,10 @@ impl Stamping {
         &mut self,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
-    ) -> Option<ChangeEvent> {
-        let asked = self.drafting.answered()?;
+    ) -> Vec<ChangeEvent> {
+        let Some(asked) = self.drafting.answered() else {
+            return Vec::new();
+        };
         if let Ok(wrote) = &answer
             && let Some(heard) = self.heard.get_mut(asked.intent.change())
         {
@@ -526,10 +557,10 @@ impl Stamping {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
             Intent::At { does, .. } | Intent::With { does, .. } => does,
         };
-        Some(match answer {
+        vec![match answer {
             Ok(_) => ChangeEvent::Unsay(about_the_stamps()),
             Err(why) => self.not_done(&does, &why),
-        })
+        }]
     }
 
     /// Goes on with what is sent, now that the last thing it asked for is answered.
@@ -538,7 +569,7 @@ impl Stamping {
         sends: Sends,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
-    ) -> Option<ChangeEvent> {
+    ) -> Vec<ChangeEvent> {
         let change = sends.change().clone();
         match &answer {
             Ok(Wrote::Taken { .. }) => {
@@ -551,9 +582,16 @@ impl Stamping {
             }
             Ok(_) | Err(_) => {}
         }
-        self.not_sure.remove(&change);
+        let was_not_sure = self.not_sure.remove(&change).is_some();
         let left = sends.leaves_behind();
-        let ended = matches!(answer, Ok(Wrote::Ended(_)));
+        let ended = match &answer {
+            Ok(Wrote::Ended(_)) => true,
+            // Then nothing is on its way either.
+            Err(NotWritten::Refused(DraftError::NothingToSend | DraftError::OnlyKeep)) => {
+                was_not_sure
+            }
+            Ok(_) | Err(_) => false,
+        };
         let (next, why) = sends.answered(answer);
         let behind = match &next {
             Some(_) => Behind::Nothing,
@@ -572,13 +610,14 @@ impl Stamping {
         {
             self.not_sure.insert(change.clone(), LastSeen::NotOnItsWay);
         }
-        match why {
-            Some(why) => Some(self.cannot_send(&change, seen, &why, behind)),
-            None => ended.then(|| ChangeEvent::Unsay(about_sending(&change))),
-        }
+        // What takes its place is said after it.
+        let ended = ended.then(|| ChangeEvent::Unsay(about_sending(&change)));
+        let why = why.map(|why| self.cannot_send(&change, seen, &why, behind));
+        ended.into_iter().chain(why).collect()
     }
 
-    /// Takes back that something may be on its way, once it was and another window said how it ended.
+    /// Takes back that something may be on its way, once it was and another window said how it ended, or once nothing is
+    /// left that could be.
     pub(crate) fn what_ended_since(&mut self) -> Vec<ChangeEvent> {
         let mut ended = Vec::new();
         let heard = &self.heard;
@@ -587,13 +626,12 @@ impl Stamping {
             let Some(Threads::Ready { threads }) = latest else {
                 return true;
             };
-            let is_on_its_way = threads
-                .iter()
-                .any(|it| it.thread.stands == Stands::OnItsWay);
-            match (is_on_its_way, *last) {
+            let some = |stands: Stands| threads.iter().any(|it| it.thread.stands == stands);
+            match (some(Stands::OnItsWay), *last) {
                 (true, _) => *last = LastSeen::OnItsWay,
-                (false, LastSeen::NotOnItsWay) => {}
-                (false, LastSeen::OnItsWay) => {
+                // The stream may not have said yet that it was taken.
+                (false, LastSeen::NotOnItsWay) if some(Stands::NotSent) => {}
+                (false, LastSeen::NotOnItsWay | LastSeen::OnItsWay) => {
                     ended.push(ChangeEvent::Unsay(about_sending(change)));
                     return false;
                 }
@@ -747,11 +785,6 @@ impl Stamping {
         if let Some(listed) = &mut self.listed {
             listed.i_am_here();
         }
-    }
-
-    /// What the keys are meant for in the list, while that is open.
-    pub(crate) fn keys_in_the_list(&self) -> Option<KeysAre> {
-        self.listed.as_ref().map(Listed::keys)
     }
 
     pub(crate) fn is_listed(&self) -> bool {
