@@ -1354,7 +1354,9 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **A letter works as soon as the button is down**, also before the ring is drawn.
 - **Back in the middle, letting go sets nothing.**
 - **A short press leaves it open**, for a click or a letter.
+  *Assumed*: a press is short when I let go in the middle before the ring is drawn, and the ring is there at once then.
   `esc`, a click beside it and scrolling close it.
+- *Assumed*: **left open, the mouse chooses what it is on**, the band or the row, and a click in the open middle closes the ring.
 - **Each stamp always lies in the same place.**
 - *Assumed*: **pressed on the selection, it is about that.**
   Pressed anywhere else on the code, it does first what [a click there](#the-marked-line) does, and is about that.
@@ -1375,9 +1377,12 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **It covers little of the code**: the middle is open, and the band covers about 15,500 square points.
   Its word and the row under it come on top of that.
 - *Assumed*: **`P`, `U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
-  They are for a click or their key, and the word of one is there only while I point at it.
+  They are for a click or their key, and the word of one is there only while I point at it, between the ring and the row.
+- **Until [voice](#voice) is built, `V` is faint in the row**, and a click on it or its key says in a toast that voice is not there yet.
 - **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
   The circle stays where I pressed, and the way counts from there, so left is still Delete.
+  *Assumed*: there is always room for the widest word, so the ring does not move while I choose.
+- **The right button on the letter or the word of a stamp** is about what that stamp is on, as a click there.
 
 ### Stamps on the code
 
