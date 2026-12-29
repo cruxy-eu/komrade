@@ -1083,6 +1083,10 @@ impl Questions {
 
     fn looked(&mut self, id: &QuestionId, asker: StillAsks, now: Now, out: &mut Vec<Output>) {
         let of_it = self.held.iter().find(|it| it.open.question.id == *id);
+        // What came of the mail says how it ended.
+        if of_it.is_some_and(|it| it.mail == Mail::OnItsWay) {
+            return;
+        }
         let standing = of_it.map(|it| it.open.question.asker.standing);
         let how = match asker {
             StillAsks::Asks | StillAsks::NotKnown => return,
@@ -1697,13 +1701,24 @@ mod tests {
     }
 
     #[test]
-    fn what_an_agent_does_that_works_on_does_not_end_its_question_and_the_end_of_its_session_does()
-    {
+    fn what_an_agent_does_that_works_on_does_not_end_its_question_and_its_own_end_does() {
         let mut questions = with_one_that_works_on();
         let out = questions.handle(looked(StillAsks::WentOn), at(5));
         assert_eq!((how(&out), questions.open().count()), (None, 1));
         let out = questions.handle(looked(StillAsks::Gone), at(6));
         assert_eq!(how(&out), Some(&How::AskerGone));
+    }
+
+    #[test]
+    fn an_answer_that_is_on_its_way_as_mail_when_its_agent_is_gone_ends_as_the_mail_does() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(Input::TimePassed, at(46));
+        assert_eq!(
+            how(&questions.handle(looked(StillAsks::Gone), at(47))),
+            None
+        );
+        let out = questions.handle(mailed(Mailed::Sent), at(48));
+        assert_eq!(how(&out), Some(&How::Answered));
     }
 
     #[test]

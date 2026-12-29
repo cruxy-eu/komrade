@@ -348,7 +348,10 @@ impl Waits {
         match waited.map_err(|error| may_be_back(&plane, &error))? {
             Ok(Waited::Answered { given }) => Ok(Round::Answered(given)),
             Ok(Waited::Open) => Ok(Round::Open),
-            Ok(Waited::Over) => never("The question ended without an answer.".to_owned()),
+            Ok(Waited::Over) => never(
+                "The question ended without an answer. Ask again when you still need it."
+                    .to_owned(),
+            ),
             Ok(Waited::NotKnown) => {
                 let Some(ask) = &self.ask else {
                     return never(format!("The daemon does not know `{}` any more.", self.id));
