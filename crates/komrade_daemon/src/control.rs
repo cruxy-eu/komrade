@@ -53,6 +53,9 @@ pub enum ControlError {
     /// A feature, or the streams of its subjects, could not be mounted on the control plane.
     #[error("the feature `{feature}` could not be mounted")]
     NotMounted { feature: &'static str },
+    /// Events are routed from when review is mounted, so the journal would miss the first ones.
+    #[error("the journal is mounted before review, and review is mounted already")]
+    JournalAfterReview,
 }
 
 /// The control plane of a daemon: the features it mounts, which it serves on its Unix socket alone.
@@ -110,13 +113,16 @@ impl Control {
 
     /// The same control plane, which also mounts the journal, and records in it what the events of every feature say.
     ///
-    /// Events are routed from when review is mounted, so the journal is mounted before it: it would miss the first ones.
     /// Without a journal nothing is recorded.
     ///
     /// # Errors
     ///
-    /// [`ControlError::NotMounted`] when the journal is mounted already.
+    /// [`ControlError::JournalAfterReview`] when review is mounted already, and [`ControlError::NotMounted`] when the
+    /// journal is.
     pub fn with_journal(mut self, config: JournalConfig) -> exn::Result<Self, ControlError> {
+        if self.mounted.review.get().is_some() {
+            exn::bail!(ControlError::JournalAfterReview);
+        }
         let journal = JournalServer::new(config, self.run);
         let not_mounted = || ControlError::NotMounted {
             feature: <komrade_journal_api::Journal as komrade_control_api::Feature>::NAME,
@@ -946,7 +952,23 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_journal_has_what_happens_from_the_first_event_and_not_what_was_there_before() {
+    async fn no_journal_is_mounted_after_review_whose_first_events_it_would_miss() {
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let control = Control::default().with_review(memory, MemoryBus::default());
+
+        let after = control
+            .await
+            .unwrap()
+            .with_journal(JournalConfig::default());
+
+        let Err(error) = after else {
+            panic!("the journal has no first events")
+        };
+        assert_eq!(*error, ControlError::JournalAfterReview);
+    }
+
+    #[tokio::test]
+    async fn the_journal_has_what_happens_and_not_what_was_there_before() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let memory = Memory::with_the_worktree([], MemoryStores::new());
@@ -954,16 +976,63 @@ pub(crate) mod tests {
         let control = Control::default()
             .with_journal(JournalConfig::default())
             .unwrap();
+        let mut heard = bus.subscribe().await.unwrap();
         let control = control.with_review(memory, bus.clone()).await.unwrap();
-        let left = ReviewEvent::ChangeLeft { change: change() };
         let served = serve(control, &socket);
         inbox_once(&served.client, |inbox| !inbox.groups.is_empty()).await;
+        let before = FeatureEvent::Review(ReviewEvent::ChangeAppeared {
+            change: change(),
+            known: KnownSince::BeforeTheStart,
+        });
+        while heard.next().await.unwrap() != before {}
+        let left = ReviewEvent::ChangeLeft { change: change() };
         bus.publish(FeatureEvent::Review(left)).await.unwrap();
 
-        // The worktree was there before the start, so what left is the first entry.
         let kinds = kinds_in(&journal_at(&socket), 1).await;
 
         assert_eq!(kinds, [journal_wire::Kind::ChangeLeft]);
+    }
+
+    #[tokio::test]
+    async fn an_end_is_an_entry_when_the_session_had_a_record_as_the_daemon_started() {
+        use journal_wire::Kind::{ChangeLeft, SessionEnded};
+
+        let ended = komrade_session::Session::builder()
+            .id("a1b2c3d4")
+            .path("/work/widgets/one")
+            .created_at(nine())
+            .build();
+        for (recorded, expected) in [
+            (
+                BTreeSet::from([ended.id.clone()]),
+                vec![SessionEnded, ChangeLeft],
+            ),
+            (BTreeSet::new(), vec![ChangeLeft]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("daemon.sock");
+            let bus = MemoryBus::default();
+            let control = Control::default()
+                .with_journal(JournalConfig::default())
+                .unwrap()
+                .with_recorded_sessions(recorded);
+            let subscription = bus.subscribe().await.unwrap();
+            tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
+            let _served = serve(control, &socket);
+
+            let end = SessionsEvent::SessionEnded {
+                session: ended.clone(),
+                address: None,
+            };
+            let left = ReviewEvent::ChangeLeft { change: change() };
+            bus.publish(FeatureEvent::Sessions(Box::new(end)))
+                .await
+                .unwrap();
+            bus.publish(FeatureEvent::Review(left)).await.unwrap();
+
+            let kinds = kinds_in(&journal_at(&socket), expected.len()).await;
+            assert_eq!(kinds, expected);
+        }
     }
 
     #[tokio::test]
