@@ -351,12 +351,14 @@ async fn i_list_the_mail_of_every_address_and_an_agent_its_own() {
     let mut mail = Mail::new();
     mail.send(agent(API), note("1", MAIN, "One")).await.unwrap();
 
-    let mine = mail.list(Actor::Me, Some(MAIN), &[]).await.unwrap();
+    let mut mine = mail.list(Actor::Me, Some(MAIN), &[]).await.unwrap();
     let its_own = mail.list(agent(MAIN), Some("claude@."), &[]).await.unwrap();
     let of_another = mail.list(agent(MAIN), Some(API), &[]).await;
 
     assert_eq!(mine.safehouses.len(), 1);
     assert_eq!(mine.safehouses[0].unread, 1, "nothing was marked read");
+    let how_it_begins = mine.safehouses[0].safehouse.last.take();
+    assert!(how_it_begins.is_some(), "I am told, and an agent is not");
     assert_eq!(its_own, mine);
     let address = API.parse().unwrap();
     assert_eq!(of_another, Err(ListError::NotYours { address }));
