@@ -821,7 +821,7 @@ The design is [the journal](domains/journal.md), from issue 111.
 
 Delivers:
 
-- `komrade_journal`, its `_api`, `_server`, `_client` and `_conformance`, in memory.
+- `komrade_journal`, its `_api`, `_server` and `_client`, in memory.
 - The host routes the events of review, workspaces, sessions and the Walkie Talkie into entries, and what `komrade_review_github` asked GitHub, with what it cost.
 - `komrade journal`, which prints the tail and follows it.
 
@@ -845,6 +845,7 @@ Depends on: C1 and B1.
 
 Delivers:
 
+- The store of the journal, `JournalStore`, and `komrade_journal_conformance`, the check of every such store.
 - `komrade_journal_files`: entries kept as files, with retention.
 - Reading from a number onward.
 
