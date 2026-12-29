@@ -18,7 +18,7 @@ use std::time::Duration;
 use backon::{ExponentialBuilder, Retryable};
 use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
-use komrade_machine::Client;
+use komrade_machine::{Client, Context};
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Looked, Timestamp};
 use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
 use komrade_session::{LiveTerminal, Place, Session, TerminalName};
@@ -27,7 +27,6 @@ use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
-use crate::MachineContext;
 use crate::configured_projects::outside_rows;
 use crate::rows::{Known, group_of, has_one_that_is_gone, known_directories, with_workspaces};
 
@@ -62,7 +61,10 @@ pub(crate) type ReadSessions =
 /// The sessions that `client` reads. When the terminals could not be listed, no session did anything.
 ///
 /// What it returns runs on a thread that may block, of the runtime that this is called on.
-pub(crate) fn sessions_of(client: Arc<Client<MachineContext>>) -> ReadSessions {
+pub(crate) fn sessions_of<C>(client: Arc<Client<C>>) -> ReadSessions
+where
+    C: Context + Send + Sync + 'static,
+{
     Arc::new(move || {
         let read = tokio::runtime::Handle::current().block_on(client.sessions_now());
         let sessions = read.map_err(|error| error.to_string())?;

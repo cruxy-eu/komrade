@@ -8,23 +8,28 @@ use komrade_machine::{
 };
 use komrade_orchestrator::{MachineError, Machines, Removal, Window};
 
-use crate::MachineContext;
-
-/// This machine, reached in-process. Session operations shell out to git and
-/// tmux, so each runs off the async runtime.
-#[derive(Clone)]
-pub struct LocalMachine {
-    client: Arc<Client<MachineContext>>,
+/// This machine, reached in-process. Session operations wait for git and for
+/// the terminals, so each runs off the async runtime.
+pub struct LocalMachine<C: Context> {
+    client: Arc<Client<C>>,
 }
 
-impl LocalMachine {
-    pub fn new(client: Arc<Client<MachineContext>>) -> Self {
+impl<C: Context> Clone for LocalMachine<C> {
+    fn clone(&self) -> Self {
+        Self::new(Arc::clone(&self.client))
+    }
+}
+
+impl<C: Context> LocalMachine<C> {
+    pub fn new(client: Arc<Client<C>>) -> Self {
         Self { client }
     }
+}
 
+impl<C: Context + Send + Sync + 'static> LocalMachine<C> {
     async fn blocking<T: Send + 'static>(
         &self,
-        f: impl FnOnce(&Client<MachineContext>) -> Result<T, MachineError> + Send + 'static,
+        f: impl FnOnce(&Client<C>) -> Result<T, MachineError> + Send + 'static,
     ) -> Result<T, MachineError> {
         let client = Arc::clone(&self.client);
         tokio::task::spawn_blocking(move || f(&client))
@@ -34,8 +39,8 @@ impl LocalMachine {
 }
 
 /// `owner`'s live session, if it has one.
-fn session_of(
-    client: &Client<MachineContext>,
+fn session_of<C: Context>(
+    client: &Client<C>,
     owner: &str,
 ) -> Result<Option<Session>, MachineError> {
     block_on(client.find_session_by_owner(&owner.into())).or_raise(|| MachineError)
@@ -46,7 +51,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
     tokio::runtime::Handle::current().block_on(future)
 }
 
-impl Machines for LocalMachine {
+impl<C: Context + Send + Sync + 'static> Machines for LocalMachine<C> {
     async fn windows(&self, owner: &str) -> Result<Vec<Window>, MachineError> {
         let owner = owner.to_string();
         self.blocking(move |client| {

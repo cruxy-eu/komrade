@@ -9,13 +9,12 @@ use komrade_api_spec::{self as wire, CreateIssueRequest, IssueSummary};
 use komrade_factory::{Command, Dispatcher, EventSink, UseCaseEvent};
 use komrade_fleet::PollingStore;
 use komrade_issue::{DeleteOptions, IssueRepository};
-use komrade_machine::Client;
+use komrade_machine::{Client, Context};
 use komrade_orchestrator::Orchestrator;
 use komrade_store_sqlite::{SqliteCounters, SqliteIssueRepository, SqliteStore};
 use komrade_workflow::Workflow;
 use komrade_workspaces::Checkouts;
 
-use crate::MachineContext;
 use crate::agents::AgentDirs;
 use crate::checkouts::{CheckoutReporter, sessions_of};
 use crate::convert::{self, issue_summary};
@@ -30,23 +29,23 @@ use crate::sessions::MachineSessions;
 /// to the adapters over a live core client and the on-disk store. The binary
 /// builds the client, store and agent directories; this type only assembles
 /// them.
-pub struct CoreServer {
-    client: Arc<Client<MachineContext>>,
+pub struct CoreServer<C: Context> {
+    client: Arc<Client<C>>,
     issues: CoreIssues,
     workflow: CoreWorkflow,
     polling: Arc<Polling>,
 }
 
-impl CoreServer {
+impl<C: Context + Send + Sync + 'static> CoreServer<C> {
     /// The server, plus the [`Reconciler`] that runs the board's issues on this machine, which the caller runs or not,
     /// and the [`CheckoutReporter`], which review follows for the checkouts and sessions of this machine. What it polls
     /// is kept in `polling`.
     pub async fn new(
-        client: Client<MachineContext>,
+        client: Client<C>,
         store: SqliteStore,
         agents: AgentDirs,
         polling: impl PollingStore + 'static,
-    ) -> (Self, Reconciler, CheckoutReporter) {
+    ) -> (Self, Reconciler<C>, CheckoutReporter) {
         let nudge = Nudge::new();
         let client = Arc::new(client);
         let polling = Arc::new(Polling::restore(client.config().daemon.idle_after, polling).await);
@@ -74,14 +73,14 @@ impl CoreServer {
     }
 }
 
-impl CoreServer {
+impl<C: Context + Send + Sync + 'static> CoreServer<C> {
     /// The sessions of this machine, as the sessions feature of the control plane opens them. The worktree of one is made
     /// with a client that `client_in` makes, and removed over `checkouts`.
     pub fn sessions<K: Checkouts>(
         &self,
-        client_in: ClientIn<MachineContext>,
+        client_in: ClientIn<C>,
         checkouts: K,
-    ) -> MachineSessions<MachineContext, K> {
+    ) -> MachineSessions<C, K> {
         MachineSessions::new(Arc::clone(&self.client), client_in, checkouts)
     }
 
@@ -96,19 +95,19 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The reconcile loop over this machine: runs each issue's phase in its
 /// session, driven by a periodic sweep and nudged by board commands.
-pub struct Reconciler {
-    orchestrator: Orchestrator<OrchestratorContext, Unheard>,
+pub struct Reconciler<C: Context> {
+    orchestrator: Orchestrator<OrchestratorContext<C>, Unheard>,
     nudge: Nudge,
 }
 
-impl Reconciler {
+impl<C: Context + Send + Sync + 'static> Reconciler<C> {
     /// Reconcile until the process ends.
     pub async fn run(self) {
         kibernetika_controller_runtime::run(self.orchestrator, self.nudge, SWEEP_INTERVAL).await
     }
 }
 
-impl ServerOps for CoreServer {
+impl<C: Context + Send + Sync + 'static> ServerOps for CoreServer<C> {
     type Issues = CoreIssues;
     type Workflow = CoreWorkflow;
 
@@ -333,33 +332,37 @@ impl komrade_factory::HasClock for ProdContext {
 }
 
 /// The orchestrator's context: the board, this machine and the agents.
-struct OrchestratorContext {
+struct OrchestratorContext<C: Context> {
     board: ProdContext,
-    machine: LocalMachine,
+    machine: LocalMachine<C>,
     agents: AgentDirs,
 }
 
-impl komrade_factory::HasIssues for OrchestratorContext {
+impl<C: Context + Send + Sync + 'static> komrade_factory::HasIssues for OrchestratorContext<C> {
     type Issues = SqliteIssueRepository;
     fn issues(&self) -> SqliteIssueRepository {
         self.board.store.issues()
     }
 }
 
-impl komrade_factory::HasWorkflow for OrchestratorContext {
+impl<C: Context + Send + Sync + 'static> komrade_factory::HasWorkflow for OrchestratorContext<C> {
     fn workflow(&self) -> Workflow {
         self.board.workflow()
     }
 }
 
-impl komrade_orchestrator::HasMachines for OrchestratorContext {
-    type Machines = LocalMachine;
-    fn machines(&self) -> LocalMachine {
+impl<C: Context + Send + Sync + 'static> komrade_orchestrator::HasMachines
+    for OrchestratorContext<C>
+{
+    type Machines = LocalMachine<C>;
+    fn machines(&self) -> LocalMachine<C> {
         self.machine.clone()
     }
 }
 
-impl komrade_orchestrator::HasAgents for OrchestratorContext {
+impl<C: Context + Send + Sync + 'static> komrade_orchestrator::HasAgents
+    for OrchestratorContext<C>
+{
     type Agents = AgentDirs;
     fn agents(&self) -> AgentDirs {
         self.agents.clone()
@@ -379,13 +382,14 @@ impl WorkflowOps for CoreWorkflow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::tests::Sessions;
 
     fn assert_send<T: Send>() {}
     fn assert_sync<T: Sync>() {}
 
     #[test]
     fn core_server_is_send_and_sync() {
-        assert_send::<CoreServer>();
-        assert_sync::<CoreServer>();
+        assert_send::<CoreServer<Sessions>>();
+        assert_sync::<CoreServer<Sessions>>();
     }
 }

@@ -13,8 +13,6 @@ sans_io_modules = ["event", "journal"]
 
 [dependencies]
 komrade_agents.workspace = true
-# The store of the sessions, by its type: the binary opens it.
-komrade_archive_sqlite.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true
 komrade_machine.workspace = true
@@ -65,6 +63,8 @@ dirs.workspace = true
 
 [dev-dependencies]
 komrade_journal = { workspace = true, features = ["memory"] }
+# The stores of a real daemon, for those that a test serves over.
+komrade_archive_sqlite.workspace = true
 # The key of the tokens in memory.
 komrade_session = { workspace = true, features = ["memory"] }
 # The fleet's stores in memory, and its client, for the fleet next to review.

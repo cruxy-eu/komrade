@@ -2,13 +2,11 @@ use crate::attached::AttachedPty;
 use crate::config::Config;
 use crate::prelude::*;
 use crate::worktree::WorktreeManager;
-use komrade_git::{GitBackend, GitoxideBackend};
+use komrade_git::GitBackend;
 use komrade_pty::PtyBackend;
 use komrade_session::{AgentStatusChange, Seat, SessionStore, SessionsEvent};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
-
-use tokio::sync::mpsc;
+use std::sync::{PoisonError, RwLock};
 
 mod run;
 pub use run::KeptSession;
@@ -51,8 +49,6 @@ pub use conversation::KeepConversationError;
 mod orphan;
 pub use orphan::OrphanSessionError;
 
-use komrade_tmux::{TmuxContext, TmuxEnvironment, TmuxPtyBackend, TmuxSeat};
-
 #[derive(thiserror::Error, Debug)]
 pub enum ClientError {
     #[error("Failed to load configuration")]
@@ -83,102 +79,11 @@ pub trait Context {
 #[error("Git repository not available")]
 pub struct GitUnavailable;
 #[derive(thiserror::Error, Debug)]
-#[error("tmux not available")]
-pub struct TmuxUnavailable;
-#[derive(thiserror::Error, Debug)]
 #[error("sessions not available")]
 pub struct SessionsUnavailable;
 #[derive(thiserror::Error, Debug)]
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
-
-/// Default context: real git, the records of the sessions in the store it
-/// is handed, and their terminals as tmux sessions on the default tmux server.
-pub struct DefaultContext<S> {
-    config: Config,
-    git: Option<GitoxideBackend>,
-    sessions: S,
-    pty: Option<TmuxPtyBackend<TmuxContext>>,
-    seat: TmuxSeat<TmuxContext>,
-    events: Option<mpsc::UnboundedSender<SessionsEvent>>,
-}
-
-impl<S: SessionStore> DefaultContext<S> {
-    pub fn new(config: Config, sessions: S) -> Self {
-        let git = GitoxideBackend::open(None, config.git.options.clone()).ok();
-        Self::with_git(config, sessions, git)
-    }
-
-    /// Like [`Self::new`], with git opened at `worktree` instead of discovered
-    /// from the current directory.
-    pub fn in_worktree(config: Config, sessions: S, worktree: &std::path::Path) -> Self {
-        let git =
-            GitoxideBackend::open(Some(&worktree.to_path_buf()), config.git.options.clone()).ok();
-        Self::with_git(config, sessions, git)
-    }
-
-    fn with_git(config: Config, sessions: S, git: Option<GitoxideBackend>) -> Self {
-        let tmux = Arc::new(TmuxContext::new(&komrade_agents::environment::OF_AN_AGENT));
-        let seat = TmuxSeat::new(
-            TmuxPtyBackend::new(Arc::clone(&tmux)),
-            TmuxEnvironment::of_this_process(),
-        );
-        let pty = Some(TmuxPtyBackend::new(tmux));
-
-        DefaultContext {
-            config,
-            git,
-            sessions,
-            pty,
-            seat,
-            events: None,
-        }
-    }
-}
-
-impl<S: SessionStore> Context for DefaultContext<S> {
-    type Git = GitoxideBackend;
-    type Sessions = S;
-    type Pty = TmuxPtyBackend<TmuxContext>;
-    type Seat = TmuxSeat<TmuxContext>;
-
-    fn config(&self) -> &Config {
-        &self.config
-    }
-
-    fn git(&self) -> Result<&GitoxideBackend, GitUnavailable> {
-        self.git.as_ref().ok_or(GitUnavailable.into())
-    }
-
-    fn sessions(&self) -> &S {
-        &self.sessions
-    }
-
-    fn pty(&self) -> Option<&TmuxPtyBackend<TmuxContext>> {
-        self.pty.as_ref()
-    }
-
-    fn seat(&self) -> &TmuxSeat<TmuxContext> {
-        &self.seat
-    }
-
-    fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
-        let git = self.git().or_raise(|| WorktreesUnavailable)?;
-        Ok(WorktreeManager::new(
-            git,
-            &self.config.worktree,
-            &self.config.branch,
-            self.config.config_dir.as_deref(),
-        ))
-    }
-
-    fn tell(&self, event: SessionsEvent) {
-        if let Some(events) = &self.events {
-            // Whoever heard them is gone when the daemon stops.
-            let _ = events.send(event);
-        }
-    }
-}
 
 /// The komrade client.
 pub struct Client<C: Context> {
@@ -196,33 +101,9 @@ impl<C: Context> Client<C> {
     }
 }
 
-impl<S: SessionStore> Client<DefaultContext<S>> {
-    /// Create a client from config, keeping sessions in `sessions`.
-    pub fn from_config(config: Config, sessions: S) -> Self {
-        Client::with_context(DefaultContext::new(config, sessions))
-    }
-
-    /// The same client, which tells `events` each time a session started or ended.
-    #[must_use]
-    pub fn telling(mut self, events: mpsc::UnboundedSender<SessionsEvent>) -> Self {
-        self.context.events = Some(events);
-        self
-    }
-
-    /// Create a client for the repository containing `worktree`.
-    pub fn from_config_in(config: Config, sessions: S, worktree: &std::path::Path) -> Self {
-        Client::with_context(DefaultContext::in_worktree(config, sessions, worktree))
-    }
-}
-
 impl<C: Context> Client<C> {
-    /// Create a client with an explicit [`Context`].
-    ///
-    /// This is the primary way to construct a `Client` in tests or when you need
-    /// full control over the backing implementations (git, sessions, PTYs).
-    ///
-    /// For production use, prefer [`Client::from_config`] on `Client<DefaultContext>`,
-    /// which auto-discovers the git repo and runs sessions on the default tmux server.
+    /// The client over `context`, which holds what it works with: git, the
+    /// records of the sessions, their terminals, and where I sit.
     pub fn new(context: C) -> Self {
         Client::with_context(context)
     }
@@ -644,36 +525,5 @@ impl<C: Context> Client<C> {
         opts: RemoveSessionOpts,
     ) -> std::result::Result<RemoveSessionOutput, RemoveSessionError> {
         remove::remove_session(&self.context, self.places(), query, opts).await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    type InMemory = DefaultContext<komrade_session::MemorySessionStore>;
-
-    fn assert_send<T: Send>() {}
-    fn assert_sync<T: Sync>() {}
-
-    #[test]
-    fn default_context_client_is_send_and_sync() {
-        assert_send::<InMemory>();
-        assert_sync::<InMemory>();
-        assert_send::<Client<InMemory>>();
-        assert_sync::<Client<InMemory>>();
-    }
-
-    #[test]
-    fn a_tmux_server_that_the_daemon_starts_gets_nothing_of_an_agent() {
-        let context = InMemory::in_worktree(
-            Config::default(),
-            komrade_session::MemorySessionStore::default(),
-            std::path::Path::new("/nowhere"),
-        );
-
-        let dropped = context.pty().expect("it has terminals").dropped();
-
-        assert_eq!(dropped, komrade_agents::environment::OF_AN_AGENT);
     }
 }

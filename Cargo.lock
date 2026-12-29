@@ -6742,7 +6742,6 @@ dependencies = [
  "komrade_kernel",
  "komrade_pty",
  "komrade_session",
- "komrade_tmux",
  "komrade_workspaces",
  "nanoid",
  "rustix 1.1.6",

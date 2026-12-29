@@ -2,12 +2,15 @@
 
 use clap::Args;
 use komrade_archive_sqlite::SqliteSessionStore;
-use komrade_daemon::MachineContext;
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::ConfigResolver;
 use komrade_machine::client::{Client, ClientError};
 use komrade_machine::prelude::*;
+use komrade_session::SessionsEvent;
 use std::path::{Path, PathBuf};
+use tokio::sync::mpsc;
+
+use crate::runtime::Machine;
 
 /// Parse a git config option in the format "key=value".
 pub fn parse_git_config(s: &str) -> std::result::Result<(String, String), String> {
@@ -34,15 +37,17 @@ pub struct GlobalArgs {
 
 impl GlobalArgs {
     /// The client of a daemon for the repository containing `worktree`, wherever komrade runs from, over the `sessions` of
-    /// that daemon.
+    /// that daemon. It tells `told` what happened to one of them.
     pub fn client_in(
         &self,
         sessions: SqliteSessionStore,
+        told: mpsc::UnboundedSender<SessionsEvent>,
         worktree: &Path,
-    ) -> Result<Client<MachineContext>, ClientError> {
+    ) -> Result<Client<Machine>, ClientError> {
         let dirs = KomradeDirs::from_env().or_raise(|| ClientError::ConfigFailed)?;
         let config = self.config(&dirs, &RepoDir::new(worktree))?;
-        Ok(Client::from_config_in(config, sessions, worktree))
+        let machine = Machine::new(config, sessions, told, Some(worktree));
+        Ok(Client::new(machine))
     }
 
     /// The configuration of the repository komrade runs in, with what was set on the command line.

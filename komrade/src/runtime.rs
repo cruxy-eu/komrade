@@ -1,18 +1,25 @@
-//! What a command runs on, put together. tmux is named here, and by no command: another terminal runtime would take its
-//! place in this file.
+//! What komrade runs on, put together: the machine of a daemon, and the seat of a command.
+//!
+//! tmux is named here alone, and by no command: another terminal runtime would take its place in this file.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_agents::environment::OF_AN_AGENT;
-use komrade_session::Seat;
+use komrade_archive_sqlite::SqliteSessionStore;
+use komrade_git::GitoxideBackend;
+use komrade_machine::client::Context;
+use komrade_machine::prelude::*;
+use komrade_session::{Seat, SessionsEvent};
 use komrade_tmux::{TmuxContext, TmuxEnvironment, TmuxPtyBackend, TmuxSeat};
+use tokio::sync::mpsc;
 
 /// The variables of my shell that say where my terminals are, which a service takes along to find the same ones.
 pub const WHERE_TERMINALS_ARE: [&str; 1] = ["TMUX_TMPDIR"];
 
 /// The seat of whoever runs this command.
 pub fn seat() -> impl Seat + 'static {
-    TmuxSeat::new(terminals(), TmuxEnvironment::of_this_process())
+    seat_over(terminals())
 }
 
 /// The terminals on my default tmux server.
@@ -20,12 +27,96 @@ fn terminals() -> TmuxPtyBackend<TmuxContext> {
     TmuxPtyBackend::new(Arc::new(TmuxContext::new(&OF_AN_AGENT)))
 }
 
+fn seat_over(terminals: TmuxPtyBackend<TmuxContext>) -> TmuxSeat<TmuxContext> {
+    TmuxSeat::new(terminals, TmuxEnvironment::of_this_process())
+}
+
+/// The machine that a daemon runs sessions on: git, their records in its archive, and their terminals.
+pub struct Machine {
+    config: Config,
+    git: Option<GitoxideBackend>,
+    sessions: SqliteSessionStore,
+    terminals: TmuxPtyBackend<TmuxContext>,
+    seat: TmuxSeat<TmuxContext>,
+    /// Hears what happened to a session.
+    told: mpsc::UnboundedSender<SessionsEvent>,
+}
+
+impl Machine {
+    /// The machine for the repository around `worktree`, or around the directory that this runs in without one. Whoever
+    /// is `told` hears each time that a session started or ended.
+    pub fn new(
+        config: Config,
+        sessions: SqliteSessionStore,
+        told: mpsc::UnboundedSender<SessionsEvent>,
+        worktree: Option<&Path>,
+    ) -> Self {
+        let worktree = worktree.map(PathBuf::from);
+        Self {
+            git: GitoxideBackend::open(worktree.as_ref(), config.git.options.clone()).ok(),
+            config,
+            sessions,
+            terminals: terminals(),
+            seat: seat_over(terminals()),
+            told,
+        }
+    }
+}
+
+impl Context for Machine {
+    type Git = GitoxideBackend;
+    type Sessions = SqliteSessionStore;
+    type Pty = TmuxPtyBackend<TmuxContext>;
+    type Seat = TmuxSeat<TmuxContext>;
+
+    fn config(&self) -> &Config {
+        &self.config
+    }
+
+    fn git(&self) -> Result<&GitoxideBackend, GitUnavailable> {
+        self.git.as_ref().ok_or_else(|| GitUnavailable.into())
+    }
+
+    fn sessions(&self) -> &SqliteSessionStore {
+        &self.sessions
+    }
+
+    fn pty(&self) -> Option<&TmuxPtyBackend<TmuxContext>> {
+        Some(&self.terminals)
+    }
+
+    fn seat(&self) -> &TmuxSeat<TmuxContext> {
+        &self.seat
+    }
+
+    fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
+        let git = self.git().or_raise(|| WorktreesUnavailable)?;
+        Ok(WorktreeManager::new(
+            git,
+            &self.config.worktree,
+            &self.config.branch,
+            self.config.config_dir.as_deref(),
+        ))
+    }
+
+    fn tell(&self, event: SessionsEvent) {
+        // Whoever heard them is gone when the daemon stops.
+        let _ = self.told.send(event);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_tmux_server_that_a_command_starts_gets_nothing_of_an_agent() {
+    fn a_tmux_server_that_komrade_starts_gets_nothing_of_an_agent() {
         assert_eq!(terminals().dropped(), OF_AN_AGENT);
+    }
+
+    #[test]
+    fn a_daemon_works_with_its_machine_from_every_thread() {
+        fn shared<T: Send + Sync>() {}
+        shared::<Client<Machine>>();
     }
 }

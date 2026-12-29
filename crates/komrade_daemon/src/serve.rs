@@ -110,7 +110,7 @@ mod tests {
     use komrade_archive_sqlite::SqliteArchive;
     use komrade_events::MemoryBus;
     use komrade_fleet::FleetStores;
-    use komrade_machine::{Client, Config};
+    use komrade_machine::Client;
     use komrade_session::SessionStores;
     use komrade_store_sqlite::SqliteStore;
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -118,6 +118,7 @@ mod tests {
 
     use super::*;
     use crate::control::tests::Fleet;
+    use crate::sessions::tests::Sessions;
     use crate::{AgentDirs, CoreServer};
 
     #[tokio::test]
@@ -170,7 +171,7 @@ mod tests {
         let archive = SqliteArchive::open(dir.path().join("archive.db"))
             .await
             .unwrap();
-        let client = Client::from_config(Config::default(), archive.sessions().clone());
+        let client = Client::new(Sessions::kept_in(archive.sessions().clone()));
         let store = SqliteStore::open(dir.path().join("komrade.db"))
             .await
             .unwrap();
