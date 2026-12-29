@@ -66,6 +66,11 @@ mod mac {
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
         diff: Option<komrade_hq_change::DiffStyle>,
 
+        /// Which files of a change are listed before the window is drawn: `new`, or `all`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FILES", requires = "screenshot", value_parser = shows)]
+        changed: Option<komrade_hq_change::Shows>,
+
         /// Which workspaces the list has before the window is drawn: `inbox`, the ones that need me, or `all`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
@@ -167,6 +172,15 @@ mod mac {
     fn key(written: &str) -> Result<gpui::Keystroke, String> {
         gpui::Keystroke::parse_with_os(written, gpui::OperatingSystem::Mac)
             .map_err(|_| format!("`{written}` is no key"))
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn shows(written: &str) -> Result<komrade_hq_change::Shows, String> {
+        match written {
+            "new" => Ok(komrade_hq_change::Shows::New),
+            "all" => Ok(komrade_hq_change::Shows::All),
+            _ => Err(format!("`{written}` is neither `new` nor `all`")),
+        }
     }
 
     #[cfg(feature = "screenshot")]
@@ -405,6 +419,9 @@ mod mac {
             let laid_out = args
                 .diff
                 .map(|style| Command::Change(ChangeCommand::LayOut { style }));
+            let changed = args
+                .changed
+                .map(|shows| Command::Change(ChangeCommand::Show { shows }));
             let options = args
                 .display_options
                 .then_some(Command::Shell(ShellCommand::Open(Page::DISPLAY_OPTIONS)));
@@ -435,6 +452,7 @@ mod mac {
                 .into_iter()
                 .chain(collapsed)
                 .chain(laid_out)
+                .chain(changed)
                 .chain(options)
                 .chain(factories)
                 .chain(session_menu)

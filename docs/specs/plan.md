@@ -1146,6 +1146,8 @@ Delivers:
   When these change alone, `files-marked` says them without the patches.
   This is built.
 - In the app: a change opens on its first new file, `New` and `All`, the yellow edge, `2 of 3 new`, `R` for "I have seen this", `V`, and `6 of 14 viewed`.
+  Taking a seen mark back comes with undo.
+  This is built.
 
 This is the first version that is used every day.
 It works without the internet for every head that was fetched: both diffs are read in review's clone.
@@ -1179,6 +1181,8 @@ Delivers:
 - `komrade_hq` sends the inverse that a step names, one at a time, and takes what the answer says was there before.
 - It works for the marks.
   The settings join it as they come.
+- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on the overview once [step 21](#21-the-overview-of-a-pull-request) has built that.
+  Until then it opens on the files since my last look.
 
 Depends on: 18.
 
@@ -1274,6 +1278,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    This is built.
    `⌘Z` needs step 20, and joins when that is there.
    Redo of a new stamp sends `restore-comment`, so it keeps its number.
+   *Not built*: when my workspace is removed while I write a comment in it, the list selects another row by itself, and what I go on typing is a command there at once.
+   The app cannot tell that yet from a row that I only pass with the keys.
 6. **The list and `⇧T`**: the button with the number, the list, sending, resolving and opening again, and the number in the tree.
    From here on stamps can be used, on a line and on selected code.
    `⇧T` follows each change before it takes its stamps: review holds the files of a change that somebody follows, and takes nothing without them.

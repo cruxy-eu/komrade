@@ -1063,6 +1063,8 @@ fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
         "j",
         "x",
         "w",
+        "r",
+        "v",
         "space",
         "enter",
         "backspace",
@@ -1073,12 +1075,21 @@ fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
     let first = |hq: &Desktop, key| hq.change.first_command_for(key, Focus::Tab);
     assert_eq!(first(&hq, "cmd-k"), None);
     hq.run(ChangeCommand::SelectAll);
-    assert_eq!(hq.key("d"), [], "⌘A is pressed in a field too");
+    for typed in ["d", "v"] {
+        assert_eq!(hq.key(typed), [], "⌘A is pressed in a field too");
+    }
 
-    for seen in ["down", "escape"] {
+    for (seen, marks) in [("down", "r"), ("escape", "v")] {
         let (mut hq, about) = cut_off("");
         assert_eq!(hq.key(seen), [ChangeEvent::Unsay(about)], "{seen}");
         assert_eq!(first(&hq, "shift-t"), None, "{seen}");
+        assert_eq!(first(&hq, marks), None, "{seen}");
+        let command = hq.change.command_for(marks, Focus::Tab);
+        let marked = hq.run(command.expect("a command of Changes"));
+        assert!(
+            matches!(marked[..], [ChangeEvent::MarkAsked(_)]),
+            "{marks} is a command again, and not {marked:?}"
+        );
     }
     let (mut hq, about) = cut_off("");
     hq.change.handle(ChangeInput::Dismissed(about));
@@ -1293,14 +1304,25 @@ fn what_is_in_the_row_does_what_its_letter_does() {
 }
 
 #[test]
-fn v_says_that_voice_is_not_there_and_means_nothing_else_only_with_the_ring() {
+fn v_says_that_voice_is_not_there_with_the_ring_or_code_selected_and_not_on_a_marked_line() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(3, 7));
     assert_eq!(hq.change.first_command_for("v", Focus::Tab), None);
+    let says_so = |events: &[ChangeEvent]| {
+        let toast = said(events).expect("a toast");
+        assert_eq!(
+            (events.len(), toast.title.as_str()),
+            (1, "Voice is not there yet")
+        );
+    };
     opens(&mut hq, RingOn::Code(unified(3, 7)));
-    let events = hq.key("v");
-    let toast = said(&events).expect("a toast");
-    assert_eq!(toast.title, "Voice is not there yet");
+    says_so(&hq.key("v"));
+
+    let mut hq = Desktop::in_one_column();
+    hq.selects(unified(3, 8), unified(3, 16));
+    let selected = hq.files().selection;
+    says_so(&hq.key("v"));
+    assert_eq!(hq.files().selection, selected, "it stays for a stamp");
 }
 
 #[test]

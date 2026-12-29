@@ -4,7 +4,7 @@
 //! [`ChangeState`](crate::ChangeState) holds it, and says where I am: what a stamp would be on now, and which head the code
 //! is of.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use komrade_hq_shell::{
@@ -748,6 +748,18 @@ impl Stamping {
     /// I did something else.
     pub(crate) fn want_to_see_nothing(&mut self) {
         self.shows = None;
+    }
+
+    /// The files of `change` with something of mine that was not sent, or is on its way.
+    pub(crate) fn not_sent_on(&self, change: &ChangeRef) -> BTreeSet<FilePath> {
+        let Some(Threads::Ready { threads }) = self.heard.get(change).map(Heard::shown) else {
+            return BTreeSet::new();
+        };
+        let is_not_sent = |it: &&ThreadNow| match it.thread.stands {
+            Stands::NotSent | Stands::OnItsWay => true,
+            Stands::Sent { .. } | Stands::Resolved { .. } => false,
+        };
+        threads.iter().filter(is_not_sent).map(path_of).collect()
     }
 
     /// The thread of the comment `number` of `change`.

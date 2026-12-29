@@ -14,8 +14,8 @@ use gpui::{
     Window, combine_highlights, div, pattern_slash, prelude::*, px, relative, uniform_list,
 };
 use komrade_hq_shell::ChangeRef;
-use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::nothing;
+use komrade_hq_theme::bits::{kbd, nothing};
+use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::{Layout, LineKind};
 
 use super::code::{Painted, PaintedCell, PaintedLine};
@@ -73,6 +73,8 @@ pub(super) struct Drawing {
     /// What I wrote on the code, and the change that I am at.
     pub(super) stamps: Arc<[StampView]>,
     pub(super) change: Option<ChangeRef>,
+    /// Whether I did nothing among the files yet: then the first scroll is to be said.
+    i_did_nothing: bool,
 }
 
 /// What the mouse does to the selection, between two frames.
@@ -129,6 +131,7 @@ impl Drawing {
             mouse: Rc::clone(mouse),
             stamps: Arc::clone(&files.stamps),
             change: files.change.clone(),
+            i_did_nothing: files.i_did_nothing,
         }
     }
 
@@ -162,11 +165,15 @@ impl Drawing {
 fn sideways(
     column: Pixels,
     left_over: &Rc<Cell<f32>>,
+    i_did_nothing: bool,
     run: &Run,
 ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
     let left_over = Rc::clone(left_over);
     let run = Rc::clone(run);
     move |event, window, cx| {
+        if i_did_nothing {
+            run(ChangeCommand::Scrolled, window, cx);
+        }
         let delta = event.delta.pixel_delta(window.line_height());
         let across = if delta.x.is_zero() && event.modifiers.shift {
             delta.y
@@ -247,7 +254,12 @@ fn under_the_head(
         .min_h_0()
         .flex()
         .flex_col()
-        .on_scroll(sideways(drawing.column, left_over, run))
+        .on_scroll(sideways(
+            drawing.column,
+            left_over,
+            drawing.i_did_nothing,
+            run,
+        ))
         .on_mouse_up(MouseButton::Left, release(drawing, run))
         .on_mouse_up(MouseButton::Right, ring::let_go(run))
         .child(body)
@@ -407,7 +419,7 @@ fn why_no_files(change: usize, drawing: &Drawing) -> Div {
     let (line, under) = part
         .and_then(|part| {
             let stream = drawing.streams.of(&part.head.change);
-            Some(words::missing(part.missing?, stream))
+            Some(words::no_files_of(part.no_files?, stream))
         })
         .unwrap_or(words::NO_FILE);
     self::line(drawing)
@@ -439,6 +451,7 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
             .child(words)
     };
     let path = head.path.clone();
+    let run_for_viewed = Rc::clone(run);
     let run = Rc::clone(run);
     let zoomed = |points: f32| drawing.line * (points / LINE_HEIGHT);
     let (colour, mark) = match stand {
@@ -478,9 +491,12 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
         })
         .children(mark)
         .child(
+            // Its folders give way before its name does.
             div()
                 .min_w_0()
-                .truncate()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
                 .child(head.path_in_repository.to_string()),
         )
         // A file that is no text has no lines to count.
@@ -490,6 +506,54 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
         }))
         .children(words::file_status(&head.status).map(quiet))
         .children(words::remarks(head).into_iter().map(quiet))
+        .children(head.nth.map(words::nth_new).map(quiet))
+        .child(viewed_button(head, stand, drawing, run_for_viewed))
+}
+
+/// The button of a file that I viewed, or did not view yet. It hides no line, as a click next to it does.
+fn viewed_button(head: &FileHead, stand: Stand, drawing: &Drawing, run: Run) -> Stateful<Div> {
+    let theme = &drawing.theme;
+    let path = head.path.clone();
+    let is_viewed = head.stands.is_viewed;
+    let selector = format!("viewed:{path}");
+    let square = div()
+        .size(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(match is_viewed {
+            true => theme.accent,
+            false => theme.line,
+        })
+        .children(is_viewed.then(|| Icon::Tick.in_colour(theme.accent_text).size(px(10.))));
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .ml_auto()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .font_family(theme.sans.clone())
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .hover(|it| it.text_color(theme.text))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            run(
+                ChangeCommand::ToggleViewedOf { path: path.clone() },
+                window,
+                cx,
+            )
+        })
+        .child(square)
+        .child("Viewed")
+        .children(match stand {
+            Stand::IAmHere => Some(kbd("V", theme)),
+            Stand::Another => None,
+        })
 }
 
 /// Whether I am at a file.

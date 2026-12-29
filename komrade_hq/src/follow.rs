@@ -22,7 +22,8 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{
-    ChangeMessage, FilesMessage, Mailed, Mailing, NotRead, NotWritten, Since, Take, Write, Wrote,
+    ChangeMark, ChangeMessage, FilesMessage, Mailed, Mailing, NotMarked, NotRead, NotWritten,
+    Since, Take, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
@@ -570,6 +571,19 @@ async fn serve(
                     .boxed(),
                 );
             }
+            Effect::MarkChange(mark) => {
+                let (review, socket) = (review.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let marked = marked(&review, mark, &socket).await;
+                        if let Err(why) = &marked {
+                            tracing::warn!("review marked nothing: {why:?}");
+                        }
+                        Input::Marked(marked)
+                    }
+                    .boxed(),
+                );
+            }
             Effect::ReadFile { change, head, path } => {
                 let (review, socket) = (review.clone(), configuration.socket.clone());
                 answer(
@@ -969,6 +983,32 @@ async fn end_workspace(
 
 /// Why review answers nothing while the daemon runs.
 const REVIEW_IS_NOT_THERE: &str = "the daemon runs, but its review does not. Its log says why.";
+
+/// Has review set or take back `mark`. What it replaced is for undo, which is not there yet.
+async fn marked(review: &ReviewClient, mark: ChangeMark, socket: &Path) -> Result<(), NotMarked> {
+    let answered = match mark {
+        ChangeMark::Seen(mark) => {
+            let seen = review.mark_seen(mark).await;
+            seen.map(|it| it.map(drop).map_err(NotMarked::NotSeen))
+        }
+        ChangeMark::Viewed(mark) => {
+            let viewed = review.mark_viewed(mark).await;
+            viewed.map(|it| it.map(drop).map_err(NotMarked::NotViewed))
+        }
+        ChangeMark::NotViewed(mark) => {
+            let unmarked = review.unmark_viewed(mark).await;
+            unmarked.map(|it| it.map(drop).map_err(NotMarked::NotViewed))
+        }
+    };
+    answered.unwrap_or_else(|error| {
+        Err(NotMarked::NotAnswered {
+            reason: match &*error {
+                SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
+                error => not_answered(error, socket, "mark the change"),
+            },
+        })
+    })
+}
 
 /// Has review do `write` with what I write on the code, or the mail take it to an agent. `requests` starts every request
 /// of this window.

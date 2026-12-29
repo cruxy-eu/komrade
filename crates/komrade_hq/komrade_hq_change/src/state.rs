@@ -18,22 +18,26 @@ use komrade_review_diff::{FilePatch, Layout};
 use crate::all_files::{AllFiles, At, Place};
 use crate::commands::{self, COMMANDS, STAMPS};
 use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
-use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
+use crate::files::{DiffStyle, Files, Listings, ReadFiles};
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
+use crate::marking::{ChangeMark, Marking, NotMarked};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
 use crate::ring::{Opens, RingInput};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
+use crate::since::{Marks, Narrowing, Shows};
 use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
-    Fold, Missing,
+    Fold, Missing, NoFiles,
 };
 use crate::words;
+
+mod new_files;
 
 /// A message of the stream of one change.
 pub type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
@@ -135,12 +139,8 @@ pub enum ChangeInput {
     },
     /// The stream of the files of the worktree at `worktree` did not open.
     FilesRefused { worktree: String, refusal: Refusal },
-    /// The lines of `change` that are new since my last look were said.
-    /// Review will say them with the files of a change. Until it does, the fixtures say them.
-    Unseen {
-        change: ChangeRef,
-        lines: Vec<UnseenLines>,
-    },
+    /// What came of [`ChangeEvent::MarkAsked`]. The mark itself comes on the stream of its change.
+    Marked(Result<(), NotMarked>),
     /// What came of [`ChangeEvent::WholeFileAsked`]: what `head` has at `path`, or why nobody says it.
     FileRead {
         change: ChangeRef,
@@ -204,6 +204,18 @@ pub enum ChangeCommand {
     ToggleFileTree,
     /// Show every file when the code shows one, and one when it shows every file.
     ToggleScope,
+    /// I scrolled the code while it would go to the first new file by itself.
+    Scrolled,
+    /// List the files that are new since my last look, or every one.
+    Show { shows: Shows },
+    /// List every file when only the new ones are listed, and only those when every one is.
+    ToggleNew,
+    /// I have seen the change I am at.
+    MarkSeen,
+    /// I viewed the file I am at, or take that back.
+    ToggleViewed,
+    /// The same for the file at `path`.
+    ToggleViewedOf { path: FilePath },
     /// The file at `path` is the one in view, as I scrolled through every file: I am at it.
     InView { path: FilePath },
     /// The change `change`, which has no files to show, is what is in view, as I scrolled through every file.
@@ -298,7 +310,7 @@ impl ChangeInput {
             | Self::Worktrees { .. }
             | Self::Files { .. }
             | Self::FilesRefused { .. }
-            | Self::Unseen { .. }
+            | Self::Marked(_)
             | Self::FileRead { .. }
             | Self::Agents(_)
             | Self::Written(_)
@@ -325,6 +337,7 @@ impl ChangeCommand {
             | Self::ChangeInView { .. }
             | Self::WholeInSight { .. }
             | Self::Sideways { .. }
+            | Self::Scrolled
             // These have a key with `⌘`, as I press in a field too.
             | Self::ZoomIn
             | Self::ZoomOut
@@ -347,6 +360,11 @@ impl ChangeCommand {
             | Self::ToggleFolderOfFile
             | Self::ToggleFileTree
             | Self::ToggleScope
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
             | Self::ZoomRound
             | Self::Press { .. }
             | Self::Drag { .. }
@@ -398,6 +416,8 @@ pub enum ChangeEvent {
     Unsay(ToastSubject),
     /// I copied `text`, what I selected of the code.
     Copied { text: String },
+    /// Review is to set or take back this mark. The answer is [`ChangeInput::Marked`].
+    MarkAsked(ChangeMark),
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
     WriteAsked(Write),
     /// I want to see the changes of this row, with Changes in front.
@@ -418,8 +438,6 @@ struct Held {
     /// Its pull request, or the branch it is compared with.
     summary: ChangeSummary,
     files: HeldFiles,
-    /// The lines that are new since my last look.
-    unseen: Vec<UnseenLines>,
     /// Its heads, and how I stand with it for the head that counts, as its stream last said them.
     heads: HeadsNow,
 }
@@ -466,9 +484,8 @@ const WHOLE_FILES_KEPT: usize = 16;
 
 impl Held {
     /// Takes in a message of the stream of the change. A change that is not later than what is held is left out,
-    /// and so is one that comes before any snapshot. Returns whether the files are other files than they were.
-    /// What it says of what I wrote goes to `heard`.
-    fn take(&mut self, message: ChangeMessage, heard: &mut Heard) -> bool {
+    /// and so is one that comes before any snapshot. What it says of what I wrote goes to `heard`.
+    fn take(&mut self, message: ChangeMessage, heard: &mut Heard) -> Took {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
@@ -482,36 +499,39 @@ impl Held {
             }
             StreamMessage::Change(change) => {
                 let Some((_, revision)) = &mut self.said else {
-                    return false;
+                    return Took::NothingOfItsFiles;
                 };
                 if change.revision <= *revision {
-                    return false;
+                    return Took::NothingOfItsFiles;
                 }
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
-                    // Nothing here shows what is new or viewed yet.
-                    ContentChange::FilesMarked(_) => false,
+                    ContentChange::FilesMarked(marked) => {
+                        self.take_marks((&marked.head, &marked.base), Marks::of(marked.marks))
+                    }
                     ContentChange::PullRequestChanged(summary) => {
                         self.summary = *summary;
-                        false
+                        Took::NothingOfItsFiles
                     }
                     ContentChange::HeadsChanged(heads) => {
                         self.heads = heads;
-                        false
+                        Took::NothingOfItsFiles
                     }
                     ContentChange::ThreadsChanged { threads } => {
                         heard.hear(threads);
-                        false
+                        Took::NothingOfItsFiles
                     }
                     // No row names the change any more. Should one name it again, its stream says each part
                     // of it again, so nothing is held of it until then.
                     ContentChange::Left => {
-                        self.unseen.clear();
                         self.summary = ChangeSummary::default();
                         self.heads = HeadsNow::default();
                         heard.hear(Threads::default());
-                        std::mem::take(&mut self.files) != HeldFiles::NotSaid
+                        match std::mem::take(&mut self.files) {
+                            HeldFiles::NotSaid => Took::NothingOfItsFiles,
+                            _ => Took::OtherFiles,
+                        }
                     }
                 }
             }
@@ -520,31 +540,52 @@ impl Held {
 
     /// Takes in how the files stand. The files of a head that is held already are not read again:
     /// a head and the commit it is compared with have one diff.
-    fn take_files(&mut self, files: ChangeFiles) -> bool {
+    fn take_files(&mut self, files: ChangeFiles) -> Took {
         let next = match files {
             ChangeFiles::NoPullRequest => HeldFiles::NoPullRequest,
             // Its head moved: the files at the one before it stay until the new ones are there.
             ChangeFiles::Fetching { .. } if matches!(self.files, HeldFiles::At { .. }) => {
-                return false;
+                return Took::NothingOfItsFiles;
             }
             ChangeFiles::Fetching { .. } => HeldFiles::Fetching,
             ChangeFiles::Unavailable { reason, .. } => HeldFiles::Unavailable(reason),
             ChangeFiles::Ready(at) => {
+                let marks = Marks::of(at.marks);
                 if let HeldFiles::At { head, base, .. } = &self.files
                     && (head, base) == (&at.head, &at.base)
                 {
-                    return false;
+                    return self.take_marks((&at.head, &at.base), marks);
                 }
                 HeldFiles::At {
-                    files: Files::read(&at.files, self.unseen.clone()),
+                    files: Files::read(&at.files, marks),
                     head: at.head,
                     base: at.base,
                 }
             }
         };
-        let changed = next != self.files;
+        if next == self.files {
+            return Took::NothingOfItsFiles;
+        }
         self.files = next;
-        changed
+        Took::OtherFiles
+    }
+
+    /// Takes in how I stand with the files of `of`, a head and what it is compared with. Those of another one are not of
+    /// the files that are held.
+    fn take_marks(&mut self, of: (&String, &String), marks: Marks) -> Took {
+        let HeldFiles::At {
+            head,
+            base,
+            files: Files::Read(files),
+        } = &mut self.files
+        else {
+            return Took::NothingOfItsFiles;
+        };
+        if (&*head, &*base) != of || *files.marks() == marks {
+            return Took::NothingOfItsFiles;
+        }
+        *files = files.marked(marks);
+        Took::Marks
     }
 
     /// The head that its files are of.
@@ -558,8 +599,32 @@ impl Held {
         }
     }
 
+    /// Whether its files are still to come.
+    fn is_to_be_said(&self) -> bool {
+        match &self.files {
+            HeldFiles::NotSaid | HeldFiles::Fetching => true,
+            HeldFiles::NoPullRequest | HeldFiles::Unavailable(_) | HeldFiles::At { .. } => false,
+        }
+    }
+
+    /// Its files at `paths` have something of mine that was not sent. Whether that lists other ones among the new ones.
+    fn has_unsent(&mut self, paths: &BTreeSet<FilePath>) -> bool {
+        let HeldFiles::At {
+            files: Files::Read(files),
+            ..
+        } = &mut self.files
+        else {
+            return false;
+        };
+        let Some(another) = files.with_unsent(paths) else {
+            return false;
+        };
+        *files = another;
+        true
+    }
+
     /// What was read of its files, or why there are none to show.
-    fn read(&self) -> Result<&Arc<ReadFiles>, Missing> {
+    fn listings(&self) -> Result<&Listings, Missing> {
         match &self.files {
             HeldFiles::NotSaid => Err(Missing::NotSaid),
             HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
@@ -571,15 +636,15 @@ impl Held {
             },
         }
     }
+}
 
-    /// Takes in the lines that are new since my last look.
-    fn take_unseen(&mut self, lines: Vec<UnseenLines>) {
-        self.unseen = lines;
-        if let HeldFiles::At { files, .. } = &mut self.files {
-            let read = std::mem::replace(files, Files::Unreadable);
-            *files = read.with_unseen(self.unseen.clone());
-        }
-    }
+/// What a message of the stream of a change says that is new about its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Took {
+    NothingOfItsFiles,
+    /// They are the same, and I stand with them in another way.
+    Marks,
+    OtherFiles,
 }
 
 /// What one window holds of the changes of its rows.
@@ -597,6 +662,11 @@ pub struct ChangeState {
     on: Option<ChangeRef>,
     /// What was read of the changes of the shown row, as one. None while there is nothing to show.
     shown: Option<Arc<ReadFiles>>,
+    /// The same with every file of them, also while only the new ones are listed.
+    all: Option<Arc<ReadFiles>>,
+    /// Whether the new files alone are listed.
+    narrowing: Narrowing,
+    marking: Marking,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -690,6 +760,9 @@ impl ChangeState {
             held: BTreeMap::new(),
             on: None,
             shown: None,
+            all: None,
+            narrowing: Narrowing::default(),
+            marking: Marking::default(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -731,7 +804,7 @@ impl ChangeState {
     fn keys_when_closed_by(&self, input: &ChangeInput) -> KeysAre {
         match input {
             ChangeInput::Content { .. }
-            | ChangeInput::Unseen { .. }
+            | ChangeInput::Marked(_)
             | ChangeInput::Worktrees { .. }
             | ChangeInput::Files { .. }
             | ChangeInput::FilesRefused { .. }
@@ -774,6 +847,10 @@ impl ChangeState {
             ChangeInput::Written(answer) => {
                 let seen = self.subject.changes();
                 events.extend(self.stamping.was_written(answer, seen));
+                let before = self.before();
+                if self.list_what_was_not_sent() && before.shows == Shows::New {
+                    self.renew_the_list(&before, Jumping::Stays);
+                }
             }
             ChangeInput::ShowWhatIsSaid(about) => {
                 let row = self.stamping.shows(&about);
@@ -795,23 +872,27 @@ impl ChangeState {
             ChangeInput::Tab { row, tab, by } => self.tab_is(row, tab, by),
             ChangeInput::Coded(codes) => self.codes = codes,
             ChangeInput::Content { change, message } => {
-                let shown = self.subject.changes().contains(&change);
+                let is_shown = self.subject.changes().contains(&change);
+                let before = is_shown.then(|| self.before());
                 let heard = self.stamping.heard(&change);
                 let held = self.held.entry(change.clone()).or_default();
-                let other_files = held.take(*message, heard);
-                if other_files {
+                let took = held.take(*message, heard);
+                if took == Took::OtherFiles {
                     self.whole_files.retain(|(of, _), _| *of != change);
                 }
-                if shown && other_files {
-                    self.renew(Jumping::Stays);
+                if took != Took::NothingOfItsFiles {
+                    self.marking.heard(&change);
+                }
+                if let Some(before) = before {
+                    let is_another = self.list_what_was_not_sent() && before.shows == Shows::New;
+                    if is_another || took != Took::NothingOfItsFiles {
+                        self.renew_the_list(&before, Jumping::Stays);
+                    }
                 }
             }
-            ChangeInput::Unseen { change, lines } => {
-                let shown = self.subject.changes().contains(&change);
-                self.held.entry(change).or_default().take_unseen(lines);
-                if shown {
-                    self.renew(Jumping::Stays);
-                }
+            ChangeInput::Marked(answer) => {
+                self.marking.answered(&answer);
+                events.push(Self::was_marked(answer));
             }
             ChangeInput::Worktrees {
                 row,
@@ -851,6 +932,16 @@ impl ChangeState {
                 );
                 self.goes_to = None;
                 self.stamping.want_to_see_nothing();
+                // These the view says by itself.
+                let is_mine = !matches!(
+                    command,
+                    ChangeCommand::InView { .. }
+                        | ChangeCommand::ChangeInView { .. }
+                        | ChangeCommand::WholeInSight { .. }
+                );
+                if is_mine {
+                    self.narrowing.did_something();
+                }
                 events.extend(self.run(command));
                 if goes {
                     events.extend(self.came_to_another());
@@ -879,6 +970,7 @@ impl ChangeState {
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));
         events.extend(self.stamping.what_ended_since());
         events.extend(self.stamping.says_what_the_keys_are(were));
+        events.extend(self.marking.go_on().map(ChangeEvent::MarkAsked));
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {
@@ -893,6 +985,7 @@ impl ChangeState {
         if let ChangeView::Files(files) = &mut self.view {
             self.stamping.show(self.subject.changes(), files);
             files.change.clone_from(&self.on);
+            files.i_did_nothing = self.narrowing.did_nothing();
         }
         let at = self.at();
         if at != self.said {
@@ -912,7 +1005,7 @@ impl ChangeState {
             _ => None,
         };
         let changes = self.subject.changes();
-        let is_said = |change| !matches!(self.read(change), Err(Missing::NotSaid));
+        let is_said = |change| !matches!(self.read(change, Shows::All), Err(Missing::NotSaid));
         let changed = files.filter(|files| files.count > 0);
         let at = files.filter(|_| self.is_in_front());
         let at = at.and_then(|files| files.at);
@@ -920,7 +1013,7 @@ impl ChangeState {
         let showing = Showing {
             row: self.subject.row(),
             changes: changes.iter().zip(names(changes)).collect(),
-            read: self.shown.as_deref(),
+            read: self.all.as_deref(),
             is_waiting: !changes.iter().all(is_said),
             changed: changed.map(|files| ChangedView {
                 files: files.count,
@@ -938,6 +1031,7 @@ impl ChangeState {
             },
         };
         self.side = self.beside.view(&showing, &self.folders);
+        self.side.marks = self.marks_view();
     }
 
     /// The worktrees whose every file is in sight at the side now, when they are others than before.
@@ -961,6 +1055,7 @@ impl ChangeState {
     /// Shows what `subject` changes, which `by` selected.
     fn show(&mut self, subject: Subject, by: SelectedBy) {
         let same_row = subject.row() == self.subject.row();
+        let mut before = self.before();
         let changes = subject.changes();
         let on = subject
             .at()
@@ -1005,11 +1100,20 @@ impl ChangeState {
         let is_a_part = same_row && changes == self.subject.changes() && changes.len() > 1;
         self.on = on;
         self.subject = subject;
+        self.list_what_was_not_sent();
+        if !same_row {
+            self.open_on_what_is_new();
+            self.renew(Jumping::ToTheFile);
+            return;
+        }
+        if goes_to_another {
+            before.file = None;
+        }
         match (is_a_part, goes_to_another) {
             (true, true) => self.go_to_the_change(),
             (true, false) => {}
-            (false, false) if same_row => self.renew(Jumping::Stays),
-            (false, _) => self.renew(Jumping::ToTheFile),
+            (false, false) => self.renew_the_list(&before, Jumping::Stays),
+            (false, true) => self.renew_the_list(&before, Jumping::ToTheFile),
         }
     }
 
@@ -1159,9 +1263,18 @@ impl ChangeState {
         if changes.len() < 2 {
             return;
         }
-        let part = |(change, name): (&ChangeRef, String)| ChangePart {
-            head: self.head_of(change, name),
-            missing: self.read(change).err(),
+        let shows = self.shows();
+        let part = |(change, name): (&ChangeRef, String)| {
+            let count = |shows| self.read(change, shows).map(|read| read.count());
+            ChangePart {
+                head: self.head_of(change, name),
+                no_files: match (count(Shows::All), count(shows)) {
+                    (Err(why), _) | (_, Err(why)) => Some(NoFiles::Missing(why)),
+                    (Ok(0), _) => Some(NoFiles::HasNone),
+                    (Ok(_), Ok(0)) => Some(NoFiles::NothingNew),
+                    (Ok(_), Ok(_)) => None,
+                },
+            }
         };
         let parts: Vec<ChangePart> = changes.iter().zip(names(changes)).map(part).collect();
         if let ChangeView::Files(files) = &mut self.view
@@ -1190,11 +1303,16 @@ impl ChangeState {
 
     /// Whether the letters are those of the stamps: a line is marked or code is selected, in front of me.
     pub fn has_the_letters(&self) -> bool {
-        let is_there = match &self.view {
-            ChangeView::Files(files) => files.selection.is_some(),
-            _ => false,
+        self.letters_are_on().is_some()
+    }
+
+    /// What the letters of the stamps are on, while they have them: the marked line, or the code that I selected.
+    fn letters_are_on(&self) -> Option<Selection> {
+        let ChangeView::Files(files) = &self.view else {
+            return None;
         };
-        is_there && self.is_in_front() && !self.stamping.is_listed()
+        let has_them = self.is_in_front() && !self.stamping.is_listed();
+        files.selection.filter(|_| has_them)
     }
 
     /// The command that `key` runs before any other feature is asked, while the keys are at `focus`: that of a stamp while
@@ -1211,7 +1329,7 @@ impl ChangeState {
             Focus::Tab if self.is_in_front() && self.stamping.keys() == KeysAre::MyWords => {
                 commands::on_the_code_while_i_type(key)
             }
-            Focus::Tab if self.has_the_letters() => commands::of_the_stamps(key),
+            Focus::Tab => commands::of_the_stamps(key, self.letters_are_on()?),
             Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
             _ => None,
         }
@@ -1233,9 +1351,9 @@ impl ChangeState {
     }
 
     /// What was read of the files of `change`, or why there are none to show.
-    fn read(&self, change: &ChangeRef) -> Result<&Arc<ReadFiles>, Missing> {
+    fn read(&self, change: &ChangeRef, shows: Shows) -> Result<&Arc<ReadFiles>, Missing> {
         let held = self.held.get(change).ok_or(Missing::NotSaid)?;
-        held.read()
+        held.listings().map(|files| files.as_shown(shows))
     }
 
     /// What was read of what the shown row changes.
@@ -1245,17 +1363,19 @@ impl ChangeState {
 
     /// Reads what the shown row changes as one, or says why there is nothing to show. The repositories of a workspace of
     /// several are shown also while there is nothing of one of them.
-    fn read_the_shown(&self) -> Result<Arc<ReadFiles>, Missing> {
+    fn read_the_shown(&self, shows: Shows) -> Result<Arc<ReadFiles>, Missing> {
         let changes = self.subject.changes();
         if let [change] = changes {
-            let read = self.read(change)?;
+            let read = self.read(change, shows)?;
             if self.layout_of_the_row() == WorkspaceLayout::IsWorktree {
-                return Ok(self.with_whole_files(Arc::clone(read)));
+                return Ok(Arc::clone(read));
             }
         }
-        let read = changes.iter().map(|change| self.read(change).ok().cloned());
+        let read = changes
+            .iter()
+            .map(|change| self.read(change, shows).ok().cloned());
         let named: Vec<_> = names(changes).into_iter().zip(read).collect();
-        Ok(self.with_whole_files(Arc::new(ReadFiles::in_folders(&named))))
+        Ok(Arc::new(ReadFiles::in_folders(&named)))
     }
 
     /// The files of `read`, of which the ones I opened whole show every line.
@@ -1365,6 +1485,7 @@ impl ChangeState {
         self.in_sight.clear();
         self.beside.changed();
         let was = self.shown.take();
+        self.all = None;
         let before = match std::mem::replace(&mut self.view, ChangeView::NoSelection) {
             ChangeView::Files(files) if jumping == Jumping::Stays => Some(files),
             _ => None,
@@ -1377,9 +1498,10 @@ impl ChangeState {
             }
             Subject::Changes { row, .. } => row.clone(),
         };
-        let read = match self.read_the_shown() {
-            Ok(read) => read,
-            Err(missing) => {
+        let shows = self.shows();
+        let (read, all) = match (self.read_the_shown(shows), self.read_the_shown(Shows::All)) {
+            (Ok(read), Ok(all)) => (self.with_whole_files(read), all),
+            (Err(missing), _) | (_, Err(missing)) => {
                 self.view = missing.into();
                 return;
             }
@@ -1388,6 +1510,7 @@ impl ChangeState {
             self.stay_at_the_file(was, before, &read);
         }
         self.shown = Some(Arc::clone(&read));
+        self.all = Some(Arc::clone(&all));
         let (at, mut code) = self.lay_out();
         let clicked = before.as_ref().and_then(|before| before.clicked);
         let selection = before.and_then(|before| {
@@ -1402,9 +1525,9 @@ impl ChangeState {
         self.view = ChangeView::Files(Box::new(FilesView {
             change: self.on.clone(),
             parts: Arc::default(),
-            count: read.count(),
-            added: read.added(),
-            removed: read.removed(),
+            count: all.count(),
+            added: all.added(),
+            removed: all.removed(),
             tree: self.tree_of(&read),
             options: self.options,
             at,
@@ -1416,6 +1539,7 @@ impl ChangeState {
             words: None,
             acted: None,
             row,
+            i_did_nothing: self.narrowing.did_nothing(),
         }));
     }
 
@@ -1572,7 +1696,8 @@ impl ChangeState {
                 return Some(self.does_not_open(&file, ToastTone::Failed, why));
             }
         };
-        let patch = held.read().ok().and_then(|read| {
+        let patch = held.listings().ok().and_then(|files| {
+            let read = files.as_shown(Shows::All);
             let position = read.position_in(0, &file.1)?;
             Some(read.file(position)?.patch)
         });
@@ -1629,9 +1754,10 @@ impl ChangeState {
     /// Works out the code after the file at `position` was opened whole, or its diff is shown again: by a click on the
     /// header above the line `clicked`, or by the key. What I selected stays selected while it is the same text.
     fn renew_the_extent(&mut self, position: usize, clicked: Option<ClickedLine>, extent: Extent) {
-        let Ok(read) = self.read_the_shown() else {
+        let Ok(read) = self.read_the_shown(self.shows()) else {
             return;
         };
+        let read = self.with_whole_files(read);
         let Some(path) = read.file(position).map(|file| file.view.path.clone()) else {
             return;
         };
@@ -1674,10 +1800,9 @@ impl ChangeState {
                     return (None, Code::NoFile);
                 };
                 let fold = self.fold_of(&read, position);
-                let unseen = read.unseen_in(&file.view.path);
                 Code::File(Arc::new(view::diff_view(
                     file,
-                    unseen,
+                    read.news_of(position),
                     self.layout(),
                     fold,
                     key,
@@ -1826,6 +1951,7 @@ impl ChangeState {
             ChangeCommand::SelectFile { path } => {
                 self.beside.unmark();
                 self.chose_a_file = !self.is_in_front();
+                self.list_the_file(&path);
                 self.go_to(path, Jumping::ToTheFile);
                 return Some(ChangeEvent::FileChosen);
             }
@@ -1889,6 +2015,13 @@ impl ChangeState {
             ChangeCommand::ZoomRound => return self.zoom(self.options.zoom.next_round()),
             ChangeCommand::ZoomReset => return self.zoom(Zoom::ACTUAL),
             ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
+            // That I did something is all there is to it.
+            ChangeCommand::Scrolled => {}
+            ChangeCommand::Show { shows } => self.list(shows),
+            ChangeCommand::ToggleNew => self.list(self.shows().toggled()),
+            ChangeCommand::MarkSeen => self.mark_seen()?,
+            ChangeCommand::ToggleViewed => self.toggle_viewed()?,
+            ChangeCommand::ToggleViewedOf { path } => self.toggle_viewed_at(&path)?,
             ChangeCommand::Press { at, press } => self.press(at, press),
             ChangeCommand::Drag { to } => self.select(|selection| match selection.gesture() {
                 Gesture::Dragging => Some(selection.to(to)),
@@ -2014,8 +2147,15 @@ impl ChangeState {
         let number = it.thread.comment.number;
         let is_on_the_code = StampView::of(&change, it).is_some();
         let path = path_of(it);
-        let read = self.shown().cloned()?;
         let at = self.subject.changes().iter().position(|it| *it == change)?;
+        let all = self.all.clone()?;
+        let in_the_tree = all
+            .position_in(at, &path)
+            .and_then(|position| all.file(position));
+        if let Some(file) = in_the_tree {
+            self.list_the_file(&file.view.path);
+        }
+        let read = self.shown().cloned()?;
         let Some(position) = read.position_in(at, &path) else {
             return Some(ChangeEvent::Say(words::no_code_of_it(&path)));
         };
@@ -2061,8 +2201,9 @@ impl ChangeState {
         let changes = self.subject.changes();
         let named = changes.iter().zip(names(changes)).enumerate();
         let on_changes = named.map(|(at, (change, name))| {
-            // The order of the files is asked for by the rows of the list alone.
-            let read = self.shown().filter(|_| self.stamping.is_listed());
+            // The order of the files is asked for by the rows of the list alone. It has the stamps of every file, and not of
+            // the listed ones alone.
+            let read = self.all.as_ref().filter(|_| self.stamping.is_listed());
             let files = read.map_or_else(Vec::new, |read| {
                 let files = read.of_change(at).filter_map(|file| read.file(file));
                 files

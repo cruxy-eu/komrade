@@ -7,7 +7,7 @@ use komrade_hq_change::{
     Press, Side, Subject, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastTone};
-use komrade_review_api::{ChangeFiles, FileAtHead, FileText, ReadFileError};
+use komrade_review_api::{ChangeFiles, FileAtHead, FileText, FilesAtHead, ReadFileError};
 
 const NOTES: &str = "notes.txt";
 const MADE: &str = "made.txt";
@@ -54,17 +54,22 @@ fn change_of() -> ChangeRef {
 
 /// The first message of the stream of a change that does `patch`, at `head`.
 fn message(patch: &str, head: &str) -> ChangeMessage {
-    let mut fixture = fixtures::changes().remove(0);
-    let StreamMessage::Snapshot(snapshot) = &mut fixture.message else {
+    let mut message = fixtures::changes().remove(0).message;
+    let at = files_in(&mut message);
+    at.head = head.to_owned();
+    at.files.truncate(1);
+    at.files[0].patch = patch.to_owned();
+    message
+}
+
+fn files_in(message: &mut ChangeMessage) -> &mut FilesAtHead {
+    let StreamMessage::Snapshot(snapshot) = message else {
         panic!("the fixture starts with a snapshot");
     };
     let ChangeFiles::Ready(at) = &mut snapshot.state.files else {
         panic!("the fixture has files");
     };
-    at.head = head.to_owned();
-    at.files.truncate(1);
-    at.files[0].patch = patch.to_owned();
-    fixture.message
+    at
 }
 
 /// A window that shows `scope` in `style`, at `notes.txt` of [`PATCH`].
@@ -490,10 +495,11 @@ fn the_line_that_i_clicked_stays_when_something_else_is_said_before_the_next_fra
     let row = row_of(&diff, 30) - 1;
     open_by(&mut change, ChangeCommand::ToggleWholeAt { row });
 
-    change.handle(ChangeInput::Unseen {
-        change: change_of(),
-        lines: Vec::new(),
-    });
+    let mut viewed = message(PATCH, "1111");
+    files_in(&mut viewed).marks.viewed = vec![NOTES.to_owned()];
+    says(&mut change, viewed);
+    let head = files(&change).code.head().expect("a file");
+    assert!(head.stands.is_viewed, "it was drawn again");
 
     let now = scrolled(&change, &diff, 0.);
     assert_eq!(height_of(&change, 30, now), before);

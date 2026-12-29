@@ -1233,6 +1233,42 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
   The file tree and the code draw the rows that are in sight.
 
+### What is new and what I viewed
+
+[Review says](reviewing.md#new-since-my-last-look) which files and lines are new since my last look, and which files I viewed.
+
+- **`New` lists the new files alone, and `All` every one**, in the tree and in the code that shows every file.
+  The switch is over the tree while it lists what changed, next to `6 of 14 viewed`, and in the palette. It has no key.
+  Each workspace that I open starts with `New`.
+- **A file with a [stamp](#stamps) or words of mine that were not sent is listed under `New` too**, so that nothing I still have to send is out of sight.
+  That makes it no new one: it has no dot, and does not count in `2 of 3 new`.
+  The number of its stamps in the tree says so when the mouse is on it: "A stamp that was not sent keeps it here".
+- **The switch is there only when some files are new and others are not.**
+  When all of them are, when none is, or while it is not known yet, every file is listed, and no line has an edge.
+  Right over the tree it says that nothing is new since my last look, or that review lost what I saw.
+  Files that left the change since are named there too: the first one, and how many more.
+- *Assumed*: **the list goes from `All` to `New` by itself only while I did nothing in Changes since it opened.**
+  A push lists every file while the two diffs are compared again, and so does a repository that joins the workspace.
+  Once I did something every file stays listed then, and the new ones are one click away.
+  Scrolling the code is something, also when Changes opened on `New`.
+- **I am never moved off the file that I read.**
+  When it is not new any more, by `R` or by a mark that is set elsewhere, I stay at it, and every file is listed.
+- **Going to a file that is not new lists every file**, so what I choose is always there, also when I choose its stamp in [the list](#the-list-of-stamps).
+- **A repository of which nothing is new says "Nothing new here"** in the place of its files, while another one of the workspace has new ones and `New` is listed.
+- **A new line has a yellow edge**, also one that the change removes.
+  The head of a new file says where I am among them, `2 of 3 new`.
+- **`V` marks the file I am at as viewed**, and takes that back when it was.
+  With code selected it is the letter of [voice](#voice), and marks nothing.
+  The box at the head of a file does the same for that file.
+  Two quick presses mark it and take that back, whether review answered in between or not.
+- **In the tree a new file has a yellow dot, and a viewed one a check in the place of its sign** and no dot.
+  A viewed file stays under `New` and keeps its lines, so that nothing moves under my hand.
+- **`R` says that I have seen the change I am at**, at the head and against the base that are on the screen.
+  In a workspace of several repositories it is about the one I am at, as `E` goes from one to the next.
+  It does so also when nothing of it is new: what I saw last may be an earlier head.
+  Taking it back comes with [undo](#undo-and-redo).
+- **A mark is shown once review says that it is there**, and a toast says why when it is not.
+
 ### Every file
 
 The code shows the diff of one file, or of every file, one after the other in one scroll, as a forge shows a pull request.
@@ -1240,6 +1276,7 @@ The code shows the diff of one file, or of every file, one after the other in on
 The choice is a [setting](#settings), kept in `hq.toml`.
 
 - **Each file is under its own head**: its path, what it gains and loses, and what became of it.
+  Where there is no room for the whole path its folders give way first, with "…" in front, and its name stays.
   The head of the file whose lines are at the top stays at the top while I scroll through them.
   A click on a head shows its lines or hides them.
   The head of the file I am at has a dot before it, and is brighter than the others.
@@ -1401,6 +1438,7 @@ It is one thin band with eight icons and their keys, and the word is there only 
   What I point at there has its colour, as on the band.
   They are for a click or their key, and the word of one is there only while I point at it, between the ring and the row.
 - **Until [voice](#voice) is built, `V` is faint in the row**, and a click on it or its key says in a toast that voice is not there yet.
+  With code selected the key says so without the ring too.
 - **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
   The way still counts from where I pressed, so left is still Delete.
   The circle stays there too, and is drawn only while it lies whole in the hole of the band.
@@ -1636,6 +1674,8 @@ The bindings are fixed in the first version.
 | `W` | [The whole of the file](#the-whole-of-a-file) I am at, or its diff |
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
+| `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
+| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark. Later, finish the review |
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
@@ -1668,8 +1708,6 @@ These come with what they are about, and are not on the main screen yet:
 | `F` | [Focus mode](#focus-mode) |
 | `I` | Hide or show the overview |
 | `S` | Go to the stack, in the overview |
-| `V` | Mark the file as viewed |
-| `R` | I have seen this: set the seen mark. Later, finish the review |
 | The right button on the code | [The ring](#the-ring) of the stamps |
 | `W` `T` `K` `R` `B` `O` `D` `M` `P` | [A stamp](#the-keys-of-the-stamps), with a marked line, a selection or the ring |
 | `U` or `⌫` | Take the stamp off this place, with a marked line, a selection or the ring |

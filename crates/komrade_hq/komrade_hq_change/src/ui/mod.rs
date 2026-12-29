@@ -366,9 +366,9 @@ impl ChangePane {
                     .into_any_element(),
                     Code::NoFile => {
                         let here = |part: &&ChangePart| Some(&part.head) == head;
-                        let missing = changed.parts.iter().find(here).and_then(|it| it.missing);
-                        let (line, under) = missing
-                            .map_or(words::NO_FILE, |missing| words::missing(missing, stream));
+                        let why = changed.parts.iter().find(here).and_then(|it| it.no_files);
+                        let (line, under) =
+                            why.map_or(words::NO_FILE, |why| words::no_files_of(why, stream));
                         nothing(line, under, theme).into_any_element()
                     }
                 }

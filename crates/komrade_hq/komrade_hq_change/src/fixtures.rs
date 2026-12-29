@@ -5,7 +5,7 @@
 //! `docs/specs/pr-review-v2.html`, with a file that is new, one that is gone, one that moved, and lines that are
 //! new since my last look.
 
-use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
@@ -14,14 +14,15 @@ use komrade_review_api::{
     Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines, WrittenText,
 };
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileAtHead, FileMarks,
-    FileStatus as WireStatus, FileText, FilesAtHead,
+    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FileAtHead, FileMarks,
+    FileSince, FileStatus as WireStatus, FileText, FilesAtHead, FilesMarked, HeadsNow, LineRange,
+    SinceSeen,
 };
 use komrade_review_diff::{FileStatus, Layout, LineKind, Patch};
 use komrade_workspaces_api::FileList;
 
 use crate::{
-    ChangeMessage, FilesMessage, Mailed, NotWritten, Side, Since, Take, UnseenLines, Write, Wrote,
+    ChangeMark, ChangeMessage, FilesMessage, Mailed, NotWritten, Side, Since, Take, Write, Wrote,
 };
 
 const GADGETS: &str = "example.com/acme/gadgets";
@@ -161,46 +162,44 @@ pub fn files_of(repository: &Repository) -> FilesMessage {
     })
 }
 
-/// The lines that are new since my last look, in the files of one change: its repository and its branch,
-/// the path of a file, and the first and the last line of a run in that file after the change.
-const UNSEEN: [(&str, &str, &str, u32, u32); 6] = [
-    (
-        GADGETS,
-        "feature/api/operations",
-        "gadgets_api/src/revision.rs",
-        1,
-        38,
-    ),
-    (
-        GADGETS,
-        "feature/api/operations",
-        "gadgets_api/tests/serde.rs",
-        32,
-        60,
-    ),
-    (
-        GADGETS,
-        "feature/api/operations",
-        "gadgets_server/src/stream.rs",
-        39,
-        39,
-    ),
-    (
-        GADGETS,
-        "feature/api/operations",
-        "gadgets_server/src/stream.rs",
-        41,
-        42,
-    ),
-    (
-        GADGETS,
-        "feature/api/operations",
-        "gadgets_server/src/stream.rs",
-        46,
-        50,
-    ),
-    (GIZMOS, "feature/fetch/fail", "src/fetch.rs", 10, 15),
+/// The files that are new since my last look, of the changes I have seen: the repository and the branch, the path, and the
+/// first and the last line of each run that the change adds, and of each that it removes.
+const NEW: [NewFile; 4] = [
+    NewFile {
+        of: (GADGETS, "feature/api/operations"),
+        path: "gadgets_api/src/revision.rs",
+        added: &[(1, 38)],
+        removed: &[],
+    },
+    NewFile {
+        of: (GADGETS, "feature/api/operations"),
+        path: "gadgets_api/tests/serde.rs",
+        added: &[(32, 60)],
+        removed: &[],
+    },
+    NewFile {
+        of: (GADGETS, "feature/api/operations"),
+        path: "gadgets_server/src/stream.rs",
+        added: &[(39, 39), (41, 42), (46, 50)],
+        removed: &[(43, 43)],
+    },
+    NewFile {
+        of: (GIZMOS, "feature/fetch/fail"),
+        path: "src/fetch.rs",
+        added: &[(10, 15)],
+        removed: &[],
+    },
 ];
+
+struct NewFile {
+    of: (&'static str, &'static str),
+    path: &'static str,
+    added: &'static [(u32, u32)],
+    removed: &'static [(u32, u32)],
+}
+
+/// The files of the first change that I viewed.
+const VIEWED: [&str; 2] = ["Cargo.toml", "docs/api.md"];
 
 /// The commits that every fixture is at: a head, and the commit it is compared with.
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -212,8 +211,8 @@ pub struct FixtureChange {
     pub change: ChangeRef,
     /// The first message of its stream: its files at its head, each with its patch.
     pub message: ChangeMessage,
-    /// Its lines that are new since my last look.
-    pub unseen: Vec<UnseenLines>,
+    /// What its stream says after that, of a change that I have seen: what is new in it since, and which files I viewed.
+    pub marked: Option<ChangeMessage>,
 }
 
 /// What each change holds: what review would say on the stream of each.
@@ -221,31 +220,70 @@ pub fn changes() -> Vec<FixtureChange> {
     PATCHES
         .iter()
         .map(|(repository, branch, patch)| {
-            let unseen = UNSEEN
-                .iter()
-                .filter(|(of, on, ..)| (of, on) == (repository, branch))
-                .map(|(_, _, path, first, last)| UnseenLines {
-                    path: FilePath::new(*path),
-                    first: *first,
-                    last: *last,
-                })
-                .collect();
             let change = ChangeRef {
                 repository: repository.parse().expect("a repository"),
                 branch: (*branch).to_owned(),
             };
             let mut message = snapshot(patch);
+            let mut marked = None;
             if let StreamMessage::Snapshot(snapshot) = &mut message {
+                if let ChangeFiles::Ready(at) = &mut snapshot.state.files {
+                    marked = marks_of((repository, branch), at);
+                    if marked.is_some() {
+                        at.marks.since = SinceSeen::Comparing;
+                    }
+                }
                 let threads = threads_of(&change);
                 snapshot.state.threads = Threads::Ready { threads };
             }
             FixtureChange {
                 change,
                 message,
-                unseen,
+                marked: marked.map(|marked| {
+                    StreamMessage::Change(Change {
+                        revision: Revision::new(2),
+                        change: ContentChange::FilesMarked(marked),
+                    })
+                }),
             }
         })
         .collect()
+}
+
+/// How I stand with the files `at` of the change `of`, when I have seen it.
+fn marks_of(of: (&str, &str), at: &FilesAtHead) -> Option<FilesMarked> {
+    let new = |path: &str| NEW.iter().find(|new| new.of == of && new.path == path);
+    if !NEW.iter().any(|new| new.of == of) {
+        return None;
+    }
+    let runs = |runs: &[(u32, u32)]| {
+        let runs = runs.iter().map(|&(first, last)| LineRange {
+            start: first,
+            count: last - first + 1,
+        });
+        runs.collect()
+    };
+    let files = at.files.iter().map(|file| match new(&file.path) {
+        None => FileSince::Same,
+        Some(new) => FileSince::New {
+            added: runs(new.added),
+            removed: runs(new.removed),
+        },
+    });
+    let viewed = VIEWED
+        .iter()
+        .filter(|path| at.files.iter().any(|file| file.path == **path));
+    Some(FilesMarked {
+        head: at.head.clone(),
+        base: at.base.clone(),
+        marks: FileMarks {
+            since: SinceSeen::Compared {
+                files: files.collect(),
+                left: Vec::new(),
+            },
+            viewed: viewed.map(|path| (*path).to_owned()).collect(),
+        },
+    })
 }
 
 /// What I wrote on the code of `change` before: on the first one stamps of each colour, on parts and on lines, and words
@@ -429,6 +467,10 @@ pub struct Desk {
     on_its_way: Vec<(ChangeRef, Sending)>,
     messages: u32,
     sending: SendingScene,
+    /// How I stand with the files of each change that I marked something on.
+    marks: Vec<(ChangeRef, FileMarks)>,
+    /// How many marks it set or took back: each is a message of a stream.
+    marked: u64,
 }
 
 impl Desk {
@@ -438,6 +480,59 @@ impl Desk {
             sending,
             ..Self::default()
         }
+    }
+
+    /// Sets `mark` or takes it back, and says what the stream of its change says then.
+    pub fn mark(&mut self, mark: ChangeMark) -> (ChangeRef, ChangeMessage) {
+        let (repository, branch) = match &mark {
+            ChangeMark::Seen(it) => (&it.repository, &it.branch),
+            ChangeMark::Viewed(it) => (&it.repository, &it.branch),
+            ChangeMark::NotViewed(it) => (&it.repository, &it.branch),
+        };
+        let change = ChangeRef {
+            repository: repository.clone(),
+            branch: branch.clone(),
+        };
+        let marks = self.marks_on(&change);
+        match mark {
+            ChangeMark::Seen(_) => {
+                marks.since = SinceSeen::Compared {
+                    files: Vec::new(),
+                    left: Vec::new(),
+                };
+            }
+            ChangeMark::Viewed(it) => marks.viewed.push(it.path),
+            ChangeMark::NotViewed(it) => marks.viewed.retain(|path| *path != it.path),
+        }
+        let marks = marks.clone();
+        self.marked += 1;
+        let message = StreamMessage::Change(Change {
+            // The first two are the ones of the change.
+            revision: Revision::new(2 + self.marked),
+            change: ContentChange::FilesMarked(FilesMarked {
+                head: HEAD.to_owned(),
+                base: BASE.to_owned(),
+                marks,
+            }),
+        });
+        (change, message)
+    }
+
+    fn marks_on(&mut self, change: &ChangeRef) -> &mut FileMarks {
+        let there = self.marks.iter().position(|(it, _)| it == change);
+        let at = there.unwrap_or_else(|| {
+            let of_it = changes().into_iter().find(|it| it.change == *change);
+            let marks = match of_it.and_then(|it| it.marked) {
+                Some(StreamMessage::Change(Change {
+                    change: ContentChange::FilesMarked(marked),
+                    ..
+                })) => marked.marks,
+                _ => FileMarks::default(),
+            };
+            self.marks.push((change.clone(), marks));
+            self.marks.len() - 1
+        });
+        &mut self.marks[at].1
     }
 
     /// Does `write` at `at`, and says what a daemon would.
@@ -644,9 +739,15 @@ pub fn without_pull_request() -> ChangeMessage {
 }
 
 /// `message`, the first message of the stream of a change, with what the inbox says of that change in it.
-pub fn about(mut message: ChangeMessage, summary: ChangeSummary) -> ChangeMessage {
+pub fn about(
+    mut message: ChangeMessage,
+    summary: ChangeSummary,
+    HeadsNow { heads, state }: HeadsNow,
+) -> ChangeMessage {
     if let StreamMessage::Snapshot(snapshot) = &mut message {
         snapshot.state.summary = summary;
+        snapshot.state.heads = heads;
+        snapshot.state.state = state;
     }
     message
 }
