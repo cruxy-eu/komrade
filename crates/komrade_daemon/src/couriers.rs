@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use komrade_kernel::{QuestionId, SessionId};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{Couriers, Letter, Mailed};
+use komrade_sessions_server::SessionAddresses;
 use komrade_walkie_talkie::{Body, RequestId, Says, SendError, SendMessage, Subject};
 
 use crate::control::Mounted;
@@ -24,11 +25,9 @@ impl Couriers for CouriersHere {
         let Ok(kept) = sessions.addresses().await else {
             return Mailed::NotNow;
         };
-        // It may have another address than when it asked.
-        let address = match kept.of.get(session) {
-            Some(Some(address)) => address.to_string(),
-            Some(None) => return Mailed::NoMailbox,
-            None => return Mailed::NotNow,
+        let address = match address_now(&kept, session) {
+            Ok(address) => address.to_string(),
+            Err(mailed) => return mailed,
         };
         let (Ok(request), Ok(subject), Ok(body)) = (
             // The same one each time, so the mail knows a letter that it has already.
@@ -56,6 +55,19 @@ impl Couriers for CouriersHere {
     }
 }
 
+/// The address of `session`, which may be another one than when it asked, or what comes of a letter to it without one.
+fn address_now<'a>(
+    kept: &'a SessionAddresses,
+    session: &SessionId,
+) -> Result<&'a SessionAddress, Mailed> {
+    match kept.of.get(session) {
+        Some(Some(address)) => Ok(address),
+        Some(None) => Err(Mailed::NoMailbox),
+        None if kept.not_read.contains(session) => Err(Mailed::NotNow),
+        None => Err(Mailed::SessionEnded),
+    }
+}
+
 fn mailed(id: &QuestionId, error: &SendError) -> Mailed {
     match error {
         // Only a letter to this question has its ID.
@@ -79,6 +91,34 @@ fn mailed(id: &QuestionId, error: &SendError) -> Mailed {
         | SendError::NotRead { .. } => {
             tracing::warn!(%id, %error, "an answer was not sent as mail, and is tried again");
             Mailed::NotNow
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_session_of_which_nothing_is_kept_has_ended() {
+        let session = |id: &str| SessionId::from(id);
+        let address: SessionAddress = "claude@kp/api".parse().unwrap();
+        let kept = SessionAddresses {
+            of: [
+                (session("a1b2c3d4"), Some(address.clone())),
+                (session("b1b2c3d4"), None),
+            ]
+            .into(),
+            not_read: [session("c1b2c3d4")].into(),
+            ..SessionAddresses::default()
+        };
+        for (id, expected) in [
+            ("a1b2c3d4", Ok(&address)),
+            ("b1b2c3d4", Err(Mailed::NoMailbox)),
+            ("c1b2c3d4", Err(Mailed::NotNow)),
+            ("d1b2c3d4", Err(Mailed::SessionEnded)),
+        ] {
+            assert_eq!(address_now(&kept, &session(id)), expected, "{id}");
         }
     }
 }

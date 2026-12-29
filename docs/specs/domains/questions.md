@@ -111,6 +111,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 
 - **Nothing that its agent does ends its question**, because it proves nothing.
   It ends when its agent has my answer, or when its agent is gone, also when the session stays.
+  An answer that nobody has by then is first sent to the session as mail, at once, and the question ends as answered.
+  When the session has ended too, nobody is left to have it: the question ends as one whose agent is gone, and [the log](#what-is-kept) has my answer.
   An agent that only ended its turn, or that I interrupted, is not gone, and one that was started again is another one, which asks again when it still wants to know.
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
@@ -126,11 +128,12 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
    From the moment it is sent, no other answer takes its place, and a command that waits is told that the question is open until the mail has arrived or failed.
    When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
    It may have arrived by then, so no other answer takes its place either.
-3. A free session has no mail, so my answer stays on the list until a command waits for it again.
+   A failure that lasts, such as a full mailbox, keeps the question open until the mail is through or the session has ended.
+3. A free session has no mail, so my answer stays on the list until a command waits for it again, or its agent is gone.
 
 - **It is twice the same answer**, and the ID of the question is in both, so its agent sees that.
   It comes twice when the command printed it and could not say so, because it was stopped just then or the daemon was away, and when a command waits while the mail is on its way.
-- A command that waits for one that is over and was answered is told the answer again.
+- A command that waits for one that is over and that I answered is told the answer, also when its agent was gone before it had it.
 - The command ends when its agent does: it would print the answer to nobody.
 - After a restart the 45 seconds begin anew.
 - A note does not wake an agent whose turn is over, so it has the answer in its next turn.

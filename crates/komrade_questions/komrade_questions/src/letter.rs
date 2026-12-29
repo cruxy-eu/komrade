@@ -72,6 +72,8 @@ pub enum Mailed {
     Sent,
     /// The session has no address, or takes no mail.
     NoMailbox,
+    /// The session is no more, so nobody is left to have it.
+    SessionEnded,
     /// It was not sent, or that is not known. The same letter may be sent later.
     NotNow,
 }

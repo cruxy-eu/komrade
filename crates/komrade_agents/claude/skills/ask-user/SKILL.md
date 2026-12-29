@@ -88,5 +88,6 @@ Own words may be a question to you: explain, and ask again.
 
 - **The command was stopped before the answer came**: `komrade ask --wait-for q-4k2m9x7a` waits again, by the ID or its beginning. Do not ask again.
   When you do nothing, the answer comes as mail.
+- **You were started again since you asked**: a question that was still open then is over. Ask it again when you still need the answer.
 - **It ended with exit code 1**: the text says why. When it says that nothing was asked, mend what it names and ask again.
 - **You went on without the answer**, and it comes after all: when it is another one than what you did, change it, or say why that is too late.
