@@ -33,5 +33,5 @@ pub use item::{Blocked, Closer, Decided, Item, ItemId, Standing};
 pub use order::Group;
 pub use state::{
     HotlineCommand, HotlineEvent, HotlineInput, HotlineState, HotlineView, Left, MailMessage,
-    NoText, RowView, SessionsMessage, Shown, Version,
+    NoText, NoTextYet, NotKnown, RowView, SessionsMessage, Shown, Version,
 };

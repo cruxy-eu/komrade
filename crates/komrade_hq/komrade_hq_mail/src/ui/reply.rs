@@ -1,14 +1,12 @@
 //! What I send to a message: the options of a question in its box, the field under the messages, and what I have for the
 //! other ones.
 
-use gpui::{
-    Div, Entity, FontWeight, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
-};
+use gpui::{Div, Entity, MouseButton, SharedString, Stateful, Window, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
 use komrade_hq_replies::Standing;
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::{kbd, once};
-use komrade_walkie_talkie_api::{Choice, Message};
+use komrade_hq_theme::bits::{answer, kbd, once};
+use komrade_walkie_talkie_api::{Advice, Choice, MailText, Message};
 
 use super::Run;
 use crate::answering::ReplyTo;
@@ -40,15 +38,19 @@ pub(super) fn options(
     let chosen = answers.and_then(|it| it.draft.option.as_ref());
     let chosen = chosen.map(|it| it.number);
     let can_choose = answers.is_some_and(|it| !it.draft.is_closed());
+    let advice = message.asks.as_ref().and_then(|it| it.advice.as_ref());
+    let (recommended, none) = match advice {
+        Some(Advice::Recommends { answer, why }) => (Some((*answer, why.as_str())), None),
+        Some(Advice::NoPreference { why }) => (None, Some(why.as_str())),
+        Some(Advice::Unknown) | None => (None, None),
+    };
+    let none = none.map(komrade_hq_shell::words::recommends_nothing);
     let option = |(option, number): (&Choice, usize)| {
         let is_chosen = chosen == Some(number);
-        // What comes under the answer later is another line of the column.
-        let says = div().flex_1().min_w_0().flex().flex_col().child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text)
-                .child(option.answer.as_str().to_owned()),
-        );
+        let leads_to = option.leads_to.as_ref().map(MailText::as_str);
+        let why = recommended.filter(|(answer, _)| *answer == number);
+        let why = why.map(|(_, why)| komrade_hq_shell::words::recommended(why));
+        let says = answer(option.answer.as_str(), leads_to, why, theme);
         let command = MailCommand::ChooseOptionOf {
             message: message.id.clone(),
             number,
@@ -85,6 +87,12 @@ pub(super) fn options(
         .flex_col()
         .gap(px(6.))
         .children(options.zip(1..).map(option))
+        .children(none.map(|says| {
+            div()
+                .text_size(theme.small_size)
+                .text_color(theme.muted)
+                .child(says)
+        }))
 }
 
 /// The field under the messages with its button, over it what it does, and under it why it was not sent. `reply` is what it

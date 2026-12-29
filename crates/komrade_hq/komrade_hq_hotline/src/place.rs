@@ -12,9 +12,19 @@ use crate::state::{Left, RowView, Version};
 pub(crate) struct Place {
     rows: Vec<RowView>,
     selected: Option<ItemId>,
+    chosen: Chosen,
     /// The escalations and the questions that I opened from their rows since I came in.
     opened: Vec<ItemId>,
     silence: Silence,
+}
+
+/// Who chose the row that I am at. One that nobody chose gives way to the first one while the rows are made anew: my mailbox
+/// and the sessions arrive one after the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Chosen {
+    #[default]
+    ByItself,
+    ByMe,
 }
 
 /// Whether everything on the list is over.
@@ -38,12 +48,20 @@ impl Place {
     pub(crate) fn anew(&mut self, mut rows: Vec<RowView>, waits: Waits) {
         rows.sort_by(order::compare);
         self.rows = rows;
+        if self.chosen == Chosen::ByItself {
+            self.selected = None;
+        }
         self.opened.clear();
         self.silence = match (self.rows.is_empty(), waits) {
             (true, Waits::Known) => Silence::Since { came: 0 },
             (true, Waits::NotKnown) | (false, _) => Silence::None,
         };
         self.stay_at_something();
+    }
+
+    /// I went away: the next time I begin at the first row.
+    pub(crate) fn leaves(&mut self) {
+        self.chosen = Chosen::ByItself;
     }
 
     /// Takes in what waits `now`, and leaves every row where it is.
@@ -87,11 +105,18 @@ impl Place {
         if self.rows.iter().any(|it| it.left.is_none()) {
             self.silence = Silence::None;
         }
+        // A session may wait for a permission, and nobody says so.
+        if self.silence == (Silence::Since { came: 0 }) && permissions == Waits::NotKnown {
+            self.silence = Silence::None;
+        }
         match &mut self.silence {
             Silence::Since { came: so_many } => *so_many = came.len(),
             Silence::None => self.joins(came),
         }
-        if self.silence == Silence::None && self.rows.iter().all(|it| it.left.is_some()) {
+        if self.silence == Silence::None
+            && permissions == Waits::Known
+            && self.rows.iter().all(|it| it.left.is_some())
+        {
             self.silence = Silence::Since { came: 0 };
         }
         self.stay_at_something();
@@ -147,6 +172,7 @@ impl Place {
         };
         if let Some(to) = to {
             self.selected = Some(to.item.id());
+            self.chosen = Chosen::ByMe;
         }
     }
 
@@ -154,7 +180,13 @@ impl Place {
         let mut open = self.rows.iter().filter(|it| it.left.is_none());
         if open.any(|it| it.item.id() == *id) {
             self.selected = Some(id.clone());
+            self.chosen = Chosen::ByMe;
         }
+    }
+
+    /// Whether a row waits still.
+    pub(crate) fn has_an_open_row(&self) -> bool {
+        self.rows.iter().any(|it| it.left.is_none())
     }
 
     pub(crate) fn opens(&mut self, id: ItemId) {

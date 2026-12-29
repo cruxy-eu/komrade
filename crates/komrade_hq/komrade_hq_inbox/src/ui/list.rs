@@ -109,7 +109,7 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                 view.text_color(bright).font_weight(FontWeight::MEDIUM)
             })
             .on_click(show(filter, run))
-            .child(name)
+            .child(div().min_w_0().truncate().child(name))
     };
     let number = |of: usize| {
         (of > 0).then(|| {
@@ -119,10 +119,14 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                 .child(of.to_string())
         })
     };
+    let inbox_view = view("show-inbox", "Inbox", Filter::Inbox)
+        .flex_none()
+        .children(number(inbox.need_me));
     let run_hotline = Rc::clone(run);
     // It is no view of the list, so it is never the one that is on.
     let hotline = div()
         .id("show-hotline")
+        .flex_none()
         .flex()
         .gap(px(5.))
         .cursor_pointer()
@@ -140,10 +144,20 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .pl(px(18.))
         .pr(px(10.))
         .text_color(theme.muted)
-        .child(view("show-all", "Workspaces", Filter::All))
-        .child(view("show-inbox", "Inbox", Filter::Inbox).children(number(inbox.need_me)))
-        .child(hotline)
-        .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).ml_auto())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                // In a narrow list this word gives way, and not the numbers or the button.
+                .child(view("show-all", "Workspaces", Filter::All).min_w_0())
+                .child(inbox_view)
+                .child(hotline),
+        )
+        .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).flex_none())
 }
 
 /// The last line of the list: what the time filter leaves out. Selecting it and pressing Enter, or clicking it,

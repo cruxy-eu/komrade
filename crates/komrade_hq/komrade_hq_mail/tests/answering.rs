@@ -4,10 +4,11 @@ mod common;
 
 use common::{Mail, mine, newest};
 use komrade_hq_mail::{
-    MailCommand, MailEvent, MailInput, Over, ReplyAt, ReplyIs, ReplyTo, ReplyView, Shown, fixtures,
+    ANSWERS_REST_FOR, MailCommand, MailEvent, MailInput, Over, ReplyAt, ReplyIs, ReplyTo,
+    ReplyView, Shown, fixtures,
 };
 use komrade_hq_replies::{ChosenOption, Outcome, RepliesInput, ReplyCommand, Standing};
-use komrade_hq_shell::Focus;
+use komrade_hq_shell::{Focus, Within};
 use komrade_kernel::{MessageId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     KeptMessage, Kind, ListedMessages, MailText, MyMail, Scope, Waiting,
@@ -866,4 +867,82 @@ fn a_safehouse_that_is_not_listed_is_said_and_what_i_am_at_stays() {
     let mut mail = at_the_question();
     assert_eq!(opens_at(&mut mail, 9, 9), [MailEvent::NotListed]);
     assert_eq!(mail.selected(), Some(common::id(813)));
+}
+
+/// My mailbox and the messages of the safehouse at 813, in which a second question waits for me.
+fn two_questions() -> (MyMail, ListedMessages) {
+    let mut mine = my_mail();
+    let mut listed = messages_of(813);
+    let is_it = |it: &&KeptMessage| it.message.as_ref().is_some_and(|it| it.id == message(ASKS));
+    let mut second = listed.messages.iter().find(is_it).unwrap().clone();
+    second.position = SECOND;
+    let sent_at = listed.messages.last().unwrap().message.as_ref().unwrap();
+    let sent_at = sent_at.sent_at + chrono::TimeDelta::seconds(1);
+    if let Some(it) = &mut second.message {
+        it.id = message(SECOND);
+        it.sent_at = sent_at;
+    }
+    listed.messages.push(second);
+    listed.newest = Some(SECOND);
+    let first = mine.waits.iter().find(|it| it.message == message(ASKS));
+    let waits = Waiting {
+        message: message(SECOND),
+        sent_at,
+        ..first.unwrap().clone()
+    };
+    mine.waits.push(waits);
+    (mine, listed)
+}
+
+const SECOND: u64 = 899;
+
+#[test]
+fn the_keys_answer_the_question_that_another_screen_opened_and_not_the_oldest_one() {
+    let (mine, listed) = two_questions();
+    let mut mail = Mail::with(mine);
+    mail.shows(Shown::Place);
+    opens_at(&mut mail, 813, SECOND);
+    brings(&mut mail, 813, listed);
+    mail.now += ANSWERS_REST_FOR;
+
+    let field = mail.open().field.as_ref().map(|it| it.message.clone());
+    assert_eq!(field, Some(message(SECOND)));
+    let chosen = press(&mut mail, "1");
+    let is_it = |it: &MailEvent| matches!(it, MailEvent::Reply(ReplyCommand::Choose { message: it, .. }) if *it == message(SECOND));
+    assert!(chosen.iter().any(is_it), "{chosen:?}");
+}
+
+#[test]
+fn the_second_of_rest_begins_once_the_question_is_there() {
+    let mut mail = Mail::with(my_mail());
+    mail.shows(Shown::Place);
+    opens_at(&mut mail, 813, ASKS);
+    mail.now += ANSWERS_REST_FOR * 5;
+    brings_the_messages(&mut mail, 813);
+
+    assert_eq!(press(&mut mail, "1"), []);
+    assert!(reply(&mail).draft.is_empty());
+    mail.now += ANSWERS_REST_FOR;
+    assert_ne!(press(&mut mail, "1"), []);
+}
+
+#[test]
+fn a_safehouse_that_the_list_is_not_about_is_opened_and_the_list_is_about_everything_then() {
+    let mut mail = Mail::with(common::mine(
+        &[
+            common::safehouse(1, common::API, 1),
+            common::safehouse(2, common::DOCS, 1),
+        ],
+        &[],
+    ));
+    let gmq = std::iter::once("gmq".parse().unwrap()).collect();
+    mail.takes(MailInput::ListWithin(Within::Projects(gmq)));
+
+    let events = opens_at(&mut mail, 1, 1);
+
+    let project = Some("kp".parse().unwrap());
+    let outside = MailEvent::WentOutside { project };
+    assert_eq!(events, [outside, MailEvent::PlaceAsked]);
+    mail.shows(Shown::Place);
+    assert_eq!(mail.selected(), Some(common::id(1)));
 }

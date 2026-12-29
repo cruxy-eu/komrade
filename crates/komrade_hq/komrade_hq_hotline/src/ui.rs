@@ -11,9 +11,9 @@ use gpui::{
     prelude::*, px,
 };
 use komrade_hq_shell::{Connection, Names, Timestamp};
-use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
+use komrade_hq_theme::bits::{HEAD_HEIGHT, answer, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
-use komrade_walkie_talkie_api::{Advice, Waiting};
+use komrade_walkie_talkie_api::{Advice, Choice, MailText, Waiting};
 
 use crate::item::{Closer, Decided, Item, ItemId};
 use crate::order::Group;
@@ -46,18 +46,16 @@ pub struct HotlinePane {
 impl HotlinePane {
     /// Scrolls as little as it takes to have the selected row in sight.
     pub fn show_the_selected(&self, view: &HotlineView) {
-        // The headings are children of the list as the rows are.
-        let mut child = 0;
-        let mut before = None;
-        for row in &view.rows {
-            if before.replace(row.group) != Some(row.group) {
-                child += 1;
-            }
-            if view.selected.as_ref() == Some(&row.item.id()) {
-                self.rows.scroll_to_item(child);
-                return;
-            }
-            child += 1;
+        let children = children(&view.rows);
+        let at = children.iter().position(|it| match it {
+            Child::Row(row) => view.selected.as_ref() == Some(&row.item.id()),
+            Child::Heading(..) => false,
+        });
+        match at {
+            // The first one has its heading over it.
+            Some(1) => self.rows.scroll_to_item(0),
+            Some(at) => self.rows.scroll_to_item(at),
+            None => {}
         }
     }
 
@@ -92,6 +90,9 @@ impl HotlinePane {
         let silence = view
             .came_since_the_silence
             .map(|came| silence(came, theme, run));
+        // A daemon that does not serve my mailbox says so over the list.
+        let not_known = view.not_known.filter(|_| view.not_served.is_none());
+        let not_known = not_known.map(words::not_known);
         let room = div()
             .id("hotline")
             .flex_1()
@@ -104,11 +105,10 @@ impl HotlinePane {
             .pb(px(30.))
             .children(rows(view, around, theme, run))
             .map(|it| match (is_empty, silence) {
-                // Nobody said yet what waits.
-                (true, None) => it.child(nothing("Asking what waits for you…", "", theme)),
                 (true, Some(silence)) => it.justify_center().child(silence),
-                (false, silence) => it.children(silence),
-            });
+                (_, silence) => it.children(silence),
+            })
+            .children(not_known.map(|(says, under)| nothing(says, under, theme)));
         div()
             .size_full()
             .flex()
@@ -135,20 +135,35 @@ fn head(before: Option<AnyElement>, waits: usize, theme: &Theme) -> Div {
         .children((waits > 0).then(|| div().text_color(theme.muted).child(waits.to_string())))
 }
 
-/// The rows, each group under its heading, which are children of one list.
-fn rows(view: &HotlineView, around: Around, theme: &Theme, run: &Run) -> Vec<AnyElement> {
+/// What the list has from top to bottom: each group under its heading.
+enum Child<'a> {
+    /// With how many rows are under it.
+    Heading(Group, usize),
+    Row(&'a RowView),
+}
+
+fn children(rows: &[RowView]) -> Vec<Child<'_>> {
     let mut before = None;
     let mut children = Vec::new();
-    for it in &view.rows {
+    for it in rows {
         if before.replace(it.group) != Some(it.group) {
-            let so_many = view.rows.iter().filter(|other| other.group == it.group);
-            children.push(heading(it.group, so_many.count(), theme).into_any_element());
+            let so_many = rows.iter().filter(|other| other.group == it.group);
+            children.push(Child::Heading(it.group, so_many.count()));
         }
-        let is_at = view.selected.as_ref() == Some(&it.item.id());
-        let row = row(it, is_at, &view.names, around.now, theme, run);
-        children.push(row.into_any_element());
+        children.push(Child::Row(it));
     }
     children
+}
+
+fn rows(view: &HotlineView, around: Around, theme: &Theme, run: &Run) -> Vec<AnyElement> {
+    let children = children(&view.rows).into_iter().map(|child| match child {
+        Child::Heading(group, so_many) => heading(group, so_many, theme).into_any_element(),
+        Child::Row(it) => {
+            let is_at = view.selected.as_ref() == Some(&it.item.id());
+            row(it, is_at, &view.names, around.now, theme, run).into_any_element()
+        }
+    });
+    children.collect()
 }
 
 fn heading(group: Group, so_many: usize, theme: &Theme) -> Div {
@@ -184,11 +199,7 @@ fn row(
         ItemId::Session(session) => format!("permission:{session}"),
     };
     let is_open = row.left.is_none();
-    let click = match row.item {
-        Item::Message(_) | Item::WentOn(_) => HotlineCommand::Open(id),
-        // The next key in its terminal may say yes, so a click only goes to the row.
-        Item::Permission(_) => HotlineCommand::Select(id),
-    };
+    let click = HotlineCommand::Open(id);
     let run = Rc::clone(run);
     let hover = theme.hover;
     let question = row.item.question();
@@ -218,7 +229,7 @@ fn row(
         .child(first_line(row, now, theme))
         .child(second_line(row, names, now, theme))
         .children(question.and_then(words::text).map(line))
-        .children(words::more(&row.item).map(|says| {
+        .children(words::more(row).map(|says| {
             line(says.to_owned())
                 .text_size(theme.small_size)
                 .text_color(theme.faint)
@@ -333,10 +344,11 @@ fn options(row: &RowView, question: &Waiting, theme: &Theme) -> Div {
             .text_color(theme.muted)
             .child(says)
     };
-    let option = |(option, number): (&komrade_walkie_talkie_api::Choice, usize)| {
+    let option = |(option, number): (&Choice, usize)| {
         let why = recommended.filter(|(answer, _)| *answer == number);
         let is_marked = why.is_some() || took == Some(number);
-        let leads_to = option.leads_to.as_ref();
+        let leads_to = option.leads_to.as_ref().map(MailText::as_str);
+        let why = why.map(|(_, why)| komrade_hq_shell::words::recommended(why));
         div()
             .flex()
             .items_start()
@@ -352,26 +364,7 @@ fn options(row: &RowView, question: &Waiting, theme: &Theme) -> Div {
                             .text_color(theme.accent_text)
                     }),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text)
-                            .child(option.answer.as_str().to_owned()),
-                    )
-                    .children(
-                        leads_to
-                            .map(|it| div().text_color(theme.muted).child(it.as_str().to_owned())),
-                    )
-                    .children(why.map(|(_, why)| {
-                        div()
-                            .text_color(theme.accent_text)
-                            .child(words::recommended(why))
-                    })),
-            )
+            .child(answer(option.answer.as_str(), leads_to, why, theme))
     };
     let nothing = words::recommends_nothing(asks.advice.as_ref());
     // What it went on with says enough.

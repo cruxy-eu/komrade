@@ -6,7 +6,7 @@ use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
 use komrade_hq_replies::{Drafts, ReplyCommand};
 use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
-use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
+use komrade_kernel::{Address, MessageId, ProjectName, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
     MyMail, MyMailChange, Newest, NewestChange, Scope, Waiting,
@@ -25,7 +25,7 @@ pub(crate) const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
 
 /// How long the keys that answer rest once another screen opened a safehouse. A quick run of keys down a list would
 /// otherwise answer a question that I did not read.
-const ANSWERS_REST_FOR: TimeDelta = TimeDelta::seconds(1);
+pub const ANSWERS_REST_FOR: TimeDelta = TimeDelta::seconds(1);
 
 /// What a list says over a daemon of before the mail.
 const NOT_SERVED: &str = "the daemon does not serve mail";
@@ -196,8 +196,12 @@ pub enum MailEvent {
     WaitsForMe(Vec<Waiting>),
     /// What waits for me is not known any more: the daemon that answers does not serve mail.
     WaitsNotKnown,
-    /// [`MailInput::OpenAt`] named a safehouse that is not listed.
+    /// The safehouse of [`MailInput::OpenAt`] is chosen: bring the place to the front.
+    PlaceAsked,
+    /// That one is not listed, so nothing changed.
     NotListed,
+    /// That one is out of what the list is about, so it is about everything now. `project` is of somebody in it.
+    WentOutside { project: Option<ProjectName> },
     /// I want to go to this workspace.
     WorkspaceAsked(WorkspaceAddress),
     /// I did this with a reply. The app holds what I have for each message, and hands it back as [`MailInput::Drafts`].
@@ -221,6 +225,32 @@ enum Asking {
     Tries {
         again_at: Timestamp,
     },
+}
+
+/// The message at which another screen opened a safehouse. I am at it there, unless I go to another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpenedAt {
+    safehouse: SafehouseId,
+    message: MessageId,
+    is: Arriving,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Arriving {
+    OnItsWay,
+    There,
+}
+
+/// What the list of the place is made of.
+fn listed_in_the_place<'a>(mine: Option<&'a MyMail>, within: &'a Within) -> Listed<'a> {
+    Listed {
+        safehouses: mine.map(|it| it.safehouses.as_slice()),
+        unreadable: mine.map_or(&[], |it| &it.unreadable),
+        // My mailbox does not say how many it leaves out.
+        older: Older::NotKnown,
+        mine,
+        within,
+    }
 }
 
 /// The mail of a workspace.
@@ -320,8 +350,8 @@ pub struct MailState {
     pub(crate) brings: Option<Brings>,
     /// How many were asked for in this window.
     pub(crate) brought: u64,
-    /// The message at which another screen opened its safehouse, until it is there.
-    opens_at: Option<(SafehouseId, MessageId)>,
+    /// The message at which another screen opened its safehouse, while that one is open.
+    opened_at: Option<OpenedAt>,
     /// Until when the keys that answer do nothing.
     rests_until: Option<Timestamp>,
     view: MailView,
@@ -352,7 +382,7 @@ impl MailState {
             answering: None,
             brings: None,
             brought: 0,
-            opens_at: None,
+            opened_at: None,
             rests_until: None,
             view: MailView::default(),
         }
@@ -377,7 +407,7 @@ impl MailState {
         let mut events = Vec::new();
         match input {
             MailInput::Command(MailCommand::ChooseOption { .. } | MailCommand::Send)
-                if self.rests_until.is_some_and(|it| now < it) => {}
+                if self.answers_rest(now) => {}
             MailInput::Command(command) => match self.answers(&command) {
                 Some(done) => events.extend(done),
                 None => events.extend(self.command(command, now)),
@@ -452,7 +482,7 @@ impl MailState {
         self.remember_what_waits();
         self.open_at_what_is_unread();
         events.extend(self.leaves_a_reply_that_is_over());
-        self.brings_what_it_opened_at();
+        self.brings_what_it_opened_at(now);
         self.go_on_to_what_came();
         events.extend(self.marks_what_i_look_at());
         self.view.open = self.open_view();
@@ -479,37 +509,77 @@ impl MailState {
         }
     }
 
+    /// Chooses `safehouse` in the place, which comes to the front then, and goes to `message` there.
     fn opens_at(
         &mut self,
         safehouse: SafehouseId,
         message: MessageId,
         now: Timestamp,
-    ) -> Option<MailEvent> {
-        let list = self.lists.get_mut(&Shown::Place);
-        let Some(list) = list.filter(|it| it.has(&safehouse)) else {
-            return Some(MailEvent::NotListed);
-        };
-        list.choose(&safehouse);
-        self.opens_at = Some((safehouse, message));
+    ) -> Vec<MailEvent> {
         self.rests_until = Some(now + ANSWERS_REST_FOR);
-        self.leaves_the_reply()
+        let mine = self.mine.as_ref();
+        let mut listed = mine.into_iter().flat_map(|it| &it.safehouses);
+        let Some(listed) = listed.find(|it| it.id == safehouse) else {
+            return vec![MailEvent::NotListed];
+        };
+        let mut events = Vec::new();
+        let list = self.lists.entry(Shown::Place);
+        let list = list.or_insert_with(|| List::new(&Shown::Place));
+        list.take(&listed_in_the_place(mine, &self.within));
+        if !list.has(&safehouse) {
+            self.within = Within::Everything;
+            list.take(&listed_in_the_place(mine, &self.within));
+            let project = listed.with.iter().find_map(Address::project).cloned();
+            events.push(MailEvent::WentOutside { project });
+        }
+        list.choose(&safehouse);
+        self.opened_at = Some(OpenedAt {
+            safehouse,
+            message,
+            is: Arriving::OnItsWay,
+        });
+        events.extend(self.leaves_the_reply());
+        events.push(MailEvent::PlaceAsked);
+        events
     }
 
-    fn brings_what_it_opened_at(&mut self) {
-        let opened = self.open_in_sight().cloned();
-        self.opens_at
-            .take_if(|(safehouse, _)| opened.as_ref() != Some(safehouse));
+    fn brings_what_it_opened_at(&mut self, now: Timestamp) {
+        // None is open while the place is not in front, as before it came there.
+        if let Some(open) = self.open_in_sight().cloned() {
+            self.opened_at.take_if(|it| it.safehouse != open);
+        }
         let is_there = |mail: &Self, id: &MessageId| mail.message(id).is_some();
-        let arrived = self.opens_at.as_ref();
-        if let Some((_, message)) = arrived.filter(|(_, it)| is_there(self, it)).cloned() {
-            self.opens_at = None;
-            self.brings_in_sight(message);
+        let on_its_way = self.opened_at.as_ref();
+        let on_its_way = on_its_way.filter(|it| it.is == Arriving::OnItsWay);
+        if let Some(message) = on_its_way.map(|it| it.message.clone()) {
+            if is_there(self, &message) {
+                if let Some(opened) = &mut self.opened_at {
+                    opened.is = Arriving::There;
+                }
+                // Nobody read it before it was there.
+                self.rests_until = Some(now + ANSWERS_REST_FOR);
+                self.brings_in_sight(message);
+            } else if self.reading_in_sight().is_some_and(Reading::has_all) {
+                self.opened_at = None;
+            }
         }
         // One of a safehouse that I left would come on the screen again when I am back.
         let brings = self.brings.as_ref();
         if brings.is_some_and(|it| !is_there(self, &it.message)) {
             self.brings = None;
         }
+    }
+
+    /// Whether the keys that answer do nothing: another screen opened a question that I cannot have read yet.
+    fn answers_rest(&self, now: Timestamp) -> bool {
+        let opened = self.opened_at.as_ref();
+        opened.is_some_and(|it| it.is == Arriving::OnItsWay)
+            || self.rests_until.is_some_and(|it| now < it)
+    }
+
+    /// The message at which another screen opened its safehouse.
+    pub(crate) fn opened_at(&self) -> Option<&MessageId> {
+        self.opened_at.as_ref().map(|it| &it.message)
     }
 
     pub(crate) fn mine(&self) -> Option<&MyMail> {
@@ -631,14 +701,7 @@ impl MailState {
         let of_workspace = self.workspace_in_sight();
         let of_workspace = of_workspace.and_then(|it| self.workspaces.get(it));
         let listed = match &shown {
-            Shown::Place => Listed {
-                safehouses: self.mine.as_ref().map(|it| it.safehouses.as_slice()),
-                unreadable: self.mine.as_ref().map_or(&[], |it| &it.unreadable),
-                // My mailbox does not say how many it leaves out.
-                older: Older::NotKnown,
-                mine: self.mine.as_ref(),
-                within: &self.within,
-            },
+            Shown::Place => listed_in_the_place(self.mine.as_ref(), &self.within),
             Shown::Workspace(_) => {
                 let listed = of_workspace.and_then(|it| it.listed.as_ref());
                 Listed {

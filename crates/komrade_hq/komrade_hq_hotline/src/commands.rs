@@ -42,7 +42,7 @@ pub const COMMANDS: &[Named<HotlineCommand, HotlineState>] = &[
         Group::Hotline,
         Kind::Often,
         HotlineCommand::GoToSession,
-        |it: &HotlineState| it.selected().is_some_and(|it| it.item.session().is_some()),
+        HotlineState::has_the_session,
     )
     .with_symbol(Symbol::Session)
     .with_keys("T", &["t"]),

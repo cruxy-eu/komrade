@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
+use komrade_hq_hotline::ItemId;
 use komrade_hq_hotline::ui::HotlinePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
@@ -430,6 +431,20 @@ impl HqWindow {
         this
     }
 
+    /// Whether the Hotline is in front, and the row that I am at there.
+    fn at_the_hotline(&self) -> (Screen, Option<ItemId>) {
+        let view = self.hq.view();
+        (view.front, view.hotline.selected.clone())
+    }
+
+    /// Scrolls to the row that I am at on the Hotline, when it is another one than `before` or I come in.
+    fn keep_the_question_in_sight(&self, before: &(Screen, Option<ItemId>)) {
+        let now = self.at_the_hotline();
+        if now.0 == Screen::Hotline && now != *before {
+            self.hotline.show_the_selected(self.hq.view().hotline);
+        }
+    }
+
     /// Keeps what is in front, which it does not wait for any more.
     fn closes(&mut self) {
         if let Some(left) = self.hq.closes() {
@@ -495,7 +510,9 @@ impl HqWindow {
         let is_in_sight = self.hq.is_in_sight(&input);
         // Of what a terminal says no pane gets another size, and it says much.
         let may_move_panes = !matches!(input, Input::Terminal(_));
+        let hotline = self.at_the_hotline();
         let effects = self.hq.handle(input, at);
+        self.keep_the_question_in_sight(&hotline);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
         // The lines above the one I am at came or went.
         if let Some(palette) = self.hq.view().palette
@@ -585,12 +602,10 @@ impl HqWindow {
         let before = self.inbox.before_a_command(self.hq.view().inbox);
         let open = |hq: &Hq| hq.view().mail.open.as_ref().map(|it| it.id.clone());
         let was_open = open(&self.hq);
-        let was_at = self.hq.view().hotline.selected.clone();
+        let hotline = self.at_the_hotline();
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
-        if self.hq.view().hotline.selected != was_at {
-            self.hotline.show_the_selected(self.hq.view().hotline);
-        }
+        self.keep_the_question_in_sight(&hotline);
         if open(&self.hq) != was_open {
             self.mail.show_the_selected(self.hq.view().mail);
         }

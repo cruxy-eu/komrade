@@ -140,6 +140,15 @@ pub enum Attention {
     Behind,
 }
 
+/// How I come to a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goes {
+    /// The one that was in front is behind it then.
+    On,
+    /// To the one behind the one in front.
+    Back,
+}
+
 /// Who moved the selection to a row. Only what I select myself is opened, and opening a change reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedBy {
@@ -1191,11 +1200,15 @@ impl Shell {
     }
 
     fn leaves_the_place(&mut self) -> Vec<ShellEffect> {
-        let under = self.came_from.last().copied();
-        self.show(under.unwrap_or_default())
+        let under = self.came_from.pop();
+        self.brings_to_the_front(under.unwrap_or_default(), Goes::Back)
     }
 
     fn show(&mut self, screen: Screen) -> Vec<ShellEffect> {
+        self.brings_to_the_front(screen, Goes::On)
+    }
+
+    fn brings_to_the_front(&mut self, screen: Screen, goes: Goes) -> Vec<ShellEffect> {
         let before = self.area();
         if screen == self.front {
             if screen.is_a_place() && before == Area::List {
@@ -1208,9 +1221,11 @@ impl Shell {
         if screen.is_a_place() {
             // A session that I started before does not take the keys from the place.
             self.tabs.stay_here();
-            match self.came_from.iter().position(|it| *it == screen) {
-                Some(at) => self.came_from.truncate(at),
-                None => self.came_from.push(from),
+            // Each is behind the one in front once at most, so going back comes to an end.
+            self.came_from.retain(|it| *it != screen);
+            match goes {
+                Goes::On => self.came_from.push(from),
+                Goes::Back => {}
             }
             if !from.is_a_place() {
                 self.before_the_place = before;
@@ -1495,8 +1510,8 @@ impl Shell {
     /// while the keys are in the window.
     pub fn left_by(&self, key: &str) -> Option<ShellCommand> {
         let is_a_command = matches!(self.focus, Focus::Commands | Focus::Tab);
-        let under = *self.came_from.last()?;
-        (key == "escape" && is_a_command).then_some(ShellCommand::Show(under))
+        let is_in_a_place = !self.came_from.is_empty();
+        (key == "escape" && is_a_command && is_in_a_place).then_some(ShellCommand::LeavePlace)
     }
 
     /// The command that `key` runs that no feature has: in the list of every key and in the one of the factories, the

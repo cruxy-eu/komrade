@@ -4,7 +4,7 @@ use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_hotline::{
     Closer, Decided, Group, HotlineCommand, HotlineEvent, HotlineInput, HotlineState, Item, ItemId,
-    Left, NoText, RowView, Shown, Standing, Version, fixtures,
+    Left, NoText, NoTextYet, NotKnown, RowView, Shown, Standing, Version, fixtures,
 };
 use komrade_hq_shell::{Focus, SESSIONS_HOLD_FOR, SessionName, Timestamp};
 use komrade_kernel::{MessageId, SessionId};
@@ -560,11 +560,7 @@ fn nothing_can_be_done_with_a_row_that_is_over_and_the_keys_pass_it() {
     goes(&mut hotline, 2, 2);
 
     let over = ItemId::Message(message(2));
-    assert_eq!(
-        does(&mut hotline, HotlineCommand::Open(over.clone())),
-        [opens(1)]
-    );
-    does(&mut hotline, HotlineCommand::Select(over));
+    assert_eq!(does(&mut hotline, HotlineCommand::Open(over)), [opens(1)]);
     assert_eq!(selected(&hotline), Some(ItemId::Message(message(1))));
     does(&mut hotline, HotlineCommand::Next);
     assert_eq!(selected(&hotline), Some(ItemId::Message(message(3))));
@@ -621,6 +617,8 @@ fn an_escalation_that_i_opened_says_that_i_read_it_and_another_one_does_not() {
     let waits = ItemId::Message(message(3));
 
     assert_eq!(does(&mut hotline, HotlineCommand::Open(first)), [opens(1)]);
+    takes(&mut hotline, HotlineInput::Place(Shown::BehindAnotherPlace));
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
     assert_eq!(does(&mut hotline, HotlineCommand::Open(waits)), [opens(3)]);
     takes(&mut hotline, HotlineInput::Place(Shown::BehindAnotherPlace));
     for (number, revision) in [(1, 2), (2, 3), (3, 4)] {
@@ -668,8 +666,14 @@ fn nothing_is_silent_while_nobody_said_what_waits() {
     assert_eq!(hotline.view().came_since_the_silence, None);
     assert_eq!(does(&mut hotline, HotlineCommand::OpenSelected), []);
 
+    assert_eq!(hotline.view().not_known, Some(NotKnown::Mail));
+
     takes(&mut hotline, mine(Vec::new(), Vec::new()));
+    assert_eq!(hotline.view().came_since_the_silence, None);
+    assert_eq!(hotline.view().not_known, Some(NotKnown::Sessions));
+    takes(&mut hotline, sessions(Vec::new()));
     assert_eq!(hotline.view().came_since_the_silence, Some(0));
+    assert_eq!(hotline.view().not_known, None);
 
     takes(&mut hotline, HotlineInput::MailNotServed);
     assert_eq!(hotline.view().came_since_the_silence, None);
@@ -696,7 +700,7 @@ fn a_permission_is_not_opened_and_only_t_goes_to_its_terminal() {
 }
 
 #[test]
-fn t_goes_to_the_session_of_a_question_in_its_workspace_and_nowhere_when_that_is_gone() {
+fn t_goes_to_the_session_of_a_question_in_its_workspace_and_says_when_that_is_gone() {
     let workspace = "gadgets/api".parse().unwrap();
     let asks = Session {
         place: Place::Workspace { workspace },
@@ -711,7 +715,16 @@ fn t_goes_to_the_session_of_a_question_in_its_workspace_and_nowhere_when_that_is
     };
     assert_eq!(does(&mut hotline, HotlineCommand::GoToSession), [there]);
     does(&mut hotline, HotlineCommand::Next);
-    assert_eq!(does(&mut hotline, HotlineCommand::GoToSession), []);
+    assert_eq!(
+        does(&mut hotline, HotlineCommand::GoToSession),
+        [HotlineEvent::SessionIsGone]
+    );
+    let offers = hotline.commands().into_iter().map(|it| it.command);
+    assert!(
+        !offers
+            .into_iter()
+            .any(|it| it == HotlineCommand::GoToSession)
+    );
 }
 
 #[test]
@@ -743,6 +756,46 @@ fn a_session_goes_on_waiting_for_ten_seconds_after_its_stream_ended() {
     assert_eq!(let_go, [HotlineEvent::Waits(0)]);
     assert_eq!(left(&hotline), [Some(Left::NotKnown)]);
     assert_eq!(hotline.wakes_at(), None);
+    assert_eq!(hotline.view().came_since_the_silence, None);
+    assert_eq!(hotline.view().not_known, Some(NotKnown::Sessions));
+}
+
+#[test]
+fn the_place_opens_at_its_first_row_whatever_came_first_and_each_time_that_i_come_in() {
+    let mut hotline = HotlineState::default();
+    let blocked = session(API, asks_for(BlockedOn::Permission));
+    takes(&mut hotline, sessions(vec![blocked]));
+    takes(
+        &mut hotline,
+        mine(vec![question(1, DOCS), question(2, DOCS)], Vec::new()),
+    );
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    let first = Some(ItemId::Message(message(1)));
+    assert_eq!(selected(&hotline), first);
+
+    does(&mut hotline, HotlineCommand::Next);
+    takes(&mut hotline, HotlineInput::Place(Shown::BehindAnotherPlace));
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    assert_eq!(selected(&hotline), Some(ItemId::Message(message(2))));
+    takes(&mut hotline, HotlineInput::Place(Shown::Away));
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    assert_eq!(selected(&hotline), first);
+}
+
+#[test]
+fn an_escalation_whose_safehouse_did_not_open_is_not_one_that_i_read() {
+    let escalation = Waiting {
+        kind: Kind::Escalation,
+        ..question(1, API)
+    };
+    let mut hotline = in_the_place(vec![escalation, question(2, API)]);
+    let id = ItemId::Message(message(1));
+    assert_eq!(does(&mut hotline, HotlineCommand::Open(id)), [opens(1)]);
+
+    goes(&mut hotline, 2, 1);
+    takes(&mut hotline, HotlineInput::Place(Shown::BehindAnotherPlace));
+
+    assert!(left(&hotline).contains(&Some(Left::WaitsNoMore)));
 }
 
 /// What the daemon lists of the safehouse of `with_text(number, body)`.
@@ -811,8 +864,26 @@ fn a_text_that_my_mailbox_left_out_is_asked_for_once_i_am_there_one_at_a_time() 
     assert_eq!(texts(&hotline)[0], ("0123456789".to_owned(), None));
 
     // The daemon does not have it.
+    assert_eq!(hotline.view().rows[1].lacks, Some(NoTextYet::OnItsWay));
     assert_eq!(takes(&mut hotline, answers(2, Err(NoText::Never))), []);
     assert_eq!(hotline.wakes_at(), None);
+    assert_eq!(hotline.view().rows[1].lacks, Some(NoTextYet::NobodyHasIt));
+}
+
+#[test]
+fn a_text_that_nobody_answers_for_holds_up_no_other_one() {
+    let waits = vec![with_text(1, ""), with_text(2, "")];
+    let mut hotline = hotline(waits, Vec::new());
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+
+    let next = takes(&mut hotline, answers(1, Err(NoText::NotNow)));
+    assert_eq!(next, [asks_for_the_text(2)]);
+    let found = takes(&mut hotline, answers(2, Ok(listed(2, "0123456789"))));
+    assert_eq!(found, [], "the first one rests");
+
+    let again = hotline.wakes_at().expect("it asks again");
+    let asks = hotline.handle(HotlineInput::TimePassed, again);
+    assert_eq!(asks, [asks_for_the_text(1)]);
 }
 
 #[test]

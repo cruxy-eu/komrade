@@ -49,6 +49,27 @@ pub fn kbd(cap: &str, theme: &Theme) -> Div {
         .child(cap.to_owned())
 }
 
+/// An answer that a question offers, next to its number: what it `says`, what it `leads_to`, and that it is `recommended`,
+/// in the words of its agent.
+pub fn answer(
+    says: &str,
+    leads_to: Option<&str>,
+    recommended: Option<String>,
+    theme: &Theme,
+) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .child(says.to_owned()),
+        )
+        .children(leads_to.map(|it| div().text_color(theme.muted).child(it.to_owned())))
+        .children(recommended.map(|it| div().text_color(theme.accent_text).child(it)))
+}
+
 /// The letter that marks what has a name: a project, or a factory.
 pub fn letter_mark(letter: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
