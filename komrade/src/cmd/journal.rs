@@ -17,10 +17,10 @@ use komrade_machine::prelude;
 use serde::Serialize;
 
 use self::following::{Following, Line, Notice};
-use super::CmdError;
-use super::asking::{Asks, as_who_asks};
-use super::live::{Lost, Pauses, Stopped, TextOrJson};
-use super::local_daemon::{ControlPlane, SocketArgs};
+use crate::cmd::CmdError;
+use crate::live::{Lost, Pauses, Stopped, TextOrJson};
+use crate::local_daemon::asking::{Asks, as_who_asks};
+use crate::local_daemon::{ControlPlane, SocketArgs};
 
 pub use settings::journal_config;
 
@@ -422,7 +422,7 @@ mod tests {
     use tokio::net::UnixListener;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, Paper, at, soon};
+    use crate::local_daemon::tests::{OlderDaemon, Paper, at, soon};
 
     const OF_AN_AGENT: &str = "of-an-agent";
 

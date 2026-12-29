@@ -7,7 +7,7 @@ use komrade_control_client::SendError;
 use komrade_picker::{Answer, Request};
 use komrade_sessions_client::{ReadTerminal, TerminalName};
 
-use crate::cmd::local_daemon::ControlPlane;
+use crate::local_daemon::ControlPlane;
 
 /// Sends `request`, and waits for its answer.
 pub async fn carry_out(daemon: &ControlPlane, request: Request) -> Answer {

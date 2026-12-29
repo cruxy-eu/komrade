@@ -1,3 +1,8 @@
+mod fleet;
+mod mail;
+mod review;
+mod workspaces;
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,14 +27,13 @@ use komrade_workspaces_git::GitCheckouts;
 use tokio::sync::mpsc;
 
 use crate::cmd::CmdError;
-use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
-use crate::cmd::global::{GlobalArgs, current_repo};
+use crate::cmd::daemon::fleet::{FALLBACK_MACHINE, FleetParts};
+use crate::cmd::daemon::mail::MailParts;
+use crate::cmd::daemon::workspaces::WorkspacesParts;
 use crate::cmd::journal::journal_config;
-use crate::cmd::mail::MailParts;
-use crate::cmd::review;
-use crate::cmd::service::UserServices;
-use crate::cmd::workspaces::WorkspacesParts;
+use crate::global::{GlobalArgs, current_repo};
 use crate::runtime::Machine;
+use crate::service::UserServices;
 use crate::shell::quoted;
 
 /// Arguments for the daemon command.

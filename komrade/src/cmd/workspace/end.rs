@@ -11,8 +11,8 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::{Begun, Held, NOT_ANSWERED, ask_in_popup};
+use crate::cmd::stop::ask::{Begun, Held, NOT_ANSWERED, ask_in_popup};
+use crate::local_daemon::ControlPlane;
 use crate::prompt::Agree;
 
 /// That the directory of a workspace which ended stays, and why.
@@ -333,10 +333,10 @@ mod tests {
     use komrade_workspaces_client::{NestedRepository, UnfinishedEnd, Unknown, WorkToLose};
 
     use super::*;
-    use crate::cmd::here::Here;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
-    use crate::cmd::workspace_list::tests::workspace;
+    use crate::cmd::workspace::list::tests::workspace;
+    use crate::here::Here;
+    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[test]
     fn a_directory_that_stays_is_named_with_what_is_in_it() {

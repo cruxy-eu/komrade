@@ -1,5 +1,5 @@
 use crate::cmd::CmdError;
-use crate::cmd::global::{GlobalArgs, current_repo};
+use crate::global::{GlobalArgs, current_repo};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_machine::{InitOpts, init_config};

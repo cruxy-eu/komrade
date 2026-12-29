@@ -22,8 +22,8 @@ use serde::Serialize;
 
 use super::{Radio, RadioArgs, line_width, messages, to_read};
 use crate::cmd::CmdError;
-use crate::cmd::asking::Asks;
-use crate::cmd::live::{Lost, Pauses, Stopped, TextOrJson};
+use crate::live::{Lost, Pauses, Stopped, TextOrJson};
+use crate::local_daemon::asking::Asks;
 
 /// How many messages are asked for at once.
 const AT_ONCE: usize = 100;
@@ -398,9 +398,9 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{Paper, at, soon};
     use crate::cmd::radio::Tried;
     use crate::cmd::radio::tests::{both_at, mail_at};
+    use crate::local_daemon::tests::{Paper, at, soon};
 
     fn on<W>(to: W, output: TextOrJson) -> Printed<W> {
         Printed {

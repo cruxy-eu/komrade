@@ -1,13 +1,17 @@
+pub(super) mod ask;
+
 use crate::cmd::CmdError;
-use crate::cmd::end_session::{self, WhenWorkIsLost, end_with_worktree};
-use crate::cmd::end_workspace::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
-use crate::cmd::here::Here;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::short_id;
+use crate::cmd::session::end_with_worktree::{self, WhenWorkIsLost, end_with_worktree};
+use crate::cmd::session::named::short_id;
+use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::here::Here;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_session::Seat;
 use komrade_sessions_client::{EndSession, Place, Session};
+
+pub use ask::{StopAskArgs, stop_ask};
 
 /// Arguments for the stop command.
 #[derive(Args)]
@@ -91,12 +95,12 @@ async fn stop_as(
         };
         let caller = Some(here.of_sessions()?);
         match end_with_worktree(daemon, seat, &session, caller, when).await? {
-            end_session::Outcome::Ended => stopped_as(&session.terminal),
-            end_session::Outcome::WorktreeStays { reason } => {
+            end_with_worktree::Outcome::Ended => stopped_as(&session.terminal),
+            end_with_worktree::Outcome::WorktreeStays { reason } => {
                 stopped_as(&session.terminal);
                 println!("Its worktree stays: {reason}");
             }
-            end_session::Outcome::Spared => spared(),
+            end_with_worktree::Outcome::Spared => spared(),
         }
         return Ok(());
     }
@@ -139,8 +143,8 @@ mod tests {
     use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::fake::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::tests::soon;
 
     #[test]
     fn when_the_workspace_is_not_known_the_way_to_end_the_session_alone_is_named() {

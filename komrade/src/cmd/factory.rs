@@ -9,9 +9,9 @@ use komrade_fleet_client::{
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::machine::answer;
 use crate::cmd::project;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// Arguments for `komrade factory add`.
 #[derive(Args)]
