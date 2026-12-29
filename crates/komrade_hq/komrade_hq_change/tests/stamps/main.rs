@@ -6,7 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::fixtures::{self, Desk};
-use komrade_hq_change::ring::{Opens, RingInput, Spot, Way};
+use komrade_hq_change::ring::{Opens, RingInput, Way, WindowPoint};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
     CodePoint, DiffScope, DiffStyle, FilesView, NotWritten, Press, RingOn, Side, Subject, Write,
@@ -1073,15 +1073,15 @@ fn opens(hq: &mut Desktop, on: RingOn) {
     let opens = Opens {
         key: 1,
         pressed: spot(0, 0),
-        window: Spot::new(1440, 860),
+        window: WindowPoint::new(1440, 860),
         longest_word: 70,
     };
     assert_eq!(hq.run(ChangeCommand::OpenRing { on, opens }), []);
 }
 
 /// So far to the right and down from where the ring was opened.
-fn spot(x: i32, y: i32) -> Spot {
-    Spot::new(700 + x, 400 + y)
+fn spot(x: i32, y: i32) -> WindowPoint {
+    WindowPoint::new(700 + x, 400 + y)
 }
 
 fn lets_go(hq: &mut Desktop, x: i32, y: i32) -> Vec<ChangeEvent> {
@@ -1198,7 +1198,7 @@ fn the_ring_keeps_the_words_that_i_was_writing() {
     let opens = Opens {
         key: 1,
         pressed: spot(0, 0),
-        window: Spot::new(1440, 860),
+        window: WindowPoint::new(1440, 860),
         longest_word: 70,
     };
     let events = hq.run(ChangeCommand::OpenRing { on, opens });
