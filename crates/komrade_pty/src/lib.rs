@@ -1,3 +1,9 @@
+//! A terminal runtime as a contract: [`PtyBackend`] starts sessions and finds them by name, [`Pty`] is the handle of
+//! one, and [`PtyStream`] is one that is attached to as bytes. `komrade_tmux` fills it, and `MockPtyBackend` in tests.
+//!
+//! Every call blocks until the runtime answered. The async `Client` of `komrade_machine` calls it directly, so whoever
+//! awaits that does it on a thread that may block, as the daemon does.
+
 mod name;
 mod stream;
 

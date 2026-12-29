@@ -1015,10 +1015,11 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
   The image has two pixels for each point, as on a Retina display.
 - **It shows the state it is asked for.**
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
-  `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
-  `--creating unanswered`, `--creating text-unanswered` and `--creating session-not-started`, with `--fixtures`, say what comes of creating a workspace in the dialog.
-  `--factories` opens the list of the factories.
-  Over a daemon, it waits two seconds for the inbox first.
+  Every other option is in `Args` of `komrade_hq/src/main.rs`, with its values: what the fixtures hold, what the terminals show, what is open, and what a daemon would have answered.
+- **Without `--fixtures` it is drawn over my own daemon**, and does there what a window does.
+  It waits two seconds for the inbox first.
+  It attaches to the session in front, which gets the size that it has in the image, and `--keys` acts on my real workspaces and sessions.
+  So a script or an agent always gives `--fixtures`.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
 
 ## Selection

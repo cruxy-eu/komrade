@@ -1,3 +1,9 @@
+//! `komrade-dev`: the daemon over seeded parts in memory, for working on komrade without a worktree, a forge or tmux.
+//!
+//! It touches nothing that komrade keeps, and forgets everything when it stops. A command reaches it with
+//! `KOMRADE_SOCKET`, because its socket is its own, `komrade-dev.sock`.
+//! Its HTTP address is by default the one of the real daemon, so next to one that runs it needs `--listen`.
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;

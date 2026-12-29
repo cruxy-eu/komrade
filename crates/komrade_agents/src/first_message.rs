@@ -30,7 +30,8 @@ pub fn first_message(input: &str, item: Option<ForgeItem>) -> Option<String> {
         .then(|| input.to_owned())
 }
 
-/// The text of a pull request or an issue, as it was read on its forge.
+/// The text of a pull request or an issue, as it was read on its forge. It has no `Debug`, so that no log and no failed
+/// test repeats what others wrote.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ItemText<'a> {
     pub kind: ItemKind,

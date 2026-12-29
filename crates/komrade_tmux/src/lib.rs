@@ -1,4 +1,11 @@
-//! Tmux integration for komrade.
+//! tmux behind the contract of `komrade_pty`: with [`TmuxPtyBackend`] each session is one on my default tmux server.
+//!
+//! - Every command is made by a [`client::Backend`], which drops the variables that make a command one of an agent. The
+//!   first command starts the server, which hands its environment to every shell from then on.
+//! - A session that is listed is named by the ID that tmux gives it, `$3:`. In a name, tmux reads a `.`, a `:` or a `$`
+//!   as something else.
+//! - What draws a [`TmuxStream`] is a client of tmux too, and no window of mine: `pty::clients` tells them apart.
+//! - No test talks to my server: it has a mock, or a server of its own, [`client::RawBackend::on_socket`].
 
 pub mod config;
 pub use crate::config::TmuxConfig;

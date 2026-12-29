@@ -1,3 +1,10 @@
+//! Git behind a contract, and the one crate that knows gitoxide.
+//!
+//! - [`GitBackend`] is opened in a repository of mine, and [`GitoxideBackend`] fills it.
+//! - [`GitClone`] is a bare clone that komrade keeps for itself. It starts no `git` command.
+//! - The module [`command`] runs the `git` program.
+//! - [`HeadWatch`] and [`IndexWatch`] say when git wrote something. Neither has a timer or watches a working tree.
+
 mod around;
 mod branches;
 mod clone;
@@ -160,6 +167,8 @@ pub trait GitBackend: Debug {
 
     fn has_uncommitted_changes(&self, worktree_path: &Path) -> Result<bool, GitError>;
 
+    /// Whether the branch is ahead of the one it follows. One that follows none passes, whatever it holds: before a
+    /// worktree goes, ask [`command::unsaved_work`].
     fn has_unpushed_commits(&self, worktree_path: &Path) -> Result<bool, GitError>;
 
     fn remove_worktree(&self, worktree_path: &Path, force: bool) -> Result<(), GitError>;
