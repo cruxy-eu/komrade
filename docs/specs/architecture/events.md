@@ -313,7 +313,7 @@ The bus forgets: an event that nobody routes is gone.
 The [journal](../domains/journal.md) is where what happened is kept.
 
 - **The host says which entry an event becomes.**
-  The same `match` that routes events between features maps each one to an entry of the journal, or to none.
+  A second `match`, next to the one that routes events between features and as exhaustive, maps each one to an entry of the journal, or to none.
 - **A feature never names the journal**, and the journal states nothing about itself.
 - **A trigger of a Komrade is a filter on the journal**, such as "a pull request opened in `platform`".
 - **The journal is no event sourcing.**

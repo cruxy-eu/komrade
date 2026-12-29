@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "The komrade daemon: adapters and serving"
 
+# The modules that say which event becomes which entry, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["event", "journal"]
+
 [dependencies]
 komrade_agents.workspace = true
 # The store of the sessions, by its type: the binary opens it.
@@ -30,6 +34,9 @@ komrade_events.workspace = true
 komrade_fleet.workspace = true
 komrade_fleet_api.workspace = true
 komrade_fleet_server.workspace = true
+komrade_journal.workspace = true
+komrade_journal_api.workspace = true
+komrade_journal_server.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_inbox.workspace = true
@@ -75,6 +82,7 @@ komrade_workspaces_git.workspace = true
 # The git backend in memory, for the branches a clone reads.
 komrade_git = { workspace = true, features = ["test-support"] }
 komrade_control_client.workspace = true
+komrade_journal_client.workspace = true
 # Sessions as tmux sessions in memory, for opening one.
 komrade_pty = { workspace = true, features = ["test-support"] }
 komrade_review_client.workspace = true

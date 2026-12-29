@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use komrade_archive_sqlite::SqliteArchive;
-use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{CheckoutReporter, Control, FeatureEvent};
 use komrade_events::MemoryBus;
 use komrade_git::GitoxideBackend;
@@ -161,7 +160,8 @@ pub async fn control(
         archive,
         keep_marks,
     };
-    Control::with_review(ControlServerConfiguration::default(), sources, bus)
+    Control::default()
+        .with_review(sources, bus)
         .await
         .or_raise(|| CmdError::failed("Failed to mount review"))
 }
