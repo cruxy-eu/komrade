@@ -157,34 +157,41 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 
 #### What is assumed of the stamps
 
-Tom chose on 2026-12-29 the [nine stamps](domains/reviewing.md#stamps) with their letters, the thin ring, and that a stamp is on exactly the selection, or otherwise on the line I clicked.
+What Tom decided about stamps is [settled](#by-tom-on-2026-12-29).
 These parts of it he did not decide.
 komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
 
 | Assumed | Spec |
 |---|---|
+| The letters `O`, `R`, `W` and `K`. He named the others, but for `P`. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| Prove it is taken with `P` alone, and has no way on the ring. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | The sentence that the agent reads for each stamp but Test. Prove it asks for evidence, and changes nothing. | [Stamps](domains/reviewing.md#stamps) |
-| Delete reads Put back on lines that the change took out. | [Stamps](domains/reviewing.md#stamps) |
+| A place has one stamp at most that was not sent. | [Stamps](domains/reviewing.md#stamps) |
+| One word on Rename is the name I want. | [Stamps](domains/reviewing.md#stamps) |
+| Delete reads Put back when every line it is on was taken out. On old and new lines at once it is about those that are there now. | [Stamps](domains/reviewing.md#stamps) |
 | Delete resolves itself once its code is gone, and Keep with the stamps it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
 | A stamp on a name goes along to the new name. When its place is not clear, it is outdated and goes to no other word. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
-| The stamps go to the workspace, as one question. | [Sending stamps](domains/reviewing.md#sending-stamps) |
-| A click on a line is enough for the letters to be the stamps', without the ring. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| The stamps go to the workspace, as one question, and code is shown short in it. | [Sending stamps](domains/reviewing.md#sending-stamps) |
+| Keep by itself is not sent. | [Sending stamps](domains/reviewing.md#sending-stamps) |
+| When the letters are the stamps': with a marked line, a selection or the ring. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | How the marked line looks and what ends it. No key moves it, and a click on a stamp chooses that stamp. | [The marked line](domains/hq.md#the-marked-line) |
 | The selection or the mark stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
-| A stamp is on one file. The ring on the row of a hunk or the head of a file is about all of it. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
-| `U` and `⌫` resolve a stamp that was answered. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| A stamp is on one file. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
+| `U` and `⌫` resolve a stamp that was sent. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
-| In the list of stamps a stamp is changed through the ring, and not by its letter. The card and the tree say how many were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
-| A stamp that I name while I speak is proposed, and never set by itself. | [Voice](domains/hq.md#voice) |
+| In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
+| What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
 
 #### How an agent answers a stamp
 
+Tom decided that stamps are answered one by one, and not how.
 One message holds many stamps, and each wants an answer of its own under its code.
 Reading that out of one text goes wrong as soon as an agent words it another way.
 
 **Recommendation: a command for agents that answers one stamp by its number**: done, not done and why, or a text.
 It is the operation `reply` with a result, asked by the session that got the stamps.
-The question of the Walkie Talkie closes once every stamp that waits has its answer.
+The question of the Walkie Talkie closes once every comment that asks for something has its answer, by the event [`CommentsAnswered`](architecture/events.md#the-events-of-review).
+Until this is answered an agent answers by number in one text, which closes the question, and the stamps stay Sent.
 
 It makes agents write into the [review log](domains/reviewing.md#review-log), which is one root that is saved whole.
 One answer for each stamp is few enough for that.
@@ -473,6 +480,16 @@ These were decided over [the page of the two screens](hotline-and-briefing.html)
 | What waits for my answer has two screens: the Hotline is a list for quick decisions, and the Briefing shows one question at a time. | Tom named both. | [The Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing) |
 | `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | Tom approved it with the page. | [Reaching them](domains/hq.md#reaching-them) |
 | A question to me that is hard to answer goes back to its asker once, before I see it. | Tom approved it with the page. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
+
+These are about stamps, and what Tom did not decide of them is [assumed](#what-is-assumed-of-the-stamps).
+
+| Decision | Reason | Spec |
+|---|---|---|
+| A stamp is a comment of my draft. Stamps are gathered, sent together with `⇧T`, and answered one by one. | Tom said that this is right. | [Stamps](domains/reviewing.md#stamps) |
+| `D` is Delete, `M` Move, `B` Bad, `T` Test, `U` Undo and `V` Voice. | Tom named them: a key says what it does. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| Test asks whether this is tested, and for tests when they are needed. Prove it stays next to it. | Tom: "Is this tested? Write tests for it if needed", and "prove it is nice too". | [Stamps](domains/reviewing.md#stamps) |
+| With something selected a stamp is on the selection, and otherwise on the line I click. | Tom: "stamping a line is just when you click a line. if you selected something then you annotate a selection". | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
+| The ring is one thin band with icons and keys, and the word is there only for the chosen one. The right button opens it, and `Z` does not. | Tom chose it from three looks. | [The ring](domains/hq.md#the-ring) |
 
 ### By Tom, on 2026-12-28
 

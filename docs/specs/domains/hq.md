@@ -1172,7 +1172,8 @@ While a line is marked or code is selected, `W` is [Why?](#the-keys-of-the-stamp
 A [stamp](reviewing.md#stamps) says one of nine things about code with one key.
 This section is how I set one in [Changes](#changes); what each says, and what the agent gets, is in [reviewing](reviewing.md#sending-stamps).
 
-Tom chose the look of the ring and the keys on 2026-12-29.
+Tom chose the look of the ring on 2026-12-29, and named the letters `D`, `M`, `B`, `T`, `U` and `V`.
+*Assumed*: `O`, `R`, `W`, `K` and `P`, which follow the same rule: a key says what it does.
 The sizes and the times are those of the page he chose it from.
 
 ### What a stamp is on
@@ -1181,7 +1182,7 @@ The sizes and the times are those of the page he chose it from.
   A double click selects a word, and a name with `_` in it is one word.
 - **Otherwise it is on the line I click**, which is [marked](#the-marked-line) then.
   Pointing alone chooses nothing.
-- *Assumed*: **without a selection, the ring on the `@@` row of a hunk is about the hunk, and on the head of a file about the file.**
+- **It can be on any line of the file**, also on one that only [the whole file](#the-whole-of-a-file) shows.
 - **Blanks at the ends of a selection do not count**, and a selection of the whole text of a line is that line.
 - **In one column a selection can hold old and new lines**, and the stamp is on both.
 - *Assumed*: **a stamp is on one file.**
@@ -1236,8 +1237,7 @@ In two columns it is on the side I clicked.
 | `C` | Words of my own, with the stamp or without one | None |
 | `V` | [Voice](#voice) | None |
 
-- **These letters are the stamps' only while a line is marked, code is selected or the ring is open**, and Changes has the keys.
-  *Assumed*: that a marked line is enough.
+- *Assumed*: **these letters are the stamps' only while a line is marked, code is selected or the ring is open**, and Changes has the keys.
   At any other time each letter does what [the table of keys](#the-keys) says.
 - **While the ring is open, every other letter does nothing.**
   With a marked line or a selection, every other key does what it always does.
@@ -1245,12 +1245,12 @@ In two columns it is on the side I clicked.
 - **They are for Changes alone.**
   The code on [the Hotline and in the Briefing](#the-hotline-and-the-briefing) takes no stamps, so their keys stay theirs.
 - **`U` is about this place, and `⌘Z` about the last step**, wherever that was.
-- *Assumed*: **on a stamp that was answered, `U` and `⌫` resolve it.**
-  On one that the agent has and did not answer, no key does anything, and a toast says why.
+- *Assumed*: **on a stamp that was sent, `U` and `⌫` resolve it**, with an answer or without one.
+  On one that is [on its way](reviewing.md#stamps) no key does anything, and a toast says why.
 
 ### The ring
 
-The ring opens on the code with the right button.
+The ring opens on the code with the right button, for now: [a key for it](../open-questions.md#a-key-for-the-ring) is open.
 With a marked line or a selection the letters work without it.
 It is one thin band with eight icons and their keys, and the word is there only for the one I go to.
 
@@ -1294,19 +1294,22 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **A stamp that was sent is fainter**, and an answer stands under its last line.
 - **A stamp moves along when the code changes**: see [where a thread sits](reviewing.md#where-a-thread-sits).
   One that lost its place is in the list alone, with the old text crossed out.
+- **A stamp on a line that the diff does not have** is seen in the whole file, and its row in the list opens that.
 
 ### The list of stamps
 
 A button in the head of Changes has the number of stamps, and opens the list.
-It holds those that were not sent, those with the agent, and those with an answer, each in the order of the code.
+It holds those that were not sent, those that are on their way or with the agent, and those with an answer, each in the order of the code.
+One that is resolved leaves it.
 
 - **A row names the stamp, the part it is on, my words and the place.**
-- **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, `C` changes my words, and `esc` closes it.
+- **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
 - *Assumed*: **the letters of the stamps do nothing in it.**
   The right button opens the ring on a row, and that changes its stamp.
 - **`⇧T` sends all that were not sent**, from the list and from Changes, and so does the button "Send" in the list.
-  With nothing but Keep there is nothing to send yet.
-- *Assumed*: **the card and the file in the tree say how many were not sent.**
+  *Assumed*: with Keep alone there is nothing to send yet.
+  When it is [too long for one message](reviewing.md#sending-stamps) nothing is sent, and a toast says so.
+- *Assumed*: **a file in the tree says how many of its stamps were not sent.**
 - **Sending is [not undone](#undo-and-redo).**
 
 ### Voice
@@ -1318,11 +1321,9 @@ It holds those that were not sent, those with the agent, and those with an answe
   The circle stays, or comes at the place when there was no ring, and moves with my voice, and my words appear in a box near it.
   What it may still hear differently is fainter.
 - **Spoken words are words like any other**: `C` changes them until they are sent.
-- *Assumed*: **when I begin with the name of a stamp, HQ proposes it** and sets nothing.
-  "Delete this, it is there twice" shows Delete with a question mark, and `D` or a click takes it.
-  When I do nothing, my words are a comment.
 - **While it listens, the letters of the stamps take or change the stamp**, and every other letter does nothing.
-- **Nothing leaves the Mac.**
+  Without a stamp, my words are a comment.
+- *Assumed*: **nothing leaves the Mac.**
   It is macOS's own dictation on the device, `DictationTranscriber`, from macOS 26, and never the older recogniser, which may send sound to a server.
 - **HQ keeps no sound**, and hands on the text alone.
 - **It works offline once the language is on the Mac.**
@@ -1338,11 +1339,6 @@ It has to be tried before anything is built on it:
    Find out what it needs, and whether macOS asks again after each update.
 2. **How well it hears me**: names of code, and Dutch with English words in it.
 3. **How soon the first word is there**, and what it takes in memory.
-
-### Later
-
-- **A walk** goes from one changed block to the next, and one key stamps and goes on.
-- **Keep listening** takes what I say while I click one place after the other, without `V` each time.
 
 ## The session of a change
 
@@ -1809,7 +1805,7 @@ Decided:
 - `N` starts a workspace, and no key goes to the next or the previous file.
 - Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
 - [Stamps](#stamps) are set with one letter on the selection, or on the line I clicked, or from a ring, which opens with the right button and is one thin band.
-- Words on a stamp can be spoken, and what I say stays on the Mac.
+- Words on a stamp can be spoken, with `V`.
 - Settings decide the defaults, and keys override them.
 - Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
 - Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.

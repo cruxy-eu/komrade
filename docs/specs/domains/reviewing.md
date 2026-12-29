@@ -204,6 +204,7 @@ A review is what I say about a change at one moment: comments on lines, a text, 
   The inbox hears `ChangeReviewed` for that, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
 - **Only a finished review is an event.**
   A draft and a single comment say nothing outside review.
+  The one thing that will is that an agent [answered all that I sent](#answers-to-stamps).
 
 ### Draft review
 
@@ -211,11 +212,13 @@ A draft is a review I have not finished.
 There is one per change at most.
 
 - **Review keeps a draft like every review**, so it survives a restart of the app and of the daemon.
+- **A draft need not be finished.**
+  When I only stamp, one draft holds all that I sent, for as long as the change is known.
 - **The threads of a draft are placed again** when the code moves before I finish, as [every thread is](#where-a-thread-sits).
 
 ### Threads
 
-A thread is a conversation on one place of a change: a part of a line, a line or a range of lines of a file, a file, or the change as a whole.
+A thread is a conversation on one place of a change: a part of a line, a line or a range of lines of a file, or the change as a whole.
 It holds comments, and it is open or resolved.
 A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
 
@@ -225,8 +228,9 @@ A stamp is a comment whose words are ready: I press one key, and the agent reads
 It is a comment of my [draft](#draft-review) like any other, on a thread of its own, so it is kept, placed and sent as every comment is.
 How I set one is in [HQ](hq.md#stamps).
 
-Tom chose the nine and their names, and what Test asks.
-*Assumed*: the other sentences, and with them that Prove it asks for evidence and not for a test.
+Tom said that a stamp is a comment of my draft, and that stamps are sent together and answered one by one.
+He named Delete, Move, Bad and Test with their letters, said what Test asks, and kept Prove it next to Test.
+*Assumed*: the letters of Overdone, Rename, Why? and Keep, every other sentence, and with them that Prove it asks for evidence and not for a test.
 
 | Stamp | Asks for | What the agent reads |
 |---|---|---|
@@ -241,24 +245,28 @@ Tom chose the nine and their names, and what Test asks.
 | **Keep** | Nothing | This is right. Leave it as it is while you change the rest. |
 
 - **A stamp can have words of mine too**, typed or spoken.
-  On Rename, one word that can be a name is the name I want, and the agent reads "Call it: resync".
+  *Assumed*: on Rename, one word that can be a name is the name I want, and the agent reads "Call it: resync".
 - **Words without a stamp are a plain comment.**
-- **A place has one stamp of mine at most that was not sent**: another one takes its place.
+- *Assumed*: **a place has one stamp of mine at most that was not sent**, and another one takes its place.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
+  That is when every line it is on was taken out.
+  On old and new lines at once it is Delete, about the lines that are there now, because the old ones are gone already.
 
 A stamp is in one of these states:
 
 | State | Means |
 |---|---|
 | Not sent | I can change it and take it off. |
+| On its way | It is [being sent](#sending-stamps), so it cannot be changed or taken off. That usually takes a moment. |
 | Sent | The agent has it, so it does not change any more. |
 | Answered | The agent said that it is done, that it is not and why, or what I asked. |
 | Resolved | It is dealt with, and leaves the code. |
 
-- **I resolve a stamp**, as every thread.
-- *Assumed*: **Delete resolves itself** once nothing of what it was on is left there, and Put back once the lines are there again.
+- **I resolve a stamp at any moment once it was sent**, as every thread, also when no answer came.
+  So an agent that ended leaves nothing on the code for good.
+- *Assumed*: **Delete resolves itself** once none of the lines it is about is left, and Put back once the lines are there again.
   No other stamp does: a new name can be a bad one too.
 - *Assumed*: **Keep waits for no answer**, and is resolved once the stamps it was sent with are.
 
@@ -275,7 +283,7 @@ A thread is anchored to what I saw when I wrote it.
 | The text of those lines, and of a few lines around them | `Err(RecvError::Lagged(_)) => {` … |
 
 The code moves under a thread: an agent commits, amends or rebases.
-Review places each thread again on every new diff, from the anchor and the diff alone:
+Review places each thread again on every new diff, from the anchor and that diff:
 
 1. The lines stand where they stood, with the same text: the thread stays.
 2. The same lines stand elsewhere in the file: the thread moves with them.
@@ -283,6 +291,9 @@ Review places each thread again on every new diff, from the anchor and the diff 
 3. The file was renamed: the thread follows it.
 4. The lines are changed or gone: the thread is **outdated**.
    The overview lists it with the text it was written on, and the diff does not show it.
+
+A thread can be on any line of the file at that head, also on one that the diff does not have, because I can open [the whole file](changes.md#the-whole-of-one-file).
+When a diff does not have the lines, review reads the file at the new head in its own clone, and looks for them there by the same rules.
 
 An outdated thread is how I see that something was done about a comment.
 It stays open until I resolve it, or until its [stamp](#stamps) does so itself.
@@ -301,7 +312,7 @@ The line that took its place is the one that stands between the same lines aroun
 
 A thread that starts within one line and ends within another is placed as lines are, and is outdated when one of them changes.
 
-Placing a thread is a plain function over the anchor and a patch, in the same crate as the diff.
+Placing a thread is a plain function over the anchor and a patch or the lines of a file, in the same crate as the diff.
 
 ### Handing a review to a session
 
@@ -330,12 +341,15 @@ The comments of the draft that have no stamp go along.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   Columns are counted in characters from 1, as an editor does.
-- **Of a long range the first lines are shown**, and how many more there are.
+- **It tells the agent to read all of it**, because a [check](walkie-talkie.md#limits) prints only the beginning of a long message.
+- *Assumed*: **code is shown short**: the first ten lines of a range, and 200 characters of a line, those around the part it is on.
+  It says how much is left out.
 - **Words that I spoke are marked as spoken**, because a name in them may be spelled wrong.
 - **A stamp whose code changed before I sent it** says the text it was on, and that it is not there any more.
 
 ```
 2 stamps on komrade#104, at 4be1c07.
+Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
 Do what each stamp says, and change nothing else. Commit what you change.
 Answer each stamp by its number: done, not done and why, or what it asks.
 
@@ -356,13 +370,34 @@ Answer each stamp by its number: done, not done and why, or what it asks.
 
 - **What was sent does not change, and is not sent twice.**
   Finishing the review later hands over only what was not sent yet.
-- **Review keeps the [request](walkie-talkie.md#requests-that-can-be-sent-twice) of the message before it goes.**
-  The app asks review for the text, sends it, and then tells review that it went.
-  When the app quits in between, the stamps still count as not sent, and the same request with the same text is sent again, which makes no second message.
-  The operations are in [the control plane](../architecture/control-plane.md#the-operations-of-review).
+- **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
+  None of the three changes any more, whatever happens to the code or to the draft.
+- **The app carries it in three steps**: it takes the comments to send from review, sends their text, and tells review how that ended.
+  They were sent, in which message, or the mail refused them, and then they count as not sent again.
+- **When the app does not learn how it ended, nothing ended.**
+  It quit in between, or the mail says that it may have been sent.
+  The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
+- **What I add meanwhile is not sent yet.**
+  `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
+- **When the mail refuses a stamp whose place got another one meanwhile**, the newer one stays.
+- *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
+- **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
+- **The operations are in [the control plane](../architecture/control-plane.md#the-operations-of-review).**
+  The ID of a request is a `RequestId`, which moves from the Walkie Talkie to `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.
-- **How an agent answers one stamp** is [open](../open-questions.md#how-an-agent-answers-a-stamp).
+
+### Answers to stamps
+
+Each stamp gets an answer of its own.
+How an agent gives it is [open](../open-questions.md#how-an-agent-answers-a-stamp), and waits for Tom.
+
+- **Until then the agent answers all of them by number, in one text.**
+  That is an ordinary answer of the Walkie Talkie: it closes the question, and I read it in its safehouse.
+  The stamps stay Sent until I resolve them or they resolve themselves.
+- **After that an answer stands under its code**, and the stamp is Answered.
+  Once every comment of a message that asks for something has its answer, review says [`CommentsAnswered`](../architecture/events.md#the-events-of-review).
+  The host routes it to the Walkie Talkie, which closes the question, so neither feature names the other.
 
 ### The review store
 
@@ -545,7 +580,7 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in with its request, and when each was written. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, what is on its way (the request, the text, the address and the comments), and when each was written. |
 | **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
@@ -558,7 +593,8 @@ Invariants:
 - A review, a thread and a comment keep their numbers, and a number is not used again.
 - A comment has a stamp, a text or both.
 - One place has one stamp at most that was not sent.
-- A comment that was sent does not change.
+- One request is on its way at most, and it does not change until it ended.
+- A comment that is on its way or was sent does not change.
 - Every state that a finished review names is a kept diff.
   A draft needs none: each anchor holds the text it was written on.
 

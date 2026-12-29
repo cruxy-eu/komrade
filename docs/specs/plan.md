@@ -1190,9 +1190,8 @@ Delivers:
 - `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, also one on a part of a line, or finds it outdated.
 - The aggregate [`ReviewLog`](domains/reviewing.md#review-log) of a change, and its contract `ReviewStore`, a store of the archive filled by `komrade_archive_sqlite`: reviews are kept from the first comment.
 - The aggregate [`KeptDiff`](domains/reviewing.md#kept-diff) and its contract `DiffStore`: the diff a review was made on is kept in the archive, so a review outlives review's clones.
-- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review`, `review-as-text` and `mark-comments-sent`.
-  `add-comment` takes a stamp with or without a text, and a part of a line or a file as its place.
-  `mark-comments-sent` says which comments were sent, and in which message.
+- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review`, `review-as-text`, `take-comments-to-send` and `end-sending`.
+  `add-comment` takes a stamp with or without a text, and a part of a line as its place.
 - Undo and redo for what I do in a draft.
   Finishing a review is not undone.
 - In the app: [the stamps](domains/hq.md#stamps) with their letters, the ring, the list, `⇧T` and voice.
@@ -1205,29 +1204,42 @@ No contract of a forge takes a review, so nothing can send one there.
 What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a question with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
 Not there: an anchor, a draft, a line that is marked, and the right button on the code.
 
-It is built as these pull requests, in this order, and each leaves komrade working:
+It is built as these pull requests, in this order, and each leaves komrade working.
+What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
 
-1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one on another diff.
+1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one on another diff or on the lines of a file.
    Plain functions over text.
-2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what resolves itself, and the text for the agent.
+2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, and the text for the agent.
    Also `ReviewStore`, in memory.
-3. **Kept and served**: the table and its migration in `komrade_archive_sqlite`, the operations, and the stamps in the live state of a change.
-   Also seeded stamps in `komrade-dev`.
-4. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
+   `RequestId` moves from `komrade_walkie_talkie` to `komrade_kernel` here.
+   `komrade_review` has a type of that name already, the number of what a client asks, which is called `Ticket` from then on, as in `komrade_session`.
+3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
+4. **Served**: the operations, the stamps in the live state of a change, the client, and seeded stamps in `komrade-dev`.
+5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    A selection keeps what it does today.
-5. **The list and `⇧T`**: the button with the number, the list, sending, and the number on the card and in the tree.
+   `⌘Z` needs step 20, and joins when that is there.
+6. **The list and `⇧T`**: the button with the number, the list, sending, resolving, and the number in the tree.
    From here on stamps can be used, on a line and on selected code.
-6. **The ring**: the right button, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
-7. **An answer for each stamp**: [how an agent gives it](open-questions.md#how-an-agent-answers-a-stamp), what the skill says of it, the answer under the code, and resolving.
-8. **The rest of reviews**: replies, suggestions, `KeptDiff`, finishing with a verdict, `ChangeReviewed`, and outdated threads in the overview.
-9. **Voice, tried**: a small program that is not merged, and that finds out [what has to be known first](domains/hq.md#voice).
-10. **Voice**: what it hears and proposes as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.
+   The agent [answers by number in one text](domains/reviewing.md#answers-to-stamps), and a stamp stays Sent until it is resolved.
+7. **The ring**: the right button, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
+8. **An answer for each stamp**: `reply` with a result, `CommentsAnswered` with its route, what the skill says of it, and the answer under the code.
+   It waits for Tom's answer to [how an agent answers a stamp](open-questions.md#how-an-agent-answers-a-stamp).
+9. **Replies and suggestions** in threads.
+10. **`KeptDiff`** and its store.
+11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
+    It needs step 18, because finishing sets the seen mark.
+12. **Outdated threads in the overview.**
+    It needs step 21, which builds the overview.
+13. **Voice**: what it hears as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.
+    It comes after the ring, whose circle it uses.
     That part of macOS is for Swift alone, so the crate holds the first Swift of the repository, and the runner that builds the app needs the SDK of macOS 26.
 
-Until [B3](#b3-delivery) is whole, an agent reads stamps when it checks its mail.
-The walk and keep listening come after this step.
+Before the last one, a trial finds out [what has to be known first](domains/hq.md#voice).
+It is a small program that is never merged, so it is no pull request, and it needs none of the others.
 
-Depends on: 18, and on 20 for `⌘Z`.
+Until [B3](#b3-delivery) is whole, an agent reads stamps when it checks its mail.
+
+Depends on: 18, 20 and 21, each for the pull request that names it alone.
 
 ### 26. Merging through a forge
 
