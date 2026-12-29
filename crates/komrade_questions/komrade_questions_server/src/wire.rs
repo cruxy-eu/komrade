@@ -137,7 +137,6 @@ pub(crate) fn ask(
         asker: asker(session, ask.speaker),
         address,
         asked: core::Asked::Choice(parts),
-        dialog: ask.dialog.map(core::DialogId::new),
         asked_at: ask.asked_at,
         answered: match ask.answered {
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,
@@ -146,21 +145,20 @@ pub(crate) fn ask(
     })
 }
 
-pub(crate) fn dialog_began(
+pub(crate) fn dialog_opened(
     session: SessionId,
-    began: api::DialogBegan,
-) -> Result<core::DialogBegan, String> {
-    Ok(core::DialogBegan {
-        asker: asker(session, began.speaker),
-        dialog: core::DialogId::new(began.dialog),
-        asked: core_parts(&began.parts)?,
+    opened: api::DialogOpened,
+) -> Result<core::DialogOpened, String> {
+    Ok(core::DialogOpened {
+        asker: asker(session, opened.speaker),
+        asked: core_parts(&opened.parts)?,
     })
 }
 
 pub(crate) fn dialog_ended(session: SessionId, ended: api::DialogEnded) -> core::DialogEnded {
     core::DialogEnded {
+        id: ended.id,
         asker: asker(session, ended.speaker),
-        dialog: core::DialogId::new(ended.dialog),
         ended: match ended.ended {
             // One that cannot be read was given all the same.
             api::EndedWith::Answer { given } => {

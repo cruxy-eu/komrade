@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-/// What names a question to me: `q-4k2m9x7a`. Whoever asks makes it, at random, so asking a second time asks nothing new,
+/// What names a question to me: `q-4k2m9x7a`. Whoever asks makes it, at random or of the dialog that asks, so asking a second time asks nothing new,
 /// and a daemon that started again gets the same question under the same name.
 ///
 /// Its text is also its serde form.

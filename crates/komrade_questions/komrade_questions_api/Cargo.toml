@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "What the questions of agents are over komrade's control plane"
 
 [dependencies]
+blake3.workspace = true
 chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_kernel.workspace = true

@@ -6822,6 +6822,7 @@ dependencies = [
 name = "komrade_questions_api"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "komrade_control_api",
  "komrade_kernel",

@@ -33,20 +33,6 @@ pub struct Asker {
     pub order: u64,
 }
 
-/// A dialog of an agent, by the ID that its agent CLI gives it. No other dialog has the same one, whatever it asks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DialogId(String);
-
-impl DialogId {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
 impl Asker {
     /// Whether both are said by the same agent, or by helpers of it.
     pub(crate) fn is_of_the_agent_of(&self, other: &Self) -> bool {

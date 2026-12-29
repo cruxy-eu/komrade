@@ -5,7 +5,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 
 use crate::asked::{AnsweredWhere, Asked, Parts};
-use crate::asker::{Asker, DialogId, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
+use crate::asker::{Asker, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
 use crate::given::{Given, NotGivenError, PartGiven};
 
 /// The moment at which something happens.
@@ -25,8 +25,6 @@ pub struct Question {
     /// What its session was called then. A free one has no address.
     pub address: Option<SessionAddress>,
     pub asked: Asked,
-    /// The dialog that asks it. While it is not known, the end of no dialog ends the question.
-    pub dialog: Option<DialogId>,
     pub asked_at: DateTime<Utc>,
 }
 
@@ -86,8 +84,6 @@ pub struct QuestionsConfig {
     pub over_known: usize,
     /// How many questions one session may have open. One more stays in its terminal.
     pub open_in_a_session: usize,
-    /// How many dialogs that began are known, each until its question comes.
-    pub dialogs_known: usize,
 }
 
 impl Default for QuestionsConfig {
@@ -99,7 +95,6 @@ impl Default for QuestionsConfig {
             told_for: TimeDelta::minutes(10),
             over_known: 1_000,
             open_in_a_session: 20,
-            dialogs_known: 1_000,
         }
     }
 }
@@ -111,28 +106,24 @@ pub struct Ask {
     pub asker: Asker,
     pub address: Option<SessionAddress>,
     pub asked: Asked,
-    /// The dialog that asks it, when whoever asks was told it before.
-    pub dialog: Option<DialogId>,
     /// When it asked first, which is before now when the daemon started since then.
     pub asked_at: DateTime<Utc>,
     pub answered: AnsweredWhere,
 }
 
-/// That an agent is about to ask me something in a dialog. An agent CLI names its ID here and at its end, and not where
-/// the question itself comes from.
+/// That a dialog of an agent opened and waits for me. An agent CLI does not say there which question it asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DialogBegan {
-    /// With the moment of the beginning, which is before that of the question.
+pub struct DialogOpened {
+    /// With the moment at which it opened, which is after that of its question.
     pub asker: Asker,
-    pub dialog: DialogId,
     pub asked: Parts,
 }
 
-/// What the dialog of an agent ended with, as that agent says.
+/// What the dialog of a question ended with, as its agent says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogEnded {
+    pub id: QuestionId,
     pub asker: Asker,
-    pub dialog: DialogId,
     pub ended: EndedWith,
 }
 
@@ -182,7 +173,7 @@ pub enum Input {
         session: SessionId,
         id: QuestionId,
     },
-    DialogBegan(Box<DialogBegan>),
+    DialogOpened(Box<DialogOpened>),
     DialogEnded(Box<DialogEnded>),
     /// I answer.
     Answer {
@@ -218,10 +209,11 @@ pub enum Output {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replied {
-    /// With the dialog that asks it, as far as that is known.
-    Asked(Result<Option<DialogId>, AskError>),
+    Asked(Result<(), AskError>),
     Waited(Waited),
-    DialogBegan,
+    /// The question that the dialog asks, whose answer is waited for from then on. `None` when no question is known to be
+    /// its own: the dialog can only be answered where it is.
+    DialogOpened(Option<QuestionId>),
     DialogEnded,
     Answered(Result<Box<OpenQuestion>, AnswerError>),
 }
@@ -291,8 +283,6 @@ pub struct Questions {
     held: Vec<Held>,
     /// Those who asked what was not taken, for as long as they may still ask it in their terminals.
     not_taken: Vec<(QuestionId, Asker)>,
-    /// The first that was heard of comes first.
-    dialogs: VecDeque<Dialog>,
     over: OverOnes,
     /// All that stand still, whether a question of theirs is on the list or not.
     in_terminals: Vec<Seen>,
@@ -316,6 +306,7 @@ struct Held {
     open: OpenQuestion,
     /// Where it can be answered while whoever asked is heard.
     answered: AnsweredWhere,
+    dialog: Dialog,
     hand_over: HandOver,
     /// When whoever asked was heard last, by [`Now::awake`].
     heard: Duration,
@@ -328,18 +319,11 @@ enum HandOver {
     Done,
 }
 
-/// A dialog that began.
-#[derive(Debug, Clone)]
-struct Dialog {
-    began: DialogBegan,
-    waits: WaitsFor,
-}
-
-/// It is kept once it waits for nothing, so that the next question is not taken for that of an earlier dialog.
+/// Whether the dialog of a question waits for its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WaitsFor {
-    ItsQuestion,
-    Nothing,
+enum Dialog {
+    NotYet,
+    Waits,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -360,7 +344,6 @@ impl Questions {
         Self {
             config,
             held: Vec::new(),
-            dialogs: VecDeque::new(),
             over: OverOnes::default(),
             not_taken: Vec::new(),
             in_terminals: Vec::new(),
@@ -411,9 +394,9 @@ impl Questions {
                 let waited = self.wait(&session, &id, now, &mut out);
                 out.push(Output::Reply(Replied::Waited(waited)));
             }
-            Input::DialogBegan(began) => {
-                self.dialog_began(*began);
-                out.push(Output::Reply(Replied::DialogBegan));
+            Input::DialogOpened(opened) => {
+                let question = self.dialog_opened(&opened, now, &mut out);
+                out.push(Output::Reply(Replied::DialogOpened(question)));
             }
             Input::DialogEnded(ended) => {
                 self.dialog_ended(*ended, now, &mut out);
@@ -496,18 +479,12 @@ impl Questions {
         self.in_terminals = kept.cloned().chain(read).collect();
     }
 
-    fn ask(
-        &mut self,
-        ask: Ask,
-        now: Now,
-        out: &mut Vec<Output>,
-    ) -> Result<Option<DialogId>, AskError> {
+    fn ask(&mut self, ask: Ask, now: Now, out: &mut Vec<Output>) -> Result<(), AskError> {
         let Ask {
             id,
             asker,
             address,
             asked,
-            dialog,
             asked_at,
             answered,
         } = ask;
@@ -517,16 +494,15 @@ impl Questions {
                 return Err(AskError::Another { id });
             }
             held.hear(now, out);
-            return Ok(held.open.question.dialog.clone());
+            return Ok(());
         }
         if let Some(over) = self.over.by_id.get(&id) {
             // Whoever asks again is told that it is over once they wait for its answer.
             return match is_the_same(&over.question) {
-                true => Ok(over.question.dialog.clone()),
+                true => Ok(()),
                 false => Err(AskError::Another { id }),
             };
         }
-        let dialog = dialog.or_else(|| self.take_dialog(&asker, &asked));
         let most = self.config.open_in_a_session;
         let of_it = self
             .open()
@@ -540,7 +516,6 @@ impl Questions {
             asker: asker.clone(),
             address,
             asked,
-            dialog: dialog.clone(),
             // A clock that was set back since then makes none that is still to come.
             asked_at: asked_at.min(now.at),
         };
@@ -564,63 +539,12 @@ impl Questions {
             Held {
                 open,
                 answered,
+                dialog: Dialog::NotYet,
                 hand_over: HandOver::NotYet,
                 heard: now.awake,
             },
         );
-        Ok(dialog)
-    }
-
-    /// The dialog that asks what `asker` asks: the last one that began before it, for the same speaker, and only when
-    /// that one still waits for its question and asks the same. Any other is left, since a question without a dialog stays
-    /// open, and one with a wrong dialog would end with that.
-    fn take_dialog(&mut self, asker: &Asker, asked: &Asked) -> Option<DialogId> {
-        let before = self
-            .dialogs
-            .iter_mut()
-            .filter(|it| it.began.asker.speaks_as(asker) && it.began.asker.order < asker.order);
-        let last = before.max_by_key(|it| it.began.asker.order)?;
-        let Asked::Choice(asked) = asked;
-        if last.waits == WaitsFor::Nothing || last.began.asked != *asked {
-            return None;
-        }
-        last.waits = WaitsFor::Nothing;
-        Some(last.began.dialog.clone())
-    }
-
-    /// Its question comes after it, and may have been heard first.
-    fn dialog_began(&mut self, began: DialogBegan) {
-        let mut known = self.dialogs.iter();
-        if known.any(|it| it.began.dialog == began.dialog) {
-            return;
-        }
-        let DialogBegan {
-            asker,
-            dialog,
-            asked,
-        } = &began;
-        let comes_after = |it: &Asker| it.speaks_as(asker) && it.order > asker.order;
-        let after = self.held.iter_mut().map(|it| &mut it.open.question);
-        let after = after.filter(|it| comes_after(&it.asker));
-        let next = after.min_by_key(|it| it.asker.order).filter(|question| {
-            let mut dialogs = self.dialogs.iter().map(|it| &it.began.asker);
-            let is_of_another =
-                dialogs.any(|it| comes_after(it) && it.order < question.asker.order);
-            question.dialog.is_none()
-                && question.asked == Asked::Choice(asked.clone())
-                && !is_of_another
-        });
-        let waits = match next {
-            Some(question) => {
-                question.dialog = Some(dialog.clone());
-                WaitsFor::Nothing
-            }
-            None => WaitsFor::ItsQuestion,
-        };
-        self.dialogs.push_back(Dialog { began, waits });
-        if self.dialogs.len() > self.config.dialogs_known {
-            self.dialogs.pop_front();
-        }
+        Ok(())
     }
 
     fn wait(
@@ -635,6 +559,7 @@ impl Questions {
         let held = held.find(|it| is_it(&it.open.question));
         if let Some(held) = held {
             held.hear(now, out);
+            held.dialog = Dialog::Waits;
             let Some(sent) = &held.open.sent else {
                 return Waited::Open;
             };
@@ -647,31 +572,47 @@ impl Questions {
         }
     }
 
-    /// It ends the question of that dialog, and never another one, whatever that asks. When there is none, a question may
-    /// be open whose dialog is not known: it stays until its agent went on.
-    fn dialog_ended(&mut self, ended: DialogEnded, now: Now, out: &mut Vec<Output>) {
-        let DialogEnded {
-            asker,
-            dialog,
-            ended,
-        } = ended;
-        let mut began = self.dialogs.iter_mut();
-        if let Some(began) = began.find(|it| it.began.dialog == dialog) {
-            began.waits = WaitsFor::Nothing;
+    /// The question that this dialog asks is the last one that the same speaker asked before it. When another dialog waits
+    /// for that one already, or it asks something else, it is not the question of this one, and none is.
+    fn dialog_opened(
+        &mut self,
+        opened: &DialogOpened,
+        now: Now,
+        out: &mut Vec<Output>,
+    ) -> Option<QuestionId> {
+        let DialogOpened { asker, asked } = opened;
+        let before = |it: &Asker| it.speaks_as(asker) && it.order < asker.order;
+        let held = self.held.iter_mut();
+        let held = held.filter(|it| before(&it.open.question.asker));
+        let last = held.max_by_key(|it| it.open.question.asker.order)?;
+        // One that is over by now was asked after it, and may be that of this dialog.
+        let mut over = self.over.by_id.values().map(|it| &it.question.asker);
+        let last_order = last.open.question.asker.order;
+        if over.any(|it| before(it) && it.order > last_order) {
+            return None;
         }
-        let is_it = |it: &Question| {
-            it.dialog.as_ref() == Some(&dialog) && it.asker.is_of_the_agent_of(&asker)
-        };
+        let Asked::Choice(parts) = &last.open.question.asked;
+        if last.dialog == Dialog::Waits || parts != asked {
+            return None;
+        }
+        last.dialog = Dialog::Waits;
+        last.hear(now, out);
+        Some(last.open.question.id.clone())
+    }
+
+    /// It ends the question with that ID, and never another one, whatever that asks.
+    fn dialog_ended(&mut self, ended: DialogEnded, now: Now, out: &mut Vec<Output>) {
+        let DialogEnded { id, asker, ended } = ended;
+        let is_it = |it: &Question| it.id == id && it.asker.is_of_the_agent_of(&asker);
         let mut open = self.held.iter().map(|it| &it.open);
         if let Some(open) = open.find(|it| is_it(&it.question)) {
             let how = how_it_ended(&open.question, open.sent.as_ref(), ended);
-            let id = open.question.id.clone();
             self.end(&id, how, now, out);
             return;
         }
         // That its agent went on was heard first, and this says with what.
-        let mut over = self.over.by_id.values_mut();
-        let went_on = over.find(|it| it.how == How::WentOn && is_it(&it.question));
+        let over = self.over.by_id.get_mut(&id);
+        let went_on = over.filter(|it| it.how == How::WentOn && is_it(&it.question));
         if let Some(over) = went_on.filter(|_| ended != EndedWith::Nothing) {
             over.how = how_it_ended(&over.question, over.sent.as_ref(), ended);
             out.push(Output::Left(Box::new(over.clone())));
@@ -896,23 +837,26 @@ mod tests {
             asker,
             address: None,
             asked: Asked::Choice(parts("Which secret?")),
-            dialog: None,
             asked_at: at(0).at,
             answered: AnsweredWhere::Here,
         }))
     }
 
-    fn dialog(name: char) -> DialogId {
-        DialogId::new(format!("toolu_{name}"))
-    }
-
-    /// The dialog of the question `name` begins.
-    fn begins(name: char, asker: Asker) -> Input {
-        Input::DialogBegan(Box::new(DialogBegan {
+    /// The dialog of a question opens, and waits for the answer.
+    fn opens(asker: Asker) -> Input {
+        Input::DialogOpened(Box::new(DialogOpened {
             asker,
-            dialog: dialog(name),
             asked: parts("Which secret?"),
         }))
+    }
+
+    /// The question that the dialog has which `opens`.
+    fn opened(questions: &mut Questions, opens: Input) -> Option<QuestionId> {
+        let out = questions.handle(opens, at(1));
+        match replied(&out) {
+            Replied::DialogOpened(question) => question.clone(),
+            other => panic!("{other:?}"),
+        }
     }
 
     fn ask(name: char) -> Input {
@@ -954,8 +898,8 @@ mod tests {
     /// The dialog of the question `name` ends with this.
     fn ends_with(name: char, asker: Asker, ended: EndedWith) -> Input {
         Input::DialogEnded(Box::new(DialogEnded {
+            id: id(name),
             asker,
-            dialog: dialog(name),
             ended,
         }))
     }
@@ -965,10 +909,9 @@ mod tests {
         ends_with(name, asker(90), answer.map_or(EndedWith::Nothing, given))
     }
 
-    /// The questions once the dialog of `a` began and `a` was asked and all of `inputs` happened, each at its second, with what the last one led to.
+    /// The questions once `a` was asked and all of `inputs` happened, each at its second, with what the last one led to.
     fn after(inputs: Vec<(u32, Input)>) -> (Questions, Vec<Output>) {
         let mut questions = Questions::new(QuestionsConfig::default());
-        questions.handle(begins('a', asker(9)), at(0));
         let mut out = questions.handle(ask('a'), at(0));
         for (second, input) in inputs {
             out = questions.handle(input, at(second));
@@ -1005,7 +948,7 @@ mod tests {
     #[test]
     fn the_same_question_twice_is_one() {
         let (mut questions, out) = after(vec![(1, ask('a'))]);
-        assert_eq!(out, [Output::Reply(Replied::Asked(Ok(Some(dialog('a')))))]);
+        assert_eq!(out, [Output::Reply(Replied::Asked(Ok(())))]);
         assert_eq!(states(&questions), [(id('a'), HERE)]);
 
         // Of another session as well, which is not told whose it is.
@@ -1102,20 +1045,15 @@ mod tests {
         }
     }
 
-    /// `a` and `b` ask the same in one turn, both at once, each with its dialog.
-    fn two_that_are_alike(then: Vec<(u32, Input)>) -> (Questions, Vec<Output>) {
-        let both = vec![(1, begins('b', asker(11))), (1, asks('b', asker(12)))];
-        after([both, then].concat())
-    }
-
     #[test]
-    fn of_two_that_are_alike_each_ends_with_its_own_dialog_and_told_twice_it_ends_once() {
+    fn of_two_that_are_alike_each_ends_by_itself_and_told_twice_it_ends_once() {
         for (first, second) in [('a', 'b'), ('b', 'a')] {
             // What I answered to the other one makes no difference.
             for before in [vec![], vec![(2, answer(1))]] {
-                let (mut questions, _) = two_that_are_alike(before);
-                let other = states(&questions);
-                let other: Vec<_> = other.into_iter().filter(|it| it.0 == id(second)).collect();
+                let both = [vec![(1, asks('b', asker(12)))], before].concat();
+                let (mut questions, _) = after(both);
+                let other = states(&questions).into_iter();
+                let other: Vec<_> = other.filter(|it| it.0 == id(second)).collect();
                 let mut ends_twice = |name| {
                     let out = questions.handle(ends(name, Some(1)), at(3));
                     assert!(how(&out).is_some());
@@ -1130,82 +1068,58 @@ mod tests {
     }
 
     #[test]
-    fn the_same_question_again_is_not_ended_by_the_end_of_the_first() {
-        let again = || vec![(3, begins('b', asker(30))), (3, asks('b', asker(31)))];
-        let ended = || vec![(2, ends('a', Some(1)))];
-        // Its end is heard before the second begins, after that, or both.
-        for all in [
-            [ended(), again(), ended()].concat(),
-            [again(), ended(), ended()].concat(),
-        ] {
-            let (mut questions, _) = after(all);
-            assert_eq!(states(&questions), [(id('b'), HERE)]);
-            let out = questions.handle(ends('b', Some(2)), at(9));
-            let given = Some(given(2));
-            assert_eq!(how(&out), Some(&How::InItsTerminal { given }));
+    fn a_question_that_was_not_heard_of_is_ended_by_its_id_alone_and_so_ends_no_other() {
+        // It asks the same as `a`, and that it was asked got lost.
+        let (questions, out) = after(vec![(1, ends('b', Some(1)))]);
+        assert_eq!(how(&out), None);
+        assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    #[test]
+    fn each_dialog_that_opens_waits_for_the_answer_to_its_own_question() {
+        // Both are asked at once, and it does not matter which hook the daemon hears first.
+        for swapped in [false, true] {
+            let mut questions = Questions::new(QuestionsConfig::default());
+            questions.handle(asks('a', asker(10)), at(1));
+            questions.handle(asks('b', asker(20)), at(1));
+            questions.handle(asks('c', helper(12)), at(1));
+            let mut all = [('a', asker(11)), ('b', asker(21)), ('c', helper(13))];
+            if swapped {
+                all.reverse();
+            }
+            for (name, dialog) in all {
+                assert_eq!(opened(&mut questions, opens(dialog)), Some(id(name)));
+            }
         }
     }
 
     #[test]
-    fn a_question_whose_dialog_is_not_known_is_ended_by_none_and_stays_until_its_agent_went_on() {
-        // It asks the same as `a`, and that its dialog began was lost.
-        for ended in [vec![], vec![(1, ends('a', Some(1)))]] {
-            let lost = vec![
-                (2, asks('b', asker(12))),
-                (3, ends('a', Some(1))),
-                (4, ends('b', Some(1))),
-            ];
-            let (mut questions, _) = after([ended, lost].concat());
-            assert_eq!(states(&questions), [(id('b'), HERE)]);
-            let went_on = Input::Looked {
-                askers: vec![(id('b'), StillAsks::WentOn)],
-                in_terminals: None,
-            };
-            assert_eq!(how(&questions.handle(went_on, at(5))), Some(&How::WentOn));
-        }
-    }
-
-    #[test]
-    fn a_dialog_that_is_heard_of_after_its_question_is_that_of_the_next_question_alone() {
-        let mut questions = Questions::new(QuestionsConfig::default());
-        for input in [
-            asks('a', asker(10)),
-            asks('b', asker(12)),
-            // Of a helper, which asks the same.
-            begins('c', helper(8)),
-            begins('b', asker(11)),
-            begins('a', asker(9)),
-        ] {
-            questions.handle(input, at(1));
-        }
-        let dialogs = questions.open().map(|it| it.question.dialog.clone());
-        let expected = [Some(dialog('a')), Some(dialog('b'))];
-        assert_eq!(dialogs.collect::<Vec<_>>(), expected);
-    }
-
-    #[test]
-    fn a_dialog_that_asks_something_else_is_not_that_of_a_question() {
-        let mut questions = Questions::new(QuestionsConfig::default());
-        let began = DialogBegan {
-            asker: asker(9),
-            dialog: dialog('c'),
+    fn a_dialog_whose_question_was_lost_gets_that_of_no_other() {
+        let something_else = Input::DialogOpened(Box::new(DialogOpened {
+            asker: asker(11),
             asked: parts("Which size?"),
-        };
-        questions.handle(Input::DialogBegan(Box::new(began)), at(0));
-        let out = questions.handle(ask('a'), at(0));
-        assert_eq!(replied(&out), &Replied::Asked(Ok(None)));
+        }));
+        let (mut questions, _) = after(vec![]);
+        assert_eq!(opened(&mut questions, something_else), None);
+        assert_eq!(opened(&mut questions, opens(helper(11))), None);
+        // Nor of one that was asked after it.
+        assert_eq!(opened(&mut questions, opens(asker(9))), None);
+        assert_eq!(opened(&mut questions, opens(asker(11))), Some(id('a')));
+        // It asks the same as `a`, whose dialog waits.
+        assert_eq!(opened(&mut questions, opens(asker(21))), None);
     }
 
     #[test]
-    fn whoever_asks_again_after_a_restart_names_the_dialog_that_it_was_told() {
-        let mut questions = Questions::new(QuestionsConfig::default());
-        let Input::Ask(mut again) = ask('a') else {
-            panic!("it asks")
-        };
-        again.dialog = Some(dialog('a'));
-        questions.handle(Input::Ask(again), at(0));
-        let out = questions.handle(ends('a', Some(1)), at(1));
-        assert!(how(&out).is_some());
+    fn a_dialog_whose_question_is_over_by_now_does_not_get_the_one_before() {
+        let (mut questions, _) = after(vec![(1, asks('b', asker(20))), (2, ends('b', Some(1)))]);
+        assert_eq!(opened(&mut questions, opens(asker(21))), None);
+        assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    #[test]
+    fn a_dialog_that_asks_again_after_a_restart_is_the_one_that_waits() {
+        let (mut questions, _) = after(vec![(1, wait())]);
+        assert_eq!(opened(&mut questions, opens(asker(21))), None);
     }
 
     #[test]

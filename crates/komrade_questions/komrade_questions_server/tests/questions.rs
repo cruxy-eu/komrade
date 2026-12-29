@@ -15,7 +15,7 @@ use komrade_questions::{
     StandsStillOn, StillAsks,
 };
 use komrade_questions_client::{
-    Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogBegan, DialogEnded, EndedWith,
+    Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
     How, Part, PartGiven, Pick, QuestionText, QuestionsChange, QuestionsClient, Speaker, Terminals,
     Waited,
 };
@@ -149,17 +149,15 @@ fn ask() -> Ask {
         id: id(),
         speaker: speaker(10),
         asked: Asked::Choice { parts: parts() },
-        dialog: None,
         asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
         answered: AnsweredWhere::Here,
     }
 }
 
-/// What its agent says before it asks.
-fn began() -> DialogBegan {
-    DialogBegan {
-        speaker: speaker(9),
-        dialog: "toolu_a".to_owned(),
+/// The dialog of [`ask`], which waits.
+fn opened() -> DialogOpened {
+    DialogOpened {
+        speaker: speaker(11),
         parts: parts(),
     }
 }
@@ -182,9 +180,9 @@ fn answer(number_of_it: usize) -> Answer {
 async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() {
     let mut served = Served::start();
     let agent = served.session(API);
-    agent.dialog_began(began()).await.unwrap().unwrap();
-    let taken = agent.ask(ask()).await.unwrap().unwrap();
-    assert_eq!(taken.dialog.as_deref(), Some("toolu_a"));
+    agent.ask(ask()).await.unwrap().unwrap();
+    let opened = agent.dialog_opened(opened()).await.unwrap().unwrap();
+    assert_eq!(opened.question, Some(id()));
 
     let list = served.me().list().await.unwrap();
     let asker = &list.questions[0].question.asker;
@@ -198,8 +196,8 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     assert_eq!(waited, Waited::Answered { given: number(2) });
 
     let ended = DialogEnded {
+        id: id(),
         speaker: speaker(20),
-        dialog: "toolu_a".to_owned(),
         ended: EndedWith::Answer { given: number(2) },
     };
     let agent = served.session(API);
@@ -229,15 +227,14 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
 async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known() {
     let served = Served::start();
     let agent = served.session(API);
-    agent.dialog_began(began()).await.unwrap().unwrap();
     agent.ask(ask()).await.unwrap().unwrap();
     let long = PartGiven {
         answers: [].into(),
         words: Some(QuestionText::new("a".repeat(8_001))),
     };
     let ended = DialogEnded {
+        id: id(),
         speaker: speaker(20),
-        dialog: "toolu_a".to_owned(),
         ended: EndedWith::Answer { given: vec![long] },
     };
     agent.dialog_ended(ended).await.unwrap().unwrap();

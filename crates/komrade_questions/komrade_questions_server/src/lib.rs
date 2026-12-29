@@ -20,8 +20,8 @@ use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, DialogId, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent,
-    Replied, StillAsks, Waited, Watched,
+    Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
+    StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -119,12 +119,12 @@ impl QuestionsServer {
         (Self { shared, run }, QuestionsEvents { events })
     }
 
-    /// Puts a question on the list for the host itself, as one that is made up. Returns the dialog that asks it.
+    /// Puts a question on the list for the host itself, as one that is made up.
     ///
     /// # Errors
     ///
     /// As [`ask`](api::Ask) is refused.
-    pub fn take(&self, ask: komrade_questions::Ask) -> Result<Option<DialogId>, api::AskError> {
+    pub fn take(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
         match self.shared.tell(Input::Ask(Box::new(ask))) {
             Some(Replied::Asked(asked)) => asked.map_err(wire::ask_error),
             _ => Err(api::AskError::Unknown),
@@ -156,28 +156,27 @@ impl QuestionsServer {
         session: SessionId,
         address: Option<SessionAddress>,
         ask: api::Ask,
-    ) -> Result<api::AskTaken, api::AskError> {
+    ) -> Result<(), api::AskError> {
         let id = ask.id.clone();
         let asker = wire::asker(session.clone(), ask.speaker.clone());
         let ask = wire::ask(session, address, ask).map_err(|reason| {
             self.shared.tell(Input::NotTaken { id, asker });
             api::AskError::NotValid { reason }
         })?;
-        let dialog = self.take(ask)?;
-        Ok(api::AskTaken {
-            dialog: dialog.map(|it| it.as_str().to_owned()),
-        })
+        self.take(ask)
     }
 
-    fn dialog_began(
+    fn dialog_opened(
         &self,
         session: SessionId,
-        began: api::DialogBegan,
-    ) -> Result<(), api::DialogError> {
-        let began = wire::dialog_began(session, began);
-        let began = began.map_err(|reason| api::DialogError::NotValid { reason })?;
-        self.shared.tell(Input::DialogBegan(Box::new(began)));
-        Ok(())
+        opened: api::DialogOpened,
+    ) -> Result<api::Opened, api::DialogError> {
+        let opened = wire::dialog_opened(session, opened);
+        let opened = opened.map_err(|reason| api::DialogError::NotValid { reason })?;
+        match self.shared.tell(Input::DialogOpened(Box::new(opened))) {
+            Some(Replied::DialogOpened(question)) => Ok(api::Opened { question }),
+            _ => Err(api::DialogError::Unknown),
+        }
     }
 
     fn dialog_ended(&self, session: SessionId, ended: api::DialogEnded) {
@@ -326,11 +325,11 @@ impl FeatureServer for QuestionsServer {
             (QuestionsOperation::WaitForAnswer(_), Actor::Me) => {
                 Reply::of::<api::WaitForAnswer>(Err(api::WaitForAnswerError::NoSession))
             }
-            (QuestionsOperation::DialogBegan(began), Actor::Session { id, .. }) => {
-                Reply::of::<api::DialogBegan>(self.dialog_began(id, began))
+            (QuestionsOperation::DialogOpened(opened), Actor::Session { id, .. }) => {
+                Reply::of::<api::DialogOpened>(self.dialog_opened(id, opened))
             }
-            (QuestionsOperation::DialogBegan(_), Actor::Me) => {
-                Reply::of::<api::DialogBegan>(Err(api::DialogError::NoSession))
+            (QuestionsOperation::DialogOpened(_), Actor::Me) => {
+                Reply::of::<api::DialogOpened>(Err(api::DialogError::NoSession))
             }
             (QuestionsOperation::DialogEnded(ended), Actor::Session { id, .. }) => {
                 self.dialog_ended(id, ended);

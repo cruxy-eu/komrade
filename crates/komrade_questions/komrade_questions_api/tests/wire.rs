@@ -3,9 +3,9 @@
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{
-    Answer, AnswerError, AnsweredWhere, Ask, AskError, AskTaken, Asked, Asker, Choice, DialogBegan,
-    DialogEnded, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part, PartGiven,
-    Pick, Question, QuestionText, QuestionsChange, QuestionsOperation, Sent, Speaker,
+    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
+    DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened, Over, Part,
+    PartGiven, Pick, Question, QuestionText, QuestionsChange, QuestionsOperation, Sent, Speaker,
     StandsStillOn, Terminals, Timestamp, WaitForAnswer, Waited,
 };
 use serde::Serialize;
@@ -142,7 +142,6 @@ fn what_a_session_asks_for() {
         asked: Asked::Choice {
             parts: vec![part()],
         },
-        dialog: Some("toolu_a".to_owned()),
         asked_at: at(),
         answered: AnsweredWhere::Here,
     };
@@ -151,7 +150,6 @@ fn what_a_session_asks_for() {
         "id": "q-4k2m9x7a",
         "speaker": speaker_as_json(),
         "asked": { "kind": "choice", "parts": [part_as_json()] },
-        "dialog": "toolu_a",
         "asked_at": AT,
         "answered": "here",
     });
@@ -165,32 +163,30 @@ fn what_a_session_asks_for() {
         &json,
     );
 
-    let began = DialogBegan {
+    let opened = DialogOpened {
         speaker: speaker(),
-        dialog: "toolu_a".to_owned(),
         parts: vec![part()],
     };
     let json = json!({
-        "operation": "dialog-began",
+        "operation": "dialog-opened",
         "speaker": speaker_as_json(),
-        "dialog": "toolu_a",
         "parts": [part_as_json()],
     });
     is_asked_as(
-        &began,
-        &QuestionsOperation::DialogBegan(began.clone()),
+        &opened,
+        &QuestionsOperation::DialogOpened(opened.clone()),
         &json,
     );
 
     let ended = DialogEnded {
+        id: id(),
         speaker: speaker(),
-        dialog: "toolu_a".to_owned(),
         ended: EndedWith::Answer { given: blue() },
     };
     let json = json!({
         "operation": "dialog-ended",
+        "id": "q-4k2m9x7a",
         "speaker": speaker_as_json(),
-        "dialog": "toolu_a",
         "ended": { "with": "answer", "given": [{ "answers": [2] }] },
     });
     is_asked_as(
@@ -198,9 +194,9 @@ fn what_a_session_asks_for() {
         &QuestionsOperation::DialogEnded(ended.clone()),
         &json,
     );
-    let dialog = Some("toolu_a".to_owned());
-    is_written_as(&AskTaken { dialog }, &json!({ "dialog": "toolu_a" }));
-    is_written_as(&AskTaken { dialog: None }, &json!({}));
+    let question = Some(id());
+    is_written_as(&Opened { question }, &json!({ "question": "q-4k2m9x7a" }));
+    is_written_as(&Opened { question: None }, &json!({}));
     is_written_as(&EndedWith::Nothing, &json!({ "with": "nothing" }));
     is_written_as(&EndedWith::NotKnown, &json!({ "with": "not-known" }));
 }
@@ -233,7 +229,7 @@ fn every_operation_is_one_that_a_server_reads() {
     let names = [
         "ask",
         "wait-for-answer",
-        "dialog-began",
+        "dialog-opened",
         "dialog-ended",
         "answer",
     ];

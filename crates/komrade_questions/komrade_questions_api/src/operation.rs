@@ -10,7 +10,7 @@ use crate::{AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions,
 pub enum QuestionsOperation {
     Ask(Ask),
     WaitForAnswer(WaitForAnswer),
-    DialogBegan(DialogBegan),
+    DialogOpened(DialogOpened),
     DialogEnded(DialogEnded),
     Answer(Answer),
 }
@@ -19,7 +19,7 @@ impl AnyOperation for QuestionsOperation {
     const NAMES: &'static [&'static str] = &[
         Ask::NAME,
         WaitForAnswer::NAME,
-        DialogBegan::NAME,
+        DialogOpened::NAME,
         DialogEnded::NAME,
         Answer::NAME,
     ];
@@ -51,14 +51,11 @@ pub struct Speaker {
 /// "answered": "here" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ask {
-    /// Made by whoever asks, at random.
+    /// Made by whoever asks: at random, or [of the dialog](crate::question_of_dialog) that asks it.
     pub id: QuestionId,
     /// With the moment at which it asked, which is the same each time that it asks again.
     pub speaker: Speaker,
     pub asked: Asked,
-    /// The dialog that asks it, as [`AskTaken`] said the first time. It is for a daemon that started since then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dialog: Option<String>,
     /// When it asked first, which is the same each time that it asks again.
     pub asked_at: Timestamp,
     pub answered: AnsweredWhere,
@@ -67,16 +64,8 @@ pub struct Ask {
 impl Operation for Ask {
     type Feature = Questions;
     const NAME: &'static str = "ask";
-    type Answer = AskTaken;
+    type Answer = ();
     type Error = AskError;
-}
-
-/// `{ "dialog": "toolu_01TYB6hJ" }`
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AskTaken {
-    /// The dialog that asks it, by [`DialogBegan`]. Missing when that is not known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dialog: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -140,35 +129,43 @@ pub enum WaitForAnswerError {
     Unknown,
 }
 
-/// `dialog-began`: says that an agent is about to ask me something in a dialog, with the ID that its agent CLI gives that.
+/// `dialog-opened`: says that a dialog opened and waits for me, and asks which question is its own.
 ///
-/// `{ "operation": "dialog-began", "speaker": { … }, "dialog": "toolu_01TYB6hJ", "parts": [ … ] }`
+/// `{ "operation": "dialog-opened", "speaker": { … }, "parts": [ … ] }`
 ///
-/// It is said before the [question](Ask) of it is asked, which comes from where an agent CLI does not name the ID.
+/// It comes from where an agent CLI does not say which dialog it is. The question was [asked](Ask) right before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DialogBegan {
-    /// With the moment at which it began.
+pub struct DialogOpened {
+    /// With the moment at which it opened.
     pub speaker: Speaker,
-    pub dialog: String,
-    /// What it asks, as [`Ask`] has it.
+    /// What it asks, as [`Ask`] had it. A question that asks something else is not its own.
     pub parts: Vec<Part>,
 }
 
-impl Operation for DialogBegan {
+impl Operation for DialogOpened {
     type Feature = Questions;
-    const NAME: &'static str = "dialog-began";
-    type Answer = ();
+    const NAME: &'static str = "dialog-opened";
+    type Answer = Opened;
     type Error = DialogError;
 }
 
-/// `dialog-ended`: says what a dialog of an agent ended with. It ends the question of that dialog and no other.
+/// `{ "question": "q-4k2m9x7a" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    /// The question to [wait](WaitForAnswer) for. Missing when none is known to be that of the dialog, which can then only
+    /// be answered where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionId>,
+}
+
+/// `dialog-ended`: says what the dialog of a question ended with. It ends that question and no other.
 ///
-/// `{ "operation": "dialog-ended", "speaker": { … }, "dialog": "toolu_01TYB6hJ",
+/// `{ "operation": "dialog-ended", "id": "q-4k2m9x7a", "speaker": { … },
 /// "ended": { "with": "answer", "given": [{ "answers": [1] }] } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogEnded {
+    pub id: QuestionId,
     pub speaker: Speaker,
-    pub dialog: String,
     pub ended: EndedWith,
 }
 

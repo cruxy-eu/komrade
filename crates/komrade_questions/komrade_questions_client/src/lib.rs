@@ -10,10 +10,11 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
-    Answer, AnswerError, AnsweredWhere, Ask, AskError, AskTaken, Asked, Asker, Choice, DialogBegan,
-    DialogEnded, DialogError, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part,
-    PartGiven, Pick, Question, QuestionText, Questions, QuestionsChange, Sent, Speaker,
+    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
+    DialogError, DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened,
+    Over, Part, PartGiven, Pick, Question, QuestionText, Questions, QuestionsChange, Sent, Speaker,
     StandsStillOn, Terminals, Timestamp, WaitForAnswer, WaitForAnswerError, Waited,
+    question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.
@@ -67,7 +68,7 @@ impl QuestionsClient {
     /// # Errors
     ///
     /// The inner error when the question was not taken.
-    pub async fn ask(&self, ask: Ask) -> Result<Result<AskTaken, AskError>, SendError> {
+    pub async fn ask(&self, ask: Ask) -> Result<Result<(), AskError>, SendError> {
         let asked = self.control.send(ask).await;
         asked.map_err(|error| (*error).clone())
     }
@@ -85,16 +86,16 @@ impl QuestionsClient {
         waited.map_err(|error| (*error).clone())
     }
 
-    /// Says that a dialog began, before its question is asked.
+    /// Says that a dialog opened and waits for me, and asks which question is its own.
     ///
     /// # Errors
     ///
     /// The inner error when it was not taken.
-    pub async fn dialog_began(
+    pub async fn dialog_opened(
         &self,
-        began: DialogBegan,
-    ) -> Result<Result<(), DialogError>, SendError> {
-        let taken = self.control.send(began).await;
+        opened: DialogOpened,
+    ) -> Result<Result<Opened, DialogError>, SendError> {
+        let taken = self.control.send(opened).await;
         taken.map_err(|error| (*error).clone())
     }
 

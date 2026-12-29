@@ -518,7 +518,6 @@ mod tests {
             asker: asker(1),
             address: Some("claude@kp/api".parse().unwrap()),
             asked: core::Asked::Choice(asked()),
-            dialog: Some(core::DialogId::new("toolu_a")),
             asked_at: Utc::now(),
             answered: core::AnsweredWhere::Here,
         };
@@ -636,7 +635,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     prompt: None,
                     order: 2,
                 },
-                dialog: "toolu_a".to_owned(),
+                id: id(),
                 ended: EndedWith::Answer { given },
             };
             let token = Token::new("a1b2c3d4.5f0c").unwrap();

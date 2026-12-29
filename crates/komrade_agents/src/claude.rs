@@ -15,6 +15,9 @@ use crate::{
 /// in the background prints comes too late for the request that follows. It holds a hook in the background to no `timeout`, so those name none:
 /// `komrade hook` ends itself.
 ///
+/// It waits for `PreToolUse` too, before it opens the dialog: what the agent asks me is said there, and has to be known by
+/// the time that the dialog waits for my answer.
+///
 /// `PreToolUse` names one tool on purpose: a hook that may match `ExitPlanMode` changes what `/plan` does.
 ///
 /// The agent reads the description of each [skill](https://code.claude.com/docs/en/skills) from the start, and the rest once
