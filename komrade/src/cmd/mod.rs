@@ -11,6 +11,7 @@ mod global;
 mod hook;
 mod hq;
 mod init;
+mod journal;
 mod list;
 mod lobby;
 mod local_daemon;
@@ -51,6 +52,7 @@ pub use factory::{
 pub use hook::{AgentCliArg, hook};
 pub use hq::hq;
 pub use init::{InitArgs, init};
+pub use journal::{JournalArgs, journal};
 pub use list::{ListArgs, list};
 pub use lobby::lobby;
 pub use local_daemon::SocketArgs;

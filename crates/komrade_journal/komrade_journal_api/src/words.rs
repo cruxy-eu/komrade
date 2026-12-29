@@ -130,6 +130,21 @@ where
     }
 }
 
+/// `json`, the JSON of an entry on one line, in which what is not seen in a name is written as its escape. It reads as
+/// the same entry.
+pub fn escaped_json(json: &str) -> String {
+    let mut written = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() || is_not_seen(c) {
+            let units = c.encode_utf16(&mut [0; 2]).to_vec();
+            written.extend(units.iter().map(|unit| format!("\\u{unit:04x}")));
+        } else {
+            written.push(c);
+        }
+    }
+    written
+}
+
 /// What an entry is about, or `None` when this version does not know it.
 fn named(subject: &Subject) -> Option<String> {
     Some(match subject {
@@ -417,6 +432,17 @@ mod tests {
                 became,
             },
         )
+    }
+
+    #[test]
+    fn what_is_not_seen_is_an_escape_in_json_that_reads_as_the_same_text() {
+        let name = "a\u{202e}b\u{e0041}c\u{9b}d é";
+        let json = serde_json::to_string(name).unwrap();
+
+        let escaped = escaped_json(&json);
+
+        assert_eq!(escaped, r#""a\u202eb\udb40\udc41c\u009bd é""#);
+        assert_eq!(serde_json::from_str::<String>(&escaped).unwrap(), name);
     }
 
     #[test]

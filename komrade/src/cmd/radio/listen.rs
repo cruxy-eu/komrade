@@ -433,44 +433,11 @@ mod tests {
     use komrade_walkie_talkie::MemoryMailStore;
     use komrade_walkie_talkie_client::{MailText, Reply, Send, SendKind};
     use serde_json::Value;
-    use tokio::sync::Notify;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{at, soon};
+    use crate::cmd::local_daemon::tests::{Paper, at, soon};
     use crate::cmd::radio::Tried;
     use crate::cmd::radio::tests::{both_at, mail_at};
-
-    /// What was printed, for a test that waits for more of it.
-    #[derive(Clone, Default)]
-    struct Paper {
-        text: Arc<Mutex<Vec<u8>>>,
-        written: Arc<Notify>,
-    }
-
-    impl Write for Paper {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.text.lock().unwrap().extend(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            self.written.notify_one();
-            Ok(())
-        }
-    }
-
-    impl Paper {
-        fn text(&self) -> String {
-            String::from_utf8(self.text.lock().unwrap().clone()).unwrap()
-        }
-
-        async fn until(&self, there: &str) -> String {
-            while !self.text().contains(there) {
-                self.written.notified().await;
-            }
-            self.text()
-        }
-    }
 
     fn on<W>(to: W, output: RadioOutput) -> Printed<W> {
         Printed {

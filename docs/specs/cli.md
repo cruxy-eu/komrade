@@ -40,7 +40,7 @@ In my own shell neither is set, also in a session, and a command there is mine.
 komrade never hands them on to a [tmux server that it starts](architecture/fleet.md#the-seam).
 The one exception is a server that an agent started itself, by typing `tmux`: its shells have the variables of that agent, and ask as it.
 
-*Built today*: `komrade whoami` and `komrade radio` look at them.
+*Built today*: `komrade whoami`, `komrade radio` and `komrade journal` look at them.
 Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
 
 | Command | Does |
@@ -272,6 +272,18 @@ The [skill](architecture/agents.md#the-skill) teaches an agent these.
 |---|---|
 | `komrade journal [--follow] [--since <number>] [--kind <k>] [--actor <address>] [--factory <f>] [--project <p>] [--machine <m>] [<words>...]` | Prints the journal, newest last. `--follow` keeps printing. `--since` reads from a number onward. |
 | `komrade journal budget` | What each forge was asked this hour, what it cost, and what is left. |
+
+The journal is [for me alone](domains/journal.md#who-reads-it): the command asks as the session it runs in, so an agent that runs it is refused and told why.
+
+*Built today*: `komrade journal [--follow] [-o text|json]`, over the last [`journal.tail`](domains/journal.md#retention) entries that the daemon holds.
+The rest of the table comes with the store of the journal, in [C3](plan.md#c3-kept).
+
+- **It prints everything that the daemon holds**, one line for each entry: `komrade journal | tail -50` has the last fifty.
+- **`-o json` prints one entry on each line**, the same with `--follow` and without, for `jq`.
+  A character of a name that no reader sees is written as its escape there, as it is in text.
+- **With `--follow` it goes on when the daemon starts again**, and says so: the numbers begin at 1 then.
+  When more happened meanwhile than the daemon holds, it says how many entries are missing.
+- **What komrade says of itself is on standard error**, with `-- ` in front, so a pipe has the entries alone.
 
 ## The fleet
 

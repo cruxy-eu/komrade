@@ -22,7 +22,8 @@ It brings its own operations, its own errors and its own live state.
 | `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet` | The fleet directory, and the factories and the projects declared in it. See [the features](#the-features). | The projects of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one), their factories, in [step P2](../plan.md#p2-a-factory-has-projects), and pairing with other machines and the health of the daemon, in [step A6](../plan.md#a6-the-clients). |
 | `workspaces` | The tree of every project, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
-| `walkie-talkie`, `orchestration`, `komrades`, `journal` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
+| `journal` | What happened on this machine, for me alone. See [the journal](../domains/journal.md). | Its tail is built, in [step C1](../plan.md#c1-the-first-slice). |
+| `walkie-talkie`, `orchestration`, `komrades` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
 | `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
 
 - **The plumbing is shared, and knows no feature.**

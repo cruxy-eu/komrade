@@ -5,7 +5,8 @@ Every daemon keeps one, for what happened there.
 I read it from a number onward and miss nothing, in HQ's journal place and with the CLI.
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
-*Target.* Nothing of it is built yet; [the plan](../plan.md) builds it in phase C.
+*Built today* is the first slice, [step C1](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, holds the last entries in memory, and `komrade journal` prints and follows them.
+The store with its retention, the filters, the totals, the journal in HQ and the journal of the fleet are the target; [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
 
 ## Entry
@@ -64,12 +65,12 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `forge-asked` | traffic | The host, the question, why (the feed began to work, somebody looks at a pull request, the feed was told to ask, checkouts have new branches, or somebody waits for the answer), the outcome, how long, and when the forge says so the cost, the budget left, its limit and when it resets | `komrade_review`, from what the feed of each forge says |
 | `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
 | `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
-| `pull-request-changed` | fact | The pull request, and what changed: opened, merged, closed, its checks | `komrade_review` |
+| `pull-request-changed` | fact | The pull request, and what became of it: it came, it went, it was merged, or its checks ended | `komrade_review` |
 | `verdict-given` | fact | The change, the verdict | `komrade_review` |
 | `operation-received` | fact | The feature, the operation, the outcome, how long | `komrade_control_server` |
 | `follower-joined`, `follower-left` | traffic | The feature, or the subject | `komrade_control_server` |
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
-| `workspace-adopted`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
+| `workspace-adopted`, `workspace-withdrawn`, `workspace-archived`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
 | `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
 | `session-status-changed` | fact | The session, the status it left, the status it took | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
@@ -82,6 +83,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `machine-paired`, `machine-refused` | fact | The machine, its key | `komrade_mesh` |
 | `machine-asked` | traffic | The machine, the question, the outcome, how long | `komrade_mesh` |
 | `machine-stopped-answering`, `machine-answered-again` | fact | The machine, since when | `komrade_fleet` |
+| `events-missed` | fact | How many events went by before the host heard them | `komrade_daemon` |
 
 - **A kind that a reader does not know reads as unknown.**
   An older HQ shows such an entry by its number, its time, its actor and its subject, and skips its fields.
@@ -113,6 +115,13 @@ flowchart LR
 - **The routing of the host says which entry each event becomes, or that it becomes none.**
   One exhaustive `match` in `komrade_daemon` forces a decision for every event of every feature.
   See [events](../architecture/events.md).
+- **What was there before the daemon started is no entry.**
+  A daemon that starts finds every branch and every pull request that is there, and none of them happened then.
+- **A session that ends without having started is no entry.**
+  One whose terminal did not start keeps its record until I remove it, and nothing said that it started.
+- **A workspace that was placed and not made after all has two entries**, `workspace-placed` and `workspace-withdrawn`: an entry never changes.
+- **No entry holds the title of a pull request.**
+  Its number names it.
 - **The journal states nothing about itself.**
   Reading the journal, following it and dropping old days are no entries.
 - **The journal records while nobody follows.**

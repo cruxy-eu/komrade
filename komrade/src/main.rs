@@ -77,6 +77,14 @@ enum Commands {
         #[command(subcommand)]
         command: RadioCommands,
     },
+    /// Print what happened on this machine, with who did it, the newest last. For the user alone
+    ///
+    /// The daemon holds the last 2000 entries, or as many as `journal.tail` in the config says, and all of them are
+    /// printed: `| tail -50` has the last fifty. It forgets them when it stops.
+    Journal {
+        #[command(flatten)]
+        args: cmd::JournalArgs,
+    },
     /// What stays next to an agent, to say when it exits
     #[command(name = "agent-watch", hide = true)]
     AgentWatch {
@@ -483,6 +491,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             RadioCommands::Listen { args } => run(cmd::radio_listen(args).await),
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
+        Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
         Commands::Hook { cli } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {

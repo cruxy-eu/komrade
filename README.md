@@ -199,6 +199,12 @@ recent = 5
 # the ones you opened and the ones that ask for your review.
 # User config only. Default: 200
 pull_request_limit = 200
+
+[journal]
+# How many entries of what happened the daemon holds for `komrade journal`,
+# from 1 to 20000.
+# User config only. Default: 2000
+tail = 2000
 ```
 
 ### Glob Pattern Syntax
