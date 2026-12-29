@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use komrade_kernel::SessionId;
+use komrade_kernel::{SessionAddress, SessionId};
 
 /// One start of an agent, by an ID that no other start has.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,12 +61,16 @@ pub enum StandsStillOn {
     Permission,
     /// It has to be logged in again.
     Login,
+    /// Its agent CLI does not say.
+    NotSaid,
 }
 
 /// That an agent, or a helper of it, waits for me in its terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InTerminal {
     pub session: SessionId,
+    /// What its session is called. A free one has no address.
+    pub address: Option<SessionAddress>,
     pub helper: Option<String>,
     pub on: StandsStillOn,
     pub since: DateTime<Utc>,

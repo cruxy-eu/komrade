@@ -67,9 +67,9 @@ pub struct Sent {
 pub enum How {
     /// Its agent has the answer from here.
     Answered,
-    /// Its agent says that its dialog ended with something else. That is what an agent says, and proves no decision of mine.
-    InItsTerminal { given: Option<Given> },
-    /// Its agent went on, and with what is not known.
+    /// Its agent says that its dialog ended with this. That is what an agent says, and proves no decision of mine.
+    InItsTerminal { given: Given },
+    /// Its agent went on, as after `Esc`, and no answer of mine to it is known.
     WentOn,
     /// Its agent runs no more.
     AskerGone,
@@ -121,7 +121,7 @@ pub struct DialogEnded {
     /// With the moment of the end.
     pub asker: Asker,
     pub asked: Parts,
-    /// `None` when it is no answer to it.
+    /// `None` when nothing was answered, as when the time for it was over, or that cannot be read.
     pub given: Option<Given>,
 }
 
@@ -301,10 +301,11 @@ impl Questions {
         &self.shown
     }
 
-    /// How the last ones ended, for whoever was away.
+    /// How the last ones ended, the first of them first, for whoever was away.
     pub fn just_over(&self, now: Now) -> impl Iterator<Item = &Over> {
         let told_for = self.config.told_for;
-        let all = self.over.by_id.values();
+        let all = self.over.order.iter();
+        let all = all.filter_map(|id| self.over.by_id.get(id));
         all.filter(move |it| now.at.signed_duration_since(it.at) < told_for)
     }
 
@@ -488,7 +489,7 @@ impl Questions {
         // That its agent went on was heard first, and this says with what.
         let mut over = self.over.by_id.values_mut();
         let went_on = over.find(|it| it.how == How::WentOn && is_it(&it.question));
-        if let Some(over) = went_on {
+        if let Some(over) = went_on.filter(|_| given.is_some()) {
             over.how = how_it_ended(over.sent.as_ref(), given);
             out.push(Output::Left(Box::new(over.clone())));
         }
@@ -623,9 +624,10 @@ impl Held {
 }
 
 fn how_it_ended(sent: Option<&Sent>, given: Option<Given>) -> How {
-    match (sent, &given) {
-        (Some(sent), Some(given)) if sent.given == *given => How::Answered,
-        _ => How::InItsTerminal { given },
+    match given {
+        None => How::WentOn,
+        Some(given) if sent.is_some_and(|it| it.given == given) => How::Answered,
+        Some(given) => How::InItsTerminal { given },
     }
 }
 
@@ -835,8 +837,7 @@ mod tests {
         for before in [vec![], vec![(1, answer(2))]] {
             let (mut questions, _) = after(before);
             let out = questions.handle(ends(asker(20), Some(1)), at(3));
-            let given = Some(given(1));
-            assert_eq!(how(&out), Some(&How::InItsTerminal { given }));
+            assert_eq!(how(&out), Some(&How::InItsTerminal { given: given(1) }));
             assert_eq!(states(&questions), []);
             let out = questions.handle(wait(), at(4));
             assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
@@ -916,9 +917,7 @@ mod tests {
     fn what_a_dialog_ended_with_is_told_also_after_its_agent_went_on() {
         let (mut questions, _) = after(vec![(1, looked(StillAsks::WentOn))]);
         let out = questions.handle(ends(asker(20), Some(1)), at(2));
-        let expected = How::InItsTerminal {
-            given: Some(given(1)),
-        };
+        let expected = How::InItsTerminal { given: given(1) };
         assert_eq!(how(&out), Some(&expected));
         let told: Vec<_> = questions.just_over(at(3)).map(|it| &it.how).collect();
         assert_eq!(told, [&expected]);
@@ -929,7 +928,7 @@ mod tests {
     fn what_i_sent_is_known_of_a_question_that_is_over_whatever_its_agent_went_on_with() {
         for (last, expected) in [
             (ends(asker(20), Some(2)), How::Answered),
-            (ends(asker(20), None), How::InItsTerminal { given: None }),
+            (ends(asker(20), None), How::WentOn),
             (looked(StillAsks::WentOn), How::WentOn),
         ] {
             let (_, out) = after(vec![(1, answer(2)), (2, last)]);
@@ -1008,6 +1007,7 @@ mod tests {
     fn who_stands_still_without_a_question_on_the_list_is_on_it() {
         let stands = |helper: Option<&str>, on| InTerminal {
             session: api(),
+            address: None,
             helper: helper.map(str::to_owned),
             on,
             since: at(0).at,

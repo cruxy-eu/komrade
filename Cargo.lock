@@ -6812,6 +6812,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_questions_api"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_questions_client"
+version = "0.1.0"
+dependencies = [
+ "komrade_control_client",
+ "komrade_kernel",
+ "komrade_questions_api",
+]
+
+[[package]]
+name = "komrade_questions_server"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_kernel",
+ "komrade_questions",
+ "komrade_questions_api",
+ "komrade_questions_client",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_review"
 version = "0.1.0"
 dependencies = [

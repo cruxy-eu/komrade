@@ -1,0 +1,322 @@
+//! What agents ask of me, inside a daemon.
+//!
+//! The questions are behind a lock, because nothing that they do waits. What they publish goes out under that lock, so the
+//! revisions of the live stream have the order of the changes. A task asks the sessions whether those who asked still do.
+//! One that hangs holds up that task alone, and closes no question.
+//!
+//! # IO
+//!
+//! This crate is part of the IO edge: it asks the system what time it is, and runs tasks on Tokio.
+//! The mapping to the wire is sans-IO code.
+
+mod wire;
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
+
+use chrono::Utc;
+use komrade_control_api::{Actor, Revision, RunId, Snapshot};
+use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use komrade_questions::{
+    Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
+    StillAsks, Waited, Watched,
+};
+use komrade_questions_api as api;
+use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::time::Instant;
+
+/// How long one request waits for an answer at most. A client asks again, and gives up a request after 30 seconds.
+const WAITS_WITHIN: Duration = Duration::from_secs(20);
+
+/// How long it is asked what those who ask do. What is not known by then is not known.
+const LOOKS_WITHIN: Duration = Duration::from_secs(5);
+
+/// The questions of a daemon. A clone has the same ones.
+#[derive(Clone)]
+pub struct QuestionsServer {
+    shared: Arc<Shared>,
+    run: RunId,
+}
+
+/// What the questions tell without being asked, in the order in which it happened.
+///
+/// The daemon takes every event and puts it on its bus; events that nobody takes wait here.
+pub struct QuestionsEvents {
+    events: mpsc::UnboundedReceiver<QuestionsEvent>,
+}
+
+impl QuestionsEvents {
+    /// The next event. Waits until there is one, and is `None` once the questions are gone.
+    pub async fn next(&mut self) -> Option<QuestionsEvent> {
+        self.events.recv().await
+    }
+}
+
+struct Shared {
+    held: Mutex<Held>,
+    publisher: Publisher<QuestionsChange>,
+    emitted: mpsc::UnboundedSender<QuestionsEvent>,
+    /// Changes when somebody who waits for an answer has to look again.
+    news: watch::Sender<()>,
+    looks: Notify,
+    started: Instant,
+    /// To be told that time passed.
+    myself: Weak<Shared>,
+}
+
+struct Held {
+    questions: Questions,
+    /// That of the last change that was published.
+    revision: Revision,
+    /// Of whom it has to be asked whether they still ask.
+    to_look_at: BTreeMap<QuestionId, Asker>,
+}
+
+impl QuestionsServer {
+    /// Starts with no question, on the runtime that the caller runs on. The snapshots of the live state name `run`, the run
+    /// of the daemon.
+    pub fn start(
+        askers: impl Askers,
+        config: QuestionsConfig,
+        run: RunId,
+    ) -> (Self, QuestionsEvents) {
+        let (emitted, events) = mpsc::unbounded_channel();
+        let shared = Arc::new_cyclic(|myself| Shared {
+            held: Mutex::new(Held {
+                questions: Questions::new(config),
+                revision: Revision::INITIAL,
+                to_look_at: BTreeMap::new(),
+            }),
+            publisher: Publisher::new(),
+            emitted,
+            news: watch::Sender::new(()),
+            looks: Notify::new(),
+            started: Instant::now(),
+            myself: myself.clone(),
+        });
+        // Without the task a question that is over would stay, and a follower would not know.
+        let closing = shared.publisher.close_on_panic();
+        let looking = Arc::clone(&shared);
+        tokio::spawn(async move {
+            let _closing = closing;
+            looking.look(askers).await;
+        });
+        (Self { shared, run }, QuestionsEvents { events })
+    }
+
+    /// Puts a question on the list for the host itself, as one that is made up.
+    ///
+    /// # Errors
+    ///
+    /// As [`ask`](api::Ask) is refused.
+    pub fn take(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
+        match self.shared.tell(Input::Ask(Box::new(ask))) {
+            Some(Replied::Asked(asked)) => asked.map_err(wire::ask_error),
+            _ => Err(api::AskError::Unknown),
+        }
+    }
+
+    async fn wait_for(&self, session: SessionId, id: QuestionId) -> api::Waited {
+        let over = Instant::now() + WAITS_WITHIN;
+        let mut news = self.shared.news.subscribe();
+        loop {
+            // What comes while it looks has it look again.
+            news.mark_unchanged();
+            let (session, id) = (session.clone(), id.clone());
+            let waited = match self.shared.tell(Input::Wait { session, id }) {
+                Some(Replied::Waited(waited)) => waited,
+                _ => Waited::NotKnown,
+            };
+            if waited != Waited::Open {
+                return wire::waited(waited);
+            }
+            if tokio::time::timeout_at(over, news.changed()).await.is_err() {
+                return api::Waited::Open;
+            }
+        }
+    }
+
+    fn ask(
+        &self,
+        session: SessionId,
+        address: Option<SessionAddress>,
+        ask: api::Ask,
+    ) -> Result<(), api::AskError> {
+        let ask = wire::ask(session, address, ask);
+        self.take(ask.map_err(|reason| api::AskError::NotValid { reason })?)
+    }
+
+    fn dialog_ended(
+        &self,
+        session: SessionId,
+        ended: api::DialogEnded,
+    ) -> Result<(), api::DialogEndedError> {
+        let ended = wire::dialog_ended(session, ended);
+        let ended = ended.map_err(|reason| api::DialogEndedError::NotValid { reason })?;
+        self.shared.tell(Input::DialogEnded(Box::new(ended)));
+        Ok(())
+    }
+
+    fn answer(&self, answer: api::Answer) -> Result<api::OpenQuestion, api::AnswerError> {
+        let api::Answer { id, given } = answer;
+        let given = match wire::core_given(&given) {
+            Ok(given) => given,
+            Err(reason) => return Err(api::AnswerError::NotGiven { id, reason }),
+        };
+        match self.shared.tell(Input::Answer { id, given }) {
+            Some(Replied::Answered(Ok(question))) => Ok(wire::open_question(&question)),
+            Some(Replied::Answered(Err(error))) => Err(wire::answer_error(error)),
+            _ => Err(api::AnswerError::Unknown),
+        }
+    }
+}
+
+impl Shared {
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn now(&self) -> Now {
+        Now {
+            at: Utc::now(),
+            awake: self.started.elapsed(),
+        }
+    }
+
+    /// Tells the questions `input`, and does what they say. Returns what whoever asked for it is answered.
+    fn tell(&self, input: Input) -> Option<Replied> {
+        let mut held = self.held();
+        // The moment is taken under the lock, so no input has an earlier one than that before it.
+        let now = self.now();
+        let mut replied = None;
+        for output in held.questions.handle(input, now) {
+            match output {
+                Output::Changed(question) => {
+                    let question = Box::new(wire::open_question(&question));
+                    self.publish(&mut held, QuestionsChange::QuestionChanged { question });
+                    self.news.send_replace(());
+                }
+                Output::Left(over) => {
+                    let over = Box::new(wire::over(&over));
+                    self.publish(&mut held, QuestionsChange::QuestionLeft { over });
+                    self.news.send_replace(());
+                }
+                Output::InTerminals(all) => {
+                    let in_terminals = wire::in_terminals(&all);
+                    let change = QuestionsChange::InTerminalsChanged { in_terminals };
+                    self.publish(&mut held, change);
+                }
+                Output::Happened(event) => {
+                    // A host that takes none hears of none.
+                    let _ = self.emitted.send(event);
+                }
+                Output::Look(askers) => {
+                    held.to_look_at.extend(askers);
+                    self.looks.notify_one();
+                }
+                Output::WakeIn(pause) => self.wake_in(pause),
+                Output::Reply(reply) => replied = Some(reply),
+            }
+        }
+        replied
+    }
+
+    fn publish(&self, held: &mut Held, change: QuestionsChange) {
+        held.revision = held.revision.next();
+        self.publisher.publish(held.revision, change);
+    }
+
+    fn wake_in(&self, pause: Duration) {
+        let myself = self.myself.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(pause).await;
+            if let Some(shared) = myself.upgrade() {
+                shared.tell(Input::TimePassed);
+            }
+        });
+    }
+
+    /// Asks what is wanted of those who ask, for as long as the daemon runs. What is wanted meanwhile is asked next, once.
+    async fn look(&self, askers: impl Askers) {
+        loop {
+            self.looks.notified().await;
+            let to_look_at = std::mem::take(&mut self.held().to_look_at);
+            let until = Instant::now() + LOOKS_WITHIN;
+            // It is asked first: who stands still has a question on the list by the time that the others are known.
+            let in_terminals = tokio::time::timeout_at(until, askers.in_terminals()).await;
+            let mut known = Vec::new();
+            for (id, asker) in to_look_at {
+                let still_asks = tokio::time::timeout_at(until, askers.still_asks(&asker)).await;
+                known.push((id, still_asks.unwrap_or(StillAsks::NotKnown)));
+            }
+            self.tell(Input::Looked {
+                askers: known,
+                in_terminals: in_terminals.ok().and_then(Result::ok),
+            });
+        }
+    }
+}
+
+impl FeatureServer for QuestionsServer {
+    type Feature = api::Questions;
+
+    async fn carry_out(&self, actor: Actor, operation: QuestionsOperation) -> Reply {
+        match (operation, actor) {
+            (QuestionsOperation::Ask(ask), Actor::Session { id, address }) => {
+                Reply::of::<api::Ask>(self.ask(id, address, ask))
+            }
+            (QuestionsOperation::Ask(_), Actor::Me) => {
+                Reply::of::<api::Ask>(Err(api::AskError::NoSession))
+            }
+            (QuestionsOperation::WaitForAnswer(wait), Actor::Session { id, .. }) => {
+                Reply::of::<api::WaitForAnswer>(Ok(self.wait_for(id, wait.id).await))
+            }
+            (QuestionsOperation::WaitForAnswer(_), Actor::Me) => {
+                Reply::of::<api::WaitForAnswer>(Err(api::WaitForAnswerError::NoSession))
+            }
+            (QuestionsOperation::DialogEnded(ended), Actor::Session { id, .. }) => {
+                Reply::of::<api::DialogEnded>(self.dialog_ended(id, ended))
+            }
+            (QuestionsOperation::DialogEnded(_), Actor::Me) => {
+                Reply::of::<api::DialogEnded>(Err(api::DialogEndedError::NoSession))
+            }
+            (QuestionsOperation::Answer(answer), Actor::Me) => {
+                Reply::of::<api::Answer>(self.answer(answer))
+            }
+            (QuestionsOperation::Answer(_), Actor::Session { .. }) => {
+                Reply::of::<api::Answer>(Err(api::AnswerError::NotYours))
+            }
+        }
+    }
+
+    /// It has what every agent asks, which is not for another one.
+    fn may_follow(&self, actor: &Actor) -> MayFollow {
+        match actor {
+            Actor::Me => MayFollow::Yes,
+            Actor::Session { .. } => MayFollow::No,
+        }
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<OpenQuestions> {
+        let held = self.shared.held();
+        Ok(Snapshot {
+            run: self.run,
+            revision: held.revision,
+            state: wire::list(&held.questions, self.shared.now()),
+        })
+    }
+
+    fn publisher(&self) -> &Publisher<QuestionsChange> {
+        &self.shared.publisher
+    }
+
+    fn followers_changed(&self, followers: usize) {
+        self.shared.tell(Input::Watched(match followers {
+            0 => Watched::ByNobody,
+            _ => Watched::BySomebody,
+        }));
+    }
+}

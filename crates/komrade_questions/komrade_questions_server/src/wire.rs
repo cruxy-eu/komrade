@@ -1,0 +1,234 @@
+//! The questions as the wire has them.
+
+use komrade_kernel::{SessionAddress, SessionId};
+use komrade_questions as core;
+use komrade_questions_api as api;
+
+pub(crate) fn list(questions: &core::Questions, now: core::Now) -> api::OpenQuestions {
+    api::OpenQuestions {
+        questions: questions.open().map(open_question).collect(),
+        in_terminals: in_terminals(questions.stand_still()),
+        over: questions.just_over(now).map(over).collect(),
+    }
+}
+
+pub(crate) fn in_terminals(all: &[core::InTerminal]) -> Vec<api::InTerminal> {
+    let one = |it: &core::InTerminal| api::InTerminal {
+        asker: api::Asker {
+            session: it.session.clone(),
+            address: it.address.clone(),
+            helper: it.helper.clone(),
+        },
+        on: match it.on {
+            core::StandsStillOn::Question => api::StandsStillOn::Question,
+            core::StandsStillOn::Permission => api::StandsStillOn::Permission,
+            core::StandsStillOn::Login => api::StandsStillOn::Login,
+            core::StandsStillOn::NotSaid => api::StandsStillOn::NotSaid,
+        },
+        since: it.since,
+    };
+    all.iter().map(one).collect()
+}
+
+pub(crate) fn open_question(open: &core::OpenQuestion) -> api::OpenQuestion {
+    api::OpenQuestion {
+        question: question(&open.question),
+        state: match &open.state {
+            core::State::Open { answered } => api::State::Open {
+                answered: match answered {
+                    core::AnsweredWhere::Here => api::AnsweredWhere::Here,
+                    core::AnsweredWhere::InItsTerminal => api::AnsweredWhere::InItsTerminal,
+                },
+            },
+            core::State::Answered(it) => api::State::Answered(sent(it)),
+        },
+    }
+}
+
+pub(crate) fn over(over: &core::Over) -> api::Over {
+    api::Over {
+        question: question(&over.question),
+        sent: over.sent.as_ref().map(sent),
+        how: how(&over.how),
+        at: over.at,
+    }
+}
+
+fn question(question: &core::Question) -> api::Question {
+    let core::Asked::Choice(parts) = &question.asked;
+    api::Question {
+        id: question.id.clone(),
+        asker: api::Asker {
+            session: question.asker.session.clone(),
+            address: question.address.clone(),
+            helper: question.asker.helper.clone(),
+        },
+        asked: api::Asked::Choice {
+            parts: parts.iter().map(part).collect(),
+        },
+        asked_at: question.asked_at,
+    }
+}
+
+fn part(part: &core::Part) -> api::Part {
+    let text = |line: &core::Line| api::QuestionText::new(line.as_str());
+    let choice = |it: &core::Choice| api::Choice {
+        answer: text(it.answer()),
+        leads_to: it.leads_to().map(text),
+    };
+    api::Part {
+        text: text(part.text()),
+        title: part.title().map(text),
+        choices: part.choices().iter().map(choice).collect(),
+        recommends: part.advice().map(|advice| match advice {
+            core::Advice::Recommends { answer } => answer,
+        }),
+        pick: match part.pick() {
+            core::Pick::One => api::Pick::One,
+            core::Pick::Several => api::Pick::Several,
+        },
+        is_cut: !part.is_whole(),
+    }
+}
+
+fn sent(sent: &core::Sent) -> api::Sent {
+    api::Sent {
+        given: given(&sent.given),
+        at: sent.at,
+    }
+}
+
+fn how(how: &core::How) -> api::How {
+    match how {
+        core::How::Answered => api::How::Answered,
+        core::How::InItsTerminal { given: ended } => api::How::InItsTerminal {
+            given: given(ended),
+        },
+        core::How::WentOn => api::How::WentOn,
+        core::How::AskerGone => api::How::AskerGone,
+    }
+}
+
+fn given(given: &core::Given) -> Vec<api::PartGiven> {
+    let words = |it: &core::OwnWords| api::QuestionText::new(it.as_str());
+    let part = |it: &core::PartGiven| api::PartGiven {
+        answers: it.answers.clone(),
+        words: it.words.as_ref().map(words),
+    };
+    given.iter().map(part).collect()
+}
+
+/// What `session` asks, or why it is no question.
+pub(crate) fn ask(
+    session: SessionId,
+    address: Option<SessionAddress>,
+    ask: api::Ask,
+) -> Result<core::Ask, String> {
+    let parts = match ask.asked {
+        api::Asked::Choice { parts } => core_parts(&parts)?,
+        api::Asked::Unknown => return Err("this daemon does not know what it asks".to_owned()),
+    };
+    Ok(core::Ask {
+        id: ask.id,
+        asker: asker(session, ask.speaker),
+        address,
+        asked: core::Asked::Choice(parts),
+        answered: match ask.answered {
+            api::AnsweredWhere::Here => core::AnsweredWhere::Here,
+            api::AnsweredWhere::InItsTerminal => core::AnsweredWhere::InItsTerminal,
+        },
+    })
+}
+
+pub(crate) fn dialog_ended(
+    session: SessionId,
+    ended: api::DialogEnded,
+) -> Result<core::DialogEnded, String> {
+    let asked = core_parts(&ended.parts)?;
+    // The dialog ended all the same with one that cannot be read, so its question must not stay for that.
+    let given = ended.given.and_then(|it| core_given(&it).ok());
+    Ok(core::DialogEnded {
+        given: given.and_then(|it| core::Given::to(&asked, it).ok()),
+        asker: asker(session, ended.speaker),
+        asked,
+    })
+}
+
+/// An answer for each part, or which part has one that is none, and why.
+pub(crate) fn core_given(given: &[api::PartGiven]) -> Result<Vec<core::PartGiven>, String> {
+    let part = |(number, it): (usize, &api::PartGiven)| {
+        let words = it.words.as_ref();
+        let words = words.map(|it| core::OwnWords::new(it.as_str())).transpose();
+        Ok(core::PartGiven {
+            answers: it.answers.clone(),
+            words: words.map_err(|error| format!("part {number}: {error}"))?,
+        })
+    };
+    (1..).zip(given).map(part).collect()
+}
+
+fn asker(session: SessionId, speaker: api::Speaker) -> core::Asker {
+    core::Asker {
+        session,
+        start: core::AgentStart::new(speaker.run),
+        process: speaker.process,
+        helper: speaker.helper,
+        prompt: speaker.prompt,
+        order: speaker.order,
+    }
+}
+
+fn core_parts(parts: &[api::Part]) -> Result<core::Parts, String> {
+    let part = |it: &api::Part| {
+        let text = api::QuestionText::as_str;
+        let choice =
+            |it: &api::Choice| core::Choice::new(text(&it.answer), it.leads_to.as_ref().map(text));
+        core::Part::new(
+            text(&it.text),
+            it.title.as_ref().map(text),
+            it.choices.iter().map(choice).collect(),
+            it.recommends
+                .map(|answer| core::Advice::Recommends { answer }),
+            match it.pick {
+                api::Pick::One => core::Pick::One,
+                api::Pick::Several => core::Pick::Several,
+            },
+        )
+    };
+    core::Parts::new(parts.iter().map(part).collect()).map_err(|error| error.to_string())
+}
+
+pub(crate) fn ask_error(error: core::AskError) -> api::AskError {
+    match error {
+        core::AskError::Another { id } => api::AskError::Another { id },
+        core::AskError::TooMany { most } => api::AskError::TooMany { most },
+    }
+}
+
+pub(crate) fn answer_error(error: core::AnswerError) -> api::AnswerError {
+    match error {
+        core::AnswerError::NoSuchQuestion { id } => api::AnswerError::NoSuchQuestion { id },
+        core::AnswerError::InItsTerminal { id } => api::AnswerError::InItsTerminal { id },
+        core::AnswerError::Answered { id, given: sent } => api::AnswerError::Answered {
+            id,
+            given: given(&sent),
+        },
+        core::AnswerError::Over { id, how: ended } => api::AnswerError::Over {
+            id,
+            how: how(&ended),
+        },
+        core::AnswerError::NotGiven { id, error } => api::AnswerError::NotGiven {
+            id,
+            reason: error.to_string(),
+        },
+    }
+}
+
+pub(crate) fn waited(waited: core::Waited) -> api::Waited {
+    match waited {
+        core::Waited::Answered(it) => api::Waited::Answered { given: given(&it) },
+        core::Waited::Over => api::Waited::Over,
+        core::Waited::Open => api::Waited::Open,
+        core::Waited::NotKnown => api::Waited::NotKnown,
+    }
+}

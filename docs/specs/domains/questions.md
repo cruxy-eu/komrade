@@ -46,7 +46,8 @@ These are all the steps:
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
 | I answer | Answered | Refused: go to its terminal | Refused: the first answer counts | Refused, with how it ended |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the answer is kept | |
-| Its [dialog ended](#the-dialog-that-ended) | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | One whose agent went on is told with what |
+| Its [dialog ended](#the-dialog-that-ended) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | One whose agent went on is told with what |
+| Its dialog ended with none | Over: went on | Over: went on | Over: went on | |
 | Its agent went on | Over: went on | Over: went on | Over: went on | |
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |
 | It is not known what its agent does | Stays | Stays | Stays | |
@@ -58,6 +59,8 @@ These are all the steps:
 - **That an agent went on is told by what it did since it asked**, and never by what it does now: it may ask something else by then.
   The order of its reports is the one of [the hooks](../architecture/agents.md), so one that comes late counts for the moment at which it was said.
   A helper went on once its turn is over: another tool of it that is through proves nothing.
+- **No answer is no decision.**
+  After `Esc`, or once the time that an agent CLI gives a dialog is over, its agent went on without me, and that is what the list says.
 - One that is over never comes back.
   The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
@@ -86,6 +89,7 @@ It is the question that
 
 An agent that waits for me, and of which no question is on the list, is in the list all the same, as "asks in its terminal": with its question, a permission or a login that it needs.
 It is there after three seconds, because its question may be about to come, and each helper has a row of its own.
+The dialog of a helper may be on no screen: it can be answered from the list, and its terminal shows nothing.
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
