@@ -434,6 +434,7 @@ fn a_change_that_i_opened_in_vain_and_closed_is_fetched_ahead_with_its_count() {
     assert_eq!(ahead(&stage.deliver(open)), []);
     stage.handle(Input::FetchFailed {
         change: stage.change("one"),
+        which: ChangeHead::Pushed,
         head: commit('2'),
         error: FetchError::Unreachable,
     });

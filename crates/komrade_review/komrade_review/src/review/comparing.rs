@@ -50,43 +50,39 @@ impl Review {
                 left: Vec::new(),
             }));
         }
-        let known = self.compared.get(change);
-        known
-            .filter(|known| known.is_of(seen, &files.range))
+        let of_change = self.compared.iter().filter(|((of, _), _)| of == change);
+        of_change
+            .map(|(_, known)| known)
+            .find(|known| known.is_of(seen, &files.range))
             .map_or(SinceSeen::Comparing, |known| known.since.clone())
     }
 
-    /// Has what is new in `files`, the ones of the followed `change`, worked out, unless that was asked before.
-    pub(super) fn ask_what_is_new(
-        &mut self,
-        change: &ChangeId,
-        files: &ChangeFiles,
-        outputs: &mut Vec<Output>,
-    ) {
-        let ChangeFiles::Ready(files) = files else {
-            return;
-        };
+    /// Has what is new in the files that the followers of `change` are shown worked out, unless that was asked before.
+    pub(super) fn ask_what_is_new(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
         let Some(seen) = self.marks.get(change).and_then(ChangeMarks::seen) else {
             return;
         };
-        let was_asked = self
-            .compared
-            .get(change)
-            .is_some_and(|known| known.is_of(seen, &files.range));
-        if *seen == files.range || was_asked {
-            return;
+        for head in self.heads_shown(change) {
+            let key = (change.clone(), head);
+            let Some(files) = self.files.get(&key).and_then(ChangeFiles::ready) else {
+                continue;
+            };
+            let known = self.compared.get(&key);
+            if *seen == files.range || known.is_some_and(|it| it.is_of(seen, &files.range)) {
+                continue;
+            }
+            outputs.push(Output::Compare {
+                change: change.clone(),
+                seen: seen.clone(),
+                files: Arc::clone(files),
+            });
+            let asked = Comparison {
+                seen: seen.clone(),
+                now: files.range.clone(),
+                since: SinceSeen::Comparing,
+            };
+            self.compared.insert(key, asked);
         }
-        outputs.push(Output::Compare {
-            change: change.clone(),
-            seen: seen.clone(),
-            files: Arc::clone(files),
-        });
-        let asked = Comparison {
-            seen: seen.clone(),
-            now: files.range.clone(),
-            since: SinceSeen::Comparing,
-        };
-        self.compared.insert(change.clone(), asked);
     }
 
     /// What is new in the files of `change` was worked out. An answer about another seen mark or another head than review
@@ -98,26 +94,27 @@ impl Review {
         now: &CommitRange,
         since: Option<NewSince>,
     ) {
-        if let Some(asked) = self.compared.get_mut(change)
-            && asked.is_of(seen, now)
-        {
-            asked.since = since.map_or(SinceSeen::Lost, |since| {
-                SinceSeen::Compared(Arc::new(since))
-            });
+        let since = since.map_or(SinceSeen::Lost, |since| {
+            SinceSeen::Compared(Arc::new(since))
+        });
+        for ((of, _), asked) in &mut self.compared {
+            if of == change && asked.is_of(seen, now) {
+                asked.since = since.clone();
+            }
         }
     }
 
     /// What was lost of the changes that `are_meant` is asked for again.
     pub(super) fn compare_again(&mut self, are_meant: impl Fn(&ChangeId) -> bool) {
         self.compared
-            .retain(|change, known| !are_meant(change) || known.since != SinceSeen::Lost);
+            .retain(|(change, _), known| !are_meant(change) || known.since != SinceSeen::Lost);
     }
 
     /// Lets go of what was compared with files that review does not hold any more.
     pub(super) fn let_go_of_comparisons(&mut self) {
         let files = &self.files;
-        self.compared.retain(|change, known| {
-            matches!(files.get(change), Some(ChangeFiles::Ready(files)) if files.range == known.now)
+        self.compared.retain(|key, known| {
+            matches!(files.get(key), Some(ChangeFiles::Ready(files)) if files.range == known.now)
         });
     }
 }

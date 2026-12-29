@@ -112,8 +112,15 @@ impl ChangeHeads {
         }
     }
 
-    /// The head that counts as unread when `unread` does: that one, or the other one when the change has only that.
+    /// Which head is shown, and counts as unread, for who follows with `unread`: that one, or the other one when the
+    /// change has only that. `None` when it has neither.
+    pub fn shown(&self, unread: ChangeHead) -> Option<ChangeHead> {
+        let mut heads = [unread, unread.other()].into_iter();
+        heads.find(|head| self.get(*head).is_some())
+    }
+
+    /// The commit of the head that is [shown](Self::shown).
     pub fn counted(&self, unread: ChangeHead) -> Option<&HeadAt> {
-        self.get(unread).or_else(|| self.get(unread.other()))
+        self.get(self.shown(unread)?)
     }
 }

@@ -4,6 +4,7 @@ mod comparing;
 mod fetching_ahead;
 mod held_heads;
 mod marking;
+mod shown;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -46,6 +47,7 @@ use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timest
 use self::comparing::Comparison;
 use self::fetching_ahead::{Became, FetchingAhead};
 use self::marking::{AboutSeen, KeptMarks};
+use self::shown::{HeldFiles, written_on};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
 #[derive(Debug, Clone)]
@@ -175,6 +177,7 @@ pub enum Input {
     /// and what they counted from the read mark they were handed, when they could.
     Fetched {
         change: ChangeId,
+        which: ChangeHead,
         range: CommitRange,
         diff: ChangeDiff,
         counted: Option<SinceMark>,
@@ -182,6 +185,7 @@ pub enum Input {
     /// Review's clones do not have the head `head` that review asked for, and why.
     FetchFailed {
         change: ChangeId,
+        which: ChangeHead,
         head: CommitId,
         error: FetchError,
     },
@@ -475,8 +479,8 @@ pub enum Output {
 ///
 /// A client looks at a change by following it, and review says what [became](ChangeUpdate) of each followed change,
 /// and tells each forge which of its pull requests someone looks at.
-/// While a change with a pull request is followed, review asks its clones for the head of that pull request:
-/// when the change gets its first follower, and when its head moves.
+/// While a change is followed, review asks its clones for the head that it is followed with, or for the only one it has:
+/// when someone starts to look at it, and when it moves.
 /// While someone follows review itself, it has the heads of a few unread changes fetched before anyone opens them.
 /// It keeps what they read after the last follower left, for as many changes as its configuration says.
 ///
@@ -541,11 +545,13 @@ pub struct Review {
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
     contents: BTreeMap<ChangeId, ChangeContent>,
-    /// How the commits and the files stand of each change that review asked its clones about.
-    /// A change that is not here has none: nobody followed it while it had a pull request.
-    files: BTreeMap<ChangeId, ChangeFiles>,
-    /// What is new in the files of each change since its seen mark, or that it is being worked out.
-    compared: BTreeMap<ChangeId, Comparison>,
+    /// How the commits and the files stand of each head that review asked its clones about.
+    /// One that is not here has none: nobody was shown it.
+    files: HeldFiles,
+    /// Which head the one who began to follow each change last followed it with. What I write on the change is about that one.
+    followed_last: BTreeMap<ChangeId, ChangeHead>,
+    /// What is new in the files of each head since the seen mark of its change, or that it is being worked out.
+    compared: BTreeMap<(ChangeId, ChangeHead), Comparison>,
     /// The heads that were fetched before anyone opened their change, and the ones that are due.
     ahead: FetchingAhead,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
@@ -705,6 +711,7 @@ impl Review {
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
+            followed_last: BTreeMap::new(),
             compared: BTreeMap::new(),
             ahead: FetchingAhead::default(),
             let_go: VecDeque::new(),
@@ -850,6 +857,7 @@ impl Review {
             }
             Input::Fetched {
                 change,
+                which,
                 range,
                 diff,
                 counted,
@@ -864,10 +872,11 @@ impl Review {
                         error: FetchError::Failed,
                     },
                 };
-                self.fetched(&change, &head, files);
+                self.fetched(change, which, &head, files);
             }
             Input::FetchFailed {
                 change,
+                which,
                 head,
                 error,
             } => {
@@ -875,7 +884,7 @@ impl Review {
                     head: head.clone(),
                     error,
                 };
-                self.fetched(&change, &head, files);
+                self.fetched(change, which, &head, files);
             }
             Input::FetchedAhead {
                 change,
@@ -905,7 +914,13 @@ impl Review {
                         | DraftRequest::ResolveThread { .. }
                 );
                 if self.changes.get(&change).is_some() || is_about_what_was_sent {
-                    let about = about(&self.config, &self.contents, &self.files, &change);
+                    let about = about(
+                        &self.config,
+                        &self.contents,
+                        &self.files,
+                        &self.followed_last,
+                        &change,
+                    );
                     self.drafts
                         .asked(id, &change, request, &about, now, &mut outputs);
                 } else {
@@ -914,12 +929,24 @@ impl Review {
                 }
             }
             Input::ReviewLogLoaded { change, log } => {
-                let about = about(&self.config, &self.contents, &self.files, &change);
+                let about = about(
+                    &self.config,
+                    &self.contents,
+                    &self.files,
+                    &self.followed_last,
+                    &change,
+                );
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
             }
             Input::ReviewLogsListed { logs } => self.drafts.listed(logs),
             Input::ReviewLogSaved { change, saved } => {
-                let about = about(&self.config, &self.contents, &self.files, &change);
+                let about = about(
+                    &self.config,
+                    &self.contents,
+                    &self.files,
+                    &self.followed_last,
+                    &change,
+                );
                 self.drafts.saved(&change, saved, &about, now, &mut outputs);
             }
             Input::FilesRead {
@@ -927,7 +954,13 @@ impl Review {
                 range,
                 files,
             } => {
-                let about = about(&self.config, &self.contents, &self.files, &change);
+                let about = about(
+                    &self.config,
+                    &self.contents,
+                    &self.files,
+                    &self.followed_last,
+                    &change,
+                );
                 self.drafts
                     .files_read(&change, &range, &files, &about, now, &mut outputs);
             }
@@ -1034,10 +1067,12 @@ impl Review {
     /// it: no checkout has its branch, and no forge an open pull request of it.
     pub fn content(&self, change: &ChangeId, unread: ChangeHead) -> Option<ChangeContent> {
         let content = self.contents.get(change)?;
+        let files = self.files_shown(change, content, unread);
         Some(ChangeContent {
             state: self.read_state(change, &content.heads, unread),
-            marks: self.file_marks(change, &content.files),
-            threads: self.drafts.threads(change),
+            marks: self.file_marks(change, &files),
+            threads: self.drafts.threads(change, range_of(&files)),
+            files,
             ..content.clone()
         })
     }
@@ -1088,34 +1123,38 @@ impl Review {
             if !was_followed {
                 self.let_go.retain(|held| *held != change);
                 self.drafts.try_again(&change);
-                if matches!(
-                    self.files.get(&change),
-                    Some(ChangeFiles::Unavailable { .. })
-                ) {
-                    self.files.remove(&change);
-                }
                 self.compare_again(|compared| *compared == change);
                 self.counted
                     .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
             }
-            if !self.change_followers.contains_key(&key)
-                && let Some(content) = self.content(&change, unread)
-            {
-                // A follower that starts gets what the change is now as its snapshot.
-                self.told.insert(key.clone(), content);
+            if !self.change_followers.contains_key(&key) {
+                self.look_again(&change, unread);
+                self.followed_last.insert(change.clone(), unread);
+                if let Some(content) = self.content(&change, unread) {
+                    // A follower that starts gets what the change is now as its snapshot.
+                    self.told.insert(key.clone(), content);
+                }
             }
             self.change_followers.insert(key, followers);
             return;
         }
         self.change_followers.remove(&key);
         self.told.remove(&key);
-        if was_followed && !self.is_followed(&change) && self.files.contains_key(&change) {
+        if !was_followed {
+            return;
+        }
+        let other = (change.clone(), unread.other());
+        if self.change_followers.contains_key(&other) {
+            self.followed_last.insert(change, unread.other());
+        } else if self.has_files(&change) {
             self.let_go.push_back(change);
             while self.let_go.len() > self.config.kept_changes {
                 if let Some(oldest) = self.let_go.pop_front() {
-                    self.files.remove(&oldest);
+                    self.let_go_of_files(&oldest);
                 }
             }
+        } else {
+            self.followed_last.remove(&change);
         }
     }
 
@@ -1138,18 +1177,6 @@ impl Review {
                 change: change.clone(),
                 head: head.clone(),
             }));
-        }
-    }
-
-    /// The clones answered about the head `head` of `change`.
-    /// An answer about another head than the one review waits for came too late, and is left out.
-    fn fetched(&mut self, change: &ChangeId, head: &CommitId, files: ChangeFiles) {
-        let waited_for = matches!(
-            self.files.get(change),
-            Some(ChangeFiles::Fetching { head: asked }) if asked == head
-        );
-        if waited_for {
-            self.files.insert(change.clone(), files);
         }
     }
 
@@ -1239,7 +1266,7 @@ impl Review {
     fn ask_again_for_missing_files(&mut self, are_meant: impl Fn(&ChangeId) -> bool) {
         let followed = self.followed();
         let asked = |change: &ChangeId| followed.contains(change) && are_meant(change);
-        self.files.retain(|change, files| {
+        self.files.retain(|(change, _), files| {
             !(asked(change) && matches!(files, ChangeFiles::Unavailable { .. }))
         });
         self.counted
@@ -1278,9 +1305,15 @@ impl Review {
             .iter()
             .filter(|(_, files)| files.ready().is_some());
         let mut with_drafts: BTreeSet<ChangeId> = self.drafts.changes().cloned().collect();
-        with_drafts.extend(ready.map(|(change, _)| change.clone()));
+        with_drafts.extend(ready.map(|((change, _), _)| change.clone()));
         for change in with_drafts {
-            let about = about(&self.config, &self.contents, &self.files, &change);
+            let about = about(
+                &self.config,
+                &self.contents,
+                &self.files,
+                &self.followed_last,
+                &change,
+            );
             self.drafts.follow(&change, &about, now, outputs);
         }
         self.follow_up_threads(outputs);
@@ -1397,16 +1430,13 @@ impl Review {
     /// Asks for the head of each followed change that review does not hold, with what it has past the read mark,
     /// says what became of each change to the ones that follow it, part by part, and holds what every change is now.
     fn follow_up_changes(&mut self, outputs: &mut Vec<Output>) {
-        let mut contents = self.contents();
+        self.contents = self.contents();
         for change in self.followed() {
-            let Some(content) = contents.get_mut(&change) else {
-                continue;
-            };
-            self.ask_for_the_pushed_head(&change, content, outputs);
-            self.ask_for_the_local_head(&change, &content.summary, outputs);
-            self.ask_what_is_new(&change, &content.files, outputs);
+            if self.contents.contains_key(&change) {
+                self.ask_for_heads(&change, outputs);
+                self.ask_what_is_new(&change, outputs);
+            }
         }
-        self.contents = contents;
         self.let_go_of_comparisons();
         self.counted.retain(|(change, head), _| {
             self.contents.get(change).is_some_and(|content| {
@@ -1471,7 +1501,7 @@ impl Review {
     /// told.
     fn follow_up_threads(&mut self, outputs: &mut Vec<Output>) {
         for ((change, unread), told) in &mut self.told {
-            let threads = self.drafts.threads(change);
+            let threads = self.drafts.threads(change, range_of(&told.files));
             if told.threads != threads {
                 told.threads.clone_from(&threads);
                 outputs.push(Output::PublishChange {
@@ -1481,71 +1511,6 @@ impl Review {
                 });
             }
         }
-    }
-
-    /// Asks for the head of the pull request of the followed `change` when its files are not held, with what it has
-    /// past the read mark, and for it again only for the count when the mark moved since.
-    fn ask_for_the_pushed_head(
-        &mut self,
-        change: &ChangeId,
-        content: &mut ChangeContent,
-        outputs: &mut Vec<Output>,
-    ) {
-        let Some(wanted) = head_to_fetch(change, &content.summary) else {
-            // Without a pull request no forge names a head, and what was read of one is of no use.
-            self.files.remove(change);
-            content.files = ChangeFiles::NoPullRequest;
-            return;
-        };
-        let count_from = self.count_from(change, &wanted.head);
-        if content.files.head() != Some(&wanted.head) {
-            content.files = ChangeFiles::Fetching {
-                head: wanted.head.clone(),
-            };
-            self.files.insert(change.clone(), content.files.clone());
-        } else if count_from.is_none() {
-            return;
-        }
-        outputs.push(Output::Fetch {
-            change: change.clone(),
-            head: wanted,
-            from: if self.is_off(&ForgeHost::of(&change.repository)) {
-                FetchFrom::TheCloneAlone
-            } else {
-                FetchFrom::Anywhere
-            },
-            count_from,
-        });
-    }
-
-    /// Asks for the local head of the followed `change` from the git directory of its checkout, with no network,
-    /// when its commits past the read mark are not counted yet: until a branch with no pull request shows its
-    /// own diff, a local head is fetched for its count alone.
-    fn ask_for_the_local_head(
-        &mut self,
-        change: &ChangeId,
-        summary: &ChangeSummary,
-        outputs: &mut Vec<Output>,
-    ) {
-        let known = self.changes.get(change);
-        let Some(head) = known.and_then(|known| local_head_to_fetch(change, known, summary)) else {
-            return;
-        };
-        let pushed = summary.pull_request.as_ref().map(|pr| &pr.head_commit);
-        if pushed == Some(&head.head) {
-            // The pushed head is the same commit, and its fetch counts for both.
-            return;
-        }
-        let Some(count_from) = self.count_from(change, &head.head) else {
-            return;
-        };
-        outputs.push(Output::Fetch {
-            change: change.clone(),
-            head,
-            // From the checkout on this machine, whatever its forge is.
-            from: FetchFrom::Anywhere,
-            count_from: Some(count_from),
-        });
     }
 
     /// The read mark to count the commits of the head `head` of `change` from, when they are not counted from it yet
@@ -2175,12 +2140,12 @@ impl Review {
                     stack: self.changes.place(change),
                     forge,
                 };
-                let files = self.files.get(change).cloned().unwrap_or_default();
                 let content = ChangeContent {
                     summary,
                     heads,
                     state: None,
-                    files,
+                    // They depend on the head that somebody follows with.
+                    files: ChangeFiles::default(),
                     marks: FileMarks::default(),
                     // It is worked out for those that somebody follows alone.
                     threads: ChangeThreads::Loading,
@@ -2202,7 +2167,7 @@ impl Review {
 
 /// The head that review's clones are asked for of `change`: the one of its pull request, with where git finds it
 /// and the branch it merges into. `None` for a change with no pull request.
-fn head_to_fetch(change: &ChangeId, summary: &ChangeSummary) -> Option<HeadToFetch> {
+fn pushed_head_to_fetch(change: &ChangeId, summary: &ChangeSummary) -> Option<HeadToFetch> {
     let pull_request = summary.pull_request.as_ref()?;
     Some(HeadToFetch {
         repository: change.repository.clone(),
@@ -2228,6 +2193,11 @@ fn local_head_to_fetch(
         head: local.commit.clone(),
         base: summary.base.clone()?,
     })
+}
+
+/// Of which commits `files` are, once they are there.
+fn range_of(files: &ChangeFiles) -> Option<&CommitRange> {
+    files.ready().map(|files| &files.range)
 }
 
 fn id_of(pull_request: &PullRequestSummary) -> PullRequestId {
@@ -2324,10 +2294,15 @@ fn became(
 fn about<'a>(
     config: &ReviewConfig,
     contents: &'a BTreeMap<ChangeId, ChangeContent>,
-    files: &'a BTreeMap<ChangeId, ChangeFiles>,
+    files: &'a HeldFiles,
+    followed_last: &BTreeMap<ChangeId, ChangeHead>,
     change: &ChangeId,
 ) -> About<'a> {
     let content = contents.get(change);
+    let files = content.and_then(|content| {
+        let head = written_on(content, followed_last.get(change));
+        files.get(&(change.clone(), head))
+    });
     let pull_request = content.and_then(|it| it.summary.pull_request.as_ref());
     let name = change.repository.name();
     About {
@@ -2335,11 +2310,12 @@ fn about<'a>(
             Some(_) => KnownChange::Known,
             None => KnownChange::Unknown,
         },
-        files: files.get(change).and_then(ChangeFiles::ready),
-        without_files: match files.get(change) {
+        files: files.and_then(ChangeFiles::ready),
+        without_files: match files {
             Some(ChangeFiles::Fetching { .. }) => WithoutFiles::Waits,
             Some(
                 ChangeFiles::NoPullRequest
+                | ChangeFiles::NoBase { .. }
                 | ChangeFiles::Ready(_)
                 | ChangeFiles::Unavailable { .. },
             )

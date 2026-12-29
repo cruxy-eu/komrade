@@ -117,6 +117,7 @@ fn heads_that_no_mark_names_and_no_change_is_at_go_and_all_others_stay() {
     let seen = head(HEAD);
     stage.handle(Input::Fetched {
         change: stage.one(),
+        which: ChangeHead::Pushed,
         range: range(&seen),
         diff: ChangeDiff {
             commits: Vec::new(),

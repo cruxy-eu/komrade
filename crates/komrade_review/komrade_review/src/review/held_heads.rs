@@ -78,7 +78,7 @@ impl Review {
             }
         }
         // Also the ones that nobody follows any more and that are held for whoever comes back.
-        for (change, files) in &self.files {
+        for ((change, _), files) in &self.files {
             if change.repository == *repository {
                 needed.extend(ChangeFiles::head(files));
             }

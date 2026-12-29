@@ -690,7 +690,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 - **The stream shows the head it is followed with.**
   `unread=pushed` shows what the forge has, and `unread=local` the commits of my clone, the ones not pushed among them.
   A change that has only the other head shows that one, and a follow that names no head counts the pushed one.
-  Until [step 22](../plan.md#22-a-branch-with-no-pull-request) the files are the ones of the pushed head.
+  Two clients that follow one change with one head each are each told the files of their own.
 - **The read state is directly on the state of the change**, as `state` and `new`, beside `base`, `heads` and `pull_request`, exactly as [a row of the inbox](#the-live-state-of-the-inbox) says them.
   No object wraps it, and `heads` holds the heads alone: a change may know its heads, and a row may not.
 - **The state does not say which head counts.**
@@ -736,13 +736,14 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 
   | `state` | Means | Carries |
   |---|---|---|
-  | `no-pull-request` | No forge knows a pull request of the change, so nobody names a head to read. | Nothing. |
+  | `no-pull-request` | Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has its branch at. | Nothing. |
+  | `no-base` | The change has a local head alone, and no checkout says which branch to compare it with. | The head. |
   | `fetching` | The commits of the head are on their way. | The head. |
   | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. |
   | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
-  Review asks its clones when the change gets its first follower, when its head moves while it is followed, and, for commits that are not there, when I refresh.
+  Review asks its clones when someone starts to follow the change, when the head that it shows moves while it is followed, and, for commits that are not there, when I refresh.
 - **How I stand with the files is `since` and `viewed`**: what is new [since my last look](../domains/reviewing.md#new-since-my-last-look), and the path of each file that I [viewed](../domains/reviewing.md#viewed-mark) as it is now.
 
   | `state` of `since` | Means | Carries |

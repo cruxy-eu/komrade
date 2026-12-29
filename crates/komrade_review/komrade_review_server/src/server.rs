@@ -1380,6 +1380,7 @@ async fn fetch<C: ReviewContext>(
     let clones = context.clones();
     let failed = |error: FetchError| Input::FetchFailed {
         change: change.clone(),
+        which: head.which,
         head: head.head.clone(),
         error,
     };
@@ -1393,6 +1394,7 @@ async fn fetch<C: ReviewContext>(
                 let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {
                     change: change.clone(),
+                    which: head.which,
                     range,
                     diff,
                     counted,

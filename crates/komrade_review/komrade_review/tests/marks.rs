@@ -149,6 +149,10 @@ impl Stage {
             minutes,
             Input::Fetched {
                 change,
+                which: match head {
+                    LOCAL_HEAD => ChangeHead::Local,
+                    _ => ChangeHead::Pushed,
+                },
                 range: CommitRange {
                     base: commit(MERGE_BASE),
                     head: commit(head),

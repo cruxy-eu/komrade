@@ -341,6 +341,10 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
         files_changed(ChangeFiles::NoPullRequest),
         json!({ "change": "files-changed", "state": "no-pull-request" })
     );
+    assert_eq!(
+        files_changed(ChangeFiles::NoBase { head: HEAD.into() }),
+        json!({ "change": "files-changed", "state": "no-base", "head": HEAD })
+    );
     let reasons = [
         (FetchFailure::Unreachable, "unreachable"),
         (FetchFailure::RefNotFound, "ref-not-found"),

@@ -145,7 +145,7 @@ pub(crate) enum KnownChange {
 /// What review knows of a change where its draft is about it.
 pub(crate) struct About<'a> {
     pub(crate) change: KnownChange,
-    /// The files that review holds at the head of its pull request.
+    /// The files that review holds at the head that what I write is about.
     pub(crate) files: Option<&'a Arc<FilesAtHead>>,
     /// Whether they come, while it holds none.
     pub(crate) without_files: WithoutFiles,
@@ -200,6 +200,8 @@ struct Saving {
     /// What is kept, and where its threads sit.
     before: ReviewLog,
     places: Places,
+    /// The range that they sit in.
+    placed_in: Option<CommitRange>,
     then: ThenAnswer,
 }
 
@@ -287,18 +289,29 @@ impl Drafts {
         }
     }
 
-    /// The threads of `change` for whoever looks at it.
-    pub(crate) fn threads(&self, change: &ChangeId) -> ChangeThreads {
+    /// The threads of `change` for whoever looks at its files at `range`. A thread has a place for them alone: what sits in
+    /// the files of the other head of the change is nowhere in these.
+    pub(crate) fn threads(&self, change: &ChangeId, range: Option<&CommitRange>) -> ChangeThreads {
         if let Some(Held::NotLoaded) = self.held.get(change) {
             return ChangeThreads::NotRead;
         }
         let Some((log, places)) = self.get(change) else {
             return ChangeThreads::Loading;
         };
+        let placed_in = match self.held.get(change) {
+            Some(Held::Loaded(draft)) => match &draft.saving {
+                Some(saving) => saving.placed_in.as_ref(),
+                None => draft.placing.range.as_ref(),
+            },
+            Some(Held::Loading { .. } | Held::NotLoaded) | None => None,
+        };
         let threads = log.threads().map(|thread| ThreadNow {
             thread: thread.clone(),
             stands: log.stands(thread),
-            sits: places.get(&thread.id).cloned(),
+            sits: places
+                .get(&thread.id)
+                .filter(|_| placed_in == range)
+                .cloned(),
         });
         ChangeThreads::Ready(threads.collect())
     }
@@ -685,6 +698,7 @@ impl Draft {
             self.saving = Some(Saving {
                 before,
                 places,
+                placed_in: self.placing.range.clone(),
                 then,
             });
         } else if let ThenAnswer::One(id, answer) = then {
@@ -702,6 +716,7 @@ impl Draft {
         let Some(Saving {
             before,
             places,
+            placed_in: _,
             then,
         }) = self.saving.take()
         else {

@@ -486,7 +486,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use komrade_git::{MockGitBackend, OwnAccess};
-    use komrade_review::{BranchName, FetchSource};
+    use komrade_review::{BranchName, ChangeHead, FetchSource};
 
     use super::*;
 

@@ -184,6 +184,7 @@ impl Desk {
         };
         self.take(Input::Fetched {
             change: self.change.clone(),
+            which: ChangeHead::Pushed,
             range: range(head),
             diff,
             counted: None,
@@ -283,10 +284,11 @@ impl Desk {
                 None
             }
             Output::PublishChange {
+                unread,
                 update: ChangeUpdate::Threads(threads),
                 ..
             } => {
-                let content = self.review.content(&self.change, ChangeHead::Pushed);
+                let content = self.review.content(&self.change, unread);
                 assert_eq!(content.map(|it| it.threads), Some(threads.clone()));
                 if let ChangeThreads::Ready(threads) = threads {
                     let told = threads.iter();
@@ -906,4 +908,55 @@ fn a_change_that_is_gone_while_its_files_are_there_is_asked_for_once() {
     assert_eq!(desk.noted.last(), Some(&removed));
     desk.fetched(HEAD);
     assert_eq!(desk.loads, loads);
+}
+
+#[test]
+fn a_thread_has_its_place_in_the_files_of_the_one_who_began_to_follow_last_and_none_in_the_other_head()
+ {
+    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    let mut desk = Desk::new();
+    let scene = Scene::new();
+    desk.add(line(2), StampKind::Why);
+    let checkout = scene.checkout_at(&scene.widgets(), "one", "main", LOCAL_HEAD, 0);
+    desk.take(scene.stated(0, vec![checkout]));
+    desk.has(LOCAL_HEAD, MOVED);
+    let follow_what_is_here = |desk: &mut Desk, followers| {
+        desk.take(Input::ChangeFollowersChanged {
+            change: desk.change.clone(),
+            unread: ChangeHead::Local,
+            followers,
+        });
+    };
+    let first_line = |desk: &Desk, unread| {
+        let content = desk.review.content(&desk.change, unread);
+        let Some(ChangeThreads::Ready(threads)) = content.map(|it| it.threads) else {
+            panic!("the threads are read");
+        };
+        let sits = threads[0].sits.as_ref().map(|sits| sits.placed);
+        sits.map(|placed| match placed {
+            Placed::At(Sided::New(span)) => span.lines.start,
+            other => panic!("on a new line, and not {other:?}"),
+        })
+    };
+
+    follow_what_is_here(&mut desk, 1);
+    desk.take(Input::Fetched {
+        change: desk.change.clone(),
+        which: ChangeHead::Local,
+        range: range(LOCAL_HEAD),
+        diff: ChangeDiff {
+            commits: Vec::new(),
+            patch: PATCH.to_owned(),
+        },
+        counted: None,
+    });
+
+    assert_eq!(first_line(&desk, ChangeHead::Local), Some(3));
+    assert_eq!(first_line(&desk, ChangeHead::Pushed), None);
+    let on_the_other = desk.ask(add_at(HEAD, 1));
+    assert!(matches!(on_the_other, Err(DraftError::AnotherHead { .. })));
+
+    follow_what_is_here(&mut desk, 0);
+
+    assert_eq!(first_line(&desk, ChangeHead::Pushed), Some(2));
 }

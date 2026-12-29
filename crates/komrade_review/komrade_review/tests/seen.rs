@@ -135,6 +135,7 @@ impl Stage {
         self.deliver(head);
         self.handle(Input::Fetched {
             change: self.one.clone(),
+            which: ChangeHead::Pushed,
             range: range(head),
             diff: diff(head),
             counted: None,

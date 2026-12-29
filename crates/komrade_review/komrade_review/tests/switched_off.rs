@@ -147,6 +147,7 @@ fn a_forge_that_is_on_again_is_asked_at_once_and_goes_on_resting_when_nobody_fol
     review.handle(
         Input::FetchFailed {
             change,
+            which: ChangeHead::Pushed,
             head: CommitId::new(HEAD).unwrap(),
             error: komrade_review::FetchError::SwitchedOff,
         },

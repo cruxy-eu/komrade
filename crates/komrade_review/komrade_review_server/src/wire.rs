@@ -348,6 +348,9 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
 fn files(files: &ChangeFiles, marks: &FileMarks) -> api::ChangeFiles {
     match files {
         ChangeFiles::NoPullRequest => api::ChangeFiles::NoPullRequest,
+        ChangeFiles::NoBase { head } => api::ChangeFiles::NoBase {
+            head: head.to_string(),
+        },
         ChangeFiles::Fetching { head } => api::ChangeFiles::Fetching {
             head: head.to_string(),
         },

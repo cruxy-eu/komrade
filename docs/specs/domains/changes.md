@@ -268,8 +268,11 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
   This revises "a pull request takes over", and "a change has one head".
 - **A branch on another machine has no diff here** until the fleet can carry git between machines.
 
-[Step 17](../plan.md#what-is-built) builds the local head and its fetch, and [step 22](../plan.md#22-a-branch-with-no-pull-request) its diff on the screen.
-Until then such a change says that no forge knows a pull request of it.
+- **What I write is about the head that I look at.**
+  When two clients look at the two heads of one change, my [stamps](reviewing.md#stamps) are about the one that a client began to follow last.
+  They have no place in the files of the other head, and a stamp that I put there is refused until only that head is looked at.
+
+[Step 22](../plan.md#22-a-branch-with-no-pull-request) builds this, and says what of it is there.
 
 ## Stack
 

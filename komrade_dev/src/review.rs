@@ -689,6 +689,7 @@ mod tests {
             review.handle(
                 Input::Fetched {
                     change: change.clone(),
+                    which: ChangeHead::Pushed,
                     range,
                     diff,
                     counted: None,

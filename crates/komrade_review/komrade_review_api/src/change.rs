@@ -81,14 +81,18 @@ pub struct HeadsNow {
 
 /// How the commits and the files of a change stand.
 ///
-/// They are read with git, in a clone that review keeps, at the head of the pull request of the change.
+/// They are read with git, in a clone that review keeps, at the head that the stream was followed with, or at the other one
+/// when the change has only that.
 /// With `serde`, its `state` key names it: `{ "state": "fetching", "head": "9f86d081…" }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum ChangeFiles {
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has
+    /// its branch at.
     #[default]
     NoPullRequest,
+    /// The change is at this head on the daemon's machine alone, and no checkout says which branch to compare it with.
+    NoBase { head: String },
     /// The commits of this head are on their way.
     Fetching { head: String },
     /// The commits and the files of the change at its head.
@@ -104,7 +108,7 @@ pub enum ChangeFiles {
 pub enum FetchFailure {
     /// Where git fetches the head from did not answer: there is no network, the forge is down, or it let nobody in.
     Unreachable,
-    /// The forge no longer has the ref of the head, or the branch it merges into.
+    /// The forge, or the clone of the checkout, no longer has the ref of the head, or the branch it merges into.
     RefNotFound,
     /// The forge has other commits under the ref by now: the branch was pushed again.
     /// The next delivery of the forge names the new head.
