@@ -3,19 +3,22 @@
 //! The daemon makes the list. This prints it, with what an agent wrote behind `>`, so that none of it looks like a line of
 //! komrade.
 
+mod log;
+
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use clap::Args;
 use komrade_control_api::StreamMessage;
 use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, OpenQuestion, OpenQuestions,
-    Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions, QuestionsChange,
-    StandsStillOn, Terminals, Timestamp,
+    Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, Keeping, OpenQuestion,
+    OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions,
+    QuestionsChange, StandsStillOn, Terminals, Timestamp,
 };
+use serde::Serialize;
 use tokio::time::Instant;
 
 use crate::cmd::Heard;
@@ -35,6 +38,14 @@ const NOT_IN_IT: &str = "What agents ask with `komrade radio ask` is not in this
 /// Arguments for `komrade questions`.
 #[derive(Args)]
 pub struct QuestionsArgs {
+    /// Print the last 50 questions that are over instead, each with what was answered, or that nothing was
+    #[arg(long)]
+    pub over: bool,
+
+    /// Print those that ended before this question, by its whole ID
+    #[arg(long, value_name = "QUESTION", requires = "over")]
+    pub before: Option<QuestionId>,
+
     /// Output format
     #[arg(short, long, value_enum, default_value = "text")]
     pub output: TextOrJson,
@@ -61,15 +72,27 @@ pub struct AnswerArgs {
 /// Print what waits for me.
 pub async fn questions(args: QuestionsArgs) -> Result<(), CmdError> {
     let daemon = as_who_asks(args.daemon, Asks::from_env()?).await?;
+    if args.over {
+        let page = log::read(&daemon, args.before).await?;
+        return print(args.output, &page, |it| log::text(it, &Local));
+    }
     let list = daemon.questions().list().await;
     let list = list.map_err(|error| unread(&daemon, &error))?;
-    match args.output {
-        TextOrJson::Text => println!("{}", list_text(&list, Utc::now())),
-        TextOrJson::Json => println!(
-            "{}",
-            serde_json::to_string(&list).or_raise(|| CmdError::failed("The list has no JSON"))?
-        ),
-    }
+    print(args.output, &list, |it| list_text(it, Utc::now()))
+}
+
+fn print<T: Serialize>(
+    output: TextOrJson,
+    what: &T,
+    text: impl FnOnce(&T) -> String,
+) -> Result<(), CmdError> {
+    let printed = match output {
+        TextOrJson::Text => text(what),
+        TextOrJson::Json => {
+            serde_json::to_string(what).or_raise(|| CmdError::failed("It has no JSON"))?
+        }
+    };
+    println!("{printed}");
     Ok(())
 }
 
@@ -109,11 +132,16 @@ async fn answered(
     let answered = answered.map_err(|refused| not_answered(&refused))?;
     let sent = sent_text(&answered);
     let id = &answered.question.id;
-    match left(&mut stream, id, Instant::now() + within).await {
+    let Left { over, keeping } = left(&mut stream, id, Instant::now() + within).await;
+    let not_kept = not_kept(&keeping).map_or_else(String::new, |it| format!("\n{it}"));
+    match over {
         Some(over) => match over.how {
-            How::Answered => Ok((format!("{sent}\nThe agent has your answer."), Heard::Done)),
+            How::Answered => Ok((
+                format!("{sent}\nThe agent has your answer.{not_kept}"),
+                Heard::Done,
+            )),
             How::NotKnown => bail!(CmdError::failed(format!(
-                "{sent}\nIts agent went on, and whether it took that is not known."
+                "{sent}\nIts agent went on, and whether it took that is not known.{not_kept}"
             ))),
             how => bail!(CmdError::failed(format!(
                 "Your answer came too late: {}.",
@@ -123,7 +151,7 @@ async fn answered(
         None => Ok((
             format!(
                 "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. It \
-                 may still ask in its terminal: {}",
+                 may still ask in its terminal: {}{not_kept}",
                 opened_by(&question.question.asker)
             ),
             Heard::NothingInTime,
@@ -170,38 +198,62 @@ fn sent_text(open: &OpenQuestion) -> String {
     };
     let mut lines = vec!["You answered:".to_owned()];
     for (part, given) in parts.iter().zip(&sent.given) {
-        let chosen = (1..).zip(&part.choices);
-        let chosen = chosen.filter(|(number, _)| given.answers.contains(number));
-        lines
-            .extend(chosen.map(|(number, choice)| {
-                quoted(&format!("  {number:>2} "), choice.answer.as_str())
-            }));
-        let words = given.words.iter().flat_map(|it| it.as_str().lines());
-        lines.extend(words.map(|line| quoted("     ", line)));
+        given_lines(part, given, &mut lines);
     }
     lines.join("\n")
 }
 
-/// How the question `id` ended, when it does `until` then.
+/// An answer to `part` as its agent wrote it, and my own words.
+fn given_lines(part: &Part, given: &PartGiven, lines: &mut Vec<String>) {
+    for (number, choice) in (1..).zip(&part.choices) {
+        if given.answers.contains(&number) {
+            lines.push(quoted(&format!("  {number:>2} "), choice.answer.as_str()));
+        }
+    }
+    if let Some(words) = &given.words {
+        lines.extend(words.as_str().lines().map(|line| quoted("     ", line)));
+    }
+}
+
+/// What was heard after an answer.
+struct Left {
+    /// How the question ended, when it did.
+    over: Option<Over>,
+    keeping: Keeping,
+}
+
+/// How the question `id` ended, when it does `until` then, and whether what is decided is kept.
 ///
 /// That its agent went on may be heard a moment before what its dialog ended with, so more is waited for after that.
-async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instant) -> Option<Over> {
-    let mut known = None;
+async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instant) -> Left {
+    let mut heard = Left {
+        over: None,
+        keeping: Keeping::Kept,
+    };
     while let Ok(Ok(message)) = tokio::time::timeout_at(until, stream.next()).await {
-        let over = match message {
+        match message {
             StreamMessage::Change(change) => match change.change {
-                QuestionsChange::QuestionLeft { over } if over.question.id == *id => Some(*over),
-                _ => None,
+                QuestionsChange::QuestionLeft { over } if over.question.id == *id => {
+                    heard.over = Some(*over);
+                }
+                QuestionsChange::KeepingChanged { keeping } => heard.keeping = keeping,
+                _ => {}
             },
-            StreamMessage::Snapshot(snapshot) => snapshot.state.over(id).cloned(),
-            _ => None,
-        };
-        known = over.or(known);
-        if known.as_ref().is_some_and(|it| it.how != How::NotKnown) {
+            StreamMessage::Snapshot(snapshot) => {
+                heard.over = snapshot.state.over(id).cloned().or(heard.over);
+                heard.keeping = snapshot.state.keeping;
+            }
+            _ => {}
+        }
+        if heard
+            .over
+            .as_ref()
+            .is_some_and(|it| it.how != How::NotKnown)
+        {
             break;
         }
     }
-    known
+    heard
 }
 
 /// The answers as they were typed, one for each part.
@@ -290,7 +342,7 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
 /// How a question ended, with what I answered when its agent does not say that it took that.
 fn over_text(over: &Over) -> String {
     match (&over.how, &over.sent) {
-        (How::NotKnown, Some(sent)) => format!(
+        (How::NotKnown | How::AskerGone, Some(sent)) => format!(
             "you answered {}, and whether its agent took that is not known",
             in_numbers(&sent.given)
         ),
@@ -386,8 +438,22 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
             format!("  {}  {}  {}", id.short(), who(asker), over_text(it))
         }));
     }
+    lines.extend(not_kept(&list.keeping));
     lines.push(NOT_IN_IT.to_owned());
     lines.join("\n")
+}
+
+/// What I am told while nothing goes into the decision log.
+fn not_kept(keeping: &Keeping) -> Option<String> {
+    match keeping {
+        Keeping::Kept => None,
+        Keeping::NotKept { reason } => Some(format!(
+            "What is asked and decided now is not kept: {reason}."
+        )),
+        Keeping::Unknown => Some(
+            "This komrade does not know whether what is asked and decided now is kept.".to_owned(),
+        ),
+    }
 }
 
 fn question_lines(open: &OpenQuestion, now: Timestamp, lines: &mut Vec<String>) {
@@ -730,6 +796,24 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
 
         took.unwrap();
         assert_eq!(answered.unwrap().1, Heard::Done);
+        let decided = log::read(&daemon, None).await.unwrap();
+        let printed = log::text(&decided, &Utc);
+        assert!(
+            printed.contains("  You answered:\n   2 > With a password"),
+            "{printed}"
+        );
+        assert!(printed.contains("  You answered:\n     > Kit"), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn a_session_does_not_read_the_decision_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = daemon_at(&socket).await;
+        let token = Token::new("a1b2c3d4.5f0c").unwrap();
+        let agent = ControlPlane::showing(at(&socket), token).unwrap();
+        let refused = log::read(&agent, None).await.unwrap_err().to_string();
+        assert!(refused.contains("for the user alone"), "{refused}");
     }
 
     #[tokio::test]

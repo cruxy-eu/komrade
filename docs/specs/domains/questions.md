@@ -196,7 +196,7 @@ It has every question that is over, the one that ended last first, whoever decid
 - Of one that ended in another way than with my answer, what I had answered from here is in it too.
   When its dialog said nothing, it says that it is not known whether its agent took that.
 - **What is known later is put right**, also when the daemon started again meanwhile: the log then says with what the dialog ended, and still when the question ended.
-- **A text that was cut says so there too.**
+- **A question whose dialog showed more than is kept says so there too**, as one with a text that was cut.
 - Order and day are those of the end.
 - It is no part of the live state, and is asked for in parts.
 - One that is kept and cannot be read is said to be there, with why, and hides no other.

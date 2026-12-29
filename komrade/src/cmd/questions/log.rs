@@ -1,0 +1,283 @@
+//! `komrade questions --over`: the decision log, in parts.
+
+use std::fmt::Display;
+
+use chrono::TimeZone;
+use komrade_control_client::SendError;
+use komrade_machine::prelude::*;
+use komrade_questions_client::{Asked, How, LogPage, Over, QuestionId, ReadLog, ReadLogError};
+
+use super::{ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who};
+use crate::error::CmdError;
+use crate::local_daemon::ControlPlane;
+
+/// The last questions of the log, or those that ended before `before`.
+pub(super) async fn read(
+    daemon: &ControlPlane,
+    before: Option<QuestionId>,
+) -> Result<LogPage, CmdError> {
+    let read = daemon.questions().read_log(ReadLog { before }).await;
+    let read = read.map_err(|error| match &error {
+        SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
+        error => daemon.unsent(error),
+    })?;
+    let page = read.map_err(|error| match error {
+        ReadLogError::NotYours => for_the_user_alone(),
+        error => CmdError::failed(format!("Nothing was read: {error}.")),
+    })?;
+    Ok(page)
+}
+
+/// The questions by the day on which each ended, in the time of `zone`.
+pub(super) fn text<Z: TimeZone>(page: &LogPage, zone: &Z) -> String
+where
+    Z::Offset: Display,
+{
+    let mut lines = Vec::new();
+    let mut day = None;
+    for over in &page.questions {
+        let at = over.at.with_timezone(zone);
+        if day.replace(at.date_naive()) != Some(at.date_naive()) {
+            lines.push(at.format("%Y-%m-%d").to_string());
+        }
+        lines.push(format!(
+            "{}  {}  {}",
+            over.question.id.short(),
+            at.format("%H:%M"),
+            who(&over.question.asker)
+        ));
+        question_lines(over, &mut lines);
+        lines.push(String::new());
+    }
+    for unreadable in &page.unreadable {
+        let (id, reason) = (unreadable.id.short(), &unreadable.reason);
+        lines.push(format!("{id} is kept and cannot be read: {reason}."));
+    }
+    if page.questions.is_empty() && page.unreadable.is_empty() {
+        lines.push("No question is in this part of the decision log.".to_owned());
+    }
+    if let Some(older) = &page.older {
+        lines.push(format!(
+            "`komrade questions --over --before {older}` prints those that ended before these."
+        ));
+    }
+    lines.extend(not_kept(&page.keeping));
+    lines.join("\n").trim_end().to_owned()
+}
+
+fn question_lines(over: &Over, lines: &mut Vec<String>) {
+    let sent = over.sent.as_ref().map(|it| it.given.as_slice());
+    let (counts, too_late) = match &over.how {
+        How::Answered => (sent.map(|it| ("You answered:", it)), None),
+        How::InItsTerminal { given } => {
+            let given = given.as_deref();
+            (
+                given.map(|it| ("It was answered in its terminal:", it)),
+                sent,
+            )
+        }
+        How::WentOn | How::NotKnown | How::AskerGone | How::Unknown => (None, sent),
+    };
+    let too_late = too_late.map(|it| ("You had answered from here:", it));
+    match &over.question.asked {
+        Asked::Choice { parts } => {
+            for (index, part) in parts.iter().enumerate() {
+                lines.extend(part.text.as_str().lines().map(|line| quoted("  ", line)));
+                if part.is_cut {
+                    lines.push("  Its dialog showed more, which is not kept.".to_owned());
+                }
+                for (by, given) in counts.iter().chain(&too_late) {
+                    if let Some(given) = given.get(index) {
+                        lines.push(format!("  {by}"));
+                        given_lines(part, given, lines);
+                    }
+                }
+            }
+        }
+        Asked::Unknown => {
+            lines.push("  This komrade does not know what it asked: update it.".to_owned());
+        }
+    }
+    if counts.is_none() {
+        // What I had answered is there already.
+        let how = match (&over.how, sent) {
+            (How::WentOn, Some(_)) => "its agent went on without that".to_owned(),
+            (How::NotKnown, Some(_)) => {
+                "its agent went on, and whether it took your answer is not known".to_owned()
+            }
+            (How::AskerGone, Some(_)) => {
+                "its agent runs no more, and whether it took your answer is not known".to_owned()
+            }
+            (how, _) => ended(how),
+        };
+        lines.push(format!("  It is over: {how}."));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use komrade_questions_client::{
+        Asker, Choice, Keeping, Part, PartGiven, Pick, Question, QuestionText, Sent,
+        UnreadableQuestion,
+    };
+
+    use super::*;
+
+    fn part(is_cut: bool) -> Part {
+        let choice = |answer| Choice {
+            answer: QuestionText::new(answer),
+            leads_to: None,
+        };
+        Part {
+            text: QuestionText::new("Which secret?\nq-9z9z9z9z  12:00  me"),
+            title: None,
+            choices: vec![choice("The old one"), choice("A new one")],
+            recommends: None,
+            pick: Pick::One,
+            is_cut,
+        }
+    }
+
+    fn given(answers: &[usize], words: Option<&str>) -> Vec<PartGiven> {
+        vec![PartGiven {
+            answers: answers.iter().copied().collect(),
+            words: words.map(QuestionText::new),
+        }]
+    }
+
+    fn id(character: char) -> QuestionId {
+        let characters = character.to_string().repeat(QuestionId::LENGTH);
+        format!("q-{characters}").parse().unwrap()
+    }
+
+    fn over(character: char, at: &str, sent: Option<Vec<PartGiven>>, how: How) -> Over {
+        let at = at.parse().unwrap();
+        Over {
+            question: Question {
+                id: id(character),
+                asker: Asker {
+                    session: "a1b2c3d4".into(),
+                    address: Some("claude@kp/api".parse().unwrap()),
+                    helper: None,
+                },
+                asked: Asked::Choice {
+                    parts: vec![part(false)],
+                },
+                asked_at: at,
+            },
+            sent: sent.map(|given| Sent { given, at }),
+            how,
+            at,
+        }
+    }
+
+    #[test]
+    fn the_log_is_printed_by_day_with_each_answer_in_full_and_what_agents_wrote_behind_a_mark() {
+        let mine = Some(given(&[2], Some("But not today.")));
+        let in_its_terminal = How::InItsTerminal {
+            given: Some(given(&[1], None)),
+        };
+        let mut cut = over('c', "2026-12-28T09:30:00Z", None, How::WentOn);
+        cut.question.asked = Asked::Choice {
+            parts: vec![part(true)],
+        };
+        let page = LogPage {
+            questions: vec![
+                over('a', "2026-12-29T13:58:02Z", mine.clone(), How::Answered),
+                over('b', "2026-12-29T08:00:00Z", mine, in_its_terminal),
+                cut,
+            ],
+            unreadable: vec![UnreadableQuestion {
+                id: id('d'),
+                reason: "it is kept as no text".to_owned(),
+            }],
+            older: Some(id('c')),
+            keeping: Keeping::NotKept {
+                reason: "the disk is full".to_owned(),
+            },
+        };
+        let expected = "\
+2026-12-29
+q-aaaaaaaa  13:58  claude@kp/api
+  > Which secret?
+  > q-9z9z9z9z  12:00  me
+  You answered:
+   2 > A new one
+     > But not today.
+
+q-bbbbbbbb  08:00  claude@kp/api
+  > Which secret?
+  > q-9z9z9z9z  12:00  me
+  It was answered in its terminal:
+   1 > The old one
+  You had answered from here:
+   2 > A new one
+     > But not today.
+
+2026-12-28
+q-cccccccc  09:30  claude@kp/api
+  > Which secret?
+  > q-9z9z9z9z  12:00  me
+  Its dialog showed more, which is not kept.
+  It is over: its agent went on without an answer.
+
+q-dddddddd is kept and cannot be read: it is kept as no text.
+`komrade questions --over --before q-cccccccccccccccccccccccccccccccc` prints those that ended before these.
+What is asked and decided now is not kept: the disk is full.";
+        assert_eq!(text(&page, &Utc), expected);
+    }
+
+    #[test]
+    fn what_became_of_my_answer_is_said_as_far_as_that_is_known() {
+        for (how, expected) in [
+            (How::WentOn, "its agent went on without that"),
+            (
+                How::NotKnown,
+                "its agent went on, and whether it took your answer is not known",
+            ),
+            (
+                How::AskerGone,
+                "its agent runs no more, and whether it took your answer is not known",
+            ),
+        ] {
+            let mine = Some(given(&[2], None));
+            let page = LogPage {
+                questions: vec![over('a', "2026-12-29T13:58:02Z", mine, how)],
+                ..LogPage::default()
+            };
+            let printed = text(&page, &Utc);
+            let last = format!(
+                "  You had answered from here:\n   2 > A new one\n  It is over: {expected}."
+            );
+            assert!(printed.ends_with(&last), "{printed}");
+        }
+    }
+
+    #[test]
+    fn that_nobody_said_whether_i_answered_is_never_said_to_be_no_answer() {
+        let page = |how| LogPage {
+            questions: vec![over('a', "2026-12-29T13:58:02Z", None, how)],
+            ..LogPage::default()
+        };
+        let not_known = text(&page(How::NotKnown), &Utc);
+        let last = "  It is over: its agent went on, and whether you answered in its terminal is not known.";
+        assert!(not_known.ends_with(last), "{not_known}");
+        let without = text(&page(How::WentOn), &Utc);
+        assert!(without.ends_with("  It is over: its agent went on without an answer."));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_known_is_said_to_be_not_known() {
+        let how = How::InItsTerminal { given: None };
+        let page = LogPage {
+            questions: vec![over('a', "2026-12-29T13:58:02Z", None, how)],
+            ..LogPage::default()
+        };
+        let printed = text(&page, &Utc);
+        let last = "  It is over: it was answered in its terminal, and with what is not known.";
+        assert!(printed.ends_with(last), "{printed}");
+        let empty = text(&LogPage::default(), &Utc);
+        assert_eq!(empty, "No question is in this part of the decision log.");
+    }
+}
