@@ -149,6 +149,8 @@ pub enum ChangeInput {
     },
     /// These can be sent what I write on the code of a row.
     Agents(Agents),
+    /// I pressed the button of a toast about this, which goes to what it says.
+    ShowWhatIsSaid(ToastSubject),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
     /// The code has room for `columns` columns of its font.
@@ -280,6 +282,8 @@ pub enum ChangeEvent {
     Copied { text: String },
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
     WriteAsked(Write),
+    /// I want to see the changes of this row, with Changes in front.
+    GoesToChangesOf { row: RowId },
     /// The list of the stamps is open, and has the keys.
     ListOpened,
     /// The field for my own words is there, and has the keys.
@@ -615,8 +619,18 @@ impl ChangeState {
         let was_listed = self.stamping.is_listed();
         match input {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
-            ChangeInput::Written(answer) => events.extend(self.stamping.was_written(answer)),
-            ChangeInput::Show { subject, by } => self.show(subject, by),
+            ChangeInput::Written(answer) => {
+                let seen = self.subject.changes();
+                events.extend(self.stamping.was_written(answer, seen));
+            }
+            ChangeInput::ShowWhatIsSaid(about) => {
+                let row = self.stamping.shows(&about);
+                events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
+            }
+            ChangeInput::Show { subject, by } => {
+                self.stamping.goes_to(subject.row());
+                self.show(subject, by);
+            }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
                 self.come_in_sight();
@@ -678,6 +692,7 @@ impl ChangeState {
                         | ChangeCommand::ChangeInView { .. }
                 );
                 self.goes_to = None;
+                self.stamping.want_to_see_nothing();
                 events.extend(self.run(command));
                 if goes {
                     events.extend(self.came_to_another());
@@ -692,11 +707,12 @@ impl ChangeState {
         self.go_on_to_the_stamp();
         let seen = self.subject.row().filter(|_| self.is_in_front());
         self.stamping.stays_at(seen);
+        self.stamping.open_what_i_want_to_see(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
         self.stamping.follow_the_words(there, moved_by);
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
-        events.extend(self.stamping.write_on(head_of));
+        events.extend(self.stamping.write_on(self.subject.changes(), head_of));
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {
@@ -1760,6 +1776,8 @@ impl ChangeState {
 
     fn run_in_the_list(&mut self, command: ListCommand) -> Option<ChangeEvent> {
         match command {
+            ListCommand::Choose | ListCommand::TakeOff | ListCommand::WriteWords
+                if self.stamping.has_another_under_me() => {}
             ListCommand::Toggle if self.stamping.is_listed() => self.stamping.close_the_list(),
             ListCommand::Toggle => {
                 let row = self.subject.row().cloned();
@@ -1781,7 +1799,11 @@ impl ChangeState {
                 self.stamping.take_off_in_the_list();
             }
             ListCommand::WriteWords => return self.stamping.write_in_the_list(),
-            ListCommand::SendTo(session) => self.stamping.send_to(session),
+            ListCommand::SendTo(session) => {
+                if let Some(row) = self.subject.row() {
+                    self.stamping.send_to(row, session);
+                }
+            }
             ListCommand::Nothing => {}
         }
         None
@@ -1854,7 +1876,9 @@ impl ChangeState {
         let changes = self.subject.changes();
         let named = changes.iter().zip(names(changes)).enumerate();
         let on_changes = named.map(|(at, (change, name))| {
-            let files = self.shown().map_or_else(Vec::new, |read| {
+            // The order of the files is asked for by the rows of the list alone.
+            let read = self.shown().filter(|_| self.stamping.is_listed());
+            let files = read.map_or_else(Vec::new, |read| {
                 let files = read.of_change(at).filter_map(|file| read.file(file));
                 files
                     .map(|file| file.view.path_in_repository.clone())

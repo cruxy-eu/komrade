@@ -25,7 +25,8 @@ use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
-    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
+    ToastButton, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -1560,7 +1561,13 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
 
         let toast = said_of_an_adoption(plane).await;
         assert_eq!((toast.tone, toast.reason), (tone, says));
-        assert_eq!(toast.button.map(|button| button.copies), copies);
+        assert_eq!(
+            toast.button.map(|button| match button {
+                ToastButton::Copies(button) => button.copies,
+                ToastButton::Shows { label } => panic!("it copies, and is not {label}"),
+            }),
+            copies
+        );
         let path = DIRECTORY.into();
         assert_eq!(
             adoptions.recv().await,

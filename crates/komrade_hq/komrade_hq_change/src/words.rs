@@ -10,7 +10,7 @@ use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 use crate::drafting::{Does, NotWritten};
 use crate::list::{RowPlace, RowStands, StampRow};
 use crate::options::{DiffScope, FileTree};
-use crate::sending::CannotSend;
+use crate::sending::{Behind, CannotSend};
 use crate::side::{Listing, SideNote};
 use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
@@ -397,6 +397,9 @@ pub(crate) fn not_written(why: &NotWritten) -> String {
         NotWritten::Refused(DraftError::AnotherHead { .. }) => {
             "The change has another head since, so the code there may be another one.".to_owned()
         }
+        NotWritten::Refused(DraftError::NoSuchThread { .. }) => {
+            "What it was about is not in the list any more.".to_owned()
+        }
         NotWritten::Refused(error) => sentence(&error.to_string()),
         NotWritten::NotAnswered { reason } => reason.clone(),
     }
@@ -430,7 +433,7 @@ pub fn stands(stands: &RowStands) -> Option<String> {
     })
 }
 
-/// Where the code of `row` is: its number, its file and its lines.
+/// Where the code of `row` is: its file and its lines.
 pub fn place_of_a_row(row: &StampRow) -> String {
     let lines = |span: Span, side: &str| match span.count {
         0 | 1 => format!("{side}line {}", span.start),
@@ -446,7 +449,12 @@ pub fn place_of_a_row(row: &StampRow) -> String {
         RowPlace::Gone => "not there any more".to_owned(),
         RowPlace::NotKnown => "its file was not read".to_owned(),
     };
-    format!("{}  {}, {place}", row.number, row.path)
+    format!("{}, {place}", row.path)
+}
+
+/// The number of a row, by which I and an agent name it.
+pub fn number_of_a_row(row: &StampRow) -> String {
+    format!("#{}", row.number)
 }
 
 /// What the window says when I want to change words that went.
@@ -455,13 +463,47 @@ pub const WAS_SENT: &str = "This one was sent";
 /// Why they do not change.
 pub const SENT_STAYS: &str = "The agent has it as it was. Resolve it with ⌫, and set another one.";
 
-/// What the window says when nothing of `change` was sent, or when that is not known, and why.
+/// The button that opens the list at the stamp that a toast is about.
+pub(crate) const SHOW_IT: &str = "Show it";
+
+/// What the head of Changes says while `count` are on their way.
+pub fn on_their_way(count: usize) -> String {
+    format!(
+        "{count} on {} way",
+        if count == 1 { "its" } else { "their" }
+    )
+}
+
+/// Whether a toast has to say which change it is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// It is the only one that I see.
+    IsClear,
+    ByItsBranch,
+}
+
+/// What the window says when nothing of `change` was sent, or when that is not known, and why. `behind` is what was to go
+/// after it.
 pub(crate) fn cannot_send(
     change: &ChangeRef,
+    named: Named,
     why: &CannotSend,
+    behind: Behind,
 ) -> (ToastTone, &'static str, String) {
+    let (tone, title, reason) = not_sent(why);
+    let reason = match named {
+        Named::IsClear => reason,
+        Named::ByItsBranch => format!("{}: {reason}", change.branch),
+    };
+    let reason = match behind {
+        Behind::Nothing => reason,
+        Behind::OtherChanges => format!("{reason} The changes after it wait too."),
+    };
+    (tone, title, reason)
+}
+
+fn not_sent(why: &CannotSend) -> (ToastTone, &'static str, String) {
     const NOTHING: &str = "Nothing was sent";
-    let stays = |reason: &str| format!("{}: {reason}", change.branch);
     match why {
         CannotSend::NothingToSend => {
             let reason = "Every stamp here was sent already, or there is none.";
@@ -485,9 +527,16 @@ pub(crate) fn cannot_send(
         } => (
             ToastTone::Failed,
             NOTHING,
-            stays(&format!(
-                "the file of number {comment} could not be read. Take that one off with ⌫, or send again later."
-            )),
+            format!(
+                "The file of number {comment} could not be read. Take that one off in the list, or send again later."
+            ),
+        ),
+        CannotSend::NotTaken {
+            why: NotWritten::NotAnswered { reason },
+        } => (
+            ToastTone::Warning,
+            "They may be on their way",
+            format!("{reason} ⇧T goes on with it, and the agent gets them once."),
         ),
         CannotSend::NotTaken { why } => (ToastTone::Failed, NOTHING, not_written(why)),
         CannotSend::Refused { reason } => (ToastTone::Failed, NOTHING, reason.clone()),

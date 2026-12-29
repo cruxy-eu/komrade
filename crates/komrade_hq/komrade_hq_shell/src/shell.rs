@@ -19,7 +19,7 @@ use crate::tabs::{
     AllTabs, DragCommand, Failure, KeysGo, Loading, NewSession, OpenWorkspace, SessionName,
     SessionStart, StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
 };
-use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
+use crate::toasts::{Asks, ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
 
 /// A moment. Review writes its moments as the same type.
@@ -669,6 +669,8 @@ pub enum ShellEffect {
     LookAt(Vec<ChangeRef>),
     /// Put `text` on the clipboard.
     Copy { text: String },
+    /// Go to what a toast about this says. Whoever said it knows where that is.
+    ShowWhatIsSaid(ToastSubject),
     /// Tell the features whose views the tabs show.
     Tell(TabsEvent),
     /// Another screen came to the front.
@@ -832,11 +834,12 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::Toast { id, command }) => {
-                let copied = self.toasts.run(id, command, now);
-                copied
-                    .map(|text| ShellEffect::Copy { text })
-                    .into_iter()
-                    .collect()
+                let asks = self.toasts.run(id, command, now);
+                let asked = asks.map(|asks| match asks {
+                    Asks::Copy(text) => ShellEffect::Copy { text },
+                    Asks::Show(about) => ShellEffect::ShowWhatIsSaid(about),
+                });
+                asked.into_iter().collect()
             }
             ShellInput::Command(ShellCommand::Show(screen)) => self.show(screen),
             ShellInput::Command(ShellCommand::GoToOrLeave(screen)) => {

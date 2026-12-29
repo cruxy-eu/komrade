@@ -82,6 +82,8 @@ pub enum ListAt {
 pub struct StampsView {
     /// How many were not sent, in every change of the row.
     pub not_sent: usize,
+    /// How many are on their way, and nobody said yet how that ended.
+    pub on_their_way: usize,
     /// The files that have some of them.
     pub in_files: Vec<StampedFile>,
     /// Whether the list has something to show.
@@ -123,7 +125,7 @@ pub struct StampList {
     pub workspace: Option<WorkspaceAddress>,
     /// The sessions that it can go to instead, each with whether I picked it.
     pub sessions: Vec<(SessionName, Picked)>,
-    /// The field for my words, in the row I am at.
+    /// The field for my words, in the row of what they are about.
     pub words: Option<ListWords>,
 }
 
@@ -136,6 +138,8 @@ pub enum Picked {
 /// The field for my words in a row of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListWords {
+    pub change: ChangeRef,
+    pub thread: u32,
     pub key: u64,
     /// What it starts with.
     pub words: WrittenText,
@@ -195,6 +199,14 @@ pub enum RowStands {
     ResolvedItself,
 }
 
+impl StampList {
+    /// Whether the field for my words is in `row`.
+    pub fn writes_in(&self, row: &StampRow) -> bool {
+        let words = self.words.as_ref();
+        words.is_some_and(|it| (&it.change, it.thread) == (&row.change, row.thread))
+    }
+}
+
 impl RowStands {
     pub fn is_resolved(&self) -> bool {
         match self {
@@ -213,6 +225,19 @@ pub(crate) struct Listed {
     /// Where that was among the rows, for when it goes.
     pub(crate) was: usize,
     pub(crate) resolved: Fold,
+    /// How the row I am at stood when I last saw it.
+    seen: Option<RowStands>,
+    /// What I took off or asked again for last. I know that it goes.
+    took_off: Option<ListAt>,
+    under_me: UnderMe,
+}
+
+/// Whether the row I am at is the one that I came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnderMe {
+    WhatICameTo,
+    /// That one went, or was resolved, without me. A key that I press now is meant for it.
+    Another,
 }
 
 impl Listed {
@@ -222,11 +247,38 @@ impl Listed {
             at: None,
             was: 0,
             resolved: Fold::Collapsed,
+            seen: None,
+            took_off: None,
+            under_me: UnderMe::WhatICameTo,
         }
+    }
+
+    /// Goes to `at`.
+    pub(crate) fn be_at(&mut self, at: ListAt) {
+        self.at = Some(at);
+        self.seen = None;
+        self.under_me = UnderMe::WhatICameTo;
+    }
+
+    /// Whether another row came under me since I last did something here. It says so once: then I have seen it.
+    pub(crate) fn has_another_under_me(&mut self) -> bool {
+        std::mem::replace(&mut self.under_me, UnderMe::WhatICameTo) == UnderMe::Another
+    }
+
+    /// I took off what I am at, or asked again for it.
+    pub(crate) fn takes_off(&mut self) {
+        self.took_off.clone_from(&self.at);
+    }
+
+    /// That was not done.
+    pub(crate) fn stays(&mut self) {
+        self.took_off = None;
     }
 
     /// Goes to the row before the one I am at, or to the one after it. It ends at the first and at the last one.
     pub(crate) fn step(&mut self, rows: &[ListRow], toward: Toward) {
+        // Also at an end: I saw where I am.
+        self.under_me = UnderMe::WhatICameTo;
         let places = places(rows);
         let here = self.index_in(&places);
         let next = match toward {
@@ -234,7 +286,7 @@ impl Listed {
             Toward::Previous => here.map_or(0, |here| here.saturating_sub(1)),
         };
         if let Some((_, at)) = places.get(next) {
-            self.at = Some(at.clone());
+            self.be_at(at.clone());
             self.was = next;
         }
     }
@@ -242,11 +294,25 @@ impl Listed {
     /// Keeps me at the row I was at, or at the one that came in its place, and says which of `rows` that is.
     pub(crate) fn settle(&mut self, rows: &[ListRow]) -> Option<usize> {
         let places = places(rows);
-        let here = self.index_in(&places);
-        let here = here.or_else(|| Some(self.was.min(places.len().checked_sub(1)?)));
+        let same = self.index_in(&places);
+        let here = same.or_else(|| Some(self.was.min(places.len().checked_sub(1)?)));
         let found = here.and_then(|here| places.get(here));
+        let stands = found.and_then(|(row, _)| match &rows[*row] {
+            ListRow::Stamp(row) => Some(row.stands.clone()),
+            ListRow::Change(_) | ListRow::Resolved { .. } => None,
+        });
+        let is_resolved = |it: &Option<RowStands>| it.as_ref().map(RowStands::is_resolved);
+        let was_there = self.at.is_some();
+        let is_another = match same {
+            Some(_) => self.seen.is_some() && is_resolved(&self.seen) != is_resolved(&stands),
+            None => was_there,
+        };
+        if is_another && self.took_off.take() != self.at {
+            self.under_me = UnderMe::Another;
+        }
         self.was = here.unwrap_or_default();
         self.at = found.map(|(_, at)| at.clone());
+        self.seen = stands;
         found.map(|(row, _)| *row)
     }
 

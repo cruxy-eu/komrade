@@ -1055,18 +1055,25 @@ async fn mailed(mail: &WalkieTalkieClient, mailing: &Mailing) -> Mailed {
     };
     match mail.send(&send).await {
         Ok(Ok(sent)) => Mailed::Sent(sent.id),
-        Ok(Err(error)) => match not_replied(&error) {
-            Outcome::Damaged { .. } => Mailed::Damaged,
-            Outcome::Refused { reason } => Mailed::Refused { reason },
-            Outcome::Sent | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => {
-                Mailed::NotKnown {
-                    reason: error.to_string(),
-                }
-            }
-        },
+        Ok(Err(error)) => not_mailed(&error),
         // Also when nobody was reached now: an earlier try may have been.
         Err(unsent) => Mailed::NotKnown {
             reason: unsent.to_string(),
+        },
+    }
+}
+
+/// What `error` of the mail says of a message that was taken.
+fn not_mailed(error: &ReplyError) -> Mailed {
+    // Nobody else has this request, so what it was used for is this message, cut in another way by another version.
+    if let ReplyError::RequestUsed { .. } = error {
+        return Mailed::Damaged;
+    }
+    match not_replied(error) {
+        Outcome::Damaged { .. } => Mailed::Damaged,
+        Outcome::Refused { reason } => Mailed::Refused { reason },
+        Outcome::Sent | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => Mailed::NotKnown {
+            reason: error.to_string(),
         },
     }
 }
@@ -1643,6 +1650,16 @@ fn refusal_of_what_waits(error: &StreamError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_whose_request_the_mail_has_already_counts_as_sent() {
+        let used = ReplyError::RequestUsed {
+            request: "hq-12345678".to_owned(),
+        };
+        assert_eq!(not_mailed(&used), Mailed::Damaged);
+        let gone = ReplyError::NoAddress;
+        assert!(matches!(not_mailed(&gone), Mailed::Refused { .. }));
+    }
 
     #[test]
     fn the_first_line_of_what_was_taken_is_the_subject_of_its_message() {

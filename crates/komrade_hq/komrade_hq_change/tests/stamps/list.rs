@@ -95,6 +95,14 @@ fn answer(desktop: &mut Desktop, answer: Result<Wrote, NotWritten>) -> Vec<Chang
     desktop.change.handle(ChangeInput::Written(answer))
 }
 
+/// The stream says `message` of the change.
+fn content(message: ChangeMessage) -> ChangeInput {
+    ChangeInput::Content {
+        change: change_of(),
+        message: Box::new(message),
+    }
+}
+
 /// Who `take` is for.
 fn to(take: &komrade_hq_change::Take) -> String {
     let to = take.to.as_ref().expect("it goes to somebody");
@@ -273,7 +281,7 @@ fn what_the_mail_refuses_can_be_sent_again() {
 }
 
 #[test]
-fn a_file_that_cannot_be_read_is_shown_in_the_list_where_i_take_it_off() {
+fn a_file_that_cannot_be_read_is_shown_in_the_list_when_i_press_the_button_that_says_so() {
     let threads = [
         not_sent(1, StampKind::Bad, 5),
         ThreadNow {
@@ -284,8 +292,16 @@ fn a_file_that_cannot_be_read_is_shown_in_the_list_where_i_take_it_off() {
     let mut desktop = with(&threads);
     desktop.run(ChangeCommand::Send);
     let events = answer(&mut desktop, refused(DraftError::NotPlaced { comment: 2 }));
+    assert!(!events.contains(&ChangeEvent::ListOpened));
+    assert_eq!(desktop.change.stamps().list, None, "I may be typing");
+    let toast = said(&events).expect("I am told");
+    assert!(matches!(toast.button, Some(ToastButton::Shows { .. })));
+
+    let press = ChangeInput::ShowWhatIsSaid(toast.about.clone());
+    let events = desktop.change.handle(press);
+    let row = RowId::new(ROW);
+    assert!(events.contains(&ChangeEvent::GoesToChangesOf { row }));
     assert!(events.contains(&ChangeEvent::ListOpened));
-    assert!(said(&events).is_some());
     let row = here(&desktop);
     assert_eq!((row.number, &row.stands), (2, &RowStands::HoldsUp));
     let events = key(&mut desktop, "backspace");
@@ -325,7 +341,8 @@ fn another_change_goes_all_the_same_when_one_cannot() {
     desktop.run(ChangeCommand::Send);
     let too_long = DraftError::TooLong { most: 1, given: 2 };
     let events = answer(&mut desktop, refused(too_long));
-    assert!(said(&events).is_some());
+    let toast = said(&events).expect("I am told");
+    assert!(toast.reason.starts_with("feature/greeting: "), "{toast:?}");
     let [Write::Take(take)] = asked(&events)[..] else {
         panic!("the next one is taken");
     };
@@ -548,6 +565,15 @@ fn i_pick_a_session_and_the_workspace_gets_them_again_once_that_is_gone() {
     assert_eq!(to(take), "claude@widgets/greeting");
     answer(&mut desktop, refused(DraftError::NoFiles));
 
+    // The sessions of another workspace say nothing of the one that I picked here.
+    let ChangeInput::Agents(mut others) = agents(&[("two", "codex")]) else {
+        panic!("agents");
+    };
+    others.row = RowId::new("worktree:/work/other");
+    desktop.change.handle(ChangeInput::Agents(others));
+    desktop.change.handle(agents(&[("one", "claude")]));
+    assert_eq!(list(&desktop).sessions[0].1, Picked::Yes);
+
     desktop.change.handle(agents(&[("two", "codex")]));
     let events = desktop.run(ChangeCommand::Send);
     let [Write::Take(take)] = asked(&events)[..] else {
@@ -570,4 +596,162 @@ fn a_file_in_the_tree_says_how_many_were_not_sent() {
         _ => None,
     });
     assert_eq!(counts.next(), Some(2));
+}
+
+/// Opens the field on the first row, and types `words` in it.
+fn writing(desktop: &mut Desktop, words: &str) {
+    in_the_list(desktop, ListCommand::Toggle);
+    key(desktop, "c");
+    desktop.types(words);
+}
+
+#[test]
+fn my_words_are_there_to_copy_when_their_row_goes_and_the_field_is_in_no_other() {
+    let threads = [
+        not_sent(1, StampKind::Bad, 5),
+        not_sent(2, StampKind::Why, 6),
+    ];
+    let mut is_sent = threads.clone();
+    is_sent[0].thread.stands = Stands::Sent { message: None };
+    for after in [vec![threads[1].clone()], is_sent.to_vec()] {
+        let mut desktop = with(&threads);
+        writing(&mut desktop, "Both of them");
+        let events = desktop.change.handle(content(message(GREETING, &after)));
+        let toast = said(&events).expect("I am told");
+        assert_eq!(
+            copies(toast.button.as_ref().expect("a button")),
+            "Both of them"
+        );
+        assert_eq!(asked(&events), Vec::<&Write>::new());
+        assert!(events.contains(&ChangeEvent::FieldLeft));
+        assert_eq!(list(&desktop).words, None);
+    }
+}
+
+#[test]
+fn my_words_are_there_to_copy_when_the_daemon_starts_again() {
+    let mut desktop = with(&[not_sent(1, StampKind::Bad, 5)]);
+    writing(&mut desktop, "Both of them");
+    let mut early = message(GREETING, &[]);
+    let StreamMessage::Snapshot(snapshot) = &mut early else {
+        panic!("a snapshot");
+    };
+    snapshot.state.threads = Threads::Loading;
+    let events = desktop.change.handle(content(early));
+    let toast = said(&events).expect("I am told");
+    assert_eq!(
+        copies(toast.button.as_ref().expect("a button")),
+        "Both of them"
+    );
+}
+
+#[test]
+fn a_key_that_was_meant_for_a_row_that_went_does_nothing_once() {
+    let threads = [
+        not_sent(1, StampKind::Bad, 4),
+        not_sent(2, StampKind::Why, 5),
+    ];
+    for pressed in ["backspace", "u", "c", "enter"] {
+        let mut desktop = with(&threads);
+        in_the_list(&mut desktop, ListCommand::Toggle);
+        desktop.arrives(message(GREETING, &threads[1..]));
+        assert_eq!(here(&desktop).number, 2);
+        assert_eq!(key(&mut desktop, pressed), [], "{pressed}");
+        assert!(desktop.change.stamps().list.is_some(), "{pressed}");
+        let events = key(&mut desktop, pressed);
+        let closed = desktop.change.stamps().list.is_none();
+        assert_eq!(closed, pressed == "enter", "{pressed}");
+        assert_eq!(events.is_empty(), closed, "{pressed}");
+    }
+    let mut desktop = with(&[threads[0].clone(), threads[1].clone()]);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    desktop.arrives(message(GREETING, &threads[1..]));
+    key(&mut desktop, "down");
+    let events = key(&mut desktop, "u");
+    assert!(
+        matches!(asked(&events)[..], [Write::Delete(_)]),
+        "I went to it myself"
+    );
+}
+
+#[test]
+fn a_row_that_an_agent_resolves_just_then_is_not_asked_again() {
+    let sent = Stands::Sent { message: None };
+    let resolved = |line| Stands::Resolved {
+        by: match line {
+            4 => ResolvedBy::Me,
+            _ => ResolvedBy::Session(SessionId::from("one")),
+        },
+        at: Timestamp::UNIX_EPOCH,
+        message: None,
+    };
+    let before = thread(1, StampKind::Bad, new(lines(4, 1)), resolved(4));
+    let there = |stands| thread(2, StampKind::Why, new(lines(5, 1)), stands);
+    let mut desktop = with(&[before.clone(), there(sent)]);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    in_the_list(&mut desktop, ListCommand::ChooseAt(ListAt::Resolved));
+    key(&mut desktop, "up");
+    assert_eq!(here(&desktop).number, 2);
+    desktop.arrives(message(GREETING, &[before, there(resolved(5))]));
+    assert_eq!(here(&desktop).number, 2);
+    assert_eq!(key(&mut desktop, "backspace"), []);
+    let events = key(&mut desktop, "backspace");
+    assert!(matches!(asked(&events)[..], [Write::Reopen(_)]));
+}
+
+#[test]
+fn they_may_be_on_their_way_when_review_gives_no_answer() {
+    let mut desktop = with(&[not_sent(1, StampKind::Bad, 5)]);
+    desktop.run(ChangeCommand::Send);
+    let reason = "The daemon gave no answer.".to_owned();
+    let events = answer(&mut desktop, Err(NotWritten::NotAnswered { reason }));
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "They may be on their way");
+    assert!(toast.reason.contains("⇧T goes on with it"), "{toast:?}");
+
+    let on_its_way = thread(1, StampKind::Bad, new(lines(5, 1)), Stands::OnItsWay);
+    desktop.arrives(message(GREETING, &[on_its_way]));
+    let stamps = desktop.change.stamps();
+    assert_eq!((stamps.not_sent, stamps.on_their_way), (0, 1));
+}
+
+#[test]
+fn sending_twice_in_a_row_sends_once_and_says_nothing() {
+    let mut desktop = with(&[not_sent(1, StampKind::Bad, 5)]);
+    desktop.run(ChangeCommand::Send);
+    assert_eq!(desktop.run(ChangeCommand::Send), []);
+    answer(&mut desktop, taken(&[1], "first", Since::Now));
+    assert_eq!(desktop.run(ChangeCommand::Send), []);
+    answer(&mut desktop, Ok(Wrote::Mailed(Mailed::Damaged)));
+    let mut sent = not_sent(1, StampKind::Bad, 5).thread;
+    sent.stands = Stands::Sent { message: None };
+    let events = answer(&mut desktop, Ok(Wrote::Ended(vec![sent])));
+    assert_eq!(asked(&events), Vec::<&Write>::new());
+    assert_eq!(said(&events), None);
+}
+
+#[test]
+fn what_another_window_ended_is_not_said_to_be_on_its_way() {
+    let mut desktop = with(&[not_sent(1, StampKind::Bad, 5)]);
+    desktop.run(ChangeCommand::Send);
+    answer(&mut desktop, taken(&[1], "first", Since::Now));
+    answer(&mut desktop, Ok(Wrote::Mailed(Mailed::Damaged)));
+    let request = "first".to_owned();
+    let events = answer(&mut desktop, refused(DraftError::NoSuchRequest { request }));
+    assert_eq!(said(&events), None);
+}
+
+#[test]
+fn without_a_workspace_i_am_told_so_when_nothing_is_on_its_way_after_all() {
+    let on_its_way = thread(1, StampKind::Bad, new(lines(5, 1)), Stands::OnItsWay);
+    let mut desktop = with(&[on_its_way]);
+    let ChangeInput::Agents(mut nobody) = agents(&[]) else {
+        panic!("agents");
+    };
+    nobody.workspace = None;
+    desktop.change.handle(ChangeInput::Agents(nobody));
+    desktop.run(ChangeCommand::Send);
+    let events = answer(&mut desktop, refused(DraftError::NothingToSend));
+    let toast = said(&events).expect("I am told why");
+    assert!(toast.reason.starts_with("No workspace"), "{toast:?}");
 }

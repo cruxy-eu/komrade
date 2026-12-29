@@ -16,6 +16,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
+use komrade_hq_change::fixtures::{Desk, SendingScene};
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
@@ -74,6 +75,8 @@ pub(crate) enum Feed {
     FixturesOfThreeSessions,
     /// The inbox that the state holds itself, with this as what agents ask me.
     FixturesQuestions(fixtures::QuestionsScene),
+    /// The inbox that the state holds itself, where this comes of sending what I wrote on the code.
+    FixturesSending(SendingScene),
 }
 
 /// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
@@ -339,6 +342,10 @@ impl HqWindow {
                     questions,
                     ..Default::default()
                 },
+                Feed::FixturesSending(sending) => fixtures::MadeUp {
+                    desk: Desk::that_sends(sending),
+                    ..Default::default()
+                },
                 Feed::FixturesWithoutProject => fixtures::MadeUp {
                     projects: fixtures::Projects::None,
                     ..Default::default()
@@ -381,6 +388,7 @@ impl HqWindow {
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
             | Feed::FixturesQuestions(_)
+            | Feed::FixturesSending(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 // Nobody keeps how the tabs are laid out: the window does so itself.
@@ -718,7 +726,7 @@ impl HqWindow {
             CardInput::MouseOn => ToastCommand::Hold,
             CardInput::MouseOff => ToastCommand::Release,
             CardInput::Dismiss => ToastCommand::Dismiss,
-            CardInput::Press => ToastCommand::Copy,
+            CardInput::Press => ToastCommand::Press,
         };
         let command = Command::Shell(ShellCommand::Toast { id, command });
         self.arrive(Input::Command(command), Utc::now(), window, cx);
@@ -1030,7 +1038,7 @@ fn card(shown: &ShownToast) -> Card {
         },
         title: toast.title.clone().into(),
         reason: toast.reason.clone().into(),
-        button: toast.button.as_ref().map(|button| button.label.into()),
+        button: toast.button.as_ref().map(|button| button.label().into()),
     }
 }
 
@@ -2743,6 +2751,77 @@ mod tests {
         assert_eq!(stamps_in(&hq, &mut cx).not_sent, 0);
         assert!(cx.debug_bounds("not-sent:Cargo.toml").is_none());
         assert!(cx.debug_bounds("stamps-not-sent").is_none());
+    }
+
+    #[gpui::test]
+    fn the_button_of_a_toast_goes_to_the_stamp_that_could_not_be_read_from_another_workspace(
+        cx: &mut TestAppContext,
+    ) {
+        let feed = Feed::FixturesSending(SendingScene::NotRead);
+        let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        cx.run_until_parked();
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone())
+        };
+        let sent_from = open(&mut cx);
+        let run = |command: Command, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| hq.update(cx, |hq, cx| hq.command(command, window, cx)));
+            cx.run_until_parked();
+        };
+        run(
+            Command::Change(komrade_hq_change::ChangeCommand::Send),
+            &mut cx,
+        );
+        assert_eq!(stamps_in(&hq, &mut cx).list, None);
+        run(Command::Inbox(InboxCommand::NextWorkspace), &mut cx);
+        assert_ne!(open(&mut cx), sent_from);
+        run(
+            Command::Shell(ShellCommand::Show(Screen::WalkieTalkie)),
+            &mut cx,
+        );
+
+        let toast = cx.update(|_, cx| hq.read(cx).hq.view().toasts[0].id);
+        let press = ShellCommand::Toast {
+            id: toast,
+            command: ToastCommand::Press,
+        };
+        run(Command::Shell(press), &mut cx);
+        assert_eq!(open(&mut cx), sent_from);
+        assert!(cx.debug_bounds("the-stamps").is_some(), "the list is open");
+        let list = stamps_in(&hq, &mut cx).list.expect("it is open");
+        let at = list.at.expect("I am at it");
+        let komrade_hq_change::ListRow::Stamp(row) = &list.rows[at] else {
+            panic!("a stamp");
+        };
+        assert_eq!(row.stands, komrade_hq_change::RowStands::HoldsUp);
+        let (focus, toasts) = cx.update(|_, cx| {
+            let hq = &hq.read(cx).hq;
+            (hq.focus(), hq.view().toasts.len())
+        });
+        assert_eq!((focus, toasts), (Focus::Tab, 0));
+    }
+
+    #[gpui::test]
+    fn i_pick_a_session_of_the_workspace_for_the_stamps(cx: &mut TestAppContext) {
+        use komrade_hq_change::Picked;
+
+        let (hq, mut cx) = window_over(Feed::FixturesOfThreeSessions, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        cx.run_until_parked();
+        let button = cx.debug_bounds("stamps").expect("the button is drawn");
+        click(&mut cx, button.center(), 1);
+        cx.run_until_parked();
+        let codex = cx.debug_bounds("to:codex").expect("it is under the list");
+        click(&mut cx, codex.center(), 1);
+        let list = stamps_in(&hq, &mut cx).list.expect("the list stays");
+        let mut picked = list.sessions.iter().filter(|(_, it)| *it == Picked::Yes);
+        assert_eq!(
+            picked.next().map(|(it, _)| &it.id),
+            Some(&fixtures::codex())
+        );
     }
 
     #[gpui::test]
