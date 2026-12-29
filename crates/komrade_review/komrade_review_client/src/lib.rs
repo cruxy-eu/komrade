@@ -33,12 +33,12 @@ pub use komrade_review_api::{
     Columns, Comment, Commit, Concern, ContentChange, CountedInbox, DeleteComment, DraftError,
     EndSending, FetchFailure, FileAtHead, FileStatus, FileText, FilesAtHead, ForgeError, Given,
     Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead,
-    MarkUnread, MergedDetails, NamedThread, Place, PullRequest, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
-    ResolvedBy, RestoreComment, Review, Row, Says, Sending, SendingEnded, Sits, Source,
-    SourceStatus, Span, StackPlace, Stamp, StampKind, Stands, TakeCommentsToSend, Thread,
-    ThreadNow, Threads, Timestamp, UnmergedState, Unread, Words, Written, WrittenLines,
-    WrittenText,
+    MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MergedDetails, NamedThread,
+    Place, PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState,
+    Refresh, RefreshError, ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, Row,
+    Says, SeenMark, Sending, SendingEnded, Sits, Source, SourceStatus, Span, StackPlace, Stamp,
+    StampKind, Stands, TakeCommentsToSend, Thread, ThreadNow, Threads, Timestamp, UnmarkSeen,
+    UnmarkViewed, UnmergedState, Unread, ViewState, Words, Written, WrittenLines, WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -102,6 +102,56 @@ impl ReviewClient {
         &self,
         mark: MarkUnread,
     ) -> exn::Result<Result<Option<String>, MarkError>, SendError> {
+        self.control.send(mark).await
+    }
+
+    /// Sets the seen mark of a change to the head that was on the screen, with the commit it was compared with. The answer
+    /// is the seen mark it replaced.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn mark_seen(
+        &self,
+        mark: MarkSeen,
+    ) -> exn::Result<Result<Option<SeenMark>, MarkSeenError>, SendError> {
+        self.control.send(mark).await
+    }
+
+    /// Removes the seen mark of a change. The answer is the seen mark it removed.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn unmark_seen(
+        &self,
+        mark: UnmarkSeen,
+    ) -> exn::Result<Result<Option<SeenMark>, MarkError>, SendError> {
+        self.control.send(mark).await
+    }
+
+    /// Marks a file of a change as viewed, as it is at the head that was on the screen. The answer is how I stood with it
+    /// before.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn mark_viewed(
+        &self,
+        mark: MarkViewed,
+    ) -> exn::Result<Result<ViewState, MarkViewedError>, SendError> {
+        self.control.send(mark).await
+    }
+
+    /// Removes the viewed mark of a file of a change. The answer is how I stood with it before.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn unmark_viewed(
+        &self,
+        mark: UnmarkViewed,
+    ) -> exn::Result<Result<ViewState, MarkViewedError>, SendError> {
         self.control.send(mark).await
     }
 

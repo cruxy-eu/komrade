@@ -27,6 +27,7 @@ mod drafts;
 mod event;
 mod files;
 mod forge;
+mod gone;
 mod item;
 mod marks;
 mod pull_request;
@@ -61,13 +62,17 @@ pub use item::{
 };
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
-pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
+/// What a viewed mark keeps of the patch of a file, which is `komrade_review_diff`'s too.
+pub use komrade_review_diff::{PatchHash, PatchHashError};
+pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark, ViewState};
 pub use pull_request::{
     CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
     ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
-pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
+pub use request::{
+    Answer, MarkError, MarkSeenError, MarkViewedError, RefreshError, Request, Ticket,
+};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
@@ -78,7 +83,7 @@ pub use source::{Source, SourceStatus};
 pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
-    ReviewStore, ReviewStoreError, ReviewStores,
+    LoadedChangeMarks, ReviewStore, ReviewStoreError, ReviewStores,
 };
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,

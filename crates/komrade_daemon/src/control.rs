@@ -602,7 +602,11 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ForgeAsked(_)
             | ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
-            | ReviewEvent::ChangeMarkedUnread { .. },
+            | ReviewEvent::ChangeMarkedUnread { .. }
+            | ReviewEvent::ChangeSeen { .. }
+            | ReviewEvent::ChangeMarkedUnseen { .. }
+            | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::FileMarkedUnviewed { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
             mounted.state_codes(&directory);

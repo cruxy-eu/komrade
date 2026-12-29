@@ -1132,8 +1132,10 @@ Delivers:
 
 - The [seen mark](domains/reviewing.md#seen-mark) and the [viewed mark](domains/reviewing.md#viewed-mark) in `ChangeMarks`, with `mark-seen`, `unmark-seen`, `mark-viewed` and `unmark-viewed`.
   Each answers with what it replaced.
+  This is built.
 - Their events: `ChangeSeen` and `FileViewed`, and `ChangeMarkedUnseen` and `FileMarkedUnviewed` for taking one back, in the pattern of `ChangeMarkedUnread`.
   Undo sends each of these operations, so each half of a pair has its event.
+  This is built.
 - The seen mark names commits: the head I looked at, and the commit it was compared with.
   Review's clone keeps every head that a mark names, and `Clones` gains letting go of a head that no mark names and no pull request has.
   No diff is kept for a mark.
@@ -1285,6 +1287,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 10. **`KeptDiff`** and its store.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
     It needs step 18, because finishing sets the seen mark.
+    That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.
 12. **Outdated threads in the overview.**
     It needs step 21, which builds the overview.
 13. **Voice**: what it hears as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.

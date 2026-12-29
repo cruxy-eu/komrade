@@ -77,6 +77,10 @@ The seen mark is the state up to which I have looked.
 - **It keeps no diff.**
   A mark that names a head that its clone lost is as no mark: everything is new.
   A [review](#reviews) must not be lost that way, so a review keeps its diff.
+- **A head that review does not hold any more can be marked too**, when its clone has it: undoing sets the mark back to a head from before.
+  Review looks for it there first, with no network, and a head that the clone lacks is refused.
+- **What I do last with it stays.**
+  While the clone is asked, whatever else is asked about the seen mark of the change waits, so an answer that comes late never puts an old head in the place of a new one.
 - **Without one, everything is new.**
 
 ### Viewed mark
@@ -87,6 +91,8 @@ A file whose patch changed since is not viewed any more, whatever its name is.
 Where its lines are, the function that git finds around them and the names git gives to its content are no part of the hash of a text, so a file stays viewed on a newer base for as long as the lines around each change are the same.
 So does a file in which a change moved to another place that has the same lines around it.
 Review says `FileViewed` when I set it, and `FileMarkedUnviewed` when I take it back.
+Setting it names the head that was on the screen and the commit it was compared with: when review holds something else by then, nobody viewed what that has, and it is refused.
+A mark of a file whose patch changed since stays until I set it again or take it back.
 
 Each mark has an event for setting it and one for taking it back, in one pattern.
 Undo sends the operation that takes a mark back, and an event for one half of a pair would be a trap.
@@ -96,14 +102,21 @@ Undo sends the operation that takes a mark back, and an event for one half of a 
 Review keeps the marks in the [archive](#the-archive): one database.
 It writes them when a mark changes, in the same step that says the event, and reads them once when it starts.
 A store is no listener: a mark that was said and not saved would be wrong after a restart, so saving is review's own duty.
+A mark that cannot be saved is set all the same, and holds until the daemon stops or the next mark of that change is saved, since all of them are saved as one.
+My [review log](#review-log) is stricter, and says that it was not kept: without a mark I see something once more, and nobody can write my words again.
+Marks that are there and cannot be read are left as they are: what I mark in that run is not kept, because a read mark, which opening a change sets, would take the place of all that I have seen and viewed of it.
 The commits that a mark names stay in review's clone for as long as the mark does.
 
 The marks of a change go when the change has been gone for `review.keep_marks`, 30 days until someone sets it.
 
-- **The days count from `ChangeLeft`**: the moment that no worktree of a workspace had its branch and no forge an open pull request of it any more.
-  Review notes that moment with the marks, and takes it away when the change is known again.
-- **Marks of a change that left while no daemon ran count from the first statement of the workspaces in the next run**, unless they hold an earlier moment.
-  By then review holds what each forge last said too, so a change that is not known then is gone.
+- **A change is gone once review can tell**: no worktree of a workspace has its branch and no forge an open pull request of it, every source of checkouts has looked everywhere, and the forge of the repository has answered in this run.
+  Until then nothing is noted and no mark goes, also when its days are over.
+  At the start of the daemon the workspaces are found one after the other, and what is not found yet is not gone.
+  While its forge cannot be asked or is switched off, the marks stay.
+- **The days count from the moment that review could tell.**
+  Review notes it with the marks, and takes it away when the change is known again.
+  A change that left while no daemon ran is noted in the next run, unless its marks hold an earlier moment.
+- **My [review log](#review-log) goes by the same rule**, since neither can be had again.
 - **Review looks at the time when it handles an input**, and sets no timer for it.
 
 No head and no unread is kept: both are worked out.
@@ -564,6 +577,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 12 | Mail without questions and answers. The mail of version 11 is let go, as before, and the journal calls what was sent a note where it was a question, its answer or what closed it. |
 | 13 | [What I wrote about each change](#review-log), with since when the change is gone. |
 | 14 | Questions that are over can have [another answer](questions.md#another-answer). Nothing that is there changes. |
+| 15 | [What I have seen of a change and which files I viewed](#marks-of-a-change), in the document of its marks. No table changed: a build from before would read such a document and write it back without them. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -687,8 +701,7 @@ A log is small, so loading and saving it whole costs nothing that matters.
   One comment is one save of one small root.
 - **A log ends with its change.**
   It is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
-  Nobody can write it again, so the change counts as gone only once this run knows it: every source of checkouts has looked everywhere, and the forge of the repository has answered.
-  While its forge cannot be asked or is switched off, the log stays.
+  Whether it is gone goes by [the rule of the marks](#where-marks-are-kept): only once review can tell.
   It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
 - **What I do is said to be there once it is kept**, and not before.
   When it cannot be kept, nothing is done or taken, and I hear so.

@@ -1,5 +1,7 @@
 //! Review as one state machine: everything that happens goes in through [`Review::handle`], and what follows comes out.
 
+mod marking;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
 };
-use crate::contracts::{FeedError, FetchError};
+use crate::contracts::{FeedError, FetchError, ReadError};
 use crate::drafts::{
     About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
     KnownChange, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
@@ -21,6 +23,7 @@ use crate::drafts::{
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
+use crate::gone::{Gone, Keeping};
 use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
     TitleSearch, TitleWords, TitlesKnown,
@@ -30,10 +33,13 @@ use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
 };
-use crate::request::{Answer, MarkError, RefreshError, Request, Ticket};
+use crate::request::{Answer, RefreshError, Request, Ticket};
 use crate::review_log::{Places, ReviewLog};
 use crate::source::{Source, SourceStatus};
+use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
+
+use self::marking::{AboutSeen, MarksNotRead};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
 #[derive(Debug, Clone)]
@@ -85,7 +91,7 @@ impl ReviewConfig {
         self
     }
 
-    /// The same, keeping the marks of a change for `period` after it went: after that, they go too.
+    /// The same, keeping the marks and the review log of a change for `period` after it went: after that, they go too.
     #[must_use]
     pub fn keeping_marks_for(mut self, period: chrono::TimeDelta) -> Self {
         self.keep_marks = period;
@@ -117,7 +123,10 @@ pub enum Input {
     KnownPullRequestsLoaded { known: Vec<KnownPullRequests> },
     /// What a store kept of the marks of the changes: every root, once, when review starts.
     /// A root is taken for a change whose marks were not set in this run.
-    ChangeMarksLoaded { marks: Vec<ChangeMarks> },
+    ChangeMarksLoaded(LoadedChangeMarks),
+    /// What is kept of any mark could not be read. No mark is kept in this run, since it would take the place of one
+    /// that is still there.
+    ChangeMarksNotLoaded,
     /// A feed brought every open pull request that concerns me on its forge.
     Delivered(Delivery),
     /// A feed brought what was merged from branches that review looks for merges of.
@@ -156,6 +165,13 @@ pub enum Input {
         change: ChangeId,
         head: CommitId,
         error: FetchError,
+    },
+    /// Review's clone of `repository` was asked whether it [holds](Output::LookForCommits) both ends of `range`, and does
+    /// or not.
+    CommitsLookedFor {
+        repository: Repository,
+        range: CommitRange,
+        held: Result<(), ReadError>,
     },
     /// Someone is about to remove `commit`, the head of `change` that is checked out, and asks whether it was merged,
     /// under a number that the [answer](Output::AnswerMergedAt) names.
@@ -330,6 +346,12 @@ pub enum Output {
         from: FetchFrom,
         count_from: Option<CommitId>,
     },
+    /// Ask review's clone of `repository` whether it holds both ends of `range`, with no network, and hand the answer back
+    /// as [`Input::CommitsLookedFor`].
+    LookForCommits {
+        repository: Repository,
+        range: CommitRange,
+    },
     /// Keep this root in place of the one that is kept of its forge: what the forge last said, whole,
     /// and how the last question to it ended. The next run starts from it.
     SaveKnownPullRequests(KnownPullRequests),
@@ -413,6 +435,11 @@ pub struct Review {
     told: BTreeMap<(ChangeId, ChangeHead), ChangeContent>,
     /// The marks of each change that has any.
     marks: BTreeMap<ChangeId, ChangeMarks>,
+    /// The changes whose marks are kept and could not be read.
+    marks_not_read: MarksNotRead,
+    /// What was asked about the seen mark of each change and has no answer yet, in that order. None goes before another,
+    /// so the last one asked is the one that stays.
+    about_seen: BTreeMap<ChangeId, VecDeque<(Ticket, AboutSeen)>>,
     /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
     /// from, and what they said, or `None` while they were asked or when they could not count.
     counted: BTreeMap<(ChangeId, CommitId), (CommitId, Option<CommitsSince>)>,
@@ -585,6 +612,8 @@ impl Review {
             change_followers: BTreeMap::new(),
             told: BTreeMap::new(),
             marks: BTreeMap::new(),
+            marks_not_read: MarksNotRead::default(),
+            about_seen: BTreeMap::new(),
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
@@ -626,11 +655,8 @@ impl Review {
                     }
                 }
             }
-            Input::ChangeMarksLoaded { marks } => {
-                for kept in marks {
-                    self.marks.entry(kept.change().clone()).or_insert(kept);
-                }
-            }
+            Input::ChangeMarksLoaded(kept) => self.marks_loaded(kept),
+            Input::ChangeMarksNotLoaded => self.marks_not_read = MarksNotRead::Any,
             Input::Delivered(Delivery {
                 host,
                 pull_requests,
@@ -822,6 +848,11 @@ impl Review {
                 self.drafts
                     .files_read(&change, &range, &files, &about, now, &mut outputs);
             }
+            Input::CommitsLookedFor {
+                repository,
+                range,
+                held,
+            } => self.commits_looked_for(&repository, &range, &held, &mut outputs),
             Input::Requested { id, request } => {
                 let answer =
                     match request {
@@ -842,6 +873,20 @@ impl Review {
                         Request::MarkUnread { change } => {
                             Some(Answer::MarkedUnread(self.mark_unread(change, &mut outputs)))
                         }
+                        Request::MarkSeen { change, seen } => {
+                            self.asked_about_seen(id, change, AboutSeen::Mark(seen), &mut outputs);
+                            None
+                        }
+                        Request::UnmarkSeen { change } => {
+                            self.asked_about_seen(id, change, AboutSeen::Unmark, &mut outputs);
+                            None
+                        }
+                        Request::MarkViewed { change, at, path } => Some(Answer::MarkedViewed(
+                            self.mark_viewed(change, &at, path, &mut outputs),
+                        )),
+                        Request::UnmarkViewed { change, path } => Some(Answer::UnmarkedViewed(
+                            self.unmark_viewed(change, path, &mut outputs),
+                        )),
                         Request::CheckPullRequests { branches } => {
                             self.asked_to_check(id, branches, &mut outputs);
                             None
@@ -915,53 +960,6 @@ impl Review {
             .filter(|(from, _)| Some(from) == mark)
             .and_then(|(_, since)| *since);
         Some(ReadState::of(head, mark, counted))
-    }
-
-    /// Sets the read mark of `change` to `head`, and returns the one it replaced.
-    fn mark_read(
-        &mut self,
-        change: ChangeId,
-        head: CommitId,
-        outputs: &mut Vec<Output>,
-    ) -> Result<Option<CommitId>, MarkError> {
-        if self.changes.get(&change).is_none() {
-            return Err(MarkError::UnknownChange { change });
-        }
-        let marks = self
-            .marks
-            .entry(change.clone())
-            .or_insert_with(|| ChangeMarks::new(change.clone(), None, None));
-        let replaced = marks.mark_read(head.clone());
-        if replaced.as_ref() != Some(&head) {
-            outputs.push(Output::SaveChangeMarks(marks.clone()));
-            outputs.push(Output::Emit(ReviewEvent::ChangeRead { change, head }));
-        }
-        Ok(replaced)
-    }
-
-    /// Removes the read mark of `change`, and returns it.
-    fn mark_unread(
-        &mut self,
-        change: ChangeId,
-        outputs: &mut Vec<Output>,
-    ) -> Result<Option<CommitId>, MarkError> {
-        if self.changes.get(&change).is_none() {
-            return Err(MarkError::UnknownChange { change });
-        }
-        let Some(marks) = self.marks.get_mut(&change) else {
-            return Ok(None);
-        };
-        let removed = marks.mark_unread();
-        if removed.is_some() {
-            if marks.is_empty() {
-                self.marks.remove(&change);
-                outputs.push(Output::RemoveChangeMarks(change.clone()));
-            } else {
-                outputs.push(Output::SaveChangeMarks(marks.clone()));
-            }
-            outputs.push(Output::Emit(ReviewEvent::ChangeMarkedUnread { change }));
-        }
-        Ok(removed)
     }
 
     /// The forge of `host` said something, which `take` takes into what review holds of it.
@@ -1167,7 +1165,7 @@ impl Review {
         self.follow_up_threads(outputs);
         self.follow_up_looks(outputs);
         self.follow_up_merges(now, outputs);
-        self.follow_up_marks(now, outputs);
+        self.follow_up_gone(now, outputs);
         let mut events = self.change_events(&before, known_since);
         events.extend(self.forge_status_events());
         outputs.extend(events.into_iter().map(Output::Emit));
@@ -1226,46 +1224,29 @@ impl Review {
         unheard.map(|(host, _)| host.clone()).collect()
     }
 
-    /// Notes since when the change of each mark is gone, takes that away from one that is known again,
-    /// and lets go of the marks of a change that has been gone for longer than review keeps them.
-    ///
-    /// A change is gone once a source of checkouts stated something and the change is not known:
-    /// what review loaded of the forges came before, so a change that is not known then is gone,
-    /// also when it went while no daemon ran.
-    fn follow_up_marks(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
-        let anything_stated = !self.stated.is_empty();
-        let keep = self.config.keep_marks;
-        let mut expired = Vec::new();
-        for (change, marks) in &mut self.marks {
-            let before = marks.clone();
-            if self.changes.get(change).is_some() {
-                marks.back();
-            } else if anything_stated {
-                marks.gone(now);
-            }
-            if marks.gone_since().is_some_and(|since| since + keep <= now) {
-                expired.push(change.clone());
-            } else if *marks != before {
-                outputs.push(Output::SaveChangeMarks(marks.clone()));
-            }
-        }
-        for change in expired {
-            self.marks.remove(&change);
-            self.counted.retain(|(counted, _), _| *counted != change);
-            outputs.push(Output::RemoveChangeMarks(change));
-        }
-        // Not with the marks: a change can have one without the other, and what I wrote cannot be had again.
-        let every_checkout = self.every_checkout_is_found();
-        let unheard = self.unheard_forges();
-        let known = |change: &ChangeId| match self.changes.get(change) {
-            Some(_) => Some(true),
-            None => {
-                let looked =
-                    every_checkout && !unheard.contains(&ForgeHost::of(&change.repository));
-                looked.then_some(false)
-            }
+    /// Notes which changes are gone with what is kept of each, its marks and its review log, and lets go of what is kept for
+    /// longer than review keeps it. A change can have one without the other.
+    fn follow_up_gone(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
+        let gone = Gone {
+            changes: &self.changes,
+            looked: match self.every_checkout_is_found() {
+                true => Looked::Everywhere,
+                false => Looked::NotEverywhere,
+            },
+            unheard: self.unheard_forges(),
+            keep: self.config.keep_marks,
+            now,
         };
-        self.drafts.follow_up_gone(known, keep, now, outputs);
+        let marks = self.marks.iter();
+        let marks = marks.map(|(change, marks)| {
+            let keeping = gone.keeping(change, marks.gone_since());
+            (change.clone(), keeping)
+        });
+        let marks = marks
+            .filter(|(_, keeping)| *keeping != Keeping::AsItWas)
+            .collect();
+        self.drafts.follow_up_gone(&gone, outputs);
+        self.follow_up_marks(marks, outputs);
     }
 
     /// An event for each forge that is not as current as the last event about it said, and holds what they say.

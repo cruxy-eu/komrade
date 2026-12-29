@@ -1,11 +1,12 @@
 //! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
+use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
-    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, Concern,
-    FeedError, FetchError, FileAtHead, FileStatus, FilesAtHead, HeadAt, ItemText, ItemTextError,
-    MarkError, PullRequestSummary, ReadError, ReadState, RefreshError, Source, SourceStatus,
-    StackPlace, UnmergedState,
+    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
+    Concern, FeedError, FetchError, FileAtHead, FileStatus, FilesAtHead, HeadAt, ItemText,
+    ItemTextError, MarkError, MarkSeenError, MarkViewedError, PullRequestSummary, ReadError,
+    ReadState, RefreshError, Request, Source, SourceStatus, StackPlace, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -80,6 +81,56 @@ pub(crate) fn mark_error(error: MarkError) -> api::MarkError {
     }
 }
 
+pub(crate) fn mark_seen_error(error: MarkSeenError) -> api::MarkSeenError {
+    match error {
+        MarkSeenError::UnknownChange { change } => api::MarkSeenError::UnknownChange {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+        MarkSeenError::NotRead { head, error } => match error {
+            ReadError::NotFetched => api::MarkSeenError::NotHeld {
+                head: head.to_string(),
+            },
+            ReadError::Failed => api::MarkSeenError::NotRead {
+                reason: error.to_string(),
+            },
+        },
+    }
+}
+
+pub(crate) fn mark_viewed_error(error: MarkViewedError) -> api::MarkViewedError {
+    match error {
+        MarkViewedError::UnknownChange { change } => api::MarkViewedError::UnknownChange {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+        MarkViewedError::NoFiles { .. } => api::MarkViewedError::NoFiles,
+        MarkViewedError::AnotherHead { head, now } => api::MarkViewedError::AnotherHead {
+            head: head.to_string(),
+            now: now.to_string(),
+        },
+        MarkViewedError::AnotherBase { base, now } => api::MarkViewedError::AnotherBase {
+            base: base.to_string(),
+            now: now.to_string(),
+        },
+        MarkViewedError::NoSuchFile { path } => api::MarkViewedError::NoSuchFile { path },
+    }
+}
+
+pub(crate) fn seen_mark(seen: CommitRange) -> api::SeenMark {
+    api::SeenMark {
+        head: seen.head.to_string(),
+        base: seen.base.to_string(),
+    }
+}
+
+pub(crate) fn view_state(state: ViewState) -> api::ViewState {
+    match state {
+        ViewState::Viewed => api::ViewState::Viewed,
+        ViewState::NotViewed => api::ViewState::NotViewed,
+    }
+}
+
 /// The change that `name` names, and the head that counts for its follower.
 /// `None` for a name whose branch is none that git has, which names no change.
 pub(crate) fn change_id(name: &api::ChangeName) -> Option<(ChangeId, ChangeHead)> {
@@ -105,6 +156,73 @@ pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<ChangeId> {
     Some(ChangeId {
         repository: mark.repository.clone(),
         branch: BranchName::new(&mark.branch).ok()?,
+    })
+}
+
+/// The change that `mark-seen` names, and the state of it that I have seen.
+pub(crate) fn marked_seen(
+    mark: api::MarkSeen,
+) -> Result<(ChangeId, CommitRange), api::MarkSeenError> {
+    match named(&mark.repository, &mark.branch).zip(range(&mark.head, &mark.base)) {
+        Some(asked) => Ok(asked),
+        None => Err(api::MarkSeenError::UnknownChange {
+            repository: mark.repository,
+            branch: mark.branch,
+        }),
+    }
+}
+
+/// The change that `unmark-seen` names.
+pub(crate) fn unmarked_seen(mark: api::UnmarkSeen) -> Result<ChangeId, api::MarkError> {
+    named(&mark.repository, &mark.branch).ok_or(api::MarkError::UnknownChange {
+        repository: mark.repository,
+        branch: mark.branch,
+    })
+}
+
+/// What `mark-viewed` asks of review.
+pub(crate) fn marked_viewed(mark: api::MarkViewed) -> Result<Request, api::MarkViewedError> {
+    let at = range(&mark.head, &mark.base);
+    match named(&mark.repository, &mark.branch).zip(at) {
+        Some((change, at)) => Ok(Request::MarkViewed {
+            change,
+            at,
+            path: mark.path,
+        }),
+        None => Err(api::MarkViewedError::UnknownChange {
+            repository: mark.repository,
+            branch: mark.branch,
+        }),
+    }
+}
+
+/// What `unmark-viewed` asks of review.
+pub(crate) fn unmarked_viewed(mark: api::UnmarkViewed) -> Result<Request, api::MarkViewedError> {
+    match named(&mark.repository, &mark.branch) {
+        Some(change) => Ok(Request::UnmarkViewed {
+            change,
+            path: mark.path,
+        }),
+        None => Err(api::MarkViewedError::UnknownChange {
+            repository: mark.repository,
+            branch: mark.branch,
+        }),
+    }
+}
+
+/// The state of a change that is `head`, compared with `base`. `None` when one of them is no commit.
+fn range(head: &str, base: &str) -> Option<CommitRange> {
+    Some(CommitRange {
+        base: CommitId::new(base).ok()?,
+        head: CommitId::new(head).ok()?,
+    })
+}
+
+/// The change of `branch` of `repository`. `None` when the branch is none that git has.
+fn named(repository: &Repository, branch: &str) -> Option<ChangeId> {
+    Some(ChangeId {
+        repository: repository.clone(),
+        branch: BranchName::new(branch).ok()?,
     })
 }
 

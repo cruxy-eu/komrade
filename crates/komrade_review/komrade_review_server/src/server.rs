@@ -22,7 +22,8 @@ use komrade_review::{
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
-    MarkRead, MarkUnread, ReadFile, ReadItemText, Refresh, ReviewOperation,
+    MarkRead, MarkSeen, MarkUnread, MarkViewed, ReadFile, ReadItemText, Refresh, ReviewOperation,
+    UnmarkSeen, UnmarkViewed,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -474,6 +475,22 @@ impl FeatureServer for ReviewServer {
                     branch: mark.branch,
                 })),
             },
+            ReviewOperation::MarkSeen(mark) => match wire::marked_seen(mark) {
+                Ok((change, seen)) => self.ask(Request::MarkSeen { change, seen }).await,
+                Err(error) => Reply::of::<MarkSeen>(Err(error)),
+            },
+            ReviewOperation::UnmarkSeen(mark) => match wire::unmarked_seen(mark) {
+                Ok(change) => self.ask(Request::UnmarkSeen { change }).await,
+                Err(error) => Reply::of::<UnmarkSeen>(Err(error)),
+            },
+            ReviewOperation::MarkViewed(mark) => match wire::marked_viewed(mark) {
+                Ok(request) => self.ask(request).await,
+                Err(error) => Reply::of::<MarkViewed>(Err(error)),
+            },
+            ReviewOperation::UnmarkViewed(mark) => match wire::unmarked_viewed(mark) {
+                Ok(request) => self.ask(request).await,
+                Err(error) => Reply::of::<UnmarkViewed>(Err(error)),
+            },
             ReviewOperation::CheckPullRequests(check) => match wire::branches_to_check(check) {
                 Ok(branches) => self.ask(Request::CheckPullRequests { branches }).await,
                 Err(error) => Reply::of::<CheckPullRequests>(Err(error)),
@@ -910,9 +927,10 @@ impl<C: ReviewContext> Task<C> {
             }
         }
         match self.context.stores().change_marks().load().await {
-            Ok(marks) => self.handle(Input::ChangeMarksLoaded { marks }).await,
+            Ok(marks) => self.handle(Input::ChangeMarksLoaded(marks)).await,
             Err(error) => {
-                tracing::warn!(error = ?error, "the marks of the changes could not be loaded");
+                tracing::warn!(error = ?error, "the marks of the changes could not be loaded, so none is kept in this run");
+                self.handle(Input::ChangeMarksNotLoaded).await;
             }
         }
         match self.context.stores().review_logs().list().await {
@@ -1042,6 +1060,21 @@ impl<C: ReviewContext> Task<C> {
                     };
                     tokio::spawn(fetch(Arc::clone(&self.context), asked, messages));
                 }
+            }
+            Output::LookForCommits { repository, range } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let held = look_for_commits(&*context, &repository, &range).await;
+                    send(
+                        &messages,
+                        Input::CommitsLookedFor {
+                            repository,
+                            range,
+                            held,
+                        },
+                    );
+                });
             }
             Output::SaveKnownPullRequests(known) => {
                 // Saved here, and not on a task of its own: a root is never overtaken by one that was said before it.
@@ -1207,6 +1240,26 @@ fn reply(answer: Answer) -> Reply {
         }
         Answer::MarkedRead(marked) => Reply::of::<MarkRead>(mark(marked)),
         Answer::MarkedUnread(marked) => Reply::of::<MarkUnread>(mark(marked)),
+        Answer::MarkedSeen(marked) => Reply::of::<MarkSeen>(
+            marked
+                .map(|replaced| replaced.map(wire::seen_mark))
+                .map_err(wire::mark_seen_error),
+        ),
+        Answer::UnmarkedSeen(removed) => Reply::of::<UnmarkSeen>(
+            removed
+                .map(|removed| removed.map(wire::seen_mark))
+                .map_err(wire::mark_error),
+        ),
+        Answer::MarkedViewed(before) => Reply::of::<MarkViewed>(
+            before
+                .map(wire::view_state)
+                .map_err(wire::mark_viewed_error),
+        ),
+        Answer::UnmarkedViewed(before) => Reply::of::<UnmarkViewed>(
+            before
+                .map(wire::view_state)
+                .map_err(wire::mark_viewed_error),
+        ),
         Answer::PullRequestsChecked(checked) => {
             Reply::of::<CheckPullRequests>(Ok(checked.iter().map(wire::checked_branch).collect()))
         }
@@ -1309,6 +1362,21 @@ async fn read_files<C: ReviewContext>(
         read.insert(file, text);
     }
     read
+}
+
+/// Whether the clone of `repository` holds both ends of `range`. It is asked to count between them, which needs both, and
+/// reads no file.
+async fn look_for_commits<C: ReviewContext>(
+    context: &C,
+    repository: &Repository,
+    range: &CommitRange,
+) -> Result<(), ReadError> {
+    let clones = context.clones();
+    let counted = clones.count(repository, &range.base, &range.head).await;
+    counted.map(drop).map_err(|error| {
+        tracing::warn!(%repository, head = %range.head, ?error, "what I have seen of a change is not in the clone");
+        (*error).clone()
+    })
 }
 
 /// What a forge is asked while someone waits: the branches, and the number of the one who waits.

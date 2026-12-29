@@ -1,17 +1,25 @@
-//! What review remembers about me and one change: how far I read it.
+//! What review remembers about me and one change: how far I read it, what of it I have seen, and which files I viewed.
+
+use std::collections::BTreeMap;
+
+use komrade_review_diff::PatchHash;
 
 use crate::change::ChangeId;
+use crate::commits::CommitRange;
 use crate::vocabulary::{CommitId, Timestamp};
 
-/// The marks of one change: the commit I read it up to, and since when the change is gone, while it is.
+/// The marks of one change: the commit I read it up to, the state of it that I have seen, the files of it that I viewed,
+/// and since when the change is gone, while it is.
 ///
 /// It is an aggregate root, named by the change it is about, and [`ChangeMarksStore`](crate::ChangeMarksStore)
 /// keeps it whole from one run to the next. It holds no head and no unread: both are worked out from the mark and
-/// the heads that the sources and the forges state.
+/// the heads that the sources and the forges state. It holds no diff either: a seen mark names commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeMarks {
     change: ChangeId,
     read: Option<CommitId>,
+    seen: Option<CommitRange>,
+    viewed: BTreeMap<String, PatchHash>,
     gone_since: Option<Timestamp>,
 }
 
@@ -21,8 +29,24 @@ impl ChangeMarks {
         Self {
             change,
             read,
+            seen: None,
+            viewed: BTreeMap::new(),
             gone_since,
         }
+    }
+
+    /// The same, with the seen mark that was kept.
+    #[must_use]
+    pub fn with_seen(mut self, seen: Option<CommitRange>) -> Self {
+        self.seen = seen;
+        self
+    }
+
+    /// The same, with the viewed marks that were kept: the path of each file, and the hash of the patch that it had.
+    #[must_use]
+    pub fn with_viewed(mut self, viewed: BTreeMap<String, PatchHash>) -> Self {
+        self.viewed = viewed;
+        self
     }
 
     /// The change they are about: what names the root.
@@ -35,15 +59,26 @@ impl ChangeMarks {
         self.read.as_ref()
     }
 
-    /// The moment since which no checkout has the branch of the change and no forge an open pull request of it.
-    /// `None` while the change is known.
+    /// The seen mark: the head that I looked through, and the commit it was compared with then.
+    pub fn seen(&self) -> Option<&CommitRange> {
+        self.seen.as_ref()
+    }
+
+    /// The viewed marks: the path of each file that I viewed, and the hash of the patch that it had then. A file whose
+    /// patch has another one now is not viewed any more.
+    pub fn viewed(&self) -> &BTreeMap<String, PatchHash> {
+        &self.viewed
+    }
+
+    /// The moment since which review knows that no checkout has the branch of the change and no forge an open pull request
+    /// of it. `None` while the change is there, or nobody can tell.
     pub fn gone_since(&self) -> Option<Timestamp> {
         self.gone_since
     }
 
     /// Whether it marks nothing, so there is nothing to keep.
     pub(crate) fn is_empty(&self) -> bool {
-        self.read.is_none()
+        self.read.is_none() && self.seen.is_none() && self.viewed.is_empty()
     }
 
     /// Sets the read mark, and returns the one it replaced.
@@ -56,14 +91,48 @@ impl ChangeMarks {
         self.read.take()
     }
 
-    /// The change is gone since `at`, unless it was gone before.
-    pub(crate) fn gone(&mut self, at: Timestamp) {
-        self.gone_since.get_or_insert(at);
+    /// Sets the seen mark, and returns the one it replaced.
+    pub(crate) fn mark_seen(&mut self, seen: CommitRange) -> Option<CommitRange> {
+        self.seen.replace(seen)
     }
 
-    /// The change is known again.
-    pub(crate) fn back(&mut self) {
-        self.gone_since = None;
+    /// Removes the seen mark, and returns it.
+    pub(crate) fn unmark_seen(&mut self) -> Option<CommitRange> {
+        self.seen.take()
+    }
+
+    /// Marks the file at `path` as viewed while it has `patch`.
+    pub(crate) fn mark_viewed(&mut self, path: String, patch: PatchHash) {
+        self.viewed.insert(path, patch);
+    }
+
+    /// Removes the viewed mark of the file at `path`, and returns the hash of the patch that it had then.
+    pub(crate) fn unmark_viewed(&mut self, path: &str) -> Option<PatchHash> {
+        self.viewed.remove(path)
+    }
+
+    /// The change is gone since then, or is there.
+    pub(crate) fn note_gone(&mut self, gone_since: Option<Timestamp>) {
+        self.gone_since = gone_since;
+    }
+}
+
+/// Whether I viewed a file of a change as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewState {
+    Viewed,
+    /// I never marked it as viewed, or its patch changed since.
+    NotViewed,
+}
+
+impl ViewState {
+    /// How I stand with a file that has `patch`, given the hash that its viewed mark keeps, when it has one.
+    pub(crate) fn of(mark: Option<&PatchHash>, patch: &PatchHash) -> Self {
+        if mark == Some(patch) {
+            Self::Viewed
+        } else {
+            Self::NotViewed
+        }
     }
 }
 
