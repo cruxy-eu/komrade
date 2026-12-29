@@ -1,7 +1,7 @@
 //! The ring of the stamps: where its parts are, which way a move of the mouse means, and how it goes from the press that
 //! opens it to the choice that closes it.
 //!
-//! `docs/specs/domains/hq.md` describes it. It knows no code and sets nothing: what I chose is a [`Chosen`], and the rest of
+//! `docs/specs/domains/hq.md` describes it. It knows no code and sets nothing: what I chose is a [`Choice`], and the rest of
 //! the change does with it what the letter of that does.
 
 use std::time::Duration;
@@ -30,12 +30,12 @@ pub const FREE_AT_THE_EDGE: i32 = 8;
 
 /// A place in the window, or the way from one to another, in whole points: to the right and down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Spot {
+pub struct WindowPoint {
     pub x: i32,
     pub y: i32,
 }
 
-impl Spot {
+impl WindowPoint {
     pub fn new(x: i32, y: i32) -> Self {
         Self { x, y }
     }
@@ -77,13 +77,13 @@ impl Way {
     ];
 
     /// The one that the mouse goes when it moved by `moved` since the press. None while it is still in the middle.
-    pub fn of(moved: Spot) -> Option<Self> {
+    pub fn of(moved: WindowPoint) -> Option<Self> {
         let (x, y) = moved.across_and_down();
         (x.hypot(y) >= COUNTS_FROM).then(|| Self::towards(moved))
     }
 
     /// The nearest one to where `to` is from the middle.
-    fn towards(to: Spot) -> Self {
+    fn towards(to: WindowPoint) -> Self {
         let along = |way: &Self| {
             let ((x, y), (across, down)) = (to.across_and_down(), way.direction());
             x * across + y * down
@@ -136,7 +136,7 @@ pub enum InRow {
     Voice,
 }
 
-impl Chosen {
+impl Choice {
     /// What its letter runs.
     pub(crate) fn command(self) -> ChangeCommand {
         match self {
@@ -158,7 +158,7 @@ impl InRow {
 
 /// What I choose with the mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Chosen {
+pub enum Choice {
     Way(Way),
     InRow(InRow),
 }
@@ -169,9 +169,9 @@ pub struct Opens {
     /// What tells it from the ring before it.
     pub key: u64,
     /// Where I pressed the button.
-    pub pressed: Spot,
+    pub pressed: WindowPoint,
     /// How large the window is.
-    pub window: Spot,
+    pub window: WindowPoint,
     /// How wide the widest word of a way is.
     pub longest_word: i32,
 }
@@ -182,11 +182,11 @@ pub enum RingInput {
     /// [`DRAWN_AFTER`] passed since the ring `key` opened.
     Drawn { key: u64 },
     /// The mouse is at `to` now.
-    Moved { to: Spot },
+    Moved { to: WindowPoint },
     /// I let go of the button at `at`.
-    Released { at: Spot },
+    Released { at: WindowPoint },
     /// I pressed a button at `at` while it was left open.
-    Clicked { at: Spot },
+    Clicked { at: WindowPoint },
     /// It closes, and nothing is done.
     Close,
 }
@@ -195,7 +195,7 @@ pub enum RingInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Comes {
     /// It closes, and this is done.
-    Chose(Chosen),
+    Chose(Choice),
     Stays,
     /// It closes, and nothing is done.
     Closes,
@@ -205,7 +205,7 @@ pub(crate) enum Comes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ring {
     opened: Opens,
-    middle: Spot,
+    middle: WindowPoint,
     drawn: Drawn,
     phase: Phase,
 }
@@ -222,7 +222,7 @@ enum Phase {
     /// The button is down.
     Held(Option<Way>),
     /// I let go of it in the middle, before the ring was drawn.
-    Open(Option<Chosen>),
+    Open(Option<Choice>),
 }
 
 impl Ring {
@@ -242,12 +242,12 @@ impl Ring {
     }
 
     /// Where I pressed. The circle stays there, and a way counts from there.
-    pub fn pressed(&self) -> Spot {
+    pub fn pressed(&self) -> WindowPoint {
         self.opened.pressed
     }
 
     /// The middle of the band, which is where I pressed when there is room for the ring around that.
-    pub fn middle(&self) -> Spot {
+    pub fn middle(&self) -> WindowPoint {
         self.middle
     }
 
@@ -262,9 +262,9 @@ impl Ring {
     }
 
     /// What I would choose now.
-    pub fn chosen(&self) -> Option<Chosen> {
+    pub fn chosen(&self) -> Option<Choice> {
         match self.phase {
-            Phase::Held(way) => way.map(Chosen::Way),
+            Phase::Held(way) => way.map(Choice::Way),
             Phase::Open(chosen) => chosen,
         }
     }
@@ -288,21 +288,21 @@ impl Ring {
     }
 
     /// Whether another part of it is chosen with the mouse at `to`.
-    pub fn changes_at(&self, to: Spot) -> bool {
+    pub fn changes_at(&self, to: WindowPoint) -> bool {
         self.phase_at(to) != self.phase
     }
 
     /// While the button is down only the way counts, and after that what the mouse is on.
-    fn phase_at(&self, at: Spot) -> Phase {
+    fn phase_at(&self, at: WindowPoint) -> Phase {
         match self.phase {
             Phase::Held(_) => Phase::Held(Way::of(at.from(self.pressed()))),
             Phase::Open(_) => Phase::Open(self.under(at)),
         }
     }
 
-    fn released(&mut self, at: Spot) -> Comes {
+    fn released(&mut self, at: WindowPoint) -> Comes {
         match (self.phase_at(at), self.drawn) {
-            (Phase::Held(Some(way)), _) => Comes::Chose(Chosen::Way(way)),
+            (Phase::Held(Some(way)), _) => Comes::Chose(Choice::Way(way)),
             // I saw it, and went back.
             (Phase::Held(None), Drawn::Is) => Comes::Closes,
             (Phase::Held(None), Drawn::NotYet) => {
@@ -315,12 +315,12 @@ impl Ring {
     }
 
     /// What is drawn at `at`.
-    fn under(&self, at: Spot) -> Option<Chosen> {
+    fn under(&self, at: WindowPoint) -> Option<Choice> {
         let at = at.from(self.middle);
         let (x, y) = at.across_and_down();
         let (inner, outer) = BAND;
         if (inner..=outer).contains(&x.hypot(y)) {
-            return Some(Chosen::Way(Way::towards(at)));
+            return Some(Choice::Way(Way::towards(at)));
         }
         if (y - ROW_BELOW).abs() > ROW_HEIGHT / 2. || x < -outer {
             return None;
@@ -328,17 +328,17 @@ impl Ring {
         let each = 2. * outer / InRow::ALL.len() as f32;
         let mut in_row = InRow::ALL.into_iter().zip(1_u8..);
         let it = in_row.find(|(_, nth)| x + outer < each * f32::from(*nth));
-        it.map(|(it, _)| Chosen::InRow(it))
+        it.map(|(it, _)| Choice::InRow(it))
     }
 }
 
 /// Where the middle of a ring is that opens at `pressed`: as near to that as there is room in `window` for all of it, with
 /// the widest word at either side and the row under it.
-fn middle_for(pressed: Spot, window: Spot, longest_word: i32) -> Spot {
+fn middle_for(pressed: WindowPoint, window: WindowPoint, longest_word: i32) -> WindowPoint {
     let beside = WORD_FROM as i32 + longest_word;
     let above = (WORD_FROM + WORD_HEIGHT) as i32;
     let below = (ROW_BELOW + ROW_HEIGHT / 2.) as i32;
-    Spot {
+    WindowPoint {
         x: within(pressed.x, beside, window.x - beside),
         y: within(pressed.y, above, window.y - below),
     }
@@ -358,26 +358,26 @@ fn within(at: i32, from: i32, to: i32) -> i32 {
 mod tests {
     use super::*;
 
-    const WINDOW: Spot = Spot { x: 1440, y: 860 };
+    const WINDOW: WindowPoint = WindowPoint { x: 1440, y: 860 };
     const LONGEST: i32 = 70;
     /// The middle of the row under the ring.
     const ROW: i32 = ROW_BELOW as i32;
-    const PRESSED: Spot = Spot { x: 700, y: 400 };
+    const PRESSED: WindowPoint = WindowPoint { x: 700, y: 400 };
 
     fn pressed_at(x: i32, y: i32) -> Ring {
         Ring::new(Opens {
             key: 1,
-            pressed: Spot::new(x, y),
+            pressed: WindowPoint::new(x, y),
             window: WINDOW,
             longest_word: LONGEST,
         })
     }
 
-    fn away(ring: &Ring, x: i32, y: i32) -> Spot {
-        Spot::new(ring.pressed().x + x, ring.pressed().y + y)
+    fn away(ring: &Ring, x: i32, y: i32) -> WindowPoint {
+        WindowPoint::new(ring.pressed().x + x, ring.pressed().y + y)
     }
 
-    fn moves(ring: &mut Ring, x: i32, y: i32) -> Option<Chosen> {
+    fn moves(ring: &mut Ring, x: i32, y: i32) -> Option<Choice> {
         let to = away(ring, x, y);
         assert_eq!(ring.handle(RingInput::Moved { to }), Comes::Stays);
         ring.chosen()
@@ -407,14 +407,14 @@ mod tests {
     #[test]
     fn a_way_counts_from_14_points_and_however_far_i_go() {
         for (x, y) in [(0, 0), (0, -13), (13, 0), (9, 9)] {
-            assert_eq!(Way::of(Spot::new(x, y)), None, "{x}, {y}");
+            assert_eq!(Way::of(WindowPoint::new(x, y)), None, "{x}, {y}");
         }
-        assert_eq!(Way::of(Spot::new(0, -14)), Some(Way::Up));
-        assert_eq!(Way::of(Spot::new(10, 10)), Some(Way::DownRight));
+        assert_eq!(Way::of(WindowPoint::new(0, -14)), Some(Way::Up));
+        assert_eq!(Way::of(WindowPoint::new(10, 10)), Some(Way::DownRight));
         for far in [65., 133., 2_000.] {
             for way in Way::ALL {
                 let (across, down) = way.direction();
-                let moved = Spot::new((across * far) as i32, (down * far) as i32);
+                let moved = WindowPoint::new((across * far) as i32, (down * far) as i32);
                 assert_eq!(Way::of(moved), Some(way));
             }
         }
@@ -425,7 +425,7 @@ mod tests {
         for degrees in 0..360_u16 {
             let angle = (f32::from(degrees) + 0.25).to_radians();
             let (across, down) = (5_000. * angle.sin(), -5_000. * angle.cos());
-            let went = Way::of(Spot::new(across as i32, down as i32));
+            let went = Way::of(WindowPoint::new(across as i32, down as i32));
             // Up is from 22.5 degrees before the top to 22.5 after it.
             let nth = usize::from((4 * degrees + 1 + 90) / 180) % 8;
             assert_eq!(went, Some(Way::ALL[nth]), "{degrees}");
@@ -437,14 +437,14 @@ mod tests {
         let mut ring = pressed_at(PRESSED.x, PRESSED.y);
         assert!(!ring.is_drawn());
         let comes = lets_go(&mut ring, -30, 4);
-        assert_eq!(comes, Comes::Chose(Chosen::Way(Way::Left)));
+        assert_eq!(comes, Comes::Chose(Choice::Way(Way::Left)));
     }
 
     #[test]
     fn a_long_move_down_is_bad_also_over_the_row() {
         let mut ring = pressed_at(PRESSED.x, PRESSED.y);
         let chosen = moves(&mut ring, -40, ROW);
-        assert_eq!(chosen, Some(Chosen::Way(Way::Down)));
+        assert_eq!(chosen, Some(Choice::Way(Way::Down)));
     }
 
     #[test]
@@ -452,7 +452,7 @@ mod tests {
         let mut ring = pressed_at(PRESSED.x, PRESSED.y);
         ring.handle(RingInput::Drawn { key: 1 });
         assert!(ring.is_drawn());
-        assert_eq!(moves(&mut ring, 60, 0), Some(Chosen::Way(Way::Right)));
+        assert_eq!(moves(&mut ring, 60, 0), Some(Choice::Way(Way::Right)));
         assert_eq!(moves(&mut ring, 5, 0), None);
         assert_eq!(lets_go(&mut ring, 5, 0), Comes::Closes);
     }
@@ -474,10 +474,10 @@ mod tests {
             let at = away(&ring, x, y);
             { ring }.handle(RingInput::Clicked { at })
         };
-        assert_eq!(on(0, -65), Comes::Chose(Chosen::Way(Way::Up)));
-        assert_eq!(on(-46, 46), Comes::Chose(Chosen::Way(Way::DownLeft)));
+        assert_eq!(on(0, -65), Comes::Chose(Choice::Way(Way::Up)));
+        assert_eq!(on(-46, 46), Comes::Chose(Choice::Way(Way::DownLeft)));
         for (it, x) in InRow::ALL.into_iter().zip([-63, -21, 21, 63]) {
-            assert_eq!(on(x, ROW), Comes::Chose(Chosen::InRow(it)));
+            assert_eq!(on(x, ROW), Comes::Chose(Choice::InRow(it)));
         }
         for (x, y) in [(0, 0), (30, 0), (0, -90), (90, ROW), (-90, ROW)] {
             assert_eq!(on(x, y), Comes::Closes, "{x}, {y}");
@@ -489,8 +489,8 @@ mod tests {
         let mut ring = pressed_at(PRESSED.x, PRESSED.y);
         lets_go(&mut ring, 0, 0);
         assert_eq!(moves(&mut ring, 30, 0), None, "in the open middle");
-        assert_eq!(moves(&mut ring, 60, 0), Some(Chosen::Way(Way::Right)));
-        assert_eq!(moves(&mut ring, 60, ROW), Some(Chosen::InRow(InRow::Voice)));
+        assert_eq!(moves(&mut ring, 60, 0), Some(Choice::Way(Way::Right)));
+        assert_eq!(moves(&mut ring, 60, ROW), Some(Choice::InRow(InRow::Voice)));
     }
 
     #[test]
@@ -508,18 +508,18 @@ mod tests {
             assert!(middle.y - 118 >= FREE_AT_THE_EDGE);
             let end_of_the_row = middle.y + 146;
             assert!(end_of_the_row <= WINDOW.y - FREE_AT_THE_EDGE);
-            assert_eq!(ring.pressed(), Spot::new(x, y));
+            assert_eq!(ring.pressed(), WindowPoint::new(x, y));
             let chosen = moves(&mut ring, -20, 0);
-            assert_eq!(chosen, Some(Chosen::Way(Way::Left)));
+            assert_eq!(chosen, Some(Choice::Way(Way::Left)));
         }
     }
 
     #[test]
     fn in_a_window_that_is_too_small_it_is_in_the_middle_of_that() {
         let ring = Ring::new(Opens {
-            window: Spot::new(200, 240),
+            window: WindowPoint::new(200, 240),
             ..pressed_at(10, 10).opened()
         });
-        assert_eq!(ring.middle(), Spot::new(100, 106));
+        assert_eq!(ring.middle(), WindowPoint::new(100, 106));
     }
 }

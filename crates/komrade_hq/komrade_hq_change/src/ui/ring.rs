@@ -18,8 +18,8 @@ use super::Run;
 use super::diff::Drawing;
 use super::stamps::{asks, colour_of};
 use crate::ring::{
-    BAND, CIRCLE, Chosen, DRAWN_AFTER, InRow, Opens, ROW_BELOW, ROW_HEIGHT, Ring, RingInput, Spot,
-    WORD_FROM, WORD_HEIGHT, Way,
+    BAND, CIRCLE, Choice, DRAWN_AFTER, InRow, Opens, ROW_BELOW, ROW_HEIGHT, Ring, RingInput,
+    WORD_FROM, WORD_HEIGHT, Way, WindowPoint,
 };
 use crate::stamps::Asks;
 use crate::state::{ChangeCommand, RingOn};
@@ -92,8 +92,8 @@ pub(super) fn let_go(run: &Run) -> impl Fn(&MouseUpEvent, &mut Window, &mut App)
     }
 }
 
-fn spot(at: Point<Pixels>) -> Spot {
-    Spot::new(
+fn spot(at: Point<Pixels>) -> WindowPoint {
+    WindowPoint::new(
         f32::from(at.x).round() as i32,
         f32::from(at.y).round() as i32,
     )
@@ -195,12 +195,12 @@ fn hears_the_mouse(ring: Ring, run: &Run) -> impl IntoElement + use<> {
 fn drawn(ring: &Ring, theme: &Theme) -> Div {
     let middle = at(ring.middle());
     let way = match ring.chosen() {
-        Some(Chosen::Way(way)) => Some(way),
-        Some(Chosen::InRow(_)) | None => None,
+        Some(Choice::Way(way)) => Some(way),
+        Some(Choice::InRow(_)) | None => None,
     };
     let pointed_at = match ring.chosen() {
-        Some(Chosen::InRow(it)) => Some(it),
-        Some(Chosen::Way(_)) | None => None,
+        Some(Choice::InRow(it)) => Some(it),
+        Some(Choice::Way(_)) | None => None,
     };
     div()
         .absolute()
@@ -218,7 +218,7 @@ fn drawn(ring: &Ring, theme: &Theme) -> Div {
         .children(pointed_at.map(|it| word_in_the_row(it, middle, theme)))
 }
 
-fn at(spot: Spot) -> Point<Pixels> {
+fn at(spot: WindowPoint) -> Point<Pixels> {
     point(px(spot.x as f32), px(spot.y as f32))
 }
 
