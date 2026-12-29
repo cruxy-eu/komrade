@@ -16,6 +16,8 @@ use komrade_journal_server::JournalServer;
 use komrade_kernel::{JournalId, MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
+use komrade_questions::{QuestionsConfig, QuestionsEvent};
+use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_session::SessionsEvent;
@@ -30,6 +32,7 @@ use komrade_workspaces_api::Workspaces;
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tokio::sync::{mpsc, watch};
 
+use crate::askers::AskersHere;
 use crate::checkouts::{Attention, WorkspaceRows};
 use crate::configured_projects::InConfiguredProjectsAndSessions;
 use crate::event::FeatureEvent;
@@ -94,6 +97,7 @@ pub(crate) struct Mounted {
     mail: OnceLock<WalkieTalkieServer<AddressesHere>>,
     /// What happened, in which every event that is kept has an entry.
     journal: OnceLock<JournalServer>,
+    questions: OnceLock<QuestionsServer>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -394,6 +398,40 @@ impl Control {
         Ok(self)
     }
 
+    /// The same control plane, which also mounts the questions that agents ask me, with their events put on `bus`: the bus
+    /// that the events of the others go on.
+    ///
+    /// Whether those who asked still do, the sessions say. Without them that is not known, and closes no question.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NotMounted`] when they are mounted already.
+    pub fn with_questions<B>(
+        mut self,
+        config: QuestionsConfig,
+        bus: B,
+    ) -> exn::Result<Self, ControlError>
+    where
+        B: Bus<Event = FeatureEvent>,
+    {
+        let askers = AskersHere {
+            mounted: Arc::clone(&self.mounted),
+        };
+        let (questions, events) = QuestionsServer::start(askers, config, self.run);
+        let not_mounted = || ControlError::NotMounted {
+            feature: <komrade_questions_api::Questions as komrade_control_api::Feature>::NAME,
+        };
+        self.plane.mount(questions.clone()).or_raise(not_mounted)?;
+        self.mounted.questions.get_or_init(|| questions);
+        tokio::spawn(put_questions_on_bus(events, bus));
+        Ok(self)
+    }
+
+    /// The questions, once they are mounted.
+    pub fn questions(&self) -> Option<&QuestionsServer> {
+        self.mounted.questions.get()
+    }
+
     /// The same control plane, which puts `events`, what the sessions say happened, on `bus`: the bus that the events
     /// of the others go on. The workspaces close the tab of a session that ended.
     #[must_use]
@@ -570,6 +608,12 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | WalkieTalkieEvent::MessageArrived(_)
             | WalkieTalkieEvent::MessageHandedOver { .. } => {}
         },
+        // For whoever comes: the decision log, a notification.
+        FeatureEvent::Questions(
+            QuestionsEvent::QuestionAsked { .. }
+            | QuestionsEvent::QuestionAnswered { .. }
+            | QuestionsEvent::QuestionOver { .. },
+        ) => {}
         FeatureEvent::Workspaces(event) => {
             // The rows are told also where no sessions are served.
             if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
@@ -655,6 +699,15 @@ async fn put_mail_on_bus<B: Bus<Event = FeatureEvent>>(mut events: WalkieTalkieE
             .await
         {
             tracing::warn!(error = ?error, "an event of the mail did not reach the bus");
+        }
+    }
+}
+
+/// Puts every event of the questions on the bus, until they are gone.
+async fn put_questions_on_bus<B: Bus<Event = FeatureEvent>>(mut events: QuestionsEvents, bus: B) {
+    while let Some(event) = events.next().await {
+        if let Err(error) = bus.publish(FeatureEvent::Questions(event)).await {
+            tracing::warn!(error = ?error, "an event of the questions did not reach the bus");
         }
     }
 }

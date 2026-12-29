@@ -24,6 +24,8 @@ komrade_control_client.workspace = true
 komrade_journal.workspace = true
 komrade_journal_client.workspace = true
 komrade_kernel.workspace = true
+komrade_questions.workspace = true
+komrade_questions_client.workspace = true
 komrade_review.workspace = true
 komrade_review_client.workspace = true
 komrade_review_git.workspace = true
@@ -69,6 +71,7 @@ komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_review_api.workspace = true
 komrade_session = { workspace = true, features = ["memory"] }
 komrade_sessions_api.workspace = true
+komrade_questions_server.workspace = true
 komrade_walkie_talkie = { workspace = true, features = ["memory"] }
 komrade_walkie_talkie_api.workspace = true
 komrade_workspaces_api.workspace = true

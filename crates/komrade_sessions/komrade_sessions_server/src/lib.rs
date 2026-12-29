@@ -53,14 +53,15 @@ use komrade_control_server::{
 };
 use komrade_kernel::{SessionAddress, SessionId};
 use komrade_sessions_api::{
-    AgentStartTaken, Caller, EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal,
-    OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal,
-    ReadTerminalError, RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported,
-    Screen, Session, SessionList, SessionListChange, SessionToken, Sessions, SessionsOperation,
-    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal,
-    TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
-    TerminalEnd, TerminalName, TerminalView, WhoAmI, WorkspaceAddress,
+    AgentStartTaken, BlockedOn, Caller, EndSession, EndSessionError, EndSessionWithWorktree,
+    OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
+    ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, ReportAgent,
+    ReportAgentError, Reported, Screen, Session, SessionList, SessionListChange, SessionToken,
+    Sessions, SessionsOperation, StartSession, StartSessionError, StartSessionInWorktree,
+    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
+    StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken,
+    TakeSessionTokenError, Terminal, TerminalEnd, TerminalName, TerminalView, Timestamp, WhoAmI,
+    WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -118,6 +119,37 @@ pub struct SessionAddresses {
     pub not_read: BTreeSet<SessionId>,
     /// The main session of each workspace that has one: the one that was started first, of those that an agent ran in.
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
+}
+
+/// Who of the agent of a session waits for me, since when by the [`order`](ReportAgent::order) of the reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedAt {
+    pub session: SessionId,
+    pub run: String,
+    pub process: Option<u32>,
+    pub helper: Option<String>,
+    pub order: u64,
+}
+
+/// Whether they still wait for me since then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitsSince {
+    Waits,
+    /// They did something after it that they cannot do while they wait.
+    WentOn,
+    /// Their agent runs no more, or its session ended.
+    Gone,
+    NotKnown,
+}
+
+/// That an agent, or a helper of it, waits for me now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitsForMe {
+    pub session: SessionId,
+    pub address: Option<SessionAddress>,
+    pub helper: Option<String>,
+    pub on: Option<BlockedOn>,
+    pub since: Timestamp,
 }
 
 /// Whether a process is the agent of a session.
@@ -301,6 +333,20 @@ pub trait SessionsContext: Send + Sync + 'static {
         _process: u32,
     ) -> impl Future<Output = Speaks> + Send {
         std::future::ready(Speaks::ForAnother)
+    }
+
+    /// Whether whoever asked something then still waits. A context whose sessions run nowhere does not know.
+    fn waits_since(&self, _asked: AskedAt) -> impl Future<Output = WaitsSince> + Send {
+        std::future::ready(WaitsSince::NotKnown)
+    }
+
+    /// Every agent, and every helper of one, that waits for me now. A context whose sessions run nowhere has none.
+    ///
+    /// # Errors
+    ///
+    /// [`ListSessionsError`] when the sessions that are kept cannot be read.
+    fn waiting(&self) -> impl Future<Output = Result<Vec<WaitsForMe>, ListSessionsError>> + Send {
+        std::future::ready(Ok(Vec::new()))
     }
 
     /// Hands out, once, what the agent of a new session is started with. A context that starts none has nothing to hand
@@ -572,6 +618,20 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     /// Whether a process is the agent of a session, for the host itself: see [`SessionsContext::speaks`].
     pub async fn speaks(&self, id: SessionId, run: String, process: u32) -> Speaks {
         self.shared.context.speaks(id, run, process).await
+    }
+
+    /// Whether somebody still waits for me, for the host itself: see [`SessionsContext::waits_since`].
+    pub async fn waits_since(&self, asked: AskedAt) -> WaitsSince {
+        self.shared.context.waits_since(asked).await
+    }
+
+    /// Who waits for me now, for the host itself.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionsContext::waiting`] says.
+    pub async fn waiting(&self) -> Result<Vec<WaitsForMe>, ListSessionsError> {
+        self.shared.context.waiting().await
     }
 
     /// Ends the session `id` for the host itself: no actor asks for it, and no terminal client is in it that would have

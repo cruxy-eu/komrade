@@ -20,6 +20,7 @@ use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
+use komrade_questions::QuestionsConfig;
 use komrade_session::{Session, SessionStores, SessionsEvent};
 use komrade_session_files::{LeftSessions, read_left_in};
 use komrade_store_sqlite::{SqliteStore, StoreError};
@@ -305,8 +306,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .with_workspaces(workspaces, bus.clone())
         .await
         .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?
-        .with_walkie_talkie(mail, bus)
-        .or_raise(|| CmdError::failed("Failed to mount the mail"))?;
+        .with_walkie_talkie(mail, bus.clone())
+        .or_raise(|| CmdError::failed("Failed to mount the mail"))?
+        .with_questions(QuestionsConfig::default(), bus)
+        .or_raise(|| CmdError::failed("Failed to mount the questions"))?;
     let journal = control.journal().cloned();
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already

@@ -92,6 +92,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Position** | Where a change sits in its stack: `2/3`. |
 | **Project** | A name, a directory on each machine, and one or more repositories that are worked on together. It belongs to one factory, and has the workspaces. `[projects.<name>]` in the configuration of a machine is something older, which it replaces. |
 | **Pull request** | What a forge knows about a change: its number, its title, its state, its checks, its description. |
+| **Question** | Something that an agent wants of me and does not go on without. All of them are in [one list](questions.md). |
 | **Read mark** | The commit I read a change up to: the head I had on the screen. It is on the change. |
 | **Read state** | How I stand with what is behind a row of the inbox: `read` or `unread`, with how many things are new when that is known. A field of the row, and no attachment. |
 | **Reconcile** | What a machine's daemon does with what is bound to it: compare it with what is there, and act. |

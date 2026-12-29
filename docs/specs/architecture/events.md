@@ -241,7 +241,7 @@ So a stream or a bus may deliver twice, or late, and nothing is made twice.
 
 The bus of a daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
 `komrade_events` is its seam: the `Bus` and `Subscription` contracts, and `MemoryBus`.
-Review, the fleet, the workspaces, the sessions and the Walkie Talkie state events today.
+Review, the fleet, the workspaces, the sessions, the Walkie Talkie and the questions state events today.
 
 - **The bus is a seam.**
   `Bus` puts an event on it, and a `Subscription` takes every event that was published after it was made, in order.
