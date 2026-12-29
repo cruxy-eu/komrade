@@ -260,17 +260,19 @@ mod tests {
 
     use komrade_agents::{AgentState, Speaker};
     use komrade_sessions_client::{Place, Token};
-    use komrade_walkie_talkie_client::DeliveryError;
+    use komrade_walkie_talkie_client::{Delivery, DeliveryError};
     use tokio::sync::Barrier;
 
     use super::*;
-    use crate::cmd::agent::mail::tests::delivery;
+    use crate::cmd::agent::mail::tests::one_waits;
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
 
-    /// What a whole hook at the end of a turn prints and asks the daemon, which has `mail` for the agent or none.
-    async fn ends_its_turn(mail: Option<&str>, active: bool) -> (Option<String>, Vec<String>) {
-        let delivered = mail.map(delivery).ok_or(DeliveryError::NotItsAgent);
+    /// What a whole hook at the end of a turn prints and asks the daemon, which answers `delivered`.
+    async fn ends_its_turn(
+        delivered: Result<Delivery, DeliveryError>,
+        active: bool,
+    ) -> (Option<String>, Vec<String>) {
         let daemon = FakeDaemon::with(Answers {
             session: session_in(Place::Workspace {
                 workspace: "kp/main".parse().unwrap(),
@@ -310,10 +312,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_with_mail_at_the_end_of_its_turn_is_reported_as_working_and_never_as_done() {
-        let (printed, asked) = ends_its_turn(Some("Since noon."), false).await;
+        let (printed, asked) = ends_its_turn(Ok(one_waits()), false).await;
 
-        assert!(printed.unwrap().contains("Since noon."));
-        let [take, report, printed] = &asked[..] else {
+        assert!(printed.unwrap().contains("1 unread message"));
+        let [take, report] = &asked[..] else {
             panic!("{asked:?}");
         };
         assert!(take.contains(r#""moment":"turn-end","takes":"mail""#));
@@ -321,14 +323,20 @@ mod tests {
             report.contains(r#""status":{"state":"working"}"#),
             "{report}"
         );
-        assert!(printed.contains(r#""taken":"#), "{printed}");
     }
 
     #[tokio::test]
     async fn an_agent_that_is_not_held_is_reported_as_done() {
-        let long = "x".repeat(9_000);
-        for (mail, active) in [(None, false), (Some(&*long), false), (Some("Hi"), true)] {
-            let (printed, asked) = ends_its_turn(mail, active).await;
+        let nothing = Delivery {
+            unread: None,
+            ..one_waits()
+        };
+        for (delivered, active) in [
+            (Err(DeliveryError::NotItsAgent), false),
+            (Ok(nothing), false),
+            (Ok(one_waits()), true),
+        ] {
+            let (printed, asked) = ends_its_turn(delivered, active).await;
 
             assert_eq!(printed, None);
             assert_eq!(asked.len(), 2, "{asked:?}");

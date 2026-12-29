@@ -40,7 +40,7 @@ mod mail;
 use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
-pub use delivery::{HandedOverText, MailHandedOver, RestOfMail};
+pub use delivery::{HandedOverText, MailHandedOver, RestOfMail, UnreadMail, unread_text};
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 pub use mail::{
     AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,

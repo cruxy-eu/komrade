@@ -791,7 +791,6 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
   Built at a tool boundary, at the end of a turn and with my prompt.
-  No try with Claude Code has confirmed the end of a turn yet.
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
   Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
@@ -802,6 +801,7 @@ Delivers:
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 - To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
   With another one, what was printed right before comes a second time.
+- To be seen too: what `Esc` does while the hook at the end of a turn runs, and under which `prompt_id` an agent goes on that a subagent in the background woke.
 
 Not in it: the line that is typed into the terminal of an agent CLI without hooks.
 The one agent CLI that komrade starts, Claude Code, has them, so nothing would use it.

@@ -11,8 +11,9 @@ use komrade_walkie_talkie_api::{
     MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError, MessagesOf, Moment,
     MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
     ReadSafehouse, Reply, Rest, Scope, Send, SendError, SendKind, Sent, Since, TakeBack,
-    TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Undoing, WaitForMail, Waited, Waiting,
-    WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe, WorkspaceNotKnown, Writer,
+    TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Undoing, Unread, WaitForMail, Waited,
+    Waiting, WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe, WorkspaceNotKnown,
+    Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -163,7 +164,20 @@ fn a_delivery_leaves_out_what_there_is_not() {
         unreadable: vec![],
         rest: None,
         workspace_not_known: None,
+        unread: None,
     };
+    travels(
+        &Delivery {
+            unread: Some(Unread {
+                messages: 2,
+                from: vec!["claude@kp/0.19/api".parse().unwrap()],
+            }),
+            ..nothing.clone()
+        },
+        json!({
+            "address": "claude@kp/0.19/main", "messages": [], "unread": { "messages": 2, "from": ["claude@kp/0.19/api"] },
+        }),
+    );
     travels(
         &nothing,
         json!({ "address": "claude@kp/0.19/main", "messages": [] }),

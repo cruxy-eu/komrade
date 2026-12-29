@@ -89,6 +89,18 @@ pub struct Delivery {
     /// Missing when it is known whether the agent reads the mail to its workspace too, and when it was told before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_not_known: Option<WorkspaceNotKnown>,
+    /// What the agent goes on for, when its turn would end: it checks its mail itself then, and nothing else is in the
+    /// delivery. Missing when the turn may end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<Unread>,
+}
+
+/// Mail that waits for a check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    pub messages: usize,
+    /// What those who wrote it were called then, each once, in the order of their first message.
+    pub from: Vec<Address>,
 }
 
 /// What is unread and not in a delivery.

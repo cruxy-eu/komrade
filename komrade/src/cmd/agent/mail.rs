@@ -2,9 +2,10 @@
 
 use komrade_agents::{
     AgentCli, HandedOverText, MailHandedOver, MailMoment, MailMomentOfTurn, MailOfHook, RestOfMail,
+    UnreadMail, unread_text,
 };
 use komrade_walkie_talkie_client::{
-    AgentProcess, Delivery, DeliveryPrinted, Moment, Rest, TakeDelivery, Takes, Turn,
+    AgentProcess, Delivery, DeliveryPrinted, Moment, Rest, TakeDelivery, Takes, Turn, Unread,
     WalkieTalkieClient, WorkspaceNotKnown,
 };
 
@@ -82,6 +83,17 @@ impl Hook {
         if take.takes == Takes::Nothing {
             return None;
         }
+        if at.moment == MailMoment::TurnEnd {
+            // Whatever is printed there makes the agent go on, so nothing is but that mail waits.
+            let Unread { messages, from } = delivery.unread?;
+            let text = unread_text(&UnreadMail {
+                address: delivery.address.to_string(),
+                messages,
+                from: from.iter().map(ToString::to_string).collect(),
+            });
+            print(&cli.hook_answer(at.moment, &text)?).ok()?;
+            return Some(Handed::Note);
+        }
         let (text, handed) = match cli.handed_over_text(&handed_over(&delivery)) {
             HandedOverText::Nothing => return None,
             HandedOverText::TooLong(text) => (text, Handed::Note),
@@ -94,10 +106,6 @@ impl Hook {
                 (text, Handed::Mail(printed))
             }
         };
-        // Whatever is printed there makes the agent go on, and a note is not worth a turn.
-        if at.moment == MailMoment::TurnEnd && matches!(handed, Handed::Note) {
-            return None;
-        }
         print(&cli.hook_answer(at.moment, &text)?).ok()?;
         Some(handed)
     }
@@ -157,6 +165,17 @@ pub mod tests {
         }
     }
 
+    /// What an agent is told as its turn ends while a message waits.
+    pub fn one_waits() -> Delivery {
+        Delivery {
+            unread: Some(Unread {
+                messages: 1,
+                from: vec!["claude@kp/api".parse().unwrap()],
+            }),
+            ..nothing()
+        }
+    }
+
     fn nothing() -> Delivery {
         Delivery {
             address: "login@kp/main".parse().unwrap(),
@@ -166,6 +185,7 @@ pub mod tests {
             unreadable: vec![],
             rest: None,
             workspace_not_known: None,
+            unread: None,
         }
     }
 
@@ -217,31 +237,25 @@ pub mod tests {
     const AFTER_TOOLS: (MailMoment, MailOfHook) = (MailMoment::ToolBoundary, MailOfHook::HandOver);
 
     #[tokio::test]
-    async fn mail_at_the_end_of_a_turn_is_printed_unless_the_hook_only_confirms() {
-        let ends = |does| {
-            let mail = Ok(delivery("Since noon."));
-            handed((MailMoment::TurnEnd, does), mail, |_| Ok(()))
-        };
+    async fn as_a_turn_ends_one_line_says_that_mail_waits_unless_the_hook_only_confirms() {
+        let ends = |does, mail| handed((MailMoment::TurnEnd, does), Ok(mail), |_| Ok(()));
 
-        let (printed, asked) = ends(MailOfHook::HandOver).await;
-        let printed = printed.unwrap();
-        assert!(
-            printed.contains(r#""hookEventName":"Stop""#) && printed.contains("Since noon."),
-            "{printed}"
+        let (printed, asked) = ends(MailOfHook::HandOver, one_waits()).await;
+        let printed: serde_json::Value = serde_json::from_str(&printed.unwrap()).unwrap();
+        let said = &printed["hookSpecificOutput"];
+        assert_eq!(said["hookEventName"], "Stop");
+        assert_eq!(
+            said["additionalContext"],
+            "From komrade: 1 unread message for login@kp/main, from claude@kp/api. `komrade radio check` prints it."
         );
-        assert_eq!(asked.len(), 2);
+        assert_eq!(asked.len(), 1, "nothing was handed over: {asked:?}");
 
-        let (printed, asked) = ends(MailOfHook::Confirm).await;
+        let (printed, asked) = ends(MailOfHook::HandOver, nothing()).await;
+        assert_eq!((printed, asked.len()), (None, 1));
+
+        let (printed, asked) = ends(MailOfHook::Confirm, one_waits()).await;
         assert_eq!((printed, asked.len()), (None, 1));
         assert!(asked[0].contains(r#""takes":"nothing""#), "{asked:?}");
-    }
-
-    #[tokio::test]
-    async fn a_message_that_is_too_long_to_print_does_not_hold_a_turn() {
-        let at_the_end = (MailMoment::TurnEnd, MailOfHook::HandOver);
-        let long = "x".repeat(9_000);
-        let (printed, asked) = handed(at_the_end, Ok(delivery(&long)), |_| Ok(())).await;
-        assert_eq!((printed, asked.len()), (None, 1));
     }
 
     #[tokio::test]

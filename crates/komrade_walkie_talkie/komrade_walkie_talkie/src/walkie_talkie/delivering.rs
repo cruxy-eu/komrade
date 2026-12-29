@@ -154,9 +154,15 @@ impl WalkieTalkie {
         if delivering.workspace_not_known.is_none() {
             given.keep_unread(&unread.iter().copied().collect());
         }
-        let give = match take.takes {
-            Takes::Mail => given.to_give(&unread, &self.config.delivery),
-            Takes::Nothing => ToGive::default(),
+        let limits = &self.config.delivery;
+        let give = match (take.takes, take.moment) {
+            (Takes::Mail, Moment::Prompt | Moment::ToolBoundary) => given.to_give(&unread, limits),
+            // The agent checks its mail itself then: what a hook says there is on my screen too.
+            (Takes::Mail, Moment::TurnEnd) => ToGive {
+                unread: given.hold(&mailboxes.unread_with_senders(), limits),
+                ..ToGive::default()
+            },
+            (Takes::Nothing, _) => ToGive::default(),
         };
         if give.messages.is_empty() {
             return self.delivered(delivering, mailboxes, give, Vec::new(), now);
@@ -220,9 +226,12 @@ impl WalkieTalkie {
                 messages: next + waiting,
             },
         };
-        // An agent is kept from ending its turn for a message, and not for a word about one: its next prompt has that.
-        if delivering.take.moment == Moment::TurnEnd && delivery.messages.is_empty() {
-            delivery = Delivery::nothing(delivery.address);
+        // An agent is kept from ending its turn for mail that it can read, and for no other word: its next prompt has that.
+        if delivering.take.moment == Moment::TurnEnd {
+            delivery = Delivery {
+                unread: give.unread,
+                ..Delivery::nothing(delivery.address)
+            };
         }
         let Some(given) = self.given.get_mut(&delivering.session) else {
             return Step::done(Answer::Delivered(Ok(delivery)));

@@ -7,7 +7,7 @@ use common::{API, MAIN, Mail, REVIEWER, agent, at, checking, message_id, note, n
 use komrade_walkie_talkie::{
     Actor, Arrived, Body, Delivery, DeliveryError, DeliveryLimits, Holder, Input, KnownMail,
     MailConfig, MailStoreError, Moment, Request, Rest, SendError, SendMessage, Sought, Speaks,
-    TakeDelivery, Takes, Turn, WalkieTalkieEvent,
+    TakeDelivery, Takes, Turn, Unread, WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -49,6 +49,11 @@ fn what_is_known(mail: &Mail) -> KnownMail {
     mail.walkie_talkie.mail_of(&MAIN.into())
 }
 
+/// How many messages keep the turn from ending.
+fn waits(delivery: &Delivery) -> usize {
+    delivery.unread.as_ref().map_or(0, |it| it.messages)
+}
+
 fn long(request: &str, characters: usize) -> SendMessage {
     SendMessage {
         body: Body::new(&"a".repeat(characters)).unwrap(),
@@ -76,15 +81,72 @@ async fn a_message_counts_as_read_once_the_agent_went_on_with_it() {
 }
 
 #[tokio::test]
-async fn the_end_of_a_turn_hands_over_mail_to_an_agent_that_takes_it() {
+async fn the_end_of_a_turn_says_that_mail_waits_and_leaves_it_unread() {
     let mut mail = Mail::new();
     sent(&mut mail, "1").await;
+    mail.send(agent(REVIEWER), note("2", MAIN, "Two"))
+        .await
+        .unwrap();
+    sent(&mut mail, "3").await;
 
-    let held = take_and_print(&mut mail, Moment::TurnEnd, "p", 10).await;
+    let held = take(&mut mail, Moment::TurnEnd, "p", 10).await;
+
+    let unread = Unread {
+        messages: 3,
+        from: vec![API.parse().unwrap(), REVIEWER.parse().unwrap()],
+    };
+    let expected = Delivery {
+        unread: Some(unread),
+        ..Delivery::nothing(held.address.clone())
+    };
+    assert_eq!(held, expected);
+    let checked = mail.check(agent(MAIN), checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [1, 2, 3]);
+}
+
+#[tokio::test]
+async fn a_turn_is_held_once() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    let held = take(&mut mail, Moment::TurnEnd, "p", 10).await;
+    sent(&mut mail, "2").await;
+
     let ends = take(&mut mail, Moment::TurnEnd, "p", 20).await;
+    let next_turn = take(&mut mail, Moment::TurnEnd, "q", 30).await;
 
-    assert_eq!((given(&held), given(&ends)), (vec![1], vec![]));
-    assert_eq!(handed_over(&mail), [1], "it went on with it");
+    assert_eq!(waits(&held), 1);
+    assert_eq!(waits(&ends), 0);
+    assert_eq!(waits(&next_turn), 2);
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_its_mail_alone_is_held_for_a_message_twice_and_then_no_more() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    let mut held = Vec::new();
+    for (turn, order) in [("p", 10), ("q", 20), ("r", 30)] {
+        held.push(waits(&take(&mut mail, Moment::TurnEnd, turn, order).await));
+    }
+    sent(&mut mail, "2").await;
+
+    let for_the_new_one = take(&mut mail, Moment::TurnEnd, "s", 40).await;
+    let at_a_tool = take(&mut mail, Moment::ToolBoundary, "s", 50).await;
+
+    assert_eq!(held, [1, 1, 0]);
+    assert_eq!(waits(&for_the_new_one), 2);
+    assert_eq!(given(&at_a_tool), [1, 2], "it still comes whole there");
+}
+
+#[tokio::test]
+async fn no_turn_is_held_for_what_the_agent_was_just_given() {
+    let mut mail = Mail::new();
+    sent(&mut mail, "1").await;
+    take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+
+    let end = take(&mut mail, Moment::TurnEnd, "p", 20).await;
+
+    assert_eq!(waits(&end), 0);
+    assert_eq!(handed_over(&mail), [1]);
 }
 
 #[tokio::test]
@@ -111,40 +173,11 @@ async fn what_i_stopped_after_its_turn_was_held_comes_with_my_next_prompt() {
     let mut mail = Mail::new();
     sent(&mut mail, "1").await;
 
-    take_and_print(&mut mail, Moment::TurnEnd, "p", 10).await;
-    mail.wait(1);
+    take(&mut mail, Moment::TurnEnd, "p", 10).await;
     let next = take(&mut mail, Moment::Prompt, "q", 20).await;
 
     assert_eq!(given(&next), [1]);
     assert_eq!(handed_over(&mail), []);
-}
-
-#[tokio::test]
-async fn no_turn_is_held_for_a_word_about_mail() {
-    let mut mail = Mail::new();
-    sent(&mut mail, "1").await;
-    mail.store.make_unreadable(message_id(1));
-
-    let end = take(&mut mail, Moment::TurnEnd, "p", 10).await;
-    let next = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
-
-    assert_eq!(end.unreadable, []);
-    assert_eq!(next.unreadable, [message_id(1)], "it is said later");
-}
-
-/// Whatever the agent CLI says of a turn that goes on: new mail at each end of it does not keep it going for ever.
-#[tokio::test]
-async fn a_turn_is_held_no_more_often_than_it_is_given_messages() {
-    let mut mail = Mail::new();
-    let most = DeliveryLimits::default().messages_in_a_turn as u64;
-    let mut held = 0;
-    for end in 1..=most + 5 {
-        sent(&mut mail, &end.to_string()).await;
-        let delivery = take_and_print(&mut mail, Moment::TurnEnd, "p", end * 10).await;
-        held += u64::from(delivery != Delivery::nothing(delivery.address.clone()));
-    }
-
-    assert_eq!(held, most);
 }
 
 #[tokio::test]

@@ -402,6 +402,8 @@ pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError
         },
         workspace_not_known: (delivery.workspace_not_known)
             .map(|reason| wire::WorkspaceNotKnown { reason }),
+        unread: (delivery.unread)
+            .map(|mail::Unread { messages, from }| wire::Unread { messages, from }),
     });
     Reply::of::<wire::TakeDelivery>(delivered.map_err(|error| match error {
         mail::DeliveryError::NotASession => wire::DeliveryError::NotASession,

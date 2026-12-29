@@ -22,8 +22,8 @@ pub use komrade_walkie_talkie_api::{
     MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
     ReadSafehouse, Reply, Rest, SafehouseId, Scope, Send, SendError, SendKind, Sent,
     SessionAddress, SessionId, Since, TakeBack, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn,
-    Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe,
-    WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Undoing, Unread, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn,
+    WentOnWithoutMe, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.

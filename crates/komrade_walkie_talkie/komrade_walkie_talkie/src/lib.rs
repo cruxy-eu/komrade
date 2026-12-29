@@ -32,7 +32,7 @@ pub use contracts::{
 };
 pub use delivery::{
     AgentProcess, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted, Moment, Rest,
-    Speaks, TakeDelivery, Takes, Turn,
+    Speaks, TakeDelivery, Takes, Turn, Unread,
 };
 pub use events::{Moved, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};

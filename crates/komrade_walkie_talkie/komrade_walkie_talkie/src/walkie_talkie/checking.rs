@@ -126,10 +126,19 @@ pub(super) struct Mailboxes {
 impl Mailboxes {
     /// What is unread in them for their reader, in the order in which it was kept.
     pub(super) fn unread(&self) -> Vec<&MessageId> {
+        let unread = self.unread_with_senders().into_iter();
+        unread.map(|(message, _)| message).collect()
+    }
+
+    /// The same, each with what whoever wrote it was called then.
+    pub(super) fn unread_with_senders(&self) -> Vec<(&MessageId, &Address)> {
         let all = std::iter::once(&self.own).chain(&self.of_workspace);
         let mut unread: Vec<_> = all.flat_map(|it| it.unread_for(&self.by)).collect();
         unread.sort_by_key(|it| it.position);
-        unread.into_iter().map(|it| &it.message).collect()
+        unread
+            .into_iter()
+            .map(|it| (&it.message, &it.from))
+            .collect()
     }
 
     /// The questions among `messages` whose answer nobody waits for any more. One that is open waits in the mailbox that it
