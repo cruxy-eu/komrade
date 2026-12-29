@@ -296,14 +296,15 @@ impl AgentStanding {
     }
 
     /// Nothing says who waits. What was asked for a permission is what waits for one, and anything else counts as the
-    /// agent, and only when it says something new. A question is new also while a permission may have been granted: a
-    /// tool that runs asks it.
+    /// agent, and only when it says something new. A question is new also while the agent itself asked for a permission
+    /// that may have been granted: a tool that runs asks it. After that of a helper it may be the helper's, which nothing
+    /// that the agent does would end, so it is left out.
     fn wait(&mut self, on: BlockedOn, moment: Moment) {
         if on == BlockedOn::Permission && self.confirm(moment.order) {
             return;
         }
-        let is_known = self.waited_for().is_some_and(|now| now.is_blocked());
-        if !is_known && moment.order > self.last {
+        let is_new = self.asked.is_some() || !self.status().is_some_and(AgentStatus::is_blocked);
+        if is_new && moment.order > self.last {
             self.hear(AgentState::Blocked { on: Some(on) }, moment);
             self.asked = None;
         }
@@ -726,6 +727,27 @@ mod tests {
         };
         let in_a_tool = [(3, own(PERMISSION)), (4, dialog), (9, own(Working))];
         assert_eq!(rest_of(&in_a_tool), [(Some(Working), Some(QUESTION), 4)]);
+    }
+
+    #[test]
+    fn a_dialog_of_the_tool_of_a_helper_leaves_nothing_behind_once_that_is_through() {
+        use AgentState::{Done, Working};
+        for does in [Working, Done] {
+            let events = [
+                (1, AgentEvent::Started),
+                (2, own(does)),
+                (3, of_helper(PERMISSION)),
+                (
+                    4,
+                    AgentEvent::Waits {
+                        on: BlockedOn::Question,
+                    },
+                ),
+            ];
+            assert_eq!(status(&events), Some((PERMISSION, 3)));
+            let through = [&events[..], &[(9, of_helper(Working))]].concat();
+            assert_eq!(status(&through), Some((does, 2)));
+        }
     }
 
     #[test]

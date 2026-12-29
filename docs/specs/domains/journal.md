@@ -99,9 +99,15 @@ Each kind has its own fields, and the feature that states it is the one that did
 - **A permission is an entry once its prompt waits for me**, with the moment at which the agent asked.
   A hook or a rule of mine may grant it at once, and then nobody would look for it.
   Claude Code says that a [prompt waits](../architecture/agents.md#status) after some six seconds, so a permission that I answer within those has no entry either.
-  It does not say whose prompt it is, so each that asked for a permission and has none yet gets an entry: when a hook granted one of them, that is one too many, and none is missed.
-  One whose prompt waits on after the daemon started again is an entry, because I still have to answer it, unless the daemon before had it already.
+  It does not say whose prompt it is, so each that asked for a permission and has no entry yet gets one: when a hook granted one of them, that is one too many.
+  A permission that was asked for before the daemon started again, and whose prompt is said to wait after that, is an entry, because I still have to answer it.
+  One whose prompt began to wait while no daemon ran has none.
   A question and a login are entries at once.
+- **A dialog of an MCP server is an entry only when nothing else hides it.**
+  It takes the place of a permission that the agent itself asked for less than some six seconds before, which then has no entry.
+  After a permission that waited for longer and that I granted it has none, because nothing says that I granted it before the tool is through, and after one of a helper it has none either.
+- **The newest entry of a session is not its status.**
+  An agent that is done has its entry also while a helper of it waits for me, and [the card](sessions.md#status) shows the helper.
 - **The text of a message is never an entry.**
   `message-sent` says that a message went from whom to whom, of which type, in which safehouse.
   What it said is in [the Walkie Talkie](walkie-talkie.md).
