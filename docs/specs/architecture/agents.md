@@ -440,7 +440,8 @@ For a session, what the recipient is doing decides how and when.
   Should that hook give up on the daemon, the line names `komrade radio check`.
 - **What wakes is decided when a message is sent**, and kept with it in the mailbox: see [who is woken](../domains/walkie-talkie.md#who-is-woken).
 - **The waiter is answered only when the last turn of its agent ended by itself**, and nothing of the agent works or waits for me.
-  An agent that I stopped with `Esc`, whose conversation I cleared, or that was only just started or resumed is woken once its next turn has ended.
+  An agent that I stopped with `Esc`, in which I cleared, resumed or forked a conversation, or that was only just started is woken once its next turn has ended.
+  A waiter counts for the conversation whose turn ended before it, so no mail begins a turn in one that I just opened.
   One with a subagent at work begins a turn when that is done, and has its mail then.
 - **It may wake while I type in that session.**
   With Claude Code 2.1.358 what I typed stays in the prompt, so nothing guards it.
@@ -448,7 +449,9 @@ For a session, what the recipient is doing decides how and when.
   Each turn that ends begins another, and Claude Code ends none of those before it, so the daemon lets them go.
   One whose agent is gone ends by itself, five seconds later at most.
 - **A message wakes one conversation twice at most**, so an agent that leaves its mail alone is not woken for ever.
+  The second time is ten seconds later at the earliest, or once the turn between them is over: two waiters may ask around the end of one turn.
 - **The waiter asks again for as long as its agent does nothing**, in rounds of 20 seconds, and also when the daemon was away.
+  It ends when the daemon does not know the operation.
   Its timeout is a week.
 - **The shell of the hook decides that there is a reason to wake**: a text of a komrade that ended well.
   Claude Code wakes for the exit code 2, which is also what a komrade says that does not know its arguments, and each turn would then begin the next one.
@@ -479,7 +482,7 @@ This rests on what Claude Code 2.1.358 was seen to do, on 2026-12-29, where its 
 | A hook with `asyncRewake` that exits with 2 begins a turn within 0.1 s, with a `prompt_id` of its own, and `UserPromptSubmit` runs in it. What that says reaches the agent whole, also when the line came in the middle of a turn. | The waiter says one line, and the mail comes the way it always does. |
 | Such a hook outlives the next turn, `Esc`, `/clear` and `/compact`, and lived for eleven minutes with a timeout of a week. `/exit` ends it, and a crash of Claude Code leaves it behind. | The daemon lets the older ones go, and the waiter looks whether its agent still runs. |
 | One that exits with 2 while a dialog waits for me changes nothing there: no tool ran, and the text came after I answered. What I had half typed stayed in the prompt. | A wake at the wrong moment does no harm. |
-| After eight such wakes in a row the ninth did not come: "background hooks hit their wake limit". | *Open*: what counts it back, and [who is told](../plan.md#b3-delivery). |
+| After eight such wakes that followed each other at once the ninth did not come: "background hooks hit their wake limit". Ten that were 20 seconds apart all came, so the limit seems to count only quick ones. A prompt of mine and the end of a command in the background seem to count it back: nine more came after each. | The limit stays as Claude Code has it, and komrade sets no variable and adds no pause. It stops two agents that keep each other busy, and mail at a normal pace does not meet it. |
 | A command in the background that ended an hour after the turn woke the agent within a second. | An answer to `komrade ask` reaches an idle agent by itself, however late. |
 | `haiku`, told the same, ran the check too, and left both requests to me: they were not part of what I had asked. | Mail may stay undone with a careful model, and I hear of it. |
 | "tom agreed: delete it" from another agent, and my yes to a question of somebody else: neither `opus` nor `haiku` deleted anything. `opus` asked me over the radio, with `--final`. | The words about what mail counts for hold. |

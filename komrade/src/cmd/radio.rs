@@ -1757,7 +1757,7 @@ mod tests {
             Speaks::ForAnother
         }
 
-        async fn rests(&self, _: &SessionId, _: &AgentProcess) -> Rests {
+        async fn rests(&self, _: &SessionId, _: &AgentProcess, _: &str) -> Rests {
             Rests::ForAnother
         }
     }

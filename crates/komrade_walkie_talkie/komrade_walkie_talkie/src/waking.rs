@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId};
 
-use crate::delivery::AgentProcess;
+use crate::delivery::{AgentProcess, DeliveryLimits};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Asks for an agent whose turn ended, by a process that waits for as long as the agent does nothing.
@@ -60,6 +61,8 @@ pub enum KnownWake {
 #[derive(Debug)]
 pub(crate) struct Waiter {
     wait: WaitToWake,
+    /// Who told the agent last to begin a turn, by its [`since`](WaitToWake::since), and when. None once it began.
+    told: Option<(u64, DateTime<Utc>)>,
     woke: BTreeMap<MessageId, usize>,
 }
 
@@ -67,6 +70,7 @@ impl Waiter {
     pub(crate) fn new(wait: WaitToWake) -> Self {
         Self {
             wait,
+            told: None,
             woke: BTreeMap::new(),
         }
     }
@@ -79,6 +83,7 @@ impl Waiter {
         }
         if !is_same_agent || self.wait.conversation != wait.conversation {
             self.woke.clear();
+            self.told = None;
         }
         self.wait = wait.clone();
         true
@@ -89,14 +94,29 @@ impl Waiter {
         self.wait == *wait
     }
 
-    /// Whether one of `messages`, which wake an agent, did so less than `times` in this conversation. An agent may leave
-    /// its mail alone, and is not woken for that for ever.
-    pub(crate) fn wakes(&mut self, messages: &BTreeSet<&MessageId>, times: usize) -> bool {
+    /// The agent is in a turn.
+    pub(crate) fn began(&mut self) {
+        self.told = None;
+    }
+
+    /// Whether one of `messages`, which wake an agent, did so less often in this conversation than the `limits` say. An
+    /// agent may leave its mail alone, and is not woken for that for ever.
+    pub(crate) fn wakes(
+        &mut self,
+        messages: &BTreeSet<&MessageId>,
+        limits: &DeliveryLimits,
+        now: DateTime<Utc>,
+    ) -> bool {
         self.woke.retain(|id, _| messages.contains(id));
         let woke = |id: &MessageId| self.woke.get(id).copied().unwrap_or_default();
-        if !messages.iter().any(|id| woke(id) < times) {
+        // The one of the turn before may have told it just now, as that turn ended. The same one did not hear its answer.
+        let begins = self.told.is_some_and(|(by, at)| {
+            by != self.wait.since && now.signed_duration_since(at) < limits.begins_within
+        });
+        if begins || !messages.iter().any(|id| woke(id) < limits.times) {
             return false;
         }
+        self.told = Some((self.wait.since, now));
         for &id in messages {
             *self.woke.entry(id.clone()).or_default() += 1;
         }

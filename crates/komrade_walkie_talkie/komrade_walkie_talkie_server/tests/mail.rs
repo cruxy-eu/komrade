@@ -102,6 +102,7 @@ impl Agents for Told {
         &self,
         _: &komrade_kernel::SessionId,
         agent: &komrade_walkie_talkie::AgentProcess,
+        _conversation: &str,
     ) -> Rests {
         match (agent.process, *self.works.lock().unwrap()) {
             (1, false) => Rests::Yes,

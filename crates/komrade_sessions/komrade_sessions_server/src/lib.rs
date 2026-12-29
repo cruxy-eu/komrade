@@ -372,6 +372,7 @@ pub trait SessionsContext: Send + Sync + 'static {
         _id: SessionId,
         _run: String,
         _process: u32,
+        _conversation: String,
     ) -> impl Future<Output = Rests> + Send {
         std::future::ready(Rests::ForAnother)
     }
@@ -678,8 +679,15 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     }
 
     /// Whether an agent does nothing, for the host itself: see [`SessionsContext::rests`].
-    pub async fn rests(&self, id: SessionId, run: String, process: u32) -> Rests {
-        self.shared.context.rests(id, run, process).await
+    pub async fn rests(
+        &self,
+        id: SessionId,
+        run: String,
+        process: u32,
+        conversation: String,
+    ) -> Rests {
+        let context = &self.shared.context;
+        context.rests(id, run, process, conversation).await
     }
 
     /// Whether somebody still waits for me, for the host itself: see [`SessionsContext::waits_since`].

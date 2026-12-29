@@ -1,31 +1,27 @@
 //! How an agent whose turn is over begins one for its mail.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
+use backon::{BackoffBuilder as _, ExponentialBuilder};
 use komrade_agents::{AgentCli, ConversationId, wake_text};
 use komrade_walkie_talkie_client::{AgentProcess, DeliveryError, WaitToWake, Wake};
 
+use super::waiting::{NotNow, ROUND_WITHIN, may_be_back, pauses};
 use crate::local_daemon::asking::{Asks, as_who_asks};
-
-/// How long one question may take. The daemon answers it within 20 seconds.
-const ROUND_WITHIN: Duration = Duration::from_secs(25);
 
 /// Waits next to an agent that does nothing, for as long as that takes.
 pub struct WaitsToWake {
     wait: WaitToWake,
     socket: PathBuf,
     asks: Asks,
-    /// How long it leaves a daemon alone that is away, or cannot say.
-    pause: Duration,
+    /// After how long it asks a daemon again that is away, or cannot say.
+    pauses: ExponentialBuilder,
 }
 
 /// What came of one question.
 enum Round {
     Wakes(String),
     AskAgain,
-    /// The daemon could not say.
-    NotNow,
     Ends,
 }
 
@@ -46,40 +42,39 @@ impl WaitsToWake {
             },
             socket,
             asks,
-            pause: Duration::from_secs(5),
+            pauses: pauses(),
         }
     }
 
     /// What wakes the agent, for it to read. `None` when this one is not to wait any more.
     pub async fn text(&self, cli: AgentCli) -> Option<String> {
+        let mut pauses = self.pauses.build();
         loop {
             let round = tokio::time::timeout(ROUND_WITHIN, self.round()).await;
-            match round.unwrap_or(Round::NotNow) {
-                Round::Wakes(address) => return Some(wake_text(cli, &address)),
-                Round::Ends => return None,
-                Round::AskAgain => {}
-                Round::NotNow => tokio::time::sleep(self.pause).await,
+            match round.unwrap_or(Err(NotNow)) {
+                Ok(Round::Wakes(address)) => return Some(wake_text(cli, &address)),
+                Ok(Round::Ends) => return None,
+                Ok(Round::AskAgain) => pauses = self.pauses.build(),
+                Err(NotNow) => tokio::time::sleep(pauses.next()?).await,
             }
         }
     }
 
-    async fn round(&self) -> Round {
+    async fn round(&self) -> Result<Round, NotNow> {
         // The daemon may be another one since the last time, so nothing of the connection is kept.
         let daemon = as_who_asks(Some(self.socket.clone()).into(), self.asks.clone()).await;
-        let Ok(daemon) = daemon else {
-            return Round::NotNow;
-        };
-        match daemon.walkie_talkie().wait_to_wake(&self.wait).await {
-            Ok(Ok(Wake::Now { address })) => Round::Wakes(address.to_string()),
-            Ok(Ok(Wake::NotYet)) => Round::AskAgain,
-            Ok(Ok(Wake::LetGo) | Err(DeliveryError::NotASession)) => Round::Ends,
+        let mail = daemon.map_err(|_| NotNow)?.walkie_talkie();
+        match mail.wait_to_wake(&self.wait).await {
+            Ok(Ok(Wake::Now { address })) => Ok(Round::Wakes(address.to_string())),
+            Ok(Ok(Wake::NotYet)) => Ok(Round::AskAgain),
+            Ok(Ok(Wake::LetGo) | Err(DeliveryError::NotASession)) => Ok(Round::Ends),
             // Who the agent is may be known in a moment, and a session may get an address.
             Ok(Err(
                 DeliveryError::NotItsAgent
                 | DeliveryError::AgentNotKnown { .. }
                 | DeliveryError::Mail { .. },
-            ))
-            | Err(_) => Round::NotNow,
+            )) => Err(NotNow),
+            Err(error) => may_be_back(&error, Round::Ends),
         }
     }
 }
@@ -91,6 +86,7 @@ mod tests {
     use std::os::unix::fs::OpenOptionsExt as _;
     use std::path::Path;
     use std::process::Command;
+    use std::time::Duration;
 
     use komrade_sessions_client::{Place, Token};
 
@@ -102,14 +98,19 @@ mod tests {
     async fn woken(
         wakes: Vec<std::result::Result<Wake, DeliveryError>>,
     ) -> (Option<String>, Vec<String>) {
+        let mail = Mail {
+            wakes,
+            ..Mail::default()
+        };
+        woken_by(Some(mail)).await
+    }
+
+    async fn woken_by(mail: Option<Mail>) -> (Option<String>, Vec<String>) {
         let daemon = FakeDaemon::with(Answers {
             session: session_in(Place::Workspace {
                 workspace: "kp/main".parse().unwrap(),
             }),
-            mail: Some(Mail {
-                wakes,
-                ..Mail::default()
-            }),
+            mail,
             ..Answers::default()
         });
         let agent = AgentProcess {
@@ -117,7 +118,10 @@ mod tests {
             process: 31,
         };
         let waits = WaitsToWake {
-            pause: Duration::from_millis(1),
+            pauses: ExponentialBuilder::default()
+                .with_min_delay(Duration::from_millis(1))
+                .with_max_delay(Duration::from_millis(5))
+                .without_max_times(),
             ..WaitsToWake::new(
                 agent,
                 &ConversationId::new("7c41e0b2").unwrap(),
@@ -152,6 +156,13 @@ mod tests {
         assert!(text.unwrap().contains("claude@kp/main"));
         let waits = asked.iter().filter(|it| it.contains(r#""since":4711"#));
         assert_eq!(waits.count(), 4, "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_serves_no_mail_is_not_asked_again() {
+        let (text, _) = woken_by(None).await;
+
+        assert_eq!(text, None);
     }
 
     /// What the hook of the plugin that wakes exits with and says, when `program` is the komrade that it runs.

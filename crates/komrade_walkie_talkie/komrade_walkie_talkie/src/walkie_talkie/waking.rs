@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, SessionId};
 
 use super::checking::{Looks, looks, mailboxes_of};
@@ -9,7 +10,7 @@ use super::delivering::AddressesAsOf;
 use super::{LoadedMailbox, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::MailOf;
-use crate::delivery::{DeliveryError, Given};
+use crate::delivery::{DeliveryError, Given, Moment, Speaks, TakeDelivery};
 use crate::message::{Holder, Writer};
 use crate::requests::{Actor, Answer};
 use crate::waking::{KnownWake, WaitToWake, Waiter, Wake};
@@ -77,7 +78,28 @@ impl WalkieTalkie {
         }
     }
 
-    pub(super) fn wake(&mut self, waking: Waking, loaded: Vec<LoadedMailbox>) -> Step {
+    /// A hook of the agent of `session` says `take`, when it `speaks` for that agent.
+    pub(super) fn hears(&mut self, actor: &Actor, take: &TakeDelivery, speaks: &Speaks) {
+        let (Actor::Session { id, .. }, Speaks::ForTheAgent) = (actor, speaks) else {
+            return;
+        };
+        match take.moment {
+            Moment::Prompt | Moment::ToolBoundary => {
+                if let Some(waiter) = self.waiters.get_mut(id) {
+                    waiter.began();
+                }
+            }
+            // It runs next to the one that waits from the end of the same turn, and may be heard after that was answered.
+            Moment::TurnEnd => {}
+        }
+    }
+
+    pub(super) fn wake(
+        &mut self,
+        waking: Waking,
+        loaded: Vec<LoadedMailbox>,
+        now: DateTime<Utc>,
+    ) -> Step {
         let Waking {
             wait,
             addresses,
@@ -100,11 +122,11 @@ impl WalkieTalkie {
         let mut wakes: BTreeSet<_> = mailboxes.unread_that_wakes();
         // It has these in front of it, though the hook that would have said that it went on was not heard.
         wakes.retain(|id| !given.is_some_and(|given: &Given| given.was_printed(id)));
-        let times = self.config.delivery.times;
+        let limits = &self.config.delivery;
         let waiter = self.waiters.get_mut(&session);
         // One that began later may have come while this was read.
         let waiter = waiter.filter(|it| it.is_of(&wait));
-        let wake = match waiter.map(|it| it.wakes(&wakes, times)) {
+        let wake = match waiter.map(|it| it.wakes(&wakes, limits, now)) {
             None => Wake::LetGo,
             Some(true) => Wake::Now { address },
             Some(false) => Wake::NotYet,
