@@ -1000,6 +1000,7 @@ pub(crate) mod tests {
         let ended = komrade_session::Session::builder()
             .id("a1b2c3d4")
             .path("/work/widgets/one")
+            .branch("one")
             .created_at(nine())
             .build();
         for (recorded, expected) in [
