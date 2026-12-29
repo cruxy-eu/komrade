@@ -15,10 +15,11 @@ use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
-use komrade_session::{Session, SessionStores};
+use komrade_session::{Session, SessionStores, SessionsEvent};
 use komrade_session_files::{LeftSessions, read_left_in};
 use komrade_store_sqlite::{SqliteStore, StoreError};
 use komrade_workspaces_git::GitCheckouts;
+use tokio::sync::mpsc;
 
 use crate::cmd::CmdError;
 use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
@@ -211,8 +212,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         },
     )
     .await?;
-    let (told, session_events) = tokio::sync::mpsc::unbounded_channel();
-    let client = Client::from_config(config, archive.sessions().clone()).telling(told);
+    let (told, session_events) = mpsc::unbounded_channel();
+    let client = Client::from_config(config, archive.sessions().clone()).telling(told.clone());
     // The repository's agents override the user's.
     let mut agent_dirs = vec![dirs.agents()];
     if let Ok(root) = client
@@ -266,7 +267,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
     .with_machine_sessions(
-        ops.sessions(client_in(sessions), GitCheckouts)
+        ops.sessions(client_in(sessions, told), GitCheckouts)
             .with_agents(AgentFiles::new(dirs.agent_files()))
             .starting_agents_with(&this_komrade)
             .with_token_key(token_key),
@@ -376,11 +377,17 @@ fn another_daemon_has(database: &Path) -> CmdError {
     ))
 }
 
-/// The client for a repository, with its own configuration over the user's.
-fn client_in(sessions: SqliteSessionStore) -> ClientIn<MachineContext> {
+/// The client for a repository, with its own configuration over the user's. It tells `told` that a session started in the
+/// worktree it made.
+fn client_in(
+    sessions: SqliteSessionStore,
+    told: mpsc::UnboundedSender<SessionsEvent>,
+) -> ClientIn<MachineContext> {
     Arc::new(move |repository| {
         let client = GlobalArgs::default().client_in(sessions.clone(), repository);
-        client.map_err(|error| error.to_string())
+        client
+            .map(|client| client.telling(told.clone()))
+            .map_err(|error| error.to_string())
     })
 }
 

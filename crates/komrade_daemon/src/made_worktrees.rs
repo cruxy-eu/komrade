@@ -326,6 +326,7 @@ mod tests {
     use komrade_pty::MockPtyBackend;
     use komrade_review::{ChangeId, CommitId, MergedPullRequest, PullRequestNumber};
     use komrade_review_memory::MemoryFeed;
+    use komrade_session::SessionsEvent;
     use komrade_session_files::SessionFiles;
     use komrade_sessions_server::SessionsContext;
     use komrade_workspaces::{
@@ -333,6 +334,7 @@ mod tests {
     };
     use komrade_workspaces_git::GitCheckouts;
     use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
+    use tokio::sync::mpsc;
 
     use super::*;
     use crate::control::tests::{forge, nine, review_with};
@@ -462,6 +464,15 @@ mod tests {
     }
 
     fn sessions_in(directory: &Path) -> MachineSessions<InTest, GitCheckouts> {
+        sessions_telling(directory, None)
+    }
+
+    /// The same, where both the client of the machine and the one that makes a worktree tell `told` what happened, as
+    /// those of the daemon do.
+    fn sessions_telling(
+        directory: &Path,
+        told: Option<mpsc::UnboundedSender<SessionsEvent>>,
+    ) -> MachineSessions<InTest, GitCheckouts> {
         let records = directory.join("sessions");
         let client = move |git| {
             Client::new(InTest {
@@ -469,7 +480,7 @@ mod tests {
                 registry: SessionFiles::open(records.clone()).unwrap(),
                 pty: MockPtyBackend::new(),
                 git,
-                told: None,
+                told: told.clone(),
             })
         };
         let machine = Arc::new(client(None));
@@ -540,6 +551,45 @@ mod tests {
         assert!(!worktree.exists());
         assert!(main.join("src/lib.rs").exists());
         assert!(sessions.list().await.unwrap().sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_in_a_made_worktree_says_once_that_it_started_and_once_that_it_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let (told, mut events) = mpsc::unbounded_channel();
+        let sessions = sessions_telling(dir.path(), Some(told)).next_to(with_no_project());
+
+        let started = sessions
+            .start_in_worktree(start(main, "the login", Some("feature/login")))
+            .await
+            .unwrap();
+        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) =
+            sessions.end_with_worktree(end(&started.id, None)).await
+        else {
+            panic!("its commit is on no remote");
+        };
+        let ended = sessions
+            .end_with_worktree(end(&started.id, Some(*lose)))
+            .await;
+
+        assert!(ended.is_ok(), "{ended:?}");
+        let mut said = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            said.push(match event {
+                SessionsEvent::SessionStarted { session, address } => {
+                    ("started", session.id, address)
+                }
+                SessionsEvent::SessionEnded { session, address } => ("ended", session.id, address),
+                other => panic!("nothing else happened: {other:?}"),
+            });
+        }
+        // It is in no workspace, so it has no address.
+        let expected = [
+            ("started", started.id.clone(), None),
+            ("ended", started.id, None),
+        ];
+        assert_eq!(said, expected);
     }
 
     fn head_of(directory: &Path) -> String {

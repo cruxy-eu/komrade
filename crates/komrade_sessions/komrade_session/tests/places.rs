@@ -94,8 +94,18 @@ fn ask(sessions: &mut Sessions, request: Request) -> Vec<Output> {
 
 /// Carries out `outputs` and all that follows, each going well, and returns the answer.
 fn answered(sessions: &mut Sessions, outputs: Vec<Output>) -> Answer {
+    answered_saying(sessions, outputs).0
+}
+
+/// The same, with what the sessions said happened before the answer.
+fn answered_saying(sessions: &mut Sessions, outputs: Vec<Output>) -> (Answer, Vec<SessionsEvent>) {
     let mut outputs = outputs;
+    let mut said = Vec::new();
     loop {
+        said.extend(outputs.iter().filter_map(|output| match output {
+            Output::Event(event) => Some(event.clone()),
+            _ => None,
+        }));
         let input = outputs
             .drain(..)
             .find_map(|output| match output {
@@ -107,6 +117,14 @@ fn answered(sessions: &mut Sessions, outputs: Vec<Output>) -> Answer {
                     }))
                 }
                 Output::Start { ticket, .. } => Some(Ok(Input::Started {
+                    ticket,
+                    result: Ok(()),
+                })),
+                Output::Remove { ticket, .. } => Some(Ok(Input::Removed {
+                    ticket,
+                    result: Ok(()),
+                })),
+                Output::End { ticket, .. } => Some(Ok(Input::Ended {
                     ticket,
                     result: Ok(()),
                 })),
@@ -123,7 +141,7 @@ fn answered(sessions: &mut Sessions, outputs: Vec<Output>) -> Answer {
             .expect("a request goes on until it is answered");
         match input {
             Ok(input) => outputs = sessions.handle(input, now()),
-            Err(answer) => return answer,
+            Err(answer) => return (answer, said),
         }
     }
 }
@@ -692,6 +710,65 @@ fn every_session_of_a_workspace_ends_its_terminal_first_and_what_i_started_by_ha
     assert_eq!(
         by_hand.map(|found| found.terminal).collect::<Vec<_>>(),
         ["Scratch", "elsewhere"].map(terminal)
+    );
+}
+
+/// What was said to have started and ended, each by its ID with the address it was said with.
+fn with_addresses(said: Vec<SessionsEvent>) -> Vec<(&'static str, String, Option<String>)> {
+    let named = said.into_iter().map(|event| match event {
+        SessionsEvent::SessionStarted { session, address } => ("started", session, address),
+        SessionsEvent::SessionEnded { session, address } => ("ended", session, address),
+        other => panic!("nothing else happened: {other:?}"),
+    });
+    named
+        .map(|(what, session, address)| {
+            let address = address.map(|address| address.to_string());
+            (what, session.id.to_string(), address)
+        })
+        .collect()
+}
+
+#[test]
+fn a_session_of_a_workspace_starts_and_ends_with_its_address_and_a_free_one_with_none() {
+    let mut sessions = sessions(&[], &[]);
+    adopt(&mut sessions);
+    let there = workspace("komrade/fix-inbox");
+    let mut said = Vec::new();
+    let mut elsewhere = start("free", Place::Free, None);
+    if let Request::Start(start) = &mut elsewhere {
+        start.directory = "/git/elsewhere".into();
+    }
+
+    for request in [
+        start("one", there.clone(), Some("claude")),
+        // The name is taken, so it is another one.
+        start("two", there, Some("claude")),
+        elsewhere,
+        Request::End {
+            id: "one".into(),
+            caller: Caller::Elsewhere,
+        },
+        end_all(),
+        Request::Forget {
+            ids: vec!["free".into()],
+        },
+    ] {
+        let outputs = ask(&mut sessions, request);
+        said.extend(answered_saying(&mut sessions, outputs).1);
+    }
+
+    let one = Some("claude@komrade/fix-inbox".to_owned());
+    let two = Some("claude-2@komrade/fix-inbox".to_owned());
+    assert_eq!(
+        with_addresses(said),
+        [
+            ("started", "one".to_owned(), one.clone()),
+            ("started", "two".to_owned(), two.clone()),
+            ("started", "free".to_owned(), None),
+            ("ended", "one".to_owned(), one),
+            ("ended", "two".to_owned(), two),
+            ("ended", "free".to_owned(), None),
+        ]
     );
 }
 

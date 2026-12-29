@@ -508,7 +508,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
         // When it is lost, the layout of its panes names a session that is not there, which no window shows,
         // and my mailbox says that it waits for my answer until it is worked out again.
         FeatureEvent::Sessions(event) => match *event {
-            SessionsEvent::SessionEnded { session } => {
+            SessionsEvent::SessionEnded { session, .. } => {
                 if let Some(workspaces) = mounted.workspaces.get() {
                     workspaces.session_ended(session.id.clone());
                 }

@@ -508,7 +508,8 @@ fn starting_a_session_keeps_it_starts_its_terminal_and_shows_it() {
         shown(&mut sessions),
         [
             Output::Event(SessionsEvent::SessionStarted {
-                session: kept.clone()
+                session: kept.clone(),
+                address: None,
             }),
             answer(Answer::Started(Ok(kept.clone()))),
         ]
@@ -604,7 +605,8 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
         ended(&mut sessions),
         [
             Output::Event(SessionsEvent::SessionEnded {
-                session: fix.clone()
+                session: fix.clone(),
+                address: None,
             }),
             answer(Answer::Ended(Ok(fix))),
         ]
@@ -673,7 +675,10 @@ fn a_session_that_cannot_be_kept_again_is_said_to_be_forgotten_with_its_terminal
     assert_eq!(
         outputs,
         [
-            Output::Event(SessionsEvent::SessionEnded { session: fix }),
+            Output::Event(SessionsEvent::SessionEnded {
+                session: fix,
+                address: None
+            }),
             answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
                 name: name("fix-login"),
                 reason: "tmux did not answer".to_owned(),
@@ -708,7 +713,8 @@ fn a_session_whose_terminal_does_not_end_is_not_forgotten_nor_are_those_after_it
         outputs,
         [
             Output::Event(SessionsEvent::SessionEnded {
-                session: down.clone()
+                session: down.clone(),
+                address: None,
             }),
             answer(Answer::Forgotten(Err(ForgetSessionsError::TerminalLeft {
                 name: name("left"),
@@ -911,7 +917,8 @@ fn a_session_whose_terminal_is_down_ends_without_ending_a_terminal() {
         removed(&mut sessions),
         [
             Output::Event(SessionsEvent::SessionEnded {
-                session: fix.clone()
+                session: fix.clone(),
+                address: None,
             }),
             answer(Answer::Ended(Ok(fix))),
         ]
@@ -1285,7 +1292,8 @@ fn a_forgetting_that_fails_part_way_says_which_sessions_went() {
         outputs,
         [
             Output::Event(SessionsEvent::SessionEnded {
-                session: first.clone()
+                session: first.clone(),
+                address: None,
             }),
             answer(Answer::Forgotten(Err(ForgetSessionsError::NotForgotten {
                 id: second.id.clone(),
