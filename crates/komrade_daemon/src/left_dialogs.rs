@@ -1,125 +1,170 @@
 //! What the hooks of agents left of the dialogs in which they ask me something, for a daemon that did not hear them: it was
-//! away, too slow, or gone before it saved that.
+//! away, too slow, or gone before it saved that. The hooks only write it, and here alone it is read and taken out.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use komrade_kernel::SessionId;
+use komrade_kernel::{QuestionId, SessionId};
 use komrade_machine::agent_files::{AgentFiles, AgentFilesError};
+use komrade_machine::dialog_files::DialogFiles;
 use komrade_questions_api::LeftDialog;
-use komrade_questions_server::QuestionsServer;
+use komrade_questions_server::{LeftIs, QuestionsServer};
 
 use crate::workspaces::ServedSessions;
 
-/// How long it is asked what the sessions are called. Nobody is served before that, and a question without the address of
-/// its session is better than none.
+/// How long it is asked what the sessions are called. A question without the address of its session is better than none.
 const CALLED_WITHIN: Duration = Duration::from_secs(2);
 
-/// Tells `questions` what is in `files`.
-pub(crate) async fn take(
-    questions: &QuestionsServer,
-    sessions: Option<&dyn ServedSessions>,
-    files: AgentFiles,
-) -> Taken {
-    let all = {
-        let files = files.clone();
-        tokio::task::spawn_blocking(move || read(&files).inspect_err(not_known)).await
-    };
-    let Left { all, ended } = all.ok().and_then(Result::ok).unwrap_or_default();
-    let called = match sessions {
-        Some(sessions) if !all.is_empty() => {
-            tokio::time::timeout(CALLED_WITHIN, sessions.addresses())
-                .await
-                .ok()
-                .and_then(Result::ok)
-        }
-        Some(_) | None => None,
-    };
-    for (session, left) in &all {
-        let address = called.as_ref().and_then(|it| it.of.get(session)?.as_ref());
-        for dialog in left {
-            questions.take_left(session, address, dialog.clone());
-        }
-    }
-    Taken {
-        questions: questions.clone(),
-        files,
-        left: Left { all, ended },
-    }
+pub(crate) struct LeftByHooks {
+    dialogs: DialogFiles,
+    agents: AgentFiles,
+    /// The sessions of which something cannot be read, which is said once.
+    unreadable: BTreeSet<SessionId>,
+    /// The questions that were refused for good, which is said once as well.
+    refused: BTreeSet<QuestionId>,
 }
 
-#[derive(Default)]
+/// Of a session that ended nothing is needed any more once it is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItsSession {
+    IsThere,
+    Ended,
+}
+
 struct Left {
-    all: Vec<(SessionId, Vec<LeftDialog>)>,
-    /// The sessions of them that ended, whose files nobody needs any more.
-    ended: BTreeSet<SessionId>,
+    session: SessionId,
+    its_session: ItsSession,
+    dialogs: Vec<LeftDialog>,
+    unreadable: usize,
 }
 
-/// What was told to the questions, and is still on disk.
-pub(crate) struct Taken {
-    questions: QuestionsServer,
-    files: AgentFiles,
-    left: Left,
+struct Read {
+    all: Vec<Left>,
+    /// Those of which the whole file cannot be read.
+    broken: Vec<(SessionId, AgentFilesError)>,
 }
 
-impl Taken {
-    /// Leaves only that it is over of each dialog whose end is in the decision log, as soon as it is, and nothing of a session
-    /// that ended.
-    pub(crate) async fn leave_once_saved(self) {
-        let Left { all, ended } = self.left;
-        for (session, left) in all {
-            let has_ended = ended.contains(&session);
-            // What this komrade cannot read stays for the hook that waits, which then asks nothing again.
-            if left.is_empty() && !has_ended {
-                continue;
+impl LeftByHooks {
+    pub(crate) fn new(dialogs: DialogFiles, agents: AgentFiles) -> Self {
+        Self {
+            dialogs,
+            agents,
+            unreadable: BTreeSet::new(),
+            refused: BTreeSet::new(),
+        }
+    }
+
+    /// Tells `questions` what they do not know of it, and takes out what they have kept. The rest stays for the next time.
+    pub(crate) async fn take(
+        &mut self,
+        questions: &QuestionsServer,
+        sessions: Option<&dyn ServedSessions>,
+    ) {
+        let (dialogs, agents) = (self.dialogs.clone(), self.agents.clone());
+        let read = tokio::task::spawn_blocking(move || read(&dialogs, &agents)).await;
+        let Read { all, broken } = match read {
+            Ok(Ok(read)) => read,
+            Ok(Err(error)) => return not_known(&error),
+            Err(_) => return,
+        };
+        for (session, error) in broken {
+            if self.unreadable.insert(session) {
+                not_known(&error);
             }
-            for dialog in &left {
-                if has_ended || matches!(dialog, LeftDialog::Ended { .. }) {
-                    self.questions.kept(dialog.id()).await;
-                }
+        }
+        let is_new = |it: &LeftDialog| match it {
+            LeftDialog::Open { .. } | LeftDialog::Ended { .. } => !questions.knows(it.id()),
+            LeftDialog::Kept { .. } => false,
+        };
+        let called = match sessions {
+            Some(sessions) if all.iter().flat_map(|it| &it.dialogs).any(is_new) => {
+                let called = tokio::time::timeout(CALLED_WITHIN, sessions.addresses()).await;
+                called.ok().and_then(Result::ok)
             }
-            let files = self.files.clone();
-            let leaves = move || {
-                // Its hooks may have left more since it was read.
-                let leave = |it: LeftDialog| match left.contains(&it) {
-                    true if has_ended => None,
-                    true => Some(it.kept()),
-                    false => Some(it),
+            Some(_) | None => None,
+        };
+        for left in all {
+            if left.unreadable > 0 && self.unreadable.insert(left.session.clone()) {
+                let (session, dialogs) = (&left.session, left.unreadable);
+                tracing::warn!(%session, dialogs, "what an agent asked is left in a way that this komrade cannot read");
+            }
+            let address = called
+                .as_ref()
+                .and_then(|it| it.of.get(&left.session)?.as_ref());
+            let mut done = Vec::new();
+            for dialog in left.dialogs {
+                let taken = questions
+                    .take_left(&left.session, address, dialog.clone())
+                    .await;
+                let has_ended = left.its_session == ItsSession::Ended;
+                let is_done = match taken {
+                    LeftIs::Done => has_ended || matches!(dialog, LeftDialog::Ended { .. }),
+                    LeftIs::NotKept => false,
+                    LeftIs::Refused(error) => {
+                        if self.refused.insert(dialog.id().clone()) {
+                            tracing::warn!(%error, question = %dialog.id(), "what an agent asked is not taken from what its hooks left");
+                        }
+                        // Its text would stay for ever.
+                        has_ended
+                    }
                 };
-                let changed = files.change_dialogs(&session, |left: Vec<LeftDialog>| {
-                    left.into_iter().filter_map(leave).collect()
-                });
-                if let Err(error) = changed {
-                    not_known(&error);
+                if is_done {
+                    done.push(dialog);
                 }
-            };
-            let _ = tokio::task::spawn_blocking(leaves).await;
+            }
+            if !done.is_empty() {
+                self.take_out(left.session, left.its_session, done).await;
+            }
+        }
+    }
+
+    /// The hooks may have left more since it was read.
+    async fn take_out(&self, session: SessionId, its_session: ItsSession, done: Vec<LeftDialog>) {
+        let dialogs = self.dialogs.clone();
+        let rest = move |it: LeftDialog| match (done.contains(&it), its_session) {
+            (false, _) => Some(it),
+            (true, ItsSession::IsThere) => Some(it.kept()),
+            (true, ItsSession::Ended) => None,
+        };
+        let taken_out = tokio::task::spawn_blocking(move || {
+            dialogs.change(&session, |left: Vec<LeftDialog>| {
+                left.into_iter().filter_map(rest).collect()
+            })
+        });
+        if let Ok(Err(error)) = taken_out.await {
+            not_known(&error);
         }
     }
 }
 
-fn read(files: &AgentFiles) -> Result<Left, AgentFilesError> {
-    let (sessions, there) = (files.sessions_with_dialogs()?, files.sessions()?);
-    let all = sessions.iter().map(|session| {
-        let left = files.dialogs(session).unwrap_or_else(|error| {
-            not_known(&error);
-            Vec::new()
-        });
-        (session.clone(), left)
-    });
-    let ended = sessions.iter().filter(|it| !there.contains(it));
-    Ok(Left {
-        all: all.collect(),
-        ended: ended.cloned().collect(),
-    })
+fn read(dialogs: &DialogFiles, agents: &AgentFiles) -> Result<Read, AgentFilesError> {
+    let sessions = dialogs.sessions()?;
+    let there = agents.sessions()?;
+    let (mut all, mut broken) = (Vec::new(), Vec::new());
+    for session in sessions {
+        match dialogs.read(&session) {
+            Ok(left) => all.push(Left {
+                its_session: match there.contains(&session) {
+                    true => ItsSession::IsThere,
+                    false => ItsSession::Ended,
+                },
+                session,
+                dialogs: left.known,
+                unreadable: left.unreadable,
+            }),
+            Err(error) => broken.push((session, error)),
+        }
+    }
+    Ok(Read { all, broken })
 }
 
 fn not_known(error: &AgentFilesError) {
-    tracing::warn!(%error, "what agents asked while no daemon ran may not be known");
+    tracing::warn!(%error, "what agents asked while no daemon heard them may not be known");
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
     use komrade_agent_status::{AgentReport, AgentRun, Moment};
     use komrade_agents::{AgentCli, AgentEvent};
     use komrade_control_api::RunId;
@@ -130,10 +175,11 @@ mod tests {
         QuestionStore as _, QuestionsConfig, SeenInTerminals, StillAsks,
     };
     use komrade_questions_api::{
-        AnsweredWhere, Ask, Asked, DialogEnded, EndedWith, Facts, How, OpenQuestions, Part,
-        PartGiven, Pick, QuestionText, Speaker, Standing, question_of_dialog,
+        AnsweredWhere, Ask, Asked, DialogEnded, EndedWith, Facts, How, Part, PartGiven, Pick,
+        QuestionText, Speaker, Standing, Timestamp, question_of_dialog,
     };
     use komrade_questions_server::NoMail;
+    use std::path::Path;
 
     use super::*;
 
@@ -194,37 +240,30 @@ mod tests {
         }
     }
 
+    /// Long before a daemon starts.
+    fn at() -> Timestamp {
+        "2026-06-25T13:59:10Z".parse().unwrap()
+    }
+
     fn ended(dialog: &str) -> DialogEnded {
         DialogEnded {
             id: question_of_dialog("one", dialog),
             speaker: speaker(20),
+            at: at(),
             ended: EndedWith::Answer {
                 reads: vec![vec![kit()]],
             },
         }
     }
 
-    /// The questions of a daemon that starts over `store` with what is in `files`.
-    async fn starts(files: &AgentFiles, store: &MemoryQuestionStore) -> (QuestionsServer, Taken) {
+    async fn over(store: &MemoryQuestionStore) -> QuestionsServer {
         let (run, config) = (RunId::from_random_bits(7), QuestionsConfig::default());
         let started = QuestionsServer::start(AllWentOn, NoMail, store.clone(), config, run).await;
-        let (questions, _events) = started.unwrap();
-        // It works again for whoever starts next.
-        store.fails("the disk is full");
-        let taken = take(&questions, None, files.clone()).await;
-        (questions, taken)
+        started.unwrap().0
     }
 
-    async fn list(questions: &QuestionsServer) -> OpenQuestions {
-        questions.snapshot().await.unwrap().state
-    }
-
-    #[tokio::test]
-    async fn what_was_asked_and_answered_while_no_daemon_ran_is_kept_to_the_next_one_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = AgentFiles::new(dir.path());
-        let session = SessionId::from("a1b2c3d4");
-        let report = AgentReport {
+    fn report() -> AgentReport {
+        AgentReport {
             cli: AgentCli::Claude,
             run: AgentRun::new("one"),
             process: Some(31),
@@ -234,62 +273,128 @@ mod tests {
             },
             conversation: None,
             event: AgentEvent::Started,
+        }
+    }
+
+    fn left_in(dir: &Path) -> LeftByHooks {
+        LeftByHooks::new(
+            DialogFiles::new(dir.join("dialogs")),
+            AgentFiles::new(dir.join("agent-files")),
+        )
+    }
+
+    /// Has it looked again and again, until `is_so`.
+    async fn takes_until(
+        left: &mut LeftByHooks,
+        questions: &QuestionsServer,
+        is_so: impl Fn() -> bool,
+    ) {
+        let looks = async {
+            while !is_so() {
+                left.take(questions, None).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         };
-        files.take(&session, report).unwrap();
-        let left = vec![
-            LeftDialog::Ended {
-                ask: Some(ask("first")),
-                ended: ended("first"),
-            },
-            LeftDialog::Open { ask: ask("second") },
-        ];
-        files.change_dialogs(&session, |_| left).unwrap();
-
-        let left = || files.dialogs::<LeftDialog>(&session).unwrap();
-        let before = left();
-        let store = MemoryQuestionStore::new();
-        let (questions, taken) = starts(&files, &store).await;
-        let leaves = tokio::spawn(taken.leave_once_saved());
-        let list = list(&questions).await;
-        let how = |dialog: &str| {
-            list.over(&question_of_dialog("one", dialog))
-                .map(|it| &it.how)
-        };
-        let given = Some(vec![kit()]);
-        assert_eq!(how("first"), Some(&How::InItsTerminal { given }));
-        assert_eq!(
-            how("second"),
-            Some(&How::NotKnown),
-            "it was asked, and looked at"
-        );
-
-        assert_eq!(left(), before, "a daemon that ends now would lose it");
-
-        store.works_again();
-        leaves.await.unwrap();
-        let id = question_of_dialog("one", "first");
-        let kept = store.load(10).await.unwrap().questions;
-        let is_it =
-            |it: &KeptQuestion| matches!(it, KeptQuestion::Over(it) if it.question.id == id);
-        assert!(kept.iter().any(is_it));
-        let open = LeftDialog::Open { ask: ask("second") };
-        assert_eq!(left(), [LeftDialog::Kept { id }, open]);
-
-        // Its session ended, and with it what is known of its agent.
-        files.keep_only(&BTreeSet::new()).unwrap();
-        let (_questions, taken) = starts(&files, &store).await;
-        store.works_again();
-        taken.leave_once_saved().await;
-        assert_eq!(files.sessions_with_dialogs().unwrap(), []);
+        let looks = tokio::time::timeout(Duration::from_secs(20), looks).await;
+        looks.expect("it never was so");
     }
 
     #[tokio::test]
-    async fn a_file_that_cannot_be_read_keeps_no_daemon_from_starting() {
+    async fn what_was_asked_and_answered_while_no_daemon_ran_is_on_disk_until_the_decision_log_has_it()
+     {
         let dir = tempfile::tempdir().unwrap();
-        let files = AgentFiles::new(dir.path());
-        std::fs::write(dir.path().join("a1b2c3d4.toml"), "").unwrap();
-        std::fs::write(dir.path().join("a1b2c3d4.dialogs"), "{ not so").unwrap();
-        let (questions, _) = starts(&files, &MemoryQuestionStore::new()).await;
-        assert_eq!(list(&questions).await.over, []);
+        let mut hooks = left_in(dir.path());
+        let (files, agents) = (hooks.dialogs.clone(), hooks.agents.clone());
+        let session = SessionId::from("a1b2c3d4");
+        agents.take(&session, report()).unwrap();
+        let first = LeftDialog::Ended {
+            ask: Some(ask("first")),
+            ended: ended("first"),
+        };
+        let second = LeftDialog::Open { ask: ask("second") };
+        let both = vec![first, second.clone()];
+        files.change(&session, |_| both.clone()).unwrap();
+        let left = || files.read::<LeftDialog>(&session).unwrap().known;
+
+        let store = MemoryQuestionStore::new();
+        let questions = over(&store).await;
+        store.fails("the disk is full");
+        hooks.take(&questions, None).await;
+        let id = question_of_dialog("one", "first");
+        assert_eq!(left(), both, "a daemon that ends now would lose it");
+
+        store.works_again();
+        let kept = LeftDialog::Kept { id: id.clone() };
+        let expected = [second, kept];
+        let is_taken_out = || expected.iter().all(|it| left().contains(it));
+        takes_until(&mut hooks, &questions, is_taken_out).await;
+        let rows = store.load(10).await.unwrap().questions;
+        let row = rows.iter().find_map(|it| match it {
+            KeptQuestion::Over(over) if over.question.id == id => Some(over),
+            KeptQuestion::Over(_) | KeptQuestion::Open { .. } => None,
+        });
+        assert_eq!(row.unwrap().at, at());
+
+        // Its session ended, and with it what is known of its agent.
+        agents.keep_only(&BTreeSet::new()).unwrap();
+        let is_gone = || files.sessions().unwrap().is_empty();
+        takes_until(&mut hooks, &questions, is_gone).await;
+    }
+
+    #[tokio::test]
+    async fn what_a_daemon_that_runs_did_not_hear_it_finds_as_it_looks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut hooks = left_in(dir.path());
+        let questions = over(&MemoryQuestionStore::new()).await;
+        hooks.take(&questions, None).await;
+        let left = LeftDialog::Ended {
+            ask: Some(ask("first")),
+            ended: DialogEnded {
+                at: Utc::now(),
+                ..ended("first")
+            },
+        };
+        let session = "a1b2c3d4".into();
+        hooks.dialogs.change(&session, |_| vec![left]).unwrap();
+        hooks.take(&questions, None).await;
+        let list = questions.snapshot().await.unwrap().state;
+        let over = list.over(&question_of_dialog("one", "first")).unwrap();
+        let given = Some(vec![kit()]);
+        assert_eq!(over.how, How::InItsTerminal { given });
+    }
+
+    #[tokio::test]
+    async fn what_the_questions_refuse_goes_with_its_session_and_what_cannot_be_read_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut hooks = left_in(dir.path());
+        let refused = LeftDialog::Ended {
+            ask: Some(Ask {
+                asked: Asked::Choice { parts: Vec::new() },
+                ..ask("first")
+            }),
+            ended: ended("first"),
+        };
+        let session = SessionId::from("a1b2c3d4");
+        let left = vec![refused.clone()];
+        hooks.dialogs.change(&session, |_| left).unwrap();
+        hooks.agents.take(&session, report()).unwrap();
+        let other = SessionId::from("b2c3d4e5");
+        hooks.dialogs.change(&other, |_| vec![1]).unwrap();
+        std::fs::write(dir.path().join("dialogs/c3d4e5f6.dialogs"), "{ not so").unwrap();
+
+        let questions = over(&MemoryQuestionStore::new()).await;
+        for _ in 0..2 {
+            hooks.take(&questions, None).await;
+        }
+        assert!(!questions.knows(&question_of_dialog("one", "first")));
+        let left = hooks.dialogs.read::<LeftDialog>(&session).unwrap();
+        assert_eq!(left.known, [refused]);
+        assert_eq!(hooks.dialogs.sessions().unwrap().len(), 3);
+
+        hooks.agents.keep_only(&BTreeSet::new()).unwrap();
+        hooks.take(&questions, None).await;
+        let mut there = hooks.dialogs.sessions().unwrap();
+        there.sort();
+        assert_eq!(there, [other, "c3d4e5f6".into()]);
     }
 }

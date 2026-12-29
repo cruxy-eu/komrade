@@ -1,15 +1,14 @@
 //! What the hooks of an agent leave on disk, so that a daemon that did not hear them knows what the agent does.
 //!
-//! For each session with an agent there are three files in one directory, which only I can read:
+//! For each session with an agent there are two files in one directory, which only I can read:
 //!
 //! | File | Is |
 //! |---|---|
 //! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said: which conversation it was in is an ID. It is replaced whole. |
-//! | `<id>.dialogs` | The dialogs in which the agent asks me something, with what it asks and what I answered there, as whoever leaves it writes it. A daemon that did not hear it reads it as it starts, and so does the hook that waits next to a dialog. |
 //! | `<id>.running` | Empty. Whoever watches the agent holds a lock on it while the agent runs, which the system lets go of however that process ends. |
 //!
 //! It is no state that komrade keeps: it lies in the runtime directory, goes with its session, and says nothing once
-//! something later was heard. The dialogs alone may outlive the session, until whoever keeps what was answered there has it.
+//! something later was heard. What must not be lost before that is in the [dialog files](crate::dialog_files).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
@@ -26,7 +25,6 @@ use komrade_agent_status::{
 use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId};
 use komrade_kernel::SessionId;
 use rustix::time::{ClockId, clock_gettime};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Held while a file is replaced, because the hooks of one agent run next to each other.
@@ -135,7 +133,7 @@ impl AgentFiles {
     }
 
     /// Nobody else replaces a file until what this returns is dropped.
-    fn writing(&self) -> Result<File, AgentFilesError> {
+    pub(crate) fn writing(&self) -> Result<File, AgentFilesError> {
         self.make_directory()?;
         let writing = self.directory.join(WRITING);
         let lock = open(&writing)?;
@@ -152,54 +150,6 @@ impl AgentFiles {
         read(&self.file(session, "toml")?)
     }
 
-    /// What was left of the dialogs in which the agent of `session` asks me something.
-    ///
-    /// # Errors
-    ///
-    /// [`AgentFilesError`] when that cannot be read, also because another komrade wrote it in its own way.
-    pub fn dialogs<T: DeserializeOwned>(
-        &self,
-        session: &SessionId,
-    ) -> Result<Vec<T>, AgentFilesError> {
-        let path = self.file(session, "dialogs")?;
-        match std::fs::read_to_string(&path) {
-            // The error of the library may repeat what is asked.
-            Ok(text) => serde_json::from_str(&text).map_err(|_| AgentFilesError::Disk {
-                path: path.display().to_string(),
-                reason: "it holds no dialogs that this komrade can read".to_owned(),
-            }),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(disk(&path, &error)),
-        }
-    }
-
-    /// Leaves what `change` makes of [the dialogs](Self::dialogs). Those that cannot be read are written over,
-    /// and the file is gone when none is left.
-    ///
-    /// # Errors
-    ///
-    /// [`AgentFilesError`] when it was not written. What was there before stays then.
-    pub fn change_dialogs<T: Serialize + DeserializeOwned>(
-        &self,
-        session: &SessionId,
-        change: impl FnOnce(Vec<T>) -> Vec<T>,
-    ) -> Result<(), AgentFilesError> {
-        let path = self.file(session, "dialogs")?;
-        let _lock = self.writing()?;
-        let after = change(self.dialogs(session).unwrap_or_default());
-        if after.is_empty() {
-            return match std::fs::remove_file(&path) {
-                Err(error) if error.kind() != ErrorKind::NotFound => Err(disk(&path, &error)),
-                _ => Ok(()),
-            };
-        }
-        let text = serde_json::to_string(&after).map_err(|_| AgentFilesError::Disk {
-            path: path.display().to_string(),
-            reason: "the dialogs cannot be written as JSON".to_owned(),
-        })?;
-        replace(&path, &text)
-    }
-
     /// Every session of which something is known.
     ///
     /// # Errors
@@ -209,16 +159,8 @@ impl AgentFiles {
         self.sessions_with("toml")
     }
 
-    /// Every session of which [dialogs](Self::dialogs) are left, also one that ended.
-    ///
-    /// # Errors
-    ///
-    /// [`AgentFilesError`] when the directory cannot be read.
-    pub fn sessions_with_dialogs(&self) -> Result<Vec<SessionId>, AgentFilesError> {
-        self.sessions_with("dialogs")
-    }
-
-    fn sessions_with(&self, extension: &str) -> Result<Vec<SessionId>, AgentFilesError> {
+    /// Every session with a file that ends in `extension`.
+    pub(crate) fn sessions_with(&self, extension: &str) -> Result<Vec<SessionId>, AgentFilesError> {
         let entries = match std::fs::read_dir(&self.directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -275,8 +217,7 @@ impl AgentFiles {
         }
     }
 
-    /// Removes the files of every session that is none of `sessions`, but of one whose agent runs. Its
-    /// [dialogs](Self::dialogs) stay: they may have an answer that nobody has kept yet.
+    /// Removes the files of every session that is none of `sessions`, but of one whose agent runs.
     ///
     /// # Errors
     ///
@@ -311,7 +252,11 @@ impl AgentFiles {
 
     /// The file of `session` that ends in `extension`. An ID comes from an environment or a socket, and names no other
     /// directory.
-    fn file(&self, session: &SessionId, extension: &str) -> Result<PathBuf, AgentFilesError> {
+    pub(crate) fn file(
+        &self,
+        session: &SessionId,
+        extension: &str,
+    ) -> Result<PathBuf, AgentFilesError> {
         let id = session.as_str();
         let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '-' || it == '_';
         if id.is_empty() || !id.chars().all(is_plain) {
@@ -331,7 +276,7 @@ impl AgentFiles {
     }
 }
 
-fn disk(path: &Path, error: &std::io::Error) -> AgentFilesError {
+pub(crate) fn disk(path: &Path, error: &std::io::Error) -> AgentFilesError {
     AgentFilesError::Disk {
         path: path.display().to_string(),
         reason: error.to_string(),
@@ -368,7 +313,7 @@ fn replace_standing(path: &Path, standing: &AgentStanding) -> Result<(), AgentFi
 }
 
 /// Puts `text` in place of the file at `path`, which nobody ever sees half written.
-fn replace(path: &Path, text: &str) -> Result<(), AgentFilesError> {
+pub(crate) fn replace(path: &Path, text: &str) -> Result<(), AgentFilesError> {
     let next = path.with_extension("next");
     let written = OpenOptions::new()
         .write(true)
@@ -681,44 +626,6 @@ mod tests {
         let first = now();
         std::thread::sleep(std::time::Duration::from_millis(2));
         assert!(now().order > first.order);
-    }
-
-    #[test]
-    fn dialogs_are_there_until_they_are_taken_out_and_only_i_can_read_them() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = AgentFiles::new(dir.path());
-        let left = |session: &SessionId| files.dialogs::<String>(session).unwrap();
-        assert_eq!(left(&id()), Vec::<String>::new());
-        for text in ["Which colour?", "Which size?"] {
-            let change = |before: Vec<String>| before.into_iter().chain([text.into()]).collect();
-            files.change_dialogs(&id(), change).unwrap();
-        }
-        let other = SessionId::from("e5f6a7b8");
-        assert_eq!(left(&id()), ["Which colour?", "Which size?"]);
-        assert_eq!(left(&other), Vec::<String>::new());
-        let path = dir.path().join("a1b2c3d4.dialogs");
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-
-        files.keep_only(&BTreeSet::from([other])).unwrap();
-        assert_eq!(left(&id()).len(), 2, "an answer may outlive its session");
-        assert_eq!(files.sessions_with_dialogs().unwrap(), [id()]);
-        files
-            .change_dialogs(&id(), |_: Vec<String>| Vec::new())
-            .unwrap();
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn dialogs_that_cannot_be_read_are_not_taken_for_none_and_are_written_over() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = AgentFiles::new(dir.path());
-        std::fs::write(dir.path().join("a1b2c3d4.dialogs"), "SECRET").unwrap();
-        let error = files.dialogs::<String>(&id()).unwrap_err();
-        assert!(!format!("{error} {error:?}").contains("SECRET"));
-        let one = |_: Vec<String>| vec!["Which colour?".to_owned()];
-        files.change_dialogs(&id(), one).unwrap();
-        assert_eq!(files.dialogs::<String>(&id()).unwrap(), ["Which colour?"]);
     }
 
     #[test]

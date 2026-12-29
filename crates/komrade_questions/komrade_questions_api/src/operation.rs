@@ -238,11 +238,13 @@ pub struct Opened {
 /// `dialog-ended`: says what the dialog of a question ended with. It ends that question and no other.
 ///
 /// `{ "operation": "dialog-ended", "id": "q-4k2m9x7a…", "speaker": { … },
-/// "ended": { "with": "answer", "reads": [[{ "answers": [1] }]] } }`
+/// "at": "2026-06-25T13:58:20Z", "ended": { "with": "answer", "reads": [[{ "answers": [1] }]] } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogEnded {
     pub id: QuestionId,
     pub speaker: Speaker,
+    /// When it ended, which may be long before a daemon hears it.
+    pub at: Timestamp,
     pub ended: EndedWith,
 }
 

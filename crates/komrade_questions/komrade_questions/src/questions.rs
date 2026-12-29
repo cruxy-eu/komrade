@@ -148,6 +148,8 @@ pub struct DialogOpened {
 pub struct DialogEnded {
     pub id: QuestionId,
     pub asker: Asker,
+    /// When it ended, which may be long before that is heard.
+    pub at: DateTime<Utc>,
     pub ended: EndedWith,
 }
 
@@ -511,6 +513,11 @@ impl Questions {
     /// Whether the question `id` is kept as it is now. One that is not known is.
     pub fn is_kept(&self, id: &QuestionId) -> bool {
         !self.keeper.is_unsaved(id)
+    }
+
+    /// Whether `id` is open, or one of the last that are over.
+    pub fn knows(&self, id: &QuestionId) -> bool {
+        self.over.by_id.contains_key(id) || self.open().any(|it| it.question.id == *id)
     }
 
     /// How many questions are not kept as they are now: what is lost of them if the daemon ends now.
@@ -940,7 +947,7 @@ impl Questions {
             .find(is_it)
             .is_some_and(|it| it.hand_over == HandOver::Done)
         {
-            self.end(id, How::Answered, now, out);
+            self.end(id, How::Answered, now.at, out);
         }
     }
 
@@ -950,8 +957,8 @@ impl Questions {
             return;
         };
         match mailed {
-            Mailed::Sent => self.end(id, How::Answered, now, out),
-            Mailed::SessionEnded => self.end(id, How::AskerGone, now, out),
+            Mailed::Sent => self.end(id, How::Answered, now.at, out),
+            Mailed::SessionEnded => self.end(id, How::AskerGone, now.at, out),
             Mailed::NoMailbox => {
                 held.mail = Mail::NoMailbox;
                 out.push(Output::LookAgain);
@@ -1012,12 +1019,19 @@ impl Questions {
 
     /// It ends the question with that ID, and never another one, whatever that asks.
     fn dialog_ended(&mut self, ended: DialogEnded, now: Now, out: &mut Vec<Output>) {
-        let DialogEnded { id, asker, ended } = ended;
+        let DialogEnded {
+            id,
+            asker,
+            at,
+            ended,
+        } = ended;
         let is_it = |it: &Question| it.id == id && it.asker.is_of_the_agent_of(&asker);
         let mut open = self.held.iter().map(|it| &it.open);
         if let Some(open) = open.find(|it| is_it(&it.question)) {
             let how = how_it_ended(&open.question, open.sent.as_ref(), ended);
-            self.end(&id, how, now, out);
+            // A clock may have been set since then.
+            let at = at.max(open.question.asked_at).min(now.at);
+            self.end(&id, how, at, out);
             return;
         }
         let over = self.over.by_id.get_mut(&id);
@@ -1025,6 +1039,8 @@ impl Questions {
             let how = how_it_ended(&over.question, over.sent.as_ref(), ended);
             if how.says() > over.how.says() {
                 over.how = how;
+                // It was over by the time that this was seen.
+                over.at = over.at.min(at.max(over.question.asked_at));
                 self.keeper.save(&over.question.id);
                 out.push(Output::Left(Box::new(over.clone())));
             }
@@ -1121,7 +1137,7 @@ impl Questions {
             StillAsks::Gone => How::AskerGone,
         };
         self.not_taken.retain(|(it, _)| it != id);
-        self.end(id, how, now, out);
+        self.end(id, how, now.at, out);
     }
 
     /// Whether whoever asked was given an answer from here.
@@ -1157,7 +1173,7 @@ impl Questions {
         }
     }
 
-    fn end(&mut self, id: &QuestionId, how: How, now: Now, out: &mut Vec<Output>) {
+    fn end(&mut self, id: &QuestionId, how: How, at: DateTime<Utc>, out: &mut Vec<Output>) {
         let position = self.held.iter().position(|it| it.open.question.id == *id);
         let Some(position) = position else {
             return;
@@ -1171,7 +1187,7 @@ impl Questions {
             question,
             sent,
             how,
-            at: now.at,
+            at,
         };
         out.push(Output::Left(Box::new(over.clone())));
         self.keeper.save(id);
@@ -1437,11 +1453,12 @@ mod tests {
         }
     }
 
-    /// The dialog of the question `name` ends with this.
+    /// The dialog of the question `name` ends with this, as it is heard: a moment that is still to come is now.
     fn ends_with(name: char, asker: Asker, ended: EndedWith) -> Input {
         Input::DialogEnded(Box::new(DialogEnded {
             id: id(name),
             asker,
+            at: at(1_000_000).at,
             ended,
         }))
     }
@@ -2177,6 +2194,30 @@ mod tests {
                 let out = questions.handle(later.clone(), at(3));
                 let replaces = (says_later > says).then_some(replaces);
                 assert_eq!(how(&out), replaces, "after {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_question_ended_when_its_dialog_did_and_not_when_that_is_heard() {
+        let ended_at = |second| {
+            let Input::DialogEnded(mut ended) = ends('a', Some(1)) else {
+                panic!("it ends");
+            };
+            ended.at = second;
+            Input::DialogEnded(ended)
+        };
+        let before = at(0).at - TimeDelta::seconds(5);
+        for (dialog, expected) in [(at(7).at, 7), (at(90_000).at, 40_000), (before, 0)] {
+            for first in [None, Some(looked(StillAsks::WentOn))] {
+                let first = first.map(|it| (40_000, it));
+                let last = (40_000, ended_at(dialog));
+                let (_, out) = after(first.into_iter().chain([last]).collect());
+                let over = out.iter().find_map(|it| match it {
+                    Output::Left(over) => Some(over.at),
+                    _ => None,
+                });
+                assert_eq!(over, Some(at(expected).at));
             }
         }
     }

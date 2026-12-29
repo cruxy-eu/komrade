@@ -163,6 +163,12 @@ impl KomradeDirs {
         self.runtime.join("agent-files")
     }
 
+    /// What agents ask me in their dialogs and what I answered there, until the archive has it. The runtime directory may be
+    /// gone before that, with the machine or my last login.
+    pub fn dialogs(&self) -> PathBuf {
+        self.state.join("dialogs")
+    }
+
     /// The plugin that hands the agent CLI called `cli` komrade's hooks.
     pub fn agent_plugin(&self, cli: &str) -> PathBuf {
         self.data.join("agent-plugins").join(cli)
@@ -209,6 +215,7 @@ mod tests {
         assert_eq!(dirs.database(), Path::new("/k/data/komrade.db"));
         assert_eq!(dirs.socket("daemon"), Path::new("/k/run/daemon.sock"));
         assert_eq!(dirs.agent_files(), Path::new("/k/run/agent-files"));
+        assert_eq!(dirs.dialogs(), Path::new("/k/state/dialogs"));
         assert_eq!(
             dirs.agent_plugin("claude"),
             Path::new("/k/data/agent-plugins/claude")

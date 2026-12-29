@@ -160,8 +160,10 @@ A CLI may number its dialogs anew in each start, and they are other questions al
   So the text can only say no, and no answer goes to a dialog that may be another one.
 - **A question can be answered here once a dialog waits for it**, and is open in its terminal until then.
 - Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started again before the question was [kept](#what-is-kept), or have been away as the dialog opened.
-- **What was asked and answered while no daemon ran is told to the next one as it starts**, by what the hooks left on disk.
+- **What was asked and answered while no daemon ran is told to the next one as it starts**, by what the hooks left on disk, with when that was.
   It stays there until it is in the [decision log](#the-decision-log), so a daemon that ends before that leaves it to the next one.
+  One that runs and was too slow to hear it looks there every 30 seconds.
+  What is left may say more of a question that is in the log, and takes nothing from it.
   A question that I left with `Esc` meanwhile is known only until the same agent asks again.
 - A question of more than 8 parts or 20 answers, and the 21st open one of a session, is not taken: it is answered in its terminal, and Claude Code asks none of the first two kinds.
 - What a dialog ended with is what an agent says for itself.
@@ -261,9 +263,9 @@ It has every question that is over, the one that ended last first, whoever decid
   Whoever shows a row needs nothing else for it.
 - Of one that ended in another way than with my answer, what I had answered from here is in it too.
   When nothing says how its dialog ended, the log says that it is not known whether its agent took that.
-- **What is known later is put right**, also when the daemon started again meanwhile: the log then says with what the dialog ended, and still when the question ended.
+- **What is known later is put right**, also when the daemon started again meanwhile: the log then says with what the dialog ended, and when the question ended.
 - **A question whose dialog showed more than is kept says so there too**, as one with a text that was cut.
-- Order and day are those of the end.
+- Order and day are those of the end, as the agent CLI said it, also when the daemon hears it the next day.
 - It is no part of the live state, and is asked for in parts.
 - One that is kept and cannot be read is said to be there, with why, and hides no other.
 - The log hangs on no event: an event may be lost, and says neither the question nor the answer.

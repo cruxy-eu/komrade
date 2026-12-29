@@ -883,6 +883,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     order: 2,
                 },
                 id: id(),
+                at: Utc::now(),
                 ended: EndedWith::Answer {
                     reads: given.into_iter().map(|it| vec![it]).collect(),
                 },

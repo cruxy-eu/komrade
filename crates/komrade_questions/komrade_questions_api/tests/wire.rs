@@ -260,6 +260,7 @@ fn what_a_session_asks_for() {
     let ended = DialogEnded {
         id: id(),
         speaker: speaker(),
+        at: "2026-06-25T13:58:20Z".parse().unwrap(),
         ended: EndedWith::Answer {
             reads: vec![blue()],
         },
@@ -268,6 +269,7 @@ fn what_a_session_asks_for() {
         "operation": "dialog-ended",
         "id": ID,
         "speaker": speaker_as_json(),
+        "at": "2026-06-25T13:58:20Z",
         "ended": { "with": "answer", "reads": [[{ "answers": [2] }]] },
     });
     is_asked_as(

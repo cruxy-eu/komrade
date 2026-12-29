@@ -85,6 +85,17 @@ struct Shared {
     myself: Weak<Shared>,
 }
 
+/// What came of what a hook [left](QuestionsServer::take_left).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeftIs {
+    /// All of it is in the store.
+    Done,
+    /// It is not saved yet, or there is no room for it now, so it is nowhere else.
+    NotKept,
+    /// It will never be taken.
+    Refused(api::AskError),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Looked {
     Yes,
@@ -191,27 +202,54 @@ impl QuestionsServer {
         }
     }
 
-    /// Takes what the hooks of an agent of `session` left of a dialog while no daemon heard them. What this one knows
-    /// already changes nothing.
-    pub fn take_left(
+    /// Takes what the hooks of an agent of `session` left on disk of a dialog, which this daemon may not have heard.
+    pub async fn take_left(
         &self,
         session: &SessionId,
         address: Option<&SessionAddress>,
         left: api::LeftDialog,
-    ) {
+    ) -> LeftIs {
+        let id = left.id().clone();
         let (ask, ended) = match left {
             api::LeftDialog::Open { ask } => (Some(ask), None),
             api::LeftDialog::Ended { ask, ended } => (ask, Some(ended)),
-            api::LeftDialog::Kept { .. } => (None, None),
+            api::LeftDialog::Kept { .. } => return LeftIs::Done,
         };
-        if let Some(ask) = ask {
-            // One that is refused stays in its terminal, as when it was asked.
-            let _ = self.ask(session.clone(), address.cloned(), ask);
+        if !self.knows(&id) {
+            // One that was over long ago is in the log alone, which says more of it than this does.
+            match self.log.read(Some(id.clone())).await {
+                Ok(Some(_)) => return LeftIs::Done,
+                Ok(None) => {}
+                Err(_) => return LeftIs::NotKept,
+            }
+            // Without what was asked, what it ended with is no decision that anybody could read.
+            let Some(ask) = ask else {
+                return LeftIs::Done;
+            };
+            match self.ask(session.clone(), address.cloned(), ask) {
+                Ok(()) => {}
+                Err(error @ (api::AskError::NotValid { .. } | api::AskError::Another { .. })) => {
+                    return LeftIs::Refused(error);
+                }
+                Err(
+                    api::AskError::TooMany { .. }
+                    | api::AskError::NoSession
+                    | api::AskError::Unknown,
+                ) => return LeftIs::NotKept,
+            }
         }
         if let Some(ended) = ended {
-            let ended = wire::dialog_ended(session.clone(), ended);
-            self.shared.tell(Input::DialogEnded(Box::new(ended)));
+            self.dialog_ended(session.clone(), ended);
         }
+        match self.shared.held().questions.is_kept(&id) {
+            true => LeftIs::Done,
+            false => LeftIs::NotKept,
+        }
+    }
+
+    /// Whether the question `id` is open, or was over not long ago.
+    pub fn knows(&self, id: &QuestionId) -> bool {
+        self.shared.held().questions.knows(id)
     }
 
     /// An agent began to wait for me, or waits no more, as the host knows. It is looked at now, and not with the next look.
@@ -274,17 +312,9 @@ impl QuestionsServer {
         }
     }
 
-    /// Returns once that is kept, and never before: whoever says it has it on disk until then. They set their own limit.
-    async fn dialog_ended(&self, session: SessionId, ended: api::DialogEnded) {
-        let id = ended.id.clone();
+    fn dialog_ended(&self, session: SessionId, ended: api::DialogEnded) {
         let ended = wire::dialog_ended(session, ended);
         self.shared.tell(Input::DialogEnded(Box::new(ended)));
-        self.kept(&id).await;
-    }
-
-    /// Waits until the question `id` is kept as it is, however long the store fails.
-    pub async fn kept(&self, id: &QuestionId) {
-        self.shared.until(|it| it.is_kept(id)).await;
     }
 
     /// Returns once the answer is kept, or its agent gets it all the same.
@@ -542,15 +572,13 @@ impl FeatureServer for QuestionsServer {
         MeIs::NoAgent
     }
 
-    /// Nothing is lost with a request that waits for my answer, or for the store: the hook asks the next daemon, and what a
-    /// dialog ended with is on disk until it is kept.
+    /// Nothing is lost with a request that waits for my answer: the hook asks the next daemon.
     fn when_stopped(&self, operation: &QuestionsOperation) -> WhenStopped {
         match operation {
-            QuestionsOperation::WaitForAnswer(_) | QuestionsOperation::DialogEnded(_) => {
-                WhenStopped::LetsGo
-            }
+            QuestionsOperation::WaitForAnswer(_) => WhenStopped::LetsGo,
             QuestionsOperation::Ask(_)
             | QuestionsOperation::DialogOpened(_)
+            | QuestionsOperation::DialogEnded(_)
             | QuestionsOperation::Answer(_)
             | QuestionsOperation::ReadLog(_)
             | QuestionsOperation::TookAnswer(_)
@@ -599,7 +627,7 @@ impl FeatureServer for QuestionsServer {
                 Reply::of::<api::DialogOpened>(Err(api::DialogError::NoSession))
             }
             (QuestionsOperation::DialogEnded(ended), Actor::Session { id, .. }) => {
-                self.dialog_ended(id, ended).await;
+                self.dialog_ended(id, ended);
                 Reply::of::<api::DialogEnded>(Ok(()))
             }
             (QuestionsOperation::DialogEnded(_), Actor::Me) => {
