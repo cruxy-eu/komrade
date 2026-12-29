@@ -836,7 +836,7 @@ fn how_it_ended(question: &Question, sent: Option<&Sent>, ended: EndedWith) -> H
         EndedWith::NotKnown => None,
     };
     match given {
-        Some(given) if sent.is_some_and(|it| it.given == given) => How::Answered,
+        Some(given) if sent.is_some_and(|it| it.given.reads_as(&given, parts)) => How::Answered,
         given => How::InItsTerminal { given },
     }
 }
