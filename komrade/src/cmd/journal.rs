@@ -7,9 +7,7 @@ mod settings;
 
 use std::io::{self, Write};
 use std::result::Result;
-use std::time::Duration;
 
-use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use chrono::Local;
 use clap::Args;
 use komrade_control_client::StreamError;
@@ -19,15 +17,10 @@ use komrade_machine::prelude;
 use self::following::{Following, Line, Notice};
 use super::CmdError;
 use super::asking::{Asks, as_who_asks};
+use super::live::{Lost, Pauses, Stopped, TextOrJson};
 use super::local_daemon::{ControlPlane, SocketArgs};
-use super::radio::RadioOutput;
 
 pub use settings::journal_config;
-
-/// How long a daemon that went away is left alone at most, before the next try.
-const LONGEST_PAUSE: Duration = Duration::from_secs(5);
-
-const SHORTEST_PAUSE: Duration = Duration::from_millis(250);
 
 /// Arguments for `komrade journal`.
 #[derive(Args)]
@@ -38,7 +31,7 @@ pub struct JournalArgs {
 
     /// Output format: `text` prints one line for each entry, and `json` one document on each line
     #[arg(short, long, value_enum, default_value = "text")]
-    pub output: RadioOutput,
+    pub output: TextOrJson,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -63,25 +56,6 @@ pub async fn journal(args: JournalArgs) -> prelude::Result<(), CmdError> {
     }
 }
 
-/// Why nothing is printed any more.
-#[derive(Debug)]
-enum Stopped {
-    /// Whatever read the lines is gone, as `head` is after its last one.
-    NobodyReads,
-    Failed(CmdError),
-}
-
-impl From<io::Error> for Stopped {
-    fn from(error: io::Error) -> Self {
-        match error.kind() {
-            io::ErrorKind::BrokenPipe => Self::NobodyReads,
-            _ => Self::Failed(CmdError::failed(format!(
-                "The journal cannot be printed: {error}"
-            ))),
-        }
-    }
-}
-
 async fn print_tail<W: Write, N: Write>(
     daemon: &ControlPlane,
     mut printed: Printed<W, N>,
@@ -95,20 +69,20 @@ async fn print_tail<W: Write, N: Write>(
 async fn follow<W: Write, N: Write>(daemon: &ControlPlane, mut printed: Printed<W, N>) -> Stopped {
     let journal = daemon.journal();
     let mut following = Following::default();
-    let mut pauses = pauses();
+    let mut pauses = Pauses::new();
     loop {
         let ended = match follow_once(&journal, &mut following, &mut pauses, &mut printed).await {
             Ok(ended) => ended,
             Err(stopped) => return stopped,
         };
         // A daemon that was never heard is one to start first.
-        let Some(reason) = may_be_back(&ended).filter(|_| following.has_begun()) else {
+        let Some(lost) = Lost::of_stream(&ended).filter(|_| following.has_begun()) else {
             return Stopped::Failed(unread(daemon, &ended));
         };
-        if let Err(stopped) = printed.lines(following.lost(reason)) {
+        if let Err(stopped) = printed.lines(following.lost(lost.to_string())) {
             return stopped;
         }
-        tokio::time::sleep(pauses.next().unwrap_or(LONGEST_PAUSE)).await;
+        pauses.pause().await;
     }
 }
 
@@ -116,7 +90,7 @@ async fn follow<W: Write, N: Write>(daemon: &ControlPlane, mut printed: Printed<
 async fn follow_once<W: Write, N: Write>(
     journal: &JournalClient,
     following: &mut Following,
-    pauses: &mut ExponentialBackoff,
+    pauses: &mut Pauses,
     printed: &mut Printed<W, N>,
 ) -> Result<StreamError, Stopped> {
     let mut stream = match journal.follow().await {
@@ -128,22 +102,7 @@ async fn follow_once<W: Write, N: Write>(
             Ok(message) => printed.lines(following.heard(message))?,
             Err(error) => return Ok((*error).clone()),
         }
-        *pauses = self::pauses();
-    }
-}
-
-/// Why the daemon is not heard now, when it may be back later.
-fn may_be_back(error: &StreamError) -> Option<String> {
-    match error {
-        StreamError::Unreachable | StreamError::Unanswered => {
-            Some("the daemon does not answer".to_owned())
-        }
-        StreamError::Stopped => Some("the daemon stopped".to_owned()),
-        StreamError::Closed { reason } => Some(format!("the daemon ended the stream: {reason}")),
-        StreamError::NotServed { .. }
-        | StreamError::NotProven
-        | StreamError::NotAllowed
-        | StreamError::Unreadable => None,
+        pauses.begin_again();
     }
 }
 
@@ -154,29 +113,25 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
             "The journal is for the user alone, and a session asks here. `komrade radio check` has the mail of this \
              session.",
         ),
+        StreamError::NotProven => CmdError::failed(
+            "The journal is for the user alone, and komrade does not know who asks here: the session that this token \
+             is of has ended.",
+        ),
         error => daemon.unread(error),
     }
-}
-
-fn pauses() -> ExponentialBackoff {
-    ExponentialBuilder::default()
-        .with_min_delay(SHORTEST_PAUSE)
-        .with_max_delay(LONGEST_PAUSE)
-        .without_max_times()
-        .build()
 }
 
 /// Where the lines go, and how they look: the entries, and apart from them what komrade says of itself.
 struct Printed<W, N> {
     entries: W,
     notices: N,
-    output: RadioOutput,
+    output: TextOrJson,
     /// How wide the column of who did it is: as the widest of the entries that are printed first.
     who: Option<usize>,
 }
 
 impl<W: Write, N: Write> Printed<W, N> {
-    fn on(entries: W, notices: N, output: RadioOutput) -> Self {
+    fn on(entries: W, notices: N, output: TextOrJson) -> Self {
         Self {
             entries,
             notices,
@@ -196,8 +151,8 @@ impl<W: Write, N: Write> Printed<W, N> {
             match line {
                 Line::Entry(entry) => {
                     let line = match self.output {
-                        RadioOutput::Text => in_words(&entry, who),
-                        RadioOutput::Json => {
+                        TextOrJson::Text => in_words(&entry, who),
+                        TextOrJson::Json => {
                             let json = serde_json::to_string(&entry).map_err(io::Error::other)?;
                             words::escaped_json(&json)
                         }
@@ -258,11 +213,18 @@ mod tests {
     use super::*;
     use crate::cmd::local_daemon::tests::{OlderDaemon, Paper, at, soon};
 
-    /// Whoever shows a token is a session.
-    struct AnyToken;
+    const OF_AN_AGENT: &str = "of-an-agent";
 
-    impl Proofs for AnyToken {
-        async fn prove(&self, _: Token) -> Result<Who, NotProven> {
+    /// Whoever shows [`OF_AN_AGENT`] is a session, and every other token is of one that ended.
+    struct OneSession;
+
+    impl Proofs for OneSession {
+        async fn prove(&self, token: Token) -> Result<Who, NotProven> {
+            if token != Token::new(OF_AN_AGENT).unwrap() {
+                return Err(NotProven {
+                    reason: "its session has ended".to_owned(),
+                });
+            }
             Ok(Who::Session {
                 id: "a1b2c3d4".into(),
                 address: Some("claude@kp/api".parse().unwrap()),
@@ -275,7 +237,7 @@ mod tests {
         let journal = JournalServer::new(JournalConfig::default(), RunId::from_random_bits(run));
         let mut plane = Served::new(ControlServerConfiguration::default());
         plane.mount(journal.clone()).unwrap();
-        plane.prove_with(AnyToken);
+        plane.prove_with(OneSession);
         let listener = UnixListener::bind(socket).unwrap();
         (journal, ControlServer::start(plane, listener))
     }
@@ -311,7 +273,7 @@ mod tests {
     }
 
     /// What `komrade journal` prints of the daemon at `socket`: the entries, and what it says of itself.
-    async fn printed(socket: &Path, output: RadioOutput) -> (String, String) {
+    async fn printed(socket: &Path, output: TextOrJson) -> (String, String) {
         let (entries, notices) = (Paper::default(), Paper::default());
         let paper = Printed::on(entries.clone(), notices.clone(), output);
         soon(print_tail(&mine(socket), paper)).await.unwrap();
@@ -324,13 +286,13 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let (journal, _daemon) = daemon_at(&socket, 1);
 
-        let (nothing, said) = printed(&socket, RadioOutput::Text).await;
+        let (nothing, said) = printed(&socket, TextOrJson::Text).await;
         assert_eq!(nothing, "");
         assert_eq!(said, "-- Nothing happened since the daemon started.\n");
 
         journal.record(change_on("fix-inbox"));
         journal.record(sent_by("claude@kp/api"));
-        let (entries, said) = printed(&socket, RadioOutput::Text).await;
+        let (entries, said) = printed(&socket, TextOrJson::Text).await;
 
         let lines: Vec<_> = entries.lines().collect();
         let [appeared, handed] = lines[..] else {
@@ -352,7 +314,7 @@ mod tests {
         journal.record(change_on(branch));
         journal.record(change_on("main"));
 
-        let (entries, _) = printed(&socket, RadioOutput::Json).await;
+        let (entries, _) = printed(&socket, TextOrJson::Json).await;
 
         assert!(
             entries.contains(r"fix\u202e\udb40\udc41\u009binbox"),
@@ -374,7 +336,7 @@ mod tests {
         let (journal, daemon) = daemon_at(&socket, 1);
         journal.record(change_on("before"));
         let (entries, notices) = (Paper::default(), Paper::default());
-        let paper = Printed::on(entries.clone(), notices.clone(), RadioOutput::Text);
+        let paper = Printed::on(entries.clone(), notices.clone(), TextOrJson::Text);
         let mine = mine(&socket);
 
         let restarts = async {
@@ -408,24 +370,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_is_refused_and_told_why() {
+    async fn a_session_is_refused_and_told_why_also_with_the_token_of_one_that_ended() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let (journal, _daemon) = daemon_at(&socket, 1);
         journal.record(change_on("fix-inbox"));
-        let asks = Asks::WithToken(Token::new("of-an-agent").unwrap());
-        let agent = soon(as_who_asks(at(&socket), asks)).await.unwrap();
         let paper = Paper::default();
-        let on_paper = || Printed::on(paper.clone(), Paper::default(), RadioOutput::Text);
+        let on_paper = || Printed::on(paper.clone(), Paper::default(), TextOrJson::Text);
 
-        let tail = soon(print_tail(&agent, on_paper())).await.unwrap_err();
-        let followed = soon(follow(&agent, on_paper())).await;
+        for (token, why) in [
+            (OF_AN_AGENT, "a session asks here"),
+            ("of-one-that-ended", "has ended"),
+        ] {
+            let asks = Asks::WithToken(Token::new(token).unwrap());
+            let agent = soon(as_who_asks(at(&socket), asks)).await.unwrap();
+            let tail = soon(print_tail(&agent, on_paper())).await.unwrap_err();
+            let followed = soon(follow(&agent, on_paper())).await;
 
-        for stopped in [tail, followed] {
-            let Stopped::Failed(error) = stopped else {
-                panic!("somebody reads it")
-            };
-            assert!(error.to_string().contains("for the user alone"), "{error}");
+            for stopped in [tail, followed] {
+                let Stopped::Failed(error) = stopped else {
+                    panic!("somebody reads it")
+                };
+                let error = error.to_string();
+                assert!(error.contains("for the user alone"), "{error}");
+                assert!(error.contains(why), "{error}");
+            }
         }
         assert_eq!(paper.text(), "");
     }
@@ -449,7 +418,7 @@ mod tests {
         let older = dir.path().join("older.sock");
         let _older = OlderDaemon::default().listen(&older);
 
-        let closed = Printed::on(Closed, Paper::default(), RadioOutput::Text);
+        let closed = Printed::on(Closed, Paper::default(), TextOrJson::Text);
         let closed = soon(follow(&mine(&socket), closed)).await;
         assert!(matches!(closed, Stopped::NobodyReads), "{closed:?}");
 
@@ -457,7 +426,7 @@ mod tests {
             (dir.path().join("none.sock"), "No komrade daemon running"),
             (older, "older than this command"),
         ] {
-            let paper = Printed::on(Paper::default(), Paper::default(), RadioOutput::Text);
+            let paper = Printed::on(Paper::default(), Paper::default(), TextOrJson::Text);
             let Stopped::Failed(error) = soon(follow(&mine(&socket), paper)).await else {
                 panic!("somebody reads it")
             };

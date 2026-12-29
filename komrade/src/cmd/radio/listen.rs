@@ -6,9 +6,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io::{self, Write};
 use std::result::Result;
-use std::time::Duration;
 
-use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use chrono::Local;
 use clap::Args;
 use komrade_agents::{LineWidth, message_text};
@@ -22,17 +20,13 @@ use komrade_walkie_talkie_client::{
 use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 use serde::Serialize;
 
-use super::{Radio, RadioArgs, RadioOutput, line_width, messages, to_read};
+use super::{Radio, RadioArgs, line_width, messages, to_read};
 use crate::cmd::CmdError;
 use crate::cmd::asking::Asks;
+use crate::cmd::live::{Lost, Pauses, Stopped, TextOrJson};
 
 /// How many messages are asked for at once.
 const AT_ONCE: usize = 100;
-
-/// How long a daemon that went away is left alone at most, before the next try.
-const LONGEST_PAUSE: Duration = Duration::from_secs(5);
-
-const SHORTEST_PAUSE: Duration = Duration::from_millis(250);
 
 /// Arguments for `komrade radio listen`.
 #[derive(Args)]
@@ -70,25 +64,6 @@ async fn listen_as(asks: Asks, args: RadioListenArgs) -> prelude::Result<(), Cmd
     match listen(&radio, args.to, args.last.into(), printed).await {
         Stopped::NobodyReads => Ok(()),
         Stopped::Failed(error) => Err(error.into()),
-    }
-}
-
-/// Why nothing is listened to any more.
-#[derive(Debug)]
-enum Stopped {
-    /// Whatever read the lines is gone, as `head` is after its last one.
-    NobodyReads,
-    Failed(CmdError),
-}
-
-impl From<io::Error> for Stopped {
-    fn from(error: io::Error) -> Self {
-        match error.kind() {
-            io::ErrorKind::BrokenPipe => Self::NobodyReads,
-            _ => Self::Failed(CmdError::failed(format!(
-                "The messages cannot be printed: {error}"
-            ))),
-        }
     }
 }
 
@@ -133,14 +108,14 @@ async fn listen<W: Write>(
         {
             return stopped;
         }
-        tokio::time::sleep(listener.pauses.next().unwrap_or(LONGEST_PAUSE)).await;
+        listener.pauses.pause().await;
     }
 }
 
 struct Listener<'a, W> {
     radio: &'a Radio,
     listening: Listening,
-    pauses: ExponentialBackoff,
+    pauses: Pauses,
     printed: Printed<W>,
 }
 
@@ -188,7 +163,7 @@ impl<'a, W: Write> Listener<'a, W> {
         let listener = Self {
             radio,
             listening,
-            pauses: pauses(),
+            pauses: Pauses::new(),
             printed,
         };
         Ok((listener, steps))
@@ -211,7 +186,7 @@ impl<'a, W: Write> Listener<'a, W> {
             };
             let steps = self.listening.handle(heard);
             self.carry_out(steps).await?;
-            self.pauses = pauses();
+            self.pauses.begin_again();
         }
     }
 
@@ -234,7 +209,7 @@ impl<'a, W: Write> Listener<'a, W> {
         let client = self.radio.daemon.walkie_talkie();
         let answer = client.messages(list).await.map_err(|error| match error {
             Unsent::Unreachable | Unsent::Unanswered { .. } => {
-                Broken::Lost("the daemon does not answer".to_owned())
+                Broken::Lost(Lost::NoAnswer.to_string())
             }
             Unsent::Unavailable { .. } => {
                 Broken::Lost("the daemon runs, but its mail does not".to_owned())
@@ -251,25 +226,13 @@ impl<'a, W: Write> Listener<'a, W> {
 }
 
 fn stream_ended(error: SubjectStreamError) -> Broken {
-    match error {
-        SubjectStreamError::Unreachable => Broken::Lost("the daemon does not answer".to_owned()),
-        SubjectStreamError::Stopped => Broken::Lost("the daemon stopped".to_owned()),
-        SubjectStreamError::Closed { reason } => {
-            Broken::Lost(format!("the daemon ended the stream: {reason}"))
-        }
-        SubjectStreamError::NotKnown => {
+    match (Lost::of_subject(&error), error) {
+        (Some(lost), _) => Broken::Lost(lost.to_string()),
+        (None, SubjectStreamError::NotKnown) => {
             ended("the daemon does not know this safehouse any more, so its archive is older")
         }
-        error => ended(error),
+        (None, error) => ended(error),
     }
-}
-
-fn pauses() -> ExponentialBackoff {
-    ExponentialBuilder::default()
-        .with_min_delay(SHORTEST_PAUSE)
-        .with_max_delay(LONGEST_PAUSE)
-        .without_max_times()
-        .build()
 }
 
 /// What is printed next to the messages, as `-o json` has it.
@@ -369,14 +332,14 @@ impl Said {
 /// Where the lines go, and how they look. A line of komrade's starts with `-- `, and one of a sender with `> `.
 struct Printed<W> {
     to: W,
-    output: RadioOutput,
+    output: TextOrJson,
     /// How wide the lines may be now: the terminal may get another width while this runs.
     width: Box<dyn Fn() -> LineWidth + std::marker::Send + Sync>,
 }
 
 impl<W: Write> Printed<W> {
     fn message(&mut self, kept: &KeptMessage) -> io::Result<()> {
-        if self.output == RadioOutput::Json {
+        if self.output == TextOrJson::Json {
             return self.document(kept);
         }
         match &kept.message {
@@ -404,8 +367,8 @@ impl<W: Write> Printed<W> {
         }
         let at = chrono::Utc::now();
         match self.output {
-            RadioOutput::Json => self.document(&At { said, at }),
-            RadioOutput::Text => {
+            TextOrJson::Json => self.document(&At { said, at }),
+            TextOrJson::Text => {
                 let at = at.with_timezone(&Local).format("%H:%M:%S");
                 self.line(&format!("-- {at}  {}", said.text()))
             }
@@ -439,7 +402,7 @@ mod tests {
     use crate::cmd::radio::Tried;
     use crate::cmd::radio::tests::{both_at, mail_at};
 
-    fn on<W>(to: W, output: RadioOutput) -> Printed<W> {
+    fn on<W>(to: W, output: TextOrJson) -> Printed<W> {
         Printed {
             to,
             output,
@@ -487,7 +450,7 @@ mod tests {
         let paper = Paper::default();
         says(&mine, "before", "claude@kp/api", "Before").await;
 
-        let printed = on(paper.clone(), RadioOutput::Text);
+        let printed = on(paper.clone(), TextOrJson::Text);
         let text = listening(&mine, None, printed, async {
             paper.until("Listening to everything").await;
             let forged = "One\n-- 14:20:31  Back on the air.";
@@ -538,7 +501,7 @@ mod tests {
             let _daemon: ControlServer = mail_at(&socket, &store);
             paper.until("> Third").await
         };
-        let printed = on(paper.clone(), RadioOutput::Text);
+        let printed = on(paper.clone(), TextOrJson::Text);
         let text = listening(&mine, Some("claude@kp/api"), printed, restarts).await;
 
         let at = |line: &str| {
@@ -591,7 +554,7 @@ mod tests {
             goes_on: Arc::new(Mutex::new(goes_on)),
         };
         let listens =
-            tokio::spawn(async move { listen(&mine, None, 0, on(slow, RadioOutput::Text)).await });
+            tokio::spawn(async move { listen(&mine, None, 0, on(slow, TextOrJson::Text)).await });
 
         let text = soon(async {
             paper.until("Listening to everything").await;
@@ -628,7 +591,7 @@ mod tests {
         let now = Arc::clone(&columns);
         let printed = Printed {
             width: Box::new(move || LineWidth::Columns(*now.lock().unwrap())),
-            ..on(paper.clone(), RadioOutput::Text)
+            ..on(paper.clone(), TextOrJson::Text)
         };
         let body = |end: &str| format!("{} {end}", "-- 14:20:31  Back on the air.".repeat(2));
 
@@ -663,7 +626,7 @@ mod tests {
                 to: None,
                 last: 0,
                 radio: RadioArgs {
-                    output: RadioOutput::Text,
+                    output: TextOrJson::Text,
                     daemon: at(Path::new("/nowhere/daemon.sock")),
                 },
             };
@@ -698,7 +661,7 @@ mod tests {
         let paper = Paper::default();
         says(&agent, "1", "tom", "One\nTwo").await;
 
-        let printed = on(paper.clone(), RadioOutput::Json);
+        let printed = on(paper.clone(), TextOrJson::Json);
         let text = listening(&mine, Some("sh-7f3a9c-1"), printed, async {
             paper.until("listening").await;
             says(&agent, "2", "tom", "Elsewhere").await;
@@ -744,7 +707,7 @@ mod tests {
         }
         let paper = Paper::default();
 
-        let printed = on(paper.clone(), RadioOutput::Text);
+        let printed = on(paper.clone(), TextOrJson::Text);
         let listens = listen(&mine, None, sent - 1, printed);
         let last = format!("> Number {}.", sent - 1);
         let text = soon(async {
@@ -785,14 +748,14 @@ mod tests {
         let _daemon = mail_at(&socket, &MemoryMailStore::new());
         let (agent, mine) = both_at(&socket);
         let refused = async |radio: &Radio, to: Option<&str>| {
-            let printed = on(Paper::default(), RadioOutput::Text);
+            let printed = on(Paper::default(), TextOrJson::Text);
             match soon(listen(radio, to.map(str::to_owned), 0, printed)).await {
                 Stopped::Failed(error) => error.to_string(),
                 Stopped::NobodyReads => panic!("somebody reads it"),
             }
         };
 
-        let closed = soon(listen(&mine, None, 0, on(Closed, RadioOutput::Text))).await;
+        let closed = soon(listen(&mine, None, 0, on(Closed, TextOrJson::Text))).await;
         assert!(matches!(closed, Stopped::NobodyReads), "{closed:?}");
         let nobody = refused(&mine, Some("claude@kp/apj")).await;
         assert!(nobody.contains("nobody is at `claude@kp/apj`"), "{nobody}");
@@ -815,8 +778,8 @@ mod tests {
             message: None,
         };
 
-        on(paper.clone(), RadioOutput::Text).message(&kept).unwrap();
-        on(paper.clone(), RadioOutput::Json).message(&kept).unwrap();
+        on(paper.clone(), TextOrJson::Text).message(&kept).unwrap();
+        on(paper.clone(), TextOrJson::Json).message(&kept).unwrap();
 
         assert_eq!(
             paper.text(),

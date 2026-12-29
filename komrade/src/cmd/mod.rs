@@ -13,6 +13,7 @@ mod hq;
 mod init;
 mod journal;
 mod list;
+mod live;
 mod lobby;
 mod local_daemon;
 mod machine;
