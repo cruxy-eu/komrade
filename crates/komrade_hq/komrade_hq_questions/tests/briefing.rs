@@ -2,9 +2,9 @@
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    COMES_IN, Distance, Fingers, GOES_BACK_IN, ItemId, Motion, OpenQuestion, QuestionId,
-    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Sent, Shown, Side,
-    Taller, Turn, fixtures,
+    COMES_IN, Distance, Fingers, GOES_BACK_IN, ItemId, Motion, OpenQuestion, QuestionsCommand,
+    QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Sent, Shown, Side, Taller, Turn,
+    fixtures,
 };
 use komrade_hq_shell::Timestamp;
 
@@ -12,7 +12,7 @@ fn at(milliseconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::milliseconds(milliseconds)
 }
 
-/// The Briefing over the nine questions of the fixtures, at the first one.
+/// The Briefing over the questions of the fixtures, at the first one.
 fn briefing() -> QuestionsState {
     let mut state = QuestionsState::default();
     let open = fixtures::open_at(at(0));
@@ -25,12 +25,16 @@ fn does(state: &mut QuestionsState, command: QuestionsCommand, now: i64) -> Vec<
     state.handle(QuestionsInput::Command(command), at(now))
 }
 
-/// Which question I am at, from 0, and 9 for the silence.
+/// Which question I am at, from 0. The silence is after the last one.
 fn place(state: &QuestionsState) -> usize {
     let view = state.view();
     let mut rows = view.rows.iter();
     let at = rows.position(|it| Some(&it.question.id) == view.selected.as_ref());
     at.unwrap_or(view.rows.len())
+}
+
+fn last_place(state: &QuestionsState) -> usize {
+    state.view().rows.len() - 1
 }
 
 fn turns(state: &mut QuestionsState, by: f32, fingers: Fingers, now: i64) -> Vec<QuestionsEvent> {
@@ -92,9 +96,12 @@ fn the_next_question_comes_from_below_and_the_one_before_from_above() {
     };
     assert_eq!((place(&state), from(&state)), (0, Some(Side::Above)));
 
-    let last = state.view().rows[8].question.id.clone();
+    let last = state.view().rows[last_place(&state)].question.id.clone();
     does(&mut state, QuestionsCommand::GoTo(last), 600);
-    assert_eq!((place(&state), from(&state)), (8, Some(Side::Below)));
+    assert_eq!(
+        (place(&state), from(&state)),
+        (last_place(&state), Some(Side::Below))
+    );
 }
 
 #[test]
@@ -107,10 +114,13 @@ fn at_both_ends_it_gives_a_little_and_stays() {
     };
     assert_eq!((place(&state), gives(&state)), (0, Some(Side::Above)));
 
-    let last = state.view().rows[8].question.id.clone();
+    let last = state.view().rows[last_place(&state)].question.id.clone();
     does(&mut state, QuestionsCommand::GoTo(last), 300);
     does(&mut state, QuestionsCommand::Next, 600);
-    assert_eq!((place(&state), gives(&state)), (8, Some(Side::Below)));
+    assert_eq!(
+        (place(&state), gives(&state)),
+        (last_place(&state), Some(Side::Below))
+    );
 }
 
 #[test]
@@ -119,12 +129,12 @@ fn after_the_last_one_is_the_silence_once_none_is_open() {
     let open = answered(fixtures::open_at(at(0)));
     state.handle(QuestionsInput::Open(open), at(0));
     assert_eq!(place(&state), 0, "I am at it still");
-    let last = state.view().rows[8].question.id.clone();
+    let last = state.view().rows[last_place(&state)].question.id.clone();
     does(&mut state, QuestionsCommand::GoTo(last), 300);
     does(&mut state, QuestionsCommand::Next, 600);
     assert_eq!(state.view().selected, None);
     does(&mut state, QuestionsCommand::Previous, 900);
-    assert_eq!(place(&state), 8, "and back from there");
+    assert_eq!(place(&state), last_place(&state), "and back from there");
 
     does(&mut state, QuestionsCommand::Next, 1_200);
     let asked = does(&mut state, QuestionsCommand::GoOn, 1_500);
@@ -135,19 +145,20 @@ fn after_the_last_one_is_the_silence_once_none_is_open() {
 fn a_question_that_comes_joins_at_the_end_and_one_that_ends_stays_and_nothing_moves() {
     let mut state = briefing();
     let mut open = fixtures::open_at(at(0));
+    let many = open.len();
     let ended = state.view().selected.clone();
     open.retain(|it| Some(&it.question.id) != ended.as_ref());
     let mut came = open[0].clone();
-    came.question.id = ItemId::Question(QuestionId::new("came"));
+    came.question.id = ItemId::Question(fixtures::id_of("came"));
     open.push(came);
     state.handle(QuestionsInput::Open(open), at(0));
 
     let view = state.view();
-    assert_eq!((place(&state), view.rows.len()), (0, 10));
+    assert_eq!((place(&state), view.rows.len()), (0, many + 1));
     assert_eq!(view.rows[0].is, RowIs::Left);
     assert_eq!(
-        view.rows[9].question.id,
-        ItemId::Question(QuestionId::new("came"))
+        view.rows[many].question.id,
+        ItemId::Question(fixtures::id_of("came"))
     );
     assert_eq!(view.motion, Motion::Still);
 }

@@ -34,6 +34,7 @@ fn a_window_that_opens_follows_each_of_its_streams_and_heard_nothing_yet() {
         Stream::Fleet,
         Stream::Layouts,
         Stream::Mail,
+        Stream::Questions,
     ];
     assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
@@ -96,8 +97,8 @@ fn the_list_of_the_factories_has_the_keys_until_it_closes() {
 }
 
 #[test]
-fn the_streams_of_the_fleet_and_of_my_mailbox_are_followed_again_when_they_end() {
-    for stream in [Stream::Fleet, Stream::Mail] {
+fn the_streams_of_the_fleet_of_my_mailbox_and_of_the_questions_are_followed_again_when_they_end() {
+    for stream in [Stream::Fleet, Stream::Mail, Stream::Questions] {
         let mut shell = live();
         shell.handle(ShellInput::Heard(stream.clone()), noon());
         assert_eq!(shell.connection(&stream), Connection::Live);

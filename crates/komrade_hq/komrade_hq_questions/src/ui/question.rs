@@ -4,9 +4,10 @@ use std::rc::Rc;
 
 use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
-use komrade_hq_replies::{AnswerIs, Given, Holds, QuestionText};
+use komrade_hq_replies::{AnswerIs, Holds};
 use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
+use komrade_questions_api::{PartGiven, QuestionText};
 
 use super::{Around, DIMMED, Run};
 use crate::question::{
@@ -102,8 +103,15 @@ pub(super) fn question(
 }
 
 /// What I answered, when it is known.
-fn given_of(row: &RowView) -> Option<&[Given]> {
-    if let Some(mine) = &row.mine {
+fn given_of(row: &RowView) -> Option<&[PartGiven]> {
+    let sent = match &row.is {
+        RowIs::Open { sent, .. } => sent.as_ref(),
+        RowIs::Left | RowIs::Decided(_) => None,
+    };
+    // What the daemon has is newer than what I sent from here.
+    if let Some(mine) = &row.mine
+        && (sent.is_none() || mine.is != AnswerIs::Sent)
+    {
         return Some(&mine.given);
     }
     match &row.is {
@@ -172,7 +180,7 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
 fn reference(it: &Reference, theme: &Theme) -> Div {
     let icon = match it {
         Reference::PullRequest(_) => Some(Icon::PullRequest),
-        Reference::Project(_) | Reference::Ticket(_) => None,
+        Reference::Ticket(_) => None,
     };
     div()
         .flex_none()
@@ -360,7 +368,7 @@ pub(super) fn button(
 fn part_of(
     part: &Part,
     is_one_of_several: bool,
-    given: Option<Option<&Given>>,
+    given: Option<Option<&PartGiven>>,
     began: Option<&Began>,
     theme: &Theme,
     run: &Run,
@@ -406,7 +414,7 @@ fn choice_of(
     part: &Part,
     choice: &Choice,
     number: usize,
-    given: Option<Option<&Given>>,
+    given: Option<Option<&PartGiven>>,
     began: Option<&Began>,
     theme: &Theme,
     run: &Run,
@@ -486,7 +494,9 @@ fn choice_of(
 /// What is to say under it: where it is answered, or how it ended.
 fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Option<Div> {
     let quiet = |says: String| div().text_color(theme.muted).child(says);
-    if let Some(mine) = &row.mine {
+    if let Some(mine) = &row.mine
+        && !row.is_open()
+    {
         let id = &row.question.id;
         let says = words::how_mine_stands(&mine.is, around.now, around.zone);
         let undo = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. }).then(|| {
@@ -515,9 +525,10 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         );
     }
     match &row.is {
-        RowIs::Open { sent: Some(_), .. } => Some(quiet(words::SENT.to_owned())),
+        RowIs::Open { sent: Some(_), .. } if !row.is_open() => Some(quiet(words::SENT.to_owned())),
         RowIs::Open {
             answered: AnsweredWhere::InItsTerminal,
+            sent,
             ..
         } => Some(
             div()
@@ -525,7 +536,10 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
                 .items_center()
                 .gap(px(12.))
                 .child(to_its_terminal(theme, run))
-                .child(quiet(words::in_its_terminal(&row.question).to_owned())),
+                .child(quiet(match sent {
+                    Some(_) => words::NOT_TAKEN.to_owned(),
+                    None => words::in_its_terminal(&row.question).to_owned(),
+                })),
         ),
         RowIs::Open { .. } => None,
         RowIs::Left => Some(quiet(words::LEFT.to_owned())),

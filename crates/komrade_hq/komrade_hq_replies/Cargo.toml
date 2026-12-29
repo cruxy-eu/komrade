@@ -11,4 +11,5 @@ description = "What I send to a message in komrade HQ: the words that I did not 
 chrono.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
+komrade_questions_api.workspace = true
 komrade_walkie_talkie_api.workspace = true

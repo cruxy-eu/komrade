@@ -29,7 +29,10 @@ pub(super) fn row(
     // It is named after its question, so a press that began on another one is no click on this one.
     let name = match &id {
         ItemId::Question(question) => format!("question:{}", question.as_str()),
-        ItemId::Terminal(session) => format!("terminal:{session}"),
+        ItemId::Terminal { session, helper } => {
+            let helper = helper.as_deref().unwrap_or_default();
+            format!("terminal:{session}:{helper}")
+        }
     };
     let run_of_it = Rc::clone(run);
     let run = Rc::clone(run);

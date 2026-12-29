@@ -6530,6 +6530,8 @@ dependencies = [
  "komrade_hq_theme",
  "komrade_kernel",
  "komrade_logging",
+ "komrade_questions_api",
+ "komrade_questions_client",
  "komrade_review",
  "komrade_review_client",
  "komrade_review_inbox",
@@ -6612,6 +6614,7 @@ dependencies = [
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
+ "komrade_questions_api",
  "komrade_sessions_api",
 ]
 
@@ -6622,6 +6625,7 @@ dependencies = [
  "chrono",
  "komrade_hq_shell",
  "komrade_kernel",
+ "komrade_questions_api",
  "komrade_walkie_talkie_api",
 ]
 

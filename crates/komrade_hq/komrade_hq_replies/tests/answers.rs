@@ -5,20 +5,23 @@ use std::collections::BTreeSet;
 use chrono::TimeDelta;
 use komrade_hq_replies::{
     ASKS_AGAIN_AFTER, AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput,
-    Given, Holds, LATER_IS, LEAVES_AFTER, QuestionId, QuestionText,
+    Holds, LATER_IS, LEAVES_AFTER,
 };
 use komrade_hq_shell::Timestamp;
+use komrade_kernel::QuestionId;
+use komrade_questions_api::{AnswerError, How, PartGiven, QuestionText};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::seconds(100_000 + seconds)
 }
 
 fn id(name: &str) -> QuestionId {
-    QuestionId::new(name)
+    let id = format!("q-{name:0<32}");
+    QuestionId::new(&id).unwrap()
 }
 
-fn says(words: &str) -> Vec<Given> {
-    vec![Given {
+fn says(words: &str) -> Vec<PartGiven> {
+    vec![PartGiven {
         answers: BTreeSet::from([1]),
         words: Some(QuestionText::new(words)),
     }]
@@ -111,7 +114,7 @@ fn a_question_that_i_answered_takes_no_other_answer() {
 fn an_answer_that_lacks_a_part_is_none() {
     let mut answers = answers();
     let mut given = says("Go on");
-    given.push(Given::default());
+    given.push(PartGiven::default());
     let give = AnswerCommand::Give {
         question: id("a"),
         given,
@@ -232,6 +235,48 @@ fn an_answer_that_the_daemon_refuses_gives_the_question_back() {
     };
     assert_eq!(comes(&mut answers, "a", refused, 9), [not_sent]);
     assert_eq!(is(&answers, "a"), None);
+}
+
+#[test]
+fn a_question_that_waits_again_after_i_answered_takes_an_answer_again() {
+    let mut answers = answers();
+    gives(&mut answers, "a", 0);
+    passes(&mut answers, 8);
+    comes(&mut answers, "a", AnswerOutcome::Sent, 9);
+    waits(&mut answers, &["b"], 10);
+    assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
+    // The daemon started again and does not know of it.
+    waits(&mut answers, &["a", "b"], 60);
+    assert_eq!(is(&answers, "a"), None);
+}
+
+#[test]
+fn an_answer_to_a_question_that_ended_with_another_one_is_dropped_also_when_it_may_be_sent() {
+    let mut answers = answers();
+    gives(&mut answers, "a", 0);
+    passes(&mut answers, 8);
+    let reason = "nothing came".to_owned();
+    comes(&mut answers, "a", AnswerOutcome::NotKnown { reason }, 9);
+    let events = comes(&mut answers, "a", AnswerOutcome::EndedOtherwise, 20);
+    assert!(matches!(events[..], [AnswersEvent::Dropped { .. }]));
+}
+
+#[test]
+fn what_the_daemon_says_of_an_answer_tells_mine_from_another_one() {
+    let of = |error| AnswerOutcome::of(&says("Go on"), &Err(error));
+    let answered = |words| AnswerError::Answered {
+        id: id("a"),
+        given: says(words),
+    };
+    let over = |how| AnswerError::Over { id: id("a"), how };
+    assert_eq!(of(answered(" Go  on ")), AnswerOutcome::Sent);
+    assert_eq!(of(answered("Stop")), AnswerOutcome::EndedOtherwise);
+    assert_eq!(of(over(How::Answered)), AnswerOutcome::Over);
+    assert_eq!(of(over(How::WentOn)), AnswerOutcome::EndedOtherwise);
+    let unknown = AnswerError::NoSuchQuestion { id: id("a") };
+    assert_eq!(of(unknown), AnswerOutcome::EndedOtherwise);
+    let in_its_terminal = AnswerError::InItsTerminal { id: id("a") };
+    assert!(matches!(of(in_its_terminal), AnswerOutcome::Refused { .. }));
 }
 
 #[test]

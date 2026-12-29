@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, Given, ItemId, Kind, QuestionText, QuestionsCommand, QuestionsEvent, QuestionsInput,
+    Field, ItemId, Kind, PartGiven, QuestionText, QuestionsCommand, QuestionsEvent, QuestionsInput,
     QuestionsState, Saying, Shown, fixtures,
 };
 use komrade_hq_replies::{AnswerCommand, Answers, AnswersEvent, AnswersInput};
@@ -37,7 +37,7 @@ impl Desk {
         let open = fixtures::open_at(at(0));
         let ids = open.iter().filter_map(|it| match &it.question.id {
             ItemId::Question(id) => Some(id.clone()),
-            ItemId::Terminal(_) => None,
+            ItemId::Terminal { .. } => None,
         });
         self.answers
             .handle(AnswersInput::Waits(ids.collect()), at(now));
@@ -46,7 +46,7 @@ impl Desk {
     }
 
     /// Does it, and returns what I answered with it.
-    fn does(&mut self, command: QuestionsCommand, now: i64) -> Option<Vec<Given>> {
+    fn does(&mut self, command: QuestionsCommand, now: i64) -> Option<Vec<PartGiven>> {
         let events = self
             .questions
             .handle(QuestionsInput::Command(command), at(now));
@@ -70,7 +70,7 @@ impl Desk {
         given
     }
 
-    fn key(&mut self, key: &str, now: i64) -> Option<Vec<Given>> {
+    fn key(&mut self, key: &str, now: i64) -> Option<Vec<PartGiven>> {
         let focus = match self.questions.view().field {
             Field::HasTheKeys => Focus::TextInPlace,
             Field::HasNot => Focus::Tab,
@@ -79,7 +79,7 @@ impl Desk {
         self.does(command, now)
     }
 
-    fn writes(&mut self, words: &str, now: i64) -> Option<Vec<Given>> {
+    fn writes(&mut self, words: &str, now: i64) -> Option<Vec<PartGiven>> {
         self.key("m", now);
         self.does(QuestionsCommand::Write(QuestionText::new(words)), now);
         self.key("enter", now)
@@ -102,19 +102,19 @@ impl Desk {
     }
 }
 
-fn number(number: usize) -> Vec<Given> {
+fn number(number: usize) -> Vec<PartGiven> {
     numbers(&[number])
 }
 
-fn numbers(numbers: &[usize]) -> Vec<Given> {
-    vec![Given {
+fn numbers(numbers: &[usize]) -> Vec<PartGiven> {
+    vec![PartGiven {
         answers: numbers.iter().copied().collect(),
         words: None,
     }]
 }
 
-fn words(words: &str) -> Vec<Given> {
-    vec![Given {
+fn words(words: &str) -> Vec<PartGiven> {
+    vec![PartGiven {
         answers: BTreeSet::new(),
         words: Some(QuestionText::new(words)),
     }]
@@ -220,7 +220,7 @@ fn one_key_says_that_the_agent_decides_explains_or_that_none_fits() {
 fn my_own_words_answer_and_a_number_before_them_takes_that_answer() {
     let writes = |says: &str| Desk::new(Shown::List).writes(says, 0);
     let with = |answer: usize, says: &str| {
-        Some(vec![Given {
+        Some(vec![PartGiven {
             answers: BTreeSet::from([answer]),
             words: Some(QuestionText::new(says)),
         }])
@@ -409,7 +409,7 @@ fn what_i_said_to_a_question_that_ended_is_told_with_its_words() {
     let Some(ItemId::Question(question)) = desk.questions.view().selected.clone() else {
         panic!("it is a question")
     };
-    let given = vec![Given {
+    let given = vec![PartGiven {
         answers: BTreeSet::from([1]),
         words: Some(QuestionText::new("but not on Friday")),
     }];

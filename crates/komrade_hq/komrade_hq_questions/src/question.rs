@@ -2,16 +2,20 @@
 
 use std::cmp::Ordering;
 
-use komrade_hq_replies::{Given, QuestionId, QuestionText};
 use komrade_hq_shell::{PullRequestRef, Timestamp};
-use komrade_kernel::{ProjectName, SessionAddress, SessionId};
+use komrade_kernel::QuestionId;
+use komrade_kernel::{SessionAddress, SessionId};
+use komrade_questions_api::{PartGiven, QuestionText};
 
 /// What names one thing on the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemId {
     Question(QuestionId),
-    /// Whatever this session waits for in its terminal.
-    Terminal(SessionId),
+    /// Whatever this session waits for in its terminal, or a helper of its agent.
+    Terminal {
+        session: SessionId,
+        helper: Option<String>,
+    },
 }
 
 impl ItemId {
@@ -19,9 +23,18 @@ impl ItemId {
     pub(crate) fn compare(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Question(one), Self::Question(other)) => one.cmp(other),
-            (Self::Terminal(one), Self::Terminal(other)) => one.as_str().cmp(other.as_str()),
-            (Self::Question(_), Self::Terminal(_)) => Ordering::Less,
-            (Self::Terminal(_), Self::Question(_)) => Ordering::Greater,
+            (
+                Self::Terminal { session, helper },
+                Self::Terminal {
+                    session: other,
+                    helper: other_helper,
+                },
+            ) => {
+                let by_session = session.as_str().cmp(other.as_str());
+                by_session.then_with(|| helper.cmp(other_helper))
+            }
+            (Self::Question(_), Self::Terminal { .. }) => Ordering::Less,
+            (Self::Terminal { .. }, Self::Question(_)) => Ordering::Greater,
         }
     }
 }
@@ -45,10 +58,9 @@ pub struct Asker {
     pub address: Option<SessionAddress>,
 }
 
-/// Something that a question is about, next to the workspace of its agent.
+/// Something that a question is about. Its project is no such thing: the address of whoever asks names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reference {
-    Project(ProjectName),
     PullRequest(PullRequestRef),
     Ticket(TicketName),
 }
@@ -183,7 +195,7 @@ pub enum AnsweredWhere {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
-    pub given: Vec<Given>,
+    pub given: Vec<PartGiven>,
     pub at: Timestamp,
 }
 
@@ -203,11 +215,11 @@ pub struct Ended {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum How {
     AnsweredHere {
-        given: Vec<Given>,
+        given: Vec<PartGiven>,
     },
     /// Without what I said when nobody could read that.
     AnsweredInItsTerminal {
-        given: Option<Vec<Given>>,
+        given: Option<Vec<PartGiven>>,
     },
     /// Its agent did not wait for me.
     WentOn {
@@ -240,6 +252,11 @@ impl Question {
 }
 
 impl OpenQuestion {
+    /// Whether I answered it, and nobody is there any more to take that answer. It waits for me again.
+    pub fn is_back(&self) -> bool {
+        self.sent.is_some() && self.answered_where() == AnsweredWhere::InItsTerminal
+    }
+
     /// Where it is answered: whatever is no choice has to be in its terminal, also when nobody says so.
     pub fn answered_where(&self) -> AnsweredWhere {
         match &self.question.asked {

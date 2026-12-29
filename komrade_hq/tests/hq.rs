@@ -35,6 +35,7 @@ use komrade_hq_terminal::{
     AttachId, Size, SizeWeight, StreamSaid, TerminalCommand, TerminalInput, WhenDown,
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
+use komrade_questions_api as api;
 use komrade_review_client::{Attachment, Row, SourceStatus};
 use komrade_walkie_talkie_client::{MailText, MyMailChange};
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
@@ -441,6 +442,7 @@ fn a_window_that_opens_follows_each_of_its_streams_and_refreshes_when_it_comes_t
             Effect::FollowFleet,
             Effect::FollowLayouts,
             Effect::FollowMail,
+            Effect::FollowQuestions,
         ]
     );
     assert_eq!(hq.handle(Input::WindowActivated, morning()), []);
@@ -2548,24 +2550,112 @@ fn keys(hq: &mut Hq, keys: &[&str], now: Timestamp, made_up: &mut fixtures::Made
 fn the_word_hotline_counts_the_questions_that_are_open_and_leads_to_them() {
     let made_up = &mut fixtures::MadeUp::default();
     let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
-    assert_eq!(hq.view().inbox.hotline, 9);
+    let many = komrade_hq_questions::fixtures::open_at(morning()).len();
+    assert_eq!(hq.view().inbox.hotline, many);
 
     let word = Command::Inbox(InboxCommand::OpenHotline);
     hq.handle(Input::Command(word), morning());
     assert_eq!(hq.view().front, Screen::Questions);
-    assert_eq!(hq.view().questions.rows.len(), 9);
+    assert_eq!(hq.view().questions.rows.len(), many);
 
     hq.handle(Input::MailRefused(Refusal::NotServed), noon());
-    assert_eq!(hq.view().inbox.hotline, 9, "they are no mail");
+    assert_eq!(hq.view().inbox.hotline, many, "they are no mail");
 }
 
 #[test]
-fn over_a_daemon_nobody_says_yet_what_is_open_and_what_was_decided() {
+fn an_older_daemon_serves_no_questions_and_nobody_keeps_what_was_decided() {
     let mut hq = Hq::new();
     hq.handle(Input::WindowOpened, morning());
-    let questions = hq.view().questions;
-    assert_eq!(questions.not_known, Some(NotKnown::NotServed));
-    assert_eq!(questions.kept, Kept::NotYet);
+    let not_known = |hq: &Hq| hq.view().questions.not_known;
+    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
+    hq.handle(Input::QuestionsRefused(Refusal::Unreachable), morning());
+    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
+    hq.handle(Input::QuestionsRefused(Refusal::NotServed), morning());
+    assert_eq!(not_known(&hq), Some(NotKnown::NotServed));
+    assert_eq!(hq.view().questions.kept, Kept::NotYet);
+}
+
+/// A daemon that says that this question of the fixtures is open.
+fn says_open(ids: &[&str]) -> Input {
+    let questions = ids.iter().map(|id| api::OpenQuestion {
+        question: api::Question {
+            id: komrade_hq_questions::fixtures::id_of(id),
+            asker: api::Asker {
+                session: SessionId::from("0099aabb"),
+                address: None,
+                helper: None,
+            },
+            refs: Vec::new(),
+            standing: api::Standing::StandsStill,
+            facts: api::Facts::default(),
+            asked: api::Asked::Choice {
+                parts: vec![api::Part {
+                    text: QuestionText::new("Go on?"),
+                    title: None,
+                    choices: vec![api::Choice {
+                        answer: QuestionText::new("Yes"),
+                        leads_to: None,
+                    }],
+                    background: None,
+                    advice: None,
+                    pick: api::Pick::One,
+                    is_cut: false,
+                }],
+            },
+            asked_at: morning(),
+        },
+        sent: None,
+        answered: api::AnsweredWhere::Here,
+    });
+    Input::QuestionsSaid(StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::new(1),
+        state: api::OpenQuestions {
+            questions: questions.collect(),
+            ..api::OpenQuestions::default()
+        },
+    }))
+}
+
+#[test]
+fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_question_is_open() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(says_open(&["a"]), morning());
+    assert_eq!(hq.view().inbox.hotline, 1);
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["1"], noon(), made_up);
+
+    let ended = hq.handle(Input::QuestionsEnded, noon());
+    assert_eq!(ended, [Effect::FollowQuestions]);
+    let is_sent = |effects: &[Effect]| {
+        let mut effects = effects.iter();
+        effects.any(|it| matches!(it, Effect::Answer { .. }))
+    };
+    let later = noon() + LEAVES_AFTER;
+    assert!(!is_sent(&hq.handle(Input::TimePassed, later)));
+    assert!(is_sent(&hq.handle(says_open(&["a"]), later)));
+}
+
+#[test]
+fn an_answer_whose_question_is_over_when_the_daemon_is_back_is_not_sent() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(says_open(&["a", "b"]), morning());
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["1"], noon(), made_up);
+    hq.handle(Input::QuestionsEnded, noon());
+
+    let effects = hq.handle(says_open(&["b"]), noon() + LEAVES_AFTER);
+    assert!(!effects.iter().any(|it| matches!(it, Effect::Answer { .. })));
+    let toasts = hq.view().toasts;
+    assert!(
+        toasts
+            .iter()
+            .any(|it| it.toast.title == "Your answer was not sent")
+    );
 }
 
 #[test]

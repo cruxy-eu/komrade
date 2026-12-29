@@ -67,6 +67,8 @@ pub enum Stream {
     Layouts,
     /// My own mailbox.
     Mail,
+    /// What agents ask me.
+    Questions,
     /// A change that the window looks at: one that the open workspace names. A workspace of several repositories names
     /// several. Each is followed for as long as the window looks at it.
     Change(ChangeRef),
@@ -710,6 +712,7 @@ pub struct Shell {
     fleet: Followed,
     layouts: Followed,
     mail: Followed,
+    questions: Followed,
     /// The changes that the window looks at, and how the stream of each stands.
     looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
@@ -760,6 +763,7 @@ impl Shell {
             fleet: OPENING,
             layouts: OPENING,
             mail: OPENING,
+            questions: OPENING,
             looking: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
@@ -1090,6 +1094,7 @@ impl Shell {
                 ShellEffect::Follow(Stream::Fleet),
                 ShellEffect::Follow(Stream::Layouts),
                 ShellEffect::Follow(Stream::Mail),
+                ShellEffect::Follow(Stream::Questions),
             ],
             // I did not ask for this one, so nothing says that it waits.
             ShellInput::WindowActivated => self.refresh(),
@@ -1153,6 +1158,10 @@ impl Shell {
             ShellInput::Ended(Stream::Mail) => {
                 self.mail.ended(now);
                 vec![ShellEffect::Follow(Stream::Mail)]
+            }
+            ShellInput::Ended(Stream::Questions) => {
+                self.questions.ended(now);
+                vec![ShellEffect::Follow(Stream::Questions)]
             }
             ShellInput::Ended(stream @ Stream::Change(_)) => {
                 // A stream that ended while the window looks at its change is opened again.
@@ -1663,6 +1672,7 @@ impl Shell {
             Stream::Fleet => Some(&self.fleet),
             Stream::Layouts => Some(&self.layouts),
             Stream::Mail => Some(&self.mail),
+            Stream::Questions => Some(&self.questions),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)
@@ -1677,6 +1687,7 @@ impl Shell {
             Stream::Fleet => Some(&mut self.fleet),
             Stream::Layouts => Some(&mut self.layouts),
             Stream::Mail => Some(&mut self.mail),
+            Stream::Questions => Some(&mut self.questions),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter_mut();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)

@@ -1,8 +1,9 @@
 //! What the screen says of the questions, in words.
 
 use chrono::{DateTime, FixedOffset};
-use komrade_hq_replies::{AnswerIs, Given, Holds, MyAnswer, QuestionText};
+use komrade_hq_replies::{AnswerIs, Holds, MyAnswer};
 use komrade_hq_shell::{Names, Timestamp};
+use komrade_questions_api::{PartGiven, QuestionText};
 
 use crate::question::{Asked, Asker, How, Question, Reference, Standing, Undoing};
 use crate::state::{NotKnown, RowView, address_of};
@@ -19,6 +20,12 @@ pub const GO_BACK: &str = "Go back";
 pub const NOTHING_DECIDED: &str = "Nothing is decided yet.";
 pub const NOT_KEPT: &str = "Nobody keeps what you decide yet.";
 pub const NOT_KEPT_WHY: &str = "The daemon does not write it down.";
+/// What an agent wants that is not logged in any more.
+pub const LOGIN: &str = "Its agent has to be logged in again";
+pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
+    "Nothing waits on the list, and nobody knows of every agent whether it waits.";
+pub const NOT_TAKEN: &str =
+    "You answered, and its agent did not take it. It can be answered in its terminal alone now.";
 pub const LEFT: &str = "It waits no more.";
 pub const SENT: &str = "You answered, and its agent does not have it yet.";
 pub const CUT: &str = "Some of it was too long, and is in its terminal alone.";
@@ -55,10 +62,9 @@ pub fn whole_name(asker: &Asker) -> String {
     address.map_or_else(|| "a session".to_owned(), ToString::to_string)
 }
 
-/// What a question is about, next to its workspace: `gadgets`, `#108`, `SHOP-41`.
+/// What a question is about, next to its workspace: `#108`, `SHOP-41`.
 pub fn reference(reference: &Reference) -> String {
     match reference {
-        Reference::Project(project) => project.to_string(),
         Reference::PullRequest(pull_request) => format!("#{}", pull_request.number),
         Reference::Ticket(ticket) => ticket.as_str().to_owned(),
     }
@@ -167,7 +173,7 @@ pub fn show(so_many: usize) -> &'static str {
 }
 
 /// What I said, on one line: the answers that I took and my words, one part after the other.
-pub fn said(question: Option<&Question>, given: &[Given]) -> String {
+pub fn said(question: Option<&Question>, given: &[PartGiven]) -> String {
     let parts = question.map(Question::parts).unwrap_or_default();
     let says = given.iter().enumerate().flat_map(|(at, given)| {
         let choices = parts.get(at).map(|it| it.choices.as_slice());
@@ -184,7 +190,7 @@ pub fn said(question: Option<&Question>, given: &[Given]) -> String {
 }
 
 /// Why an answer was not sent, with what it was, which is nowhere else.
-pub fn dropped(question: Option<&Question>, given: &[Given]) -> String {
+pub fn dropped(question: Option<&Question>, given: &[PartGiven]) -> String {
     format!(
         "The question does not wait any more. You said: “{}”",
         said(question, given)

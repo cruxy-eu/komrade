@@ -1,8 +1,8 @@
 //! What agents ask me, as a feature of komrade HQ: the questions that are open, those that are decided, and the one that
 //! I am at.
 //!
-//! `docs/specs/domains/hq.md` describes it, as Questions and the Briefing. [`QuestionsState`] is handed what is open and
-//! what is decided, in types of its own, and puts it in its order. The view is the module `ui`, behind the feature `ui`.
+//! `docs/specs/domains/hq.md` describes it, as Questions and the Briefing. [`QuestionsState`] is handed what the
+//! daemon says is open and what is decided, has them in types of its own, and puts them in their order. The view is the module `ui`, behind the feature `ui`.
 //!
 //! | Type | Is |
 //! |---|---|
@@ -24,6 +24,7 @@ pub mod fixtures;
 mod motion;
 mod open;
 mod question;
+mod said;
 mod state;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
@@ -32,12 +33,14 @@ pub mod words;
 mod writing;
 
 pub use commands::COMMANDS;
-pub use komrade_hq_replies::{Given, QuestionId, QuestionText};
+pub use komrade_kernel::QuestionId;
+pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,
     OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, TicketName, Undoing,
 };
+pub use said::QuestionsMessage;
 pub use state::{
     ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, NotKnown, QuestionsCommand,
     QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs, RowView, SessionsMessage,

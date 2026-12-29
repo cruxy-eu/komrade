@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
+use komrade_kernel::QuestionId;
+use komrade_questions_api::{AnswerError, How, OpenQuestion, PartGiven};
 
 use crate::held::{Holds, LATE, LEAVES_AFTER, Mailbox};
-use crate::question::{Given, QuestionId};
 use crate::replies::{ASKS_AGAIN_AFTER, whole_seconds_below};
 
 /// How long a question stays away that I left for later.
@@ -22,7 +23,7 @@ pub enum AnswerCommand {
     /// This is my answer, for each part in their order. It leaves after [`LEAVES_AFTER`].
     Give {
         question: QuestionId,
-        given: Vec<Given>,
+        given: Vec<PartGiven>,
     },
     /// Ask me again after [`LATER_IS`]. Its agent is told nothing.
     Later { question: QuestionId },
@@ -57,8 +58,10 @@ pub enum AnswersInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerOutcome {
     Sent,
-    /// The question was over already.
+    /// The question was over already, with an answer from here. An earlier try may have been that one.
     Over,
+    /// It ended with something else, or has another answer.
+    EndedOtherwise,
     /// The daemon says why it does not take it.
     Refused {
         reason: String,
@@ -73,6 +76,50 @@ pub enum AnswerOutcome {
     },
 }
 
+impl AnswerOutcome {
+    /// What it means that the daemon `said` this when it was sent `given`.
+    pub fn of(given: &[PartGiven], said: &Result<OpenQuestion, AnswerError>) -> Self {
+        let Err(error) = said else {
+            return Self::Sent;
+        };
+        match error {
+            // An earlier try was this one.
+            AnswerError::Answered { given: other, .. } if is_the_same(given, other) => Self::Sent,
+            AnswerError::Over {
+                how: How::Answered, ..
+            } => Self::Over,
+            AnswerError::Answered { .. }
+            | AnswerError::Over { .. }
+            | AnswerError::NoSuchQuestion { .. } => Self::EndedOtherwise,
+            AnswerError::InItsTerminal { .. } => Self::Refused {
+                reason: "It can be answered in its terminal alone now.".to_owned(),
+            },
+            AnswerError::NotGiven { reason, .. } => Self::Refused {
+                reason: format!("The daemon did not take it: {reason}."),
+            },
+            AnswerError::NotYours | AnswerError::Unknown => Self::Refused {
+                reason: error.to_string(),
+            },
+        }
+    }
+}
+
+/// Whether both say the same. The daemon cleans the words that it is sent.
+fn is_the_same(one: &[PartGiven], other: &[PartGiven]) -> bool {
+    let words = |it: &PartGiven| {
+        let words = it.words.as_ref()?.as_str().split_whitespace();
+        Some(words.map(str::to_owned).collect::<Vec<_>>())
+    };
+    let is_one = |(one, other): (&PartGiven, &PartGiven)| {
+        one.answers == other.answers && words(one) == words(other)
+    };
+    one.len() == other.len() && one.iter().zip(other).all(is_one)
+}
+
+fn says_nothing(it: &PartGiven) -> bool {
+    it.answers.is_empty() && it.words.is_none()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswersEvent {
     /// This is all that I answered now.
@@ -81,7 +128,7 @@ pub enum AnswersEvent {
     /// come again, and has to count once.
     Answer {
         question: QuestionId,
-        given: Vec<Given>,
+        given: Vec<PartGiven>,
     },
     /// It left, and was not taken. I can answer again.
     NotSent {
@@ -91,7 +138,7 @@ pub enum AnswersEvent {
     /// It was not sent, because its question does not wait any more.
     Dropped {
         question: QuestionId,
-        given: Vec<Given>,
+        given: Vec<PartGiven>,
     },
     TookBack {
         question: QuestionId,
@@ -105,7 +152,7 @@ pub enum AnswersEvent {
 /// What I answered to one question, which takes no other answer meanwhile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MyAnswer {
-    pub given: Vec<Given>,
+    pub given: Vec<PartGiven>,
     pub is: AnswerIs,
 }
 
@@ -189,6 +236,7 @@ impl Answers {
         let mut events: Vec<_> = match input {
             AnswersInput::Command(command) => self.command(command, now).into_iter().collect(),
             AnswersInput::Waits(waits) => {
+                self.asks_again(&waits);
                 self.waits = waits;
                 Vec::new()
             }
@@ -217,10 +265,7 @@ impl Answers {
     fn command(&mut self, command: AnswerCommand, now: Timestamp) -> Option<AnswersEvent> {
         match command {
             AnswerCommand::Give { question, given } => {
-                if given.is_empty()
-                    || given.iter().any(Given::is_empty)
-                    || self.is_closed(&question)
-                {
+                if given.is_empty() || given.iter().any(says_nothing) || self.is_closed(&question) {
                     return None;
                 }
                 let at = now + LEAVES_AFTER;
@@ -250,11 +295,21 @@ impl Answers {
         None
     }
 
+    /// The daemon does not have what I answered to one that waits again, as after a restart. So I can answer it anew.
+    fn asks_again(&mut self, waits: &BTreeSet<QuestionId>) {
+        let is_done = |it: &QuestionId| {
+            let answer = self.all.get(it);
+            answer.is_some_and(|it| matches!(it.is, AnswerIs::Sent | AnswerIs::Dropped))
+        };
+        let again: Vec<_> = waits.iter().filter(|it| is_done(it)).cloned().collect();
+        again.iter().for_each(|it| self.forgets(it));
+    }
+
     fn is_closed(&self, question: &QuestionId) -> bool {
         self.all.contains_key(question)
     }
 
-    fn takes(&mut self, question: QuestionId, given: Vec<Given>, is: AnswerIs) {
+    fn takes(&mut self, question: QuestionId, given: Vec<PartGiven>, is: AnswerIs) {
         self.order.retain(|it| *it != question);
         self.order.push(question.clone());
         Arc::make_mut(&mut self.all).insert(question, MyAnswer { given, is });
@@ -329,7 +384,7 @@ impl Answers {
                 self.becomes(&question, AnswerIs::Sent);
                 None
             }
-            AnswerOutcome::Over => self.drops(question),
+            AnswerOutcome::Over | AnswerOutcome::EndedOtherwise => self.drops(question),
             // Only the daemon knows what became of an earlier try.
             AnswerOutcome::NotAsked { .. } if may_be_sent => {
                 self.again_at.insert(question, now + ASKS_AGAIN_AFTER);

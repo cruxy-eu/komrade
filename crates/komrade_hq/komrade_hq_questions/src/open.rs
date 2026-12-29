@@ -141,7 +141,7 @@ impl OpenRows {
 fn answer_to<'a>(id: &ItemId, mine: &'a MyAnswers) -> Option<&'a MyAnswer> {
     match id {
         ItemId::Question(question) => mine.to(question),
-        ItemId::Terminal(_) => None,
+        ItemId::Terminal { .. } => None,
     }
 }
 

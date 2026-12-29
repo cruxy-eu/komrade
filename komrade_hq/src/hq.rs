@@ -26,11 +26,11 @@ use komrade_hq_mail::{
     Shown as MailShown,
 };
 use komrade_hq_questions::{
-    Distance, ItemId, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
+    Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState,
     QuestionsView, Shown,
 };
 use komrade_hq_replies::{
-    Answers, AnswersEvent, AnswersInput, Came, Given, Questions, Replies, RepliesEvent,
+    AnswerOutcome, Answers, AnswersEvent, AnswersInput, Came, Questions, Replies, RepliesEvent,
     RepliesInput, RequestNumber,
 };
 use komrade_hq_shell::{
@@ -103,9 +103,15 @@ pub enum Input {
     Messages(MailInput),
     /// What agents ask me, and what I decided.
     Questions(QuestionsInput),
-    /// What came of a reply that I sent.
-    /// What came of an answer to a question, or when.
+    /// The stream of what agents ask me brought a message.
+    QuestionsSaid(QuestionsMessage),
+    /// The stream of what agents ask me did not open. The tasks try again, and say so each time.
+    QuestionsRefused(Refusal),
+    /// The stream of what agents ask me ended after it was open.
+    QuestionsEnded,
+    /// What came of an answer to a question.
     Answers(AnswersInput),
+    /// What came of a reply that I sent.
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
     Layouts(LayoutMessage),
@@ -126,24 +132,16 @@ pub enum Input {
     },
     /// The stream of `change` did not open. The tasks try again, and say so each time, unless the daemon does not
     /// know the change or serves no such stream.
-    ChangeRefused {
-        change: ChangeRef,
-        refusal: Refusal,
-    },
+    ChangeRefused { change: ChangeRef, refusal: Refusal },
     /// The stream of `change` ended after it was open.
-    ChangeEnded {
-        change: ChangeRef,
-    },
+    ChangeEnded { change: ChangeRef },
     /// The stream of the files of the worktree at `worktree` brought a message.
     Files {
         worktree: String,
         message: Box<FilesMessage>,
     },
     /// The stream of the files of the worktree at `worktree` is not open. The tasks try again, and say so each time.
-    FilesRefused {
-        worktree: String,
-        refusal: Refusal,
-    },
+    FilesRefused { worktree: String, refusal: Refusal },
     /// What came of [`Effect::ReadFile`]: what `head` has at `path`, or why nobody says it.
     FileRead {
         change: ChangeRef,
@@ -215,9 +213,7 @@ pub enum Input {
     /// The moment came that [`Hq::wakes_at`] named.
     TimePassed,
     /// The code has room for `columns` columns of its font.
-    CodeResized {
-        columns: u32,
-    },
+    CodeResized { columns: u32 },
     /// The main area, between the list and the files, is this large.
     Resized(Room),
     /// What reaches the terminals of the sessions: what their streams say, and what I type and do in
@@ -314,11 +310,14 @@ pub enum Effect {
         message: MessageId,
         body: MailText,
     },
+    /// Open the stream of what agents ask me, in the place of the one that is followed, and try until it opens. Each try that
+    /// fails comes back as [`Input::QuestionsRefused`], and each message as [`Input::QuestionsSaid`].
+    FollowQuestions,
     /// Send this answer to a question of an agent. What comes of it comes back as [`Input::Answers`], always. The same
     /// answer may come again, and has to count once.
     Answer {
-        question: komrade_hq_replies::QuestionId,
-        given: Vec<Given>,
+        question: komrade_kernel::QuestionId,
+        given: Vec<komrade_questions_client::PartGiven>,
     },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
@@ -698,6 +697,16 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Mail(MailEvent::WaitsNotKnown) => {
             vec![Routed::Inbox(InboxInput::MailWaits(Vec::new()))]
+        }
+        Event::Questions(QuestionsEvent::Heard { waits, answered }) => {
+            // Which of them wait is taken in before, so no answer leaves for one that is over.
+            let answered = answered.into_iter().map(|question| {
+                let outcome = AnswerOutcome::Sent;
+                Routed::Answers(AnswersInput::Came { question, outcome })
+            });
+            let waits = [Routed::Answers(AnswersInput::Waits(waits))];
+            let heard = [Routed::Answers(AnswersInput::Heard)];
+            waits.into_iter().chain(answered).chain(heard).collect()
         }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
@@ -1205,11 +1214,7 @@ impl Hq {
     /// Whom `input` concerns.
     fn routed(&mut self, input: Input, now: Timestamp) -> Vec<Routed> {
         match input {
-            Input::WindowOpened => vec![
-                Routed::Shell(ShellInput::WindowOpened),
-                // Nobody asks the daemon for them yet.
-                Routed::Questions(QuestionsInput::NotServed),
-            ],
+            Input::WindowOpened => vec![Routed::Shell(ShellInput::WindowOpened)],
             Input::WindowActivated => vec![
                 Routed::Shell(ShellInput::WindowActivated),
                 Routed::Change(ChangeInput::Window(Attention::InFront)),
@@ -1237,20 +1242,26 @@ impl Hq {
             Input::Command(Command::Questions(command)) => {
                 vec![Routed::Questions(QuestionsInput::Command(command))]
             }
-            Input::Questions(QuestionsInput::Open(open)) => {
-                let waits = open.iter().filter(|it| it.sent.is_none());
-                let waits = waits.filter_map(|it| match &it.question.id {
-                    ItemId::Question(question) => Some(question.clone()),
-                    ItemId::Terminal(_) => None,
+            Input::QuestionsSaid(message) => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Questions)),
+                Routed::Questions(QuestionsInput::Said(message)),
+            ],
+            Input::QuestionsRefused(refusal) => {
+                let refused = Routed::Shell(ShellInput::Refused {
+                    stream: Stream::Questions,
+                    refusal,
                 });
-                vec![
-                    Routed::Answers(AnswersInput::Waits(waits.collect())),
-                    Routed::Questions(QuestionsInput::Open(open)),
-                    Routed::Answers(AnswersInput::Heard),
-                ]
+                let away = Routed::Answers(AnswersInput::Away);
+                match refusal {
+                    Refusal::NotServed | Refusal::NotKnown => {
+                        vec![refused, away, Routed::Questions(QuestionsInput::NotServed)]
+                    }
+                    // What was open is so still, as far as anybody knows.
+                    Refusal::Unreachable => vec![refused, away],
+                }
             }
-            Input::Questions(QuestionsInput::NotServed) => vec![
-                Routed::Questions(QuestionsInput::NotServed),
+            Input::QuestionsEnded => vec![
+                Routed::Shell(ShellInput::Ended(Stream::Questions)),
                 Routed::Answers(AnswersInput::Away),
             ],
             Input::Questions(input) => vec![Routed::Questions(input)],
@@ -1617,6 +1628,7 @@ impl Hq {
                         ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
                         ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
                         ShellEffect::Follow(Stream::Mail) => Effect::FollowMail,
+                        ShellEffect::Follow(Stream::Questions) => Effect::FollowQuestions,
                         ShellEffect::Follow(Stream::Layouts) => Effect::FollowLayouts,
                         ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
                             changes: self.shell.looking().cloned().collect(),

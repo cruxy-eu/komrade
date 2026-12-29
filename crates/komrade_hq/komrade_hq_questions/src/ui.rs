@@ -16,10 +16,10 @@ use gpui::{
     point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use komrade_hq_replies::QuestionText;
 use komrade_hq_shell::Timestamp;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
+use komrade_questions_api::{QuestionText, Terminals};
 
 use crate::state::{Field, Filter, Kept, QuestionsCommand, QuestionsView, RowView};
 use crate::wheel::{Distance, Turn};
@@ -300,9 +300,10 @@ fn no_question(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
                 nothing(says, under, theme)
             }
             None => {
-                let under = match view.rows.is_empty() {
-                    true => words::NOTHING_WAITS,
-                    false => words::NOTHING_MORE_WAITS,
+                let under = match (view.terminals, view.rows.is_empty()) {
+                    (Terminals::NotKnown, _) => words::NOTHING_IS_KNOWN_TO_WAIT,
+                    (Terminals::Known, true) => words::NOTHING_WAITS,
+                    (Terminals::Known, false) => words::NOTHING_MORE_WAITS,
                 };
                 silence(view.came, under, theme, run)
             }

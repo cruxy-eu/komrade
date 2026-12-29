@@ -8,7 +8,14 @@ use crate::question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId,
     OpenQuestion, Part, Pick, Question, Reference, Standing, TicketName, Undoing,
 };
-use komrade_hq_replies::{Given, QuestionId, QuestionText};
+use komrade_kernel::QuestionId;
+use komrade_questions_api::{PartGiven, QuestionText};
+
+/// The ID of the question that the fixtures and the tests call `name`, in small letters and digits.
+pub fn id_of(name: &str) -> QuestionId {
+    let id = format!("q-{name:0<32}");
+    QuestionId::new(&id).expect("the fixture is a name of small letters and digits")
+}
 
 /// The questions that are open, the one that was asked first at the end.
 pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
@@ -44,7 +51,10 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
         ),
         open(
             Question {
-                id: ItemId::Terminal(SessionId::from("f7a8b9c0")),
+                id: ItemId::Terminal {
+                    session: SessionId::from("f7a8b9c0"),
+                    helper: None,
+                },
                 ..question(
                     "",
                     "claude@gadgets/links",
@@ -175,7 +185,6 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
                     holds_up: Some(text("The branch of the export cannot be merged")),
                     ..Facts::default()
                 },
-                references: vec![project("gadgets")],
                 ..question(
                     "export",
                     "claude@gadgets/export",
@@ -209,7 +218,6 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
                     undoing: Some(Undoing::CanBeUndone),
                 },
                 references: vec![
-                    project("gadgets"),
                     pull_request("acme/gadgets", 108),
                     Reference::Ticket(TicketName::new("SHOP-41")),
                 ],
@@ -256,7 +264,7 @@ pub fn decided_at(now: Timestamp) -> Vec<DecidedQuestion> {
         day.and_time(time).and_utc()
     };
     let took = |answer: usize| How::AnsweredHere {
-        given: vec![Given {
+        given: vec![PartGiven {
             answers: [answer].into(),
             words: None,
         }],
@@ -293,7 +301,7 @@ pub fn decided_at(now: Timestamp) -> Vec<DecidedQuestion> {
                 ("Parquet", "It is a tenth of the size."),
             ],
             How::AnsweredInItsTerminal {
-                given: Some(vec![Given {
+                given: Some(vec![PartGiven {
                     answers: [1].into(),
                     words: None,
                 }]),
@@ -305,7 +313,7 @@ pub fn decided_at(now: Timestamp) -> Vec<DecidedQuestion> {
             "Delete the 14 branches that are merged?",
             vec![("Delete them", "Each is in main."), ("Leave them", "")],
             How::AnsweredHere {
-                given: vec![Given {
+                given: vec![PartGiven {
                     answers: [1].into(),
                     words: Some(text("But leave those of the last week.")),
                 }],
@@ -326,7 +334,7 @@ pub fn decided_at(now: Timestamp) -> Vec<DecidedQuestion> {
             "What is an order without a shop called?",
             vec![],
             How::AnsweredHere {
-                given: vec![Given {
+                given: vec![PartGiven {
                     answers: [].into(),
                     words: Some(text("A stray order.")),
                 }],
@@ -356,7 +364,7 @@ fn open(question: Question, stands_still: Timestamp) -> OpenQuestion {
 
 fn question(id: &str, asker: &str, session: &str, asked: Asked, asked_at: Timestamp) -> Question {
     Question {
-        id: ItemId::Question(QuestionId::new(id)),
+        id: ItemId::Question(id_of(id)),
         asker: Asker {
             session: SessionId::from(session),
             address: asker.parse().ok(),
@@ -393,10 +401,6 @@ fn recommends(answer: usize, why: &str) -> Option<Advice> {
         answer,
         why: Some(text(why)),
     })
-}
-
-fn project(name: &str) -> Reference {
-    Reference::Project(name.parse().expect("the fixture is a project"))
 }
 
 fn pull_request(repository: &str, number: u64) -> Reference {

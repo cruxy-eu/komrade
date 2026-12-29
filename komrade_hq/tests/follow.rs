@@ -22,13 +22,18 @@ use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_replies::{Leaves, RepliesInput, ReplyCommand};
+use komrade_hq_replies::{AnswerOutcome, AnswersInput, Leaves, RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
+use komrade_questions_api::QuestionsOperation;
+use komrade_questions_client::{
+    Answer, AnswerError, AnsweredWhere, Asked, Asker, OpenQuestion, OpenQuestions, PartGiven,
+    Question, Questions, QuestionsChange,
+};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
     FetchSource, FileAtHead, ForgeHost, Looked, PullRequestNumber, PullRequestSummary, SourceId,
@@ -1691,6 +1696,118 @@ impl FeatureServer for MyMailbox {
     }
 
     fn followers_changed(&self, _: usize) {}
+}
+
+/// The questions of a daemon that has one, and takes the first answer without a word of its own.
+struct AgentsAsk {
+    changes: Publisher<QuestionsChange>,
+    answers: tokio::sync::mpsc::UnboundedSender<Answer>,
+}
+
+impl AgentsAsk {
+    fn question() -> OpenQuestion {
+        OpenQuestion {
+            question: Question {
+                id: komrade_hq_questions::fixtures::id_of("a"),
+                asker: Asker {
+                    session: SessionId::from("elsewhere"),
+                    address: None,
+                    helper: None,
+                },
+                refs: Vec::new(),
+                standing: komrade_questions_api::Standing::StandsStill,
+                facts: komrade_questions_api::Facts::default(),
+                asked: Asked::Choice { parts: Vec::new() },
+                asked_at: nine(),
+            },
+            sent: None,
+            answered: AnsweredWhere::Here,
+        }
+    }
+}
+
+impl FeatureServer for AgentsAsk {
+    type Feature = Questions;
+
+    async fn carry_out(&self, _: Actor, operation: QuestionsOperation) -> Reply {
+        let QuestionsOperation::Answer(answer) = operation else {
+            panic!("the app asks nothing else of the questions: {operation:?}");
+        };
+        let given = answer.given.clone();
+        let id = answer.id.clone();
+        let _ = self.answers.send(answer);
+        // As when its agent has the same answer already.
+        Reply::of::<Answer>(Err(AnswerError::Answered { id, given }))
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<OpenQuestions> {
+        Ok(first_snapshot(OpenQuestions {
+            questions: vec![Self::question()],
+            ..OpenQuestions::default()
+        }))
+    }
+
+    fn publisher(&self) -> &Publisher<QuestionsChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+#[tokio::test]
+async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let asks = AgentsAsk {
+        changes: Publisher::new(),
+        answers,
+    };
+    plane.mount(asks).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let view = app.until(|view| view.questions.waits == 1).await;
+    assert_eq!(view.inbox.hotline, 1);
+
+    let question = AgentsAsk::question().question.id;
+    let given = vec![PartGiven {
+        answers: [1].into(),
+        words: None,
+    }];
+    app.effects.run(Effect::Answer {
+        question: question.clone(),
+        given: given.clone(),
+    });
+    let came = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if let Input::Answers(came) = arrived.input {
+                return came;
+            }
+        }
+    };
+    let came = tokio::time::timeout(PATIENCE, came).await;
+    let outcome = AnswerOutcome::Sent;
+    assert_eq!(
+        came.expect("something came of it"),
+        AnswersInput::Came {
+            question: question.clone(),
+            outcome,
+        }
+    );
+    assert_eq!(
+        answered.recv().await,
+        Some(Answer {
+            id: question,
+            given
+        })
+    );
+    server.stop().await;
 }
 
 /// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the

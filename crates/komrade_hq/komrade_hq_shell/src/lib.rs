@@ -44,7 +44,14 @@
 //! let mut shell = Shell::new();
 //! let effects = shell.handle(ShellInput::WindowOpened, now);
 //!
-//! let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet, Stream::Layouts, Stream::Mail];
+//! let streams = [
+//!     Stream::Inbox,
+//!     Stream::Sessions,
+//!     Stream::Fleet,
+//!     Stream::Layouts,
+//!     Stream::Mail,
+//!     Stream::Questions,
+//! ];
 //! assert_eq!(effects, streams.map(ShellEffect::Follow));
 //! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```

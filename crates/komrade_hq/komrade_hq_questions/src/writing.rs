@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use komrade_hq_replies::{Given, QuestionText};
+use komrade_questions_api::{PartGiven, QuestionText};
 
 use crate::question::{Kind, Part, Pick, Question};
 
@@ -46,9 +46,9 @@ impl Began {
         self.answers.is_empty() && self.words.as_str().trim().is_empty()
     }
 
-    fn given(&self) -> Given {
+    fn given(&self) -> PartGiven {
         let words = self.words.as_str().trim();
-        Given {
+        PartGiven {
             answers: self.answers.clone(),
             words: (!words.is_empty()).then(|| QuestionText::new(words)),
         }
@@ -93,7 +93,7 @@ impl Writing {
 
     /// Takes the answer with this number. Where I can choose several, the same one again leaves it out, and nothing goes on
     /// by itself.
-    pub(crate) fn choose(&mut self, question: &Question, number: usize) -> Option<Vec<Given>> {
+    pub(crate) fn choose(&mut self, question: &Question, number: usize) -> Option<Vec<PartGiven>> {
         let part = question.parts().get(self.part)?;
         part.offers(number).then_some(())?;
         let here = self.here_mut()?;
@@ -113,7 +113,7 @@ impl Writing {
 
     /// Goes on with what I have for this part, or else with what is recommended. What nothing takes back is never taken
     /// so.
-    pub(crate) fn go_on(&mut self, question: &Question) -> Option<Vec<Given>> {
+    pub(crate) fn go_on(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
         let part = question.parts().get(self.part)?;
         let here = self.here_mut()?;
         if here.is_empty() {
@@ -127,7 +127,7 @@ impl Writing {
     }
 
     /// Goes on with what is in the field. A number at its beginning takes that answer: "1, but …".
-    pub(crate) fn submit(&mut self, question: &Question) -> Option<Vec<Given>> {
+    pub(crate) fn submit(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
         let part = question.parts().get(self.part)?;
         let here = self.here_mut()?;
         if here.words.as_str().trim().is_empty() {
@@ -147,7 +147,7 @@ impl Writing {
 
     /// Says one of the things that need no words of mine, with those that I have in the field. It is for a question of one
     /// part.
-    pub(crate) fn say(&self, question: &Question, saying: Saying) -> Option<Vec<Given>> {
+    pub(crate) fn say(&self, question: &Question, saying: Saying) -> Option<Vec<PartGiven>> {
         let [part] = question.parts() else {
             return None;
         };
@@ -160,14 +160,14 @@ impl Writing {
             true => says.to_owned(),
             false => format!("{says} {words}"),
         };
-        Some(vec![Given {
+        Some(vec![PartGiven {
             answers: BTreeSet::new(),
             words: Some(QuestionText::new(words)),
         }])
     }
 
     /// The next part that has nothing yet, or the whole answer when each has something.
-    fn goes_on(&mut self) -> Option<Vec<Given>> {
+    fn goes_on(&mut self) -> Option<Vec<PartGiven>> {
         let after = (self.part + 1)..self.parts.len();
         let mut left = after.chain(0..self.part);
         match left.find(|it| self.parts[*it].is_empty()) {

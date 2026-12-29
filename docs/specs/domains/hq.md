@@ -781,7 +781,7 @@ Both show the same questions.
 
 An older design of both is [`hotline-and-briefing.html`](../hotline-and-briefing.html).
 Where it differs from this section, this section holds: the Hotline had its answers on its rows, and Tom found that too busy.
-Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) and [the Briefing](#the-briefing) with [the keys that answer](#the-keys-that-answer), over questions that are made up: the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
+Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) and [the Briefing](#the-briefing) with [the keys that answer](#the-keys-that-answer), over [what the daemon says](questions.md): the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
 
 Both hold every question that an agent asks me and waits with, every plan that waits for a yes, every command to allow, and whatever else a session waits for in its terminal.
 A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-and-its-answer) is answered in its safehouse.
@@ -822,7 +822,8 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 - **While nobody keeps what I decide, `Decided` says so.**
 - **A question shows all that its agent said**: what each answer leads to, what is recommended and why, what waits for it, what happens when I say nothing, and whether it can be undone.
   What nobody said has no line.
-- **What it is about stands next to who asks**: its project, its pull request and its ticket, each when it is known.
+- **What it is about stands next to who asks**: its pull request and its ticket, each when it is known.
+  Its project is in the address of whoever asks.
 - **It opens at its first question**, each time that I come in from the workspaces.
 - **No row moves while I am there.**
   One that waits no more stays in its place, dimmed, and says so.
@@ -979,7 +980,10 @@ Both screens are two views of one state: an answer on one is there on the other.
   `esc` leaves the first as it was, and the same answer again sends nothing.
 - **What cannot be turned round cannot be changed**: a release that I agreed to, or a command that I allowed.
 - **Quitting HQ within the 8 seconds sends nothing**, and the question still waits.
-- **An answer that could not be sent is sent again with the same [request](walkie-talkie.md#requests-that-can-be-sent-twice)**, because it may have arrived.
+- **An answer that could not be sent is sent again as it is**, because it may have arrived.
+  A question takes one answer, so the daemon that has it already says with what, and the same one counts as sent.
+- **What I answered and nobody took waits for me again**, in the terminal of its agent, because [its hook is silent](questions.md#the-states).
+  One that the daemon does not know my answer to, as after a restart, can be answered again.
 - *Assumed*: **an answer that the daemon refuses puts its question back**, with what I said, and a [toast](#toasts) says why.
 
 ## Starting a workspace and a session

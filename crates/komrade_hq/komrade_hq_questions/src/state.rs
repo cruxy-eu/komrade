@@ -1,14 +1,15 @@
 //! The state of the questions in one window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
-use komrade_hq_replies::{
-    AnswerCommand, AnswerIs, Given, Holds, MyAnswer, MyAnswers, QuestionId, QuestionText,
-};
+use komrade_hq_replies::{AnswerCommand, AnswerIs, Holds, MyAnswer, MyAnswers};
 use komrade_hq_shell::{Names, SessionName, Timestamp};
+use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionId, WorkspaceAddress};
+use komrade_questions_api::{self as api, Terminals};
+use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
 use crate::motion::{COMES_IN, Motion, Moving, Side};
@@ -17,6 +18,7 @@ use crate::question::{
     AnsweredWhere, Asked, DecidedQuestion, Ended, ItemId, Kind, OpenQuestion, Question, Sent,
     Standing,
 };
+use crate::said::{self, QuestionsMessage};
 use crate::wheel::{Distance, Does, Turn, Wheel};
 use crate::words;
 use crate::writing::{Saying, Writing};
@@ -33,7 +35,9 @@ pub type SessionsMessage = StreamMessage<SessionList, SessionListChange>;
 /// What reaches the questions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionsInput {
-    /// These are all that are open now. Until the next word they are, as far as anybody knows.
+    /// The stream of the questions brought a message. Until the next one it is as that says, as far as anybody knows.
+    Said(QuestionsMessage),
+    /// These are all that are open now, with more around them than the daemon says yet.
     Open(Vec<OpenQuestion>),
     /// The daemon that answers does not serve the questions.
     NotServed,
@@ -54,7 +58,7 @@ pub enum QuestionsInput {
     /// What I answered to this question was not sent, because it does not wait any more.
     Dropped {
         question: QuestionId,
-        given: Vec<Given>,
+        given: Vec<PartGiven>,
     },
     /// It was not taken, and I can answer again.
     NotSent {
@@ -129,6 +133,11 @@ pub enum QuestionsCommand {
 /// What the app has to do, or the rest of it may care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionsEvent {
+    /// The daemon said what is open. The second ones have an answer of mine already, from here or from elsewhere.
+    Heard {
+        waits: BTreeSet<QuestionId>,
+        answered: BTreeSet<QuestionId>,
+    },
     /// This many are open now, which is another number than before.
     Waits(usize),
     /// I want to go to the session that asks, in its workspace.
@@ -168,6 +177,8 @@ pub struct QuestionsView {
     pub selected: Option<ItemId>,
     /// How many came while I was at none, because none was open.
     pub came: usize,
+    /// Whether it is known of every agent if it waits.
+    pub terminals: Terminals,
     /// Why nobody can say that nothing is open.
     pub not_known: Option<NotKnown>,
     pub kept: Kept,
@@ -244,6 +255,12 @@ impl RowView {
     /// Whether it waits for my answer.
     pub fn is_open(&self) -> bool {
         match &self.is {
+            // Nobody took what I answered, and it asks in its terminal again.
+            RowIs::Open {
+                sent: Some(_),
+                answered: AnsweredWhere::InItsTerminal,
+                ..
+            } => true,
             RowIs::Open { sent, .. } => sent.is_none() && self.mine.is_none(),
             RowIs::Left | RowIs::Decided(_) => false,
         }
@@ -295,6 +312,8 @@ enum Begins {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuestionsState {
     said: Said,
+    /// What the daemon says, once its stream is open.
+    followed: Option<api::OpenQuestions>,
     open: OpenRows,
     /// None while nobody keeps them.
     decided: Option<Vec<RowView>>,
@@ -352,7 +371,7 @@ impl QuestionsState {
         let (was_shown, was_field) = (self.shown, self.field);
         // Only what the daemon says changes a question under me.
         let was_asked = match input {
-            QuestionsInput::Open(_) => Some(self.asks_me()),
+            QuestionsInput::Open(_) | QuestionsInput::Said(_) => Some(self.asks_me()),
             _ => None,
         };
         // Nothing is over because nobody says any more what is open.
@@ -363,6 +382,7 @@ impl QuestionsState {
             }
         };
         match input {
+            QuestionsInput::Said(message) => self.follow(message),
             QuestionsInput::Open(open) => self.said = Said::Open(open),
             QuestionsInput::NotServed => {
                 self.said = Said::NotServed;
@@ -408,7 +428,7 @@ impl QuestionsState {
             QuestionsInput::Dropped { question, given } => {
                 self.writing.remove(&question);
                 let known = self.question(&question);
-                let reason = words::dropped(known, &given);
+                let reason = words::dropped(known.as_ref(), &given);
                 events.push(QuestionsEvent::NotAnswered { question, reason });
             }
             QuestionsInput::NotSent { question, reason } => {
@@ -419,6 +439,9 @@ impl QuestionsState {
             }
             QuestionsInput::Turned(turn) => events.extend(self.turned(turn, now)),
             QuestionsInput::TimePassed => {}
+        }
+        if was_asked.is_some() {
+            events.extend(self.says_what_waits());
         }
         self.renew(list);
         if self.shown != Shown::Briefing {
@@ -487,11 +510,48 @@ impl QuestionsState {
         Some(began.cloned().unwrap_or_else(|| Writing::to(question)))
     }
 
-    fn question(&self, id: &QuestionId) -> Option<&Question> {
+    /// The question `id`, also when it ended while I was away.
+    fn question(&self, id: &QuestionId) -> Option<Question> {
         let mut rows = self.open.rows().iter();
         let is_it = |it: &ItemId| matches!(it, ItemId::Question(it) if it == id);
-        rows.find(|it| is_it(&it.question.id))
-            .map(|it| &it.question)
+        let row = rows.find(|it| is_it(&it.question.id));
+        row.map(|it| it.question.clone()).or_else(|| {
+            let over = self.followed.as_ref()?.over(id)?;
+            Some(Question::from(&over.question))
+        })
+    }
+
+    fn follow(&mut self, message: QuestionsMessage) {
+        match message {
+            StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                self.followed = Some(snapshot.state);
+            }
+            StreamMessage::Change(change) => {
+                if let Some(followed) = &mut self.followed {
+                    followed.apply(change.change);
+                }
+            }
+        }
+        if let Some(followed) = &self.followed {
+            self.said = Said::Open(said::open(followed));
+        }
+    }
+
+    fn says_what_waits(&self) -> Option<QuestionsEvent> {
+        let Said::Open(open) = &self.said else {
+            return None;
+        };
+        let (mut waits, mut answered) = (BTreeSet::new(), BTreeSet::new());
+        for it in open {
+            if let ItemId::Question(id) = &it.question.id {
+                let into = match it.sent {
+                    Some(_) => &mut answered,
+                    None => &mut waits,
+                };
+                into.insert(id.clone());
+            }
+        }
+        Some(QuestionsEvent::Heard { waits, answered })
     }
 
     /// The question that a key answers at `now`, if one does.
@@ -517,7 +577,7 @@ impl QuestionsState {
     fn answers(
         &mut self,
         now: Timestamp,
-        with: impl FnOnce(&mut Writing, &Question) -> Option<Vec<Given>>,
+        with: impl FnOnce(&mut Writing, &Question) -> Option<Vec<PartGiven>>,
     ) -> Option<QuestionsEvent> {
         let question = self.takes_an_answer(now)?.clone();
         let ItemId::Question(id) = question.id.clone() else {
@@ -666,8 +726,8 @@ impl QuestionsState {
                 let send = AnswerCommand::SendAllTheSame { question };
                 return Some(QuestionsEvent::Answer(send));
             }
-            QuestionsCommand::TakeBack(ItemId::Terminal(_))
-            | QuestionsCommand::SendAllTheSame(ItemId::Terminal(_)) => {}
+            QuestionsCommand::TakeBack(ItemId::Terminal { .. })
+            | QuestionsCommand::SendAllTheSame(ItemId::Terminal { .. }) => {}
             QuestionsCommand::GoToSession => return self.goes_to_the_session(),
         }
         None
@@ -753,6 +813,10 @@ impl QuestionsState {
                 true => rows.iter().filter(|it| it.is_open()).count(),
                 false => 0,
             },
+            terminals: match &self.followed {
+                Some(followed) => followed.terminals,
+                None => Terminals::Known,
+            },
             not_known,
             kept: match self.decided {
                 Some(_) => Kept::Kept,
@@ -771,10 +835,10 @@ impl QuestionsState {
     fn waits(&self, open: &OpenQuestion) -> bool {
         let mine = match &open.question.id {
             ItemId::Question(id) => self.mine.to(id),
-            ItemId::Terminal(_) => None,
+            ItemId::Terminal { .. } => None,
         };
         let is_stuck = mine.is_none_or(|it| it.is == AnswerIs::Held(Holds::NotKnown));
-        open.sent.is_none() && is_stuck
+        open.is_back() || (open.sent.is_none() && is_stuck)
     }
 
     fn says_how_many_wait(&mut self) -> Option<QuestionsEvent> {
