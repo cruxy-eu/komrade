@@ -1,7 +1,7 @@
 //! What I send to a message of the open safehouse: which message it is, and where the keys are meanwhile. What I have for
 //! it is held by the app, for every feature.
 
-use komrade_hq_replies::{ChosenOption, Draft, Leaves, ReplyCommand};
+use komrade_hq_replies::{ChosenOption, Draft, ReplyCommand};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie_api::{Kind, MailText, Message, Writer};
 
@@ -12,8 +12,7 @@ use crate::view::{Over, ReplyAt, ReplyIs, ReplyView};
 /// Which message I want to write to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyTo {
-    /// The one that I am at, or the one that another screen opened, or the oldest question that waits for me, or else the
-    /// newest message to me.
+    /// The one that I am at, or the oldest question that waits for me, or else the newest message to me.
     TheNext,
     This(MessageId),
 }
@@ -194,12 +193,8 @@ impl MailState {
     }
 
     fn sends(&mut self, message: MessageId) -> Vec<MailEvent> {
-        self.has_sent_for(&message);
         let left = self.leaves_the_reply();
-        let sends = MailEvent::Reply(ReplyCommand::Send {
-            message,
-            leaves: Leaves::AtOnce,
-        });
+        let sends = MailEvent::Reply(ReplyCommand::Send { message });
         left.into_iter().chain([sends]).collect()
     }
 
@@ -209,22 +204,15 @@ impl MailState {
         reading.is_some_and(|it| it.is_on_the_screen(message))
     }
 
-    pub(crate) fn brings_in_sight(&mut self, message: MessageId) {
-        self.brought += 1;
-        let number = self.brought;
+    fn brings_in_sight(&mut self, message: MessageId) {
+        let number = self.brings.as_ref().map_or(0, |it| it.number) + 1;
         self.brings = Some(Brings { message, number });
     }
 
-    pub(crate) fn leaves_the_reply(&mut self) -> Option<MailEvent> {
+    fn leaves_the_reply(&mut self) -> Option<MailEvent> {
         let was_writing = self.is_writing();
         self.answering = None;
         was_writing.then_some(MailEvent::FieldLeft)
-    }
-
-    /// Leaves the options of `message`, which take no answer any more. What I write to it is mine to leave.
-    pub(crate) fn leaves_the_options_of(&mut self, message: &MessageId) {
-        self.answering
-            .take_if(|it| it.message == *message && it.keys == Keys::Options);
     }
 
     /// The keys went somewhere else in the window, which the app knows.
@@ -273,7 +261,7 @@ impl MailState {
         messages.filter_map(|it| it.message.as_ref())
     }
 
-    pub(crate) fn message(&self, id: &MessageId) -> Option<&Message> {
+    fn message(&self, id: &MessageId) -> Option<&Message> {
         self.open_messages().find(|it| it.id == *id)
     }
 
@@ -351,21 +339,6 @@ impl MailState {
         })
     }
 
-    /// The message at which another screen opened the safehouse, for as long as it wants an answer of mine.
-    fn opened_and_open(&self) -> Option<&Message> {
-        let message = self.message(self.opened_at()?)?;
-        (self.wants_an_answer(message) && !self.is_closed(&message.id)).then_some(message)
-    }
-
-    /// Whether `message` waits for me still, or went on without me, which I can turn round.
-    pub(crate) fn wants_an_answer(&self, message: &Message) -> bool {
-        let went_on = || {
-            let mut went_on = self.mine().into_iter().flat_map(|it| &it.went_on);
-            went_on.any(|it| it.question.message == message.id)
-        };
-        self.waits_for_an_answer(message) || self.is_an_open_escalation_to_me(message) || went_on()
-    }
-
     /// The message that [`ReplyTo::TheNext`] goes to.
     pub(crate) fn next_to_reply_to(&self) -> Option<MessageId> {
         let is_free = |it: &&Message| !self.is_closed(&it.id);
@@ -378,8 +351,7 @@ impl MailState {
             messages.map(|it| self.is_for(it)).find(is_free)
         };
         let at = self.answering.as_ref().map(|it| it.message.clone());
-        at.or_else(|| self.opened_and_open().map(|it| it.id.clone()))
-            .or_else(|| Some(asks.or_else(newest)?.id.clone()))
+        at.or_else(|| Some(asks.or_else(newest)?.id.clone()))
     }
 
     /// The question that a key chooses the option `number` of.
@@ -390,8 +362,7 @@ impl MailState {
             asks.find(|it| self.waits_for_an_answer(it))
                 .map(|it| &it.id)
         };
-        let opened = || self.opened_and_open().map(|it| &it.id);
-        let message = at.or_else(opened).or_else(first)?;
+        let message = at.or_else(first)?;
         self.option(message, number).map(|_| message.clone())
     }
 

@@ -9,7 +9,7 @@ use komrade_hq_mail::{
     Brings, ListView, MailCommand, MailEvent, MailInput, MailState, OpenView, OpensAt, QuestionId,
     ScopeSaid, Shown,
 };
-use komrade_hq_replies::{Questions, Replies, RepliesEvent, RepliesInput, RequestNumber};
+use komrade_hq_replies::{Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::{
@@ -288,8 +288,9 @@ impl Mail {
         for event in self.state.handle(input, self.now) {
             let of_the_replies = match &event {
                 MailEvent::Reply(command) => Some(RepliesInput::Command(command.clone())),
-                MailEvent::WaitsForMe { waits, went_on } => {
-                    Some(RepliesInput::Questions(Questions::new(waits, went_on)))
+                MailEvent::WaitsForMe(waits) => {
+                    let waits = waits.iter().map(|it| it.message.clone());
+                    Some(RepliesInput::Waits(waits.collect()))
                 }
                 _ => None,
             };
@@ -322,11 +323,7 @@ impl Mail {
                 RepliesEvent::Reply { request, .. } => self.request = Some(request),
                 RepliesEvent::Sent { .. }
                 | RepliesEvent::LetGo { .. }
-                | RepliesEvent::Damaged { .. }
-                | RepliesEvent::NotSent { .. }
-                | RepliesEvent::Dropped { .. }
-                | RepliesEvent::TookBack { .. }
-                | RepliesEvent::TooLate { .. } => {}
+                | RepliesEvent::Damaged { .. } => {}
             }
         }
         others

@@ -104,7 +104,6 @@ impl Messages {
         run: &Run,
     ) -> Div {
         self.take_in(open);
-        let now = around.now;
         let drawing = Drawing {
             messages: Arc::clone(&open.messages),
             subject: open.subject.clone(),
@@ -125,7 +124,7 @@ impl Messages {
         // Its message may be on its way again.
         let about = reply.and_then(|it| talk::message_of(&open.messages, &it.message));
         let title = about.map(talk::title);
-        let field = reply::field(reply, &name, title.as_deref(), &pane.reply, now, theme, run);
+        let field = reply::field(reply, &name, title.as_deref(), &pane.reply, theme, run);
         let trouble = match &open.contact {
             Contact::Live | Contact::Connecting => None,
             Contact::Lost { reason } => Some(format!("This may not be current: {reason}")),
@@ -193,8 +192,7 @@ impl Messages {
             window: open.window,
             replies_to: None,
             room: None,
-            // What was asked for before it was drawn comes on the screen as well.
-            brings: None,
+            brings: open.brings.clone(),
             reveals: None,
         });
         let before = drawn.messages.len();
@@ -652,7 +650,7 @@ impl Drawing {
         let id = &message.id;
         let reply = self.replies.iter().find(|it| it.message == *id);
         let kept = reply.filter(|_| self.field.as_ref() != Some(id));
-        let kept = kept.and_then(|it| reply::kept(it, self.around.now, theme, &self.run));
+        let kept = kept.and_then(|it| reply::kept(it, theme, &self.run));
         let subject = words::subject_over(message, &self.subject);
         let asks = message.asks.as_ref();
         let has_options = asks.is_some_and(|it| !it.options.is_empty());

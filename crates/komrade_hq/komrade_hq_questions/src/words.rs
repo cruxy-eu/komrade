@@ -1,7 +1,7 @@
 //! What the screen says of the questions, in words.
 
+use crate::answers::{AnswerIs, Holds, MyAnswer};
 use chrono::{DateTime, FixedOffset};
-use komrade_hq_replies::{AnswerIs, Holds, MyAnswer};
 use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{PartGiven, QuestionText};
 
@@ -223,7 +223,7 @@ pub fn mine(
 /// How my answer stands, under the question.
 pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> String {
     match mine {
-        AnswerIs::Held(holds) => komrade_hq_replies::words::held(holds, now),
+        AnswerIs::Held(holds) => held(holds, now),
         AnswerIs::OnItsWay => "Sending…".to_owned(),
         AnswerIs::MayBeSent { reason } => format!(
             "It may have been sent: {reason}. HQ tries again by itself, and it counts once."
@@ -241,4 +241,20 @@ fn seconds(at: Timestamp, now: Timestamp) -> i64 {
 
 fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What an answer is held for at `now`.
+fn held(holds: &Holds, now: Timestamp) -> String {
+    match holds {
+        Holds::Until(at) => {
+            let left = (*at - now).num_milliseconds().max(0);
+            format!("Leaves in {} s", (left + 999) / 1000)
+        }
+        Holds::NotHeard => {
+            "Not sent yet: HQ does not hear the daemon. It leaves once it does.".to_owned()
+        }
+        Holds::NotKnown => {
+            "Not sent yet: it is not known whether the question still waits.".to_owned()
+        }
+    }
 }

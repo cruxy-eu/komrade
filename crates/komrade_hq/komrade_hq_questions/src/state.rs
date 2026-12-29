@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
-use komrade_hq_replies::{AnswerCommand, AnswerIs, Holds, MyAnswer, MyAnswers};
 use komrade_hq_shell::{Names, SessionName, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionId, WorkspaceAddress};
@@ -12,6 +11,10 @@ use komrade_questions_api::{self as api, Terminals};
 use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
+use crate::answers::{
+    AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, MyAnswer,
+    MyAnswers,
+};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
 use crate::open::{self, OpenRows, Toward};
 use crate::question::{
@@ -51,19 +54,12 @@ pub enum QuestionsInput {
     Shown(Shown),
     /// Something I did, by a key or a click.
     Command(QuestionsCommand),
-    /// This is all that I answered in this window.
-    Answers(MyAnswers),
-    /// I took back what I answered to this question.
-    TookBack(QuestionId),
-    /// What I answered to this question was not sent, because it does not wait any more.
-    Dropped {
+    /// Nobody says what is open until the daemon is heard again. It is still as it was, as far as anybody knows.
+    Away,
+    /// What came of a [`QuestionsEvent::Answer`].
+    Came {
         question: QuestionId,
-        given: Vec<PartGiven>,
-    },
-    /// It was not taken, and I can answer again.
-    NotSent {
-        question: QuestionId,
-        reason: String,
+        outcome: AnswerOutcome,
     },
     /// The wheel turned over the question in the Briefing.
     Turned(Turn),
@@ -133,11 +129,6 @@ pub enum QuestionsCommand {
 /// What the app has to do, or the rest of it may care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionsEvent {
-    /// The daemon said what is open. The second ones have an answer of mine already, from here or from elsewhere.
-    Heard {
-        waits: BTreeSet<QuestionId>,
-        answered: BTreeSet<QuestionId>,
-    },
     /// This many are open now, which is another number than before.
     Waits(usize),
     /// I want to go to the session that asks, in its workspace.
@@ -153,8 +144,16 @@ pub enum QuestionsEvent {
     BriefingAsked,
     /// The question in the Briefing scrolls by so much.
     Scrolled(Distance),
-    /// What I do with an answer.
-    Answer(AnswerCommand),
+    /// Ask the daemon to take this. What comes of it is taken in as [`QuestionsInput::Came`], always. The same answer may
+    /// come again, and has to count once.
+    Answer {
+        question: QuestionId,
+        given: Vec<PartGiven>,
+    },
+    /// I wanted to take back the last answer, which left already.
+    TooLate {
+        question: QuestionId,
+    },
     FieldEntered,
     FieldLeft,
     /// An answer of mine was not sent: say this.
@@ -325,6 +324,7 @@ pub struct QuestionsState {
     moving: Moving,
     wheel: Wheel,
     filter: Filter,
+    answers: Answers,
     mine: MyAnswers,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
@@ -355,7 +355,8 @@ impl QuestionsState {
 
     /// When it has to be told that time passed, if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        self.moving.wakes_at()
+        let moves = self.moving.wakes_at().into_iter();
+        moves.chain(self.answers.wakes_at()).min()
     }
 
     /// Whether another question is coming into the Briefing. A key that I hold brings no further one before.
@@ -382,11 +383,18 @@ impl QuestionsState {
             }
         };
         match input {
-            QuestionsInput::Said(message) => self.follow(message),
-            QuestionsInput::Open(open) => self.said = Said::Open(open),
+            QuestionsInput::Said(message) => {
+                self.follow(message);
+                events.extend(self.hears_what_waits(now));
+            }
+            QuestionsInput::Open(open) => {
+                self.said = Said::Open(open);
+                events.extend(self.hears_what_waits(now));
+            }
             QuestionsInput::NotServed => {
                 self.said = Said::NotServed;
                 list = Listing::Anew;
+                events.extend(self.tells(AnswersInput::Away, now));
             }
             QuestionsInput::Decided(decided) => {
                 let rows: Vec<_> = decided.into_iter().map(RowView::from).collect();
@@ -409,39 +417,22 @@ impl QuestionsState {
                 }
                 self.comes_to(shown);
             }
-            QuestionsInput::Command(command) => events.extend(self.command(command, now)),
-            QuestionsInput::Answers(mine) => {
-                let is_sent = |id: &QuestionId| {
-                    let answer = mine.to(id);
-                    answer.is_some_and(|it| it.is == AnswerIs::Sent)
-                };
-                self.writing.retain(|id, _| !is_sent(id));
-                self.mine = mine;
-            }
-            QuestionsInput::TookBack(question) => {
-                if let Some(writing) = self.writing.get_mut(&question) {
-                    writing.is_back();
+            QuestionsInput::Command(command) => match self.command(command, now) {
+                Some(Wants::Event(event)) => events.push(event),
+                Some(Wants::Answer(command)) => {
+                    events.extend(self.tells(AnswersInput::Command(command), now));
                 }
-                self.filter = Filter::Open;
-                self.open.select(&ItemId::Question(question));
-            }
-            QuestionsInput::Dropped { question, given } => {
-                self.writing.remove(&question);
-                let known = self.question(&question);
-                let reason = words::dropped(known.as_ref(), &given);
-                events.push(QuestionsEvent::NotAnswered { question, reason });
-            }
-            QuestionsInput::NotSent { question, reason } => {
-                if let Some(writing) = self.writing.get_mut(&question) {
-                    writing.is_back();
-                }
-                events.push(QuestionsEvent::NotAnswered { question, reason });
+                None => {}
+            },
+            QuestionsInput::Away => events.extend(self.tells(AnswersInput::Away, now)),
+            QuestionsInput::Came { question, outcome } => {
+                let came = AnswersInput::Came { question, outcome };
+                events.extend(self.tells(came, now));
             }
             QuestionsInput::Turned(turn) => events.extend(self.turned(turn, now)),
-            QuestionsInput::TimePassed => {}
-        }
-        if was_asked.is_some() {
-            events.extend(self.says_what_waits());
+            QuestionsInput::TimePassed => {
+                events.extend(self.tells(AnswersInput::TimePassed, now));
+            }
         }
         self.renew(list);
         if self.shown != Shown::Briefing {
@@ -537,9 +528,10 @@ impl QuestionsState {
         }
     }
 
-    fn says_what_waits(&self) -> Option<QuestionsEvent> {
+    /// Which of them wait is taken in before the rest, so no answer leaves for one that is over.
+    fn hears_what_waits(&mut self, now: Timestamp) -> Vec<QuestionsEvent> {
         let Said::Open(open) = &self.said else {
-            return None;
+            return Vec::new();
         };
         let (mut waits, mut answered) = (BTreeSet::new(), BTreeSet::new());
         for it in open {
@@ -551,7 +543,61 @@ impl QuestionsState {
                 into.insert(id.clone());
             }
         }
-        Some(QuestionsEvent::Heard { waits, answered })
+        let answered = answered.into_iter().map(|question| AnswersInput::Came {
+            question,
+            outcome: AnswerOutcome::Sent,
+        });
+        let waits = [AnswersInput::Waits(waits)].into_iter();
+        let inputs = waits.chain(answered).chain([AnswersInput::Heard]);
+        inputs.flat_map(|it| self.tells(it, now)).collect()
+    }
+
+    /// Has the answers take in `input`, and takes in what they say of it.
+    fn tells(&mut self, input: AnswersInput, now: Timestamp) -> Vec<QuestionsEvent> {
+        let said = self.answers.handle(input, now).into_iter();
+        said.filter_map(|it| self.hears(it)).collect()
+    }
+
+    fn hears(&mut self, said: AnswersEvent) -> Option<QuestionsEvent> {
+        match said {
+            AnswersEvent::Changed(mine) => {
+                let is_sent = |id: &QuestionId| {
+                    let answer = mine.to(id);
+                    answer.is_some_and(|it| it.is == AnswerIs::Sent)
+                };
+                self.writing.retain(|id, _| !is_sent(id));
+                self.mine = mine;
+                None
+            }
+            AnswersEvent::Answer { question, given } => {
+                Some(QuestionsEvent::Answer { question, given })
+            }
+            AnswersEvent::NotSent { question, reason } => {
+                self.can_be_written_again(&question);
+                Some(QuestionsEvent::NotAnswered { question, reason })
+            }
+            AnswersEvent::Dropped { question, given } => {
+                self.writing.remove(&question);
+                let known = self.question(&question);
+                let reason = words::dropped(known.as_ref(), &given);
+                Some(QuestionsEvent::NotAnswered { question, reason })
+            }
+            AnswersEvent::TookBack { question } => {
+                self.can_be_written_again(&question);
+                self.filter = Filter::Open;
+                // One that was for later has no row until now.
+                self.renew(Listing::GoesOn);
+                self.open.select(&ItemId::Question(question));
+                None
+            }
+            AnswersEvent::TooLate { question } => Some(QuestionsEvent::TooLate { question }),
+        }
+    }
+
+    fn can_be_written_again(&mut self, question: &QuestionId) {
+        if let Some(writing) = self.writing.get_mut(question) {
+            writing.is_back();
+        }
     }
 
     /// The question that a key answers at `now`, if one does.
@@ -578,7 +624,7 @@ impl QuestionsState {
         &mut self,
         now: Timestamp,
         with: impl FnOnce(&mut Writing, &Question) -> Option<Vec<PartGiven>>,
-    ) -> Option<QuestionsEvent> {
+    ) -> Option<Wants> {
         let question = self.takes_an_answer(now)?.clone();
         let ItemId::Question(id) = question.id.clone() else {
             return None;
@@ -588,7 +634,7 @@ impl QuestionsState {
         self.writing.insert(id.clone(), writing);
         let given = given?;
         self.open.go_to_the_next_open();
-        Some(QuestionsEvent::Answer(AnswerCommand::Give {
+        Some(Wants::Answer(AnswerCommand::Give {
             question: id,
             given,
         }))
@@ -626,15 +672,15 @@ impl QuestionsState {
         None
     }
 
-    fn command(&mut self, command: QuestionsCommand, now: Timestamp) -> Option<QuestionsEvent> {
+    fn command(&mut self, command: QuestionsCommand, now: Timestamp) -> Option<Wants> {
         match command {
             QuestionsCommand::Next => self.go(Toward::Next, now),
             QuestionsCommand::Previous => self.go(Toward::Previous, now),
             QuestionsCommand::ToggleBriefing => match (self.shown, self.filter) {
-                (Shown::Briefing, _) => return Some(QuestionsEvent::Done),
+                (Shown::Briefing, _) => return Some(Wants::Event(QuestionsEvent::Done)),
                 (Shown::List, Filter::Open) if self.open.selected().is_some() => {
                     self.briefing_begins = Begins::WhereIAm;
-                    return Some(QuestionsEvent::BriefingAsked);
+                    return Some(Wants::Event(QuestionsEvent::BriefingAsked));
                 }
                 (Shown::List | Shown::BehindAnotherPlace | Shown::Away, _) => {}
             },
@@ -658,7 +704,7 @@ impl QuestionsState {
                 let is_at_none = self.filter == Filter::Open && self.open.selected().is_none();
                 if is_at_none && self.view.not_known.is_none() {
                     if self.view.came == 0 {
-                        return Some(QuestionsEvent::Done);
+                        return Some(Wants::Event(QuestionsEvent::Done));
                     }
                     self.open.go_to_the_first();
                     return None;
@@ -689,7 +735,7 @@ impl QuestionsState {
                 };
                 self.open.go_to_the_next_open();
                 let later = AnswerCommand::Later { question };
-                return Some(QuestionsEvent::Answer(later));
+                return Some(Wants::Answer(later));
             }
             // A click has put the keys there already, so this waits for no rest: only sending does.
             QuestionsCommand::EnterField => {
@@ -717,18 +763,18 @@ impl QuestionsState {
                     self.writing.insert(id, writing);
                     return None;
                 }
-                return Some(QuestionsEvent::Answer(AnswerCommand::TakeBackTheLast));
+                return Some(Wants::Answer(AnswerCommand::TakeBackTheLast));
             }
             QuestionsCommand::TakeBack(ItemId::Question(question)) => {
-                return Some(QuestionsEvent::Answer(AnswerCommand::TakeBack { question }));
+                return Some(Wants::Answer(AnswerCommand::TakeBack { question }));
             }
             QuestionsCommand::SendAllTheSame(ItemId::Question(question)) => {
                 let send = AnswerCommand::SendAllTheSame { question };
-                return Some(QuestionsEvent::Answer(send));
+                return Some(Wants::Answer(send));
             }
             QuestionsCommand::TakeBack(ItemId::Terminal { .. })
             | QuestionsCommand::SendAllTheSame(ItemId::Terminal { .. }) => {}
-            QuestionsCommand::GoToSession => return self.goes_to_the_session(),
+            QuestionsCommand::GoToSession => return self.goes_to_the_session().map(Wants::Event),
         }
         None
     }
@@ -856,6 +902,12 @@ impl From<DecidedQuestion> for RowView {
             mine: None,
         }
     }
+}
+
+/// What comes of something I did.
+enum Wants {
+    Event(QuestionsEvent),
+    Answer(AnswerCommand),
 }
 
 /// The address of whoever asks, as the names know it.

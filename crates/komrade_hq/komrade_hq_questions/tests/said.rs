@@ -3,8 +3,8 @@
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    AnsweredWhere, Asked, ItemId, Kind, QuestionsEvent, QuestionsInput, QuestionsMessage,
-    QuestionsState, RowIs, RowView, Shown, Terminals, fixtures, words,
+    AnsweredWhere, Asked, ItemId, Kind, QuestionsCommand, QuestionsEvent, QuestionsInput,
+    QuestionsMessage, QuestionsState, RowIs, RowView, Shown, Terminals, fixtures, words,
 };
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::SessionId;
@@ -169,47 +169,29 @@ fn a_question_that_nobody_took_my_answer_to_waits_for_me_again_in_its_terminal()
 }
 
 #[test]
-fn each_message_says_which_wait_and_which_i_answered() {
-    let mut questions = with(all(vec![asked("a", 0)]));
-    let question = Box::new(answered("b", api::AnsweredWhere::Here));
-    let came = change(QuestionsChange::QuestionChanged { question });
-    let events = questions.handle(QuestionsInput::Said(came), at(1));
-    let heard = QuestionsEvent::Heard {
-        waits: [fixtures::id_of("a")].into(),
-        answered: [fixtures::id_of("b")].into(),
-    };
-    assert!(events.contains(&heard));
-}
-
-#[test]
 fn a_question_that_ended_stays_on_its_row_and_an_answer_to_it_names_it_also_when_i_was_away() {
     for shown in [Shown::List, Shown::Away] {
         let mut questions = with(all(vec![asked("a", 0)]));
-        questions.handle(QuestionsInput::Shown(shown), at(1));
+        let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
+        questions.handle(give, at(2));
+        questions.handle(QuestionsInput::Shown(shown), at(3));
         let over = Box::new(api::Over {
             question: asked("a", 0).question,
             sent: None,
             how: api::How::WentOn,
-            at: at(2),
+            at: at(4),
         });
         let left = change(QuestionsChange::QuestionLeft { over });
-        questions.handle(QuestionsInput::Said(left), at(2));
+        let events = questions.handle(QuestionsInput::Said(left), at(4));
         let rows = &questions.view().rows;
         assert!(rows.iter().all(|it| it.is == RowIs::Left));
         assert_eq!(rows.is_empty(), shown == Shown::Away);
 
-        let given = PartGiven {
-            answers: [2].into(),
-            words: None,
-        };
-        let dropped = QuestionsInput::Dropped {
-            question: fixtures::id_of("a"),
-            given: vec![given],
-        };
-        let events = questions.handle(dropped, at(3));
-        let [QuestionsEvent::NotAnswered { reason, .. }] = events.as_slice() else {
-            panic!("it is told: {events:?}")
-        };
+        let told = events.iter().find_map(|it| match it {
+            QuestionsEvent::NotAnswered { reason, .. } => Some(reason),
+            _ => None,
+        });
+        let reason = told.expect("it is told");
         assert!(reason.contains("Blue"), "{reason}");
     }
 }

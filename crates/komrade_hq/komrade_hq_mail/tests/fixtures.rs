@@ -9,7 +9,7 @@ fn the_fixtures_have_mail_for_the_place_and_for_a_workspace() {
     let now = fixtures::as_of();
     let mut mail = MailState::new();
     let said = mail.handle(MailInput::Mine(fixtures::mine_at(now)), now);
-    assert!(matches!(said.as_slice(), [MailEvent::WaitsForMe { waits, .. }] if waits.len() == 1));
+    assert!(matches!(said.as_slice(), [MailEvent::WaitsForMe(waits)] if waits.len() == 1));
 
     mail.handle(MailInput::InSight(Some(Shown::Place)), now);
     let place = mail.view().list.as_ref().unwrap();

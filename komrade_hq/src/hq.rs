@@ -29,18 +29,15 @@ use komrade_hq_questions::{
     Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState,
     QuestionsView, Shown,
 };
-use komrade_hq_replies::{
-    AnswerOutcome, Answers, AnswersEvent, AnswersInput, Came, Questions, Replies, RepliesEvent,
-    RepliesInput, RequestNumber,
-};
+use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
     PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy, SessionMenuView,
     SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast,
     StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, Toast,
-    ToastSubject, ToastTone, UnreadCounts, Within, bound_to, command_for, is_a_first_key,
-    key_lines, offered, repeats,
+    ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines,
+    offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -110,7 +107,6 @@ pub enum Input {
     /// The stream of what agents ask me ended after it was open.
     QuestionsEnded,
     /// What came of an answer to a question.
-    Answers(AnswersInput),
     /// What came of a reply that I sent.
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
@@ -313,7 +309,7 @@ pub enum Effect {
     /// Open the stream of what agents ask me, in the place of the one that is followed, and try until it opens. Each try that
     /// fails comes back as [`Input::QuestionsRefused`], and each message as [`Input::QuestionsSaid`].
     FollowQuestions,
-    /// Send this answer to a question of an agent. What comes of it comes back as [`Input::Answers`], always. The same
+    /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
     /// answer may come again, and has to count once.
     Answer {
         question: komrade_kernel::QuestionId,
@@ -454,7 +450,6 @@ pub enum Event {
     Start(StartEvent),
     Factories(FactoriesEvent),
     Mail(MailEvent),
-    Answers(AnswersEvent),
     Replies(RepliesEvent),
     Questions(QuestionsEvent),
     /// This screen came to the front, and the place of the questions is there now.
@@ -475,7 +470,6 @@ pub enum Routed {
     Factories(FactoriesInput),
     Mail(MailInput),
     /// What came of an answer to a question, or when.
-    Answers(AnswersInput),
     Replies(RepliesInput),
     Questions(QuestionsInput),
     Task(Effect),
@@ -698,16 +692,6 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::WaitsNotKnown) => {
             vec![Routed::Inbox(InboxInput::MailWaits(Vec::new()))]
         }
-        Event::Questions(QuestionsEvent::Heard { waits, answered }) => {
-            // Which of them wait is taken in before, so no answer leaves for one that is over.
-            let answered = answered.into_iter().map(|question| {
-                let outcome = AnswerOutcome::Sent;
-                Routed::Answers(AnswersInput::Came { question, outcome })
-            });
-            let waits = [Routed::Answers(AnswersInput::Waits(waits))];
-            let heard = [Routed::Answers(AnswersInput::Heard)];
-            waits.into_iter().chain(answered).chain(heard).collect()
-        }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }
@@ -737,8 +721,8 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::Scrolled(by)) => {
             vec![Routed::Task(Effect::ScrollBriefing(by))]
         }
-        Event::Questions(QuestionsEvent::Answer(command)) => {
-            vec![Routed::Answers(AnswersInput::Command(command))]
+        Event::Questions(QuestionsEvent::Answer { question, given }) => {
+            vec![Routed::Task(Effect::Answer { question, given })]
         }
         Event::Questions(QuestionsEvent::FieldEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
@@ -755,28 +739,7 @@ pub fn route(event: Event) -> Vec<Routed> {
                 button: None,
             }))]
         }
-        Event::Answers(AnswersEvent::Changed(mine)) => {
-            vec![Routed::Questions(QuestionsInput::Answers(mine))]
-        }
-        Event::Answers(AnswersEvent::Answer { question, given }) => {
-            vec![Routed::Task(Effect::Answer { question, given })]
-        }
-        Event::Answers(AnswersEvent::NotSent { question, reason }) => {
-            vec![Routed::Questions(QuestionsInput::NotSent {
-                question,
-                reason,
-            })]
-        }
-        Event::Answers(AnswersEvent::Dropped { question, given }) => {
-            vec![Routed::Questions(QuestionsInput::Dropped {
-                question,
-                given,
-            })]
-        }
-        Event::Answers(AnswersEvent::TookBack { question }) => {
-            vec![Routed::Questions(QuestionsInput::TookBack(question))]
-        }
-        Event::Answers(AnswersEvent::TooLate { question }) => {
+        Event::Questions(QuestionsEvent::TooLate { question }) => {
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("question:{}", question.as_str())),
                 tone: ToastTone::Warning,
@@ -831,28 +794,6 @@ pub fn route(event: Event) -> Vec<Routed> {
                 button: None,
             })),
         ],
-        Event::Replies(RepliesEvent::NotSent { message, reason }) => {
-            vec![Routed::Shell(ShellInput::Say(Toast {
-                about: ToastSubject::new(format!("answer:{message}")),
-                tone: ToastTone::Warning,
-                title: "Your answer was not sent".to_owned(),
-                reason,
-                button: None,
-            }))]
-        }
-        Event::Replies(RepliesEvent::TooLate { message }) => {
-            vec![Routed::Shell(ShellInput::Say(Toast {
-                about: ToastSubject::new(format!("answer:{message}")),
-                tone: ToastTone::Warning,
-                title: "Too late to take it back".to_owned(),
-                reason: "What you sent last is not held any more. Nothing older was taken back."
-                    .to_owned(),
-                button: None,
-            }))]
-        }
-        // Nothing sends an answer that is held yet. The first key that does has to come with a way for these to the screen,
-        // and for the words in what is dropped, which are nowhere else.
-        Event::Replies(RepliesEvent::Dropped { .. } | RepliesEvent::TookBack { .. }) => Vec::new(),
         Event::Replies(RepliesEvent::Damaged { message, reason }) => {
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("answer:{message}")),
@@ -862,8 +803,8 @@ pub fn route(event: Event) -> Vec<Routed> {
                 button: None,
             }))]
         }
-        Event::Mail(MailEvent::WaitsForMe { waits, went_on }) => {
-            let questions = Questions::new(&waits, &went_on);
+        Event::Mail(MailEvent::WaitsForMe(waits)) => {
+            let questions = waits.iter().map(|it| it.message.clone()).collect();
             let waits = waits.into_iter().map(|it| WaitingMail {
                 session: it.session,
                 from: it.from,
@@ -871,7 +812,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             });
             vec![
                 Routed::Inbox(InboxInput::MailWaits(waits.collect())),
-                Routed::Replies(RepliesInput::Questions(questions)),
+                Routed::Replies(RepliesInput::Waits(questions)),
             ]
         }
         Event::Mail(MailEvent::Follow(scopes)) => {
@@ -895,22 +836,6 @@ pub fn route(event: Event) -> Vec<Routed> {
             safehouse,
             mark,
         })],
-        Event::Mail(MailEvent::NotListed) => vec![Routed::Shell(ShellInput::Say(Toast {
-            about: ToastSubject::new("safehouse".to_owned()),
-            tone: ToastTone::Warning,
-            title: "The safehouse of that question is not in the list".to_owned(),
-            reason: "It is older than what your mailbox has.".to_owned(),
-            button: None,
-        }))],
-        Event::Mail(MailEvent::PlaceAsked) => {
-            let show = ShellCommand::Show(Screen::WalkieTalkie);
-            vec![Routed::Shell(ShellInput::Command(show))]
-        }
-        // The switch takes it that whoever went outside lists everything already, which the inbox does not here.
-        Event::Mail(MailEvent::WentOutside { project }) => vec![
-            Routed::Inbox(InboxInput::ListWithin(Within::Everything)),
-            Routed::Factories(FactoriesInput::WentOutside { project }),
-        ],
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
@@ -1089,7 +1014,6 @@ pub struct Hq {
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
     /// What I answered to the questions.
-    answers: Answers,
     questions: QuestionsState,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
@@ -1128,7 +1052,6 @@ impl Hq {
             factories: Factories::default(),
             mail: MailState::new(),
             replies: Replies::default(),
-            answers: Answers::default(),
             questions: QuestionsState::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
@@ -1251,10 +1174,10 @@ impl Hq {
                     stream: Stream::Questions,
                     refusal,
                 });
-                let away = Routed::Answers(AnswersInput::Away);
+                let away = Routed::Questions(QuestionsInput::Away);
                 match refusal {
                     Refusal::NotServed | Refusal::NotKnown => {
-                        vec![refused, away, Routed::Questions(QuestionsInput::NotServed)]
+                        vec![refused, Routed::Questions(QuestionsInput::NotServed)]
                     }
                     // What was open is so still, as far as anybody knows.
                     Refusal::Unreachable => vec![refused, away],
@@ -1262,10 +1185,9 @@ impl Hq {
             }
             Input::QuestionsEnded => vec![
                 Routed::Shell(ShellInput::Ended(Stream::Questions)),
-                Routed::Answers(AnswersInput::Away),
+                Routed::Questions(QuestionsInput::Away),
             ],
             Input::Questions(input) => vec![Routed::Questions(input)],
-            Input::Answers(input) => vec![Routed::Answers(input)],
             Input::Messages(input) => vec![Routed::Mail(input)],
             Input::Replies(input) => vec![Routed::Replies(input)],
             Input::Command(Command::Terminal(command)) => {
@@ -1351,28 +1273,22 @@ impl Hq {
                     Routed::Shell(ShellInput::Heard(Stream::Mail)),
                     Routed::Mail(MailInput::Mine(message)),
                 ];
-                // What it says of the questions is taken in before, so no answer leaves for one that is over.
-                let live = [Routed::Replies(RepliesInput::MailboxHeard)];
-                mine.into_iter().chain(live).chain(heard).collect()
+                mine.into_iter().chain(heard).collect()
             }
             Input::MailRefused(refusal) => {
                 let refused = Routed::Shell(ShellInput::Refused {
                     stream: Stream::Mail,
                     refusal,
                 });
-                let away = Routed::Replies(RepliesInput::MailboxAway);
                 match refusal {
                     Refusal::NotServed | Refusal::NotKnown => {
-                        vec![refused, away, Routed::Mail(MailInput::NotServed)]
+                        vec![refused, Routed::Mail(MailInput::NotServed)]
                     }
                     // What waited for me does so still, as far as anybody knows.
-                    Refusal::Unreachable => vec![refused, away],
+                    Refusal::Unreachable => vec![refused],
                 }
             }
-            Input::MailEnded => vec![
-                Routed::Shell(ShellInput::Ended(Stream::Mail)),
-                Routed::Replies(RepliesInput::MailboxAway),
-            ],
+            Input::MailEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Mail))],
             Input::Layouts(message) => vec![Routed::Shell(ShellInput::Layouts(message))],
             Input::LayoutsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
                 stream: Stream::Layouts,
@@ -1477,13 +1393,11 @@ impl Hq {
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
                 let mail = self.mail.wakes_at().is_some_and(|at| now >= at);
                 let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
-                let questions = self.questions.wakes_at().is_some_and(|at| now >= at);
-                let questions = questions.then_some(Routed::Questions(QuestionsInput::TimePassed));
-                // Also before anything is due: only so do they learn that the clock was set back.
+                // Also before anything is due: only so do the answers learn that the clock was set back.
+                let questions = Routed::Questions(QuestionsInput::TimePassed);
                 let answers = Routed::Replies(RepliesInput::TimePassed);
                 let others = woke.into_iter().chain(settled).chain(mail);
-                let to_questions = Routed::Answers(AnswersInput::TimePassed);
-                let others = others.chain(questions).chain([answers, to_questions]);
+                let others = others.chain([questions, answers]);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
@@ -1641,10 +1555,6 @@ impl Hq {
                     })
                 }));
                 events
-            }
-            Routed::Answers(input) => {
-                let events = self.answers.handle(input, now);
-                events.into_iter().map(Event::Answers).collect()
             }
             Routed::Replies(input) => {
                 let events = self.replies.handle(input, now);
@@ -1949,7 +1859,6 @@ impl Hq {
             self.mail.wakes_at(),
             self.questions.wakes_at(),
             self.replies.wakes_at(),
-            self.answers.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
     }
@@ -2039,7 +1948,8 @@ pub mod fixtures {
     use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-    use komrade_hq_replies::{AnswerOutcome, AnswersInput, Outcome, RepliesInput};
+    use komrade_hq_questions::AnswerOutcome;
+    use komrade_hq_replies::{Outcome, RepliesInput};
     use komrade_hq_shell::{ChangeRef, Timestamp};
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
@@ -2050,9 +1960,9 @@ pub mod fixtures {
     };
 
     use komrade_hq_questions::QuestionsInput;
-    use komrade_kernel::{SafehouseId, SessionId};
+    use komrade_kernel::SessionId;
     use komrade_review_client::{Attachment, ReadFileError};
-    use komrade_walkie_talkie_client::{ListedMessages, Newest, Scope};
+    use komrade_walkie_talkie_client::{Newest, Scope};
     use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
     use super::{Effect, Failure, FleetMessage, Input, MailMessage};
@@ -2338,7 +2248,7 @@ pub mod fixtures {
                         let Scope::Safehouse { id } = &scope else {
                             return None;
                         };
-                        let position = messages_in(id, now)?.newest;
+                        let position = komrade_hq_mail::fixtures::messages_at(id, now)?.newest;
                         let said = ScopeSaid::Message(StreamMessage::Snapshot(Snapshot {
                             run: RunId::from_random_bits(0),
                             revision: Revision::new(1),
@@ -2399,7 +2309,7 @@ pub mod fixtures {
                     safehouse,
                     ..
                 } => {
-                    let answer = messages_in(&safehouse, now);
+                    let answer = komrade_hq_mail::fixtures::messages_at(&safehouse, now);
                     let answer = answer.ok_or_else(|| NoAnswer::Refused {
                         reason: "these are fixtures: no daemon is followed".to_owned(),
                     });
@@ -2417,7 +2327,7 @@ pub mod fixtures {
                 }
                 Effect::Answer { question, .. } => {
                     let outcome = AnswerOutcome::Sent;
-                    Some(Input::Answers(AnswersInput::Came { question, outcome }))
+                    Some(Input::Questions(QuestionsInput::Came { question, outcome }))
                 }
                 Effect::MarkMail {
                     question,
@@ -2518,32 +2428,6 @@ pub mod fixtures {
     /// My mailbox as the first message of a stream: one question waits for me, of a session of the inbox.
     pub fn mail_at(now: komrade_hq_shell::Timestamp) -> MailMessage {
         komrade_hq_mail::fixtures::mine_at(now)
-    }
-
-    /// The same, with a question of each kind, each in a safehouse of its own.
-    pub fn mail_with_questions_at(now: komrade_hq_shell::Timestamp) -> MailMessage {
-        let mut message = mail_at(now);
-        if let StreamMessage::Snapshot(snapshot) = &mut message {
-            let mine = &mut snapshot.state;
-            let safehouses = komrade_hq_mail::fixtures::asked::safehouses_at(now, &mine.me);
-            mine.unread += safehouses.iter().map(|it| it.unread).sum::<usize>();
-            mine.safehouses.extend(safehouses);
-            mine.safehouses.sort_by(|a, b| a.id.cmp(&b.id));
-            mine.waits
-                .extend(komrade_hq_mail::fixtures::asked::waiting_at(now));
-            mine.waits.sort_by(|a, b| a.message.cmp(&b.message));
-            mine.went_on = komrade_hq_mail::fixtures::asked::went_on_at(now);
-        }
-        message
-    }
-
-    /// The messages of `safehouse`, whichever fixture it is of.
-    fn messages_in(
-        safehouse: &SafehouseId,
-        now: komrade_hq_shell::Timestamp,
-    ) -> Option<ListedMessages> {
-        komrade_hq_mail::fixtures::messages_at(safehouse, now)
-            .or_else(|| komrade_hq_mail::fixtures::asked::messages_at(safehouse, now))
     }
 
     /// The inbox as the first message of a stream.

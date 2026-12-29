@@ -391,7 +391,7 @@ impl HqWindow {
                 };
                 let said = [
                     Input::Sessions(fixtures::sessions_at(now)),
-                    Input::Mail(fixtures::mail_with_questions_at(now)),
+                    Input::Mail(fixtures::mail_at(now)),
                 ];
                 for said in said.into_iter().chain(scene.at(now)) {
                     this.arrive(said, now, window, cx);

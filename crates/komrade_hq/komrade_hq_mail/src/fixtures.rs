@@ -1,8 +1,6 @@
 //! Mail to show without a daemon: safehouses in the shape of the mockup `docs/specs/hq-v3.html`, with names that are
 //! nobody's. Their sessions are those of the fixtures of the inbox.
 
-pub mod asked;
-
 use std::collections::BTreeSet;
 
 use chrono::TimeDelta;

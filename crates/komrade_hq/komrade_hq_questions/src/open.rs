@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use komrade_hq_replies::{AnswerIs, MyAnswer, MyAnswers};
+use crate::answers::{AnswerIs, MyAnswer, MyAnswers};
 
 use crate::question::{ItemId, OpenQuestion, Standing};
 use crate::state::{RowIs, RowView};

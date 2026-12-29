@@ -6610,7 +6610,6 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
- "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
@@ -6625,7 +6624,6 @@ dependencies = [
  "chrono",
  "komrade_hq_shell",
  "komrade_kernel",
- "komrade_questions_api",
  "komrade_walkie_talkie_api",
 ]
 

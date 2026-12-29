@@ -8,7 +8,8 @@ use komrade_walkie_talkie_api::{LastMessage, ListedSafehouse, MyMail};
 
 use crate::view::{Empty, FilterView, ListView, Older, RowView, Shown};
 
-/// What has to be left for me in a safehouse for it to be listed. What waits for my answer is on the Hotline.
+/// What has to be left for me in a safehouse for it to be listed. None is for
+/// questions alone: they leave the mail for a place of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     /// What is unread, and what waits for me though I read it.
@@ -291,10 +292,6 @@ impl List {
         if let Some(row) = rows.get(to) {
             self.selected = Some(Selected::new((*row).clone(), Chosen::Passing { rests_at }));
         }
-    }
-
-    pub(crate) fn has(&self, id: &SafehouseId) -> bool {
-        self.rows.iter().any(|it| it.safehouse.id == *id)
     }
 
     /// Selects `id` as I do. What keeps it out of the list gives way.

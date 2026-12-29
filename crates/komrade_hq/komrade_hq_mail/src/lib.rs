@@ -40,10 +40,7 @@ pub use answering::{Brings, ReplyTo};
 pub use commands::{COMMANDS, FIELD_KEYS};
 pub use list::Filter;
 pub use reading::{QuestionId, is_whole};
-pub use state::{
-    ANSWERS_REST_FOR, MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer,
-    ScopeSaid,
-};
+pub use state::{MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid};
 pub use view::{
     Contact, Empty, FilterView, ListView, MailView, Older, OpenView, OpensAt, Over, ReplyAt,
     ReplyIs, ReplyView, RowView, Shown,

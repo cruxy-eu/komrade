@@ -164,7 +164,7 @@ pub struct OpenView {
     pub waited: BTreeSet<MessageId>,
     /// The questions to me among them that do not wait any more, and why.
     pub over: Vec<(MessageId, Over)>,
-    /// The message that a key or another screen asked for, which comes on the screen whole each time that this is another value.
+    /// The message that a key asked for, which comes on the screen whole each time that this is another value.
     pub brings: Option<Brings>,
     /// What those who take part are called.
     pub names: Names,

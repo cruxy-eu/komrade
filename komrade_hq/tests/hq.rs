@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
-use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::factories::{FactoriesCommand, FactoriesEvent};
 use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
@@ -18,11 +18,11 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_questions::{
-    ItemId, Kept, Kind, NotKnown, QuestionText, QuestionsCommand, QuestionsInput,
+    AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, NotKnown, QuestionText, QuestionsCommand,
+    QuestionsInput,
 };
 use komrade_hq_replies::{
-    AnswerIs, Holds, LEAVES_AFTER, Leaves, Outcome as AnswerOutcome, RepliesInput, ReplyCommand,
-    RequestNumber, Standing,
+    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
@@ -37,7 +37,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
 use komrade_review_client::{Attachment, Row, SourceStatus};
-use komrade_walkie_talkie_client::{MailText, MyMailChange};
+use komrade_walkie_talkie_client::MailText;
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
@@ -2526,7 +2526,7 @@ fn at_the_questions(made_up: &mut fixtures::MadeUp) -> Hq {
 fn with_what_agents_ask(scene: fixtures::QuestionsScene, made_up: &mut fixtures::MadeUp) -> Hq {
     let mut hq = over_the_fixtures();
     let sessions = Input::Sessions(fixtures::sessions_at(morning()));
-    let mail = Input::Mail(fixtures::mail_with_questions_at(morning()));
+    let mail = Input::Mail(fixtures::mail_at(morning()));
     for said in [sessions, mail].into_iter().chain(scene.at(morning())) {
         does(&mut hq, said, made_up);
     }
@@ -2884,107 +2884,6 @@ fn escape_comes_back_to_my_mail_when_i_went_to_the_questions_from_there() {
     assert_eq!(hq.view().front, Screen::WalkieTalkie);
 }
 
-/// Something in the app asks for the question `number` in its safehouse.
-fn opens_the_safehouse_at(hq: &mut Hq, number: u64, made_up: &mut fixtures::MadeUp) {
-    let open = MailInput::OpenAt {
-        safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
-        message: format!("msg-7f3a9c-{number}").parse().unwrap(),
-    };
-    does(hq, Input::Messages(open), made_up);
-}
-
-fn with_my_mail(made_up: &mut fixtures::MadeUp) -> Hq {
-    with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up)
-}
-
-#[test]
-fn a_quick_digit_and_enter_send_nothing_for_a_question_whose_safehouse_just_opened() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = with_my_mail(made_up);
-    opens_the_safehouse_at(&mut hq, 832, made_up);
-    sees_the_last_message(&mut hq);
-
-    let quick = morning() + TimeDelta::milliseconds(900);
-    for key in ["1", "enter"] {
-        if let Pressed::Runs(command) = hq.key(key, quick) {
-            let effects = hq.handle(Input::Command(command), quick);
-            assert!(!effects.iter().any(|it| matches!(it, Effect::Reply { .. })));
-        }
-    }
-    let replies = &hq.view().mail.open.as_ref().unwrap().replies;
-    assert!(replies.iter().all(|it| it.draft.is_empty()));
-
-    let mut sent = 0;
-    for key in ["1", "enter"] {
-        if let Pressed::Runs(command) = hq.key(key, noon()) {
-            let effects = hq.handle(Input::Command(command), noon());
-            let replies = effects
-                .iter()
-                .filter(|it| matches!(it, Effect::Reply { .. }));
-            sent += replies.count();
-        }
-    }
-    assert_eq!(sent, 1, "after that second they answer");
-}
-
-#[test]
-fn a_safehouse_of_another_factory_opens_and_the_switch_goes_there() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = with_my_mail(made_up);
-    hq.handle(Input::Fleet(fixtures::fleet()), morning());
-    choose_factory(&mut hq, Some("acme"));
-
-    // It went on without me, so it does not wait: what does is listed whatever the switch says.
-    opens_the_safehouse_at(&mut hq, 829, made_up);
-
-    assert_eq!(hq.view().front, Screen::WalkieTalkie);
-    let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
-    let brings = open.brings.as_ref().map(|it| it.message.to_string());
-    assert_eq!(brings.as_deref(), Some("msg-7f3a9c-829"));
-    let switch = hq.view().switch.expect("there is one");
-    let chosen = switch.chosen.as_ref().map(ToString::to_string);
-    assert_eq!(chosen.as_deref(), Some("workshop"));
-}
-
-#[test]
-fn a_safehouse_with_somebody_of_no_factory_has_every_list_be_about_all_of_them() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = with_my_mail(made_up);
-    let mut mail = fixtures::mail_with_questions_at(morning());
-    if let StreamMessage::Snapshot(snapshot) = &mut mail {
-        for safehouse in &mut snapshot.state.safehouses {
-            safehouse.with = vec!["yuri".parse().unwrap()];
-        }
-    }
-    does(&mut hq, Input::Mail(mail), made_up);
-    hq.handle(Input::Fleet(fixtures::fleet()), morning());
-    let all = groups(&hq).len();
-    choose_factory(&mut hq, Some("acme"));
-    assert_ne!(groups(&hq).len(), all);
-
-    opens_the_safehouse_at(&mut hq, 829, made_up);
-
-    assert_eq!(hq.view().front, Screen::WalkieTalkie);
-    assert_eq!(hq.view().switch.expect("there is one").chosen, None);
-    assert_eq!(groups(&hq).len(), all);
-}
-
-#[test]
-fn a_safehouse_that_is_not_listed_does_not_open_and_a_toast_says_why() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = with_my_mail(made_up);
-    let mut mail = fixtures::mail_with_questions_at(morning());
-    if let StreamMessage::Snapshot(snapshot) = &mut mail {
-        snapshot.state.safehouses.clear();
-    }
-    does(&mut hq, Input::Mail(mail), made_up);
-
-    opens_the_safehouse_at(&mut hq, 831, made_up);
-
-    assert_eq!(hq.view().front, Screen::Workspace);
-    assert_eq!(hq.view().toasts.len(), 1);
-}
-
 #[test]
 fn a_second_enter_does_nothing_right_after_the_one_that_left_the_silence() {
     let made_up = &mut fixtures::MadeUp::default();
@@ -3047,10 +2946,7 @@ fn sends_an_answer(hq: &mut Hq) -> Vec<Effect> {
         words: MailText::new("Yes"),
     };
     hq.handle(Input::Replies(RepliesInput::Command(write)), morning());
-    let send = ReplyCommand::Send {
-        message,
-        leaves: Leaves::AtOnce,
-    };
+    let send = ReplyCommand::Send { message };
     hq.handle(Input::Replies(RepliesInput::Command(send)), morning())
 }
 
@@ -3221,87 +3117,4 @@ fn a_question_in_a_factory_that_is_not_listed_is_on_the_switch_alone() {
     assert!(!groups(&hq).contains(&"project:platform"));
     assert_eq!(hq.view().inbox.mail, None);
     assert!(hq.view().switch.expect("two factories").another_needs_me);
-}
-
-/// An answer to the question 830 of my mail is held since the morning.
-fn with_an_answer_that_is_held() -> Hq {
-    let mut hq = with_my_mail(&mut fixtures::MadeUp::default());
-    let message: MessageId = "msg-7f3a9c-830".parse().unwrap();
-    let write = ReplyCommand::Write {
-        message: message.clone(),
-        words: MailText::new("Yes"),
-    };
-    let send = ReplyCommand::Send {
-        message,
-        leaves: Leaves::AfterAWhile,
-    };
-    for command in [write, send] {
-        let effects = hq.handle(Input::Replies(RepliesInput::Command(command)), morning());
-        assert_eq!(effects, []);
-    }
-    hq
-}
-
-/// The question 830 does not wait any more.
-fn it_left() -> Input {
-    let message = "msg-7f3a9c-830".parse().unwrap();
-    Input::Mail(StreamMessage::Change(Change {
-        revision: Revision::new(1_000),
-        change: MyMailChange::WaitingLeft { message },
-    }))
-}
-
-#[test]
-fn an_answer_that_is_held_leaves_by_itself_and_a_toast_says_when_it_was_refused() {
-    let mut hq = with_an_answer_that_is_held();
-    let at = morning() + LEAVES_AFTER;
-    assert!(hq.wakes_at().is_some_and(|it| it < at), "it counts");
-    let effects = hq.handle(Input::TimePassed, at);
-    let (request, body) = reply_of(&effects);
-    assert_eq!(body, "Yes");
-
-    let reason = "nobody listens".to_owned();
-    comes_of(&mut hq, request, AnswerOutcome::Refused { reason });
-    assert_eq!(hq.view().toasts.len(), 1);
-}
-
-#[test]
-fn an_answer_that_is_held_stays_until_my_mailbox_is_heard_again() {
-    let mut hq = with_an_answer_that_is_held();
-    hq.handle(Input::MailEnded, morning());
-    let replies = |effects: &[Effect]| {
-        let mut effects = effects.iter();
-        effects.any(|it| matches!(it, Effect::Reply { .. }))
-    };
-    assert!(!replies(&hq.handle(Input::TimePassed, noon())));
-
-    let mail = fixtures::mail_with_questions_at(morning());
-    assert!(replies(&hq.handle(Input::Mail(mail), noon())));
-}
-
-#[test]
-fn an_answer_that_is_held_stays_when_its_question_left_and_nobody_says_why() {
-    let mut hq = with_an_answer_that_is_held();
-    hq.handle(it_left(), morning());
-    let effects = hq.handle(Input::TimePassed, morning() + LEAVES_AFTER);
-    assert!(!effects.iter().any(|it| matches!(it, Effect::Reply { .. })));
-
-    let message = "msg-7f3a9c-830".parse().unwrap();
-    let send = Input::Replies(RepliesInput::Command(ReplyCommand::SendAllTheSame {
-        message,
-    }));
-    let effects = hq.handle(send, morning() + LEAVES_AFTER);
-    assert_eq!(reply_of(&effects).1, "Yes");
-}
-
-#[test]
-fn a_clock_that_is_set_back_holds_an_answer_no_longer_than_from_now() {
-    let mut hq = with_an_answer_that_is_held();
-    let back = morning() - TimeDelta::hours(1);
-    hq.handle(Input::TimePassed, back);
-    let leaves_at = back + LEAVES_AFTER;
-    assert!(hq.wakes_at().is_some_and(|it| it <= leaves_at));
-
-    let effects = hq.handle(Input::TimePassed, leaves_at);
-    assert_eq!(reply_of(&effects).1, "Yes");
 }

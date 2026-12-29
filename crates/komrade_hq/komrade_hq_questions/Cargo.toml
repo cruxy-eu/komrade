@@ -18,7 +18,6 @@ ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 [dependencies]
 chrono.workspace = true
 komrade_control_api.workspace = true
-komrade_hq_replies.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_questions_api.workspace = true

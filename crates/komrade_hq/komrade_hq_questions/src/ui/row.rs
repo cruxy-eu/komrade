@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
+use crate::answers::AnswerIs;
 use gpui::{Div, Hsla, SharedString, Stateful, div, prelude::*, px};
-use komrade_hq_replies::AnswerIs;
 use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 

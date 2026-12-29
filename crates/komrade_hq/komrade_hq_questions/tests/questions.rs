@@ -120,7 +120,8 @@ fn a_question_that_comes_into_the_silence_waits_until_i_ask_for_it() {
     assert_eq!(does(&mut state, enter.clone()), [], "I pressed it twice");
     let later = at(0) + COMES_IN;
     let events = state.handle(QuestionsInput::Command(enter), later);
-    assert!(matches!(events[..], [QuestionsEvent::Answer(_)]));
+    assert!(events.is_empty());
+    assert!(state.view().rows[0].mine.is_some());
 }
 
 #[test]

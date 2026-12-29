@@ -3,8 +3,7 @@
 
 use gpui::{Div, Entity, MouseButton, SharedString, Stateful, Window, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
-use komrade_hq_replies::{Holds, Standing};
-use komrade_hq_shell::Timestamp;
+use komrade_hq_replies::Standing;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{answer, kbd, once};
 use komrade_walkie_talkie_api::{Advice, Choice, MailText, Message};
@@ -103,7 +102,6 @@ pub(super) fn field(
     name: &str,
     title: Option<&str>,
     field: &Entity<TextareaState>,
-    now: Timestamp,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -183,7 +181,7 @@ pub(super) fn field(
                 .child(button),
         )
         .children(says_first.map(|says| note(says, theme.muted, theme)))
-        .children(became(reply, now, theme, run))
+        .children(became(reply, theme, run))
 }
 
 /// As high as the field with the most lines that it grows to: each of them, and the room over and under them.
@@ -207,15 +205,13 @@ fn note(says: String, colour: gpui::Hsla, theme: &Theme) -> Div {
 }
 
 /// What became of `reply`, and what I can do with one that was sent or may be.
-fn became(reply: &ReplyView, now: Timestamp, theme: &Theme, run: &Run) -> Option<Div> {
+fn became(reply: &ReplyView, theme: &Theme, run: &Run) -> Option<Div> {
     let draft = &reply.draft;
     let id = &reply.message;
-    let says = komrade_hq_replies::words::standing(&draft.standing, now)?;
+    let says = komrade_hq_replies::words::standing(&draft.standing)?;
     let colour = match draft.standing {
-        Standing::Writing | Standing::Held(Holds::Until(_)) | Standing::Sending => theme.muted,
-        Standing::Held(Holds::NotHeard | Holds::NotKnown) | Standing::MayBeSent { .. } => {
-            theme.orange
-        }
+        Standing::Writing | Standing::Sending => theme.muted,
+        Standing::MayBeSent { .. } => theme.orange,
         Standing::NotSent { .. } | Standing::Damaged { .. } => theme.red,
     };
     let small = |name: &str, says: &'static str, command| {
@@ -250,7 +246,7 @@ fn became(reply: &ReplyView, now: Timestamp, theme: &Theme, run: &Run) -> Option
 }
 
 /// What I have for a message that the field is not for, under that message. A click goes on with it.
-pub(super) fn kept(reply: &ReplyView, now: Timestamp, theme: &Theme, run: &Run) -> Option<Div> {
+pub(super) fn kept(reply: &ReplyView, theme: &Theme, run: &Run) -> Option<Div> {
     let draft = &reply.draft;
     if draft.is_empty() {
         return None;
@@ -275,7 +271,7 @@ pub(super) fn kept(reply: &ReplyView, now: Timestamp, theme: &Theme, run: &Run) 
             .border_color(theme.line_2)
             .child(words)
             .children(not_sent)
-            .children(became(reply, now, theme, run)),
+            .children(became(reply, theme, run)),
     )
 }
 

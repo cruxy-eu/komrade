@@ -278,13 +278,7 @@ fn what_waits_for_me_is_said_when_it_is_something_else_wherever_i_am() {
     let mut mail = Mail::with(mine(&[], &[]));
     let one = mine(&[safehouse(1, API, 1)], &[waiting(1)]);
 
-    assert_eq!(
-        mail.mine_is(one),
-        [MailEvent::WaitsForMe {
-            waits: vec![waiting(1)],
-            went_on: Vec::new(),
-        }]
-    );
+    assert_eq!(mail.mine_is(one), [MailEvent::WaitsForMe(vec![waiting(1)])]);
     assert_eq!(
         mail.mine_is(mine(&[safehouse(1, API, 0)], &[waiting(1)])),
         []

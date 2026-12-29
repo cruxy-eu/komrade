@@ -93,10 +93,7 @@ pub fn note(reply: &ReplyView) -> Option<String> {
         .went
         .as_ref()
         .map(komrade_hq_replies::words::went);
-    let before = reply.draft.before.as_ref();
-    let before = before.map(komrade_hq_replies::words::before);
-    let is = is.map(str::to_owned).into_iter();
-    let parts: Vec<_> = is.chain(before).chain(went).collect();
+    let parts: Vec<_> = is.map(str::to_owned).into_iter().chain(went).collect();
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 

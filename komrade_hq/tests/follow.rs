@@ -22,7 +22,8 @@ use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_replies::{AnswerOutcome, AnswersInput, Leaves, RepliesInput, ReplyCommand};
+use komrade_hq_questions::{AnswerOutcome, QuestionsInput};
+use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
@@ -1786,7 +1787,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     let came = async {
         loop {
             let arrived = app.inputs.next().await.expect("the tasks run");
-            if let Input::Answers(came) = arrived.input {
+            if let Input::Questions(came) = arrived.input {
                 return came;
             }
         }
@@ -1795,7 +1796,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     let outcome = AnswerOutcome::Sent;
     assert_eq!(
         came.expect("something came of it"),
-        AnswersInput::Came {
+        QuestionsInput::Came {
             question: question.clone(),
             outcome,
         }
@@ -2620,7 +2621,6 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
     app.take(Input::Replies(RepliesInput::Command(write)), nine());
     let send = ReplyCommand::Send {
         message: message.clone(),
-        leaves: Leaves::AtOnce,
     };
     app.take(Input::Replies(RepliesInput::Command(send)), nine());
 

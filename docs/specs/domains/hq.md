@@ -682,6 +682,7 @@ One that my mailbox does not know yet is one that I did not read.
   When the new ones fit, the end is at the bottom.
   When they do not, the first one is at the top, and those below are read as I scroll to them.
 - **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
+  There is no list of questions alone: what agents ask me is on [a screen of its own](#the-screen-of-the-questions), and leaves the mail.
   Its message says so, and since when.
   I [answer it](#answering-in-a-safehouse) with its options, or in the field under the messages.
 - **A safehouse reads as a chat**: who wrote a message, when, and its text, with no box around it.
@@ -927,45 +928,22 @@ Both screens are two views of one state: an answer on one is there on the other.
 
 - **What I typed and did not send stays with its question**, on both screens and when I leave.
 - **A question that is told again is no new one.**
-  My mailbox leaves the text of the newest out [while it is full](walkie-talkie.md#the-live-state), so HQ keeps the longest text that it had of each.
 - **Coming back is to the same question.**
   One line says what came and what went since I left.
-- **An answer from elsewhere counts here at once**, as one in the [safehouse](#reading-a-safehouse) or by `komrade radio reply`.
-- **What I answered, or went on from with `⏎`, is [read](walkie-talkie.md#read-and-unread).**
-  What I only saw or left for later is not, so an escalation goes on waiting.
+- **An answer from elsewhere counts here at once**, as one in the terminal of its agent or by `komrade answer`.
 
 ### When its agent does not wait
 
-| What happened | What I see | What I can do |
-|---|---|---|
-| Its session ended | The question stays until I go on, with its answers off. A [question waits](walkie-talkie.md#a-question-and-its-answer) only while its asker is there. | `⏎` goes on. |
-| It was answered elsewhere | The same, and where. | `⏎` goes on. |
-| It was taken back, or replaced by another question | Its row goes, and the new question is in the list. | Nothing. |
-| Its agent went on, because it found the answer | What it went on with. The answers keep their numbers, and the question goes to "Went on without you". | `⏎` leaves it so. Another number turns it round: it is a reply to the question itself, because one to what says that its agent went on is [a note and no answer](walkie-talkie.md#a-question-that-its-asker-closes). |
-
+- **A question that is over stays on its row** until I leave, says that it waits no more, and takes no answer.
 - **When that happens to the question I am at, keys do nothing for 0.7 seconds**, so a key that was on its way does not land on something else.
-- **What became of the question decides about an answer that did not leave yet**:
-
-| The question | My answer |
-|---|---|
-| I answered it elsewhere, as in the window of another HQ | It is dropped: the first of my answers that leaves counts. |
-| Somebody else answered it | It leaves as any [later answer](walkie-talkie.md#a-question-and-its-answer). |
-| Its agent went on | It is dropped when the agent took the same option and I wrote nothing with it. Otherwise it leaves, to the question itself. |
-| It was replaced by another question | It is not sent, because the numbers of the new one may mean something else. I see it as a hint at the new one. |
-| It was taken back, or its session ended | It is dropped. |
-| Nobody knows | It stays, and says so. I can take it back, or send it all the same. |
-
-- **This table is for the questions of the radio alone**, for as long as there are any.
-  My mailbox says of them that the agent went on, or that another question came in the place of this one.
-  For every other reason nobody knows, and the answer stays.
+- **An answer that did not leave yet is dropped then**: the first answer that reaches its agent counts, wherever it was given.
 
 ### Taking an answer back
 
 - *Assumed*: **an answer leaves after 8 seconds**, also when I left the screen.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
   A line at the bottom of the window says what is about to leave.
-  The safehouse of the question says how many seconds are left.
-- **It leaves only while the daemon is heard, and only when it is known that its question still waits**, or that the table above lets it leave.
+- **It leaves only while the daemon is heard, and only when it is known that its question still waits.**
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
 - **When nobody knows whether its question waits, only I can say what becomes of it**, so the question counts as one that waits for me again.

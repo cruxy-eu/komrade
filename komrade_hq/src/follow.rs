@@ -26,7 +26,8 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_replies::{AnswerOutcome, AnswersInput, Outcome, RepliesInput};
+use komrade_hq_questions::{AnswerOutcome, QuestionsInput};
+use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
@@ -440,9 +441,9 @@ async fn serve(
                         Ok(said) => AnswerOutcome::of(&given, &said),
                         Err(unsent) => answer_unsent(&unsent),
                     };
-                    let came = AnswersInput::Came { question, outcome };
+                    let came = QuestionsInput::Came { question, outcome };
                     // A window that is gone needs no input.
-                    let _ = arrived.unbounded_send(Arrived::now(Input::Answers(came)));
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
             }
             Effect::FollowQuestions => {

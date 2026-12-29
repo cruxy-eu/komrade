@@ -7,8 +7,6 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::MailText;
 
-use crate::held::{Held, Holds, Leaves};
-
 /// Which reply of this window it is. The app makes the ID of the request of it, with a beginning that no other window has.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestNumber(pub(crate) u64);
@@ -32,8 +30,6 @@ pub struct ChosenOption {
 pub enum Standing {
     #[default]
     Writing,
-    /// It is an answer that did not leave yet. Nothing in it changes, unless I take it back.
-    Held(Holds),
     /// The daemon was asked to send it. Nothing in it changes until it answers.
     Sending,
     /// No answer came. Nothing in it changes until one does, and the same request goes out again by itself.
@@ -53,10 +49,7 @@ pub struct Draft {
     pub went: Option<ChosenOption>,
     /// What I wrote, which may be nothing.
     pub words: MailText,
-    /// What I said to the question that this one stands for, which was not sent: it may mean something else here.
-    pub before: Option<MailText>,
     pub standing: Standing,
-    pub(crate) held: Option<Held>,
     pub(crate) sending: Option<Sending>,
 }
 
@@ -67,8 +60,6 @@ pub(crate) struct Sending {
     pub(crate) body: MailText,
     /// Whether it went to a question that waited for me.
     pub(crate) waited: bool,
-    /// How I sent it.
-    pub(crate) left: Leaves,
     /// When it goes out again. Missing while an answer may come.
     pub(crate) again_at: Option<Timestamp>,
 }
@@ -79,9 +70,7 @@ impl Default for Draft {
             option: None,
             went: None,
             words: MailText::new(""),
-            before: None,
             standing: Standing::Writing,
-            held: None,
             sending: None,
         }
     }
@@ -93,23 +82,10 @@ impl Draft {
         self.option.is_none() && self.words.as_str().trim().is_empty()
     }
 
-    /// The number of its option, when I wrote nothing with it.
-    pub(crate) fn is_only_the_option(&self) -> Option<usize> {
-        let option = self.option.as_ref()?;
-        self.words
-            .as_str()
-            .trim()
-            .is_empty()
-            .then_some(option.number)
-    }
-
-    /// Whether nothing in it changes now, because it is held, is on its way, or was sent or may be.
+    /// Whether nothing in it changes now, because it is on its way, or was sent or may be.
     pub fn is_closed(&self) -> bool {
         match self.standing {
-            Standing::Held(_)
-            | Standing::Sending
-            | Standing::MayBeSent { .. }
-            | Standing::Damaged { .. } => true,
+            Standing::Sending | Standing::MayBeSent { .. } | Standing::Damaged { .. } => true,
             Standing::Writing | Standing::NotSent { .. } => false,
         }
     }
@@ -118,10 +94,7 @@ impl Draft {
     pub fn can_be_let_go_of(&self) -> bool {
         match self.standing {
             Standing::MayBeSent { .. } | Standing::Damaged { .. } => true,
-            Standing::Writing
-            | Standing::Held(_)
-            | Standing::Sending
-            | Standing::NotSent { .. } => false,
+            Standing::Writing | Standing::Sending | Standing::NotSent { .. } => false,
         }
     }
 
@@ -143,9 +116,5 @@ pub struct Drafts(pub(crate) Arc<BTreeMap<MessageId, Draft>>);
 impl Drafts {
     pub fn of(&self, message: &MessageId) -> Option<&Draft> {
         self.0.get(message)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&MessageId, &Draft)> {
-        self.0.iter()
     }
 }

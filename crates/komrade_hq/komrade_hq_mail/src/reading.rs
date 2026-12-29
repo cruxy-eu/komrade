@@ -136,13 +136,6 @@ impl Reading {
         self.listening.is_some() && self.asked.is_none()
     }
 
-    /// Whether `message` would be among the messages if it could be read. One that came since I was here last is not, until
-    /// the stream says that there is more.
-    pub(crate) fn is_past(&self, message: &MessageId) -> bool {
-        // The position of a message is the number in its ID.
-        self.has_all() && self.last() >= Some(message.number().get())
-    }
-
     pub(crate) fn is_on_the_screen(&self, message: &MessageId) -> bool {
         let mut messages = self.messages.iter();
         let kept = messages.find(|it| it.message.as_ref().is_some_and(|it| it.id == *message));

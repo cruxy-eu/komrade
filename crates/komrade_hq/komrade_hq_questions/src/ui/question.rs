@@ -2,9 +2,9 @@
 
 use std::rc::Rc;
 
+use crate::answers::{AnswerIs, Holds};
 use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
-use komrade_hq_replies::{AnswerIs, Holds};
 use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};

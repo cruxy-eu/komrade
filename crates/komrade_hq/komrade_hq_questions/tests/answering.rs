@@ -7,17 +7,14 @@ use komrade_hq_questions::{
     Field, ItemId, Kind, PartGiven, QuestionText, QuestionsCommand, QuestionsEvent, QuestionsInput,
     QuestionsState, Saying, Shown, fixtures,
 };
-use komrade_hq_replies::{AnswerCommand, Answers, AnswersEvent, AnswersInput};
 use komrade_hq_shell::{Focus, Timestamp};
 
 fn at(milliseconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::milliseconds(1_000_000 + milliseconds)
 }
 
-/// The questions with the answers next to them, as the app has them.
 struct Desk {
     questions: QuestionsState,
-    answers: Answers,
 }
 
 impl Desk {
@@ -25,7 +22,6 @@ impl Desk {
     fn new(shown: Shown) -> Self {
         let mut desk = Self {
             questions: QuestionsState::default(),
-            answers: Answers::default(),
         };
         desk.opens(-10_000);
         desk.questions
@@ -35,39 +31,27 @@ impl Desk {
 
     fn opens(&mut self, now: i64) {
         let open = fixtures::open_at(at(0));
-        let ids = open.iter().filter_map(|it| match &it.question.id {
-            ItemId::Question(id) => Some(id.clone()),
-            ItemId::Terminal { .. } => None,
-        });
-        self.answers
-            .handle(AnswersInput::Waits(ids.collect()), at(now));
-        self.answers.handle(AnswersInput::Heard, at(now));
         self.questions.handle(QuestionsInput::Open(open), at(now));
     }
 
     /// Does it, and returns what I answered with it.
     fn does(&mut self, command: QuestionsCommand, now: i64) -> Option<Vec<PartGiven>> {
-        let events = self
-            .questions
+        let had = self.answers();
+        self.questions
             .handle(QuestionsInput::Command(command), at(now));
-        let mut given = None;
-        for event in events {
-            let QuestionsEvent::Answer(command) = event else {
-                continue;
-            };
-            if let AnswerCommand::Give { given: it, .. } = &command {
-                given = Some(it.clone());
-            }
-            for event in self.answers.handle(AnswersInput::Command(command), at(now)) {
-                let input = match event {
-                    AnswersEvent::Changed(mine) => QuestionsInput::Answers(mine),
-                    AnswersEvent::TookBack { question } => QuestionsInput::TookBack(question),
-                    _ => continue,
-                };
-                self.questions.handle(input, at(now));
-            }
-        }
-        given
+        let mut given = self.answers().into_iter();
+        let given = given.find(|it| !had.contains(it))?.1;
+        (!given.is_empty()).then_some(given)
+    }
+
+    /// All that I answered, by its question.
+    fn answers(&self) -> Vec<(ItemId, Vec<PartGiven>)> {
+        let rows = self.questions.view().rows.iter();
+        let mine = rows.filter_map(|it| {
+            let mine = it.mine.as_ref()?;
+            Some((it.question.id.clone(), mine.given.clone()))
+        });
+        mine.collect()
     }
 
     fn key(&mut self, key: &str, now: i64) -> Option<Vec<PartGiven>> {
@@ -392,13 +376,8 @@ fn later_leaves_the_question_out_until_it_is_back() {
         rows.any(|it| Some(&it.question.id) == first.as_ref())
     };
     assert!(!is_there(&desk));
-    let back_at = at(0) + komrade_hq_replies::LATER_IS;
-    for event in desk.answers.handle(AnswersInput::TimePassed, back_at) {
-        if let AnswersEvent::Changed(mine) = event {
-            desk.questions
-                .handle(QuestionsInput::Answers(mine), back_at);
-        }
-    }
+    let back_at = at(0) + komrade_hq_questions::LATER_IS;
+    desk.questions.handle(QuestionsInput::TimePassed, back_at);
     assert!(is_there(&desk));
     assert_eq!(desk.questions.view().waits, waits);
 }
@@ -406,18 +385,14 @@ fn later_leaves_the_question_out_until_it_is_back() {
 #[test]
 fn what_i_said_to_a_question_that_ended_is_told_with_its_words() {
     let mut desk = Desk::new(Shown::List);
-    let Some(ItemId::Question(question)) = desk.questions.view().selected.clone() else {
-        panic!("it is a question")
-    };
-    let given = vec![PartGiven {
-        answers: BTreeSet::from([1]),
-        words: Some(QuestionText::new("but not on Friday")),
-    }];
-    let events = desk
-        .questions
-        .handle(QuestionsInput::Dropped { question, given }, at(0));
-    let [QuestionsEvent::NotAnswered { reason, .. }] = events.as_slice() else {
-        panic!("it is told, and nothing else: {events:?}")
-    };
+    assert!(desk.writes("1, but not on Friday", 0).is_some());
+    let mut open = fixtures::open_at(at(0));
+    open.remove(0);
+    let events = desk.questions.handle(QuestionsInput::Open(open), at(1_000));
+    let told = events.iter().find_map(|it| match it {
+        QuestionsEvent::NotAnswered { reason, .. } => Some(reason),
+        _ => None,
+    });
+    let reason = told.expect("it is told");
     assert!(reason.contains("but not on Friday"), "{reason}");
 }
