@@ -34,7 +34,7 @@ fn came(of: u64, known: KnownSince) -> PullRequestNews {
     }
 }
 
-/// What review said of changes that came and of their pull requests, each with its branch.
+/// What review said of changes that came and that left, and of their pull requests, each with its branch.
 fn news(outputs: Vec<Output>) -> Vec<(String, News)> {
     emitted(outputs)
         .into_iter()
@@ -45,6 +45,7 @@ fn news(outputs: Vec<Output>) -> Vec<(String, News)> {
             ReviewEvent::PullRequestChanged { change, news, .. } => {
                 Some((change.branch.to_string(), News::PullRequest(news)))
             }
+            ReviewEvent::ChangeLeft { change } => Some((change.branch.to_string(), News::Left)),
             _ => None,
         })
         .collect()
@@ -54,6 +55,7 @@ fn news(outputs: Vec<Output>) -> Vec<(String, News)> {
 enum News {
     Appeared(KnownSince),
     PullRequest(PullRequestNews),
+    Left,
 }
 
 /// The event that says the forge of the scene is current as of `minutes`.
@@ -165,6 +167,11 @@ fn a_checkout_that_goes_while_its_pull_request_stays_says_nothing_and_the_change
     assert_eq!(
         emitted(merged),
         [
+            ReviewEvent::PullRequestChanged {
+                change: one.clone(),
+                news: PullRequestNews::Went { number: number(1) },
+                at: None,
+            },
             ReviewEvent::ChangeLeft {
                 change: one.clone()
             },
@@ -616,11 +623,17 @@ fn a_start_tells_what_was_there_from_what_came_while_no_daemon_ran_and_since() {
         delivered(&scene, &[(1, "kept"), (2, "two"), (3, "theirs")]),
         5,
     );
-    // It has to look in a new place, and what it knew stays known.
-    let since = hears(
-        stated_having_looked(&scene, 6, Looked::NotEverywhere, &["one", "two", "three"]),
-        6,
-    );
+    let mut known = vec!["one", "two"];
+    let mut then = |looked, branch, minutes| {
+        known.push(branch);
+        let stated = stated_having_looked(&scene, minutes, looked, &known);
+        hears(stated, minutes)
+    };
+    let since = then(Looked::Everywhere, "since", 6);
+    // I declare a project: what is found in it was there.
+    let declared = then(Looked::NotEverywhere, "declared", 7);
+    let found = then(Looked::Everywhere, "found", 8);
+    let later = then(Looked::Everywhere, "later", 9);
 
     let appeared = |branch: &str, known| (branch.to_owned(), News::Appeared(known));
     let with = |branch: &str, of| (branch.to_owned(), News::PullRequest(came(of, ThisRun)));
@@ -636,7 +649,10 @@ fn a_start_tells_what_was_there_from_what_came_while_no_daemon_ran_and_since() {
             with("two", 2)
         ]
     );
-    assert_eq!(since, [appeared("three", ThisRun)]);
+    assert_eq!(since, [appeared("since", ThisRun)]);
+    assert_eq!(declared, [appeared("declared", BeforeTheStart)]);
+    assert_eq!(found, [appeared("found", BeforeTheStart)]);
+    assert_eq!(later, [appeared("later", ThisRun)]);
 }
 
 #[test]
@@ -722,19 +738,64 @@ fn a_pull_request_says_what_became_of_it() {
         // The head moved and its checks ended between two deliveries.
         (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
         (with(checks(0, 0, 0)), edited),
-        (
-            PullRequestSummary {
-                number: number(2),
-                ..with(checks(2, 0, 0))
-            },
-            came(2, KnownSince::ThisRun),
-        ),
     ] {
         let delivery = Input::Delivered(scene.delivery(vec![now.clone()]));
         let said = news(review.handle(delivery, scene.at(1)));
         let expected = ("feature/one".to_owned(), News::PullRequest(expected));
         assert_eq!(said, [expected], "{:?} of {}", now.checks, now.number);
     }
+}
+
+#[test]
+fn of_two_pull_requests_of_one_branch_each_comes_and_goes_by_itself() {
+    let scene = Scene::new();
+    let mut review = Review::new(Scene::config());
+    let mut open = |numbers: &[u64], minutes| {
+        let pull_requests: Vec<_> = numbers.iter().map(|it| (*it, "feature/one")).collect();
+        let said = news(review.handle(delivered(&scene, &pull_requests), scene.at(minutes)));
+        said.into_iter().map(|(_, news)| news).collect::<Vec<_>>()
+    };
+    let came = |of| News::PullRequest(came(of, KnownSince::ThisRun));
+    let went = |of| News::PullRequest(PullRequestNews::Went { number: number(of) });
+
+    open(&[5], 0);
+    // The one with the lowest number is the change's, and the other one is news all the same.
+    assert_eq!(open(&[5, 9], 1), [came(9)]);
+    assert_eq!(open(&[9], 2), [went(5)], "the other one was there before");
+    assert_eq!(open(&[10], 3), [went(9), came(10)]);
+}
+
+#[test]
+fn a_change_has_not_left_while_its_checkout_may_not_have_been_found_yet() {
+    use Looked::{Everywhere, NotEverywhere};
+
+    let scene = Scene::new();
+    let went = |branch: &str, of| {
+        let went = PullRequestNews::Went { number: number(of) };
+        (branch.to_owned(), News::PullRequest(went))
+    };
+    let left = |branch: &str| (branch.to_owned(), News::Left);
+    let current = SourceStatus::Current { at: scene.at(0) };
+    let kept = [(1, "gone"), (2, "still-here"), (3, "theirs")];
+    let (mut review, _) = started_from(&scene, &kept, current);
+    let mut hears = |input, minutes| news(review.handle(input, scene.at(minutes)));
+
+    // Two were merged while no daemon ran, and the forge says so before the first search is done.
+    let nothing_yet = hears(stated_having_looked(&scene, 1, NotEverywhere, &[]), 1);
+    let delivered_first = hears(delivered(&scene, &[(3, "theirs")]), 2);
+    let searched = hears(
+        stated_having_looked(&scene, 3, Everywhere, &["still-here"]),
+        3,
+    );
+    // A colleague's, which I never checked out.
+    let theirs = hears(delivered(&scene, &[]), 4);
+    let removed = hears(stated_having_looked(&scene, 5, Everywhere, &[]), 5);
+
+    assert_eq!(nothing_yet, []);
+    assert_eq!(delivered_first, [went("gone", 1), went("still-here", 2)]);
+    assert_eq!(searched, [left("gone")], "the other one never left");
+    assert_eq!(theirs, [went("theirs", 3), left("theirs")]);
+    assert_eq!(removed, [left("still-here")]);
 }
 
 #[test]

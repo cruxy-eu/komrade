@@ -141,7 +141,7 @@ impl StatedRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsStated {
     pub as_of: Timestamp,
-    /// Whether the source looked everywhere for its checkouts in this run, by which review tells what came from what was
+    /// Whether the source looked everywhere for its checkouts, by which review tells what came from what was
     /// there before. No row shows it.
     pub looked: Looked,
     /// The groups that are listed also while no row is in them. The group of a row need not be here.

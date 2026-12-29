@@ -29,7 +29,8 @@ pub struct LocalHead {
 /// How far a source of checkouts is with looking for them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Looked {
-    /// Not everywhere yet in this run, so a checkout that was there all along may still come.
+    /// Not everywhere: it did not look yet in this run, or looks in a new place. So a checkout that was there all along
+    /// may still come, and one that is missing may be there.
     #[default]
     NotEverywhere,
     Everywhere,
@@ -47,7 +48,6 @@ pub struct BranchesStated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatedBranches {
     as_of: Option<Timestamp>,
-    /// Everywhere once the source said so, also when it has to look in a new place since.
     looked: Looked,
     branches: Vec<StatedBranch>,
 }
@@ -62,17 +62,21 @@ impl StatedBranches {
             return;
         }
         self.as_of = Some(stated.as_of);
-        if stated.looked == Looked::Everywhere {
-            self.looked = Looked::Everywhere;
-        }
+        self.looked = stated.looked;
         self.branches = stated.branches;
     }
 
-    /// Since when a change is known that the source states next, and that review did not know.
-    pub(crate) fn news_since(&self) -> KnownSince {
-        match self.looked {
-            Looked::NotEverywhere => KnownSince::BeforeTheStart,
-            Looked::Everywhere => KnownSince::ThisRun,
+    /// Whether what is held is all that there is.
+    pub(crate) fn looked(&self) -> Looked {
+        self.looked
+    }
+
+    /// Since when a change is known that comes with `next`. It is news only when the source had looked everywhere
+    /// before, and has since: what it finds as it goes on looking was there.
+    pub(crate) fn news_since(&self, next: &BranchesStated) -> KnownSince {
+        match (self.looked, next.looked) {
+            (Looked::Everywhere, Looked::Everywhere) => KnownSince::ThisRun,
+            _ => KnownSince::BeforeTheStart,
         }
     }
 

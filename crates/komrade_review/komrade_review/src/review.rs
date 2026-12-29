@@ -6,8 +6,8 @@ use std::sync::Arc;
 use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
-use crate::changes::KnownChanges;
-use crate::checkout::{BranchesStated, StatedBranches};
+use crate::changes::{Known, KnownChanges};
+use crate::checkout::{BranchesStated, Looked, StatedBranches};
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 use crate::contracts::{FeedError, FetchError};
@@ -25,7 +25,7 @@ use crate::pull_request::{
 };
 use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
 use crate::source::{Source, SourceStatus};
-use crate::vocabulary::{CommitId, ForgeHost, SourceId, Timestamp};
+use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
 #[derive(Debug, Clone)]
@@ -335,6 +335,9 @@ pub struct Review {
     known: BTreeMap<ForgeHost, KnownPullRequests>,
     /// The forges that delivered: in this run, or in one before it of which that was kept.
     delivered: BTreeSet<ForgeHost>,
+    /// The changes that are not known any more, while a checkout of them may not have been found yet: no event said that
+    /// they left. Each is as it was last known, without the pull requests, which an event said went.
+    may_be_there: BTreeMap<ChangeId, Known>,
     /// How current each forge is, as the last event about it said.
     statuses: BTreeMap<ForgeHost, SourceStatus>,
     /// The forges that I switched off, each since when.
@@ -486,6 +489,7 @@ impl Review {
             known,
             config,
             delivered: BTreeSet::new(),
+            may_be_there: BTreeMap::new(),
             switched_off: BTreeMap::new(),
             followers: 0,
             change_followers: BTreeMap::new(),
@@ -729,10 +733,10 @@ impl Review {
     fn news_since(&self, input: &Input) -> KnownSince {
         match input {
             Input::KnownPullRequestsLoaded { .. } => KnownSince::BeforeTheStart,
-            Input::BranchesStated { source, .. } => self
-                .stated
-                .get(source)
-                .map_or(KnownSince::BeforeTheStart, StatedBranches::news_since),
+            Input::BranchesStated { source, stated } => {
+                let held = self.stated.get(source);
+                held.map_or(KnownSince::BeforeTheStart, |it| it.news_since(stated))
+            }
             Input::Delivered(delivery) if !self.delivered.contains(&delivery.host) => {
                 KnownSince::BeforeTheStart
             }
@@ -1012,9 +1016,47 @@ impl Review {
         self.follow_up_looks(outputs);
         self.follow_up_merges(now, outputs);
         self.follow_up_marks(now, outputs);
-        let mut events = events(&before, &self.changes, known_since);
+        let mut events = self.change_events(&before, known_since);
         events.extend(self.forge_status_events());
         outputs.extend(events.into_iter().map(Output::Emit));
+    }
+
+    /// What happened between the changes that were known `before` and the ones that are known now. What came is `known`
+    /// since then.
+    fn change_events(&mut self, before: &KnownChanges, known: KnownSince) -> Vec<ReviewEvent> {
+        let mut events = Vec::new();
+        for (id, now) in self.changes.iter() {
+            let gone = self.may_be_there.remove(id);
+            match before.get(id).or(gone.as_ref()) {
+                Some(was) => events.extend(what_changed(id, was, now, known)),
+                None => {
+                    events.push(ReviewEvent::ChangeAppeared {
+                        change: id.clone(),
+                        known,
+                    });
+                    if known == KnownSince::ThisRun {
+                        events.extend(pull_requests_changed(id, &Known::default(), now, known));
+                    }
+                }
+            }
+        }
+        for (id, was) in before.iter() {
+            if self.changes.get(id).is_none() {
+                events.extend(pull_requests_changed(id, was, &Known::default(), known));
+                let without_any = Known {
+                    pull_request: None,
+                    others: Vec::new(),
+                    ..was.clone()
+                };
+                self.may_be_there.insert(id.clone(), without_any);
+            }
+        }
+        let mut sources = self.stated.values();
+        if !self.stated.is_empty() && sources.all(|it| it.looked() == Looked::Everywhere) {
+            let left = std::mem::take(&mut self.may_be_there).into_keys();
+            events.extend(left.map(|change| ReviewEvent::ChangeLeft { change }));
+        }
+        events
     }
 
     /// Notes since when the change of each mark is gone, takes that away from one that is known again,
@@ -1840,98 +1882,85 @@ fn head_to_fetch(change: &ChangeId, summary: &ChangeSummary) -> Option<HeadToFet
     })
 }
 
-/// What happened between the changes that were known before and the ones that are known now. What came is `known` since
-/// then.
-fn events(before: &KnownChanges, after: &KnownChanges, known: KnownSince) -> Vec<ReviewEvent> {
+/// What happened to the change `id`, which `was` known, and is `now`. A pull request that came is `known` since then.
+fn what_changed(id: &ChangeId, was: &Known, now: &Known, known: KnownSince) -> Vec<ReviewEvent> {
     let mut events = Vec::new();
-    for (id, now) in after.iter() {
-        let Some(was) = before.get(id) else {
-            events.push(ReviewEvent::ChangeAppeared {
-                change: id.clone(),
-                known,
-            });
-            if known == KnownSince::ThisRun {
-                events.extend(pull_request_changed(
-                    id,
-                    None,
-                    now.pull_request.as_ref(),
-                    known,
-                ));
-            }
-            continue;
-        };
-        let was_local = was.local.as_ref().map(|was| &was.commit);
-        if let Some(local) = &now.local
-            && was_local != Some(&local.commit)
-        {
-            events.push(ReviewEvent::ChangeMoved {
-                change: id.clone(),
-                head: ChangeHead::Local,
-                from: was_local.cloned(),
-                commit: local.commit.clone(),
-                at: local.at,
-            });
-        }
-        if let (Some(was), Some(now)) = (&was.pull_request, &now.pull_request)
-            && was.head_commit != now.head_commit
-        {
-            events.push(ReviewEvent::ChangeMoved {
-                change: id.clone(),
-                head: ChangeHead::Pushed,
-                from: Some(was.head_commit.clone()),
-                commit: now.head_commit.clone(),
-                at: now.updated_at,
-            });
-        }
-        events.extend(pull_request_changed(
-            id,
-            was.pull_request.as_ref(),
-            now.pull_request.as_ref(),
-            known,
-        ));
-        if was.base != now.base {
-            events.push(ReviewEvent::BaseChanged {
-                change: id.clone(),
-                base: now.base.clone(),
-            });
-        }
+    let was_local = was.local.as_ref().map(|was| &was.commit);
+    if let Some(local) = &now.local
+        && was_local != Some(&local.commit)
+    {
+        events.push(ReviewEvent::ChangeMoved {
+            change: id.clone(),
+            head: ChangeHead::Local,
+            from: was_local.cloned(),
+            commit: local.commit.clone(),
+            at: local.at,
+        });
     }
-    for (id, _) in before.iter().filter(|(id, _)| after.get(id).is_none()) {
-        events.push(ReviewEvent::ChangeLeft { change: id.clone() });
+    if let (Some(was), Some(now)) = (&was.pull_request, &now.pull_request)
+        && was.head_commit != now.head_commit
+    {
+        events.push(ReviewEvent::ChangeMoved {
+            change: id.clone(),
+            head: ChangeHead::Pushed,
+            from: Some(was.head_commit.clone()),
+            commit: now.head_commit.clone(),
+            at: now.updated_at,
+        });
+    }
+    events.extend(pull_requests_changed(id, was, now, known));
+    if was.base != now.base {
+        events.push(ReviewEvent::BaseChanged {
+            change: id.clone(),
+            base: now.base.clone(),
+        });
     }
     events
 }
 
-/// What became of the pull request of `change`, if anything. One that came is `known` since then.
-fn pull_request_changed(
+/// What became of each open pull request of `change`, by its number. One that came is `known` since then.
+fn pull_requests_changed(
     change: &ChangeId,
+    was: &Known,
+    now: &Known,
+    known: KnownSince,
+) -> Vec<ReviewEvent> {
+    let by_number = |it: &Known| -> BTreeMap<PullRequestNumber, PullRequestSummary> {
+        it.open().map(|it| (it.number, it.clone())).collect()
+    };
+    let (was, now) = (by_number(was), by_number(now));
+    let numbers: BTreeSet<PullRequestNumber> = was.keys().chain(now.keys()).copied().collect();
+    let changed = numbers.into_iter().filter_map(|number| {
+        let now = now.get(&number);
+        Some(ReviewEvent::PullRequestChanged {
+            change: change.clone(),
+            news: became(number, was.get(&number), now, known)?,
+            at: now.map(|it| it.updated_at),
+        })
+    });
+    changed.collect()
+}
+
+/// What became of the pull request `number`, if anything.
+fn became(
+    number: PullRequestNumber,
     was: Option<&PullRequestSummary>,
     now: Option<&PullRequestSummary>,
     known: KnownSince,
-) -> Option<ReviewEvent> {
-    let news = match (was, now) {
-        (None, None) => return None,
-        (Some(was), Some(now)) if was == now => return None,
-        (Some(was), None) => PullRequestNews::Went { number: was.number },
-        (Some(was), Some(now)) if was.number == now.number => {
+) -> Option<PullRequestNews> {
+    match (was, now) {
+        (None, None) => None,
+        (None, Some(_)) => Some(PullRequestNews::Came { number, known }),
+        (Some(_), None) => Some(PullRequestNews::Went { number }),
+        (Some(was), Some(now)) if was == now => None,
+        (Some(was), Some(now)) => {
             let had_ended = was.head_commit == now.head_commit && was.checks.have_ended();
-            if now.checks.have_ended() && !had_ended {
-                PullRequestNews::ChecksEnded {
-                    number: now.number,
-                    checks: now.checks,
-                }
+            Some(if now.checks.have_ended() && !had_ended {
+                let checks = now.checks;
+                PullRequestNews::ChecksEnded { number, checks }
             } else {
-                PullRequestNews::Edited { number: now.number }
-            }
+                PullRequestNews::Edited { number }
+            })
         }
-        (_, Some(now)) => PullRequestNews::Came {
-            number: now.number,
-            known,
-        },
-    };
-    Some(ReviewEvent::PullRequestChanged {
-        change: change.clone(),
-        news,
-        at: now.map(|pull_request| pull_request.updated_at),
-    })
+    }
 }

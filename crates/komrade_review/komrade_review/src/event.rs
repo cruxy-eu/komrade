@@ -20,26 +20,29 @@ pub enum ChangeHead {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KnownSince {
     /// It is no news: the archive kept it, or whoever said it is only now saying for the first time what there is.
-    /// That is a source of checkouts until it [looked everywhere](crate::Looked), and the first delivery of a forge of
-    /// which nothing was kept.
+    /// That is a source of checkouts while it did not [look everywhere](crate::Looked), also in a place that is new to
+    /// it, and the first delivery of a forge of which nothing was kept.
     BeforeTheStart,
     /// It came while this run knew what there was before, or while no daemon ran and the archive knew it.
     ThisRun,
 }
 
-/// What became of the pull request of a change.
+/// What became of an open pull request from the branch of a change.
 ///
 /// Of several things at once it is the first of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestNews {
-    /// The change has this one now: it had none, or another one.
+    /// It is open now, and was not among the open ones before.
     Came {
         number: PullRequestNumber,
         known: KnownSince,
     },
-    /// The change has none any more, and this is the one that it had. Whether it was merged is said apart.
+    /// It is not among the open ones that concern me any more. Whether it was merged is said apart. When another one is
+    /// open from the same branch, that one is the change's from now on.
     Went { number: PullRequestNumber },
-    /// Every check of its head ended, or one of them failed, which was not so before of this head.
+    /// One check of its head failed, others may be `running` still, or every one ended and none failed; and that was not
+    /// so before of this head. It is said again when a check ran again. The end of the others after one failed is
+    /// [`Edited`](Self::Edited).
     ChecksEnded {
         number: PullRequestNumber,
         checks: Checks,
@@ -68,8 +71,9 @@ pub enum ReviewEvent {
         commit: CommitId,
         at: Timestamp,
     },
-    /// What a forge says of the pull request of the change changed, as `news` says. `at` is when its
-    /// forge says it last changed, and `None` when it went.
+    /// What a forge says of a pull request from the branch of the change changed, as `news` says: of the change's own,
+    /// or of another one that is open into another base. `at` is when its forge says it last changed, and `None` when it
+    /// went.
     PullRequestChanged {
         change: ChangeId,
         news: PullRequestNews,
@@ -98,6 +102,9 @@ pub enum ReviewEvent {
         base: Option<BranchName>,
     },
     /// The change is not known any more: no checkout has its branch, and no forge an open pull request of it.
+    ///
+    /// It is said once every source of checkouts [looked everywhere](crate::Looked): before that a checkout may be there
+    /// that was not found yet. A change that is known again by then never left, and does not appear again.
     ChangeLeft { change: ChangeId },
     /// How current the forge of `host` is changed: it delivered, or it could not be asked.
     ForgeStatusChanged {
