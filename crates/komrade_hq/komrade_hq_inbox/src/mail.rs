@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use komrade_hq_shell::{Timestamp, Within};
+use komrade_hq_shell::Timestamp;
 use komrade_kernel::{Address, SessionId};
-use komrade_review_api::Inbox;
+use komrade_review_api::{Group, Inbox};
 
 use crate::arrange::{self, Attached};
 
@@ -41,19 +41,19 @@ impl MailCard {
     }
 }
 
-/// Those of `mail` that nothing of `inbox` shows while the list is about `within`. The cards of another project count:
-/// the switch of factories says that something waits there, and says nothing of what is in no project.
-pub(crate) fn on_no_card<'a>(
+/// Those of `mail` whose session is in no group of `inbox` that `is_told_of`: one that is listed, or of which the switch
+/// of factories says that something waits there.
+pub(crate) fn told_nowhere_else<'a>(
     mail: &'a [WaitingMail],
     inbox: &Inbox,
-    within: &Within,
+    is_told_of: impl Fn(&Group) -> bool,
 ) -> Vec<&'a WaitingMail> {
     if mail.is_empty() {
         return Vec::new();
     }
     let mut on_a_card: HashSet<&SessionId> = HashSet::new();
     for group in &inbox.groups {
-        if arrange::is_within(group, within) || arrange::project_of(&group.id).is_some() {
+        if is_told_of(group) {
             let rows = group.rows.iter().flat_map(arrange::with_rows_under);
             on_a_card.extend(rows.flat_map(|row| row.sessions().map(|(id, _)| id)));
         }

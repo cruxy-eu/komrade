@@ -1,6 +1,6 @@
 //! The list as state, driven as the app drives it: inputs in, the view and the events out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
@@ -4530,6 +4530,13 @@ fn the_card_has_what_the_switch_of_factories_would_hide() {
     assert_eq!(inbox.view().mail, None);
 
     inbox.handle(within(&["platform"]), morning());
+
+    let card = inbox.view().mail.clone().expect("a card");
+    let both = "the fleet has not told of the other project";
+    assert_eq!(words::mail(&card), "2 messages wait for you", "{both}");
+
+    let told = BTreeSet::from(["platform", "notes"].map(|it| it.parse().unwrap()));
+    inbox.handle(InboxInput::SwitchTellsOf(told), morning());
 
     let card = inbox.view().mail.clone().expect("a card");
     assert_eq!(words::mail(&card), "1 message waits for you");

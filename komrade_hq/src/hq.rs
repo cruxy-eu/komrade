@@ -583,6 +583,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Factories(FactoriesEvent::ListWithin(within)) => {
             vec![Routed::Inbox(InboxInput::ListWithin(within))]
         }
+        Event::Factories(FactoriesEvent::TellsOf(projects)) => {
+            vec![Routed::Inbox(InboxInput::SwitchTellsOf(projects))]
+        }
         Event::Factories(FactoriesEvent::Gone) => {
             vec![Routed::Shell(ShellInput::FactoriesClosed)]
         }

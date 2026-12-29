@@ -40,6 +40,8 @@ pub enum FactoriesCommand {
 pub enum FactoriesEvent {
     /// The list is about these projects from now on.
     ListWithin(Within),
+    /// The switch says itself when something of these projects needs me, and of no other: they are those of a factory.
+    TellsOf(BTreeSet<ProjectName>),
     /// There is nothing to choose between any more, so there is no switch.
     Gone,
 }
@@ -52,6 +54,8 @@ pub struct Factories {
     chosen: Option<FactoryName>,
     /// What the inbox was last told to list.
     said: Within,
+    /// The projects that the switch was last said to tell of.
+    tells_of: BTreeSet<ProjectName>,
 }
 
 /// The switch as the window shows it.
@@ -96,6 +100,11 @@ impl Factories {
             self.chosen = None;
         }
         let mut events = Vec::new();
+        let tells_of = self.tells_of();
+        if tells_of != self.tells_of {
+            self.tells_of = tells_of.clone();
+            events.push(FactoriesEvent::TellsOf(tells_of));
+        }
         let within = self.within();
         if within != self.said {
             self.said = within.clone();
@@ -148,6 +157,12 @@ impl Factories {
         let directory = self.directory().into_iter();
         let projects = directory.flat_map(move |it| it.projects_of(factory));
         projects.map(|project| &project.name)
+    }
+
+    /// Every project that a line of the switch counts, or none while there is no switch.
+    fn tells_of(&self) -> BTreeSet<ProjectName> {
+        let names = self.names().filter(|_| self.has_a_switch());
+        names.flat_map(|it| self.projects_of(it)).cloned().collect()
     }
 
     fn within(&self) -> Within {
@@ -287,7 +302,7 @@ mod tests {
         ];
         assert_eq!(
             factories.handle(fleet(&["acme", "workshop"], &projects)),
-            []
+            [tells_of(&["gadgets", "notes", "bench"])]
         );
         factories
     }
@@ -302,6 +317,11 @@ mod tests {
     fn list(projects: &[&str]) -> FactoriesEvent {
         let projects = projects.iter().map(|it| it.parse().unwrap());
         FactoriesEvent::ListWithin(Within::Projects(projects.collect()))
+    }
+
+    fn tells_of(projects: &[&str]) -> FactoriesEvent {
+        let projects = projects.iter().map(|it| it.parse().unwrap());
+        FactoriesEvent::TellsOf(projects.collect())
     }
 
     fn chosen(factories: &Factories) -> Option<String> {
@@ -388,13 +408,14 @@ mod tests {
         let project = project("shed", "workshop");
         let joins = DirectoryChange::ProjectChanged { project };
         let events = factories.handle(changed(2, joins.clone()));
-        assert_eq!(events, [list(&["bench", "shed"])]);
+        let every_one = tells_of(&["gadgets", "notes", "bench", "shed"]);
+        assert_eq!(events, [every_one, list(&["bench", "shed"])]);
         assert_eq!(factories.handle(changed(2, joins)), []);
 
         let name = "workshop".parse().unwrap();
         let gone = factories.handle(changed(3, DirectoryChange::FactoryRemoved { name }));
         let everything = FactoriesEvent::ListWithin(Within::Everything);
-        assert_eq!(gone, [everything, FactoriesEvent::Gone]);
+        assert_eq!(gone, [tells_of(&[]), everything, FactoriesEvent::Gone]);
     }
 
     #[test]

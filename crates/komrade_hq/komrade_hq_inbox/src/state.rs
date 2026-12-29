@@ -87,6 +87,8 @@ pub enum InboxInput {
     KeysLeft,
     /// List what is within this alone. When the selected tile is not, the selection goes to the first workspace that is.
     ListWithin(Within),
+    /// The switch of factories says itself when something of these projects needs me that the list is not about.
+    SwitchTellsOf(BTreeSet<ProjectName>),
 }
 
 /// Something I did in the inbox.
@@ -339,6 +341,7 @@ pub struct InboxState {
     /// The heading that I selected, while the keys are at one. The selected tile stays the one the window shows.
     heading: Option<HeadingId>,
     within: Within,
+    switch_tells_of: BTreeSet<ProjectName>,
     filter: Filter,
     display: DisplayOptions,
     /// The inbox as it is listed, worked out again when the inbox changes and not for each input.
@@ -389,6 +392,7 @@ impl InboxState {
             homes: Homes::default(),
             heading: None,
             within: Within::default(),
+            switch_tells_of: BTreeSet::new(),
             filter: Filter::default(),
             display,
             apart: Apart::default(),
@@ -464,6 +468,7 @@ impl InboxState {
                 }
             }
             InboxInput::ListWithin(within) => self.list_within(within, &mut events),
+            InboxInput::SwitchTellsOf(projects) => self.switch_tells_of = projects,
             InboxInput::KeysLeft => {
                 if self.rests_at().is_some() {
                     self.chosen = Chosen::ByMe;
@@ -715,10 +720,18 @@ impl InboxState {
         in_no_row.map(|it| it.terminal.clone()).collect()
     }
 
-    /// The messages that wait for me and that no card shows while the list is about `within`, once review said its rows.
+    /// The messages that wait for me and that nothing else shows while the list is about `within`, once review said its
+    /// rows.
     pub(crate) fn mail_on_no_card(&self, within: &Within) -> Vec<&WaitingMail> {
         match self.held {
-            Some(_) => mail::on_no_card(&self.mail, &self.apart.inbox, within),
+            Some(_) => {
+                let is_told_of = |group: &Group| {
+                    let project = arrange::project_of(&group.id);
+                    arrange::is_within(group, within)
+                        || project.is_some_and(|it| self.switch_tells_of.contains(&it))
+                };
+                mail::told_nowhere_else(&self.mail, &self.apart.inbox, is_told_of)
+            }
             None => Vec::new(),
         }
     }
