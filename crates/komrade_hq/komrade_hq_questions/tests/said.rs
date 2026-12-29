@@ -403,9 +403,22 @@ fn an_agent_that_could_not_be_woken_says_so_and_what_i_can_do() {
     let Asked::Alarm { title, more } = &not_woken.question.asked else {
         panic!("it is something that I have to do");
     };
-    assert_eq!(title.as_str(), "Its agent has mail and could not be woken");
+    assert_eq!(title.as_str(), "Could not be woken for its mail");
     let more = more.as_ref().unwrap().as_str();
     assert_eq!(more, "Write anything to it, and it has its mail.");
     assert_eq!(not_woken.answered, AnsweredWhere::InItsTerminal);
     assert!(not_woken.waits_for_me);
+
+    let mut questions = QuestionsState::default();
+    let open = fixtures::open_at(at(0));
+    questions.handle(QuestionsInput::Open(open), at(0));
+    questions.handle(QuestionsInput::Shown(Shown::List), at(0));
+    // What I have to do is no question, so its line has the name alone.
+    for row in &questions.view().rows {
+        let expected = match row.question.kind() {
+            Kind::Alarm => None,
+            _ => Some("asks"),
+        };
+        assert_eq!(words::asks_or_asked(row), expected);
+    }
 }
