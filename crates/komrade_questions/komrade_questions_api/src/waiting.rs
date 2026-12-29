@@ -56,7 +56,7 @@ mod tests {
 
     fn question(sent: serde_json::Value, answered: &str) -> OpenQuestion {
         let question = json!({
-            "id": "q-4k2m9x7a",
+            "id": "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8",
             "asker": { "session": "a1b2c3d4" },
             "asked": { "kind": "choice", "parts": [] },
             "asked_at": "2026-12-29T14:02:11Z",

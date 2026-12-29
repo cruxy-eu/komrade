@@ -1,10 +1,11 @@
 //! What the hooks of an agent leave on disk, so that a daemon that did not hear them knows what the agent does.
 //!
-//! For each session with an agent there are two files in one directory, which only I can read:
+//! For each session with an agent there are three files in one directory, which only I can read:
 //!
 //! | File | Is |
 //! |---|---|
 //! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said: which conversation it was in is an ID. It is replaced whole. |
+//! | `<id>.dialogs` | The questions whose dialogs ended, an ID for each line. The hook that waits next to a dialog reads it: nothing else tells it that I answered there while the daemon was away. |
 //! | `<id>.running` | Empty. Whoever watches the agent holds a lock on it while the agent runs, which the system lets go of however that process ends. |
 //!
 //! It is no state that komrade keeps: it lies in the runtime directory, goes with its session, and says nothing once
@@ -19,7 +20,7 @@ use std::process::Stdio;
 
 use chrono::{DateTime, Utc};
 use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId};
-use komrade_kernel::SessionId;
+use komrade_kernel::{QuestionId, SessionId};
 use komrade_session::{
     AgentReport, AgentRun, AgentStanding, AgentStatus, Asked, Conversation, HelperBlocked,
     HelperStanding, Moment,
@@ -145,6 +146,47 @@ impl AgentFiles {
         read(&self.file(session, "toml")?)
     }
 
+    /// Leaves that the dialog of `question` ended, which an agent of `session` asked.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentFilesError`] when it was not written.
+    pub fn end_dialog(
+        &self,
+        session: &SessionId,
+        question: &QuestionId,
+    ) -> Result<(), AgentFilesError> {
+        let path = self.file(session, "dialogs")?;
+        self.make_directory()?;
+        let file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(&path);
+        // In one piece, because the hooks of two dialogs may write next to each other.
+        let line = format!("{question}\n");
+        file.and_then(|mut file| file.write_all(line.as_bytes()))
+            .map_err(|error| disk(&path, &error))
+    }
+
+    /// Whether the dialog of `question` is known to have ended.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentFilesError`] when that cannot be read.
+    pub fn has_dialog_ended(
+        &self,
+        session: &SessionId,
+        question: &QuestionId,
+    ) -> Result<bool, AgentFilesError> {
+        let path = self.file(session, "dialogs")?;
+        match std::fs::read_to_string(&path) {
+            Ok(ended) => Ok(ended.lines().any(|it| it == question.as_str())),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(disk(&path, &error)),
+        }
+    }
+
     /// Every session of which something is known.
     ///
     /// # Errors
@@ -222,7 +264,7 @@ impl AgentFiles {
             let path = entry.map_err(|error| disk(&self.directory, &error))?.path();
             let is_of_a_session = path
                 .extension()
-                .is_some_and(|it| it == "toml" || it == "running");
+                .is_some_and(|it| it == "toml" || it == "dialogs" || it == "running");
             let Some(id) = path.file_stem().and_then(|it| it.to_str()) else {
                 continue;
             };

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use komrade_kernel::{QuestionId, QuestionKey, SessionAddress, SessionId};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
@@ -31,14 +31,11 @@ impl fmt::Debug for QuestionText {
 
 /// Something that an agent wants of me.
 ///
-/// `{ "id": "q-4k2m9x7a", "key": "q-4k2m9x7a…", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" }, "asked": { … },
+/// `{ "id": "q-4k2m9x7a…", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" }, "asked": { … },
 /// "asked_at": "2026-12-29T13:58:02Z" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
-    /// What I call it by. One that is over may have the same.
     pub id: QuestionId,
-    /// What no other question has.
-    pub key: QuestionKey,
     pub asker: Asker,
     pub asked: Asked,
     pub asked_at: Timestamp,
@@ -80,7 +77,7 @@ pub struct Part {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommends: Option<usize>,
     pub pick: Pick,
-    /// Whether something of it was too long, and is not all here.
+    /// Whether its dialog shows more than there is here: something was too long, or cannot be said here.
     #[serde(default, skip_serializing_if = "is_not")]
     pub is_cut: bool,
 }

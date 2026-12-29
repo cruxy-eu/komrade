@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{QuestionId, QuestionKey, SessionAddress, SessionId};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 
 use crate::asked::{AnsweredWhere, Asked, Parts};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
@@ -20,7 +20,7 @@ pub struct Now {
 /// Something that an agent wants of me.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
-    pub key: QuestionKey,
+    pub id: QuestionId,
     pub asker: Asker,
     /// What its session was called then. A free one has no address.
     pub address: Option<SessionAddress>,
@@ -104,10 +104,10 @@ impl Default for QuestionsConfig {
     }
 }
 
-/// What an agent asks. The same key with the same question is the same one.
+/// What an agent asks. The same ID with the same question is the same one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
-    pub key: QuestionKey,
+    pub id: QuestionId,
     pub asker: Asker,
     pub address: Option<SessionAddress>,
     pub asked: Asked,
@@ -127,15 +127,17 @@ pub struct DialogOpened {
 /// What the dialog of a question ended with, as its agent says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogEnded {
-    pub key: QuestionKey,
+    pub id: QuestionId,
     pub asker: Asker,
     pub ended: EndedWith,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EndedWith {
-    /// One that does not fit the question was given all the same, and is not known.
-    Given(Vec<PartGiven>),
+    /// For each part, every way in which what was answered can be read, the likeliest first. An agent CLI may say it as text
+    /// alone, so that own words cannot be told from one of the answers. What does not fit the question was given all the
+    /// same, and is not known.
+    Given(Vec<Vec<PartGiven>>),
     /// Nothing was answered, as when the time for it was over.
     Nothing,
     /// It was answered, and what with cannot be read.
@@ -170,13 +172,13 @@ pub enum Input {
     Ask(Box<Ask>),
     /// `asker` asked something that is no question here, so it asks in its terminal alone.
     NotTaken {
-        key: QuestionKey,
+        id: QuestionId,
         asker: Asker,
     },
     /// `session` waits for the answer to a question of its own.
     Wait {
         session: SessionId,
-        key: QuestionKey,
+        id: QuestionId,
     },
     DialogOpened(Box<DialogOpened>),
     DialogEnded(Box<DialogEnded>),
@@ -187,7 +189,7 @@ pub enum Input {
     },
     /// What came of [`Output::Look`].
     Looked {
-        askers: Vec<(QuestionKey, StillAsks)>,
+        askers: Vec<(QuestionId, StillAsks)>,
         /// `None` when that is not known: those that were known stay.
         in_terminals: Option<SeenInTerminals>,
     },
@@ -208,7 +210,7 @@ pub enum Output {
     StandStill(StandStill),
     Happened(QuestionsEvent),
     /// Ask whether each of these still asks, and who stands still.
-    Look(Vec<(QuestionKey, Asker)>),
+    Look(Vec<(QuestionId, Asker)>),
     /// Say that time passed after so long.
     WakeIn(Duration),
     Reply(Replied),
@@ -220,7 +222,7 @@ pub enum Replied {
     Waited(Waited),
     /// The question that the dialog asks, whose answer is waited for from then on. `None` when no question is known to be
     /// its own: the dialog can only be answered where it is.
-    DialogOpened(Option<QuestionKey>),
+    DialogOpened(Option<QuestionId>),
     DialogEnded,
     Answered(Result<Box<OpenQuestion>, AnswerError>),
 }
@@ -238,7 +240,7 @@ pub enum Waited {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AskError {
-    /// It has the key of another one, or the ID of one that is open. Whose that is and what it says is not told.
+    /// It has the ID of another one. Whose that is and what it says is not told.
     #[error("`{id}` is another question")]
     Another { id: QuestionId },
     #[error("a session has at most {most} open questions")]
@@ -289,7 +291,7 @@ pub struct Questions {
     /// The first that was asked comes first.
     held: Vec<Held>,
     /// Those who asked what was not taken, for as long as they may still ask it in their terminals.
-    not_taken: Vec<(QuestionKey, Asker)>,
+    not_taken: Vec<(QuestionId, Asker)>,
     over: OverOnes,
     /// All that stand still, whether a question of theirs is on the list or not.
     in_terminals: Vec<Seen>,
@@ -333,14 +335,18 @@ enum HandOver {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     NotYet,
-    Waits,
+    Waits {
+        /// The [`order`](Asker::order) of the hook that was given the question. `None` when a hook had its ID already, as one
+        /// that waited for a daemon before this one.
+        given_to: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
 struct OverOnes {
-    by_key: BTreeMap<QuestionKey, Over>,
+    by_id: BTreeMap<QuestionId, Over>,
     /// The first to be let go comes first.
-    order: VecDeque<QuestionKey>,
+    order: VecDeque<QuestionId>,
 }
 
 impl Questions {
@@ -376,14 +382,14 @@ impl Questions {
     pub fn just_over(&self, now: Now) -> impl Iterator<Item = &Over> {
         let told_for = self.config.told_for;
         let all = self.over.order.iter();
-        let all = all.filter_map(|key| self.over.by_key.get(key));
+        let all = all.filter_map(|id| self.over.by_id.get(id));
         all.filter(move |it| now.at.signed_duration_since(it.at) < told_for)
     }
 
     /// What to ask of the [`Askers`](crate::Askers) now, for a list that is as they are.
-    pub fn to_look_at(&self) -> Vec<(QuestionKey, Asker)> {
+    pub fn to_look_at(&self) -> Vec<(QuestionId, Asker)> {
         let all = self.open().map(|it| &it.question);
-        let all = all.map(|it| (it.key.clone(), it.asker.clone()));
+        let all = all.map(|it| (it.id.clone(), it.asker.clone()));
         all.chain(self.not_taken.iter().cloned()).collect()
     }
 
@@ -394,9 +400,9 @@ impl Questions {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
             }
-            Input::NotTaken { key, asker } => self.not_taken(key, asker, now, &mut out),
-            Input::Wait { session, key } => {
-                let waited = self.wait(&session, &key, now, &mut out);
+            Input::NotTaken { id, asker } => self.not_taken(id, asker, now, &mut out),
+            Input::Wait { session, id } => {
+                let waited = self.wait(&session, &id, now, &mut out);
                 out.push(Output::Reply(Replied::Waited(waited)));
             }
             Input::DialogOpened(opened) => {
@@ -415,8 +421,8 @@ impl Questions {
                 askers,
                 in_terminals,
             } => {
-                for (key, asker) in askers {
-                    self.looked(&key, asker, now, &mut out);
+                for (id, asker) in askers {
+                    self.looked(&id, asker, now, &mut out);
                 }
                 self.seen(in_terminals, now);
             }
@@ -485,15 +491,15 @@ impl Questions {
         !self.held.is_empty() || !self.not_taken.is_empty() || self.watched == Watched::BySomebody
     }
 
-    fn not_taken(&mut self, key: QuestionKey, asker: Asker, now: Now, out: &mut Vec<Output>) {
-        self.not_taken.retain(|(it, _)| *it != key);
-        let is_of_it = |it: &(QuestionKey, Asker)| it.1.session == asker.session;
+    fn not_taken(&mut self, id: QuestionId, asker: Asker, now: Now, out: &mut Vec<Output>) {
+        self.not_taken.retain(|(it, _)| *it != id);
+        let is_of_it = |it: &(QuestionId, Asker)| it.1.session == asker.session;
         if self.not_taken.iter().filter(|it| is_of_it(it)).count() >= self.config.open_in_a_session
             && let Some(first) = self.not_taken.iter().position(is_of_it)
         {
             self.not_taken.remove(first);
         }
-        self.not_taken.push((key, asker));
+        self.not_taken.push((id, asker));
         self.look(now, out);
     }
 
@@ -528,7 +534,7 @@ impl Questions {
 
     fn ask(&mut self, ask: Ask, now: Now, out: &mut Vec<Output>) -> Result<(), AskError> {
         let Ask {
-            key,
+            id,
             asker,
             address,
             asked,
@@ -538,8 +544,8 @@ impl Questions {
         // Whoever asks again may do so from another hook, at another moment.
         let is_the_same = |known: &Question| known.asker.speaks_as(&asker) && known.asked == asked;
         let mut held = self.held.iter_mut();
-        let held = held.find(|it| it.open.question.key == key);
-        let known = match (&held, self.over.by_key.get(&key)) {
+        let held = held.find(|it| it.open.question.id == id);
+        let known = match (&held, self.over.by_id.get(&id)) {
             (Some(held), _) => Some(is_the_same(&held.open.question)),
             // They are told that it is over once they wait for its answer.
             (None, Some(over)) => Some(is_the_same(&over.question)),
@@ -552,25 +558,19 @@ impl Questions {
                 }
                 return Ok(());
             }
-            Some(false) => return Err(AskError::Another { id: key.id() }),
+            Some(false) => return Err(AskError::Another { id }),
             None => {}
-        }
-        // Of two that are open I could not say which one I answer. One that is over is in the way of none.
-        if self.open().any(|it| it.question.id() == key.id()) {
-            let id = key.id();
-            self.not_taken(key, asker, now, out);
-            return Err(AskError::Another { id });
         }
         let most = self.config.open_in_a_session;
         let of_it = self
             .open()
             .filter(|it| it.question.asker.session == asker.session);
         if of_it.count() >= most {
-            self.not_taken(key, asker, now, out);
+            self.not_taken(id, asker, now, out);
             return Err(AskError::TooMany { most });
         }
         let question = Question {
-            key: key.clone(),
+            id: id.clone(),
             asker: asker.clone(),
             address,
             asked,
@@ -585,11 +585,11 @@ impl Questions {
         };
         out.push(Output::Changed(Box::new(open.clone())));
         out.push(Output::Happened(QuestionsEvent::QuestionAsked {
-            id: key.id(),
+            id: id.clone(),
             session: asker.session.clone(),
         }));
         // One that a hook asks again after the daemon was away may be over by now.
-        out.push(Output::Look(vec![(key, asker)]));
+        out.push(Output::Look(vec![(id, asker)]));
         let asked_at = open.question.asked_at;
         let later = |it: &Held| it.open.question.asked_at > asked_at;
         let position = self.held.iter().position(later).unwrap_or(self.held.len());
@@ -609,15 +609,17 @@ impl Questions {
     fn wait(
         &mut self,
         session: &SessionId,
-        key: &QuestionKey,
+        id: &QuestionId,
         now: Now,
         out: &mut Vec<Output>,
     ) -> Waited {
         let mut held = self.held.iter_mut();
-        let is_it = |it: &Question| it.key == *key && it.asker.session == *session;
+        let is_it = |it: &Question| it.id == *id && it.asker.session == *session;
         let held = held.find(|it| is_it(&it.open.question));
         if let Some(held) = held {
-            held.dialog = Dialog::Waits;
+            if held.dialog == Dialog::NotYet {
+                held.dialog = Dialog::Waits { given_to: None };
+            }
             held.hear(now, out);
             let Some(sent) = &held.open.sent else {
                 return Waited::Open;
@@ -625,7 +627,7 @@ impl Questions {
             held.hand_over = HandOver::Done;
             return Waited::Answered(sent.given.clone());
         }
-        match self.over.by_key.get(key) {
+        match self.over.by_id.get(id) {
             Some(over) if is_it(&over.question) => Waited::Over,
             _ => Waited::NotKnown,
         }
@@ -638,8 +640,21 @@ impl Questions {
         opened: &DialogOpened,
         now: Now,
         out: &mut Vec<Output>,
-    ) -> Option<QuestionKey> {
+    ) -> Option<QuestionId> {
         let DialogOpened { asker, asked } = opened;
+        // The hook that has it asks again when it did not hear that.
+        let given_to = Some(asker.order);
+        let mut again = self.held.iter_mut();
+        let again = again.find(|it| {
+            let Asked::Choice(parts) = &it.open.question.asked;
+            it.dialog == Dialog::Waits { given_to }
+                && it.open.question.asker.speaks_as(asker)
+                && parts == asked
+        });
+        if let Some(held) = again {
+            held.hear(now, out);
+            return Some(held.open.question.id.clone());
+        }
         let before = |it: &Asker| it.speaks_as(asker) && it.order < asker.order;
         let held = self.held.iter_mut();
         let held = held.filter(|it| before(&it.open.question.asker));
@@ -651,32 +666,32 @@ impl Questions {
         held.sort_by_key(|it| it.open.question.asker.order);
         let last = held.pop()?;
         // One that is over by now was asked after it, and may be that of this dialog.
-        let mut over = self.over.by_key.values().map(|it| &it.question.asker);
+        let mut over = self.over.by_id.values().map(|it| &it.question.asker);
         let last_order = last.open.question.asker.order;
         if over.any(|it| before(it) && it.order > last_order) {
             return None;
         }
         let Asked::Choice(parts) = &last.open.question.asked;
-        if last.dialog == Dialog::Waits || parts != asked {
+        if last.dialog != Dialog::NotYet || parts != asked {
             return None;
         }
-        last.dialog = Dialog::Waits;
+        last.dialog = Dialog::Waits { given_to };
         last.hear(now, out);
-        Some(last.open.question.key.clone())
+        Some(last.open.question.id.clone())
     }
 
-    /// It ends the question with that key, and never another one, whatever that asks.
+    /// It ends the question with that ID, and never another one, whatever that asks.
     fn dialog_ended(&mut self, ended: DialogEnded, now: Now, out: &mut Vec<Output>) {
-        let DialogEnded { key, asker, ended } = ended;
-        let is_it = |it: &Question| it.key == key && it.asker.is_of_the_agent_of(&asker);
+        let DialogEnded { id, asker, ended } = ended;
+        let is_it = |it: &Question| it.id == id && it.asker.is_of_the_agent_of(&asker);
         let mut open = self.held.iter().map(|it| &it.open);
         if let Some(open) = open.find(|it| is_it(&it.question)) {
             let how = how_it_ended(&open.question, open.sent.as_ref(), ended);
-            self.end(&key, how, now, out);
+            self.end(&id, how, now, out);
             return;
         }
         // That its agent went on was heard first, and this says with what.
-        let over = self.over.by_key.get_mut(&key);
+        let over = self.over.by_id.get_mut(&id);
         let went_on = over.filter(|it| it.how == How::WentOn && is_it(&it.question));
         if let Some(over) = went_on.filter(|_| ended != EndedWith::Nothing) {
             over.how = how_it_ended(&over.question, over.sent.as_ref(), ended);
@@ -691,8 +706,8 @@ impl Questions {
         now: Now,
         out: &mut Vec<Output>,
     ) -> Result<Box<OpenQuestion>, AnswerError> {
-        let Some(held) = self.held.iter_mut().find(|it| it.open.question.id() == id) else {
-            return Err(match self.over.last_with(&id) {
+        let Some(held) = self.held.iter_mut().find(|it| it.open.question.id == id) else {
+            return Err(match self.over.by_id.get(&id) {
                 Some(over) => AnswerError::Over {
                     how: over.how.clone(),
                     id,
@@ -726,15 +741,15 @@ impl Questions {
         Ok(Box::new(open.clone()))
     }
 
-    fn looked(&mut self, key: &QuestionKey, asker: StillAsks, now: Now, out: &mut Vec<Output>) {
+    fn looked(&mut self, id: &QuestionId, asker: StillAsks, now: Now, out: &mut Vec<Output>) {
         let how = match asker {
             StillAsks::Asks | StillAsks::NotKnown => return,
             // What an answer from here came to is not known either: the agent may have taken another one.
             StillAsks::WentOn => How::WentOn,
             StillAsks::Gone => How::AskerGone,
         };
-        self.not_taken.retain(|(it, _)| it != key);
-        self.end(key, how, now, out);
+        self.not_taken.retain(|(it, _)| it != id);
+        self.end(id, how, now, out);
     }
 
     /// A hook that says nothing any more ends no question. It may be asleep or cut off, and its dialog still stands.
@@ -749,14 +764,14 @@ impl Questions {
         }
     }
 
-    fn end(&mut self, key: &QuestionKey, how: How, now: Now, out: &mut Vec<Output>) {
-        let position = self.held.iter().position(|it| it.open.question.key == *key);
+    fn end(&mut self, id: &QuestionId, how: How, now: Now, out: &mut Vec<Output>) {
+        let position = self.held.iter().position(|it| it.open.question.id == *id);
         let Some(position) = position else {
             return;
         };
         let OpenQuestion { question, sent, .. } = self.held.remove(position).open;
         out.push(Output::Happened(QuestionsEvent::QuestionOver {
-            id: key.id(),
+            id: id.clone(),
             session: question.asker.session.clone(),
         }));
         let over = Over {
@@ -810,7 +825,7 @@ impl Held {
     fn hear(&mut self, now: Now, out: &mut Vec<Output>) {
         self.heard = now.awake;
         match self.dialog {
-            Dialog::Waits => self.is_answered(self.answered, out),
+            Dialog::Waits { .. } => self.is_answered(self.answered, out),
             Dialog::NotYet => {}
         }
     }
@@ -832,36 +847,30 @@ fn how_it_ended(question: &Question, sent: Option<&Sent>, ended: EndedWith) -> H
     let Asked::Choice(parts) = &question.asked;
     let given = match ended {
         EndedWith::Nothing => return How::WentOn,
-        EndedWith::Given(given) => Given::to(parts, given).ok(),
-        EndedWith::NotKnown => None,
+        EndedWith::NotKnown => return How::InItsTerminal { given: None },
+        EndedWith::Given(given) => given,
     };
-    match given {
-        Some(given) if sent.is_some_and(|it| it.given.reads_as(&given, parts)) => How::Answered,
-        given => How::InItsTerminal { given },
+    let is_the_sent = |sent: &Sent| {
+        let mut each = sent.given.iter().zip(&given);
+        sent.given.iter().len() == given.len() && each.all(|(it, read)| read.contains(it))
+    };
+    if sent.is_some_and(is_the_sent) {
+        return How::Answered;
     }
-}
-
-impl Question {
-    /// What I call it by.
-    pub fn id(&self) -> QuestionId {
-        self.key.id()
+    let likeliest = given.into_iter().map(|read| read.into_iter().next());
+    let likeliest: Option<Vec<_>> = likeliest.collect();
+    How::InItsTerminal {
+        given: likeliest.and_then(|given| Given::to(parts, given).ok()),
     }
 }
 
 impl OverOnes {
-    /// The one of them that I mean by `id`: that which ended last.
-    fn last_with(&self, id: &QuestionId) -> Option<&Over> {
-        let all = self.order.iter().rev();
-        let mut all = all.filter_map(|key| self.by_key.get(key));
-        all.find(|it| it.question.id() == *id)
-    }
-
     fn keep(&mut self, over: Over, most: usize) {
-        self.order.push_back(over.question.key.clone());
-        self.by_key.insert(over.question.key.clone(), over);
+        self.order.push_back(over.question.id.clone());
+        self.by_id.insert(over.question.id.clone(), over);
         while self.order.len() > most {
             if let Some(first) = self.order.pop_front() {
-                self.by_key.remove(&first);
+                self.by_id.remove(&first);
             }
         }
     }
@@ -883,13 +892,9 @@ mod tests {
         }
     }
 
-    fn key(character: char) -> QuestionKey {
-        let characters = character.to_string().repeat(QuestionKey::LENGTH);
-        QuestionKey::new(&format!("q-{characters}")).unwrap()
-    }
-
     fn id(character: char) -> QuestionId {
-        key(character).id()
+        let characters = character.to_string().repeat(QuestionId::LENGTH);
+        QuestionId::new(&format!("q-{characters}")).unwrap()
     }
 
     fn api() -> SessionId {
@@ -921,7 +926,7 @@ mod tests {
 
     fn asks(name: char, asker: Asker) -> Input {
         Input::Ask(Box::new(Ask {
-            key: key(name),
+            id: id(name),
             asker,
             address: None,
             asked: Asked::Choice(parts("Which secret?")),
@@ -939,7 +944,7 @@ mod tests {
     }
 
     /// The question that the dialog has which `opens`.
-    fn opened(questions: &mut Questions, opens: Input) -> Option<QuestionKey> {
+    fn opened(questions: &mut Questions, opens: Input) -> Option<QuestionId> {
         let out = questions.handle(opens, at(1));
         match replied(&out) {
             Replied::DialogOpened(question) => question.clone(),
@@ -972,13 +977,13 @@ mod tests {
     fn wait() -> Input {
         Input::Wait {
             session: api(),
-            key: key('a'),
+            id: id('a'),
         }
     }
 
     fn looked(asker: StillAsks) -> Input {
         Input::Looked {
-            askers: vec![(key('a'), asker)],
+            askers: vec![(id('a'), asker)],
             in_terminals: None,
         }
     }
@@ -986,14 +991,14 @@ mod tests {
     /// The dialog of the question `name` ends with this.
     fn ends_with(name: char, asker: Asker, ended: EndedWith) -> Input {
         Input::DialogEnded(Box::new(DialogEnded {
-            key: key(name),
+            id: id(name),
             asker,
             ended,
         }))
     }
 
     fn ends(name: char, answer: Option<usize>) -> Input {
-        let given = |it| EndedWith::Given(vec![number(it)]);
+        let given = |it| EndedWith::Given(vec![vec![number(it)]]);
         ends_with(name, asker(90), answer.map_or(EndedWith::Nothing, given))
     }
 
@@ -1032,7 +1037,7 @@ mod tests {
     fn states(questions: &Questions) -> Vec<(QuestionId, (Option<Given>, AnsweredWhere))> {
         let open = questions.open();
         let sent = |it: &OpenQuestion| it.sent.as_ref().map(|it| it.given.clone());
-        open.map(|it| (it.question.id(), (sent(it), it.answered)))
+        open.map(|it| (it.question.id.clone(), (sent(it), it.answered)))
             .collect()
     }
 
@@ -1054,55 +1059,6 @@ mod tests {
         let out = questions.handle(asks('a', elsewhere), at(2));
         let refused = Err(AskError::Another { id: id('a') });
         assert_eq!(replied(&out), &Replied::Asked(refused));
-    }
-
-    /// Another question that I call as I call `a`.
-    fn namesake() -> (QuestionKey, Input) {
-        let key = QuestionKey::new(&format!("{}{}", id('a'), "z".repeat(24))).unwrap();
-        let Input::Ask(mut asked) = asks('a', asker(20)) else {
-            panic!("it asks")
-        };
-        asked.key = key.clone();
-        (key, Input::Ask(asked))
-    }
-
-    #[test]
-    fn a_new_question_with_the_id_of_one_that_is_over_is_the_one_that_i_answer() {
-        let (key, asks) = namesake();
-        let (mut questions, out) = after(vec![(1, ends('a', Some(1))), (2, asks)]);
-        assert_eq!(replied(&out), &Replied::Asked(Ok(())));
-        let its_own = opened(&mut questions, opens(asker(21)));
-        assert_eq!(its_own, Some(key.clone()));
-
-        let out = questions.handle(answer(2), at(3));
-        let is_the_last = |it: &OpenQuestion| it.question.key == key;
-        assert!(matches!(replied(&out), Replied::Answered(Ok(open)) if is_the_last(open)));
-        let before: Vec<_> = questions.just_over(at(3)).map(|it| &it.how).collect();
-        let given = Some(given(1));
-        assert_eq!(before, [&How::InItsTerminal { given }], "it is as it was");
-
-        let gone = Input::Looked {
-            askers: vec![(key, StillAsks::Gone)],
-            in_terminals: None,
-        };
-        questions.handle(gone, at(4));
-        let out = questions.handle(answer(1), at(5));
-        let refused = AnswerError::Over {
-            id: id('a'),
-            how: How::AskerGone,
-        };
-        assert_eq!(replied(&out), &Replied::Answered(Err(refused)));
-    }
-
-    #[test]
-    fn a_question_with_the_id_of_another_that_is_open_is_asked_in_its_terminal() {
-        let (twin, asks) = namesake();
-        let (questions, out) = after(vec![(1, asks)]);
-        let refused = Err(AskError::Another { id: id('a') });
-        assert_eq!(replied(&out), &Replied::Asked(refused));
-        let both = vec![(key('a'), asker(10)), (twin, asker(20))];
-        assert!(out.contains(&Output::Look(both)));
-        assert_eq!(states(&questions), [(id('a'), HERE)]);
     }
 
     #[test]
@@ -1148,7 +1104,7 @@ mod tests {
         assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
         let another = Input::Wait {
             session: "0c7e55aa".into(),
-            key: key('a'),
+            id: id('a'),
         };
         let out = questions.handle(another, at(3));
         assert_eq!(replied(&out), &Replied::Waited(Waited::NotKnown));
@@ -1234,7 +1190,7 @@ mod tests {
             for (name, dialog) in all {
                 // That of `a` may be this one as well, for all that is known, until `a` has its own.
                 let is_sure = !swapped || name != 'b';
-                let expected = is_sure.then(|| key(name));
+                let expected = is_sure.then(|| id(name));
                 assert_eq!(opened(&mut questions, opens(dialog)), expected);
             }
         }
@@ -1260,8 +1216,43 @@ mod tests {
         let out = questions.handle(answer(1), at(1));
         let refused = AnswerError::InItsTerminal { id: id('a') };
         assert_eq!(replied(&out), &Replied::Answered(Err(refused)));
-        assert_eq!(opened(&mut questions, opens(asker(11))), Some(key('a')));
+        assert_eq!(opened(&mut questions, opens(asker(11))), Some(id('a')));
         assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    #[test]
+    fn a_hook_that_did_not_hear_which_question_it_has_is_told_again_and_no_other_hook_is() {
+        let (mut questions, _) = asked_and(vec![]);
+        for _ in 0..2 {
+            assert_eq!(opened(&mut questions, opens(asker(11))), Some(id('a')));
+        }
+        assert_eq!(opened(&mut questions, opens(asker(12))), None);
+        questions.handle(wait(), at(2));
+        assert_eq!(opened(&mut questions, opens(asker(11))), Some(id('a')));
+        questions.handle(ends('a', Some(1)), at(3));
+        assert_eq!(opened(&mut questions, opens(asker(11))), None);
+    }
+
+    #[test]
+    fn an_answer_of_mine_is_known_in_whichever_way_its_dialog_can_be_read() {
+        let words = PartGiven {
+            answers: BTreeSet::new(),
+            words: Some(OwnWords::new("blue").unwrap()),
+        };
+        let mine = Input::Answer {
+            id: id('a'),
+            given: vec![words.clone()],
+        };
+        let read = EndedWith::Given(vec![vec![number(2), words]]);
+        let (_, out) = after(vec![
+            (1, mine),
+            (2, ends_with('a', asker(90), read.clone())),
+        ]);
+        assert_eq!(how(&out), Some(&How::Answered));
+        // Of what I did not send, the likeliest counts.
+        let (_, out) = after(vec![(1, answer(1)), (2, ends_with('a', asker(90), read))]);
+        let given = Some(given(2));
+        assert_eq!(how(&out), Some(&How::InItsTerminal { given }));
     }
 
     #[test]
@@ -1275,7 +1266,7 @@ mod tests {
         assert_eq!(opened(&mut questions, opens(helper(11))), None);
         // Nor of one that was asked after it.
         assert_eq!(opened(&mut questions, opens(asker(9))), None);
-        assert_eq!(opened(&mut questions, opens(asker(11))), Some(key('a')));
+        assert_eq!(opened(&mut questions, opens(asker(11))), Some(id('a')));
         // It asks the same as `a`, whose dialog waits.
         assert_eq!(opened(&mut questions, opens(asker(21))), None);
     }
@@ -1399,7 +1390,7 @@ mod tests {
     fn an_answer_in_its_terminal_that_cannot_be_read_is_no_question_without_one() {
         let expected = How::InItsTerminal { given: None };
         // The question has no answer 3.
-        for ended in [EndedWith::NotKnown, EndedWith::Given(vec![number(3)])] {
+        for ended in [EndedWith::NotKnown, EndedWith::Given(vec![vec![number(3)]])] {
             for before in [
                 vec![],
                 vec![(1, answer(2))],
@@ -1504,7 +1495,7 @@ mod tests {
         let too_many = ask('b');
         // One that is no question at all, as with nine parts.
         let not_valid = Input::NotTaken {
-            key: key('b'),
+            id: id('b'),
             asker: asker(10),
         };
         for not_taken in [too_many, not_valid] {
@@ -1513,12 +1504,12 @@ mod tests {
             questions.handle(sees(&asks_there), at(4));
             assert_eq!(questions.stand_still().all, []);
             let out = questions.handle(not_taken, at(5));
-            let both = vec![(key('a'), asker(10)), (key('b'), asker(10))];
+            let both = vec![(id('a'), asker(10)), (id('b'), asker(10))];
             assert!(out.contains(&Output::Look(both)));
             assert_eq!(questions.stand_still().all, asks_there);
 
             let went_on = Input::Looked {
-                askers: vec![(key('b'), StillAsks::WentOn)],
+                askers: vec![(id('b'), StillAsks::WentOn)],
                 in_terminals: None,
             };
             questions.handle(went_on, at(6));
@@ -1541,7 +1532,7 @@ mod tests {
         // The clock was set back.
         questions.handle(asked('c', 9_000), at(7_202));
         let open = questions.open().map(|it| &it.question);
-        let open: Vec<_> = open.map(|it| (it.id(), it.asked_at)).collect();
+        let open: Vec<_> = open.map(|it| (it.id.clone(), it.asked_at)).collect();
         let expected = [('a', 0), ('b', 7_000), ('c', 7_202)];
         assert_eq!(
             open,
@@ -1561,7 +1552,7 @@ mod tests {
         assert_eq!(wakes(&questions.handle(wait(), at(1))), 0);
         let out = questions.handle(Input::TimePassed, at(2));
         assert_eq!(wakes(&out), 1);
-        assert!(out.contains(&Output::Look(vec![(key('a'), asker(10))])));
+        assert!(out.contains(&Output::Look(vec![(id('a'), asker(10))])));
 
         questions.handle(looked(StillAsks::Gone), at(3));
         let watched = |watched| Input::Watched(watched);

@@ -5,7 +5,7 @@ use std::fmt;
 
 use komrade_text::{is_blank, several_lines};
 
-use crate::asked::{Part, Parts, Pick};
+use crate::asked::{Parts, Pick};
 
 /// What I say to a question in my own words. It is refused when it is too long, and never cut.
 #[derive(Clone, PartialEq, Eq)]
@@ -54,17 +54,6 @@ impl fmt::Debug for OwnWords {
 pub struct PartGiven {
     pub answers: BTreeSet<usize>,
     pub words: Option<OwnWords>,
-}
-
-impl PartGiven {
-    /// The answers in their order, and then the own words.
-    fn text(&self, asked: &Part) -> String {
-        let chosen = self.answers.iter();
-        let chosen = chosen.filter_map(|number| asked.choices().get(number.checked_sub(1)?));
-        let chosen = chosen.map(|it| it.answer().as_str());
-        let words = self.words.as_ref().map(OwnWords::as_str);
-        chosen.chain(words).collect::<Vec<_>>().join(", ")
-    }
 }
 
 /// What was answered, for each part of a question.
@@ -119,22 +108,12 @@ impl Given {
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &PartGiven> {
         self.0.iter()
     }
-
-    /// Whether a dialog that asks `asked` says the same with both. It says an answer as text alone, so own words that are one
-    /// of its answers come back as that answer.
-    pub fn reads_as(&self, other: &Self, asked: &Parts) -> bool {
-        let reads = |given: &Self| -> Vec<String> {
-            let parts = asked.iter().zip(given.iter());
-            parts.map(|(part, given)| given.text(part)).collect()
-        };
-        reads(self) == reads(other)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asked::Choice;
+    use crate::asked::{Choice, Part};
 
     fn asked() -> Parts {
         let choices = |answers: &[&str]| answers.iter().map(|it| Choice::new(it, None)).collect();
@@ -195,15 +174,5 @@ mod tests {
             OwnWords::new(&long),
             Err(OwnWordsError::TooLong { given: 8_001, .. })
         ));
-    }
-
-    #[test]
-    fn own_words_that_are_an_answer_read_as_that_answer() {
-        let answers = |size, more| Given::to(&asked(), vec![size, more]).unwrap();
-        let sent = answers(given(&[], Some("L")), given(&[1], Some("olives")));
-        let ended = answers(given(&[2], None), given(&[1, 2], None));
-        assert!(sent.reads_as(&ended, &asked()));
-        let another = answers(given(&[1], None), given(&[1, 2], None));
-        assert!(!sent.reads_as(&another, &asked()));
     }
 }

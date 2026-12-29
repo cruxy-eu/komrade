@@ -1,16 +1,16 @@
-use komrade_kernel::{QuestionId, QuestionKey};
+use komrade_kernel::QuestionId;
 
 /// The question that the dialog `dialog` asks, by the ID that its agent CLI gives it in the start `run` of the agent. An
 /// agent CLI may number its dialogs anew in each start.
 ///
 /// It is the same one each time, so whoever says that the dialog ended names the question that was asked, and nobody has to
 /// keep which dialog asks which. What the dialog asks is no part of it: two that ask the same are two questions.
-pub fn question_of_dialog(run: &str, dialog: &str) -> QuestionKey {
+pub fn question_of_dialog(run: &str, dialog: &str) -> QuestionId {
     let mut hasher = blake3::Hasher::new();
     // Of one length, so that no other run and dialog are the same text in a row.
     hasher.update(blake3::hash(run.as_bytes()).as_bytes());
     hasher.update(dialog.as_bytes());
-    let mut bytes = [0; 4 * QuestionKey::LENGTH];
+    let mut bytes = [0; 4 * QuestionId::LENGTH];
     hasher.finalize_xof().fill(&mut bytes);
     let all = QuestionId::CHARACTERS.as_bytes();
     let characters = bytes.chunks(4).map(|four| {
@@ -19,8 +19,8 @@ pub fn question_of_dialog(run: &str, dialog: &str) -> QuestionKey {
             .fold(0, |sum, byte| sum * 256 + usize::from(*byte));
         char::from(all[number % all.len()])
     });
-    let key = "q-".chars().chain(characters).collect::<String>();
-    QuestionKey::new(&key).expect("as many of its characters as it has")
+    let id = "q-".chars().chain(characters).collect::<String>();
+    QuestionId::new(&id).expect("as many of its characters as it has")
 }
 
 #[cfg(test)]

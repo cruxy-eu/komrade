@@ -111,6 +111,7 @@ pub struct Part {
     pub(crate) choices: Vec<Choice>,
     pub(crate) advice: Option<Advice>,
     pub(crate) pick: Pick,
+    pub(crate) has_more: bool,
 }
 
 impl Part {
@@ -135,6 +136,15 @@ impl Part {
             advice: advice.filter(is_there),
             choices,
             pick,
+            has_more: false,
+        }
+    }
+
+    /// The same of one of which its dialog shows more than was said here.
+    pub fn with_more_in_its_dialog(self) -> Self {
+        Self {
+            has_more: true,
+            ..self
         }
     }
 
@@ -159,16 +169,13 @@ impl Part {
         self.pick
     }
 
-    /// Whether nothing of what it says was cut off.
+    /// Whether all that its dialog shows is here.
     pub fn is_whole(&self) -> bool {
         let choices = self.choices.iter();
         let choices = choices.flat_map(|it| [Some(&it.answer), it.leads_to.as_ref()]);
         let lines = [Some(&self.text), self.title.as_ref()];
-        lines
-            .into_iter()
-            .chain(choices)
-            .flatten()
-            .all(Line::is_whole)
+        let mut lines = lines.into_iter().chain(choices).flatten();
+        !self.has_more && lines.all(Line::is_whole)
     }
 }
 
@@ -239,6 +246,7 @@ mod tests {
         assert!(cut.text().as_str().ends_with("é…"));
         assert!(!cut.is_whole());
         assert!(part("Which base?").is_whole());
+        assert!(!part("Which base?").with_more_in_its_dialog().is_whole());
 
         let choice = Choice::new(&"a".repeat(300), Some(" \u{200b}"));
         assert_eq!(

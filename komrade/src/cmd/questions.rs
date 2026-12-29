@@ -13,8 +13,8 @@ use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, OpenQuestion, OpenQuestions,
-    Over, Part, PartGiven, Pick, Question, QuestionId, QuestionKey, QuestionText, Questions,
-    QuestionsChange, StandsStillOn, Terminals, Timestamp,
+    Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions, QuestionsChange,
+    StandsStillOn, Terminals, Timestamp,
 };
 use tokio::time::Instant;
 
@@ -46,8 +46,8 @@ pub struct QuestionsArgs {
 /// Arguments for `komrade answer`.
 #[derive(Args)]
 pub struct AnswerArgs {
-    /// The question, as `q-4k2m9x7a`
-    pub question: QuestionId,
+    /// The question, as `q-4k2m9x7a`, or any other beginning of its ID that no other open one has
+    pub question: String,
 
     /// The answer to each part, in their order: a number, `1,3` for several, your own words in quotes, or both, as
     /// `2: but not today`
@@ -76,14 +76,14 @@ pub async fn questions(args: QuestionsArgs) -> Result<(), CmdError> {
 /// Answer one question, and see whether its agent takes that.
 pub async fn answer(args: AnswerArgs) -> Result<Heard, CmdError> {
     let daemon = as_who_asks(args.daemon, Asks::from_env()?).await?;
-    let (said, heard) = answered(&daemon, args.question, &args.answers, TAKEN_WITHIN).await?;
+    let (said, heard) = answered(&daemon, &args.question, &args.answers, TAKEN_WITHIN).await?;
     println!("{said}");
     Ok(heard)
 }
 
 async fn answered(
     daemon: &ControlPlane,
-    id: QuestionId,
+    typed: &str,
     answers: &[String],
     within: Duration,
 ) -> Result<(String, Heard), CmdError> {
@@ -93,23 +93,23 @@ async fn answered(
     let mut stream = stream.map_err(|error| unread(daemon, &error))?;
     let list = questions.list().await;
     let list = list.map_err(|error| unread(daemon, &error))?;
-    let question = list.questions.iter().find(|it| it.question.id == id);
-    let parts = question.and_then(|it| match &it.question.asked {
-        Asked::Choice { parts } => Some(parts.as_slice()),
-        Asked::Unknown => None,
-    });
-    // The daemon says why there is none.
-    let given = parts.map_or_else(|| Ok(Vec::new()), |parts| given(parts, answers))?;
+    let question = meant(&list, typed)?;
+    let given = match &question.question.asked {
+        Asked::Choice { parts } => given(parts, answers)?,
+        // The daemon says that it takes none.
+        Asked::Unknown => Vec::new(),
+    };
+    let id = question.question.id.clone();
     let answer = Answer { id, given };
     let answered = questions.answer(answer).await;
     let answered = answered.map_err(|error| match &error {
-        SendError::NotProven { .. } => for_the_user_alone(),
+        SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
         error => daemon.unsent(error),
     })?;
     let answered = answered.map_err(|refused| not_answered(&refused))?;
     let sent = sent_text(&answered);
-    let key = &answered.question.key;
-    match left(&mut stream, key, Instant::now() + within).await {
+    let id = &answered.question.id;
+    match left(&mut stream, id, Instant::now() + within).await {
         Some(over) => match over.how {
             How::Answered => Ok((format!("{sent}\nThe agent has your answer."), Heard::Done)),
             // What its dialog ended with may have got lost.
@@ -125,11 +125,43 @@ async fn answered(
             format!(
                 "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. It \
                  may still ask in its terminal: {}",
-                question.map_or_else(String::new, |it| opened_by(&it.question.asker))
+                opened_by(&question.question.asker)
             ),
             Heard::NothingInTime,
         )),
     }
+}
+
+/// The open question that somebody means who typed this beginning of its ID.
+fn meant<'a>(list: &'a OpenQuestions, typed: &str) -> Result<&'a OpenQuestion, CmdError> {
+    let open = list.questions.iter();
+    let open: Vec<_> = open
+        .filter(|it| it.question.id.begins_with(typed))
+        .collect();
+    if let [one] = open[..] {
+        return Ok(one);
+    }
+    if !open.is_empty() {
+        let ids: Vec<_> = open
+            .iter()
+            .map(|it| format!("  {}", it.question.id))
+            .collect();
+        bail!(CmdError::failed(format!(
+            "Nothing was sent: {} begin with `{typed}`. Type more of the one you mean:\n{}",
+            counted(open.len(), "open question"),
+            ids.join("\n")
+        )));
+    }
+    // The last of them ended last.
+    let mut over = list.over.iter().rev();
+    bail!(CmdError::failed(
+        match over.find(|it| it.question.id.begins_with(typed)) {
+            Some(over) => format!("Nothing was sent: {}.", ended(&over.how)),
+            None => format!(
+                "Nothing was sent: there is no question `{typed}`. `komrade questions` has what is open."
+            ),
+        }
+    ))
 }
 
 /// What was sent to each part, as the agent wrote the answers: a number that was mistyped is seen here.
@@ -151,22 +183,18 @@ fn sent_text(open: &OpenQuestion) -> String {
     lines.join("\n")
 }
 
-/// How the question `key` ended, when it does `until` then.
+/// How the question `id` ended, when it does `until` then.
 ///
 /// That its agent went on may be heard a moment before what its dialog ended with, so more is waited for after that.
-async fn left(
-    stream: &mut LiveStream<Questions>,
-    key: &QuestionKey,
-    until: Instant,
-) -> Option<Over> {
+async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instant) -> Option<Over> {
     let mut known = None;
     while let Ok(Ok(message)) = tokio::time::timeout_at(until, stream.next()).await {
         let over = match message {
             StreamMessage::Change(change) => match change.change {
-                QuestionsChange::QuestionLeft { over } if over.question.key == *key => Some(*over),
+                QuestionsChange::QuestionLeft { over } if over.question.id == *id => Some(*over),
                 _ => None,
             },
-            StreamMessage::Snapshot(snapshot) => snapshot.state.over(key).cloned(),
+            StreamMessage::Snapshot(snapshot) => snapshot.state.over(id).cloned(),
             _ => None,
         };
         known = over.or(known);
@@ -234,13 +262,28 @@ fn not_answered(refused: &AnswerError) -> CmdError {
 
 fn for_the_user_alone() -> CmdError {
     CmdError::failed(
-        "What agents ask is for the user alone, and a session asks here. The user answers with `komrade answer`.",
+        "What agents ask is for the user alone, and a session asks here, or something that its agent runs. The user \
+         answers in another terminal, outside of the sessions of komrade, or in HQ.",
     )
+}
+
+/// The daemon refused whoever asks, because it does not know them. It says why, but for a stream, and writes that into its
+/// log.
+fn not_known_who_asks(reason: Option<&str>) -> CmdError {
+    let reason = reason.map_or_else(
+        || "the log of the daemon says why".to_owned(),
+        ToOwned::to_owned,
+    );
+    CmdError::failed(format!(
+        "Komrade cannot find out who asks here, and what agents ask is for the user alone: {reason}. Try it in another \
+         terminal, outside of the sessions of komrade, or in HQ."
+    ))
 }
 
 fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
     match error {
-        StreamError::NotAllowed | StreamError::NotProven => for_the_user_alone(),
+        StreamError::NotAllowed => for_the_user_alone(),
+        StreamError::NotProven => not_known_who_asks(None),
         error => daemon.unread(error),
     }
 }
@@ -312,7 +355,7 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
         lines.push(format!(
             "Answer with `komrade answer {} 1`: a number, `1,3` for several, or your own words in quotes, once for each \
              part.",
-            first.question.id
+            first.question.id.short()
         ));
     }
     if !list.in_terminals.is_empty() {
@@ -329,7 +372,7 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
         lines.push("These ended a moment ago:".to_owned());
         lines.extend(list.over.iter().map(|it| {
             let Question { id, asker, .. } = &it.question;
-            format!("  {id}  {}  {}", who(asker), over_text(it))
+            format!("  {}  {}  {}", id.short(), who(asker), over_text(it))
         }));
     }
     lines.push(NOT_IN_IT.to_owned());
@@ -340,7 +383,7 @@ fn question_lines(open: &OpenQuestion, now: Timestamp, lines: &mut Vec<String>) 
     let question = &open.question;
     lines.push(format!(
         "{}  {}  {}",
-        question.id,
+        question.id.short(),
         who(&question.asker),
         ago(now - question.asked_at)
     ));
@@ -390,7 +433,7 @@ fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>
         lines.push(format!("  Its agent recommends {answer}."));
     }
     if part.is_cut {
-        lines.push("  Some of it is too long to be here. Its terminal has all of it.".to_owned());
+        lines.push("  There is more of it in its terminal.".to_owned());
     }
 }
 
@@ -486,6 +529,10 @@ mod tests {
                 address: None,
             })
         }
+
+        async fn who_runs(&self, _: u32) -> std::result::Result<Option<Actor>, NotProven> {
+            Ok(None)
+        }
     }
 
     struct Daemon {
@@ -493,7 +540,10 @@ mod tests {
         _server: ControlServer,
     }
 
-    fn key() -> QuestionKey {
+    /// As I am shown it.
+    const SHORT: &str = "q-4k2m9x7a";
+
+    fn id() -> QuestionId {
         "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8".parse().unwrap()
     }
 
@@ -532,7 +582,7 @@ mod tests {
         let run = RunId::from_random_bits(7);
         let (questions, _) = QuestionsServer::start(WentOn(Arc::clone(&went_on)), config, run);
         let ask = core::Ask {
-            key: key(),
+            id: id(),
             asker: asker(1),
             address: Some("claude@kp/api".parse().unwrap()),
             asked: core::Asked::Choice(asked()),
@@ -593,7 +643,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let answers = |answers: &[&str]| {
             let answers = typed(answers);
             let daemon = &daemon;
-            async move { answered(daemon, key().id(), &answers, Duration::from_millis(50)).await }
+            async move { answered(daemon, SHORT, &answers, Duration::from_millis(50)).await }
         };
 
         let few = answers(&["1"]).await.unwrap_err().to_string();
@@ -615,7 +665,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         assert!(said.contains("1 > With a passkey"), "{said}");
         let token = Token::new("a1b2c3d4.5f0c").unwrap();
         let agent = ControlPlane::showing(at(&socket), token).unwrap();
-        let told = agent.questions().wait_for_answer(key()).await.unwrap();
+        let told = agent.questions().wait_for_answer(id()).await.unwrap();
         assert!(matches!(told, Ok(Waited::Answered { .. })));
         let again = answers(&["2", "Kit"]).await.unwrap_err().to_string();
         assert!(again.contains("you answered it already"), "{again}");
@@ -629,7 +679,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let answers = typed(&["2", "Kit"]);
         let within = Duration::from_secs(20);
-        let answers = answered(&daemon, key().id(), &answers, within);
+        let answers = answered(&daemon, SHORT, &answers, within);
 
         let takes = async {
             let mine = daemon.questions();
@@ -642,7 +692,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                 tokio::time::sleep(Duration::from_millis(5)).await;
             };
             daemon_of_it.went_on.store(true, Ordering::SeqCst);
-            while mine.list().await.unwrap().over(&key()).is_none() {
+            while mine.list().await.unwrap().over(&id()).is_none() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             let ended = DialogEnded {
@@ -653,8 +703,10 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     prompt: None,
                     order: 2,
                 },
-                key: key(),
-                ended: EndedWith::Answer { given },
+                id: id(),
+                ended: EndedWith::Answer {
+                    reads: given.into_iter().map(|it| vec![it]).collect(),
+                },
             };
             let token = Token::new("a1b2c3d4.5f0c").unwrap();
             let agent = ControlPlane::showing(at(&socket), token).unwrap();
@@ -674,9 +726,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let answers = typed(&["2", "Kit"]);
         let within = Duration::from_millis(1);
-        answered(&daemon, key().id(), &answers, within)
-            .await
-            .unwrap();
+        answered(&daemon, SHORT, &answers, within).await.unwrap();
         of_it.went_on.store(true, Ordering::SeqCst);
         let printed = loop {
             let printed = soon(text(&daemon)).await;
@@ -686,6 +736,41 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         };
         let expected = "you answered 2; own words, and whether its agent took that is not known";
         assert!(printed.contains(expected), "{printed}");
+    }
+
+    #[tokio::test]
+    async fn a_question_is_meant_by_a_beginning_of_its_id_that_no_other_open_one_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = daemon_at(&socket);
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+        let mut list = daemon.questions().list().await.unwrap();
+        for typed in [SHORT, "4k2m9x7a", "q-4k", id().as_str()] {
+            assert_eq!(meant(&list, typed).unwrap().question.id, id(), "{typed}");
+        }
+        let refused = |list: &OpenQuestions, typed| meant(list, typed).unwrap_err().to_string();
+        assert!(refused(&list, "q-zz").contains("there is no question `q-zz`"));
+
+        let mut alike = list.questions[0].clone();
+        alike.question.id = "q-4k2m9x7azzzzzzzzzzzzzzzzzzzzzzzz".parse().unwrap();
+        list.questions.push(alike.clone());
+        let two = refused(&list, SHORT);
+        assert!(two.contains("2 open questions begin with"), "{two}");
+        assert!(two.contains(alike.question.id.as_str()), "{two}");
+        assert_eq!(meant(&list, "q-4k2m9x7ab").unwrap().question.id, id());
+
+        // One that is over is in the way of none that is open.
+        list.questions.pop();
+        let over = |how| Over {
+            question: alike.question.clone(),
+            sent: None,
+            how,
+            at: Utc::now(),
+        };
+        list.over = vec![over(How::AskerGone), over(How::WentOn)];
+        assert_eq!(meant(&list, SHORT).unwrap().question.id, id());
+        list.questions.clear();
+        assert!(refused(&list, SHORT).contains("went on without an answer"));
     }
 
     #[test]

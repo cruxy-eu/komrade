@@ -730,7 +730,10 @@ where
             Ok(of_it.map(|(id, address)| Actor::Session { id, address }))
         });
         let runs: Result<_, String> = runs.await.and_then(|it| it);
-        runs.map_err(|reason| NotProven { reason })
+        runs.map_err(|reason| {
+            tracing::warn!(%reason, "whether an agent runs whoever asks is not known, so they are refused");
+            NotProven { reason }
+        })
     }
 
     async fn rename(

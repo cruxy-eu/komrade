@@ -1,3 +1,6 @@
+//! The dialogs in which an agent asks me something. How an answer goes into one and is read there is that of Claude Code:
+//! as text, by the text of its question.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -52,8 +55,9 @@ pub enum DialogDoes {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogEnd {
-    /// The answer to each of its questions.
-    Given(Vec<DialogAnswer>),
+    /// For each of its questions, every way in which the answer can be read, the likeliest first: my own words may be one of
+    /// the labels, or begin with one.
+    Given(Vec<Vec<DialogAnswer>>),
     /// Nobody answered, as when the time for it was over.
     Nothing,
     /// It was answered, and with what cannot be read.
@@ -83,6 +87,14 @@ pub struct DialogQuestion {
     pub title: Option<DialogText>,
     pub choices: Vec<DialogChoice>,
     pub picks: DialogPicks,
+    pub shows: DialogShows,
+}
+
+/// Whether what is known of a question is all that its dialog shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogShows {
+    AllOfIt,
+    More,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,8 +171,8 @@ impl Dialog {
             return DialogEnd::NotKnown;
         }
         let given = self.questions.iter().map(|it| {
-            let answer = answers.get(it.text.as_str())?.as_str()?;
-            it.read_answer(answer)
+            let read = it.read_answer(answers.get(it.text.as_str())?.as_str()?);
+            (!read.is_empty()).then_some(read)
         });
         let given: Option<Vec<_>> = given.collect();
         given.map_or(DialogEnd::NotKnown, DialogEnd::Given)
@@ -171,7 +183,11 @@ impl DialogQuestion {
     fn tells_its_answers_apart(&self) -> bool {
         let labels = || self.choices.iter().map(|it| it.label.as_str());
         let differ = labels().collect::<BTreeSet<_>>().len() == self.choices.len();
-        differ && labels().all(|it| !it.trim().is_empty() && !it.contains(BETWEEN))
+        let is_plain = |it: &str| match self.picks {
+            DialogPicks::One => !it.trim().is_empty(),
+            DialogPicks::Several => !it.trim().is_empty() && !it.contains(BETWEEN),
+        };
+        differ && labels().all(is_plain)
     }
 
     /// Its answers in their order and then the words, with [`BETWEEN`] them, as the agent CLI writes several.
@@ -189,31 +205,57 @@ impl DialogQuestion {
         (!all.is_empty()).then(|| all.join(BETWEEN))
     }
 
-    /// What [`answer_text`](Self::answer_text) wrote, read again: the labels that it begins with, and the rest as words.
-    fn read_answer(&self, answer: &str) -> Option<DialogAnswer> {
-        let most = match self.picks {
-            DialogPicks::One => 1,
-            DialogPicks::Several => self.choices.len(),
+    /// What [`answer_text`](Self::answer_text) wrote, in every way in which it can have come to be: with as many labels at its
+    /// beginning as there can be, with fewer, and all of it as words.
+    fn read_answer(&self, answer: &str) -> Vec<DialogAnswer> {
+        let mut read = match self.picks {
+            DialogPicks::One => self.with_one_label(answer),
+            DialogPicks::Several => self.with_several_labels(answer),
         };
-        let mut read = DialogAnswer::default();
+        read.push((BTreeSet::new(), answer));
+        let read = read.into_iter().map(|(numbers, rest)| DialogAnswer {
+            numbers,
+            words: (!rest.trim().is_empty()).then(|| DialogText::new(rest)),
+        });
+        read.filter(|it| !it.numbers.is_empty() || it.words.is_some())
+            .collect()
+    }
+
+    /// Each label with which `answer` begins, with what comes after it. A label may begin with another one, so the longest
+    /// is the first.
+    fn with_one_label<'a>(&self, answer: &'a str) -> Vec<(BTreeSet<usize>, &'a str)> {
+        let labels = (1..).zip(&self.choices);
+        let mut read: Vec<_> = labels
+            .filter_map(|(number, choice)| {
+                let rest = answer.strip_prefix(choice.label.as_str())?;
+                let rest = match rest {
+                    "" => "",
+                    rest => rest.strip_prefix(BETWEEN)?,
+                };
+                Some((BTreeSet::from([number]), rest))
+            })
+            .collect();
+        read.sort_by_key(|(_, rest)| rest.len());
+        read
+    }
+
+    /// The labels with which `answer` begins, first all of them and then ever fewer, with what comes after them.
+    fn with_several_labels<'a>(&self, answer: &'a str) -> Vec<(BTreeSet<usize>, &'a str)> {
+        let mut read = Vec::new();
+        let mut numbers = BTreeSet::new();
         let mut rest = answer;
-        while read.numbers.len() < most {
-            let (first, after) = match rest.split_once(BETWEEN) {
-                Some((first, after)) => (first, after),
-                None => (rest, ""),
-            };
-            let number = (1..).zip(&self.choices);
-            let mut number = number.filter(|(_, it)| it.label.as_str() == first);
-            let Some((number, _)) = number.next() else {
-                break;
-            };
-            if !read.numbers.insert(number) {
-                break;
-            }
+        while let (first, after) = rest.split_once(BETWEEN).unwrap_or((rest, ""))
+            && let Some(at) = self
+                .choices
+                .iter()
+                .position(|it| it.label.as_str() == first)
+            && numbers.insert(at + 1)
+        {
             rest = after;
+            read.push((numbers.clone(), rest));
         }
-        read.words = (!rest.trim().is_empty()).then(|| DialogText::new(rest));
-        (!read.numbers.is_empty() || read.words.is_some()).then_some(read)
+        read.reverse();
+        read
     }
 }
 
@@ -231,6 +273,7 @@ mod tests {
             title: None,
             choices: choices.collect(),
             picks,
+            shows: DialogShows::AllOfIt,
         }
     }
 
@@ -263,16 +306,42 @@ mod tests {
             (&open, given(&[], Some("Kit")), "Kit"),
         ] {
             assert_eq!(question.answer_text(&sent).as_deref(), Some(text));
-            assert_eq!(question.read_answer(text), Some(sent), "{text}");
+            assert_eq!(question.read_answer(text).first(), Some(&sent), "{text}");
         }
-        // What I wrote may be what I could have chosen.
-        assert_eq!(
-            one.answer_text(&given(&[], Some("L"))).as_deref(),
-            Some("L")
-        );
-        assert_eq!(one.read_answer("L"), Some(given(&[2], None)));
         // In the terminal they may be chosen in any order.
-        assert_eq!(several.read_answer("egg, ham"), Some(given(&[1, 3], None)));
+        let read = several.read_answer("egg, ham");
+        assert_eq!(read.first(), Some(&given(&[1, 3], None)));
+        assert_eq!(open.read_answer(" "), []);
+    }
+
+    #[test]
+    fn words_that_may_be_labels_are_read_in_every_way() {
+        let labels = ["Yes", "Yes, and add a test"];
+        let one = question("Is it right?", &labels, DialogPicks::One);
+        let both = one.read_answer("Yes, and add a test");
+        let expected = [
+            given(&[2], None),
+            given(&[1], Some("and add a test")),
+            given(&[], Some("Yes, and add a test")),
+        ];
+        assert_eq!(both, expected);
+        let several = question("What on it?", &["ham", "egg"], DialogPicks::Several);
+        let expected = [
+            given(&[1, 2], Some("basil")),
+            given(&[1], Some("egg, basil")),
+            given(&[], Some("ham, egg, basil")),
+        ];
+        assert_eq!(several.read_answer("ham, egg, basil"), expected);
+        // Whatever is sent is one of them.
+        for (question, sent) in [
+            (&one, given(&[1], Some("and add a test"))),
+            (&one, given(&[], Some("Yes"))),
+            (&several, given(&[], Some("egg, and basil"))),
+            (&several, given(&[1], Some("egg"))),
+        ] {
+            let text = question.answer_text(&sent).unwrap();
+            assert!(question.read_answer(&text).contains(&sent), "{text}");
+        }
     }
 
     #[test]
@@ -299,6 +368,8 @@ mod tests {
     fn a_dialog_whose_answers_read_the_same_takes_none_from_elsewhere() {
         let size = || question("Which size?", &["S", "L"], DialogPicks::One);
         assert_eq!(dialog(&[size()]).takes(), DialogTakes::Answers);
+        let with_a_comma = question("Which size?", &["S, or M", "L"], DialogPicks::One);
+        assert_eq!(dialog(&[with_a_comma]).takes(), DialogTakes::Answers);
         for unfit in [
             vec![],
             vec![size(), size()],

@@ -147,6 +147,11 @@ fn address_of(session: &Session) -> Option<SessionAddress> {
 impl SessionsContext for DevSessions {
     type Attached = DevTerminal;
 
+    /// No agent runs in a session that is made up.
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
+    }
+
     async fn take_token(&self, id: SessionId) -> Result<SessionToken, TakeSessionTokenError> {
         let not_given = |reason: String| TakeSessionTokenError::NotGiven { reason };
         let session = self

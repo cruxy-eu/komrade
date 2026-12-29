@@ -11,7 +11,7 @@ use komrade_agents::{
     AgentCli, AgentEvent, DialogHook, HookUse, Patience, SessionOfAgent, introduction_text,
 };
 use komrade_dirs::KomradeDirs;
-use komrade_machine::agent_files::now;
+use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_session::{AgentReport, AgentRun, Moment};
 use komrade_sessions_client::{Actor, SessionId};
 use komrade_walkie_talkie_client::{AgentProcess, WalkieTalkieClient};
@@ -48,7 +48,8 @@ pub async fn hook(cli: AgentCliArg) -> ExitCode {
 const LOOKS_AT_ITS_AGENT_EVERY: Duration = Duration::from_secs(5);
 
 /// Waits for my answer to the dialog that it was called for, and prints it. It prints nothing for anything else, so that
-/// nothing is ever allowed but a question that I answered. Claude Code ends it once the dialog is over.
+/// nothing is ever allowed but a question that I answered. Claude Code ends it at an `Esc` and as it exits, and not when I
+/// answer in the terminal: it ends then by what [the hook after the dialog](dialog::leave) left, or says.
 pub async fn hook_that_waits(cli: AgentCliArg) -> ExitCode {
     let moment = now();
     tokio::select! {
@@ -63,12 +64,14 @@ async fn wait_for_me(cli: AgentCli, moment: Moment) -> Option<()> {
     let of = OfSession::from_env(cli)?;
     let hook = cli.read_dialog(&told().await?)?;
     let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
+    let files = AgentFiles::new(KomradeDirs::from_env().ok()?.agent_files());
     let agent = AgentOfHook {
+        session: of.session,
         run: of.run,
         process: of.process,
         moment,
     };
-    let waits = WaitsForMe::at(hook, &agent, socket, Asks::from_env().ok()?)?;
+    let waits = WaitsForMe::at(hook, &agent, files, socket, Asks::from_env().ok()?)?;
     let given = waits.answer().await?;
     print_out(&cli.dialog_answer(waits.dialog(), &given)?).ok()
 }
@@ -199,9 +202,10 @@ impl Called {
         });
         let event = cli.read_hook(&told);
         let dialog = cli.read_dialog(&told).map(|hook| {
-            let run = run.clone();
+            let (session, run) = (session.clone(), run.clone());
             (
                 AgentOfHook {
+                    session,
                     run,
                     process,
                     moment,
@@ -224,6 +228,9 @@ impl Called {
                 sent.await;
             }
         };
+        if let Some((agent, hook)) = &dialog {
+            dialog::leave(&reports.files, agent, hook).await;
+        }
         let mail = async {
             match (hook, asks) {
                 (Some(hook), Some(asks)) => {

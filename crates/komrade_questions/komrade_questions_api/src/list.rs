@@ -1,4 +1,4 @@
-use komrade_kernel::QuestionKey;
+use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
 use crate::{Asker, OpenQuestion, Over, Timestamp};
@@ -77,8 +77,8 @@ impl OpenQuestions {
     pub fn apply(&mut self, change: QuestionsChange) {
         match change {
             QuestionsChange::QuestionChanged { question } => {
-                let key = &question.question.key;
-                match self.questions.iter_mut().find(|it| it.question.key == *key) {
+                let id = &question.question.id;
+                match self.questions.iter_mut().find(|it| it.question.id == *id) {
                     Some(known) => *known = *question,
                     None => {
                         let asked_at = question.question.asked_at;
@@ -90,9 +90,9 @@ impl OpenQuestions {
                 }
             }
             QuestionsChange::QuestionLeft { over } => {
-                let key = &over.question.key;
-                self.questions.retain(|it| it.question.key != *key);
-                match self.over.iter_mut().find(|it| it.question.key == *key) {
+                let id = &over.question.id;
+                self.questions.retain(|it| it.question.id != *id);
+                match self.over.iter_mut().find(|it| it.question.id == *id) {
                     Some(known) => *known = *over,
                     None => self.over.push(*over),
                 }
@@ -110,8 +110,8 @@ impl OpenQuestions {
         }
     }
 
-    /// How the question `key` ended, when that is known.
-    pub fn over(&self, key: &QuestionKey) -> Option<&Over> {
-        self.over.iter().find(|it| it.question.key == *key)
+    /// How the question `id` ended, when that is known.
+    pub fn over(&self, id: &QuestionId) -> Option<&Over> {
+        self.over.iter().find(|it| it.question.id == *id)
     }
 }

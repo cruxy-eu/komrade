@@ -61,8 +61,7 @@ pub(crate) fn over(over: &core::Over) -> api::Over {
 fn question(question: &core::Question) -> api::Question {
     let core::Asked::Choice(parts) = &question.asked;
     api::Question {
-        id: question.id(),
-        key: question.key.clone(),
+        id: question.id.clone(),
         asker: api::Asker {
             session: question.asker.session.clone(),
             address: question.address.clone(),
@@ -134,7 +133,7 @@ pub(crate) fn ask(
         api::Asked::Unknown => return Err("this daemon does not know what it asks".to_owned()),
     };
     Ok(core::Ask {
-        key: ask.key,
+        id: ask.id,
         asker: asker(session, ask.speaker),
         address,
         asked: core::Asked::Choice(parts),
@@ -158,17 +157,28 @@ pub(crate) fn dialog_opened(
 
 pub(crate) fn dialog_ended(session: SessionId, ended: api::DialogEnded) -> core::DialogEnded {
     core::DialogEnded {
-        key: ended.key,
+        id: ended.id,
         asker: asker(session, ended.speaker),
         ended: match ended.ended {
             // One that cannot be read was given all the same.
-            api::EndedWith::Answer { given } => {
-                core_given(&given).map_or(core::EndedWith::NotKnown, core::EndedWith::Given)
+            api::EndedWith::Answer { reads } => {
+                let reads: Option<_> = reads.iter().map(|it| core_reads(it)).collect();
+                reads.map_or(core::EndedWith::NotKnown, core::EndedWith::Given)
             }
             api::EndedWith::Nothing => core::EndedWith::Nothing,
             api::EndedWith::NotKnown => core::EndedWith::NotKnown,
         },
     }
+}
+
+/// The ways to read the answer to one part that are an answer. `None` when none is.
+fn core_reads(reads: &[api::PartGiven]) -> Option<Vec<core::PartGiven>> {
+    let reads = reads.iter().map(std::slice::from_ref);
+    let reads: Vec<_> = reads
+        .filter_map(|it| core_given(it).ok())
+        .flatten()
+        .collect();
+    (!reads.is_empty()).then_some(reads)
 }
 
 /// An answer for each part, or which part has one that is none, and why.
@@ -200,7 +210,7 @@ fn core_parts(parts: &[api::Part]) -> Result<core::Parts, String> {
         let text = api::QuestionText::as_str;
         let choice =
             |it: &api::Choice| core::Choice::new(text(&it.answer), it.leads_to.as_ref().map(text));
-        core::Part::new(
+        let part = core::Part::new(
             text(&it.text),
             it.title.as_ref().map(text),
             it.choices.iter().map(choice).collect(),
@@ -210,7 +220,11 @@ fn core_parts(parts: &[api::Part]) -> Result<core::Parts, String> {
                 api::Pick::One => core::Pick::One,
                 api::Pick::Several => core::Pick::Several,
             },
-        )
+        );
+        match it.is_cut {
+            true => part.with_more_in_its_dialog(),
+            false => part,
+        }
     };
     core::Parts::new(parts.iter().map(part).collect()).map_err(|error| error.to_string())
 }

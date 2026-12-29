@@ -9,7 +9,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
 };
-use komrade_kernel::{QuestionId, QuestionKey};
+use komrade_kernel::QuestionId;
 use komrade_questions::{
     Asker, Askers, AskersError, InTerminal, QuestionsConfig, QuestionsEvent, SeenInTerminals,
     StandsStillOn, StillAsks,
@@ -47,6 +47,10 @@ impl Proofs for TwoSessions {
             id: id.into(),
             address,
         })
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
     }
 }
 
@@ -157,12 +161,8 @@ impl Served {
     }
 }
 
-fn key() -> QuestionKey {
-    "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8".parse().expect("a key")
-}
-
 fn id() -> QuestionId {
-    key().id()
+    "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8".parse().expect("an ID")
 }
 
 fn parts() -> Vec<Part> {
@@ -192,7 +192,7 @@ fn speaker(order: u64) -> Speaker {
 
 fn ask() -> Ask {
     Ask {
-        key: key(),
+        id: id(),
         speaker: speaker(10),
         asked: Asked::Choice { parts: parts() },
         asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
@@ -228,29 +228,31 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
     let opened = agent.dialog_opened(opened()).await.unwrap().unwrap();
-    assert_eq!(opened.question, Some(key()));
+    assert_eq!(opened.question, Some(id()));
 
     let list = served.me().list().await.unwrap();
     let asker = &list.questions[0].question.asker;
     let address = asker.address.as_ref().map(ToString::to_string);
     assert_eq!(address.as_deref(), Some("claude@kp/api"));
 
-    let waits = tokio::spawn(async move { agent.wait_for_answer(key()).await });
+    let waits = tokio::spawn(async move { agent.wait_for_answer(id()).await });
     let answered = served.me().answer(answer(2)).await.unwrap().unwrap();
     assert_eq!(answered.sent.map(|it| it.given), Some(number(2)));
     let waited = waits.await.unwrap().unwrap().unwrap();
     assert_eq!(waited, Waited::Answered { given: number(2) });
 
     let ended = DialogEnded {
-        key: key(),
+        id: id(),
         speaker: speaker(20),
-        ended: EndedWith::Answer { given: number(2) },
+        ended: EndedWith::Answer {
+            reads: vec![number(2)],
+        },
     };
     let agent = served.session(API);
     agent.dialog_ended(ended).await.unwrap().unwrap();
     let list = served.me().list().await.unwrap();
     assert_eq!(list.questions, []);
-    assert_eq!(list.over(&key()).map(|it| &it.how), Some(&How::Answered));
+    assert_eq!(list.over(&id()).map(|it| &it.how), Some(&How::Answered));
 
     let session = "a1b2c3d4".into();
     let expected = [
@@ -279,14 +281,16 @@ async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known
         words: Some(QuestionText::new("a".repeat(8_001))),
     };
     let ended = DialogEnded {
-        key: key(),
+        id: id(),
         speaker: speaker(20),
-        ended: EndedWith::Answer { given: vec![long] },
+        ended: EndedWith::Answer {
+            reads: vec![vec![long]],
+        },
     };
     agent.dialog_ended(ended).await.unwrap().unwrap();
     let list = served.me().list().await.unwrap();
     let expected = How::InItsTerminal { given: None };
-    assert_eq!(list.over(&key()).map(|it| &it.how), Some(&expected));
+    assert_eq!(list.over(&id()).map(|it| &it.how), Some(&expected));
 }
 
 #[tokio::test]
@@ -298,7 +302,7 @@ async fn an_agent_neither_answers_nor_sees_what_another_asks() {
     let refused = agent.answer(answer(1)).await.unwrap();
     assert_eq!(refused, Err(AnswerError::NotYours));
     assert!(agent.list().await.is_err());
-    let waited = served.session(FREE).wait_for_answer(key()).await;
+    let waited = served.session(FREE).wait_for_answer(id()).await;
     assert_eq!(waited.unwrap(), Ok(Waited::NotKnown));
     // It is still there, for me.
     assert_eq!(served.me().list().await.unwrap().questions.len(), 1);
@@ -338,7 +342,7 @@ async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_kn
         }
     };
     assert_eq!(over.how, How::WentOn);
-    let waited = agent.wait_for_answer(key()).await.unwrap();
+    let waited = agent.wait_for_answer(id()).await.unwrap();
     assert_eq!(waited, Ok(Waited::Over));
 }
 

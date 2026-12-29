@@ -1,7 +1,7 @@
 //! The JSON of the questions on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
-use komrade_kernel::{QuestionId, QuestionKey};
+use komrade_kernel::QuestionId;
 use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened, Over, Part,
@@ -18,15 +18,10 @@ fn at() -> Timestamp {
     AT.parse().expect("a moment")
 }
 
-/// `q-4k2m9x7a` in full.
-const KEY: &str = "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8";
-
-fn key() -> QuestionKey {
-    KEY.parse().expect("a key")
-}
+const ID: &str = "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8";
 
 fn id() -> QuestionId {
-    key().id()
+    ID.parse().expect("an ID")
 }
 
 fn text(text: &str) -> QuestionText {
@@ -111,7 +106,6 @@ fn blue() -> Vec<PartGiven> {
 fn question() -> Question {
     Question {
         id: id(),
-        key: key(),
         asker: Asker {
             session: "a1b2c3d4".into(),
             address: Some("claude@kp/api".parse().expect("an address")),
@@ -126,8 +120,7 @@ fn question() -> Question {
 
 fn question_as_json() -> Value {
     json!({
-        "id": "q-4k2m9x7a",
-        "key": KEY,
+        "id": ID,
         "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" },
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
@@ -146,7 +139,7 @@ fn with(more: &Value) -> Value {
 #[test]
 fn what_a_session_asks_for() {
     let ask = Ask {
-        key: key(),
+        id: id(),
         speaker: speaker(),
         asked: Asked::Choice {
             parts: vec![part()],
@@ -156,7 +149,7 @@ fn what_a_session_asks_for() {
     };
     let json = json!({
         "operation": "ask",
-        "key": KEY,
+        "id": ID,
         "speaker": speaker_as_json(),
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
@@ -164,8 +157,8 @@ fn what_a_session_asks_for() {
     });
     is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
 
-    let wait = WaitForAnswer { key: key() };
-    let json = json!({ "operation": "wait-for-answer", "key": KEY });
+    let wait = WaitForAnswer { id: id() };
+    let json = json!({ "operation": "wait-for-answer", "id": ID });
     is_asked_as(
         &wait,
         &QuestionsOperation::WaitForAnswer(wait.clone()),
@@ -188,23 +181,25 @@ fn what_a_session_asks_for() {
     );
 
     let ended = DialogEnded {
-        key: key(),
+        id: id(),
         speaker: speaker(),
-        ended: EndedWith::Answer { given: blue() },
+        ended: EndedWith::Answer {
+            reads: vec![blue()],
+        },
     };
     let json = json!({
         "operation": "dialog-ended",
-        "key": KEY,
+        "id": ID,
         "speaker": speaker_as_json(),
-        "ended": { "with": "answer", "given": [{ "answers": [2] }] },
+        "ended": { "with": "answer", "reads": [[{ "answers": [2] }]] },
     });
     is_asked_as(
         &ended,
         &QuestionsOperation::DialogEnded(ended.clone()),
         &json,
     );
-    let question = Some(key());
-    is_written_as(&Opened { question }, &json!({ "question": KEY }));
+    let question = Some(id());
+    is_written_as(&Opened { question }, &json!({ "question": ID }));
     is_written_as(&Opened { question: None }, &json!({}));
     is_written_as(&EndedWith::Nothing, &json!({ "with": "nothing" }));
     is_written_as(&EndedWith::NotKnown, &json!({ "with": "not-known" }));
@@ -227,7 +222,7 @@ fn an_answer_is_numbers_and_words_for_each_part() {
     };
     let json = json!({
         "operation": "answer",
-        "id": "q-4k2m9x7a",
+        "id": ID,
         "given": [{ "answers": [2] }, { "answers": [1, 3], "words": "but not today" }],
     });
     is_asked_as(&answer, &QuestionsOperation::Answer(answer.clone()), &json);
@@ -267,18 +262,18 @@ fn why_an_answer_is_refused() {
                 id: id.clone(),
                 given: blue(),
             },
-            json!({ "error": "answered", "id": "q-4k2m9x7a", "given": [{ "answers": [2] }] }),
+            json!({ "error": "answered", "id": ID, "given": [{ "answers": [2] }] }),
         ),
         (
             AnswerError::Over {
                 id: id.clone(),
                 how: How::WentOn,
             },
-            json!({ "error": "over", "id": "q-4k2m9x7a", "how": { "is": "went-on" } }),
+            json!({ "error": "over", "id": ID, "how": { "is": "went-on" } }),
         ),
         (
             AnswerError::InItsTerminal { id },
-            json!({ "error": "in-its-terminal", "id": "q-4k2m9x7a" }),
+            json!({ "error": "in-its-terminal", "id": ID }),
         ),
     ] {
         is_written_as(&error, &json);
@@ -381,44 +376,16 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     is_written_as(&not_known, &json!({ "is": "in-its-terminal" }));
     list.apply(left(ended.clone()));
     assert_eq!(list.questions, []);
-    assert_eq!(list.over(&key()).map(|it| &it.how), Some(&ended));
+    assert_eq!(list.over(&id()).map(|it| &it.how), Some(&ended));
     assert_eq!(list.over.len(), 1);
 }
 
 #[test]
-fn a_question_that_left_takes_none_with_it_that_has_its_id() {
-    let last = QuestionKey::new("q-4k2m9x7azzzzzzzzzzzzzzzzzzzzzzzz").expect("a key");
-    let mut list = OpenQuestions::default();
-    list.apply(QuestionsChange::QuestionChanged {
-        question: Box::new(OpenQuestion {
-            question: Question {
-                key: last.clone(),
-                ..question()
-            },
-            sent: None,
-            answered: AnsweredWhere::Here,
-        }),
-    });
-    list.apply(QuestionsChange::QuestionLeft {
-        over: Box::new(Over {
-            question: question(),
-            sent: None,
-            how: How::WentOn,
-            at: at(),
-        }),
-    });
-    let open = list.questions.iter().map(|it| &it.question);
-    let open: Vec<_> = open.map(|it| (&it.id, &it.key)).collect();
-    assert_eq!(open, [(&id(), &last)]);
-    assert!(list.over(&key()).is_some() && list.over(&last).is_none());
-}
-
-#[test]
 fn a_question_that_is_older_than_the_others_has_its_place_before_them() {
-    let asked = |key: &str, asked_at: &str| QuestionsChange::QuestionChanged {
+    let asked = |id: &str, asked_at: &str| QuestionsChange::QuestionChanged {
         question: Box::new(OpenQuestion {
             question: Question {
-                key: key.parse().expect("a key"),
+                id: id.parse().expect("an ID"),
                 asked_at: asked_at.parse().expect("a moment"),
                 ..question()
             },
@@ -427,10 +394,10 @@ fn a_question_that_is_older_than_the_others_has_its_place_before_them() {
         }),
     };
     let mut list = OpenQuestions::default();
-    list.apply(asked(KEY, "2026-12-29T13:00:00Z"));
+    list.apply(asked(ID, "2026-12-29T13:00:00Z"));
     let older = "q-8f2k1q9zc4r7t0w3y6a9d2g5j8m1p4s7";
     list.apply(asked(older, "2026-12-29T10:00:00Z"));
-    let first = list.questions.first().map(|it| it.question.key.as_str());
+    let first = list.questions.first().map(|it| it.question.id.as_str());
     assert_eq!(first, Some(older));
 }
 

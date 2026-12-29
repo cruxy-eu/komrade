@@ -15,8 +15,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 
 | Part | What it is |
 |---|---|
-| **Key** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same key. |
-| **ID** | `q-4k2m9x7a`, the beginning of its key, which I type. Two may have the same one: it means the question that is open, and otherwise the one of them that ended last. |
+| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
 | **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
@@ -47,7 +46,6 @@ These are all the steps:
 | What happens | Open, here | Open, in its terminal | Answered | Over |
 |---|---|---|---|---|
 | The same is asked again | Stays | Open, here. Answered when I had answered before. | Stays | Stays over |
-| Another is asked with its ID | Refused, and asked in its terminal | Refused, and asked in its terminal | Refused, and asked in its terminal | Is a question of its own |
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
 | I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that | Refused, with how it ended |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
@@ -75,34 +73,35 @@ These are all the steps:
   The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
-  So it is with one that cannot be a question here, such as one with nine parts, and with one whose ID another open one has.
+  So it is with one that cannot be a question here, such as one with nine parts.
 
 ### The dialog of a question
 
 **A question is known by its dialog, and never by its text.**
 An agent may ask the same words twice, one after the other or both at once, and neither touches the other.
 
-An agent CLI gives each dialog an ID, and the key of the question is made of the start of the agent and of that ID, so it is the same each time.
+An agent CLI gives each dialog an ID, and the ID of the question is made of the start of the agent and of that ID, so it is the same each time.
 A CLI may number its dialogs anew in each start, and they are other questions all the same.
 
 | When | What the agent says |
 |---|---|
-| Before the dialog opens | `ask`: the question, with its key. The agent CLI waits for this, for a second at most. |
+| Before the dialog opens | `ask`: the question, with its ID. The agent CLI waits for this, for a second at most. |
 | The dialog is open | `dialog-opened`: it waits for my answer. The agent CLI does not say here which dialog it is. |
-| The dialog ended | `dialog-ended`: with what, and with the key of the question. |
+| The dialog ended | `dialog-ended`: with what, and with the ID of the question. |
 
-- **The end of a dialog ends the question with its key**, and nothing else is looked at.
+- **The end of a dialog ends the question with its ID**, and nothing else is looked at.
   Told twice, it ends the same one twice, which does nothing.
   A question whose end never comes stays until its agent went on, also when its dialog never opened.
 - **The dialog that is open has the last question that the same speaker asked before it**, by the order of both moments: the same session, start, process and helper, in the same turn.
   When another dialog waits for that one already, when it asks something else, when it is over, or when an earlier one of that speaker has no dialog yet either, the dialog gets none, and is answered in its terminal.
   So the text can only say no, and no answer goes to a dialog that may be another one.
 - **A question can be answered here once a dialog waits for it**, and is open in its terminal until then.
-- Whoever waits asks its question again, with its key, when the daemon does not know it: it may have started since then.
+- Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started since then.
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.
 - **An answer goes into the dialog as text**: the answers that I chose in their order, and then my own words, with `, ` between them.
-  What the dialog ended with is read in the same way, so my answer is known when it comes back, also when my words are one of the answers.
+  What the dialog ended with is text too, and may be read in more than one way: my own words may be one of the answers, or begin with one.
+  So the hook says every way to read it, and it was my answer when that is one of them.
 - **A dialog that asks two things with one text, or gives two answers with one, is answered in its terminal.**
   So is one where I may choose several and an answer has a `, ` in it.
 - **What an agent took is said by its dialog alone.**
@@ -139,7 +138,7 @@ When a session cannot be read, or no look was through in time, there may be more
 |---|---|---|
 | `ask` | A session | Puts a question on the list. |
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
-| `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the key of its question. |
+| `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
 
@@ -160,6 +159,6 @@ A permission is never kept, nor that somebody stood still in a terminal.
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `Question` | `QuestionKey` | The asker, the parts, the state, and what I answered. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
+| Question | `Question` | `QuestionId` | The asker, the parts, the state, and what I answered. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
 
 No store keeps it yet.

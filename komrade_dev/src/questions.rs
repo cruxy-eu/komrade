@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use komrade_kernel::QuestionKey;
+use komrade_kernel::QuestionId;
 use komrade_questions::{
     Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Part, Parts, Pick,
     QuestionsConfig,
@@ -74,13 +74,13 @@ pub fn seeds() -> Vec<Ask> {
 }
 
 fn ask(
-    key: &str,
+    id: &str,
     (session, address): (&str, Option<&str>),
     parts: Vec<Part>,
     answered: AnsweredWhere,
 ) -> Ask {
     Ask {
-        key: QuestionKey::new(key).expect("a key"),
+        id: QuestionId::new(id).expect("an ID"),
         asker: Asker {
             session: session.into(),
             start: AgentStart::new("seeded"),

@@ -405,7 +405,9 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         _process: u32,
     ) -> impl Future<Output = Result<Option<Actor>, NotProven>> + Send {
-        std::future::ready(Ok(None))
+        std::future::ready(Err(NotProven {
+            reason: "these sessions do not say whom an agent runs".to_owned(),
+        }))
     }
 
     /// Attaches one follower to the terminal of the session `id`, which looks at it as `view` says. It is not started when

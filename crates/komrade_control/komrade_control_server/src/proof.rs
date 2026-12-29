@@ -31,12 +31,14 @@ pub trait Proofs: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`NotProven`] when that cannot be found out. The request then reaches no feature.
+    /// [`NotProven`] when that cannot be found out, as by one that does not say how. The request then reaches no feature.
     fn who_runs(
         &self,
         _process: u32,
     ) -> impl Future<Output = Result<Option<Actor>, NotProven>> + Send {
-        std::future::ready(Ok(None))
+        std::future::ready(Err(NotProven {
+            reason: "this daemon does not know whom an agent runs".to_owned(),
+        }))
     }
 }
 

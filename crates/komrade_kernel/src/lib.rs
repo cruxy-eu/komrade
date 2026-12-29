@@ -33,7 +33,7 @@ pub use names::{
     ProjectName, ProjectNameError, RepositoryCode, RepositoryCodeError, SessionName,
     SessionNameError, WorkspaceName, WorkspaceNameError,
 };
-pub use question::{QuestionId, QuestionIdError, QuestionKey, QuestionKeyError};
+pub use question::{QuestionId, QuestionIdError};
 pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};
 pub use session::SessionId;

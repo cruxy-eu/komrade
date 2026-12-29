@@ -266,13 +266,17 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   It holds nothing up: the dialog stands in the terminal meanwhile, and is answered by whoever is first.
   - It gets the ID of its question from the daemon, and asks for the answer in rounds of 20 seconds, however long I take.
     A daemon that is away is asked again, after five seconds at most, and is told the question again when it does not know it.
+    When the reply with the ID got lost, the same hook gets the same question again.
     One that knows no questions ends the hook.
   - It prints `allow` with the input as it came and the answers in it, each as text and by the exact text of its question.
     Claude Code takes anything else without a word, as if I had answered nothing.
     So it prints nothing unless each question has an answer that it can have, and the dialog stands.
   - Only what was read as an `AskUserQuestion` can be answered, so it never grants a permission.
-  - Claude Code ends it once the dialog is over.
-    One that is killed ends none of its hooks, so the hook looks every five seconds whether its parent is still the same: it is run with `exec`, and is a child of Claude Code itself.
+  - **It ends with its dialog.**
+    Claude Code ends it at an `Esc` and as it exits, and not when I answer in the terminal.
+    So the hook after the dialog first leaves the ID of the question in a file of the session next to its report, and then tells the daemon.
+    The hook that waits looks there in each round, and before it asks its question again: one whose dialog is over, or cannot be known to stand, says nothing more.
+  - A Claude Code that is killed ends none of its hooks, so the hook looks every five seconds whether its parent is still the same: it is run with `exec`, and is a child of Claude Code itself.
 - **Every event is also a fact.**
   `komrade_agents` turns it into a status, and a change of status that matters becomes an entry of the [journal](../domains/journal.md), with the session's address as its actor.
 

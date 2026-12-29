@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     AgentEvent, AgentState, BlockedOn, ConversationId, Dialog, DialogAnswer, DialogChoice,
-    DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogQuestion, DialogText, HookUse,
-    MailMoment, MailMomentOfTurn, MailOfHook, ModelSize, Patience, PluginFile, Speaker,
+    DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogQuestion, DialogShows, DialogText,
+    HookUse, MailMoment, MailMomentOfTurn, MailOfHook, ModelSize, Patience, PluginFile, Speaker,
 };
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for, and
@@ -325,6 +325,8 @@ struct AskedInDialog {
 struct OptionOfDialog {
     label: String,
     description: Option<String>,
+    /// What the dialog shows next to it.
+    preview: Option<String>,
 }
 
 pub fn read_dialog(input: &str) -> Option<DialogHook> {
@@ -368,6 +370,10 @@ fn dialog_of(input: Map<String, Value>) -> Option<Dialog> {
     let asked = input.get("questions")?.clone();
     let asked: Vec<AskedInDialog> = serde_json::from_value(asked).ok()?;
     let questions = asked.into_iter().map(|asked| DialogQuestion {
+        shows: match asked.options.iter().any(|it| it.preview.is_some()) {
+            true => DialogShows::More,
+            false => DialogShows::AllOfIt,
+        },
         text: DialogText::new(asked.question),
         title: asked.header.map(DialogText::new),
         choices: asked
@@ -902,6 +908,13 @@ mod tests {
         assert_eq!(colour.picks, DialogPicks::One);
         assert_eq!(colour.choices[1].label.as_str(), "Blue");
         assert_eq!(fruit.picks, DialogPicks::Several);
+        assert_eq!(fruit.shows, DialogShows::AllOfIt);
+        let more = r#""label": "Apple", "preview": "a picture""#;
+        let more = asked_at_hook("PermissionRequest", "").replace(r#""label": "Apple""#, more);
+        let DialogDoes::Waits { dialog: more } = read_dialog(&more).unwrap().does else {
+            panic!("it waits")
+        };
+        assert_eq!(more.questions()[1].shows, DialogShows::More);
         // Nobody could say which one ended.
         assert_eq!(read_dialog(&asked_at_hook("PreToolUse", "")), None);
         assert!(!format!("{dialog:?}").contains("colour"), "{dialog:?}");
@@ -922,7 +935,11 @@ mod tests {
         let answers =
             |answers: &str| ended(&format!(r#", "tool_response": {{ "answers": {answers} }}"#));
         let both = answers(r#"{ "Which colour?": "Blue", "Which fruit?": "Apple, Pear" }"#);
-        assert_eq!(both, DialogEnd::Given(vec![chosen(&[2]), chosen(&[1, 2])]));
+        let DialogEnd::Given(both) = both else {
+            panic!("{both:?}")
+        };
+        let likeliest: Vec<_> = both.iter().map(|it| it[0].clone()).collect();
+        assert_eq!(likeliest, [chosen(&[2]), chosen(&[1, 2])]);
         // As after the time that I gave it is over.
         assert_eq!(answers("{}"), DialogEnd::Nothing);
         for not_known in [
