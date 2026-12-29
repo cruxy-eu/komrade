@@ -20,7 +20,7 @@ use crate::adding::{self, AdditionOutcome, Additions};
 use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{
-    self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Sessions, Show,
+    self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Show,
 };
 use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
@@ -28,7 +28,9 @@ use crate::ending::{
     self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, Toward, WorkspaceEnd,
 };
 use crate::homes::{Homes, Settling};
+use crate::mail::{self, WaitingMail};
 use crate::offers;
+use crate::sessions::Sessions;
 use crate::signs::RollUps;
 use crate::tiles;
 use crate::view::{self, GroupView, HeadingView, InboxView, LineView};
@@ -50,6 +52,8 @@ pub enum InboxInput {
     SessionsEnded,
     /// The daemon that answers does not serve the sessions: what they did before is not known any more.
     SessionsNotServed,
+    /// These messages wait for me, and no other.
+    MailWaits(Vec<WaitingMail>),
     /// Something I did, by a key or a click.
     Command(InboxCommand),
     /// What came of adopting the worktree of `row`, which [`InboxEvent::WorktreeChosen`] said I chose.
@@ -315,6 +319,8 @@ pub struct InboxState {
     held: Option<Held>,
     /// The sessions as they were last said. A search reads them also after their stream ended, so what it lists stays.
     sessions: Sessions,
+    /// The messages that wait for me.
+    mail: Vec<WaitingMail>,
     /// Which state of the sessions that is, while their stream is open.
     held_sessions: Option<Held>,
     /// When what their agents did is dropped, unless their stream is back before.
@@ -372,6 +378,7 @@ impl InboxState {
             inbox: Inbox::default(),
             held: None,
             sessions: Sessions::default(),
+            mail: Vec::new(),
             held_sessions: None,
             agents_hold_until: None,
             roll_ups: RollUps::default(),
@@ -427,6 +434,12 @@ impl InboxState {
             InboxInput::Sessions(message) => self.keeping_the_selection(|inbox| {
                 inbox.now = now;
                 inbox.take_sessions(message);
+            }),
+            InboxInput::MailWaits(mail) => self.keeping_the_selection(|inbox| {
+                inbox.now = now;
+                inbox.sessions.wait_for(&mail);
+                inbox.mail = mail;
+                inbox.follow_the_roll_ups();
             }),
             InboxInput::SessionsEnded => {
                 if self.held_sessions.take().is_some() {
@@ -608,9 +621,13 @@ impl InboxState {
 
     /// What a line of the palette says of the session `id`: what runs in it, and how it stands, in a word.
     pub fn stands(&self, id: &SessionId) -> (Symbol, &'static str) {
-        let session = self.said_sessions().and_then(|said| said.get(id));
-        let word = session.and_then(|it| crate::words::stands(it.agent, it.state));
-        (offers::symbol(session), word.unwrap_or_default())
+        let said = self.said_sessions();
+        let stands = said.and_then(|said| said.stands(id));
+        let word = stands.and_then(|it| it.says);
+        (
+            offers::symbol(said.and_then(|said| said.get(id))),
+            word.unwrap_or_default(),
+        )
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -694,8 +711,16 @@ impl InboxState {
         let named: HashSet<&SessionId> = arrange::every_row(&self.inbox)
             .flat_map(|row| row.sessions().map(|(id, _)| id))
             .collect();
-        let in_no_row = said.values().filter(|it| !named.contains(&it.id));
+        let in_no_row = said.all().filter(|it| !named.contains(&it.id));
         in_no_row.map(|it| it.terminal.clone()).collect()
+    }
+
+    /// The messages that wait for me and that no card shows while the list is about `within`, once review said its rows.
+    pub(crate) fn mail_on_no_card(&self, within: &Within) -> Vec<&WaitingMail> {
+        match self.held {
+            Some(_) => mail::on_no_card(&self.mail, &self.apart.inbox, within),
+            None => Vec::new(),
+        }
     }
 
     fn put_the_selection_at(&mut self, row: Option<String>) {
@@ -857,8 +882,7 @@ impl InboxState {
     fn take_sessions(&mut self, message: SessionsMessage) {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
-                let said = snapshot.state.sessions.into_iter();
-                self.sessions = said.map(|it| (it.id.clone(), it)).collect();
+                self.sessions.state(snapshot.state.sessions);
                 self.agents_hold_until = None;
                 self.held_sessions = Some(Held {
                     run: snapshot.run,
@@ -873,7 +897,7 @@ impl InboxState {
                     held.revision = change.revision;
                     match change.change {
                         SessionListChange::SessionChanged { session } => {
-                            self.sessions.insert(session.id.clone(), *session);
+                            self.sessions.change(*session);
                         }
                         SessionListChange::SessionRemoved { id } => {
                             self.sessions.remove(&id);
@@ -890,10 +914,9 @@ impl InboxState {
     /// names.
     fn drop_the_agents(&mut self) {
         self.agents_hold_until = None;
-        for session in self.sessions.values_mut() {
-            session.agent = None;
-        }
+        self.sessions.drop_the_agents();
         self.roll_ups = RollUps::default();
+        self.follow_the_roll_ups();
     }
 
     fn follow_the_roll_ups(&mut self) {

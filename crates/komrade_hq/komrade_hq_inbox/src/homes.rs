@@ -11,8 +11,9 @@ use komrade_hq_shell::{RowId, SessionName, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, Source, SourceStatus};
 
-use crate::arrange::{self, Attached, Sessions};
+use crate::arrange::{self, Attached};
 use crate::asked::GITHUB;
+use crate::sessions::Sessions;
 use crate::view::tile_session;
 
 /// How long after something left the inbox it is gone.
@@ -95,7 +96,7 @@ impl Homes {
             for (id, terminal) in row.sessions() {
                 named.entry(id).or_insert_with(|| Home {
                     row: RowId::new(&row.id),
-                    name: tile_session(row, id, terminal, said.get(id)).name,
+                    name: tile_session(row, id, terminal, Some(said)).name,
                     missing_since: None,
                 });
             }
@@ -114,7 +115,7 @@ impl Homes {
                 *home = there;
                 true
             }
-            None if is_said && !said.contains_key(id) => false,
+            None if is_said && said.get(id).is_none() => false,
             None => {
                 let since = *home.missing_since.get_or_insert(now);
                 !settling.is_gone(since, now)

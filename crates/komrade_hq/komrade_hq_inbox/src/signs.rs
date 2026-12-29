@@ -1,20 +1,21 @@
-//! What the agent of a session does, as its sign, and which workspace needs me most.
+//! What a session asks of me, as its sign, and which workspace needs me most.
 //!
 //! The daemon says what an agent does and whether I looked at it. Nothing of that is worked out or kept here.
 
 use std::collections::BTreeMap;
 
 use komrade_review_api::{Inbox, Row};
-use komrade_sessions_api::{AgentState, BlockedOn, Session};
+use komrade_sessions_api::{AgentState, BlockedOn};
 
-use crate::arrange::{self, Sessions};
+use crate::arrange::{self, Attached};
+use crate::sessions::{AgentsAre, Sessions};
 
 /// The sign of a session, or of a workspace: the one of its sessions that needs me most. That one is the least.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sign {
     /// Its agent cannot go on without me: it needs a permission or a login, or does not say what.
     Blocked,
-    /// Its agent asked me a question.
+    /// Its agent asked me a question, or a message of it waits for me.
     Waits,
     /// The turn of its agent failed, and I did not look since.
     Failed,
@@ -58,16 +59,18 @@ impl Sign {
     }
 }
 
-/// The sign of several `sessions`: that of the one that needs me most.
-pub(crate) fn sign_of<'a>(sessions: impl Iterator<Item = &'a Session>) -> Option<Sign> {
-    let agents = sessions.filter_map(|session| session.agent);
-    agents.filter_map(|agent| Sign::of(agent.status)).min()
+/// The sign of `row` alone: that of the one of its sessions that needs me most.
+pub(crate) fn sign_of(row: &Row, sessions: &Sessions, agents: AgentsAre) -> Option<Sign> {
+    row.sessions()
+        .filter_map(|(id, _)| sessions.sign(id, agents))
+        .min()
 }
 
 /// The sign of `item`, with every row under it.
 fn sign_of_item(item: &Row, sessions: &Sessions) -> Option<Sign> {
     let rows = arrange::with_rows_under(item).into_iter();
-    sign_of(rows.flat_map(|row| arrange::sessions_of(row, sessions)))
+    rows.filter_map(|row| sign_of(row, sessions, AgentsAre::Known))
+        .min()
 }
 
 /// Whether a session of `item`, or of a row under it, cannot go on without me, or failed and I did not look since.

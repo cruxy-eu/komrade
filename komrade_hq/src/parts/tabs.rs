@@ -8,6 +8,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
+use komrade_hq_inbox::AgentView;
 use komrade_hq_shell::{
     Area, Loading, MenuAt, NewSession, PaneView, ShellCommand, TABS_HEIGHT, Tab, TabCommand,
     TabView, TabsView,
@@ -15,7 +16,6 @@ use komrade_hq_shell::{
 use komrade_hq_theme::bits::{HEAD_HEIGHT, icon_button, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SessionId;
-use komrade_sessions_client::Agent;
 
 use super::agent::{agent_icon, says};
 use super::drag::Hand;
@@ -50,8 +50,8 @@ pub(crate) struct Beside {
     pub session_menu: Option<AnyElement>,
 }
 
-/// What the agent of each session does. One with no agent is not here.
-pub(crate) type Agents = BTreeMap<SessionId, Agent>;
+/// The agent of each session, and what it asks of me. A session with neither is not here.
+pub(crate) type Agents = BTreeMap<SessionId, AgentView>;
 
 /// The tabs of one pane.
 #[derive(Clone, Copy)]
@@ -151,7 +151,7 @@ fn session_in_front<'a>(pane: &PaneView<'a>) -> Option<(&'a SessionId, &'a str)>
 }
 
 /// The agent of the session that `tab` shows, when it has one.
-pub(super) fn agent_of(tab: &Tab, agents: &Agents) -> Option<Agent> {
+pub(super) fn agent_of(tab: &Tab, agents: &Agents) -> Option<AgentView> {
     match tab {
         Tab::Session(session) => agents.get(session).copied(),
         Tab::Changes => None,
@@ -170,7 +170,7 @@ struct Place {
 fn tab(
     place: Place,
     shown: TabView<'_>,
-    agent: Option<Agent>,
+    agent: Option<AgentView>,
     hand: &Rc<Hand>,
     theme: &Theme,
     run: &OnShell,

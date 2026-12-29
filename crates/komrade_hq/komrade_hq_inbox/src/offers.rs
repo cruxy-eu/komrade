@@ -137,8 +137,8 @@ fn sessions_of(
     let row = tile.row;
     row.sessions().map(move |(id, terminal)| {
         let said = listing.said_sessions.and_then(|said| said.get(id));
-        let session = view::tile_session(row, id, terminal, said);
-        let stands = said.and_then(|it| words::stands(it.agent, it.state));
+        let session = view::tile_session(row, id, terminal, listing.said_sessions);
+        let stands = session.stands.and_then(|it| it.says);
         let about = [group.title.clone(), session.about];
         Offer {
             id: format!("{}#session:{id}", row.id),

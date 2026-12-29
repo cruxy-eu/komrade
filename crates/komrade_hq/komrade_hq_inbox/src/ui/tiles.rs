@@ -17,7 +17,8 @@ use komrade_hq_theme::bits::{kbd, letter_mark, turning};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::list::{ROW_HEIGHT, checks_icon, last_line, row_icon};
-use super::{Around, Run};
+use super::{Around, Run, mail};
+use crate::mail::MailCard;
 use crate::signs::Sign;
 use crate::state::InboxCommand;
 use crate::tiles::Under;
@@ -44,11 +45,11 @@ const UNDER_LINE: f32 = 7.;
 const BETWEEN: f32 = 4.;
 
 /// What is around the lines of a tile: its border and its padding, on one side.
-const AROUND: f32 = 8.;
+pub(super) const AROUND: f32 = 8.;
 
 /// The height of a line of a tile, and the room between two.
-const LINE: f32 = 19.;
-const BETWEEN_LINES: f32 = 3.;
+pub(super) const LINE: f32 = 19.;
+pub(super) const BETWEEN_LINES: f32 = 3.;
 
 /// At least this much of the list is drawn, whatever is in sight: before the first frame nobody knows how high the
 /// list is, and no window is much higher.
@@ -64,6 +65,7 @@ struct Slot<'a> {
 
 #[derive(Clone, Copy)]
 enum What<'a> {
+    Mail(&'a MailCard),
     Heading(&'a HeadingView),
     Tile(&'a TileView),
     NotAdopted(&'a str, &'a NotAdoptedView),
@@ -74,6 +76,7 @@ impl What<'_> {
     fn height(self) -> f32 {
         match self {
             Self::Heading(_) | Self::NotAdopted(..) => HEADING_HEIGHT,
+            Self::Mail(_) => mail::HEIGHT,
             Self::Tile(tile) => height_of(tile),
             Self::LeftOut(_) => ROW_HEIGHT,
         }
@@ -82,14 +85,14 @@ impl What<'_> {
     /// The room between `before` and this.
     fn room_after(self, before: Option<Self>) -> f32 {
         match (before, self) {
-            (None, Self::Tile(_)) => ROOM,
+            (None, Self::Tile(_) | Self::Mail(_)) => ROOM,
             (None, _) => 0.,
             (Some(Self::Heading(_)), Self::Heading(_)) => ABOVE_A_HEADING + BELOW_A_HEADING,
             (Some(Self::Heading(_)), _) => BELOW_A_HEADING,
             // The room under the last tile adds up with the one over the heading.
-            (Some(Self::Tile(_)), Self::Heading(_)) => BETWEEN + ABOVE_A_HEADING,
+            (Some(Self::Tile(_) | Self::Mail(_)), Self::Heading(_)) => BETWEEN + ABOVE_A_HEADING,
             (Some(_), Self::Heading(_) | Self::LeftOut(_)) => ABOVE_A_HEADING,
-            (Some(_), Self::Tile(_) | Self::NotAdopted(..)) => BETWEEN,
+            (Some(_), Self::Tile(_) | Self::Mail(_) | Self::NotAdopted(..)) => BETWEEN,
         }
     }
 }
@@ -120,7 +123,8 @@ fn slots(inbox: &InboxView) -> Vec<Slot<'_>> {
     let left_out = inbox.left_out.map(What::LeftOut);
     let mut top = 0.;
     let mut before = None;
-    groups
+    let mail = inbox.mail.iter().map(What::Mail);
+    mail.chain(groups)
         .chain(left_out)
         .map(|what| {
             let slot = Slot {
@@ -153,9 +157,19 @@ fn in_sight<'a>(slots: &'a [Slot<'a>], from: f32, to: f32) -> &'a [Slot<'a>] {
 /// Scrolls `scroll` as little as it takes to have the line in sight that the keys are at: a heading, or the selected
 /// tile.
 pub(super) fn show_the_selected(scroll: &ScrollHandle, inbox: &InboxView) {
-    if let Some(slot) = slot_of_the_keys(&slots(inbox)) {
-        bring_in_sight(scroll, slot);
+    let slots = slots(inbox);
+    if let Some(slot) = slot_of_the_keys(&slots) {
+        bring_in_sight(scroll, slot, over_the_groups(&slots));
     }
+}
+
+/// How high the card is that is over the first heading, with the room around it.
+fn over_the_groups(slots: &[Slot<'_>]) -> f32 {
+    let mut slots = slots.iter();
+    let is_over = slots.next().filter(|it| matches!(it.what, What::Mail(_)));
+    is_over
+        .and_then(|_| slots.next())
+        .map_or(0., |first| first.top + first.above)
 }
 
 /// The line that the keys are at.
@@ -167,7 +181,7 @@ fn slot_of_the_keys<'a, 'v>(slots: &'a [Slot<'v>]) -> Option<&'a Slot<'v>> {
         slots.iter().find(|slot| match slot.what {
             What::Tile(tile) => tile.selected,
             What::LeftOut(left_out) => left_out.selected,
-            What::Heading(_) | What::NotAdopted(..) => false,
+            What::Mail(_) | What::Heading(_) | What::NotAdopted(..) => false,
         })
     })
 }
@@ -285,7 +299,7 @@ fn keys_at(slots: &[Slot<'_>]) -> Option<KeysAt> {
             ))
         }
         What::LeftOut(_) => Some(KeysAt::LeftOut),
-        What::NotAdopted(..) => None,
+        What::Mail(_) | What::NotAdopted(..) => None,
     }
 }
 
@@ -308,14 +322,14 @@ pub(super) fn scroll_after(scroll: &ScrollHandle, before: &BeforeACommand, inbox
     }
 }
 
-fn bring_in_sight(scroll: &ScrollHandle, slot: &Slot<'_>) {
+fn bring_in_sight(scroll: &ScrollHandle, slot: &Slot<'_>, over_the_groups: f32) {
     let room = f32::from(scroll.bounds().size.height);
     if room <= 0. {
         return;
     }
     let offset = scroll.offset();
-    // The first tile of the list brings its heading with it.
-    let top = if slot.top <= HEADING_HEIGHT {
+    // The first tile of the list brings its heading with it, and the card over that.
+    let top = if slot.top <= over_the_groups + HEADING_HEIGHT {
         0.
     } else {
         slot.top
@@ -481,6 +495,10 @@ fn drawn(slot: &Slot<'_>, drawing: Drawing<'_>) -> AnyElement {
     let Drawing { theme, run, .. } = drawing;
     let whole = div().size_full().relative().pt(px(slot.above));
     match slot.what {
+        What::Mail(card) => whole
+            .px(px(ROOM))
+            .child(mail::card(card, theme))
+            .into_any_element(),
         What::Heading(heading) => whole
             .px(px(ROOM - AROUND_A_HEADING))
             .child(self::heading(heading, drawing.keys, theme, run))
@@ -771,7 +789,7 @@ fn slot_of(icon: Option<AnyElement>) -> Div {
 const TURN: Duration = Duration::from_millis(1400);
 
 /// The sign of a workspace.
-fn sign_icon(sign: Sign, theme: &Theme) -> AnyElement {
+pub(super) fn sign_icon(sign: Sign, theme: &Theme) -> AnyElement {
     match sign {
         Sign::Works => {
             let ring = Icon::Works.in_colour(theme.orange).size(px(11.));
@@ -805,7 +823,7 @@ fn sign_icon(sign: Sign, theme: &Theme) -> AnyElement {
 }
 
 /// One line of a tile, after its first column.
-fn line(icon: Option<AnyElement>, theme: &Theme) -> Div {
+pub(super) fn line(icon: Option<AnyElement>, theme: &Theme) -> Div {
     div()
         .h(px(LINE))
         .flex_none()

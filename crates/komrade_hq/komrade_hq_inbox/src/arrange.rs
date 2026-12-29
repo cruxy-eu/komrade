@@ -12,6 +12,7 @@ use komrade_kernel::{FolderName, ProjectName, SessionId};
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
 use komrade_sessions_api::Session;
 
+use crate::sessions::{AgentsAre, Sessions};
 use crate::signs::{self, RollUps};
 use crate::tiles;
 
@@ -94,9 +95,6 @@ pub struct DisplayOptions {
     pub unread_counts: UnreadCounts,
     pub show: Show,
 }
-
-/// The sessions of the daemon's machine, by their IDs.
-pub(crate) type Sessions = BTreeMap<SessionId, Session>;
 
 /// What a row has attached, by kind. A row may have none of them.
 pub(crate) trait Attached {
@@ -275,6 +273,15 @@ pub(crate) struct Listing<'a> {
     pub(crate) collapsed: &'a BTreeSet<HeadingId>,
     /// The moment the app was handed with its last input, which the age of an item is judged at.
     pub(crate) now: Timestamp,
+}
+
+impl Listing<'_> {
+    pub(crate) fn agents_are(&self) -> AgentsAre {
+        match self.said_sessions {
+            Some(_) => AgentsAre::Known,
+            None => AgentsAre::NotSaid,
+        }
+    }
 }
 
 /// An item that Display options and the words of a search keep.
