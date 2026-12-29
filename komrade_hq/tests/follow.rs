@@ -2432,7 +2432,17 @@ async fn messages_that_one_daemon_does_not_serve_are_asked_for_again_when_my_mai
     let changes = Publisher::new();
     let server = serve_my_mailbox(&socket, 1, &changes);
     let mut app = App::open(&socket);
-    app.until(|view| view.inbox.mail.is_some()).await;
+    // The inbox has a card for it only once review said its rows, and nothing serves those here.
+    let is_there = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if matches!(arrived.input, Input::Mail(_)) {
+                return;
+            }
+        }
+    };
+    let is_there = tokio::time::timeout(PATIENCE, is_there).await;
+    is_there.expect("my mailbox is followed");
     let safehouse: SafehouseId = "sh-7f3a9c-1".parse().unwrap();
     let scopes = [Scope::Safehouse { id: safehouse }];
     app.effects.run(Effect::FollowMessages {

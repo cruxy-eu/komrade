@@ -168,7 +168,11 @@ impl Screen {
     /// The position up to which the ends of the messages of `open` are on the screen, or above it, and those of the messages
     /// that are whole on it.
     fn shows(&mut self, open: &OpenView) -> Option<(Option<u64>, BTreeSet<u64>)> {
-        let opens_at = open.opens_at?;
+        let Some(opens_at) = open.opens_at else {
+            // The messages are read again from the first one, and the view makes its list anew.
+            self.opened = None;
+            return None;
+        };
         if self.opened != open.opened {
             self.opened = open.opened;
             self.goes_on_at = None;
@@ -201,8 +205,13 @@ impl Screen {
             let whole = positions[top..].iter().copied();
             return Some((positions.last().copied(), whole.collect()));
         };
+        let is_tall = |it: &&u64| self.tall.contains(it);
+        let from_the_end = positions.iter().rev().take(self.room);
+        let at_the_end = from_the_end.take_while(|it| !is_tall(it)).count();
+        // No list is scrolled further than to its end.
+        let top = top.min(positions.len().saturating_sub(at_the_end.max(1)));
         let below = positions.iter().skip(top).take(self.room);
-        let ends = below.take_while(|it| !self.tall.contains(it)).count();
+        let ends = below.take_while(|it| !is_tall(it)).count();
         let ends = match ends {
             0 => top,
             // The end is at the bottom when less than the screen is under the one at the top.
