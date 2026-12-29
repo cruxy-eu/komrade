@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, Utc};
+use komrade_agent_status::{AgentStatusChange, Conversation};
 use komrade_kernel::{SessionAddress, SessionId, SessionName, WorkspaceAddress};
 
-use crate::agent::{AgentStatusChange, Conversation};
 use crate::contracts::{
     EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, StartTerminal,
     StartTerminalError, StartedBy, TerminalWindow,

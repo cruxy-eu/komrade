@@ -1,0 +1,15 @@
+[package]
+name = "komrade_agent_status"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What the agent of a session does, from what is reported of it, sans-IO"
+
+[dependencies]
+chrono.workspace = true
+komrade_agents.workspace = true
+
+[package.metadata.komrade]
+group = "komrade_sessions"

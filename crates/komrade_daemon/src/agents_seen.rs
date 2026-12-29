@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use komrade_agent_status::{
+    AgentReport, AgentRun, AgentStanding, AgentStatusChange, Conversation, Moment,
+};
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
 use komrade_kernel::{SessionAddress, SessionId};
 use komrade_machine::agent_files::{self, AgentFiles};
 use komrade_machine::{Client, Context};
-use komrade_session::{
-    AgentIs, AgentReport, AgentRun, AgentStanding, AgentStatusChange, Conversation, Moment,
-    Session, SessionStoreError, TerminalState,
-};
+use komrade_session::{AgentIs, Session, SessionStoreError, TerminalState};
 use komrade_sessions_api as api;
 use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
 
@@ -226,11 +226,11 @@ impl AgentsSeen {
         let run = AgentRun::new(asked.run.as_str());
         let helper = asked.helper.as_deref();
         match standing.waits_since(&run, asked.process, helper, asked.order) {
-            komrade_session::WaitsSince::Waits => WaitsSince::Waits,
-            komrade_session::WaitsSince::WentOn => WaitsSince::WentOn,
-            komrade_session::WaitsSince::Interrupted => WaitsSince::Interrupted,
-            komrade_session::WaitsSince::Gone => WaitsSince::Gone,
-            komrade_session::WaitsSince::NotKnown => WaitsSince::NotKnown,
+            komrade_agent_status::WaitsSince::Waits => WaitsSince::Waits,
+            komrade_agent_status::WaitsSince::WentOn => WaitsSince::WentOn,
+            komrade_agent_status::WaitsSince::Interrupted => WaitsSince::Interrupted,
+            komrade_agent_status::WaitsSince::Gone => WaitsSince::Gone,
+            komrade_agent_status::WaitsSince::NotKnown => WaitsSince::NotKnown,
         }
     }
 

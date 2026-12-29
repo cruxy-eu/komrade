@@ -69,6 +69,7 @@ axum = "0.8"
 tower-http = { version = "0.7", features = ["trace"] }
 turso = "0.6.1"
 komrade-agent = { path = "crates/komrade-agent" }
+komrade_agent_status = { path = "crates/komrade_sessions/komrade_agent_status" }
 komrade_agents = { path = "crates/komrade_agents" }
 komrade-api-server = { path = "crates/komrade-api-server" }
 komrade-api-spec = { path = "crates/komrade-api-spec" }

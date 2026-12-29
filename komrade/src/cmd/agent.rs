@@ -21,13 +21,14 @@ use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
 use clap::{Args, ValueEnum};
+use komrade_agent_status::{AgentReport, AgentRun};
 use komrade_agents::environment::{ADDRESS, RUN, SESSION, TOKEN};
 use komrade_agents::{AgentCli, AgentEvent, ConversationId};
 use komrade_control_client::SendError;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
-use komrade_session::{AgentReport, AgentRun, Seat};
+use komrade_session::Seat;
 use komrade_sessions_client::{
     AgentToStart, FirstMessage, ModelName, Place, Session, SessionId, SessionList, SessionName,
     SessionToken, StartSession, StartSessionError, StartSessionWithAgent, StartTicket,
