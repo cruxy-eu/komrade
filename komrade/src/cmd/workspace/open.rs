@@ -9,7 +9,7 @@ use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 use crate::cmd::CmdError;
 use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::open::show;
+use crate::cmd::session::open::show;
 use crate::cmd::workspace::{WorkspaceArg, named_in};
 
 /// Arguments for `komrade workspace open`.
@@ -75,7 +75,7 @@ mod tests {
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
-    use crate::cmd::workspace_list::tests::workspace;
+    use crate::cmd::workspace::list::tests::workspace;
 
     fn session(id: &str, workspace: &str, state: TerminalState, minute: u32) -> Session {
         let workspace = workspace.parse().unwrap();

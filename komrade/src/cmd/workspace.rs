@@ -2,6 +2,12 @@
 //!
 //! It asks the local daemon, through the feature `workspaces` of its control plane.
 
+pub(super) mod end;
+pub(super) mod list;
+pub(super) mod open;
+mod show;
+pub(super) mod start;
+
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -13,12 +19,17 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::end_workspace::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
 use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::here;
-use crate::cmd::workspace_list::{Named, line, named, repository_named, workspaces_of};
+use crate::cmd::session::named::here;
+use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::cmd::workspace::list::{Named, line, named, repository_named, workspaces_of};
 use crate::prompt::{self, Agree};
+
+pub use list::{WorkspaceListArgs, workspace_list};
+pub use open::{WorkspaceOpenArgs, workspace_open};
+pub use show::{WorkspaceShowArgs, workspace_show};
+pub use start::{WorkspaceStartArgs, workspace_start};
 
 /// Arguments for `komrade workspace adopt`.
 #[derive(Args)]
@@ -431,7 +442,7 @@ mod tests {
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon};
-    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+    use crate::cmd::workspace::list::tests::{tree_of, workspace};
 
     #[test]
     fn a_directory_in_a_worktree_is_the_nearest_worktree_around_it() {

@@ -1,5 +1,13 @@
 //! `komrade session end`, `rename` and `read`: one operation each, on a session that I name.
 
+pub(super) mod end_with_worktree;
+mod list;
+pub mod named;
+pub(super) mod open;
+mod prune;
+mod rm;
+mod start;
+
 use std::path::Path;
 
 use clap::Args;
@@ -12,8 +20,14 @@ use komrade_sessions_client::{
 use crate::cmd::CmdError;
 use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::{Named, address, here, named};
+use crate::cmd::session::named::{Named, address, here, named};
 use crate::prompt::{self, Agree};
+
+pub use list::{ListArgs, list};
+pub use open::{OpenArgs, open};
+pub use prune::{PruneArgs, prune};
+pub use rm::{RmArgs, rm};
+pub use start::{SessionStartArgs, session_start};
 
 /// Which session a command is about.
 #[derive(Args)]
@@ -205,7 +219,7 @@ mod tests {
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, empty_fleet, session_in};
-    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+    use crate::cmd::workspace::list::tests::{tree_of, workspace};
 
     fn daemon() -> ScriptedDaemon {
         let workspace = "kp/login".parse().unwrap();

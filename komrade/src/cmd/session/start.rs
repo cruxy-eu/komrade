@@ -2,14 +2,14 @@
 //! the directory I am in. With `--name`, a session of that name in a workspace, and no worktree is made.
 
 use crate::cmd::CmdError;
+use crate::cmd::agent::hook::AgentArgs;
 use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::here::name_of;
-use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::{here, short_id};
+use crate::cmd::session::named::{here, short_id};
+use crate::cmd::workspace::list::workspaces_of;
+use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
-use crate::cmd::workspace_list::workspaces_of;
-use crate::cmd::workspace_open::started_in;
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_session::Seat;
@@ -207,10 +207,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::cmd::hook::AgentCliArg;
+    use crate::cmd::agent::hook::AgentCliArg;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in};
-    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+    use crate::cmd::workspace::list::tests::{tree_of, workspace};
 
     #[tokio::test]
     async fn an_older_daemon_starts_no_session_where_a_worktree_was_asked_for() {

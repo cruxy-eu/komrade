@@ -8,8 +8,8 @@ use komrade_workspaces_client::{Repository, Workspace, WorkspaceRepository};
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
+use crate::cmd::workspace::list::{state, unfinished};
 use crate::cmd::workspace::{WorkspaceArg, named_in};
-use crate::cmd::workspace_list::{state, unfinished};
 
 /// Arguments for `komrade workspace show`.
 #[derive(Args)]
@@ -201,7 +201,7 @@ mod tests {
 
     use super::*;
     use crate::cmd::scripted_daemon::session_in;
-    use crate::cmd::workspace_list::tests::workspace;
+    use crate::cmd::workspace::list::tests::workspace;
 
     const WIDGETS: &str = "github.com/acme/widgets";
 

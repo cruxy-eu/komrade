@@ -9,7 +9,7 @@ use komrade_sessions_client::{
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::stop_ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
+use crate::cmd::stop::ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
 
 /// What to do when the worktree holds work that would be lost.
 #[derive(Debug, Clone, PartialEq, Eq)]

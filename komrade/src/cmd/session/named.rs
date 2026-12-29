@@ -8,8 +8,8 @@ use komrade_sessions_client::{Place, Session};
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
-use crate::cmd::workspace_list;
-use crate::cmd::workspace_start::project_around;
+use crate::cmd::workspace;
+use crate::cmd::workspace::start::project_around;
 
 /// How many sessions a refusal lists.
 const LISTED: usize = 5;
@@ -90,8 +90,8 @@ async fn in_workspace_around(
     name: &str,
     here: &Path,
 ) -> Result<String, CmdError> {
-    let (workspace_list::Named::Exactly(workspace) | workspace_list::Named::Loosely(workspace)) =
-        workspace_list::named(&daemon.tree().await?, ".", here)?;
+    let (workspace::list::Named::Exactly(workspace) | workspace::list::Named::Loosely(workspace)) =
+        workspace::list::named(&daemon.tree().await?, ".", here)?;
     Ok(format!("{name}@{workspace}"))
 }
 

@@ -5,6 +5,7 @@
 
 mod carry_out;
 mod follow;
+mod lobby;
 mod recent;
 mod screen;
 
@@ -25,9 +26,11 @@ use crate::cmd::CmdError;
 use crate::cmd::global::GlobalArgs;
 use crate::cmd::here::name_of;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::open::attach;
+use crate::cmd::session::open::attach;
 use recent::RecentlyOpened;
 use screen::Screen;
+
+pub use lobby::lobby;
 
 #[derive(Args, Clone)]
 pub struct PickArgs {

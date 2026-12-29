@@ -15,7 +15,7 @@ use komrade_sessions_client::{AgentToStart, FirstMessage, ModelName, SessionId};
 
 use crate::cmd::CmdError;
 use crate::cmd::agent::refuse_a_command;
-use crate::cmd::agent_report::{Reports, cli_as_told};
+use crate::cmd::agent::report::{Reports, cli_as_told};
 use crate::cmd::local_daemon::daemon_socket;
 
 /// How long a hook may take, with what it is told read. Claude Code waits for the one at an interrupt, and holds one

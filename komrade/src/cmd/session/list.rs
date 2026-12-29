@@ -1,8 +1,8 @@
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::here;
+use crate::cmd::session::named::here;
+use crate::cmd::workspace::list::{Named, named};
 use crate::cmd::workspace::workspace_at;
-use crate::cmd::workspace_list::{Named, named};
 use crate::fmt::output::OutputFormat;
 use crate::fmt::session::{Checks, Listed, Names};
 use clap::Args;
@@ -85,7 +85,7 @@ mod tests {
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in};
-    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+    use crate::cmd::workspace::list::tests::{tree_of, workspace};
 
     #[tokio::test]
     async fn the_sessions_of_a_workspace_are_those_that_live_in_it() {

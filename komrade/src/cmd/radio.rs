@@ -34,8 +34,8 @@ use crate::cmd::CmdError;
 use crate::cmd::asking::{Asks, as_who_asks, not_reached_by_an_agent};
 use crate::cmd::live::TextOrJson;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::here;
-use crate::cmd::workspace_list::{Named, named};
+use crate::cmd::session::named::here;
+use crate::cmd::workspace::list::{Named, named};
 use crate::fmt::table::Table;
 
 /// How much text one `check` prints. Claude Code keeps about 30,000 characters of what a command prints.

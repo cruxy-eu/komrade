@@ -1,4 +1,4 @@
-use crate::cmd::sessions::short_id;
+use crate::cmd::session::named::short_id;
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
 use komrade_sessions_client::{Agent, AgentState, BlockedOn, Session, TerminalState};

@@ -35,7 +35,7 @@ use tokio::net::UnixListener;
 
 use crate::cmd::local_daemon::tests::at;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::workspace_list::workspaces_of;
+use crate::cmd::workspace::list::workspaces_of;
 
 /// What the session of the daemon proves with who it is. No other token holds.
 pub const TOKEN_OF_THE_SESSION: &str = "a1b2c3d4.5f0c";

@@ -19,10 +19,10 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
+use crate::cmd::agent::hook::AgentArgs;
 use crate::cmd::agent::{not_started, start_session};
-use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::workspace_list::{Named, directories_of, line, named, workspaces_of};
+use crate::cmd::workspace::list::{Named, directories_of, line, named, workspaces_of};
 use crate::shell::quoted;
 
 /// Arguments for `komrade workspace start`.
@@ -588,10 +588,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::cmd::hook::AgentCliArg;
+    use crate::cmd::agent::hook::AgentCliArg;
     use crate::cmd::local_daemon::tests::{at, soon};
     use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, Terminals, empty_fleet};
-    use crate::cmd::workspace_list::tests::{tree_of, workspace};
+    use crate::cmd::workspace::list::tests::{tree_of, workspace};
 
     const GIZMOS: &str = "github.com/acme/gizmos";
     const WIDGETS: &str = "github.com/acme/widgets";

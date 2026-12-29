@@ -1,6 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::{dir_name, short_id};
+use crate::cmd::session::named::{dir_name, short_id};
 use crate::fmt::table::Table;
 use clap::Args;
 use komrade_machine::prelude::*;

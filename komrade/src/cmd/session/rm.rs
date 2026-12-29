@@ -1,8 +1,8 @@
 use crate::cmd::CmdError;
-use crate::cmd::end_session::{Outcome, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::sessions::{dir_name, find, short_id};
+use crate::cmd::session::end_with_worktree::{Outcome, WhenWorkIsLost, end_with_worktree};
+use crate::cmd::session::named::{dir_name, find, short_id};
 use crate::prompt;
 use clap::Args;
 use komrade_machine::prelude::*;
