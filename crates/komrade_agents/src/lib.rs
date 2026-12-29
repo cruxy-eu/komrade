@@ -11,6 +11,7 @@
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
+//! | [`Dialog`] | What an agent asks me in a dialog of its CLI. [`AgentCli::read_dialog`] reads it, and [`AgentCli::dialog_answer`] is what the hook prints that answers it. |
 //! | [`environment`] | The variables that komrade gives an agent, and those by which a command knows that an agent runs it. |
 //!
 //! It starts no process and writes no file.
@@ -18,7 +19,8 @@
 //! # What it reads
 //!
 //! A hook is told my prompt, what a tool is called with and what the agent said. Of all that, an [`AgentEvent`] holds
-//! nothing: it says which state follows, and which helper of the agent it is about.
+//! nothing: it says which state follows, and which helper of the agent it is about. A [`DialogHook`] alone holds text of the
+//! agent, that of the dialog in which it asks me something, and no `Debug` says it.
 //!
 //! ```
 //! use komrade_agents::{AgentCli, AgentEvent, AgentState, Speaker};
@@ -32,6 +34,7 @@
 mod claude;
 mod conversation;
 mod delivery;
+mod dialog;
 pub mod environment;
 mod first_message;
 mod harmless;
@@ -43,6 +46,10 @@ use std::path::Path;
 pub use conversation::{ConversationId, ConversationIdError};
 pub use delivery::{
     HandedOverText, MailHandedOver, MessageThatWaits, RestOfMail, UnreadMail, unread_text,
+};
+pub use dialog::{
+    Dialog, DialogAnswer, DialogChoice, DialogDoes, DialogEnd, DialogHook, DialogPicks,
+    DialogQuestion, DialogTakes, DialogText,
 };
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 pub use introduction::{SessionOfAgent, introduction_text};
@@ -335,6 +342,21 @@ impl AgentCli {
     pub fn hook_answer(self, moment: MailMoment, text: &str) -> Option<String> {
         match self {
             Self::Claude => claude::hook_answer(moment, text),
+        }
+    }
+
+    /// What a hook says of a dialog in which the agent asks me something. `None` for any other tool.
+    pub fn read_dialog(self, input: &str) -> Option<DialogHook> {
+        match self {
+            Self::Claude => claude::read_dialog(input),
+        }
+    }
+
+    /// What the hook at a dialog that waits prints to answer it. `None` when `given` has not one answer for each of its
+    /// questions: the dialog then goes on to wait.
+    pub fn dialog_answer(self, dialog: &Dialog, given: &[DialogAnswer]) -> Option<String> {
+        match self {
+            Self::Claude => claude::dialog_answer(dialog, given),
         }
     }
 
