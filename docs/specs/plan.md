@@ -1207,22 +1207,25 @@ Not there: an anchor, a draft, a line that is marked, and the right button on th
 It is built as these pull requests, in this order, and each leaves komrade working.
 What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
 
-1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one on another diff or on the lines of a file.
+1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one in the file at another head, or at its base for old lines.
+   The patch only says which side is which.
    Plain functions over text.
-2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, and the text for the agent.
+2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, `restore-comment`, and the text for the agent.
+   It asks `Clones` for the files that have threads, at each new head and its base, and decides nothing about a file until it is read.
    Also `ReviewStore`, in memory.
    `RequestId` moves from `komrade_walkie_talkie` to `komrade_kernel` here.
    `komrade_review` has a type of that name already, the number of what a client asks, which is called `Ticket` from then on, as in `komrade_session`.
 3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
-4. **Served**: the operations, the stamps in the live state of a change, the client, and seeded stamps in `komrade-dev`.
+4. **Served**: the operations, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
-   A selection keeps what it does today.
+   What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it, where it goes to the nearest ones today.
    `⌘Z` needs step 20, and joins when that is there.
 6. **The list and `⇧T`**: the button with the number, the list, sending, resolving, and the number in the tree.
    From here on stamps can be used, on a line and on selected code.
    The agent [answers by number in one text](domains/reviewing.md#answers-to-stamps), and a stamp stays Sent until it is resolved.
-7. **The ring**: the right button, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
+7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
 8. **An answer for each stamp**: `reply` with a result, `CommentsAnswered` with its route, what the skill says of it, and the answer under the code.
+   The log gains who wrote a comment and its result, with a migration.
    It waits for Tom's answer to [how an agent answers a stamp](open-questions.md#how-an-agent-answers-a-stamp).
 9. **Replies and suggestions** in threads.
 10. **`KeptDiff`** and its store.

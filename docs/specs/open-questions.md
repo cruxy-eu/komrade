@@ -166,17 +166,19 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | The letters `O`, `R`, `W` and `K`. He named the others, but for `P`. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | Prove it is taken with `P` alone, and has no way on the ring. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | The sentence that the agent reads for each stamp but Test. Prove it asks for evidence, and changes nothing. | [Stamps](domains/reviewing.md#stamps) |
-| A place has one stamp at most that was not sent. | [Stamps](domains/reviewing.md#stamps) |
+| A place has one stamp at most that was not sent, and my words stay when another one takes its place. | [Stamps](domains/reviewing.md#stamps) |
 | One word on Rename is the name I want. | [Stamps](domains/reviewing.md#stamps) |
 | Delete reads Put back when every line it is on was taken out. On old and new lines at once it is about those that are there now. | [Stamps](domains/reviewing.md#stamps) |
 | Delete resolves itself once its code is gone, and Keep with the stamps it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
 | A stamp on a name goes along to the new name. When its place is not clear, it is outdated and goes to no other word. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
-| The stamps go to the workspace, as one question, and code is shown short in it. | [Sending stamps](domains/reviewing.md#sending-stamps) |
+| `⇧T` sends what was not sent in the whole workspace, as one question to it for each change, and code is shown short in it. | [Sending stamps](domains/reviewing.md#sending-stamps) |
 | Keep by itself is not sent. | [Sending stamps](domains/reviewing.md#sending-stamps) |
-| When the letters are the stamps': with a marked line, a selection or the ring. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| When the letters are the stamps': with a marked line, a selection or the ring, and `V` only with the last two. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | How the marked line looks and what ends it. No key moves it, and a click on a stamp chooses that stamp. | [The marked line](domains/hq.md#the-marked-line) |
+| A selection ends when a push changes its lines, where it went to the nearest ones. | [Files](domains/hq.md#files) |
+| The right button on the selection is about that, and elsewhere it is a click first. | [The ring](domains/hq.md#the-ring) |
 | The selection or the mark stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
-| A stamp is on one file. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
+| A stamp is on one piece of one file, and not over several hunks. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | `U` and `⌫` resolve a stamp that was sent. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |

@@ -248,6 +248,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
   *Assumed*: on Rename, one word that can be a name is the name I want, and the agent reads "Call it: resync".
 - **Words without a stamp are a plain comment.**
 - *Assumed*: **a place has one stamp of mine at most that was not sent**, and another one takes its place.
+  My words stay with it.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
@@ -259,16 +260,17 @@ A stamp is in one of these states:
 | State | Means |
 |---|---|
 | Not sent | I can change it and take it off. |
-| On its way | It is [being sent](#sending-stamps), so it cannot be changed or taken off. That usually takes a moment. |
+| On its way | It is [being sent](#sending-stamps), so it does not change, go off or resolve itself. That usually takes a moment. |
 | Sent | The agent has it, so it does not change any more. |
 | Answered | The agent said that it is done, that it is not and why, or what I asked. |
 | Resolved | It is dealt with, and leaves the code. |
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when no answer came.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **Delete resolves itself** once none of the lines it is about is left, and Put back once the lines are there again.
+- *Assumed*: **Delete resolves itself** once nothing of its text is left in the file, and Put back once the change does not take its lines out any more.
+  One that was not sent yet goes, and is not sent.
   No other stamp does: a new name can be a bad one too.
-- *Assumed*: **Keep waits for no answer**, and is resolved once the stamps it was sent with are.
+- *Assumed*: **Keep waits for no answer**, and is resolved once all that it was sent with is.
 
 ### Where a thread sits
 
@@ -282,18 +284,25 @@ A thread is anchored to what I saw when I wrote it.
 | The columns, when it is on a part of a line | 9 to 12 |
 | The text of those lines, and of a few lines around them | `Err(RecvError::Lagged(_)) => {` … |
 
+The columns count code points from 1, and a tab is one.
+An unchanged line is on both sides, and its anchor names the new one.
+
 The code moves under a thread: an agent commits, amends or rebases.
-Review places each thread again on every new diff, from the anchor and that diff:
+Review places each thread again on every new head, in the whole file as that head has it, and in the file at the base for old lines.
+It reads both in [its own clone](changes.md#reviews-own-clone), and the patch only says which side is which.
 
 1. The lines stand where they stood, with the same text: the thread stays.
 2. The same lines stand elsewhere in the file: the thread moves with them.
    When they stand at several places, the lines around them decide, and then the nearest place.
 3. The file was renamed: the thread follows it.
-4. The lines are changed or gone: the thread is **outdated**.
+4. The lines are nowhere in the file any more: the thread is **outdated**.
    The overview lists it with the text it was written on, and the diff does not show it.
 
-A thread can be on any line of the file at that head, also on one that the diff does not have, because I can open [the whole file](changes.md#the-whole-of-one-file).
-When a diff does not have the lines, review reads the file at the new head in its own clone, and looks for them there by the same rules.
+- **A line that the diff does not have is not gone.**
+  Its thread is in the list, and on the code in [the whole file](changes.md#the-whole-of-one-file).
+- **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
+  Every thread in it stays as it was.
+- **A pull request shows what was pushed**, so its threads move once the agent pushed, and not when it commits.
 
 An outdated thread is how I see that something was done about a comment.
 It stays open until I resolve it, or until its [stamp](#stamps) does so itself.
@@ -305,6 +314,7 @@ The line that took its place is the one that stands between the same lines aroun
 1. What stands before the part and after it is the same: the thread is on what stands between them now.
    When the old text is in there once, it is on that alone.
    So a stamp on a name goes along to the new name.
+   When nothing stands between them, the part is gone and the thread is outdated.
 2. The old text is in the line as often as before: the thread is on the same one of them, counted from the left.
    When it is in there once, it is on that one.
 3. Otherwise the thread is outdated.
@@ -312,7 +322,7 @@ The line that took its place is the one that stands between the same lines aroun
 
 A thread that starts within one line and ends within another is placed as lines are, and is outdated when one of them changes.
 
-Placing a thread is a plain function over the anchor and a patch or the lines of a file, in the same crate as the diff.
+Placing a thread is a plain function over the anchor, the lines of the file and the patch, in the same crate as the diff.
 
 ### Handing a review to a session
 
@@ -333,14 +343,15 @@ That is the whole path from what I think to what the agent does, and no forge is
 
 ### Sending stamps
 
-I gather stamps, and `⇧T` sends all that were not sent, of the change I am at, in one message.
+I gather stamps, and `⇧T` sends all that were not sent.
 The comments of the draft that have no stamp go along.
 
+- *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
 - *Assumed*: **it is a [question](walkie-talkie.md#types)**, so it waits until it is answered.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
-  Columns are counted in characters from 1, as an editor does.
+  That line keeps the tabs of the code.
 - **It tells the agent to read all of it**, because a [check](walkie-talkie.md#limits) prints only the beginning of a long message.
 - *Assumed*: **code is shown short**: the first ten lines of a range, and 200 characters of a line, those around the part it is on.
   It says how much is left out.
@@ -351,7 +362,7 @@ The comments of the draft that have no stamp go along.
 2 stamps on komrade#104, at 4be1c07.
 Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
 Do what each stamp says, and change nothing else. Commit what you change.
-Answer each stamp by its number: done, not done and why, or what it asks.
+Answer in one reply, with each stamp by its number: done, not done and why, or what it asks.
 
 1. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
    | let data = self.feed.snapshot();
@@ -580,13 +591,14 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, what is on its way (the request, the text, the address and the comments), and when each was written. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, whether a thread is resolved, what is on its way (the request, the text, the address and the comments), and when each was written. |
 | **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
 
 - A log has one draft at most.
 - A finished review does not change: its text, its verdict and its comments stay as they were finished.
+  That a comment is sent, and that its thread is resolved, are no part of that.
 - Every comment belongs to one thread and to one review of this log.
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
@@ -595,6 +607,7 @@ Invariants:
 - One place has one stamp at most that was not sent.
 - One request is on its way at most, and it does not change until it ended.
 - A comment that is on its way or was sent does not change.
+- A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.
   A draft needs none: each anchor holds the text it was written on.
 

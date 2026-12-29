@@ -475,8 +475,9 @@ For reviews, in the second milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. | The thread it started, and the stamp that it took the place of, when there was one. | The change is not known. The lines or the columns are not in the file at that head. It has no stamp and no text. |
+| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it changes that one: the stamp is the new one, and my words stay when it brings none. | The thread, and the comment as it was before when there was one. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp and no text. |
 | `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. |
+| `restore-comment` | Puts back a comment that was deleted, as it was: with its number, its thread and its anchor. Undo sends it. | The thread. | The change is not known. Its number was never handed out, or is in use. Its place has another comment that was not sent. |
 | `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. | The thread. | The thread is not known. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. It reads, and changes nothing. | The text. | The change or the review is not known. |
@@ -498,7 +499,7 @@ What a forge says is kept, so the inbox shows it too.
 
 `add-comment` names a stamp as `delete`, `move`, `bad`, `overdone`, `rename`, `test`, `why`, `prove-it` or `keep`.
 Review adds the sentence, so a client sends none.
-The columns of a part of a line are counted in characters from 1.
+What columns count is in [where a thread sits](../domains/reviewing.md#where-a-thread-sits).
 
 Sending what was not sent is three steps of the client: `take-comments-to-send`, `send` of the Walkie Talkie with the request, the text and the address it was handed, and `end-sending`.
 The text of a request never changes, so a client that quit in between sends the same message again and not a second one.
@@ -652,6 +653,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
 | `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
+| `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
 
 - **Following a change is what makes review work on it.**
