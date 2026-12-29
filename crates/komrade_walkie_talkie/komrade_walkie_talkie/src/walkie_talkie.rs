@@ -619,7 +619,8 @@ impl WalkieTalkie {
         saved: Result<(), MailStoreError>,
         now: DateTime<Utc>,
     ) -> Step {
-        match (stage, saved) {
+        let mine = stage.mine();
+        let step = match (stage, saved) {
             (
                 Stage::KeepSent {
                     sent,
@@ -627,7 +628,6 @@ impl WalkieTalkie {
                     position,
                     filed,
                     by,
-                    mine,
                     ..
                 },
                 Ok(()),
@@ -635,14 +635,11 @@ impl WalkieTalkie {
                 if let Writer::Session { id } = by {
                     self.sends.entry(id).or_default().push_back(now);
                 }
-                let mut said = vec![
+                let said = vec![
                     Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
                     Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
                     Output::Filed { position, filed },
                 ];
-                if mine == Mine::Changed {
-                    said.push(Output::MyMailChanged);
-                }
                 Step::Done(Answer::Sent(Ok(sent)), said)
             }
             (
@@ -667,10 +664,7 @@ impl WalkieTalkie {
                         at: now,
                     })
                 });
-                let mut said: Vec<_> = events.collect();
-                if checking.by == Writer::Me {
-                    said.push(Output::MyMailChanged);
-                }
+                let said = events.collect();
                 Step::Done(Answer::Checked(Ok(checked)), said)
             }
             (
@@ -699,11 +693,29 @@ impl WalkieTalkie {
             (stage, Ok(())) => Step::done(stage.failed(&MailStoreError::Unavailable {
                 reason: "something was kept that nobody asked to keep".to_owned(),
             })),
+        };
+        match (step, mine) {
+            // Also when the save failed: it may have been kept all the same, and the next try then finds nothing to change.
+            (Step::Done(answer, mut said), Mine::Changed) => {
+                said.push(Output::MyMailChanged);
+                Step::Done(answer, said)
+            }
+            (step, _) => step,
         }
     }
 }
 
 impl Stage {
+    /// Whether what it has kept changes what my mail is.
+    fn mine(&self) -> Mine {
+        match self {
+            Self::KeepSent { mine, .. } => *mine,
+            Self::KeepRead { checking, .. } if checking.by == Writer::Me => Mine::Changed,
+            Self::KeepMarked { .. } => Mine::Changed,
+            _ => Mine::Untouched,
+        }
+    }
+
     /// What is answered when the mail cannot be read or kept.
     fn failed(self, error: &MailStoreError) -> Answer {
         let reason = error.to_string();
