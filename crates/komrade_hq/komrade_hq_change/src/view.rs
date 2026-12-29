@@ -12,7 +12,6 @@ use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 use crate::all_files::{AllFiles, row_at};
 use crate::files::{ListedFile, UnseenLines};
 use crate::options::ChangeOptions;
-use crate::ring::Ring;
 use crate::selection::{self, CodePoint, Selection, SharedLine, Side};
 use crate::stamps::StampView;
 use crate::tree::TreeView;
@@ -182,8 +181,6 @@ pub struct FilesView {
     pub stamps: Arc<[StampView]>,
     /// The field for my own words, while I write some.
     pub words: Option<WordsField>,
-    /// The ring of the stamps, from the press that opens it on.
-    pub ring: Option<Ring>,
     /// What I did last somewhere in the code.
     pub acted: Option<Acted>,
 }

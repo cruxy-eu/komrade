@@ -2593,7 +2593,7 @@ mod tests {
             right_button(&mut cx, at, by, LetGo::Now);
             assert!(cx.debug_bounds("ring").is_none());
             assert_eq!(stamps_on(&hq, 5, &mut cx), [letter]);
-            assert_eq!(files_in(&hq, &mut cx).ring, None);
+            assert_eq!(stamps_in(&hq, &mut cx).ring, None);
             the_ring_is_drawn(&mut cx);
             assert!(cx.debug_bounds("ring").is_none(), "also not later");
         }
@@ -2621,6 +2621,7 @@ mod tests {
             .debug_bounds("in-the-row:P")
             .expect("the row is under it");
         assert_eq!(row.center().y, at.y + px(133.));
+        assert!(cx.debug_bounds("ring-circle").is_some());
         assert!(cx.debug_bounds("ring-word").is_none());
 
         cx.simulate_mouse_move(at + point(px(50.), px(0.)), right, no_keys);
@@ -2636,7 +2637,11 @@ mod tests {
         let before = files_in(&hq, &mut cx).stamps;
         cx.simulate_mouse_up(at, right, no_keys);
         let files = files_in(&hq, &mut cx);
-        assert_eq!((files.ring, files.stamps), (None, before), "nothing is set");
+        assert_eq!(
+            (stamps_in(&hq, &mut cx).ring, files.stamps),
+            (None, before),
+            "nothing is set"
+        );
         assert!(files.selection.is_some(), "the line stays marked");
     }
 
@@ -2666,7 +2671,7 @@ mod tests {
         let another = cx.debug_bounds("numbers:2").expect("it is drawn");
         click(&mut cx, another.center(), 1);
         let files = files_in(&hq, &mut cx);
-        assert_eq!(files.ring, None);
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None);
         let marked = files.selection.map(|it| it.rows());
         assert_eq!(marked, Some(5..6), "the click marked nothing");
 
@@ -2677,13 +2682,16 @@ mod tests {
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
                 ..gpui::ScrollEvent::default()
             });
-            assert_eq!(files_in(&hq, &mut cx).ring.is_some(), stays, "{by}");
+            assert_eq!(stamps_in(&hq, &mut cx).ring.is_some(), stays, "{by}");
         }
 
         opens(&mut cx);
         cx.simulate_keystrokes("j");
         let files = files_in(&hq, &mut cx);
-        assert_eq!((files.ring, files.selection.is_some()), (None, true));
+        assert_eq!(
+            (stamps_in(&hq, &mut cx).ring, files.selection.is_some()),
+            (None, true)
+        );
         assert_eq!(cx.update(|_, cx| hq.read(cx).hq.focus()), Focus::Tab);
 
         opens(&mut cx);
@@ -2710,8 +2718,42 @@ mod tests {
             right_button(&mut cx, line.center(), (0., 0.), LetGo::Now);
             let files = files_in(&hq, &mut cx);
             assert_eq!(files.selection.is_some(), opens);
-            assert_eq!(files.ring.is_some(), opens);
+            assert_eq!(stamps_in(&hq, &mut cx).ring.is_some(), opens);
         }
+    }
+
+    #[gpui::test]
+    fn the_ring_closes_when_something_else_comes_to_the_front(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let line = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let opens = |cx: &mut VisualTestContext| {
+            right_button(cx, line.center(), (0., 0.), LetGo::Now);
+            assert!(stamps_in(&hq, cx).ring.is_some());
+        };
+        for command in [
+            ShellCommand::Open(Page::DISPLAY_OPTIONS),
+            ShellCommand::Show(Screen::WalkieTalkie),
+        ] {
+            opens(&mut cx);
+            // As the menu bar runs it, which no key of the ring is before.
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Shell(command.clone()), window, cx);
+                });
+            });
+            assert_eq!(stamps_in(&hq, &mut cx).ring, None, "{command:?}");
+            cx.simulate_keystrokes("escape");
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    let back = ShellCommand::Show(Screen::Workspace);
+                    hq.command(Command::Shell(back), window, cx);
+                });
+            });
+            cx.run_until_parked();
+        }
+        opens(&mut cx);
+        cx.deactivate_window();
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None, "the window is left");
     }
 
     #[gpui::test]
@@ -2729,6 +2771,10 @@ mod tests {
         the_ring_is_drawn(&mut cx);
         let ring = cx.debug_bounds("ring").expect("it is drawn");
         assert_ne!(ring.center().y, at.y);
+        assert!(
+            cx.debug_bounds("ring-circle").is_none(),
+            "it would lie on the band"
+        );
         let word = cx.debug_bounds("ring-word").expect("left is Delete");
         assert_eq!(word.right(), at.x - px(94.));
         cx.simulate_mouse_up(
@@ -2916,6 +2962,56 @@ mod tests {
         assert_eq!(selection.rows(), 17..18, "the second one of the file");
         let focus = cx.update(|_, cx| hq.read(cx).hq.focus());
         assert_eq!(focus, Focus::Tab);
+    }
+
+    #[gpui::test]
+    fn the_right_button_on_a_row_of_the_list_changes_its_stamp_and_leaves_the_list_open(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{ListRow, RowStands, words};
+
+        let (hq, mut cx) = with_the_list(cx);
+        let rows = |cx: &mut VisualTestContext| {
+            let list = stamps_in(&hq, cx).list.expect("the list is open");
+            let rows = list.rows.into_iter().filter_map(|row| match row {
+                ListRow::Stamp(row) => Some((row.number, words::kind(row.kind).0, row.stands)),
+                ListRow::Change(_) | ListRow::Resolved { .. } => None,
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let row = |cx: &mut VisualTestContext, number: u32| {
+            let name: &'static str = format!("stamp:{number}").leak();
+            cx.debug_bounds(name).expect("the row is drawn").center()
+        };
+        let before = rows(&mut cx);
+        let not_sent = before.iter().find(|it| it.2 == RowStands::NotSent);
+        let (number, ..) = *not_sent.expect("one was not sent");
+        let letter = |cx: &mut VisualTestContext| {
+            let rows = rows(cx);
+            rows.iter().find(|it| it.0 == number).expect("it stays").1
+        };
+
+        let at = row(&mut cx, number);
+        right_button(&mut cx, at, (0., 40.), LetGo::Now);
+        assert_eq!(letter(&mut cx), "B");
+        right_button(&mut cx, at, (0., 0.), LetGo::Now);
+        the_ring_is_drawn(&mut cx);
+        assert!(cx.debug_bounds("ring").is_some());
+        cx.simulate_keystrokes("m");
+        assert_eq!(letter(&mut cx), "M");
+        assert!(cx.debug_bounds("ring").is_none());
+        right_button(&mut cx, at, (0., 0.), LetGo::Now);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None);
+        assert_eq!(rows(&mut cx).len(), before.len(), "the list is there still");
+
+        let sent = before.iter().find(|it| it.2 == RowStands::Sent);
+        let sent = row(&mut cx, sent.expect("one was sent").0);
+        let now = rows(&mut cx);
+        right_button(&mut cx, sent, (0., 40.), LetGo::Now);
+        right_button(&mut cx, sent, (0., 0.), LetGo::Now);
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None);
+        assert_eq!(rows(&mut cx), now);
     }
 
     #[gpui::test]

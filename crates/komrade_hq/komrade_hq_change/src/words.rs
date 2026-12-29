@@ -348,6 +348,17 @@ pub fn in_the_row(it: InRow) -> (&'static str, &'static str) {
     }
 }
 
+/// What the window says when I press the right button on a stamp that the code does not have to its end.
+pub(crate) fn no_ring() -> Toast {
+    Toast {
+        about: ToastSubject::new("stamps"),
+        tone: ToastTone::Warning,
+        title: "The ring did not open".to_owned(),
+        reason: "The code here does not show all that this stamp is on. Show the whole file, or change the stamp in the list.".to_owned(),
+        button: None,
+    }
+}
+
 /// What the window says when I want to speak, until voice is built, and what I can do.
 pub const NO_VOICE: &str = "Voice is not there yet";
 pub const WRITE_THEM: &str = "C writes words of my own.";

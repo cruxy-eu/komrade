@@ -1398,12 +1398,17 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **It covers little of the code**: the middle is open, and the band covers about 15,500 square points.
   Its word and the row under it come on top of that.
 - *Assumed*: **`P`, `U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
+  What I point at there has its colour, as on the band.
   They are for a click or their key, and the word of one is there only while I point at it, between the ring and the row.
 - **Until [voice](#voice) is built, `V` is faint in the row**, and a click on it or its key says in a toast that voice is not there yet.
 - **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
-  The circle stays where I pressed, and the way counts from there, so left is still Delete.
+  The way still counts from where I pressed, so left is still Delete.
+  The circle stays there too, and is drawn only while it lies whole in the hole of the band.
   *Assumed*: there is always room for the widest word, so the ring does not move while I choose.
 - **The right button on the letter or the word of a stamp** is about what that stamp is on, as a click there.
+  When the code does not show all of that, no ring opens, and a toast says why.
+- **The ring closes when something else comes to the front**: the palette, another place or tab, or another window.
+  When the letting go of the button was lost, as another app came to the front, it closes too, and sets nothing.
 - **In a window that is behind another one the right button opens nothing**, and marks nothing.
 - **`--ring 600x300..660x300` draws the window with it into an image**: the button goes down at the first point and is held at the second.
   `--ring-left-open` lets go at the first point, and points at the second.
@@ -1449,7 +1454,10 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   When the diff does not have that code, the whole file opens.
 - *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.
 - *Assumed*: **the letters of the stamps do nothing in it**, but for `U`, which does what `⌫` does, and `C`.
-  The right button opens the ring on a row, and that changes its stamp.
+- **The right button opens [the ring](#the-ring) on a row**, and that changes its stamp.
+  A way or a letter of it does what it does on the code, to the stamp of that row alone, and the list stays open.
+  The ring closes when the row goes, or when its stamp is sent.
+- **A row that was sent, or is on its way, has no ring**, as its stamp does not change: `U` takes it off and "Open again" is on the row.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why.

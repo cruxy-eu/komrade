@@ -11,13 +11,13 @@ use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SessionId;
 
-use super::Run;
-use super::stamps::{asks, cut};
+use super::diff::Mouse;
+use super::stamps::{asks, colour_of, cut};
+use super::{Run, ring};
 use crate::list::{
     ListAt, ListCommand, ListRow, Picked, RowPlace, RowStands, StampList, StampRow, StampsView,
 };
-use crate::stamps::Asks;
-use crate::state::ChangeCommand;
+use crate::state::{ChangeCommand, RingOn};
 use crate::view::Fold;
 use crate::words;
 
@@ -80,6 +80,7 @@ pub(super) fn list(
     list: &StampList,
     field: &Entity<TextareaState>,
     scroll: &ScrollHandle,
+    mouse: &Rc<Mouse>,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -97,7 +98,16 @@ pub(super) fn list(
                 .into_any_element(),
             ListRow::Stamp(row) => {
                 let field = list.writes_in(row).then_some(field);
+                let opens = ring::opens(mouse, theme, run, {
+                    let (change, thread) = (row.change.clone(), row.thread);
+                    move |_| RingOn::Row {
+                        change: change.clone(),
+                        thread,
+                    }
+                });
                 stamp(row, is_here, field, theme, run)
+                    .on_mouse_down(MouseButton::Right, opens)
+                    .into_any_element()
             }
             ListRow::Resolved { count, fold } => resolved(*count, *fold, is_here, theme, run),
         }
@@ -136,6 +146,7 @@ pub(super) fn list(
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             closes(ChangeCommand::InTheList(ListCommand::Close), window, cx);
         })
+        .on_mouse_up(MouseButton::Right, ring::let_go(run))
         .flex()
         .flex_col()
         .items_end()
@@ -175,17 +186,12 @@ fn stamp(
     field: Option<&Entity<TextareaState>>,
     theme: &Theme,
     run: &Run,
-) -> AnyElement {
+) -> Stateful<Div> {
     let at = ListAt::Thread {
         change: row.change.clone(),
         thread: row.thread,
     };
-    let colour = match asks(row.kind) {
-        Asks::Change => theme.orange,
-        Asks::Answer => theme.blue,
-        Asks::Nothing => theme.green,
-        Asks::MyWords => theme.accent,
-    };
+    let colour = colour_of(asks(row.kind), theme);
     let (letter, word) = words::kind(row.kind);
     let quiet = match row.stands {
         RowStands::NotSent | RowStands::HoldsUp => 1.,
@@ -278,7 +284,7 @@ fn stamp(
                 .rounded(px(6.))
                 .border_1()
                 .border_color(theme.accent)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                 .child(Textarea::new(field).appearance(false).bordered(false)),
         ),
         None => row.words.as_ref().map(|words| {
@@ -292,7 +298,6 @@ fn stamp(
         .child(first)
         .child(place)
         .children(mine)
-        .into_any_element()
 }
 
 /// The line that what is resolved is under.
