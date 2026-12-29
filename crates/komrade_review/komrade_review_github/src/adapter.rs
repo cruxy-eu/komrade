@@ -1077,7 +1077,7 @@ mod tests {
         }
     }
 
-    /// GitHub that answers the question for the lists once it is told to.
+    /// GitHub that answers the question for the lists once it is told to, and knows at once that nothing has a number.
     struct Slow(Arc<Notify>);
 
     impl GitHubApi for Slow {
@@ -1098,7 +1098,10 @@ mod tests {
             _number: u64,
             _repositories: &[RepositoryName],
         ) -> Answer<Vec<NumberIn>> {
-            panic!("no number is asked for");
+            Answer {
+                found: Ok(Vec::new()),
+                spent: Spent::Nothing,
+            }
         }
 
         async fn titles(
@@ -1125,12 +1128,24 @@ mod tests {
 
         feed.work().await;
         feed.rest().await;
+        // The feed takes what it is told in order, so it rests once this is answered.
+        let number = ItemNumber::new(NUMBER).unwrap();
+        feed.items(number, Vec::new()).await.unwrap();
         answers.notify_one();
 
         let (question, because, _) = asked_next(&feed).await;
         assert_eq!(
             (question, because),
             (ForgeQuestion::PullRequests, AskedBecause::BeganToWork)
+        );
+
+        feed.ask_now().await;
+        answers.notify_one();
+        let (_, because, _) = asked_next(&feed).await;
+        assert_eq!(
+            because,
+            AskedBecause::ToldToAsk,
+            "what the first one brought was of no use any more"
         );
     }
 }

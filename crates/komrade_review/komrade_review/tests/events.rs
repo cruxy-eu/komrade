@@ -6,10 +6,11 @@ mod common;
 use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::Repository;
 use komrade_review::{
-    Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, Checks, CommitId,
-    FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input, KnownPullRequests, KnownSince, Looked,
-    Output, Points, PullRequestNews, PullRequestNumber, PullRequestSummary, RefreshError, Request,
-    RequestId, Review, ReviewConfig, ReviewEvent, SourceStatus, StatedBranch,
+    Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, ChangeMarks, Checks,
+    CommitId, FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input, KnownPullRequests,
+    KnownSince, Looked, Output, Points, PullRequestNews, PullRequestNumber, PullRequestSummary,
+    RefreshError, Request, RequestId, Review, ReviewConfig, ReviewEvent, SourceStatus,
+    StatedBranch,
 };
 
 /// The events among what review returned, in their order.
@@ -823,15 +824,19 @@ fn a_head_that_a_change_has_for_the_first_time_moved_from_none() {
 
 #[test]
 fn a_question_to_a_forge_is_handed_on_as_it_was_said_and_nothing_follows_from_it() {
+    const DAY: i64 = 24 * 60;
     let scene = Scene::new();
-    let widgets = scene.widgets();
+    let gone = scene.change(&scene.widgets(), "feature/gone");
+    let long_ago = scene.at(-DAY * (ReviewConfig::KEEP_MARKS_DAYS - 1));
+    let read_at = CommitId::new(HEAD).unwrap();
     let mut review = Review::new(Scene::config());
-    let deliver = || {
-        let one = scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH);
-        Input::Delivered(scene.delivery(vec![one]))
-    };
-    review.handle(Input::FollowersChanged { followers: 1 }, scene.at(0));
-    review.handle(deliver(), scene.at(0));
+    let marks = vec![ChangeMarks::new(
+        gone.clone(),
+        Some(read_at),
+        Some(long_ago),
+    )];
+    review.handle(Input::ChangeMarksLoaded { marks }, scene.at(0));
+    review.handle(scene.stated(0, Vec::new()), scene.at(0));
     let asked = ForgeAsked {
         host: Scene::host(),
         question: ForgeQuestion::PullRequests,
@@ -847,7 +852,17 @@ fn a_question_to_a_forge_is_handed_on_as_it_was_said_and_nothing_follows_from_it
         },
     };
 
-    let outputs = review.handle(Input::ForgeAsked(asked.clone()), scene.at(1));
+    let once_the_marks_are_too_old = scene.at(2 * DAY);
+    let outputs = review.handle(Input::ForgeAsked(asked.clone()), once_the_marks_are_too_old);
+    let next = review.handle(
+        Input::FollowersChanged { followers: 0 },
+        once_the_marks_are_too_old,
+    );
 
     assert_eq!(outputs, [Output::Emit(ReviewEvent::ForgeAsked(asked))]);
+    assert_eq!(
+        next,
+        [Output::RemoveChangeMarks(gone)],
+        "any other input lets go of them"
+    );
 }
