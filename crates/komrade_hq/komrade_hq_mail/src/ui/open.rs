@@ -509,14 +509,25 @@ impl Drawing {
             (false, true) => theme.accent.opacity(0.45),
             (false, false) => theme.line_2,
         };
-        let since = does_wait.then(|| {
-            let Around { now, zone, .. } = self.around;
-            let since = komrade_hq_shell::words::moment(message.sent_at, now, zone);
-            // Who asks has the first line for itself, also in a small window.
-            let says = waits(format!("waits for you since {since}"), theme);
-            div().mb(px(6.)).flex().child(says)
+        let when = match does_wait {
+            true => {
+                let Around { now, zone, .. } = self.around;
+                let since = komrade_hq_shell::words::moment(message.sent_at, now, zone);
+                waits(format!("waits for you since {since}"), theme)
+            }
+            false => self.time(message),
+        };
+        let first = head.map(|head| {
+            // In a small window that it waits goes to a line of its own, before a name is cut.
+            let says = self.head(message, head).flex_wrap().child(when);
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .mb(px(4.))
+                .child(says.flex_1().min_w_0())
+                .child(reply::begins(message, theme, &self.run))
         });
-        let begins = reply::begins(message, theme, &self.run);
         let of_box = div()
             .w_full()
             .rounded(px(8.))
@@ -525,8 +536,7 @@ impl Drawing {
             .bg(theme.panel)
             .px(px(12.))
             .py(px(9.))
-            .children(head.map(|it| self.head(message, it).child(div().flex_1()).child(begins)))
-            .children(since)
+            .children(first)
             .child(self.body(message));
         let around = div().max_w(px(READS_WELL));
         match does_wait {
@@ -575,7 +585,7 @@ impl Drawing {
             .relative()
             .max_w(px(READS_WELL))
             .children(mark)
-            .children(head.map(|it| self.head(message, it)))
+            .children(head.map(|it| self.head(message, it).child(self.time(message))))
             .children(head.and_then(|it| self.answers(it)))
             .child(self.body(message))
             .child(pointed_at)
@@ -602,6 +612,7 @@ impl Drawing {
         Some(says.child(words::answers(question)))
     }
 
+    /// Who wrote `message`, to whom and what it is, without when.
     fn head(&self, message: &Message, head: &Head) -> Div {
         let theme = &self.theme;
         let id = &message.id;
@@ -629,7 +640,6 @@ impl Drawing {
             .children(to)
             .children(head.kind.map(|it| kind(it, theme)))
             .children(over)
-            .child(self.time(message))
     }
 
     fn body(&self, message: &Message) -> Div {
