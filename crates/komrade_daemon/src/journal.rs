@@ -96,7 +96,7 @@ impl Entries {
                 let became = Kind::SessionStatusChanged {
                     from: agent_status(change.from),
                     to: agent_status(change.to),
-                    at: change.at,
+                    became_at: change.at,
                 };
                 Some(Happened {
                     // One in no workspace has no name to be called by, and the subject has its ID.
@@ -737,7 +737,7 @@ mod tests {
                     kind: Kind::SessionStatusChanged {
                         from: AgentStatus::Working,
                         to: status,
-                        at: at(),
+                        became_at: at(),
                     },
                 };
                 let event = FeatureEvent::Sessions(Box::new(event));

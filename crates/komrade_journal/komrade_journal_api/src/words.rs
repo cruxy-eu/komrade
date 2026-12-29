@@ -101,7 +101,7 @@ where
         Kind::SessionStarted => format!("{it} started{}", no_address(subject)),
         Kind::SessionEnded => format!("{it} ended{}", no_address(subject)),
         // What it was before is in the JSON alone. The words are those of a card in HQ.
-        Kind::SessionStatusChanged { to, at, .. } => {
+        Kind::SessionStatusChanged { to, became_at, .. } => {
             let became = match to {
                 AgentStatus::NoStatus => format!("the agent of {it} is gone"),
                 AgentStatus::Idle => format!("{it} is idle"),
@@ -118,7 +118,7 @@ where
             };
             format!(
                 "{became}, at {}",
-                at.with_timezone(zone).format("%Y-%m-%d %H:%M:%S")
+                became_at.with_timezone(zone).format("%Y-%m-%d %H:%M:%S")
             )
         }
         Kind::MessageSent { to, of } => {
@@ -363,8 +363,12 @@ mod tests {
 
     fn agent_became(to: AgentStatus) -> Kind {
         let from = AgentStatus::Working;
-        let at = at("13:59:12");
-        Kind::SessionStatusChanged { from, to, at }
+        let became_at = at("13:59:12");
+        Kind::SessionStatusChanged {
+            from,
+            to,
+            became_at,
+        }
     }
 
     fn at(time: &str) -> Timestamp {

@@ -1,5 +1,6 @@
 //! The JSON of the journal on the control plane, fixed.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use komrade_control_api::Feature;
@@ -57,6 +58,20 @@ fn kind_is_written_as(kind: Kind, mut json: Value) {
     is_written_as(&numbered(814, kind), &json);
 }
 
+/// The example of each kind. It does not compile while a kind has none, and fails when one is of another kind.
+macro_rules! each_kind {
+    ($($kind:pat => $example:expr,)+) => {{
+        let _has_an_example = |kind: &Kind| match kind {
+            $($kind => (),)+
+        };
+        [$({
+            let example = $example;
+            assert!(matches!(example, $kind), "{example:?}");
+            example
+        }),+]
+    }};
+}
+
 fn asked(question: ForgeQuestion, because: AskedBecause, outcome: AskOutcome) -> Kind {
     Kind::ForgeAsked {
         question,
@@ -69,6 +84,72 @@ fn asked(question: ForgeQuestion, because: AskedBecause, outcome: AskOutcome) ->
 #[test]
 fn the_feature_is_the_journal() {
     assert_eq!(Journal::NAME, "journal");
+}
+
+#[test]
+fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_entry() {
+    let to = || "tom".parse().expect("an address");
+    let entry = |kind| Entry {
+        actor: Some(Actor::Me),
+        subject: Some(Subject::Forge {
+            host: "github.com".parse().expect("a host"),
+        }),
+        ..numbered(814, kind)
+    };
+    let keys = |written: Value| -> BTreeSet<String> {
+        let written = written.as_object().expect("a map");
+        written
+            .keys()
+            .filter(|key| *key != "kind")
+            .cloned()
+            .collect()
+    };
+    // Serde refuses a kind with a key `kind` as it compiles. `unknown` has no key of its own.
+    let of_the_entry = keys(serde_json::to_value(entry(Kind::Unknown)).expect("written"));
+    assert_eq!(of_the_entry.len(), 4, "{of_the_entry:?}");
+
+    for kind in each_kind![
+        Kind::ForgeAsked { .. } => asked(
+            ForgeQuestion::PullRequests,
+            AskedBecause::ToldToAsk,
+            AskOutcome::Answered { points: None },
+        ),
+        Kind::ChangeAppeared => Kind::ChangeAppeared,
+        Kind::ChangeMoved { .. } => Kind::ChangeMoved {
+            head: Head::Local,
+            from: commit("a"),
+            to: commit("b"),
+        },
+        Kind::ChangeLeft => Kind::ChangeLeft,
+        Kind::PullRequestChanged { .. } => Kind::PullRequestChanged {
+            pull_request: item(13),
+            became: PullRequestBecame::Merged { head: commit("a"), at: at(LATER) },
+        },
+        Kind::WorkspacePlaced => Kind::WorkspacePlaced,
+        Kind::WorkspaceAdopted => Kind::WorkspaceAdopted,
+        Kind::WorkspaceArchived => Kind::WorkspaceArchived,
+        Kind::WorkspaceRemoved => Kind::WorkspaceRemoved,
+        Kind::WorkspaceWithdrawn => Kind::WorkspaceWithdrawn,
+        Kind::SessionStarted => Kind::SessionStarted,
+        Kind::SessionEnded => Kind::SessionEnded,
+        Kind::SessionStatusChanged { .. } => Kind::SessionStatusChanged {
+            from: AgentStatus::Working,
+            to: AgentStatus::Done,
+            became_at: at(LATER),
+        },
+        Kind::MessageSent { .. } => Kind::MessageSent { to: to(), of: MessageKind::Note },
+        Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
+        Kind::EventsMissed { .. } => Kind::EventsMissed { events: 3 },
+        Kind::Unknown => Kind::Unknown,
+    ] {
+        let of_the_kind = keys(serde_json::to_value(&kind).expect("written"));
+        let of_both: Vec<_> = of_the_kind.intersection(&of_the_entry).collect();
+        assert!(of_both.is_empty(), "{kind:?} has {of_both:?}");
+        let written = entry(kind);
+        let text = serde_json::to_string(&written).expect("written");
+        let read: Entry = serde_json::from_str(&text).expect("read");
+        assert_eq!(read, written);
+    }
 }
 
 #[test]
@@ -358,13 +439,13 @@ fn what_the_agent_of_a_session_became_says_what_it_was() {
         let changed = Kind::SessionStatusChanged {
             from: AgentStatus::Working,
             to: status,
-            at: AT.parse().unwrap(),
+            became_at: at(LATER),
         };
         let json = json!({
             "kind": "session-status-changed",
             "from": { "is": "working" },
             "to": json,
-            "at": AT,
+            "became_at": LATER,
         });
         kind_is_written_as(changed, json);
     }

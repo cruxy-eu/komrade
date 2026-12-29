@@ -123,7 +123,7 @@ pub enum Kind {
         to: AgentStatus,
         /// When, as the agent said it, which the daemon may hear later. Of one that went without a word it is when the
         /// daemon saw that.
-        at: Timestamp,
+        became_at: Timestamp,
     },
     MessageSent {
         to: Address,

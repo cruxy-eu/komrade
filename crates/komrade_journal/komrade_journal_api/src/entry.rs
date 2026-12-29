@@ -78,6 +78,10 @@ pub enum Subject {
 }
 
 /// What happened, with what there is to say of it.
+///
+/// `{ "kind": "session-status-changed", "from": { "is": "working" }, "to": { "is": "done" }, "became_at": "…" }`
+///
+/// Its keys stand next to those of its [`Entry`], so none has the name of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Kind {
@@ -112,7 +116,7 @@ pub enum Kind {
         to: AgentStatus,
         /// When, as the agent said it, which the daemon may hear later. Of one that went without a word it is when the
         /// daemon saw that.
-        at: Timestamp,
+        became_at: Timestamp,
     },
     MessageSent {
         to: Address,
