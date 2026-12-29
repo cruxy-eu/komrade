@@ -2306,7 +2306,8 @@ pub(crate) mod tests {
         });
         let ask = Ask {
             request: "request-1".to_owned(),
-            to: Fleet::default().me().to_string(),
+            to: Some(Fleet::default().me().to_string()),
+            instead_of: None,
             question: MailText::new("Which base?"),
             options: vec![],
             body: MailText::default(),

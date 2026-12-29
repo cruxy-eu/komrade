@@ -15,8 +15,8 @@ use komrade_walkie_talkie::{
     LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
     MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
     ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says,
-    Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Then,
-    Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    Scope, SendError, SendMessage, Sent, SettleQuestion, Settles, Sought, Speaks, Stands, Subject,
+    TakeDelivery, Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose, Why,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -126,6 +126,25 @@ pub fn replying(request: &str, to: u64, body: &str) -> ReplyToMessage {
         request: request_id(request),
         message: MessageReference::Id(message_id(to)),
         body: ReplyBody::new(body).unwrap(),
+    }
+}
+
+pub fn taking_back(request: &str, question: u64, because: Option<&str>) -> SettleQuestion {
+    SettleQuestion {
+        request: request_id(request),
+        question: MessageReference::Id(message_id(question)),
+        settles: Settles::TakesBack {
+            because: because.map(|it| Why::new(it).unwrap()),
+        },
+    }
+}
+
+pub fn went_on(request: &str, question: u64, with: &str) -> SettleQuestion {
+    SettleQuestion {
+        settles: Settles::WentOn {
+            with: Why::new(with).unwrap(),
+        },
+        ..taking_back(request, question, None)
     }
 }
 
@@ -298,6 +317,17 @@ impl Mail {
 
     pub async fn reply(&mut self, actor: Actor, reply: ReplyToMessage) -> Result<Sent, SendError> {
         match self.ask(actor, Request::Reply(Box::new(reply))).await {
+            Answer::Sent(sent) => sent,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn settle(
+        &mut self,
+        actor: Actor,
+        settle: SettleQuestion,
+    ) -> Result<Sent, SendError> {
+        match self.ask(actor, Request::Settle(Box::new(settle))).await {
             Answer::Sent(sent) => sent,
             other => panic!("another answer: {other:?}"),
         }

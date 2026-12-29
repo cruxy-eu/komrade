@@ -13,7 +13,7 @@ use komrade_walkie_talkie::{
     Advice, Among, Asks, Body, Choices, Comes, Entry, Handed, Holder, HoldsUp, InList,
     KeptSafehouse, Kind, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges, MailOf,
     MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Read, Reader,
-    RequestId, Scope, ScopePage, Since, Subject, Undoing, Wants, Why, Writer,
+    RequestId, Scope, ScopePage, Settled, Since, Subject, Undoing, Wants, Why, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -221,6 +221,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let first = Message {
         kind: Kind::Question {
             asks: Box::new(asks.expect("they go together")),
+            instead_of: None,
         },
         ..message(1, API, ME, None)
     };
@@ -233,14 +234,21 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
         },
         Kind::Question {
             asks: Box::default(),
+            instead_of: Some(message_id(1)),
         },
         Kind::Escalation,
+        Kind::Settled {
+            how: Settled::TakenBack,
+        },
+        Kind::Settled {
+            how: Settled::WentOn,
+        },
     ];
     let mut messages = vec![first];
     for (kind, of) in kinds.into_iter().zip(2..) {
         messages.push(Message {
             subject: match kind {
-                Kind::Answer { .. } => None,
+                Kind::Answer { .. } | Kind::Settled { .. } => None,
                 _ => Subject::new("Another subject").ok(),
             },
             kind,
@@ -261,7 +269,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let book = store.book().await.expect("the store has a book");
     let last = MailBook {
         mark: mark(),
-        last: number(5),
+        last: number(7),
     };
     assert_eq!(book, Some(last), "the book has the last number");
 }

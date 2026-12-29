@@ -7,7 +7,7 @@ use common::{
     project, replying, request_id, safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, Advice, AskQuestion, Asks, Body, Comes, Ended, FindAddressError, Holder, Kind,
+    Actor, Advice, AskQuestion, Asked, Asks, Body, Comes, Ended, FindAddressError, Holder, Kind,
     KnownWorkspaces, Lacking, MailConfig, MailStore, MessageReference, Only, Question, Reaches,
     ReadError, Reference, ReplyToMessage, Says, SendError, SendMessage, Stands, Wants, Why,
 };
@@ -455,10 +455,12 @@ async fn an_agent_asks_and_i_send_a_question() {
     let mut mail = Mail::new();
     let ask = |to: &str| AskQuestion {
         request: request_id("1"),
-        to: to.to_owned(),
+        asked: Asked::Somebody {
+            to: to.to_owned(),
+            within: None,
+        },
         question: Question::new("Which base?\nRelease or main?").unwrap(),
         asks: Box::new(choosing(["release", "main"])),
-        within: None,
     };
 
     let sent = mail.ask_question(agent(API), ask("claude@main")).await;
@@ -470,7 +472,8 @@ async fn an_agent_asks_and_i_send_a_question() {
     assert_eq!(sent.to.to_string(), MAIN);
     let kept = mail.store.message(&sent.id).await.unwrap().unwrap();
     let asks = Box::new(choosing(["release", "main"]));
-    assert_eq!(kept.kind, Kind::Question { asks });
+    let instead_of = None;
+    assert_eq!(kept.kind, Kind::Question { asks, instead_of });
     assert_eq!(kept.subject.unwrap().as_str(), "Which base?");
     assert_eq!(kept.body.as_str(), "Which base?\nRelease or main?");
     assert_eq!(mine, Err(SendError::NotASession));

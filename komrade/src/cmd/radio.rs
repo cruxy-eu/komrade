@@ -23,8 +23,9 @@ use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
     Address, Advice, Ask, Check, CheckError, Checked, Field, ListSafehouses, ListedSafehouse,
     ListedSafehouses, MailReference, MailText, Message, MessageReference, MessagesOf, Only, Opener,
-    Reaches, Read, Reply, SafehouseId, Send, SendError, SendKind, Sent, Then, Timestamp, Undoing,
-    WaitForMail, Waited, WaitsForMain, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Reaches, Read, Reply, SafehouseId, Send, SendError, SendKind, Sent, TakeBack, Then, Timestamp,
+    Undoing, WaitForMail, Waited, WaitsForMain, WentOn, WorkspaceAddress, WorkspaceNotKnown,
+    Writer,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -169,8 +170,13 @@ impl Until {
 #[derive(Args)]
 pub struct RadioAskArgs {
     /// Who is asked: a session, as `claude@kp/0.19/api`, or `claude@api` for one near you, or the name of the user
-    #[arg(long)]
-    pub to: String,
+    #[arg(long, required_unless_present = "instead_of")]
+    pub to: Option<String>,
+
+    /// The open question of yours that this one takes the place of, as `msg-7f3a9c-815` or `815`. That one is closed, and
+    /// `--to` may be left out
+    #[arg(long, conflicts_with = "within")]
+    pub instead_of: Option<MessageReference>,
 
     /// The question, in one line. Without a body it may have more, and a list shows the first one
     #[arg(required = true)]
@@ -197,6 +203,42 @@ pub struct RadioAskArgs {
 
     #[command(flatten)]
     pub waits: WaitArgs,
+
+    #[command(flatten)]
+    pub radio: RadioArgs,
+}
+
+/// Arguments for `komrade radio take-back`.
+#[derive(Args)]
+pub struct RadioTakeBackArgs {
+    /// The question that you asked, as `msg-7f3a9c-815` or `815`
+    pub question: MessageReference,
+
+    /// Why nobody has to answer it any more
+    #[arg(long, value_name = "WHY", allow_hyphen_values = true, value_parser = question::text)]
+    pub because: Option<String>,
+
+    /// The ID that an earlier try printed, so that it is not said twice
+    #[arg(long)]
+    pub request: Option<String>,
+
+    #[command(flatten)]
+    pub radio: RadioArgs,
+}
+
+/// Arguments for `komrade radio went-on`.
+#[derive(Args)]
+pub struct RadioWentOnArgs {
+    /// The question that you asked, as `msg-7f3a9c-815` or `815`
+    pub question: MessageReference,
+
+    /// What you went on with, as `release/0.19`
+    #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = question::text)]
+    pub with: String,
+
+    /// The ID that an earlier try printed, so that it is not said twice
+    #[arg(long)]
+    pub request: Option<String>,
 
     #[command(flatten)]
     pub radio: RadioArgs,
@@ -345,6 +387,18 @@ impl Radio {
         self.sent(&ask.request, tried, || client.ask(ask)).await
     }
 
+    async fn take_back(&self, take: &TakeBack, tried: Tried) -> Result<Sent, CmdError> {
+        let client = self.daemon.walkie_talkie();
+        self.sent(&take.request, tried, || client.take_back(take))
+            .await
+    }
+
+    async fn went_on(&self, went_on: &WentOn, tried: Tried) -> Result<Sent, CmdError> {
+        let client = self.daemon.walkie_talkie();
+        self.sent(&went_on.request, tried, || client.went_on(went_on))
+            .await
+    }
+
     async fn reply(&self, reply: &Reply, tried: Tried) -> Result<Sent, CmdError> {
         let client = self.daemon.walkie_talkie();
         self.sent(&reply.request, tried, || client.reply(reply))
@@ -400,6 +454,12 @@ impl Radio {
                 )),
                 SendError::GoesBack { lacks } => {
                     CmdError::failed(format!("Nothing was sent: {}.", question::goes_back(&lacks)))
+                }
+                ref refused @ SendError::Answered { ref answer, .. } => {
+                    CmdError::failed(format!(
+                        "Nothing was sent: {refused}. `komrade radio check` has the answer, or `komrade radio show \
+                         {answer}` when you read it before."
+                    ))
                 }
                 refused => CmdError::failed(format!("Nothing was sent: {refused}.")),
             }
@@ -533,6 +593,7 @@ fn may_pass(refused: &CheckError) -> bool {
     match refused {
         CheckError::AddressesNotKnown { .. } | CheckError::NotReadNow { .. } => true,
         CheckError::NoSuchQuestion { .. }
+        | CheckError::NoAnswerComes { .. }
         | CheckError::NoAddress
         | CheckError::NotValid { .. }
         | CheckError::NotRead { .. } => false,
@@ -551,7 +612,10 @@ fn no_mail(refused: &CheckError) -> CmdError {
         | CheckError::NotReadNow { .. } => {
             format!("It is not known whether mail came: {refused}.")
         }
-        CheckError::NoSuchQuestion { .. } | CheckError::NoAddress | CheckError::NotValid { .. } => {
+        CheckError::NoSuchQuestion { .. }
+        | CheckError::NoAnswerComes { .. }
+        | CheckError::NoAddress
+        | CheckError::NotValid { .. } => {
             format!("No mail came: {refused}.")
         }
     })
@@ -699,6 +763,7 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
     let ask = Ask {
         request,
         to: args.to,
+        instead_of: args.instead_of,
         question: MailText::new(question),
         body: MailText::new(body),
         r#in: args.within,
@@ -710,13 +775,13 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
     };
     let sent = radio.ask(&ask, tried).await?;
     if !args.waits.wait {
-        print(args.radio.output, &sent, || sent_line(&sent))?;
+        print(args.radio.output, &sent, || asked_line(&sent))?;
         return Ok(Heard::Done);
     }
     // It is said before the wait, which may be stopped: the question is there whatever comes of it.
     match args.radio.output {
-        TextOrJson::Text => println!("{}", sent_line(&sent)),
-        TextOrJson::Json => eprintln!("{}", sent_line(&sent)),
+        TextOrJson::Text => println!("{}", asked_line(&sent)),
+        TextOrJson::Json => eprintln!("{}", asked_line(&sent)),
     }
     let check = Check {
         request: request_id(),
@@ -767,6 +832,36 @@ fn heard(checked: &Checked) -> Heard {
         true => Heard::Done,
         false => Heard::NothingInTime,
     }
+}
+
+/// Say that a question of whoever asks needs no answer any more.
+pub async fn radio_take_back(args: RadioTakeBackArgs) -> Result<(), CmdError> {
+    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
+    let (tried, request) = Tried::with(args.request);
+    let take = TakeBack {
+        request,
+        question: args.question,
+        because: args.because.map(MailText::new),
+    };
+    let sent = radio.take_back(&take, tried).await?;
+    print(args.radio.output, &sent, || {
+        closed_line(&sent, "Nobody has to answer it any more")
+    })
+}
+
+/// Say that whoever asks went on without the answer to a question of theirs, and with what.
+pub async fn radio_went_on(args: RadioWentOnArgs) -> Result<(), CmdError> {
+    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
+    let (tried, request) = Tried::with(args.request);
+    let went_on = WentOn {
+        request,
+        question: args.question,
+        with: MailText::new(args.with),
+    };
+    let sent = radio.went_on(&went_on, tried).await?;
+    print(args.radio.output, &sent, || {
+        closed_line(&sent, "It says what you went on with")
+    })
 }
 
 /// Reply to a message.
@@ -994,6 +1089,29 @@ fn sent_line(sent: &Sent) -> String {
     }
 }
 
+/// What is said of a question that was sent, which may have closed another one.
+fn asked_line(sent: &Sent) -> String {
+    let question = Sent {
+        closes: None,
+        ..sent.clone()
+    };
+    let line = sent_line(&question);
+    match &sent.closes {
+        Some(replaced) => format!("{line}\nIt takes the place of {replaced}, which is closed."),
+        None => line,
+    }
+}
+
+/// What is said of what closed a question of whoever sent it.
+fn closed_line(sent: &Sent, means: &str) -> String {
+    let Sent { id, to, closes, .. } = sent;
+    let question = match closes {
+        Some(question) => question.to_string(),
+        None => "the question".to_owned(),
+    };
+    format!("Closed {question} with {id}, to {to}. {means}. Over and out.")
+}
+
 fn messages(count: usize) -> String {
     match count {
         1 => "1 message".to_owned(),
@@ -1106,6 +1224,7 @@ fn to_read(messages: &[Message]) -> Vec<MailToRead<'_>> {
         safehouse: message.safehouse.to_string(),
         kind: message.kind.to_string(),
         in_reply_to: message.in_reply_to.as_ref().map(ToString::to_string),
+        instead_of: message.instead_of.as_ref().map(ToString::to_string),
         asked_by: message.asked_by.as_ref().map(ToString::to_string),
         from: message.from.to_string(),
         by: mail_writer(message.written_by),
@@ -1277,6 +1396,7 @@ mod tests {
             written_by: Writer::Agent,
             to: MAIN.parse().unwrap(),
             in_reply_to: None,
+            instead_of: None,
             asked_by: None,
             subject: Some(text("The port is 7001")),
             body: MailText::default(),
@@ -1425,7 +1545,6 @@ mod tests {
         let radio = tuned(&torn, as_session()).await;
         let ask = Ask {
             request: "r-8f2k1q9z".to_owned(),
-            to: "tom".to_owned(),
             question: text("Which base?"),
             ..question()
         };
@@ -1451,7 +1570,12 @@ mod tests {
     async fn a_question_that_goes_back_says_that_nothing_was_sent_and_what_to_say() {
         let lacks = vec![Lacking::Advice];
         let options = (Field::Options, "answers 1 and 2 are the same".to_owned());
+        let answered = SendError::Answered {
+            question: "msg-7f3a9c-813".parse().unwrap(),
+            answer: "msg-7f3a9c-815".parse().unwrap(),
+        };
         for (refused, says) in [
+            (answered, "`komrade radio show msg-7f3a9c-815`"),
             (
                 SendError::GoesBack { lacks },
                 "`--recommend '<answer>: <why>'`",
@@ -1474,6 +1598,23 @@ mod tests {
             assert!(said.starts_with("Nothing was sent: "), "{said}");
             assert!(said.contains(says), "{said}");
         }
+    }
+
+    #[test]
+    fn what_closed_a_question_is_said_and_never_as_its_answer() {
+        let sent = Sent {
+            closes: Some("msg-7f3a9c-815".parse().unwrap()),
+            ..sent("tom", Reaches::Me)
+        };
+
+        let better = asked_line(&sent);
+        let taken = closed_line(&sent, "Nobody has to answer it any more");
+
+        assert!(better.starts_with("Sent to tom"), "{better}");
+        let replaced = "It takes the place of msg-7f3a9c-815, which is closed.";
+        assert!(better.ends_with(replaced), "{better}");
+        assert!(taken.starts_with("Closed msg-7f3a9c-815 with "), "{taken}");
+        assert!(!taken.contains("nswered"), "{taken}");
     }
 
     #[test]
@@ -2085,7 +2226,8 @@ mod tests {
     fn question() -> Ask {
         Ask {
             request: "r-8f2k1q9z".to_owned(),
-            to: "tom".to_owned(),
+            to: Some("tom".to_owned()),
+            instead_of: None,
             question: text("Which base?"),
             body: MailText::default(),
             r#in: None,

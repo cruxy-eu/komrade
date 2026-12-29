@@ -48,6 +48,7 @@ const SEEDS: [Seed; 3] = [
         holder: || Holder::Me,
         kind: || Kind::Question {
             asks: Box::new(which_base()),
+            instead_of: None,
         },
         wants: Wants::AnAnswer,
         subject: "Which base do I stack on?",

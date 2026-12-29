@@ -11,7 +11,7 @@ use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::Given;
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer};
+use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer, closed_by};
 use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
     Then, WaitsForMain,
@@ -465,10 +465,17 @@ pub(super) fn looked_for_answers(
     safehouse: Option<&Safehouse>,
 ) -> Result<Arrived, CheckError> {
     let answers = answers_to(question, by, safehouse)?;
-    Ok(match answers.is_empty() {
-        true => Arrived::NotYet,
-        false => Arrived::Yes,
-    })
+    if !answers.is_empty() {
+        return Ok(Arrived::Yes);
+    }
+    let closed = safehouse.and_then(|it| closed_by(it.messages(), question));
+    match closed {
+        Some(closed) => Err(CheckError::NoAnswerComes {
+            question: question.clone(),
+            by: closed.id.clone(),
+        }),
+        None => Ok(Arrived::NotYet),
+    }
 }
 
 /// The safehouse of a question that `by` asked.
@@ -502,8 +509,8 @@ fn answers_to(
 pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let message = &handed.message;
     let asks = match &message.kind {
-        Kind::Question { asks } => asks.printed(),
-        Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
+        Kind::Question { asks, .. } => asks.printed(),
+        Kind::Note | Kind::Settled { .. } | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();
     let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());

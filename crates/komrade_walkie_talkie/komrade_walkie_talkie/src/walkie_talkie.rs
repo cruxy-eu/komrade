@@ -37,7 +37,7 @@ use listing::{Left, Listing, begin_read, listed, read};
 use marking::{Marking, begin_mark, mark, marked};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, my_mail};
 use sending::{
-    Replying, Sending, Unsent, Writes, as_message, begin_send, refused, reply_in, send_new,
+    GoesOn, GoingOn, Sending, Unsent, Writes, as_writes, begin_send, go_on_in, refused, send_new,
     sent_before, writer,
 };
 
@@ -256,8 +256,8 @@ struct Asked {
 enum Stage {
     /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
     BeforeSending(Unsent),
-    /// Which safehouse the message is in that is replied to.
-    ToReply(Replying),
+    /// Which safehouse the message is in that something goes on from.
+    ToGoOn(GoingOn),
     ToSend(Sending),
     KeepSent {
         request: RequestId,
@@ -328,6 +328,12 @@ enum Stage {
     },
     MineThatWait {
         mine: MyMailbox,
+    },
+    MineWentOn {
+        waits: Waits,
+        mine: MyMailbox,
+        /// What says that somebody went on, each without its question yet.
+        went_on: Vec<Message>,
     },
     MineToDo {
         waits: Waits,
@@ -469,13 +475,18 @@ impl WalkieTalkie {
             Request::Ask(question) => match actor {
                 Actor::Me => Step::done(Answer::Sent(Err(SendError::NotASession))),
                 Actor::Session { .. } => begin_send(Unsent {
-                    writes: Writes::Message(as_message(*question)),
+                    writes: as_writes(*question),
                     actor,
                     addresses,
                 }),
             },
             Request::Reply(reply) => begin_send(Unsent {
-                writes: Writes::Reply(*reply),
+                writes: Writes::GoesOn(GoesOn::Reply(*reply)),
+                actor,
+                addresses,
+            }),
+            Request::Settle(settle) => begin_send(Unsent {
+                writes: Writes::GoesOn(GoesOn::Settle(*settle)),
                 actor,
                 addresses,
             }),
@@ -501,8 +512,8 @@ impl WalkieTalkie {
                 Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent))),
                 None => send_new(unsent).unwrap_or_else(refused),
             },
-            (Stage::ToReply(replying), Loaded::Safehouse(safehouse)) => {
-                reply_in(replying, safehouse).unwrap_or_else(refused)
+            (Stage::ToGoOn(going_on), Loaded::Safehouse(safehouse)) => {
+                go_on_in(going_on, safehouse).unwrap_or_else(refused)
             }
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
                 let step = self.send(sending, *found, now);
@@ -589,8 +600,16 @@ impl WalkieTalkie {
                 mine_that_wait(addresses, mailbox)
             }
             (Stage::MineThatWait { mine }, Loaded::Messages(messages)) => {
-                self.mine_to_do(mine, messages)
+                self.mine_that_went_on(mine, messages)
             }
+            (
+                Stage::MineWentOn {
+                    mine,
+                    waits,
+                    went_on,
+                },
+                Loaded::Messages(questions),
+            ) => self.mine_to_do(mine, waits, went_on, questions),
             (Stage::MineToDo { mine, waits }, Loaded::Safehouses(to_do)) => {
                 self.mine_newest(mine, waits, to_do)
             }
@@ -706,7 +725,7 @@ impl Stage {
             Self::KeepRead { .. } | Self::KeepDelivered { .. } => Mine::Untouched,
             // These save nothing.
             Self::BeforeSending(_)
-            | Self::ToReply(_)
+            | Self::ToGoOn(_)
             | Self::ToSend(_)
             | Self::ToCheck(_)
             | Self::ToHandOverAnswers { .. }
@@ -722,6 +741,7 @@ impl Stage {
             | Self::ToMark(_)
             | Self::ToMine { .. }
             | Self::MineThatWait { .. }
+            | Self::MineWentOn { .. }
             | Self::MineToDo { .. }
             | Self::MineNewest { .. } => Mine::Untouched,
         }
@@ -751,8 +771,8 @@ impl Stage {
                     }
                 }))
             }
-            Self::ToReply(Replying { reply, .. }) => {
-                Answer::Sent(Err(not_read(reply.request, reason)))
+            Self::ToGoOn(GoingOn { writes, .. }) => {
+                Answer::Sent(Err(not_read(writes.request().clone(), reason)))
             }
             Self::ToSend(Sending { written, .. }) => {
                 Answer::Sent(Err(not_read(written.request().clone(), reason)))
@@ -783,6 +803,7 @@ impl Stage {
             })),
             Self::ToMine { .. }
             | Self::MineThatWait { .. }
+            | Self::MineWentOn { .. }
             | Self::MineToDo { .. }
             | Self::MineNewest { .. } => Answer::Mine(Err(MyMailError::NotRead { reason })),
         }

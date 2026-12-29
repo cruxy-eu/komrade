@@ -1,0 +1,240 @@
+//! What whoever asked a question does with it before it was answered: takes it back, goes on without the answer, or asks
+//! another one in its place.
+
+mod common;
+
+use common::{
+    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, request_id,
+    taking_back, went_on,
+};
+use komrade_walkie_talkie::{
+    Actor, Advice, AskQuestion, Asked, Asks, Choices, Comes, Kind, MailConfig, MessageReference,
+    NotOpenError, Question, Says, SendError, SendMessage, Settled, Undoing, Why,
+};
+
+fn asks(undoing: Undoing) -> Box<Asks> {
+    let choices = Choices::new(&[("release", Some("on Friday")), ("main", Some("later"))]);
+    let why = Why::new("both are fine").unwrap();
+    let advice = Some(Advice::NoPreference { why });
+    Box::new(Asks::new(choices.ok(), advice, Some(undoing), None, None).unwrap())
+}
+
+fn question(request: &str, to: &str) -> SendMessage {
+    SendMessage {
+        says: Says::Question {
+            asks: asks(Undoing::CanBeUndone),
+        },
+        ..note(request, to, "Which base?")
+    }
+}
+
+fn instead(request: &str, of: u64, to: Option<&str>) -> AskQuestion {
+    AskQuestion {
+        request: request_id(request),
+        asked: Asked::InsteadOf {
+            question: MessageReference::Id(message_id(of)),
+            to: to.map(str::to_owned),
+        },
+        question: Question::new("Which branch does the fix go on?").unwrap(),
+        asks: asks(Undoing::CanBeUndone),
+    }
+}
+
+#[tokio::test]
+async fn a_question_that_is_taken_back_waits_no_more_and_i_still_read_why() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+
+    let taken = taking_back("2", 1, Some("The test showed it."));
+    let sent = mail.settle(agent(API), taken.clone()).await.unwrap();
+    let again = mail.settle(agent(API), taken).await.unwrap();
+
+    assert_eq!(sent.closes, Some(message_id(1)));
+    assert_eq!(sent.to.to_string(), "tom");
+    assert_eq!(again, sent, "one request sends once");
+    let mine = mail.mine().await.unwrap();
+    assert_eq!((mine.waits.len(), mine.went_on.len()), (0, 0));
+    let read = mail.check(Actor::Me, checking("a")).await.unwrap();
+    assert_eq!(numbers(&read), [1, 2]);
+    let said = &read.messages[1].message;
+    let how = Settled::TakenBack;
+    assert_eq!(said.kind, Kind::Settled { how });
+    assert_eq!(said.body.as_str(), "The test showed it.");
+    assert_eq!(said.subject, None);
+}
+
+#[tokio::test]
+async fn a_question_that_went_on_without_me_is_told_whole_until_i_read_that() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+    mail.settle(agent(API), went_on("2", 1, "release"))
+        .await
+        .unwrap();
+
+    let mine = mail.mine().await.unwrap();
+    mail.check(Actor::Me, checking("a")).await.unwrap();
+    let after = mail.mine().await.unwrap();
+
+    assert_eq!(mine.waits.len(), 0);
+    let [went_on] = &mine.went_on[..] else {
+        panic!("one went on: {:?}", mine.went_on)
+    };
+    assert_eq!(went_on.question.message.id, message_id(1));
+    assert!(matches!(
+        went_on.question.message.kind,
+        Kind::Question { .. }
+    ));
+    assert_eq!(went_on.said.id, message_id(2));
+    assert_eq!(went_on.said.body.as_str(), "release");
+    assert_eq!(after.went_on.len(), 0);
+}
+
+#[tokio::test]
+async fn nobody_goes_on_without_the_answer_to_something_final() {
+    let mut mail = Mail::new();
+    let last = SendMessage {
+        says: Says::Question {
+            asks: asks(Undoing::Final),
+        },
+        ..question("1", "tom")
+    };
+    mail.send(agent(API), last).await.unwrap();
+
+    let refused = mail.settle(agent(API), went_on("2", 1, "release")).await;
+    let waits = mail.mine().await.unwrap().waits.len();
+    let taken = mail.settle(agent(API), taking_back("3", 1, None)).await;
+
+    let question = message_id(1);
+    assert_eq!(refused, Err(SendError::IsFinal { question }));
+    assert_eq!(waits, 1);
+    assert!(taken.is_ok());
+}
+
+#[tokio::test]
+async fn only_an_open_question_of_ones_own_is_closed_so() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+    mail.send(agent(API), note("2", "tom", "Done"))
+        .await
+        .unwrap();
+    let not_open = |error| Err(SendError::NotOpen { error });
+    let not_theirs = |message| {
+        let message = message_id(message);
+        not_open(NotOpenError::NotTheirQuestion { message })
+    };
+
+    let of_another = mail.settle(Actor::Me, taking_back("3", 1, None)).await;
+    let no_question = mail.settle(agent(API), taking_back("4", 2, None)).await;
+    let not_seen = mail.settle(agent(MAIN), taking_back("5", 1, None)).await;
+    mail.reply(Actor::Me, replying("6", 1, "Main."))
+        .await
+        .unwrap();
+    let answered = NotOpenError::Answered {
+        question: message_id(1),
+        answer: message_id(3),
+    };
+    let too_late = mail.settle(agent(API), taking_back("7", 1, None)).await;
+    let replaced = mail.ask_question(agent(API), instead("8", 1, None)).await;
+    mail.send(agent(API), question("9", "tom")).await.unwrap();
+    mail.settle(agent(API), taking_back("10", 4, None))
+        .await
+        .unwrap();
+    let twice = mail.settle(agent(API), went_on("11", 4, "main")).await;
+
+    assert_eq!(of_another, not_theirs(1));
+    assert_eq!(no_question, not_theirs(2));
+    let message = MessageReference::Id(message_id(1));
+    assert_eq!(not_seen, Err(SendError::NoSuchMessage { message }));
+    assert_eq!(too_late, not_open(answered.clone()));
+    assert_eq!(replaced, not_open(answered));
+    let closed = NotOpenError::Closed {
+        question: message_id(4),
+        by: message_id(5),
+    };
+    assert_eq!(twice, not_open(closed));
+}
+
+#[tokio::test]
+async fn a_better_question_takes_the_place_of_the_one_that_waits() {
+    let mut mail = Mail::new();
+    let first = mail.send(agent(API), question("1", "tom")).await.unwrap();
+
+    let second = mail.ask_question(agent(API), instead("2", 1, None)).await;
+    let again = mail.ask_question(agent(API), instead("2", 1, None)).await;
+    let third = mail
+        .ask_question(agent(API), instead("3", 2, Some("tom")))
+        .await
+        .unwrap();
+    let of_another = mail
+        .ask_question(agent(API), instead("4", 3, Some("claude@main")))
+        .await;
+
+    let second = second.unwrap();
+    assert_eq!(again, Ok(second.clone()));
+    assert_eq!(second.closes, Some(message_id(1)));
+    assert_eq!(second.safehouse, first.safehouse);
+    assert_eq!(third.closes, Some(message_id(2)));
+    let asked = "tom".parse().unwrap();
+    assert_eq!(of_another, Err(SendError::AskedOfAnother { asked }));
+    let waits = mail.mine().await.unwrap().waits;
+    let [waits] = &waits[..] else {
+        panic!("one waits: {waits:?}")
+    };
+    assert_eq!(waits.message.id, message_id(3));
+    let Kind::Question { instead_of, .. } = &waits.message.kind else {
+        panic!("it is a question")
+    };
+    assert_eq!(*instead_of, Some(message_id(2)));
+}
+
+#[tokio::test]
+async fn an_answer_to_a_question_that_was_closed_is_delivered_as_a_later_one() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+    mail.settle(agent(API), taking_back("2", 1, None))
+        .await
+        .unwrap();
+
+    let sent = mail.reply(Actor::Me, replying("3", 1, "Main.")).await;
+
+    assert_eq!(sent.unwrap().closes, None);
+    let read = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(numbers(&read), [3]);
+    let answer = &read.messages[0].message;
+    let comes = Comes::Later;
+    assert_eq!(answer.kind, Kind::Answer { comes });
+    assert_eq!(answer.in_reply_to, Some(message_id(1)));
+}
+
+#[tokio::test]
+async fn what_closes_a_question_comes_also_where_nothing_else_fits() {
+    let mut mail = Mail::with(MailConfig {
+        messages_in_a_safehouse: 1,
+        ..MailConfig::default()
+    });
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+
+    let better = mail.ask_question(agent(API), instead("2", 1, None)).await;
+    let taken = mail.settle(agent(API), taking_back("3", 1, None)).await;
+
+    assert!(matches!(better, Err(SendError::SafehouseFull { .. })));
+    assert_eq!(taken.unwrap().closes, Some(message_id(1)));
+}
+
+#[tokio::test]
+async fn a_question_to_a_workspace_is_taken_back_by_whoever_asked_it() {
+    let mut mail = Mail::new();
+    mail.send(agent(REVIEWER), question("1", "kp/0.19/main"))
+        .await
+        .unwrap();
+    // Whoever asked is the main session of that workspace since.
+    let main = "kp/0.19/main".parse().unwrap();
+    let mains = &mut mail.addresses.as_mut().unwrap().mains;
+    mains.insert(main, REVIEWER.into());
+
+    let taken = mail
+        .settle(agent(REVIEWER), taking_back("2", 1, None))
+        .await;
+
+    assert_eq!(taken.unwrap().closes, Some(message_id(1)));
+}

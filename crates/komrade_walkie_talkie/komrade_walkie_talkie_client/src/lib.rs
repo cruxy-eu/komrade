@@ -20,8 +20,9 @@ pub use komrade_walkie_talkie_api::{
     MarkError, Message, MessageId, MessageReference, MessageReferenceError, Messages,
     MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
     Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Scope, Send, SendError, SendKind,
-    Sent, SessionAddress, SessionId, Since, Then, Timestamp, Undoing, WaitForMail, Waited, Waiting,
-    WaitsForMain, WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Sent, SessionAddress, SessionId, Since, TakeBack, Then, Timestamp, Undoing, WaitForMail,
+    Waited, Waiting, WaitsForMain, WalkieTalkie, WentOn, WentOnWithoutMe, WorkspaceAddress,
+    WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
@@ -52,6 +53,26 @@ impl WalkieTalkieClient {
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
     pub async fn ask(&self, ask: &Ask) -> Result<Result<Sent, SendError>, Unsent> {
         self.carry_out(ask).await
+    }
+
+    /// Takes a question of whoever asks back. When no answer came, the same [`TakeBack`] can be asked again, and sends it
+    /// once.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn take_back(&self, take: &TakeBack) -> Result<Result<Sent, SendError>, Unsent> {
+        self.carry_out(take).await
+    }
+
+    /// Says that whoever asks went on without the answer to a question of theirs. When no answer came, the same [`WentOn`]
+    /// can be asked again, and sends it once.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn went_on(&self, went_on: &WentOn) -> Result<Result<Sent, SendError>, Unsent> {
+        self.carry_out(went_on).await
     }
 
     /// Replies to a message. When no answer came, the same [`Reply`] can be asked again, and sends it once.

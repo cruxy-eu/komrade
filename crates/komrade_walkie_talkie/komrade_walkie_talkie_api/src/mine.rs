@@ -14,6 +14,10 @@ pub struct MyMail {
     pub unread: usize,
     /// What wants an answer or an action of me, by ID, which is the oldest first.
     pub waits: Vec<Waiting>,
+    /// The questions to me whose asker went on without my answer, until I read that, by the ID of what says so. They are not
+    /// in `waits`, and nobody waits for me with them. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub went_on: Vec<WentOnWithoutMe>,
     /// Those with something unread or a question to me, and the 50 newest of the others, by ID.
     pub safehouses: Vec<ListedSafehouse>,
     /// Those that belong above and that the daemon cannot read, by ID. Missing when there is none.
@@ -40,10 +44,23 @@ pub struct Waiting {
     pub body: MailText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<Box<Asks>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<MessageId>,
     pub sent_at: Timestamp,
     /// Missing when the body is whole. `read` has all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<Cut>,
+}
+
+/// A question to me whose asker went on without my answer. It never changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WentOnWithoutMe {
+    /// The message that says so.
+    pub message: MessageId,
+    /// What they did, in their words.
+    pub with: MailText,
+    pub sent_at: Timestamp,
+    pub question: Waiting,
 }
 
 /// What one part of my mailbox is now.
@@ -60,6 +77,13 @@ pub enum MyMailChange {
     },
     /// Nobody waits for me to do something about it any more.
     WaitingLeft {
+        message: MessageId,
+    },
+    WentOnChanged {
+        went_on: Box<WentOnWithoutMe>,
+    },
+    /// I read that they went on.
+    WentOnLeft {
         message: MessageId,
     },
     SafehouseChanged {
@@ -96,6 +120,15 @@ impl MyMail {
         changes.extend(left.map(|it| MyMailChange::WaitingLeft {
             message: it.message.clone(),
         }));
+        let changed = later.went_on.iter().filter(|it| !self.went_on.contains(it));
+        changes.extend(changed.map(|it| MyMailChange::WentOnChanged {
+            went_on: Box::new(it.clone()),
+        }));
+        let is_there = |id: &MessageId| later.went_on.iter().any(|it| it.message == *id);
+        let left = self.went_on.iter().filter(|it| !is_there(&it.message));
+        changes.extend(left.map(|it| MyMailChange::WentOnLeft {
+            message: it.message.clone(),
+        }));
         let changed = later.safehouses.iter();
         let changed = changed.filter(|it| !self.safehouses.contains(it));
         changes.extend(changed.map(|it| MyMailChange::SafehouseChanged {
@@ -126,6 +159,16 @@ impl MyMail {
                 }
             }
             MyMailChange::WaitingLeft { message } => self.waits.retain(|it| it.message != message),
+            MyMailChange::WentOnChanged { went_on } => {
+                let at = self
+                    .went_on
+                    .binary_search_by(|it| it.message.cmp(&went_on.message));
+                match at {
+                    Ok(at) => self.went_on[at] = *went_on,
+                    Err(at) => self.went_on.insert(at, *went_on),
+                }
+            }
+            MyMailChange::WentOnLeft { message } => self.went_on.retain(|it| it.message != message),
             MyMailChange::SafehouseChanged { safehouse } => {
                 match self
                     .safehouses

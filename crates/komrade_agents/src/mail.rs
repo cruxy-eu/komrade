@@ -26,10 +26,12 @@ pub enum MailWriter {
 pub struct MailToRead<'a> {
     pub id: String,
     pub safehouse: String,
-    /// `note`, `question`, `answer` or `escalation`.
+    /// `note`, `question`, `answer` or `escalation`, or what its sender says of a question of theirs.
     pub kind: String,
     /// What it answers.
     pub in_reply_to: Option<String>,
+    /// The question that this one takes the place of.
+    pub instead_of: Option<String>,
     /// Who asked that, when it is the answer to a question.
     pub asked_by: Option<String>,
     pub from: String,
@@ -163,7 +165,9 @@ pub fn message_text(message: &MailToRead<'_>, width: LineWidth) -> String {
 
 fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<String>) {
     let mut kind = message.kind.clone();
-    if let Some(answered) = &message.in_reply_to {
+    if let Some(replaced) = &message.instead_of {
+        kind.push_str(&format!(" instead of {replaced}"));
+    } else if let Some(answered) = &message.in_reply_to {
         kind.push_str(&format!(" to {answered}"));
     }
     if let Some(asked_by) = &message.asked_by {
@@ -293,6 +297,7 @@ mod tests {
             safehouse: "sh-7f3a9c-813".to_owned(),
             kind: "question".to_owned(),
             in_reply_to: None,
+            instead_of: None,
             asked_by: None,
             from: "claude@kp/0.19/api".to_owned(),
             by: MailWriter::Agent,

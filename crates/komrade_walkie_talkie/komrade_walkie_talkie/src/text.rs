@@ -7,6 +7,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::asks::Why;
+
 /// `text` with every line break as `\n`, and without the control characters but that and the tab, and without those
 /// that change the direction of writing or that no reader sees and a model reads.
 fn cleaned(text: &str) -> String {
@@ -370,6 +372,13 @@ impl ReplyBody {
 
     pub fn as_body(&self) -> &Body {
         &self.0
+    }
+}
+
+/// A reason is shorter than a body may be.
+impl From<Why> for Body {
+    fn from(why: Why) -> Self {
+        Self(why.as_str().to_owned())
     }
 }
 

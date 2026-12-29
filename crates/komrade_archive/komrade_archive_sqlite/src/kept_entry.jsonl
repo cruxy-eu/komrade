@@ -47,6 +47,8 @@
 {"kind":{"session-status-changed":{"from":{"blocked":{"on":"login"}},"to":{"blocked":{"on":"login"}},"became_at":"2024-10-04T00:00:00.123456789Z"}}}
 {"kind":{"message-sent":{"to":"claude@kp/api","of":"note"}}}
 {"kind":{"message-sent":{"to":"claude@kp/api","of":"question"}}}
+{"kind":{"message-sent":{"to":"claude@kp/api","of":"taken-back"}}}
+{"kind":{"message-sent":{"to":"claude@kp/api","of":"went-on"}}}
 {"kind":{"message-sent":{"to":"claude@kp/api","of":"answer"}}}
 {"kind":{"message-sent":{"to":"claude@kp/api","of":"escalation"}}}
 {"actor":"me","kind":"change-left"}

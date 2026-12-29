@@ -188,6 +188,8 @@ fn each_value_in_a_kind() -> Vec<Kind> {
         each![MessageKind:
             MessageKind::Note => MessageKind::Note,
             MessageKind::Question => MessageKind::Question,
+            MessageKind::TakenBack => MessageKind::TakenBack,
+            MessageKind::WentOn => MessageKind::WentOn,
             MessageKind::Answer => MessageKind::Answer,
             MessageKind::Escalation => MessageKind::Escalation,
             MessageKind::Unknown => MessageKind::Unknown,
@@ -585,6 +587,8 @@ fn each_kind_about_a_message_and_what_was_missed() {
     for (of, called) in [
         (MessageKind::Note, "note"),
         (MessageKind::Question, "question"),
+        (MessageKind::TakenBack, "taken-back"),
+        (MessageKind::WentOn, "went-on"),
         (MessageKind::Answer, "answer"),
         (MessageKind::Escalation, "escalation"),
     ] {

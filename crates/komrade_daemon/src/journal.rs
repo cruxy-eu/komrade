@@ -17,7 +17,7 @@ use komrade_review::{
     PullRequestNumber, ReviewEvent,
 };
 use komrade_session::{Session, SessionsEvent};
-use komrade_walkie_talkie::{BareKind, Moved, WalkieTalkieEvent};
+use komrade_walkie_talkie::{BareKind, Moved, Settled, WalkieTalkieEvent};
 use komrade_workspaces::{Placed, Workspace, WorkspacesEvent};
 
 use crate::event::FeatureEvent;
@@ -313,6 +313,12 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
                     of: match kind {
                         BareKind::Note => MessageKind::Note,
                         BareKind::Question => MessageKind::Question,
+                        BareKind::Settled {
+                            how: Settled::TakenBack,
+                        } => MessageKind::TakenBack,
+                        BareKind::Settled {
+                            how: Settled::WentOn,
+                        } => MessageKind::WentOn,
                         BareKind::Answer => MessageKind::Answer,
                         BareKind::Escalation => MessageKind::Escalation,
                     },
@@ -814,6 +820,22 @@ mod tests {
                 MessageKind::Escalation,
             ),
             ("kp/api", BareKind::Answer, None, MessageKind::Answer),
+            (
+                "tom",
+                BareKind::Settled {
+                    how: Settled::TakenBack,
+                },
+                Some(Actor::Me),
+                MessageKind::TakenBack,
+            ),
+            (
+                "tom",
+                BareKind::Settled {
+                    how: Settled::WentOn,
+                },
+                Some(Actor::Me),
+                MessageKind::WentOn,
+            ),
         ] {
             let expected = Happened {
                 actor,

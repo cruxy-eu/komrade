@@ -2,18 +2,23 @@
 
 mod common;
 
-use common::{API, MAIN, Mail, agent, checking, message_id, note, numbers, replying};
+use common::{
+    API, MAIN, Mail, agent, checking, message_id, note, numbers, replying, taking_back, went_on,
+};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Arrived, AskQuestion, CheckError, CheckMail, Question, Sought, Then,
+    Actor, AddressesError, Arrived, AskQuestion, Asked, CheckError, CheckMail, Question, Sought,
+    Then,
 };
 
 fn asking(request: &str, to: &str) -> AskQuestion {
     AskQuestion {
         request: common::request_id(request),
-        to: to.to_owned(),
+        asked: Asked::Somebody {
+            to: to.to_owned(),
+            within: None,
+        },
         question: Question::new("Which base?").unwrap(),
         asks: Box::default(),
-        within: None,
     }
 }
 
@@ -149,4 +154,29 @@ async fn mail_that_cannot_be_looked_at_is_never_said_to_be_missing() {
         matches!(mine, Err(CheckError::AddressesNotKnown { .. })),
         "{mine:?}"
     );
+}
+
+#[tokio::test]
+async fn whoever_waits_for_an_answer_hears_that_none_comes_once_the_question_was_closed() {
+    for settles in [taking_back("2", 1, None), went_on("2", 1, "release")] {
+        let mut mail = Mail::new();
+        let asked = mail.ask_question(agent(API), asking("1", "tom")).await;
+        asked.unwrap();
+        let before = mail.look_for(agent(API), answers_to(1)).await;
+        mail.settle(agent(API), settles).await.unwrap();
+
+        let after = mail.look_for(agent(API), answers_to(1)).await;
+        mail.reply(Actor::Me, replying("3", 1, "Main."))
+            .await
+            .unwrap();
+        let answered = mail.look_for(agent(API), answers_to(1)).await;
+
+        assert_eq!(before, Ok(Arrived::NotYet));
+        let closed = CheckError::NoAnswerComes {
+            question: message_id(1),
+            by: message_id(2),
+        };
+        assert_eq!(after, Err(closed));
+        assert_eq!(answered, Ok(Arrived::Yes), "one that comes counts");
+    }
 }

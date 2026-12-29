@@ -232,6 +232,7 @@ pub fn mine_at(now: Timestamp) -> MailMessage {
             me: address(ME),
             unread: safehouses.iter().map(|it| it.unread).sum(),
             waits: TALKS.iter().filter_map(|it| it.waiting(now)).collect(),
+            went_on: Vec::new(),
             safehouses,
             unreadable: Vec::new(),
         },
@@ -341,6 +342,7 @@ impl Talk {
             from,
             to,
             in_reply_to: answered.map(|it| message_id(it.number)),
+            instead_of: None,
             subject: asks.or(is_first.then_some(self.subject)).map(MailText::new),
             body: MailText::new(said.body),
             asks: asks.is_some().then(|| Box::new(two_ways())),
@@ -385,6 +387,7 @@ impl Talk {
             subject: Some(MailText::new(asks)),
             body: MailText::new(question.body),
             asks: Some(Box::new(two_ways())),
+            instead_of: None,
             sent_at: question.sent_at(now),
             cut: None,
         })

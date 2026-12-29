@@ -8,14 +8,16 @@ use super::listing::{id_of, left_in, with_left};
 use super::{LoadedMessage, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{Among, InList, ListFilter, ListOf, MailOf};
-use crate::mailbox::Mailbox;
-use crate::message::{Holder, Writer};
-use crate::requests::{Answer, HandedMessage, MyMail, MyMailError};
+use crate::mailbox::{Mailbox, Wants};
+use crate::message::{Holder, Message, Writer};
+use crate::requests::{Answer, HandedMessage, MyMail, MyMailError, WentOn};
 
-/// The messages that wait for me, and the safehouses of those that cannot be read.
+/// The messages that wait for me and the questions that went on without me, and the safehouses of those that cannot be
+/// read.
 #[derive(Debug)]
 pub(super) struct Waits {
     pub(super) messages: Vec<HandedMessage>,
+    pub(super) went_on: Vec<WentOn>,
     pub(super) unreadable: BTreeSet<SafehouseId>,
 }
 
@@ -39,14 +41,19 @@ impl WalkieTalkie {
         Step::Load(Box::new(stage), Wanted::Safehouses { filter })
     }
 
-    pub(super) fn mine_to_do(&self, mine: MyMailbox, messages: Vec<LoadedMessage>) -> Step {
+    pub(super) fn mine_that_went_on(&self, mine: MyMailbox, messages: Vec<LoadedMessage>) -> Step {
         let mut waits = Waits {
             messages: Vec::new(),
+            went_on: Vec::new(),
             unreadable: BTreeSet::new(),
         };
+        let mut went_on = Vec::new();
         let most = self.config.waiting_characters;
         for message in messages {
             match message {
+                LoadedMessage::Read(message) if message.settles().is_some() => {
+                    went_on.push(*message);
+                }
                 LoadedMessage::Read(message) => {
                     let message = HandedMessage::beginning(*message, most);
                     waits.messages.push(message);
@@ -57,6 +64,41 @@ impl WalkieTalkie {
                     waits
                         .unreadable
                         .extend(entry.map(|it| it.safehouse.clone()));
+                }
+            }
+        }
+        let questions: Vec<_> = went_on
+            .iter()
+            .filter_map(|it| it.settles().cloned())
+            .collect();
+        if questions.is_empty() {
+            return self.mine_to_do(mine, waits, went_on, Vec::new());
+        }
+        let stage = Stage::MineWentOn {
+            mine,
+            waits,
+            went_on,
+        };
+        Step::Load(Box::new(stage), Wanted::Messages { ids: questions })
+    }
+
+    /// Joins what says that somebody `went_on` with the `questions` of each, which are in the same order.
+    pub(super) fn mine_to_do(
+        &self,
+        mine: MyMailbox,
+        mut waits: Waits,
+        went_on: Vec<Message>,
+        questions: Vec<LoadedMessage>,
+    ) -> Step {
+        let most = self.config.waiting_characters;
+        for (said, question) in went_on.into_iter().zip(questions) {
+            match question {
+                LoadedMessage::Read(question) => waits.went_on.push(WentOn {
+                    question: HandedMessage::beginning(*question, most),
+                    said,
+                }),
+                LoadedMessage::Unreadable { .. } => {
+                    waits.unreadable.insert(said.safehouse);
                 }
             }
         }
@@ -89,7 +131,7 @@ pub(super) fn begin_mine(addresses: Result<AddressBook, AddressesError>) -> Step
 
 pub(super) fn mine_that_wait(addresses: AddressBook, mailbox: Mailbox) -> Step {
     let entries = mailbox.entries().iter();
-    let waits = entries.filter(|it| addresses.waits(it));
+    let waits = entries.filter(|it| addresses.waits(it) || it.wants == Wants::ToBeKnown);
     let ids = waits.map(|it| it.message.clone()).collect();
     let mine = MyMailbox { addresses, mailbox };
     Step::Load(
@@ -112,6 +154,7 @@ pub(super) fn my_mail(
         unread: mine.mailbox.unread().count(),
         me: mine.addresses.my_address(),
         waits: waits.messages,
+        went_on: waits.went_on,
         safehouses: Vec::new(),
         unreadable: waits.unreadable,
     };

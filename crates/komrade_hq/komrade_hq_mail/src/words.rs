@@ -30,6 +30,8 @@ pub fn kind(kind: Kind) -> &'static str {
     match kind {
         Kind::Note => "note",
         Kind::Question => "question",
+        Kind::TakenBack => "no answer needed",
+        Kind::WentOn => "went on without an answer",
         Kind::Answer => "answer",
         Kind::Escalation => "escalation",
         // The daemon is newer than this window, and its text is there all the same.

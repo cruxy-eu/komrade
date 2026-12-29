@@ -21,6 +21,8 @@ pub enum Read {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wants {
     Nothing,
+    /// Nothing, and it says that whoever wrote it went on without an answer, which is told apart until it is read.
+    ToBeKnown,
     /// It is an escalation, which waits until it is read or answered.
     Action,
     /// It is a question that nobody answered.
@@ -50,7 +52,7 @@ impl Entry {
     /// Whether somebody waits for its recipient to do something.
     pub fn waits(&self) -> bool {
         match self.wants {
-            Wants::Nothing => false,
+            Wants::Nothing | Wants::ToBeKnown => false,
             Wants::Action => self.read == Read::Unread,
             Wants::AnAnswer => true,
         }

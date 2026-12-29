@@ -50,6 +50,8 @@ Do not check in a loop.
 - **note**: something to know. It wants no reply.
 - **question**: answer it with a reply.
 - **answer**: what somebody says to a question or an escalation of yours.
+- **no answer needed**: whoever asked you that question took it back. Do not answer it any more.
+- **went on without an answer**: whoever asked you that question says what they did. Reply only when that is wrong.
 - **escalation**: work of the sender stands still until somebody acts. Reply once it is done, which tells them to go on, or say so to the user when you cannot help.
 
 When the output was lost, the command that it printed first has the same messages again, as `komrade radio check --request r-4k2m9x7a`.

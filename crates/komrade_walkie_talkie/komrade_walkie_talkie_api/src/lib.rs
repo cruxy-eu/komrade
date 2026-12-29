@@ -10,6 +10,7 @@
 //! | [`Send`] | Sends a message, answered with [`Sent`]. |
 //! | [`Ask`] | Sends a question as an agent asks it, answered as [`Send`] is. |
 //! | [`Asks`] | What a question says next to its words: the answers to choose from, and what its asker would do. |
+//! | [`TakeBack`], [`WentOn`] | Settle a question of whoever asks, answered as [`Send`] is. |
 //! | [`Reply`] | Replies to a message, answered as [`Send`] is. |
 //! | [`Check`] | Hands over the unread mail of whoever asks, answered with [`Checked`]. |
 //! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
@@ -37,12 +38,13 @@ pub use messages::{
     KeptMessage, ListMessages, ListedMessages, Messages, MessagesError, MessagesOf, Newest,
     NewestChange, Scope, Since,
 };
-pub use mine::{MyMail, MyMailChange, Waiting};
+pub use mine::{MyMail, MyMailChange, Waiting, WentOnWithoutMe};
 pub use operation::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, LastMessage, ListError,
     ListSafehouses, ListedSafehouse, ListedSafehouses, Mark, MarkAs, MarkError, Message, NotMarked,
     Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent,
-    Then, WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    TakeBack, Then, WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WentOn,
+    WorkspaceNotKnown, Writer,
 };
 pub use text::{
     MailReference, MailReferenceError, MailText, MessageReference, MessageReferenceError,
