@@ -14,9 +14,7 @@ use komrade_pty::{
 };
 use komrade_session::{QuestionAnswer, Seat as _, SeatError, Show, Sits, TerminalName};
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
-use komrade_tmux::{
-    Context, TmuxConfig, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
-};
+use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
 use tempfile::TempDir;
 
 const SIZE: PtySize = PtySize {
@@ -44,14 +42,12 @@ impl Backend for WithoutEnvironment {
 
 struct Tmux {
     backend: WithoutEnvironment,
-    config: TmuxConfig,
 }
 
 impl Tmux {
     fn on(socket: &Path) -> Arc<Self> {
         Arc::new(Self {
             backend: WithoutEnvironment(RawBackend::on_socket(socket)),
-            config: TmuxConfig::default(),
         })
     }
 }
@@ -61,10 +57,6 @@ impl Context for Tmux {
 
     fn backend(&self) -> &WithoutEnvironment {
         &self.backend
-    }
-
-    fn config(&self) -> &TmuxConfig {
-        &self.config
     }
 }
 

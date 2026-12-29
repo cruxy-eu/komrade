@@ -7,17 +7,14 @@ use komrade_agents::environment::OF_AN_AGENT;
 use komrade_machine::prelude::*;
 use komrade_pty::PtyName;
 use komrade_sessions_client as sessions;
-use komrade_tmux::{TmuxConfig, TmuxContext, TmuxEnvironment, TmuxPtyBackend, TmuxSeat};
+use komrade_tmux::{TmuxContext, TmuxEnvironment, TmuxPtyBackend, TmuxSeat};
 use komrade_workspaces_client as workspaces;
 
 use crate::cmd::CmdError;
 
 /// The default tmux server.
 pub fn server() -> TmuxPtyBackend<TmuxContext> {
-    TmuxPtyBackend::new(Arc::new(TmuxContext::new(
-        TmuxConfig::default(),
-        &OF_AN_AGENT,
-    )))
+    TmuxPtyBackend::new(Arc::new(TmuxContext::new(&OF_AN_AGENT)))
 }
 
 /// Where whoever runs this command sits.

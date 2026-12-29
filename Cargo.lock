@@ -7002,7 +7002,6 @@ dependencies = [
  "komrade_pty",
  "komrade_session",
  "rustix 1.1.6",
- "serde",
  "tempfile",
  "thiserror 2.0.17",
  "tokio",

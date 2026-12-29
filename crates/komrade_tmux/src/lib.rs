@@ -8,8 +8,6 @@
 //! - What draws a [`TmuxStream`] is a client of tmux too, and no window of mine: `pty::clients` tells them apart.
 //! - No test talks to my server: it has a mock, or a server of its own, [`client::RawBackend::on_socket`].
 
-pub mod config;
-pub use crate::config::TmuxConfig;
 pub mod pty;
 pub use pty::{
     TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxSession, TmuxSessionWindow, TmuxStream,

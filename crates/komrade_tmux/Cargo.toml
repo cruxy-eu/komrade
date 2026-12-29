@@ -13,7 +13,6 @@ komrade_pty.workspace = true
 komrade_session.workspace = true
 exn.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
-serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

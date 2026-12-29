@@ -118,10 +118,7 @@ impl<S: SessionStore> DefaultContext<S> {
     }
 
     fn with_git(config: Config, sessions: S, git: Option<GitoxideBackend>) -> Self {
-        let tmux = Arc::new(TmuxContext::new(
-            config.tmux.clone(),
-            &komrade_agents::environment::OF_AN_AGENT,
-        ));
+        let tmux = Arc::new(TmuxContext::new(&komrade_agents::environment::OF_AN_AGENT));
         let seat = TmuxSeat::new(
             TmuxPtyBackend::new(Arc::clone(&tmux)),
             TmuxEnvironment::of_this_process(),
