@@ -18,7 +18,7 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_questions::{
-    AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, LogSaid, NotKnown, QuestionText,
+    AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, LogSaid, Look, NotKnown, QuestionText,
     QuestionsCommand, QuestionsInput,
 };
 use komrade_hq_replies::{
@@ -2518,7 +2518,7 @@ fn g_and_w_go_to_the_workspace_of_the_open_safehouse() {
 /// The questions over the fixtures, in front, with my mail behind them.
 fn at_the_questions(made_up: &mut fixtures::MadeUp) -> Hq {
     let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
-    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
     assert_eq!(hq.view().front, Screen::Questions);
     hq
 }
@@ -2586,6 +2586,21 @@ fn an_older_daemon_serves_no_questions_and_nobody_keeps_what_was_decided() {
     assert_eq!(hq.view().questions.kept, Kept::NotYet);
 }
 
+#[test]
+fn escape_goes_from_a_question_to_the_table_and_from_there_to_where_i_was() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    let look = |hq: &Hq| hq.view().questions.look;
+    assert_eq!(look(&hq), Look::WithTheQuestion);
+    keys(&mut hq, &["escape"], noon(), made_up);
+    assert_eq!(
+        (hq.view().front, look(&hq)),
+        (Screen::Questions, Look::Table)
+    );
+    keys(&mut hq, &["escape"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::Workspace);
+}
+
 /// A daemon that says that this question of the fixtures is open.
 fn says_open(ids: &[&str]) -> Input {
     let questions = ids.iter().map(|id| api::OpenQuestion {
@@ -2635,7 +2650,7 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
     hq.handle(Input::WindowOpened, morning());
     hq.handle(says_open(&["a"]), morning());
     assert_eq!(hq.view().inbox.hotline, 1);
-    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
     keys(&mut hq, &["1"], noon(), made_up);
 
     let ended = hq.handle(Input::QuestionsEnded, noon());
@@ -2676,7 +2691,7 @@ fn an_answer_whose_question_is_over_when_the_daemon_is_back_is_not_sent() {
     let mut hq = Hq::new();
     hq.handle(Input::WindowOpened, morning());
     hq.handle(says_open(&["a", "b"]), morning());
-    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
     keys(&mut hq, &["1"], noon(), made_up);
     hq.handle(Input::QuestionsEnded, noon());
 
@@ -2696,7 +2711,7 @@ fn what_i_type_goes_to_no_terminal_and_to_no_other_question_when_mine_ends() {
     let mut hq = Hq::new();
     hq.handle(Input::WindowOpened, morning());
     hq.handle(says_open(&["a", "b"]), morning());
-    keys(&mut hq, &["g", "h"], morning(), made_up);
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
     keys(&mut hq, &["m"], noon(), made_up);
     assert_eq!(hq.focus(), Focus::TextInPlace);
 
@@ -2837,7 +2852,7 @@ fn g_b_opens_the_briefing_at_the_first_question_and_escape_goes_back_to_the_work
         Some(&questions.rows[0].question.id)
     );
 
-    keys(&mut hq, &["g", "h", "escape"], morning(), made_up);
+    keys(&mut hq, &["g", "h", "escape", "escape"], morning(), made_up);
     assert_eq!(
         hq.view().front,
         Screen::Workspace,
@@ -2887,7 +2902,7 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
     let made_up = &mut fixtures::MadeUp::default();
     let mut hq = at_the_questions(made_up);
     let waits = hq.view().questions.waits;
-    keys(&mut hq, &["1", "escape"], noon(), made_up);
+    keys(&mut hq, &["1", "escape", "escape"], noon(), made_up);
     assert_eq!(hq.view().front, Screen::Workspace);
     assert_eq!(hq.view().questions.waits, waits - 1);
     keys(&mut hq, &["cmd-z"], noon(), made_up);

@@ -2,8 +2,9 @@
 
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_questions::words::Outcome;
 use komrade_hq_questions::{
-    Ended, Filter, How, ItemId, Kept, LogSaid, QuestionsCommand, QuestionsEvent, QuestionsInput,
+    Ended, Filter, ItemId, Kept, LogSaid, QuestionsCommand, QuestionsEvent, QuestionsInput,
     QuestionsState, Reference, RowIs, Shown, fixtures, words,
 };
 use komrade_hq_shell::Timestamp;
@@ -178,7 +179,7 @@ fn what_ended_is_there_also_when_the_log_was_read_before_it_was_kept() {
     let RowIs::Decided(ended) = &state.view().rows[1].is else {
         panic!("it is decided")
     };
-    assert!(matches!(ended.how, How::AnsweredInItsTerminal { .. }));
+    assert!(matches!(ended.how, api::How::InItsTerminal { .. }));
 }
 
 #[test]
@@ -251,10 +252,6 @@ fn each_end_says_what_is_known_of_my_answer() {
         .ended
     };
     let says = |how, sent| words::without_an_answer(&ended(how, sent));
-    assert!(matches!(
-        ended(api::How::Answered, &sent).how,
-        How::AnsweredHere { .. }
-    ));
     assert_eq!(says(api::How::Answered, &sent), None);
     let hows = [
         api::How::InItsTerminal { given: None },
@@ -274,6 +271,43 @@ fn each_end_says_what_is_known_of_my_answer() {
 }
 
 #[test]
+fn a_row_tells_an_answer_from_none_and_from_one_that_is_not_known() {
+    use komrade_hq_questions::DecidedQuestion;
+    let now = Timestamp::UNIX_EPOCH + TimeDelta::days(10);
+    let first = ReadLog::default();
+    let LogSaid::Page(mut page) = fixtures::log_at(now, &first) else {
+        panic!("the fixtures have a log")
+    };
+    let read = ReadLog { before: page.older };
+    let LogSaid::Page(rest) = fixtures::log_at(now, &read) else {
+        panic!("and older ones")
+    };
+    page.questions.extend(rest.questions);
+    let of = |name: &str| {
+        let mut all = page.questions.iter();
+        let over = all.find(|it| it.question.id == fixtures::id_of(name));
+        let decided = DecidedQuestion::from(over.expect("it is in the log"));
+        words::outcome(&decided.question, &decided.ended)
+    };
+    assert_eq!(
+        of("format"),
+        Outcome::Answered("CSV · Number · Total".to_owned())
+    );
+    assert_eq!(of("name"), Outcome::Answered("“A stray order”".to_owned()));
+    let short = Outcome::NotKnown("Answered in its terminal".to_owned());
+    assert_eq!(of("examples"), short);
+    let with_words =
+        Outcome::Answered("Delete them · “But leave those of the last week”".to_owned());
+    assert_eq!(of("branches"), with_words);
+    for name in ["failures", "cache"] {
+        assert!(matches!(of(name), Outcome::NotAnswered(_)), "{name}");
+    }
+    for name in ["examples", "retries", "colours"] {
+        assert!(matches!(of(name), Outcome::NotKnown(_)), "{name}");
+    }
+}
+
+#[test]
 fn a_pull_request_that_it_refers_to_is_shown_and_a_kind_that_is_not_known_is_not() {
     let mut refers = over("a", api::How::WentOn);
     refers.question.refs = vec![
@@ -288,4 +322,20 @@ fn a_pull_request_that_it_refers_to_is_shown_and_a_kind_that_is_not_known_is_not
         panic!("one is known")
     };
     assert_eq!(words::reference(it), "#108");
+}
+
+#[test]
+fn what_waits_is_the_number_of_the_pull_request_when_it_names_one() {
+    let says = |waits: &str| {
+        let mut over = over("a", api::How::WentOn);
+        over.question.facts.holds_up = Some(api::QuestionText::new(waits));
+        let question = komrade_hq_questions::DecidedQuestion::from(&over).question;
+        words::holds_up(&question).expect("something waits")
+    };
+    assert_eq!(says("#108 cannot be merged"), "#108");
+    assert_eq!(says("Nobody can merge w#1694."), "w#1694");
+    for all in ["#108 and #109 wait", "Two tasks on the board", "Task #next"] {
+        assert_eq!(says(all), all);
+    }
+    assert_eq!(says("The export stands still."), "The export stands still");
 }

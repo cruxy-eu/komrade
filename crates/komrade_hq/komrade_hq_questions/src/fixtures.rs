@@ -4,12 +4,18 @@ use chrono::{NaiveTime, TimeDelta};
 use komrade_hq_shell::{PullRequestRef, Timestamp};
 use komrade_kernel::SessionId;
 
+use crate::log::LogSaid;
 use crate::question::{
-    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId,
-    OpenQuestion, Part, Pick, Question, Reference, Standing, Undoing,
+    Advice, AnsweredWhere, Asked, Asker, Choice, Facts, How, ItemId, OpenQuestion, Part, Pick,
+    Question, Reference, Sent, Standing, Undoing,
 };
+use crate::said::QuestionsMessage;
+use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_kernel::QuestionId;
-use komrade_questions_api::{PartGiven, QuestionText};
+use komrade_questions_api as api;
+use komrade_questions_api::{
+    Keeping, LogPage, OpenQuestions, Over, PartGiven, QuestionText, ReadLog, UnreadableQuestion,
+};
 
 /// The ID of the question that the fixtures and the tests call `name`, in small letters and digits.
 pub fn id_of(name: &str) -> QuestionId {
@@ -20,6 +26,26 @@ pub fn id_of(name: &str) -> QuestionId {
 /// The questions that are open, the one that was asked first at the end.
 pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
     let minutes = |minutes| now - TimeDelta::minutes(minutes);
+    let mut can_wait = open(
+        question(
+            "metrics",
+            "claude@gadgets/metrics",
+            "f0f1f2f3",
+            choice(Part {
+                advice: recommends(2, "nothing else uses it."),
+                ..part(
+                    "Which port do the metrics use?",
+                    vec![
+                        ("9100", "The usual one. Taken on the build machine."),
+                        ("9464", "Free on every machine."),
+                    ],
+                )
+            }),
+            minutes(52),
+        ),
+        minutes(52),
+    );
+    can_wait.standing = Standing::WorksOn;
     vec![
         open(
             question(
@@ -250,106 +276,261 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
             },
             minutes(38),
         ),
+        can_wait,
     ]
 }
 
+/// What came of reading the decision log: what ended in each way, in two parts.
+pub fn log_at(now: Timestamp, read: &ReadLog) -> LogSaid {
+    let mut first = decided_at(now);
+    let rest = first.split_off(first.len() - 2);
+    let older = first.last().map(|it| it.question.id.clone());
+    match &read.before {
+        None => LogSaid::Page(LogPage {
+            questions: first,
+            older,
+            ..LogPage::default()
+        }),
+        before if *before == older => LogSaid::Page(LogPage {
+            questions: rest,
+            ..LogPage::default()
+        }),
+        Some(_) => LogSaid::NotInIt,
+    }
+}
+
+/// The same of a log that has one it cannot read, and of which the older part cannot be read at all.
+pub fn damaged_log_at(now: Timestamp, read: &ReadLog) -> LogSaid {
+    match log_at(now, read) {
+        LogSaid::Page(page) if read.before.is_none() => LogSaid::Page(LogPage {
+            unreadable: vec![UnreadableQuestion {
+                id: id_of("damaged"),
+                reason: "it is damaged".to_owned(),
+            }],
+            ..page
+        }),
+        LogSaid::Page(_) => LogSaid::NotRead {
+            reason: "the disk does not answer".to_owned(),
+        },
+        said => said,
+    }
+}
+
+/// A daemon that does not keep what I decide now, with the questions of [`open_at`] that it takes an answer to.
+pub fn not_kept(now: Timestamp) -> QuestionsMessage {
+    let questions = open_at(now).into_iter().filter_map(as_the_daemon_says);
+    StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(1),
+        state: OpenQuestions {
+            questions: questions.collect(),
+            terminals: api::Terminals::Known,
+            keeping: Keeping::NotKept {
+                reason: "the disk is full".to_owned(),
+            },
+            ..OpenQuestions::default()
+        },
+    })
+}
+
+fn as_the_daemon_says(open: OpenQuestion) -> Option<api::OpenQuestion> {
+    let question = open.question;
+    let (ItemId::Question(id), Asked::Choice { parts }) = (question.id, question.asked) else {
+        return None;
+    };
+    let parts = parts.into_iter().map(|it| api::Part {
+        text: it.text,
+        title: it.title,
+        background: it.more,
+        choices: it.choices,
+        advice: it.advice,
+        pick: it.pick,
+        is_cut: it.is_cut,
+    });
+    Some(api::OpenQuestion {
+        question: api::Question {
+            id,
+            asker: api::Asker {
+                session: question.asker.session,
+                address: question.asker.address,
+                helper: None,
+            },
+            refs: Vec::new(),
+            standing: match open.standing {
+                Standing::StandsStill { .. } => api::Standing::StandsStill,
+                Standing::WorksOn => api::Standing::WorksOn,
+                Standing::NotKnown => api::Standing::Unknown,
+            },
+            asked: api::Asked::Choice {
+                parts: parts.collect(),
+            },
+            facts: question.facts,
+            asked_at: question.asked_at,
+        },
+        sent: open.sent,
+        answered: open.answered,
+    })
+}
+
 /// What is decided, the newest first.
-pub fn decided_at(now: Timestamp) -> Vec<DecidedQuestion> {
+fn decided_at(now: Timestamp) -> Vec<Over> {
     let at = |days: i64, hour: u32, minute: u32| {
         let day = now.date_naive() - TimeDelta::days(days);
         let time = NaiveTime::from_hms_opt(hour, minute, 0).unwrap_or_default();
         day.and_time(time).and_utc()
     };
-    let took = |answer: usize| How::AnsweredHere {
-        given: vec![PartGiven {
-            answers: [answer].into(),
-            words: None,
-        }],
+    let part = |answers: &[usize], words: Option<&str>| PartGiven {
+        answers: answers.iter().copied().collect(),
+        words: words.map(text),
     };
-    let past = |id, title, answers: Vec<(&str, &str)>, how, at| DecidedQuestion {
-        question: question(
-            id,
-            "claude@gadgets/stream",
-            "a1b2c3d4",
-            choice(part(title, answers)),
-            at - TimeDelta::minutes(12),
-        ),
-        ended: Ended {
-            how,
-            sent: None,
-            at,
+    let asked = |id, asker: &str, asks, choices: &[(&str, &str)], how, at: Timestamp| Over {
+        question: api::Question {
+            id: id_of(id),
+            asker: api::Asker {
+                session: SessionId::from("a1b2c3d4"),
+                address: asker.parse().ok(),
+                helper: None,
+            },
+            refs: Vec::new(),
+            standing: api::Standing::StandsStill,
+            asked: api::Asked::Choice {
+                parts: vec![asked_part(asks, choices)],
+            },
+            facts: Facts::default(),
+            asked_at: at - TimeDelta::minutes(12),
         },
+        sent: None,
+        how,
+        at,
     };
-    vec![
-        past(
+    let answered = |given, over: Over| Over {
+        sent: Some(Sent { given, at: over.at }),
+        ..over
+    };
+    let mut missed = answered(
+        vec![part(&[1], None)],
+        asked(
             "missed",
+            "claude@gadgets/stream",
             "Does a client that lost its connection get what it missed?",
-            vec![
+            &[
                 ("Yes, the last 1,000 changes", "It keeps them in memory."),
                 (
                     "No, everything anew",
                     "It is slower, and there is less to go wrong.",
                 ),
             ],
-            took(1),
+            How::Answered,
             at(0, 7, 52),
         ),
-        past(
-            "format",
-            "Which format should the export have first?",
-            vec![
-                ("CSV", "Everybody reads it."),
-                ("Parquet", "It is a tenth of the size."),
-            ],
-            How::AnsweredInItsTerminal {
-                given: Some(vec![PartGiven {
-                    answers: [1].into(),
-                    words: None,
-                }]),
-            },
-            at(0, 6, 15),
-        ),
-        past(
+    );
+    missed.question.facts.holds_up = Some(text("#104 cannot be merged"));
+    let mut format = asked(
+        "format",
+        "claude@gadgets/export",
+        "Which format should the export have first?",
+        &[
+            ("CSV", "Everybody reads it."),
+            ("Parquet", "It is a tenth of the size."),
+        ],
+        How::InItsTerminal {
+            given: Some(vec![part(&[1], None), part(&[1, 2], None)]),
+        },
+        at(0, 6, 15),
+    );
+    if let api::Asked::Choice { parts } = &mut format.question.asked {
+        parts.push(api::Part {
+            pick: Pick::Several,
+            ..asked_part(
+                "Which columns does it have?",
+                &[("Number", ""), ("Total", ""), ("Shop", "")],
+            )
+        });
+    }
+    let mut branches = answered(
+        vec![part(&[1], Some("But leave those of the last week."))],
+        asked(
             "branches",
+            "claude@gizmos/yuri",
             "Delete the 14 branches that are merged?",
-            vec![("Delete them", "Each is in main."), ("Leave them", "")],
-            How::AnsweredHere {
-                given: vec![PartGiven {
-                    answers: [1].into(),
-                    words: Some(text("But leave those of the last week.")),
-                }],
-            },
+            &[("Delete them", "Each is in main."), ("Leave them", "")],
+            How::Answered,
             at(0, 5, 40),
         ),
-        past(
+    );
+    branches.question.facts.undoing = Some(Undoing::Final);
+    vec![
+        missed,
+        format,
+        branches,
+        asked(
             "failures",
+            "claude@gadgets/fetch",
             "After how many failures does a fetch give up?",
-            vec![("5", "It takes a minute."), ("20", "It takes ten minutes.")],
-            How::WentOn {
-                with: Some(text("5, as the other fetches do.")),
-            },
+            &[("5", "It takes a minute."), ("20", "It takes ten minutes.")],
+            How::WentOn,
             at(1, 16, 31),
         ),
-        past(
-            "name",
-            "What is an order without a shop called?",
-            vec![],
-            How::AnsweredHere {
-                given: vec![PartGiven {
-                    answers: [].into(),
-                    words: Some(text("A stray order.")),
-                }],
-            },
-            at(1, 14, 8),
+        answered(
+            vec![part(&[], Some("A stray order."))],
+            asked(
+                "name",
+                "claude@gadgets/store",
+                "What is an order without a shop called?",
+                &[],
+                How::Answered,
+                at(1, 14, 8),
+            ),
         ),
-        past(
+        asked(
             "examples",
+            "claude@platform/guide",
             "Do the examples use the new names already?",
-            vec![("Yes", ""), ("No", "")],
-            How::AnsweredInItsTerminal { given: None },
+            &[("Yes", ""), ("No", "")],
+            How::InItsTerminal { given: None },
+            at(1, 13, 20),
+        ),
+        asked(
+            "retries",
+            "claude@gadgets/fetch",
+            "Does a retry count as a call of its own?",
+            &[("Yes", ""), ("No", "")],
+            How::NotKnown,
+            at(1, 11, 5),
+        ),
+        asked(
+            "cache",
+            "claude@gadgets/search",
+            "Is the index kept between two runs?",
+            &[("Yes", "It starts at once."), ("No", "It is never stale.")],
+            How::AskerGone,
             at(4, 17, 20),
         ),
+        answered(
+            vec![part(&[2], None)],
+            asked(
+                "colours",
+                "claude@platform/guide",
+                "Are the pictures of the guide light or dark?",
+                &[("Light", ""), ("Dark", "")],
+                How::AskerGone,
+                at(4, 9, 2),
+            ),
+        ),
     ]
+}
+
+fn asked_part(asks: &str, choices: &[(&str, &str)]) -> api::Part {
+    let part = part(asks, choices.to_vec());
+    api::Part {
+        text: part.text,
+        title: None,
+        background: None,
+        choices: part.choices,
+        advice: None,
+        pick: part.pick,
+        is_cut: false,
+    }
 }
 
 fn open(question: Question, stands_still: Timestamp) -> OpenQuestion {

@@ -1,15 +1,14 @@
-//! The list at the left: its two filters, and a row for each question.
+//! The narrow list at the left of a question: its two filters, and a row for each question. The table has the same parts.
 
 use std::rc::Rc;
 
-use chrono::FixedOffset;
 use gpui::{AnyElement, Div, FontWeight, ScrollHandle, Stateful, div, prelude::*, px};
-use komrade_hq_shell::Timestamp;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 
 use super::{Around, LIGHTS, Run, row};
-use crate::state::{Filter, QuestionsCommand, QuestionsView, RowIs, RowView};
+use crate::lines::{Line, lines};
+use crate::state::{Filter, QuestionsCommand, QuestionsView};
 use crate::words;
 
 const WIDTH: f32 = 300.;
@@ -34,15 +33,18 @@ pub(super) fn list(
     theme: &Theme,
     run: &Run,
 ) -> Div {
-    let children = children(view, around.now, around.zone);
-    let children = children.into_iter().map(|child| match child {
-        Child::Day(day) => heading(day, theme).into_any_element(),
-        Child::Row(it) => {
+    let children = lines(view, around.now, around.zone).into_iter();
+    let children = children.map(|child| match child {
+        Line::Group(section, _) => {
+            heading(words::section(section).to_owned(), theme).into_any_element()
+        }
+        Line::Day(day, _) => heading(day, theme).into_any_element(),
+        Line::Row(it) => {
             let is_at = view.selected.as_ref() == Some(&it.question.id);
             row::row(it, is_at, view, around, theme, run).into_any_element()
         }
-        Child::Older => older(theme, run).into_any_element(),
-        Child::Later(count) => later(count, view.is_at_later, theme, run).into_any_element(),
+        Line::Older => older(theme, run).into_any_element(),
+        Line::Later(count) => later(count, view.is_at_later, theme, run).into_any_element(),
     });
     let children: Vec<AnyElement> = children.collect();
     div()
@@ -64,8 +66,8 @@ pub(super) fn list(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Hotline"),
         )
-        .child(filters(view, theme, run))
-        .children(faults(view).into_iter().map(|says| fault(says, theme)))
+        .child(filters(view, theme, run).px(px(8.)).pt(px(4.)))
+        .children(faults_in_lines(view, theme).map(|it| it.px(px(18.)).pt(px(8.))))
         .child(
             div()
                 .id("questions")
@@ -82,7 +84,7 @@ pub(super) fn list(
         )
 }
 
-fn filters(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
+pub(super) fn filters(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
     let filter = |name: &'static str, filter: Filter| -> Stateful<Div> {
         let is_it = view.filter == filter;
         let run = Rc::clone(run);
@@ -114,62 +116,11 @@ fn filters(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
         .flex_none()
         .flex()
         .gap(px(4.))
-        .px(px(8.))
-        .pt(px(4.))
         .child(filter("Open", Filter::Open).children(waits))
         .child(filter("Decided", Filter::Decided))
 }
 
-/// What the list has from top to bottom.
-enum Child<'a> {
-    /// What was decided on a day is under it.
-    Day(String),
-    Row(&'a RowView),
-    /// More is kept than is here.
-    Older,
-    /// So many are for later.
-    Later(usize),
-}
-
-fn children(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Child<'_>> {
-    let mut before = None;
-    let mut children = Vec::new();
-    for it in &view.rows {
-        if let RowIs::Decided(ended) = &it.is {
-            let day = words::day(ended.at, now, zone);
-            if before.as_ref() != Some(&day) {
-                children.push(Child::Day(day.clone()));
-                before = Some(day);
-            }
-        }
-        children.push(Child::Row(it));
-    }
-    if view.has_older && view.filter == Filter::Decided {
-        children.push(Child::Older);
-    }
-    if view.for_later > 0 {
-        children.push(Child::Later(view.for_later));
-    }
-    children
-}
-
-/// Which child of the list has to be in sight for the row that I am at: over the first one is its heading.
-pub(super) fn place_of_the_selected(
-    view: &QuestionsView,
-    now: Timestamp,
-    zone: FixedOffset,
-) -> Option<usize> {
-    let children = children(view, now, zone);
-    let at = children.iter().position(|it| match it {
-        Child::Row(row) => view.selected.as_ref() == Some(&row.question.id),
-        Child::Later(_) => view.is_at_later,
-        Child::Day(_) | Child::Older => false,
-    })?;
-    let is_the_first = !children[..at].iter().any(|it| matches!(it, Child::Row(_)));
-    Some(if is_the_first { 0 } else { at })
-}
-
-fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
+pub(super) fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let (bright, hover) = (theme.text, theme.hover);
     div()
@@ -206,17 +157,20 @@ fn faults(view: &QuestionsView) -> Vec<String> {
         .collect()
 }
 
-fn fault(says: String, theme: &Theme) -> Div {
-    div()
+/// The same under each other, if there is any.
+pub(super) fn faults_in_lines(view: &QuestionsView, theme: &Theme) -> Option<Div> {
+    let faults = faults(view);
+    let lines = div()
         .flex_none()
-        .px(px(18.))
-        .pt(px(8.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
         .text_size(px(12.))
-        .text_color(theme.orange)
-        .child(says)
+        .text_color(theme.orange);
+    (!faults.is_empty()).then(|| lines.children(faults))
 }
 
-fn older(theme: &Theme, run: &Run) -> Stateful<Div> {
+pub(super) fn older(theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let bright = theme.text;
     div()

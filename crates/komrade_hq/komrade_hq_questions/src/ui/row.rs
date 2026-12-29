@@ -1,8 +1,8 @@
-//! One row of the list. The list is to become a table: then this part gives way to its columns, and nothing else does.
+//! One row of the narrow list, next to the question that I am at.
 
 use std::rc::Rc;
 
-use crate::answers::AnswerIs;
+use crate::answers::{AnswerIs, MyAnswer};
 use gpui::{Div, Hsla, SharedString, Stateful, div, prelude::*, px};
 use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
@@ -26,15 +26,7 @@ pub(super) fn row(
     run: &Run,
 ) -> Stateful<Div> {
     let id = row.question.id.clone();
-    // It is named after its question, so a press that began on another one is no click on this one.
-    let name = match &id {
-        ItemId::Question(question) => format!("question:{}", question.as_str()),
-        ItemId::Terminal { session, helper } => {
-            let helper = helper.as_deref().unwrap_or_default();
-            format!("terminal:{session}:{helper}")
-        }
-    };
-    let run_of_it = Rc::clone(run);
+    let run_of_it = run;
     let run = Rc::clone(run);
     let hover = theme.hover;
     let title = div().flex_1().min_w_0().child(words::title(&row.question));
@@ -48,7 +40,7 @@ pub(super) fn row(
             .child(says)
     };
     let line = div()
-        .id(SharedString::from(name))
+        .id(name_of(&id))
         .flex_none()
         .flex()
         .items_center()
@@ -68,23 +60,7 @@ pub(super) fn row(
     let mine = row.mine.as_ref();
     let said = mine.and_then(|it| words::mine(&row.question, it, around.now, around.zone));
     if let (Some(mine), Some((says, is))) = (mine, said) {
-        let takes_back = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. });
-        let undo = takes_back.then(|| {
-            let run = Rc::clone(&run_of_it);
-            let id = row.question.id.clone();
-            let bright = theme.text;
-            div()
-                .id("undo")
-                .flex_none()
-                .text_color(theme.text_2)
-                .hover(move |style| style.text_color(bright))
-                .on_click(once(move |window, cx| {
-                    // The row under it would go to the question.
-                    cx.stop_propagation();
-                    run(QuestionsCommand::TakeBack(id.clone()), window, cx);
-                }))
-                .child("Undo")
-        });
+        let undo = undo(row, mine, theme, run_of_it);
         let says = div().flex_1().min_w_0().truncate().child(says);
         let is_an_answer = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::MayBeSent { .. });
         return line
@@ -126,8 +102,47 @@ fn icon_of(kind: Kind, theme: &Theme) -> Option<(Icon, Hsla)> {
     match kind {
         Kind::Question => None,
         Kind::Final => Some((Icon::Lock, theme.muted)),
-        Kind::Plan => Some((Icon::File, theme.muted)),
+        Kind::Plan => Some((Icon::Plan, theme.muted)),
         Kind::Permission | Kind::SomethingElse => Some((Icon::Session, theme.muted)),
         Kind::Alarm => Some((Icon::Alert, theme.orange)),
     }
+}
+
+/// It is named after its question, so a press that began on another one is no click on this one.
+pub(super) fn name_of(id: &ItemId) -> SharedString {
+    let name = match id {
+        ItemId::Question(question) => format!("question:{}", question.as_str()),
+        ItemId::Terminal { session, helper } => {
+            let helper = helper.as_deref().unwrap_or_default();
+            format!("terminal:{session}:{helper}")
+        }
+    };
+    name.into()
+}
+
+/// What takes `mine` back, for as long as it can be.
+pub(super) fn undo(
+    row: &RowView,
+    mine: &MyAnswer,
+    theme: &Theme,
+    run: &Run,
+) -> Option<Stateful<Div>> {
+    if !matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. }) {
+        return None;
+    }
+    let run = Rc::clone(run);
+    let id = row.question.id.clone();
+    let bright = theme.text;
+    let undo = div()
+        .id("undo")
+        .flex_none()
+        .text_color(theme.text_2)
+        .hover(move |style| style.text_color(bright))
+        .on_click(once(move |window, cx| {
+            // The row under it would go to the question.
+            cx.stop_propagation();
+            run(QuestionsCommand::TakeBack(id.clone()), window, cx);
+        }))
+        .child("Undo");
+    Some(undo)
 }

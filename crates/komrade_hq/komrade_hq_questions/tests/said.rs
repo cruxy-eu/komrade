@@ -107,6 +107,8 @@ fn with(state: OpenQuestions) -> QuestionsState {
     let mut questions = QuestionsState::default();
     questions.handle(QuestionsInput::Shown(Shown::List), at(0));
     questions.handle(QuestionsInput::Said(snapshot(state)), at(0));
+    // It opens the first one.
+    questions.handle(QuestionsInput::Command(QuestionsCommand::GoOn), at(0));
     questions
 }
 

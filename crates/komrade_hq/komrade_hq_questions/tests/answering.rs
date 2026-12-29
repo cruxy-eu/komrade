@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, ItemId, Kind, PartGiven, QuestionText, QuestionsCommand, QuestionsEvent, QuestionsInput,
-    QuestionsState, Saying, Shown, fixtures,
+    Field, ItemId, Kind, Look, PartGiven, Pick, QuestionText, QuestionsCommand, QuestionsEvent,
+    QuestionsInput, QuestionsState, Saying, Shown, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 
@@ -26,6 +26,9 @@ impl Desk {
         desk.opens(-10_000);
         desk.questions
             .handle(QuestionsInput::Shown(shown), at(-10_000));
+        if shown == Shown::List {
+            desk.does(QuestionsCommand::GoOn, -10_000);
+        }
         desk
     }
 
@@ -138,6 +141,9 @@ fn a_key_that_opens_the_screen_does_not_answer_the_question_that_it_shows() {
     for shown in [Shown::List, Shown::Briefing] {
         let mut desk = Desk::new(Shown::Away);
         desk.questions.handle(QuestionsInput::Shown(shown), at(0));
+        if shown == Shown::List {
+            assert_eq!(desk.key("enter", 0), None, "it opens the question");
+        }
         assert_eq!(desk.key("enter", 239), None);
         assert!(desk.key("enter", 240).is_some());
     }
@@ -269,6 +275,33 @@ fn the_answer_that_is_framed_is_the_one_that_enter_takes() {
 }
 
 #[test]
+fn no_key_answers_in_the_table_and_enter_opens_the_question() {
+    let mut desk = Desk::new(Shown::Briefing);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(0));
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::List), at(0));
+    assert_eq!(desk.questions.view().look, Look::Table);
+    assert!(desk.questions.view().writing.is_none());
+    for key in ["1", "d", "p", "0", "l", "m"] {
+        assert_eq!(desk.key(key, 5_000), None, "{key}");
+        assert_eq!(desk.questions.view().look, Look::Table, "{key}");
+        assert_eq!(desk.questions.view().field, Field::HasNot, "{key}");
+    }
+    assert!(desk.answers().is_empty());
+
+    assert_eq!(desk.key("enter", 6_000), None);
+    assert_eq!(desk.questions.view().look, Look::WithTheQuestion);
+    assert_eq!(desk.key("enter", 6_100), None, "it was pressed twice");
+    assert!(desk.key("1", 6_300).is_some());
+
+    let back = desk.questions.goes_back_by("escape");
+    desk.does(back.expect("it goes to the table"), 7_000);
+    assert_eq!(desk.questions.view().look, Look::Table);
+    assert_eq!(desk.questions.goes_back_by("escape"), None);
+}
+
+#[test]
 fn a_draft_goes_out_by_enter_in_the_field_alone() {
     let with_a_draft = |is_it: fn(&komrade_hq_questions::RowView) -> bool| {
         let mut desk = Desk::new(Shown::List);
@@ -295,6 +328,48 @@ fn a_draft_goes_out_by_enter_in_the_field_alone() {
     let writing = desk.questions.view().writing.clone();
     let writing = writing.expect("the first part has no answer yet");
     assert!(writing.part == 0 && writing.parts[0].is_empty());
+}
+
+#[test]
+fn an_answer_that_i_sent_from_the_field_and_took_out_again_is_none() {
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    let several = |desk: &Desk| {
+        let question = &desk.questions.selected().expect("I am at it").question;
+        let mut parts = question.parts().iter();
+        let several = parts.position(|it| it.pick == Pick::Several);
+        several.expect("it has a part where I can choose several")
+    };
+    let several = several(&desk);
+    desk.does(QuestionsCommand::GoToPart(several), 1_000);
+    assert_eq!(desk.writes("1", 1_000), None);
+    desk.key("escape", 1_000);
+    desk.does(QuestionsCommand::GoToPart(several), 1_000);
+    desk.key("1", 1_000);
+    let part = |desk: &Desk| {
+        let writing = desk.questions.view().writing.clone();
+        writing.expect("I can answer it").parts[several].clone()
+    };
+    assert!(part(&desk).is_empty());
+
+    // The others have an answer, and it is not sent without this one.
+    desk.key("enter", 1_000);
+    for other in 0..part_count(&desk) {
+        if other != several {
+            desk.does(QuestionsCommand::GoToPart(other), 1_000);
+            assert_eq!(desk.key("1", 1_000), None);
+        }
+    }
+    assert!(part(&desk).is_empty());
+    desk.does(QuestionsCommand::GoToPart(several), 1_000);
+    desk.key("2", 1_000);
+    let given = desk.key("enter", 1_000).expect("each part has one now");
+    assert_eq!(given[several], numbers(&[2])[0]);
+}
+
+fn part_count(desk: &Desk) -> usize {
+    let selected = desk.questions.selected();
+    selected.map_or(0, |it| it.question.parts().len())
 }
 
 #[test]
@@ -635,4 +710,49 @@ fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
     desk.questions
         .handle(QuestionsInput::TimePassed, at(left + 5_000));
     assert_eq!(desk.questions.command_for("cmd-z", Focus::Commands), None);
+}
+
+#[test]
+fn enter_opens_what_came_after_all_was_over_and_does_not_stop_at_the_table() {
+    let mut questions = QuestionsState::default();
+    questions.handle(QuestionsInput::Open(Vec::new()), at(0));
+    questions.handle(QuestionsInput::Shown(Shown::List), at(0));
+    let open = fixtures::open_at(at(0));
+    questions.handle(QuestionsInput::Open(open), at(1_000));
+    if questions.view().selected.is_some() {
+        panic!("nobody chose one")
+    }
+    let go_on = QuestionsInput::Command(QuestionsCommand::GoOn);
+    questions.handle(go_on, at(2_000));
+    assert_eq!(questions.view().look, Look::WithTheQuestion);
+    assert!(questions.view().selected.is_some());
+}
+
+#[test]
+fn undo_in_the_table_takes_back_no_part_that_is_out_of_sight() {
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    assert_eq!(desk.does(QuestionsCommand::Choose(1), 1_000), None);
+    let part = |desk: &Desk| {
+        let writing = desk.questions.view().writing.as_ref();
+        writing.map(|it| it.part)
+    };
+    assert_eq!(part(&desk), Some(1));
+
+    desk.does(QuestionsCommand::ShowTable, 2_000);
+    let undo = || QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
+    assert_eq!(desk.questions.handle(undo(), at(3_000)), []);
+    desk.does(QuestionsCommand::GoOn, 4_000);
+    assert_eq!(part(&desk), Some(1), "it is as it was");
+    desk.questions.handle(undo(), at(5_000));
+    assert_eq!(part(&desk), Some(0));
+}
+
+#[test]
+fn no_key_answers_for_a_moment_when_i_come_back_from_what_is_decided() {
+    let mut desk = Desk::new(Shown::List);
+    desk.does(QuestionsCommand::ToggleDecided, 0);
+    desk.does(QuestionsCommand::ToggleDecided, 1_000);
+    assert_eq!(desk.does(QuestionsCommand::Choose(1), 1_100), None);
+    assert!(desk.does(QuestionsCommand::Choose(1), 1_300).is_some());
 }

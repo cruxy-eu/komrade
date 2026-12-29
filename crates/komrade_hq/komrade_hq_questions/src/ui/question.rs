@@ -3,16 +3,14 @@
 use std::rc::Rc;
 
 use crate::answers::{AnswerIs, Holds};
-use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Div, Entity, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
 use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 use super::{Around, DIMMED, Run};
-use crate::question::{
-    Advice, AnsweredWhere, Asked, Choice, How, Kind, Part, Pick, Reference, Undoing,
-};
+use crate::question::{Advice, AnsweredWhere, Asked, Choice, Kind, Part, Pick, Reference, Undoing};
 use crate::state::{Field, QuestionsCommand, RowIs, RowView};
 use crate::words;
 use crate::writing::{Began, Saying, Writing, says};
@@ -130,14 +128,7 @@ fn given_of(row: &RowView) -> Option<&[PartGiven]> {
     match &row.is {
         RowIs::Open { sent, .. } => sent.as_ref().map(|it| it.given.as_slice()),
         RowIs::Left => None,
-        RowIs::Decided(ended) => match &ended.how {
-            How::AnsweredHere { given } => Some(given),
-            How::AnsweredInItsTerminal { given } => given.as_deref(),
-            // None of its answers is mine, or one that its agent may not have.
-            How::WentOn { .. } | How::NotKnown | How::AskerGone | How::Unknown => {
-                Some(ended.sent.as_ref().map_or(&[], |it| it.given.as_slice()))
-            }
-        },
+        RowIs::Decided(ended) => Some(ended.given()),
     }
 }
 
@@ -146,16 +137,7 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
         RowIs::Open { standing, .. } => words::standing(*standing, around.now),
         RowIs::Left | RowIs::Decided(_) => None,
     };
-    let ring = div()
-        .size(px(12.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(theme.blue)
-        .child(div().size(px(5.)).rounded_full().bg(theme.blue));
+    let ring = ring(theme.blue).child(dot(theme.blue));
     div()
         .flex()
         .items_center()
@@ -190,6 +172,23 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
                 .child(div().text_color(theme.blue).child(does))
                 .child(so_long)
         }))
+}
+
+/// What stands before who asks: with a dot in it, that one stands still.
+pub(super) fn ring(colour: Hsla) -> Div {
+    div()
+        .size(px(12.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(colour)
+}
+
+pub(super) fn dot(colour: Hsla) -> Div {
+    div().flex_none().size(px(5.)).rounded_full().bg(colour)
 }
 
 fn reference(it: &Reference, theme: &Theme) -> Div {
@@ -583,11 +582,7 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         ),
         RowIs::Open { .. } => None,
         RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
-        RowIs::Decided(ended) => {
-            let is_in_its_terminal = matches!(ended.how, How::AnsweredInItsTerminal { .. });
-            words::without_an_answer(ended)
-                .map(|says| quiet(says).when(!is_in_its_terminal, |it| it.italic()))
-        }
+        RowIs::Decided(ended) => words::without_an_answer(ended).map(|says| quiet(says).italic()),
     }
 }
 

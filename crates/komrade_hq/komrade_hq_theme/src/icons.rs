@@ -28,6 +28,8 @@ pub enum Icon {
     Branch,
     Stack,
     File,
+    /// What somebody means to do, written down.
+    Plan,
     Folder,
     Chevron,
     ChevronDown,
@@ -56,10 +58,18 @@ pub enum Icon {
     Lock,
     /// Messages.
     WalkieTalkie,
+    /// Something that I am asked.
+    Question,
+    /// Something else waits for it.
+    HoldsUp,
+    /// Its agent waits for it.
+    StandsStill,
+    /// Nothing waits for it.
+    CanWait,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 32] = [
+const ICONS: [(Icon, &str, &[u8]); 37] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -134,6 +144,11 @@ const ICONS: [(Icon, &str, &[u8]); 32] = [
         Icon::File,
         "icons/file.svg",
         include_bytes!("../assets/icons/file.svg"),
+    ),
+    (
+        Icon::Plan,
+        "icons/plan.svg",
+        include_bytes!("../assets/icons/plan.svg"),
     ),
     (
         Icon::Chevron,
@@ -219,6 +234,26 @@ const ICONS: [(Icon, &str, &[u8]); 32] = [
         Icon::WalkieTalkie,
         "icons/walkie-talkie.svg",
         include_bytes!("../assets/icons/walkie-talkie.svg"),
+    ),
+    (
+        Icon::Question,
+        "icons/question.svg",
+        include_bytes!("../assets/icons/question.svg"),
+    ),
+    (
+        Icon::HoldsUp,
+        "icons/holds-up.svg",
+        include_bytes!("../assets/icons/holds-up.svg"),
+    ),
+    (
+        Icon::StandsStill,
+        "icons/stands-still.svg",
+        include_bytes!("../assets/icons/stands-still.svg"),
+    ),
+    (
+        Icon::CanWait,
+        "icons/can-wait.svg",
+        include_bytes!("../assets/icons/can-wait.svg"),
     ),
 ];
 
