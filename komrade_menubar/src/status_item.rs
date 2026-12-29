@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use komrade_questions_client::{OpenQuestions, Waiting};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -14,7 +15,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
 
 use crate::daemon::{Command, DaemonProbe, DaemonStatus};
-use crate::waiting::Waiting;
+use crate::waiting;
 
 /// The command picked from the menu and not yet sent to the daemon.
 type Picked = Rc<Cell<Option<Command>>>;
@@ -165,7 +166,7 @@ impl StatusItem {
         let description = NSString::from_str(&status.description());
         self.state_line.setTitle(&description);
         self.waiting_line
-            .setTitle(&NSString::from_str(&waiting.description()));
+            .setTitle(&NSString::from_str(&waiting::description(waiting)));
         self.waiting_line.setHidden(waiting.total() == 0);
         for (command, item) in &self.commands {
             item.setHidden(!status.offers(*command));
@@ -183,13 +184,13 @@ impl StatusItem {
                 // A template image follows the menu bar's light or dark look.
                 image.setTemplate(true);
                 button.setImage(Some(&image));
-                button.setTitle(&NSString::from_str(&waiting.number()));
+                button.setTitle(&NSString::from_str(&waiting::number(waiting)));
                 button.setImagePosition(NSCellImagePosition::ImageLeading);
             }
             // A system without the symbol names the state in words.
             None => {
                 button.setImage(None);
-                let title = format!("{description} {}", waiting.number());
+                let title = format!("{description} {}", waiting::number(waiting));
                 button.setTitle(&NSString::from_str(title.trim_end()));
             }
         }
@@ -206,7 +207,7 @@ impl StatusItem {
                     Some(command) => probe.send(command),
                     None => probe.status(),
                 };
-                let waiting = probe.questions().as_ref().map(Waiting::of);
+                let waiting = probe.questions().as_ref().map(OpenQuestions::waiting);
                 let now = (status, waiting.unwrap_or_default());
                 if shown != Some(now) {
                     if shown.map(|(status, _)| status) != Some(status) {
