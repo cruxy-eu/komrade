@@ -2548,15 +2548,15 @@ fn keys(hq: &mut Hq, keys: &[&str], now: Timestamp, made_up: &mut fixtures::Made
 fn the_word_hotline_counts_the_questions_that_are_open_and_leads_to_them() {
     let made_up = &mut fixtures::MadeUp::default();
     let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
-    assert_eq!(hq.view().inbox.hotline, 8);
+    assert_eq!(hq.view().inbox.hotline, 9);
 
     let word = Command::Inbox(InboxCommand::OpenHotline);
     hq.handle(Input::Command(word), morning());
     assert_eq!(hq.view().front, Screen::Questions);
-    assert_eq!(hq.view().questions.rows.len(), 8);
+    assert_eq!(hq.view().questions.rows.len(), 9);
 
     hq.handle(Input::MailRefused(Refusal::NotServed), noon());
-    assert_eq!(hq.view().inbox.hotline, 8, "they are no mail");
+    assert_eq!(hq.view().inbox.hotline, 9, "they are no mail");
 }
 
 #[test]

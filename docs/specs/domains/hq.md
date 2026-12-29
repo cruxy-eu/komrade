@@ -907,7 +907,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **HQ alone holds what is for later**, in memory, so it is back when HQ starts again.
 - **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
   The number works once the question stood there for one second.
-- **No key and no click answers for a moment** where it could land on something else: 240 ms after an answer and while a question comes into the Briefing, and 700 ms after the question that I am at changed by itself.
+- **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
 
 ### The order

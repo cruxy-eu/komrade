@@ -77,7 +77,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     )
     .with_keys("0", &["0"]),
     Named::new(
-        "Answer in my own words",
+        "Write an answer of my own",
         Group::Questions,
         Kind::Often,
         QuestionsCommand::EnterField,

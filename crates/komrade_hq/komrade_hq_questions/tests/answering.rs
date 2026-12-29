@@ -150,6 +150,16 @@ fn a_key_pressed_twice_does_not_answer_the_next_question_too() {
 }
 
 #[test]
+fn a_key_that_opens_the_screen_does_not_answer_the_question_that_it_shows() {
+    for shown in [Shown::List, Shown::Briefing] {
+        let mut desk = Desk::new(Shown::Away);
+        desk.questions.handle(QuestionsInput::Shown(shown), at(0));
+        assert_eq!(desk.key("enter", 239), None);
+        assert!(desk.key("enter", 240).is_some());
+    }
+}
+
+#[test]
 fn enter_takes_what_is_recommended_and_nothing_where_nothing_is() {
     let mut desk = Desk::new(Shown::List);
     let recommended = desk

@@ -3,9 +3,9 @@
 use chrono::{FixedOffset, TimeDelta};
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    AnsweredWhere, Asked, DecidedQuestion, Filter, ItemId, Kept, Kind, NotKnown, OpenQuestion,
-    QuestionId, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Shown,
-    Standing, fixtures, words,
+    AnsweredWhere, Asked, COMES_IN, DecidedQuestion, Filter, ItemId, Kept, Kind, NotKnown,
+    OpenQuestion, QuestionId, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
+    RowIs, Shown, Standing, fixtures, words,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_kernel::SessionId;
@@ -117,7 +117,10 @@ fn a_question_that_comes_into_the_silence_waits_until_i_ask_for_it() {
     let enter = state.command_for("enter", Focus::Tab).expect("it goes on");
     assert_eq!(does(&mut state, enter.clone()), []);
     assert_eq!(selected(&state), Some(id("a")));
-    assert_eq!(does(&mut state, enter), [], "it is a question now");
+    assert_eq!(does(&mut state, enter.clone()), [], "I pressed it twice");
+    let later = at(0) + COMES_IN;
+    let events = state.handle(QuestionsInput::Command(enter), later);
+    assert!(matches!(events[..], [QuestionsEvent::Answer(_)]));
 }
 
 #[test]

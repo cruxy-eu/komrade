@@ -864,6 +864,12 @@ impl HqWindow {
         }
     }
 
+    /// Whether the screen of the questions or the Briefing is in front.
+    #[cfg(feature = "screenshot")]
+    pub(crate) fn is_at_the_questions(&self) -> bool {
+        matches!(self.hq.view().front, Screen::Questions | Screen::Briefing)
+    }
+
     /// The field of the question that I am at changed, or the keys came or left.
     fn own_words_changed(
         &mut self,
@@ -1459,6 +1465,8 @@ mod tests {
         };
         let mine = (Some(0), Some("1 of them, j".to_owned()));
         assert_eq!(written(&mut cx), mine);
+        // The questions came just now, and what answers rests that long.
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(written(&mut cx), (Some(1), Some(String::new())));

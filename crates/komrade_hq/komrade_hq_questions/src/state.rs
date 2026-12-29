@@ -458,10 +458,13 @@ impl QuestionsState {
         was_shown: Shown,
         now: Timestamp,
     ) {
+        let is_another = self.open.selected() != was_at || self.shown != was_shown;
         if was_asked.is_some_and(|before| before != self.asks_me()) {
             self.rests_until = Some(now + ANSWERS_REST_FOR);
+        } else if is_another {
+            // The key that brought it here may be pressed twice: it answered the one before, or opened the screen.
+            self.rests_until = self.rests_until.max(Some(now + COMES_IN));
         }
-        let is_another = self.open.selected() != was_at || self.shown != was_shown;
         if is_another {
             self.stands_since = Some(now);
         }
@@ -524,17 +527,11 @@ impl QuestionsState {
         let given = with(&mut writing, &question);
         self.writing.insert(id.clone(), writing);
         let given = given?;
-        self.goes_on_after_an_answer(now);
+        self.open.go_to_the_next_open();
         Some(QuestionsEvent::Answer(AnswerCommand::Give {
             question: id,
             given,
         }))
-    }
-
-    fn goes_on_after_an_answer(&mut self, now: Timestamp) {
-        self.open.go_to_the_next_open();
-        // A key that I pressed twice does not answer the next one too.
-        self.rests_until = Some(now + COMES_IN);
     }
 
     fn comes_to(&mut self, shown: Shown) {
@@ -630,7 +627,7 @@ impl QuestionsState {
                 let ItemId::Question(question) = self.takes_an_answer(now)?.id.clone() else {
                     return None;
                 };
-                self.goes_on_after_an_answer(now);
+                self.open.go_to_the_next_open();
                 let later = AnswerCommand::Later { question };
                 return Some(QuestionsEvent::Answer(later));
             }

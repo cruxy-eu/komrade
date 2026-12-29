@@ -127,6 +127,49 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
             minutes(19),
         ),
         open(
+            question(
+                "login",
+                "claude@gadgets/login",
+                "a7a8a9b0",
+                Asked::Choice {
+                    parts: vec![
+                        Part {
+                            title: Some(text("Login")),
+                            advice: recommends(1, "no password is kept then."),
+                            ..part(
+                                "How do people log in?",
+                                vec![
+                                    ("With a passkey", "Old browsers cannot."),
+                                    ("With a password", "Somebody has to reset them."),
+                                ],
+                            )
+                        },
+                        Part {
+                            title: Some(text("Pages")),
+                            pick: Pick::Several,
+                            ..part(
+                                "Which pages need it?",
+                                vec![
+                                    ("The settings", ""),
+                                    ("The reports", ""),
+                                    ("The start page", ""),
+                                ],
+                            )
+                        },
+                        Part {
+                            title: Some(text("Time")),
+                            ..part(
+                                "How long does a login last?",
+                                vec![("A day", ""), ("A month", "")],
+                            )
+                        },
+                    ],
+                },
+                minutes(22),
+            ),
+            minutes(22),
+        ),
+        open(
             Question {
                 facts: Facts {
                     holds_up: Some(text("The branch of the export cannot be merged")),
