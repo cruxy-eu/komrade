@@ -169,6 +169,11 @@ impl Part {
         self.pick
     }
 
+    /// Whether its dialog shows more than was said here.
+    pub fn has_more_in_its_dialog(&self) -> bool {
+        self.has_more
+    }
+
     /// Whether all that its dialog shows is here.
     pub fn is_whole(&self) -> bool {
         let choices = self.choices.iter();

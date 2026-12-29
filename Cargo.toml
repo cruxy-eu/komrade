@@ -109,6 +109,7 @@ komrade_picker = { path = "crates/komrade_picker" }
 komrade_questions = { path = "crates/komrade_questions/komrade_questions" }
 komrade_questions_api = { path = "crates/komrade_questions/komrade_questions_api" }
 komrade_questions_client = { path = "crates/komrade_questions/komrade_questions_client" }
+komrade_questions_conformance = { path = "crates/komrade_questions/komrade_questions_conformance" }
 komrade_questions_server = { path = "crates/komrade_questions/komrade_questions_server" }
 komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }

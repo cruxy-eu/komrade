@@ -6844,6 +6844,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_questions_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_questions",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_questions_server"
 version = "0.1.0"
 dependencies = [
