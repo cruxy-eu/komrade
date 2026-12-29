@@ -61,7 +61,9 @@ fn end(mail: &mut Mail, name: &str) {
 
 fn question(request: &str, to: &str) -> SendMessage {
     SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note(request, to, "Which base?")
     }
 }

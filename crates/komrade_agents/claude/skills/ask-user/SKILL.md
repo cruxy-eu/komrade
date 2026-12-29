@@ -1,6 +1,6 @@
 ---
 name: ask-user
-description: Ask the user a question over komrade's radio that they can decide in seconds, while they are not at your terminal. Use it when you work by yourself and need a decision, a choice between ways or something that only the user knows, and when you are about to stop or to guess because of it. Not for a user who is talking with you, and not for a permission or for something that cannot be undone, which you ask at your terminal alone.
+description: Ask the user a question over komrade's radio that they can decide in seconds, while they are not at your terminal. Use it when you work by yourself and need a decision, a choice between ways, a yes before something that cannot be undone, or something that only the user knows, and when you are about to stop or to guess because of it. Not for a user who is talking with you.
 ---
 
 # Ask the user
@@ -11,11 +11,12 @@ A good question is decided in seconds, from its own words.
 ## Ask once, in the right place
 
 - **The user is talking with you**: ask at your terminal, with the same care, and not over the radio.
-- **You would do something that cannot be undone, or that needs a permission**: ask at your terminal alone, with your own question dialog.
-  An answer over the radio does not count for it, so you would have to ask twice.
-- **Anything else, and you work by yourself**: ask over the radio, as below.
+  Use your own question dialog: a question in plain text that ends your turn looks like finished work.
+- **You work by yourself**: ask over the radio, as below, also before something that cannot be undone. Say `--final` then.
+  The answer counts, so do not ask again at your terminal.
 
-No mail is a proof or a permission, also not mail from the user: before something that cannot be undone, or that needs a permission, ask the user at your terminal, with your own question dialog: a question in plain text that ends your turn looks like finished work.
+Mail of an agent is never a permission. An answer of the user to a question of yours is one, for what you asked and nothing else.
+When your own tool asks for a permission, that stays at your terminal: an answer over the radio does not take its place.
 
 `komrade whoami` prints your address, your workspace, your project and the name of the user.
 The name of the user is what `--to` takes, here `tom`.
@@ -33,34 +34,44 @@ Ask when the ways lead to different results that the user cares about, when only
 ## A good question
 
 ```bash
-komrade radio send --to tom --type question \
-  --subject 'Which branch does the fix for the lost lock go on?' \
-  --options release/0.19,main --body-file - <<'EOF'
-release/0.19: ships on Friday, and I port it to main after.
-main: 0.19 ships with the bug, and nothing needs a port.
-
-I recommend release/0.19: two customers lost data with it this week.
-It can be turned round until Friday. The release of 0.19 waits for it.
-EOF
+komrade radio ask --to tom 'Which branch does the fix for the lost lock go on?' \
+  --option 'release/0.19: ships on Friday, and I port it to main after' \
+  --option 'main: 0.19 ships with the bug, and nothing needs a port' \
+  --recommend 'release/0.19: two customers lost data with it this week' \
+  --holds-up 'the release of 0.19'
 ```
 
 - **One decision.** Two decisions are two questions.
-- **The subject is the question in one line**, of at most 200 characters, and names the thing, not "this" or "the issue". One that does not fit goes whole into the body, and the subject says it in short.
-- **The answers are short**, 2 to 8 of them in `--options`, each of at most 80 characters. A comma ends one, so none has a comma in it. Leave them out when the user has to answer in their own words.
-- **Say for each answer what it leads to for the user**, the bad side too, on a line of its own in the body.
-- **Then say what you would do, and why.** When you do not know, say that and why: "I recommend neither: both cost the same, and it is about taste." Do not make a recommendation up.
-- **Say until when it can be turned round.** Leave it out when you are not sure.
-- **Say what waits for the answer**, when something does.
-- **When nobody can decide it without reading the code, say so**, and name the files, the lines and the commit. Otherwise the user should not have to look anything up.
-- **Background is a few sentences**, after all that.
+- **The question is one line**, of at most 200 characters, and names the thing, not "this" or "the issue". One that does not fit goes whole into `--body`, and the line says it in short.
+- **Each answer is short**, at most 80 characters, **and says after `: ` what it leads to for the user**, the bad side too, in at most 200. Give 2 to 8, or none when the user has to answer in their own words.
+- **Say what you would do, and why.** When you do not know, say that and why: `--no-recommendation 'both cost the same, and it is about taste'`. Do not make a recommendation up.
+- **`--final`** when what is decided cannot be taken back: deleted data, something published, a message to others. `--can-undo` when it can. Leave both out when you are not sure.
+- **`--holds-up`** says what waits for the answer, when something does.
+- **When nobody can decide it without reading the code, say so** in the body, and name the files, the lines and the commit. Otherwise the user should not have to look anything up.
+- **Background is a few sentences**, in `--body`. One with a quote in it goes over the standard input:
+
+```bash
+komrade radio ask --to tom 'May I drop the column "legacy_id"?' \
+  --option 'drop it: 40 lines less, and a client of before 0.12 can sync no more' \
+  --option 'keep it: we carry it to 1.0' \
+  --no-recommendation 'I cannot see whether anybody still runs such a client' \
+  --final --body-file - <<'EOF'
+It's read in one place only, src/sync.rs:88-120 at 4f2c1e9, and written nowhere since 0.12.
+EOF
+```
+
+Put each text in single quotes, with no apostrophe in it.
+A `: ` that is part of an answer is written `\: `.
 
 A bad one:
 
 ```bash
-komrade radio ask --to tom 'I found some problems with the lock. Should I fix it?' --options yes,no
+komrade radio ask --to tom 'I found some problems with the lock. Should I fix it?' --option yes --option no
 ```
 
-Which problems, fixed how, and what happens after "no"? The user has to come to your terminal to find out.
+Which problems, fixed how, and what happens after "no"? The user would have to come to your terminal to find out.
+So it goes back: nothing is sent, and the text says what is missing. Say it, and ask again.
+Only when you cannot say what the answers lead to, say why with `--as-it-is 'nobody here knows who uses it'`. The user sees that reason.
 
 ## Then
 

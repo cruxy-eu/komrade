@@ -19,10 +19,11 @@ use komrade_walkie_talkie::{
     WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Ask, Check, Field, LastMessage, ListError, ListMessages, ListSafehouses,
-    MailText, Mark, MarkAs, MarkError, MessageReference, MessagesError, MessagesOf, MyMailChange,
-    NewestChange, Reaches, Read, ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then,
-    WaitForMail, Waited, WalkieTalkieClient, Writer,
+    self as wire, Advice, Ask, Asks, Check, Choice, Field, Lacking, LastMessage, ListError,
+    ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference,
+    MessagesError, MessagesOf, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope,
+    Send, SendError, SendKind, Since, Then, Undoing, WaitForMail, Waited, WalkieTalkieClient,
+    Writer,
 };
 use komrade_walkie_talkie_server::{
     SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
@@ -201,6 +202,14 @@ impl Served {
     }
 }
 
+fn choices(answers: [(&str, Option<&str>); 2]) -> Vec<Choice> {
+    let choices = answers.map(|(answer, leads_to)| Choice {
+        answer: MailText::new(answer),
+        leads_to: leads_to.map(MailText::new),
+    });
+    choices.into()
+}
+
 fn message(request: &str, to: &str, kind: SendKind) -> Send {
     Send {
         request: format!("request-{request}"),
@@ -234,7 +243,7 @@ async fn the_sender_is_whoever_shows_a_token_and_the_mail_is_read_once() {
     let (api, main) = (served.agent(API), served.agent(MAIN));
 
     let question = Send {
-        options: vec![MailText::new("release"), MailText::new("main")],
+        options: choices([("release", None), ("main", None)]),
         ..message("1", "claude@main", SendKind::Question)
     };
     let sent = soon(api.send(&question)).await.unwrap().unwrap();
@@ -252,7 +261,11 @@ async fn the_sender_is_whoever_shows_a_token_and_the_mail_is_read_once() {
     assert_eq!(handed.from.to_string(), API);
     assert_eq!(handed.written_by, Writer::Agent);
     assert_eq!(handed.body.as_str(), "Release or main?");
-    assert_eq!(handed.options, question.options);
+    let asks = Asks {
+        options: question.options,
+        ..Asks::default()
+    };
+    assert_eq!(handed.asks.as_deref(), Some(&asks));
     assert_eq!(nothing.messages, []);
     let mut happened = Vec::new();
     for _ in 0..3 {
@@ -293,7 +306,7 @@ async fn what_cannot_be_sent_is_refused_and_nothing_of_it_is_said() {
             ..note()
         },
         Send {
-            options: vec![MailText::new(secret), MailText::new("no")],
+            options: choices([(secret, None), ("no", None)]),
             ..note()
         },
     ] {
@@ -364,8 +377,7 @@ async fn a_question_is_answered_and_the_first_answer_closes_it() {
     let ask = Ask {
         request: "request-1".to_owned(),
         to: "tom".to_owned(),
-        question: MailText::new("Which base?"),
-        options: vec![MailText::new("release"), MailText::new("main")],
+        ..asking()
     };
     let reply = |request: &str, body: &str| Reply {
         request: request.to_owned(),
@@ -701,6 +713,8 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
         to: "tom".to_owned(),
         question: MailText::new("Which base?"),
         options: vec![],
+        advice: None,
+        ..asking()
     };
     let asked = soon(api.ask(&ask)).await.unwrap().unwrap();
     let answer_to = Some(asked.id.clone());
@@ -956,4 +970,145 @@ async fn a_process_that_is_not_the_agent_is_handed_nothing_and_an_agent_reads_by
     let holder = Holder::Session { id: MAIN.into() };
     let mailbox = served.store.mailbox(&holder).await.unwrap();
     assert!(mailbox.entries().is_empty());
+}
+
+fn asking() -> Ask {
+    Ask {
+        request: "request-1".to_owned(),
+        to: "tom".to_owned(),
+        question: MailText::new("Which base?"),
+        body: MailText::default(),
+        r#in: None,
+        options: choices([("release", Some("on Friday")), ("main", Some("next month"))]),
+        advice: Some(Advice::Recommends {
+            answer: 1,
+            why: MailText::new("two customers wait"),
+        }),
+        undoing: Some(Undoing::Final),
+        holds_up: Some(MailText::new("the release")),
+        as_it_is: None,
+    }
+}
+
+#[tokio::test]
+async fn i_read_all_that_a_question_says_and_one_that_says_too_little_goes_back() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let ask = Ask {
+        body: MailText::new("It is the fix\nfor the lost lock."),
+        ..asking()
+    };
+    let bare = Ask {
+        options: choices([("release", Some("on Friday")), ("main", None)]),
+        advice: None,
+        ..asking()
+    };
+
+    let back = soon(api.ask(&bare)).await.unwrap();
+    let sent = soon(api.ask(&ask)).await.unwrap().unwrap();
+    let on = Ask {
+        request: "request-2".to_owned(),
+        r#in: Some(sent.safehouse.clone()),
+        ..asking()
+    };
+    let on = soon(api.ask(&on)).await.unwrap().unwrap();
+    let read = soon(me.read(&Read {
+        of: "1".parse().unwrap(),
+    }))
+    .await;
+
+    let answers = vec![2];
+    let lacks = vec![Lacking::WhatAnswersLeadTo { answers }, Lacking::Advice];
+    assert_eq!(back, Err(SendError::GoesBack { lacks }));
+    assert_eq!(sent.id.to_string(), "msg-7f3a9c-1");
+    assert_eq!(on.safehouse, sent.safehouse);
+    let read = read.unwrap().unwrap();
+    let first = &read.messages[0];
+    assert_eq!(first.subject, Some(MailText::new("Which base?")));
+    assert_eq!(first.body, ask.body);
+    let asks = Asks {
+        options: ask.options,
+        advice: ask.advice,
+        undoing: ask.undoing,
+        holds_up: ask.holds_up,
+        as_it_is: None,
+    };
+    assert_eq!(first.asks.as_deref(), Some(&asks));
+}
+
+#[tokio::test]
+async fn a_part_of_a_question_that_cannot_be_is_named_and_not_repeated() {
+    let served = Served::start();
+    let api = served.agent(API);
+    let secret = "secret";
+    let long = || Some(MailText::new(secret.repeat(60)));
+    for (ask, wrong) in [
+        (
+            Ask {
+                question: MailText::new(secret.repeat(40)),
+                body: MailText::new("more"),
+                ..asking()
+            },
+            Field::Question,
+        ),
+        (
+            Ask {
+                options: choices([(secret, None), (secret, None)]),
+                ..asking()
+            },
+            Field::Options,
+        ),
+        (
+            Ask {
+                advice: Some(Advice::Recommends {
+                    answer: 3,
+                    why: MailText::new(secret),
+                }),
+                ..asking()
+            },
+            Field::Advice,
+        ),
+        (
+            Ask {
+                advice: Some(Advice::Unknown),
+                ..asking()
+            },
+            Field::Advice,
+        ),
+        (
+            Ask {
+                undoing: Some(Undoing::Unknown),
+                ..asking()
+            },
+            Field::Undoing,
+        ),
+        (
+            Ask {
+                holds_up: long(),
+                ..asking()
+            },
+            Field::HoldsUp,
+        ),
+        (
+            Ask {
+                as_it_is: long(),
+                ..asking()
+            },
+            Field::AsItIs,
+        ),
+        (
+            Ask {
+                as_it_is: Some(MailText::new(secret)),
+                ..asking()
+            },
+            Field::AsItIs,
+        ),
+    ] {
+        let error = soon(api.ask(&ask)).await.unwrap().unwrap_err();
+        assert!(!error.to_string().contains(secret), "{error}");
+        assert!(
+            matches!(error, SendError::NotValid { field, .. } if field == wrong),
+            "{error}"
+        );
+    }
 }

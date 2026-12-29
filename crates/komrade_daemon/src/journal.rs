@@ -17,7 +17,7 @@ use komrade_review::{
     PullRequestNumber, ReviewEvent,
 };
 use komrade_session::{Session, SessionsEvent};
-use komrade_walkie_talkie::{Moved, MovedKind, WalkieTalkieEvent};
+use komrade_walkie_talkie::{BareKind, Moved, WalkieTalkieEvent};
 use komrade_workspaces::{Placed, Workspace, WorkspacesEvent};
 
 use crate::event::FeatureEvent;
@@ -310,10 +310,10 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
                 kind: Kind::MessageSent {
                     to: to.clone(),
                     of: match kind {
-                        MovedKind::Note => MessageKind::Note,
-                        MovedKind::Question => MessageKind::Question,
-                        MovedKind::Answer => MessageKind::Answer,
-                        MovedKind::Escalation => MessageKind::Escalation,
+                        BareKind::Note => MessageKind::Note,
+                        BareKind::Question => MessageKind::Question,
+                        BareKind::Answer => MessageKind::Answer,
+                        BareKind::Escalation => MessageKind::Escalation,
                     },
                 },
             })
@@ -799,20 +799,20 @@ mod tests {
             address: "claude@kp/api".parse().unwrap(),
         };
         for (from, sent_as, actor, of) in [
-            ("tom", MovedKind::Note, Some(Actor::Me), MessageKind::Note),
+            ("tom", BareKind::Note, Some(Actor::Me), MessageKind::Note),
             (
                 "claude@kp/api",
-                MovedKind::Question,
+                BareKind::Question,
                 Some(agent.clone()),
                 MessageKind::Question,
             ),
             (
                 "claude@kp/api",
-                MovedKind::Escalation,
+                BareKind::Escalation,
                 Some(agent),
                 MessageKind::Escalation,
             ),
-            ("kp/api", MovedKind::Answer, None, MessageKind::Answer),
+            ("kp/api", BareKind::Answer, None, MessageKind::Answer),
         ] {
             let expected = Happened {
                 actor,
@@ -828,7 +828,7 @@ mod tests {
             let sent = WalkieTalkieEvent::MessageSent(moved(from, sent_as));
             assert_eq!(entry(of_mail(sent)), Some(expected));
         }
-        let arrived = WalkieTalkieEvent::MessageArrived(moved("tom", MovedKind::Note));
+        let arrived = WalkieTalkieEvent::MessageArrived(moved("tom", BareKind::Note));
         assert_eq!(entry(of_mail(arrived)), None);
 
         let handed = entry(of_mail(WalkieTalkieEvent::MessageHandedOver {

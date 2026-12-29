@@ -12,7 +12,8 @@ fn asking(request: &str, to: &str) -> AskQuestion {
         request: common::request_id(request),
         to: to.to_owned(),
         question: Question::new("Which base?").unwrap(),
-        options: None,
+        asks: Box::default(),
+        within: None,
     }
 }
 

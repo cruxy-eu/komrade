@@ -9,6 +9,7 @@
 //! | [`WalkieTalkie`] | The feature, as the types that travel for it. |
 //! | [`Send`] | Sends a message, answered with [`Sent`]. |
 //! | [`Ask`] | Sends a question as an agent asks it, answered as [`Send`] is. |
+//! | [`Asks`] | What a question says next to its words: the answers to choose from, and what its asker would do. |
 //! | [`Reply`] | Replies to a message, answered as [`Send`] is. |
 //! | [`Check`] | Hands over the unread mail of whoever asks, answered with [`Checked`]. |
 //! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
@@ -20,11 +21,13 @@
 //! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
 //! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
 
+mod asks;
 mod messages;
 mod mine;
 mod operation;
 mod text;
 
+pub use asks::{Advice, Asks, Choice, Lacking, Undoing};
 use komrade_control_api::Feature;
 /// The names that mail speaks of, which its types carry.
 pub use komrade_kernel::{

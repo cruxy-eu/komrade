@@ -2309,6 +2309,12 @@ pub(crate) mod tests {
             to: Fleet::default().me().to_string(),
             question: MailText::new("Which base?"),
             options: vec![],
+            body: MailText::default(),
+            r#in: None,
+            advice: None,
+            undoing: None,
+            holds_up: None,
+            as_it_is: None,
         };
         let asked = WalkieTalkieClient::new(agent.unwrap()).ask(&ask).await;
         asked.unwrap().unwrap();

@@ -3,18 +3,20 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, checking, message_id, not_read, note, numbers, project,
-    replying, request_id, safehouse_id, workspace,
+    API, MAIN, Mail, REVIEWER, agent, checking, choosing, message_id, not_read, note, numbers,
+    project, replying, request_id, safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, AskQuestion, Body, Comes, Ended, FindAddressError, Holder, Kind, KnownWorkspaces,
-    MailConfig, MailStore, MessageReference, Only, Options, Question, Reaches, ReadError,
-    Reference, ReplyToMessage, Says, SendError, SendMessage, Stands, Wants,
+    Actor, Advice, AskQuestion, Asks, Body, Comes, Ended, FindAddressError, Holder, Kind,
+    KnownWorkspaces, Lacking, MailConfig, MailStore, MessageReference, Only, Question, Reaches,
+    ReadError, Reference, ReplyToMessage, Says, SendError, SendMessage, Stands, Wants, Why,
 };
 
 fn question(request: &str, to: &str) -> SendMessage {
     SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note(request, to, "Which base?")
     }
 }
@@ -425,7 +427,8 @@ async fn an_agent_asks_and_i_send_a_question() {
         request: request_id("1"),
         to: to.to_owned(),
         question: Question::new("Which base?\nRelease or main?").unwrap(),
-        options: Some(Options::new(&["release", "main"]).unwrap()),
+        asks: Box::new(choosing(["release", "main"])),
+        within: None,
     };
 
     let sent = mail.ask_question(agent(API), ask("claude@main")).await;
@@ -436,9 +439,61 @@ async fn an_agent_asks_and_i_send_a_question() {
     let sent = sent.unwrap();
     assert_eq!(sent.to.to_string(), MAIN);
     let kept = mail.store.message(&sent.id).await.unwrap().unwrap();
-    assert!(matches!(kept.kind, Kind::Question { options: Some(_) }));
+    let asks = Box::new(choosing(["release", "main"]));
+    assert_eq!(kept.kind, Kind::Question { asks });
     assert_eq!(kept.subject.unwrap().as_str(), "Which base?");
     assert_eq!(kept.body.as_str(), "Which base?\nRelease or main?");
     assert_eq!(mine, Err(SendError::NotASession));
     assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);
+}
+
+#[tokio::test]
+async fn a_question_of_an_agent_that_i_cannot_decide_on_goes_back_and_leaves_nothing_behind() {
+    let mut mail = Mail::new();
+    let asks = |request: &str, to: &str, asks: Asks| SendMessage {
+        says: Says::Question {
+            asks: Box::new(asks),
+        },
+        ..note(request, to, "Do we stack?")
+    };
+    let why = || Why::new("it is about taste").unwrap();
+    let none = || Some(Advice::NoPreference { why: why() });
+    let bare = || choosing(["yes", "no"]);
+    let as_it_is = |advice| {
+        let choices = bare().choices().cloned();
+        Asks::new(choices, advice, None, None, Some(why())).unwrap()
+    };
+
+    let back = mail.send(agent(API), asks("1", "tom", bare())).await;
+    let unadvised = mail
+        .send(agent(API), asks("1", "tom", as_it_is(None)))
+        .await;
+    assert_eq!(waiting(&mut mail, Actor::Me).await, 0);
+    let sent = mail
+        .send(agent(API), asks("1", "tom", as_it_is(none())))
+        .await;
+    let open = mail
+        .send(agent(API), asks("2", "tom", Asks::default()))
+        .await;
+    let to_an_agent = mail.send(agent(API), asks("3", MAIN, bare())).await;
+    let mine = mail.send(Actor::Me, asks("1", API, bare())).await;
+
+    let answers = vec![1, 2];
+    assert_eq!(
+        back,
+        Err(SendError::GoesBack {
+            lacks: vec![Lacking::WhatAnswersLeadTo { answers }, Lacking::Advice]
+        })
+    );
+    assert_eq!(
+        unadvised,
+        Err(SendError::GoesBack {
+            lacks: vec![Lacking::Advice]
+        })
+    );
+    // The request that went back is free still, and so is the first number.
+    assert_eq!(sent.unwrap().id, message_id(1));
+    for sent in [open, to_an_agent, mine] {
+        assert!(sent.is_ok(), "{sent:?}");
+    }
 }

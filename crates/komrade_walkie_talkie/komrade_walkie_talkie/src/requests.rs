@@ -10,11 +10,12 @@ use komrade_kernel::{
 };
 
 use crate::addresses::FindAddressError;
+use crate::asks::{Asks, Lacking};
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
 use crate::message::{Message, MessageSummary, Says};
 use crate::scope::Scope;
-use crate::text::{Body, Options, Question, ReplyBody, RequestId, Subject};
+use crate::text::{Body, Question, ReplyBody, RequestId, Subject};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.
@@ -86,13 +87,15 @@ pub struct SendMessage {
     pub within: Option<SafehouseId>,
 }
 
-/// Asks somebody something, in a safehouse of its own.
+/// Asks somebody something.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskQuestion {
     pub request: RequestId,
     pub to: String,
     pub question: Question,
-    pub options: Option<Options>,
+    pub asks: Box<Asks>,
+    /// As in a [`SendMessage`].
+    pub within: Option<SafehouseId>,
 }
 
 /// Replies to a message, which goes to whoever is at the other end of it.
@@ -177,6 +180,9 @@ pub enum SendError {
     NotASession,
     #[error("{error}")]
     Address { error: FindAddressError },
+    /// A question of an agent to me, which I cannot decide on from what it says. Nothing of it is remembered.
+    #[error("the user cannot decide on this question from what it says")]
+    GoesBack { lacks: Vec<Lacking> },
     #[error("which addresses there are is not known now: {reason}")]
     AddressesNotKnown { reason: String },
     /// Also when the sender did not send or receive it.

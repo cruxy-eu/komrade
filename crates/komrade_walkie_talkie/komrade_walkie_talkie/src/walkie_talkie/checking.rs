@@ -21,9 +21,6 @@ use crate::text::{RequestId, printed};
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;
 
-/// The same around an answer to choose from.
-const AROUND_AN_OPTION: usize = 16;
-
 #[derive(Debug)]
 pub(super) struct Checking {
     pub(super) check: CheckMail,
@@ -512,11 +509,9 @@ fn answers_to(
 /// As many characters as a message takes at most in what is printed of a check.
 pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let message = &handed.message;
-    let options = match &message.kind {
-        Kind::Question {
-            options: Some(options),
-        } => (options.iter().map(|it| AROUND_AN_OPTION + printed(it))).sum(),
-        Kind::Question { options: None } | Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
+    let asks = match &message.kind {
+        Kind::Question { asks } => asks.printed(),
+        Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();
     let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());
@@ -524,5 +519,5 @@ pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let subject = (message.subject.as_ref()).map_or(0, |it| printed(it.as_str()));
     // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
     let around = AROUND_A_MESSAGE + names + 4 * id;
-    around + subject + printed(message.body.as_str()) + options
+    around + subject + printed(message.body.as_str()) + asks
 }

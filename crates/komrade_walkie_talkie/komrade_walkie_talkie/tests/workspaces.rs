@@ -19,7 +19,9 @@ const WRITER: &str = "writer@kp/0.20/docs";
 
 fn question(request: &str, to: &str) -> SendMessage {
     SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note(request, to, "Which base?")
     }
 }

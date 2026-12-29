@@ -5,12 +5,12 @@ use std::fmt::Debug;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
-    Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, LastMessage, ListError,
-    ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText,
-    Mark, MarkAs, MarkError, Message, MessagesError, MessagesOf, MyMail, MyMailChange, Newest,
-    NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Scope,
-    Send, SendError, SendKind, Sent, Since, Then, Timestamp, WaitForMail, Waited, Waiting,
-    WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    Advice, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Ended, Field, KeptMessage, Kind,
+    Lacking, LastMessage, ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse,
+    ListedSafehouses, MailText, Mark, MarkAs, MarkError, Message, MessagesError, MessagesOf,
+    MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
+    ReadSafehouse, Reply, Scope, Send, SendError, SendKind, Sent, Since, Then, Timestamp, Undoing,
+    WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -26,6 +26,23 @@ fn text(text: &str) -> MailText {
     MailText::new(text)
 }
 
+fn options() -> Vec<Choice> {
+    vec![
+        Choice {
+            answer: text("release/0.19"),
+            leads_to: Some(text("ships on Friday")),
+        },
+        Choice {
+            answer: text("main"),
+            leads_to: None,
+        },
+    ]
+}
+
+fn options_json() -> Value {
+    json!([{ "answer": "release/0.19", "leads_to": "ships on Friday" }, { "answer": "main" }])
+}
+
 fn question() -> Send {
     Send {
         request: "r-8f2k1q9z".to_owned(),
@@ -33,7 +50,7 @@ fn question() -> Send {
         kind: SendKind::Question,
         subject: text("Which base?"),
         body: text("Release or main?"),
-        options: vec![text("release/0.19"), text("main")],
+        options: options(),
         near: Some("kp/0.19/main".parse().unwrap()),
         r#in: Some("sh-7f3a9c-813".parse().unwrap()),
     }
@@ -51,7 +68,16 @@ fn message() -> Message {
         asked_by: None,
         subject: Some(text("Which base?")),
         body: text("Release"),
-        options: vec![text("release/0.19"), text("main")],
+        asks: Some(Box::new(Asks {
+            options: options(),
+            advice: Some(Advice::Recommends {
+                answer: 1,
+                why: text("two customers wait"),
+            }),
+            undoing: Some(Undoing::Final),
+            holds_up: Some(text("the release")),
+            as_it_is: Some(text("nobody knows")),
+        })),
         sent_at: Timestamp::UNIX_EPOCH,
         cut: Some(Cut { of: 41_200 }),
     }
@@ -61,7 +87,12 @@ fn message_json() -> Value {
     json!({
         "id": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "question",
         "from": "claude@kp/0.19/api", "written_by": "agent", "to": "tom", "in_reply_to": "msg-7f3a9c-813",
-        "subject": "Which base?", "body": "Release", "options": ["release/0.19", "main"],
+        "subject": "Which base?", "body": "Release",
+        "asks": {
+            "options": options_json(),
+            "advice": { "advises": "recommends", "answer": 1, "why": "two customers wait" },
+            "undoing": "final", "holds_up": "the release", "as_it_is": "nobody knows",
+        },
         "sent_at": "1970-01-01T00:00:00Z", "cut": { "of": 41_200 },
     })
 }
@@ -133,7 +164,7 @@ fn every_operation_is_its_name_and_its_keys() {
             request(&question()),
             json!({
                 "operation": "send", "request": "r-8f2k1q9z", "to": "claude@api", "type": "question",
-                "subject": "Which base?", "body": "Release or main?", "options": ["release/0.19", "main"],
+                "subject": "Which base?", "body": "Release or main?", "options": options_json(),
                 "near": "kp/0.19/main", "in": "sh-7f3a9c-813",
             }),
         ),
@@ -142,11 +173,21 @@ fn every_operation_is_its_name_and_its_keys() {
                 request: "r-1c77x0ab".to_owned(),
                 to: "tom".to_owned(),
                 question: text("Which base?"),
-                options: vec![text("release/0.19"), text("main")],
+                body: text("Release or main?"),
+                r#in: Some("sh-7f3a9c-813".parse().unwrap()),
+                options: options(),
+                advice: Some(Advice::NoPreference {
+                    why: text("both cost the same"),
+                }),
+                undoing: Some(Undoing::CanBeUndone),
+                holds_up: Some(text("the release")),
+                as_it_is: Some(text("nobody knows")),
             }),
             json!({
                 "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "Which base?",
-                "options": ["release/0.19", "main"],
+                "body": "Release or main?", "in": "sh-7f3a9c-813", "options": options_json(),
+                "advice": { "advises": "no-preference", "why": "both cost the same" },
+                "undoing": "can-be-undone", "holds_up": "the release", "as_it_is": "nobody knows",
             }),
         ),
         (
@@ -484,7 +525,7 @@ fn an_answer_says_whose_question_it_answers_and_no_subject() {
         asked_by: Some("claude@kp/0.19/api".parse().unwrap()),
         subject: None,
         body: text("Yes."),
-        options: vec![],
+        asks: None,
         cut: None,
         ..message()
     };
@@ -609,6 +650,19 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         json!({ "error": "workspace-gone", "workspace": "kp/old", "how": "archived" }),
     );
     travels(&SendError::NotASession, json!({ "error": "not-a-session" }));
+    let lacks = vec![
+        Lacking::WhatAnswersLeadTo {
+            answers: vec![1, 2],
+        },
+        Lacking::Advice,
+    ];
+    travels(
+        &SendError::GoesBack { lacks },
+        json!({
+            "error": "goes-back",
+            "lacks": [{ "lacking": "what-answers-lead-to", "answers": [1, 2] }, { "lacking": "advice" }],
+        }),
+    );
     travels(
         &SendError::NoSuchMessage {
             message: "813".parse().unwrap(),
@@ -807,4 +861,39 @@ fn no_debug_says_what_was_written() {
     for written in ["Which base", "Release", "release/0.19"] {
         assert!(!said.contains(written), "{said}");
     }
+}
+
+#[test]
+fn a_question_that_goes_back_says_what_is_missing_and_how_to_say_it() {
+    let one = Lacking::WhatAnswersLeadTo { answers: vec![2] };
+    let several = Lacking::WhatAnswersLeadTo {
+        answers: vec![1, 3],
+    };
+    let said = |lacks| SendError::GoesBack { lacks }.to_string();
+
+    assert_eq!(
+        said(vec![one, Lacking::Advice]),
+        "the user reads it in a list, without your context, and cannot tell from it\n\
+         - what answer 2 leads to: `--option '<answer>: <what happens then>'`, or `--as-it-is '<why you cannot say>'`\n\
+         - what you would do: `--recommend '<answer>: <why>'`, or `--no-recommendation '<why>'`\n\
+         Say it and ask again"
+    );
+    assert!(said(vec![several]).contains("what the answers 1, 3 lead to"));
+}
+
+#[test]
+fn a_part_of_a_question_that_a_daemon_does_not_know_is_refused_and_one_that_a_client_does_not_know_is_there()
+ {
+    let ask = json!({ "request": "r-1c77x0ab", "to": "tom", "question": "Which base?" });
+    assert!(serde_json::from_value::<Ask>(ask.clone()).is_ok());
+    let mut later = ask;
+    later["goes_on_at"] = json!("15:00");
+    assert!(serde_json::from_value::<Ask>(later).is_err());
+
+    let asks: Asks = serde_json::from_value(json!({
+        "advice": { "advises": "to-wait", "why": "it rains" }, "undoing": "in-an-hour",
+    }))
+    .unwrap();
+    assert_eq!(asks.advice, Some(Advice::Unknown));
+    assert_eq!(asks.undoing, Some(Undoing::Unknown));
 }

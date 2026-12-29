@@ -10,10 +10,10 @@ use std::num::NonZeroU64;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, LastMessage, LastOf,
-    ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message,
-    MessageSummary, NewMessage, Options, Read, Reader, RequestId, Scope, ScopePage, Since, Subject,
-    Wants, Writer,
+    Advice, Among, Asks, Body, Choices, Comes, Entry, Handed, Holder, HoldsUp, InList,
+    KeptSafehouse, Kind, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges, MailOf,
+    MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Read, Reader,
+    RequestId, Scope, ScopePage, Since, Subject, Undoing, Wants, Why, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -207,10 +207,21 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
 async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
-    let options = Options::new(&["release/0.19", "main"]).expect("options");
+    let choices = [("release/0.19", Some("ships on Friday")), ("main", None)];
+    let why = || Why::new("two customers wait").expect("a reason");
+    let asks = Asks::new(
+        Some(Choices::new(&choices).expect("choices")),
+        Some(Advice::Recommends {
+            answer: 1,
+            why: why(),
+        }),
+        Some(Undoing::Final),
+        Some(HoldsUp::new("the release").expect("what waits")),
+        Some(why()),
+    );
     let first = Message {
         kind: Kind::Question {
-            options: Some(options),
+            asks: Box::new(asks.expect("they go together")),
         },
         ..message(1, API, ME, None)
     };
@@ -221,7 +232,9 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
         Kind::Answer {
             comes: Comes::Later,
         },
-        Kind::Question { options: None },
+        Kind::Question {
+            asks: Box::default(),
+        },
         Kind::Escalation,
     ];
     let mut messages = vec![first];

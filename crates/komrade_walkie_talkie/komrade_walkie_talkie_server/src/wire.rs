@@ -117,22 +117,83 @@ fn only(only: wire::Only) -> mail::Only {
     }
 }
 
-fn options(options: &[MailText]) -> Result<Option<mail::Options>, wire::SendError> {
+fn choices(options: &[wire::Choice]) -> Result<Option<mail::Choices>, wire::SendError> {
     if options.is_empty() {
         return Ok(None);
     }
-    let options: Vec<_> = options.iter().map(MailText::as_str).collect();
-    let options = mail::Options::new(&options);
-    options.map(Some).map_err(not_valid(wire::Field::Options))
+    let options = options.iter().map(|it| {
+        let leads_to = it.leads_to.as_ref().map(MailText::as_str);
+        (it.answer.as_str(), leads_to)
+    });
+    let choices = mail::Choices::new(&options.collect::<Vec<_>>());
+    choices.map(Some).map_err(not_valid(wire::Field::Options))
+}
+
+fn advice(advice: &wire::Advice) -> Result<mail::Advice, wire::SendError> {
+    let why = |why: &MailText| mail::Why::new(why.as_str()).map_err(not_valid(wire::Field::Advice));
+    Ok(match advice {
+        wire::Advice::Recommends { answer, why: said } => mail::Advice::Recommends {
+            answer: *answer,
+            why: why(said)?,
+        },
+        wire::Advice::NoPreference { why: said } => mail::Advice::NoPreference { why: why(said)? },
+        wire::Advice::Unknown => {
+            return Err(not_valid(wire::Field::Advice)(NOT_KNOWN));
+        }
+    })
+}
+
+const NOT_KNOWN: &str = "the daemon does not know it: it may be older than what asks";
+
+fn undoing(undoing: wire::Undoing) -> Result<mail::Undoing, wire::SendError> {
+    match undoing {
+        wire::Undoing::CanBeUndone => Ok(mail::Undoing::CanBeUndone),
+        wire::Undoing::Final => Ok(mail::Undoing::Final),
+        wire::Undoing::Unknown => Err(not_valid(wire::Field::Undoing)(NOT_KNOWN)),
+    }
 }
 
 fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
+    let question = if ask.body.is_empty() {
+        mail::Question::new(ask.question.as_str()).map_err(not_valid(wire::Field::Question))?
+    } else {
+        mail::Question {
+            subject: mail::Subject::new(ask.question.as_str())
+                .map_err(not_valid(wire::Field::Question))?,
+            body: mail::Body::new(ask.body.as_str()).map_err(not_valid(wire::Field::Body))?,
+        }
+    };
+    let holds_up = ask
+        .holds_up
+        .as_ref()
+        .map(|it| mail::HoldsUp::new(it.as_str()));
+    let as_it_is = ask.as_it_is.as_ref().map(|it| mail::Why::new(it.as_str()));
+    let asks = mail::Asks::new(
+        choices(&ask.options)?,
+        ask.advice.as_ref().map(advice).transpose()?,
+        ask.undoing.map(undoing).transpose()?,
+        holds_up
+            .transpose()
+            .map_err(not_valid(wire::Field::HoldsUp))?,
+        as_it_is
+            .transpose()
+            .map_err(not_valid(wire::Field::AsItIs))?,
+    );
+    let asks = asks.map_err(|error| {
+        let field = match error {
+            mail::AsksError::NothingToRecommend | mail::AsksError::NoSuchAnswer { .. } => {
+                wire::Field::Advice
+            }
+            mail::AsksError::NothingIsMissing => wire::Field::AsItIs,
+        };
+        not_valid(field)(error)
+    })?;
     Ok(mail::AskQuestion {
         request: mail::RequestId::new(&ask.request).map_err(not_valid(wire::Field::Request))?,
         to: ask.to,
-        question: mail::Question::new(ask.question.as_str())
-            .map_err(not_valid(wire::Field::Question))?,
-        options: options(&ask.options)?,
+        question,
+        asks: Box::new(asks),
+        within: ask.r#in,
     })
 }
 
@@ -148,8 +209,10 @@ fn reply_to(reply: wire::Reply) -> Result<mail::ReplyToMessage, wire::SendError>
 }
 
 fn message(send: wire::Send) -> Result<mail::SendMessage, wire::SendError> {
-    let says = match (send.kind, options(&send.options)?) {
-        (wire::SendKind::Question, options) => mail::Says::Question { options },
+    let says = match (send.kind, choices(&send.options)?) {
+        (wire::SendKind::Question, choices) => mail::Says::Question {
+            asks: Box::new(choices.map(mail::Asks::choosing).unwrap_or_default()),
+        },
         (_, Some(_)) => {
             return Err(not_valid(wire::Field::Options)(
                 "a question alone gives answers to choose from",
@@ -248,18 +311,15 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
 }
 
 fn message_to(message: mail::Message) -> wire::Message {
-    let options = match &message.kind {
-        mail::Kind::Question {
-            options: Some(options),
-        } => options.iter().map(MailText::new).collect(),
-        mail::Kind::Question { options: None }
-        | mail::Kind::Note
-        | mail::Kind::Answer { .. }
-        | mail::Kind::Escalation => Vec::new(),
+    let asks = match &message.kind {
+        mail::Kind::Question { asks } => asks_to(asks),
+        mail::Kind::Note | mail::Kind::Answer { .. } | mail::Kind::Escalation => {
+            wire::Asks::default()
+        }
     };
     wire::Message {
         asked_by: message.asked_by().cloned(),
-        kind: kind_to(&message.kind),
+        kind: kind_to(mail::BareKind::from(&message.kind)),
         id: message.id,
         safehouse: message.safehouse,
         from: message.from,
@@ -268,9 +328,36 @@ fn message_to(message: mail::Message) -> wire::Message {
         in_reply_to: message.in_reply_to,
         subject: message.subject.map(subject_to),
         body: MailText::new(message.body.as_str()),
-        options,
+        asks: (asks != wire::Asks::default()).then(|| Box::new(asks)),
         sent_at: message.sent_at,
         cut: None,
+    }
+}
+
+fn asks_to(asks: &mail::Asks) -> wire::Asks {
+    let options = asks.choices().into_iter().flat_map(mail::Choices::iter);
+    let options = options.map(|it| wire::Choice {
+        answer: MailText::new(it.answer()),
+        leads_to: it.leads_to().map(MailText::new),
+    });
+    let why = |why: &mail::Why| MailText::new(why.as_str());
+    wire::Asks {
+        options: options.collect(),
+        advice: asks.advice().map(|advice| match advice {
+            mail::Advice::Recommends { answer, why: said } => wire::Advice::Recommends {
+                answer: *answer,
+                why: why(said),
+            },
+            mail::Advice::NoPreference { why: said } => {
+                wire::Advice::NoPreference { why: why(said) }
+            }
+        }),
+        undoing: asks.undoing().map(|undoing| match undoing {
+            mail::Undoing::CanBeUndone => wire::Undoing::CanBeUndone,
+            mail::Undoing::Final => wire::Undoing::Final,
+        }),
+        holds_up: asks.holds_up().map(|it| MailText::new(it.as_str())),
+        as_it_is: asks.as_it_is().map(why),
     }
 }
 
@@ -285,12 +372,12 @@ fn subject_to(subject: mail::Subject) -> MailText {
     MailText::new(subject.as_str())
 }
 
-fn kind_to(kind: &mail::Kind) -> wire::Kind {
+fn kind_to(kind: mail::BareKind) -> wire::Kind {
     match kind {
-        mail::Kind::Note => wire::Kind::Note,
-        mail::Kind::Question { .. } => wire::Kind::Question,
-        mail::Kind::Answer { .. } => wire::Kind::Answer,
-        mail::Kind::Escalation => wire::Kind::Escalation,
+        mail::BareKind::Note => wire::Kind::Note,
+        mail::BareKind::Question => wire::Kind::Question,
+        mail::BareKind::Answer => wire::Kind::Answer,
+        mail::BareKind::Escalation => wire::Kind::Escalation,
     }
 }
 
@@ -342,7 +429,7 @@ fn last_to(last: mail::LastMessage) -> wire::LastMessage {
         _ => MailText::new(beginning.as_str()),
     };
     wire::LastMessage::Read {
-        kind: kind_to(&summary.kind),
+        kind: kind_to(summary.kind),
         from: summary.from,
         written_by: writer_to(&summary.by),
         text,
@@ -380,7 +467,7 @@ fn read_to(read: mail::ReadSafehouse) -> wire::ReadSafehouse {
 /// My mailbox, with its safehouses by ID.
 pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
     let waits = mine.waits.into_iter().map(|message| wire::Waiting {
-        kind: kind_to(&message.kind),
+        kind: kind_to(message.kind),
         message: message.id,
         safehouse: message.safehouse,
         from: message.from,
@@ -409,10 +496,22 @@ fn ended_to(how: mail::Ended) -> wire::Ended {
     }
 }
 
+fn lacking_to(lacking: mail::Lacking) -> wire::Lacking {
+    match lacking {
+        mail::Lacking::WhatAnswersLeadTo { answers } => {
+            wire::Lacking::WhatAnswersLeadTo { answers }
+        }
+        mail::Lacking::Advice => wire::Lacking::Advice,
+    }
+}
+
 fn send_error(error: mail::SendError) -> wire::SendError {
     match error {
         mail::SendError::NoAddress => wire::SendError::NoAddress,
         mail::SendError::NotASession => wire::SendError::NotASession,
+        mail::SendError::GoesBack { lacks } => wire::SendError::GoesBack {
+            lacks: lacks.into_iter().map(lacking_to).collect(),
+        },
         mail::SendError::NoSuchMessage { message } => wire::SendError::NoSuchMessage {
             message: match message {
                 mail::MessageReference::Id(id) => wire::MessageReference::Id(id),

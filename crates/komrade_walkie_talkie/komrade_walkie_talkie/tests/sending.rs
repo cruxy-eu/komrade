@@ -3,13 +3,13 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, request_id,
-    safehouse_id, workspace,
+    API, MAIN, Mail, REVIEWER, agent, checking, choosing, message_id, note, numbers, replying,
+    request_id, safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Body, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
-    MovedKind, Options, Reaches, Reference, Says, SendError, SendMessage, Sent, Stands,
-    WalkieTalkieEvent, Wanted, Writer,
+    Actor, AddressesError, BareKind, Body, FindAddressError, Kind, KnownWorkspaces, MailConfig,
+    MailStore, Reaches, Reference, Says, SendError, SendMessage, Sent, Stands, WalkieTalkieEvent,
+    Wanted, Writer,
 };
 
 #[tokio::test]
@@ -48,8 +48,8 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
     assert_eq!(
         kinds,
         [
-            ("sent", Some(MovedKind::Note)),
-            ("arrived", Some(MovedKind::Note)),
+            ("sent", Some(BareKind::Note)),
+            ("arrived", Some(BareKind::Note)),
             ("handed over", None)
         ]
     );
@@ -100,7 +100,7 @@ async fn a_request_that_comes_again_sends_nothing_and_gets_the_first_answer() {
     let mut mail = Mail::new();
     let message = SendMessage {
         says: Says::Question {
-            options: Some(Options::new(&["yes", "no"]).unwrap()),
+            asks: Box::new(choosing(["yes", "no"])),
         },
         body: Body::new("Now?").unwrap(),
         ..note("1", "claude@api", "Do we stack?")
@@ -132,7 +132,9 @@ async fn a_request_that_comes_again_sends_nothing_and_gets_the_first_answer() {
             ..message.clone()
         },
         SendMessage {
-            says: Says::Question { options: None },
+            says: Says::Question {
+                asks: Box::default(),
+            },
             ..message.clone()
         },
         SendMessage {
@@ -462,7 +464,9 @@ async fn a_clock_that_is_set_back_holds_no_session() {
 async fn my_mailbox_is_never_full() {
     let mut mail = Mail::with(small());
     let question = |request: &str| SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note(request, "tom", "What now?")
     };
 
@@ -528,7 +532,9 @@ async fn a_safehouse_that_is_full_takes_no_more_of_an_agent() {
 async fn a_full_mailbox_first_lets_go_of_questions_that_nobody_asks_any_more() {
     let mut mail = Mail::with(small());
     let question = |request: &str| SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note(request, MAIN, "What now?")
     };
     mail.send(agent("writer@kp/0.20/docs"), question("1"))

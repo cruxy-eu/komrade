@@ -10,10 +10,10 @@ use komrade_kernel::{
 use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_of};
 use crate::addresses::{AddressBook, AddressesError, SessionStands};
 use crate::contracts::{MailBook, MailChanges, NewMessage};
-use crate::events::{Moved, MovedKind};
+use crate::events::Moved;
 use crate::mailbox::{Entry, Read, Wants};
 use crate::message::{
-    Comes, Draft, Holder, Kind, Message, Safehouse, Says, Writer, is_question_to,
+    BareKind, Comes, Draft, Holder, Kind, Message, Safehouse, Says, Writer, is_question_to,
 };
 use crate::requests::{
     Actor, Answer, AskQuestion, Reaches, ReplyToMessage, SendError, SendMessage, Sent,
@@ -288,11 +288,11 @@ pub(super) fn as_message(question: AskQuestion) -> SendMessage {
         to: question.to,
         near: None,
         says: Says::Question {
-            options: question.options,
+            asks: question.asks,
         },
         subject: question.question.subject,
         body: question.question.body,
-        within: None,
+        within: question.within,
     }
 }
 
@@ -362,6 +362,14 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     let (holder, address) = addresses
         .recipient(&message.to, near.as_ref())
         .map_err(|error| SendError::Address { error })?;
+    if let (Writer::Session { .. }, Holder::Me, Says::Question { asks }) =
+        (&by, &holder, &message.says)
+    {
+        let lacks = asks.lacks();
+        if !lacks.is_empty() {
+            return Err(SendError::GoesBack { lacks });
+        }
+    }
     Ok(load_to_send(Sending {
         written: Written::Message(message),
         from,
@@ -519,12 +527,7 @@ fn moved(message: &Message) -> Moved {
         safehouse: message.safehouse.clone(),
         from: message.from.clone(),
         to: message.to.clone(),
-        kind: match message.kind {
-            Kind::Note => MovedKind::Note,
-            Kind::Question { .. } => MovedKind::Question,
-            Kind::Answer { .. } => MovedKind::Answer,
-            Kind::Escalation => MovedKind::Escalation,
-        },
+        kind: BareKind::from(&message.kind),
         at: message.sent_at,
     }
 }

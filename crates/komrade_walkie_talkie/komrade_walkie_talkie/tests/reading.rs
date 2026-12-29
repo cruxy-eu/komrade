@@ -161,7 +161,9 @@ async fn text_is_counted_as_it_is_printed() {
 async fn what_a_list_cannot_read_is_named() {
     let mut mail = Mail::new();
     let question = SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note("1", "tom", "Which base?")
     };
     mail.send(agent(API), question).await.unwrap();
@@ -306,7 +308,9 @@ async fn who_has_no_address_has_no_mail() {
 async fn a_list_says_what_is_unread_and_what_waits() {
     let mut mail = Mail::new();
     let ask = SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note("1", "tom", "Which base?")
     };
     let escalate = SendMessage {
@@ -453,7 +457,9 @@ async fn my_mail_is_what_is_left_to_do_and_the_newest_of_the_rest() {
         ..MailConfig::default()
     });
     let question = |request, subject| SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note(request, "tom", subject)
     };
     mail.send(agent(API), question("1", "Which base?"))
@@ -490,7 +496,9 @@ async fn a_question_waits_as_long_as_its_session_is_there_whatever_the_clock_say
     let mut mail = Mail::new();
     mail.now -= chrono::TimeDelta::hours(1);
     let question = SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note("1", "tom", "Which base?")
     };
     mail.send(agent(API), question).await.unwrap();
@@ -534,7 +542,9 @@ async fn a_session_with_a_damaged_record_waits_no_more_once_its_workspace_ended(
     ] {
         let mut mail = Mail::new();
         let question = SendMessage {
-            says: Says::Question { options: None },
+            says: Says::Question {
+                asks: Box::default(),
+            },
             ..note("1", "tom", "Which base?")
         };
         mail.send(agent(API), question).await.unwrap();
@@ -596,7 +606,9 @@ async fn nobody_waits_in_a_workspace_that_ended() {
     for ended in [Some(Stands::Ended(Ended::Archived)), None] {
         let mut mail = Mail::new();
         let question = SendMessage {
-            says: Says::Question { options: None },
+            says: Says::Question {
+                asks: Box::default(),
+            },
             ..note("1", "tom", "Which base?")
         };
         mail.send(agent(API), question).await.unwrap();

@@ -3,6 +3,8 @@
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
 
+use crate::message::BareKind;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WalkieTalkieEvent {
     /// The side of the sender kept a message.
@@ -25,15 +27,6 @@ pub struct Moved {
     pub safehouse: SafehouseId,
     pub from: Address,
     pub to: Address,
-    pub kind: MovedKind,
+    pub kind: BareKind,
     pub at: DateTime<Utc>,
-}
-
-/// The kind of a message, without the answers that a question gives to choose from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MovedKind {
-    Note,
-    Question,
-    Answer,
-    Escalation,
 }

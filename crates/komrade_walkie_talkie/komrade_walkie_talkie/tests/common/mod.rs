@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, AskQuestion, Body,
-    CheckError, CheckMail, CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed,
-    HearError, HearMail, HeardMail, Input, KnownMail, KnownProject, KnownWorkspace,
+    Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, AskQuestion, Asks, Body,
+    CheckError, CheckMail, CheckedMail, Choices, Delivery, DeliveryError, DeliveryPrinted, Ended,
+    Filed, HearError, HearMail, HeardMail, Input, KnownMail, KnownProject, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
     LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
     MarkError, MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only,
@@ -22,6 +22,11 @@ use komrade_walkie_talkie::{
 pub const API: &str = "claude@kp/0.19/api";
 pub const MAIN: &str = "claude@kp/0.19/main";
 pub const REVIEWER: &str = "reviewer@kp/0.19/main";
+
+/// What a question says that gives two answers to choose from, and no more.
+pub fn choosing(answers: [&str; 2]) -> Asks {
+    Asks::choosing(Choices::new(&answers.map(|it| (it, None))).unwrap())
+}
 
 /// The ID of each session is the address that it has here, as [`agent`] has it.
 pub fn workspace(address: &str, stands: Stands, sessions: &[&str]) -> KnownWorkspace {
