@@ -43,6 +43,9 @@ pub enum RepositoryError {
     /// In a URL, what is before an `@` or after a `?` may be a secret, and is no part of a repository.
     #[error("a repository holds no `@`, `?` or `#`")]
     Reserved,
+    /// The suffix `.git` of a URL is dropped once, so a name that still ends in it would read back as another one.
+    #[error("the name of a repository does not end in `.git`")]
+    EndsInGit,
 }
 
 impl Repository {
@@ -91,6 +94,9 @@ impl Repository {
         // Its name is that of a directory too, and these are other ones.
         if owner.is_empty() || segments.iter().any(|part| matches!(*part, "." | "..")) {
             return Err(RepositoryError::NoOwner);
+        }
+        if without_suffix(name) != *name {
+            return Err(RepositoryError::EndsInGit);
         }
         Ok(Self {
             host: host.to_lowercase(),
@@ -225,6 +231,32 @@ mod tests {
             "example.com/widgets".parse::<Repository>(),
             Err(RepositoryError::NoOwner)
         ));
+    }
+
+    #[test]
+    fn whatever_the_url_of_a_remote_names_reads_back() {
+        for url in [
+            "git@example.com:acme/widgets.git/",
+            "git@example.com:acme.git/widgets.github",
+            "git@example.com:a/.github.git",
+            "ssh://git@[::1]:22/acme//tools/Widgets",
+            "https://example.com/ÀCME/ΣΑΣ.git",
+        ] {
+            let repository = Repository::from_remote_url(url).unwrap();
+            assert_eq!(repository.to_string().parse(), Ok(repository), "{url}");
+        }
+        for url in [
+            "git@example.com:a/.git.git",
+            "git@example.com:acme/widgets.git.git",
+            "https://example.com/acme/widgets.GIT.git/",
+        ] {
+            let error = RepositoryError::EndsInGit;
+            assert_eq!(
+                Repository::from_remote_url(url),
+                Err(RemoteUrlError::Repository { error }),
+                "{url}"
+            );
+        }
     }
 
     #[test]

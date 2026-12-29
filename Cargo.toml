@@ -24,6 +24,7 @@ members = [
     "crates/komrade_sessions/*",
     "crates/komrade_archive/*",
     "crates/komrade_fleet/*",
+    "crates/komrade_journal/*",
     "crates/komrade_walkie_talkie/*",
     "crates/komrade_workspaces/*",
     "xtask",
@@ -119,6 +120,9 @@ komrade_fleet_api = { path = "crates/komrade_fleet/komrade_fleet_api" }
 komrade_fleet_client = { path = "crates/komrade_fleet/komrade_fleet_client" }
 komrade_fleet_conformance = { path = "crates/komrade_fleet/komrade_fleet_conformance" }
 komrade_fleet_server = { path = "crates/komrade_fleet/komrade_fleet_server" }
+komrade_journal = { path = "crates/komrade_journal/komrade_journal" }
+komrade_journal_api = { path = "crates/komrade_journal/komrade_journal_api" }
+komrade_journal_client = { path = "crates/komrade_journal/komrade_journal_client" }
 komrade_walkie_talkie = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie" }
 komrade_walkie_talkie_api = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_api" }
 komrade_walkie_talkie_client = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_client" }

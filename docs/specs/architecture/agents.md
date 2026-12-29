@@ -459,7 +459,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
 - **A session acts as itself, and as nothing else.**
   It may send mail from its address, reply, check its own mailbox, ask and wait, report on its own dispatch, and, as a coordinator, start missions, tasks and dispatches in its factory.
   It may [add a repository](../domains/workspaces.md#adding-a-repository) of the project to its own workspace, and to no other.
-  It may not act as another address, read another mailbox, resolve a gate, give a verdict in review, or change the fleet.
+  It may not act as another address, read another mailbox, read [the journal](../domains/journal.md#who-reads-it), resolve a gate, give a verdict in review, or change the fleet.
   A gate and a verdict wait for a human: for me.
 - **The token is no sandbox.**
   An agent runs as my user, so it can reach the socket without its token, and is then me.

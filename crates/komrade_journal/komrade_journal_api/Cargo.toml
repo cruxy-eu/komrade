@@ -1,0 +1,17 @@
+[package]
+name = "komrade_journal_api"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What the journal says over komrade's control plane, and the words of an entry"
+
+[dependencies]
+chrono.workspace = true
+komrade_control_api.workspace = true
+komrade_kernel.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

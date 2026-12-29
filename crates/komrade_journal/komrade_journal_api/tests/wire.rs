@@ -1,0 +1,517 @@
+//! The JSON of the journal on the control plane, fixed.
+
+use std::num::NonZeroU64;
+
+use komrade_control_api::Feature;
+use komrade_journal_api::{
+    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal, JournalChange, Kind,
+    MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+};
+use komrade_kernel::{CommitId, ItemNumber};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-28T13:58:02.418Z";
+const LATER: &str = "2026-12-28T14:51:53Z";
+
+fn at(moment: &str) -> Timestamp {
+    moment.parse().expect("a moment")
+}
+
+fn commit(digit: &str) -> CommitId {
+    CommitId::new(&digit.repeat(40)).expect("a commit")
+}
+
+fn item(number: u64) -> ItemNumber {
+    ItemNumber::new(number).expect("a number")
+}
+
+fn numbered(number: u64, kind: Kind) -> Entry {
+    Entry {
+        number: NonZeroU64::new(number).expect("a number"),
+        at: at(AT),
+        actor: None,
+        subject: None,
+        kind,
+    }
+}
+
+/// Fails unless `value` is written as `json`, and `json` is read as `value`.
+#[track_caller]
+fn is_written_as<T>(value: &T, json: &Value)
+where
+    T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    assert_eq!(&serde_json::to_value(value).expect("written"), json);
+    let read: T = serde_json::from_value(json.clone()).expect("read");
+    assert_eq!(&read, value);
+}
+
+/// Fails unless an entry of `kind` has the keys of `json` next to its number and its moment.
+#[track_caller]
+fn kind_is_written_as(kind: Kind, mut json: Value) {
+    json["number"] = json!(814);
+    json["at"] = json!(AT);
+    is_written_as(&numbered(814, kind), &json);
+}
+
+fn asked(question: ForgeQuestion, because: AskedBecause, outcome: AskOutcome) -> Kind {
+    Kind::ForgeAsked {
+        question,
+        because,
+        took_ms: 230,
+        outcome,
+    }
+}
+
+#[test]
+fn the_feature_is_the_journal() {
+    assert_eq!(Journal::NAME, "journal");
+}
+
+#[test]
+fn an_entry_is_one_map_with_its_kind_on_it() {
+    let entry = Entry {
+        number: NonZeroU64::new(817).expect("a number"),
+        at: at(AT),
+        actor: Some(Actor::Session {
+            address: "claude@kp/api".parse().expect("an address"),
+        }),
+        subject: Some(Subject::Message {
+            id: "msg-7f3a9c-813".parse().expect("an ID"),
+            safehouse: Some("sh-7f3a9c-813".parse().expect("an ID")),
+        }),
+        kind: Kind::MessageSent {
+            to: "tom".parse().expect("an address"),
+            of: MessageKind::Question,
+        },
+    };
+
+    is_written_as(
+        &entry,
+        &json!({
+            "number": 817,
+            "at": AT,
+            "actor": { "who": "session", "address": "claude@kp/api" },
+            "subject": { "is": "message", "id": "msg-7f3a9c-813", "safehouse": "sh-7f3a9c-813" },
+            "kind": "message-sent",
+            "to": "tom",
+            "type": "question",
+        }),
+    );
+}
+
+#[test]
+fn each_actor() {
+    is_written_as(&Actor::Me, &json!({ "who": "me" }));
+    is_written_as(&Actor::Daemon, &json!({ "who": "daemon" }));
+}
+
+#[test]
+fn each_subject() {
+    for (subject, json) in [
+        (
+            Subject::Forge {
+                host: "github.com".parse().expect("a host"),
+            },
+            json!({ "is": "forge", "host": "github.com" }),
+        ),
+        (
+            Subject::Change {
+                repository: "github.com/acme/widgets".parse().expect("a repository"),
+                branch: "feat/sign-in".parse().expect("a branch"),
+            },
+            json!({ "is": "change", "repository": "github.com/acme/widgets", "branch": "feat/sign-in" }),
+        ),
+        (
+            Subject::Workspace {
+                address: "kp/0.19/radio".parse().expect("an address"),
+            },
+            json!({ "is": "workspace", "address": "kp/0.19/radio" }),
+        ),
+        (
+            Subject::Session {
+                id: "c3d4e5f6".into(),
+                address: Some("claude@kp/api".parse().expect("an address")),
+            },
+            json!({ "is": "session", "id": "c3d4e5f6", "address": "claude@kp/api" }),
+        ),
+        (
+            Subject::Session {
+                id: "c3d4e5f6".into(),
+                address: None,
+            },
+            json!({ "is": "session", "id": "c3d4e5f6" }),
+        ),
+        (
+            Subject::Message {
+                id: "msg-7f3a9c-813".parse().expect("an ID"),
+                safehouse: None,
+            },
+            json!({ "is": "message", "id": "msg-7f3a9c-813" }),
+        ),
+    ] {
+        is_written_as(&subject, &json);
+    }
+}
+
+#[test]
+fn a_question_to_a_forge() {
+    let points = Points {
+        cost: 1,
+        remaining: 4942,
+        limit: 5000,
+        resets_at: at(LATER),
+    };
+    let text = ForgeQuestion::Text {
+        number: item(1234),
+        repository: "github.com/acme/widgets".parse().expect("a repository"),
+    };
+    let number = ForgeQuestion::Number {
+        number: item(1234),
+        repositories: 3,
+    };
+    for (kind, question, because, outcome) in [
+        (
+            asked(
+                ForgeQuestion::PullRequests,
+                AskedBecause::BeganToWork,
+                AskOutcome::Answered {
+                    points: Some(points),
+                },
+            ),
+            json!({ "about": "pull-requests" }),
+            "began-to-work",
+            json!({
+                "is": "answered",
+                "points": { "cost": 1, "remaining": 4942, "limit": 5000, "resets_at": LATER },
+            }),
+        ),
+        (
+            asked(
+                ForgeQuestion::Merges { branches: 23 },
+                AskedBecause::ToldToAsk,
+                AskOutcome::Answered { points: None },
+            ),
+            json!({ "about": "merges", "branches": 23 }),
+            "told-to-ask",
+            json!({ "is": "answered" }),
+        ),
+        (
+            asked(
+                number,
+                AskedBecause::SomebodyWaits,
+                AskOutcome::MustWait { until: at(LATER) },
+            ),
+            json!({ "about": "number", "number": 1234, "repositories": 3 }),
+            "somebody-waits",
+            json!({ "is": "must-wait", "until": LATER }),
+        ),
+        (
+            asked(
+                ForgeQuestion::Merges { branches: 1 },
+                AskedBecause::BranchesJoined,
+                AskOutcome::NotSignedIn,
+            ),
+            json!({ "about": "merges", "branches": 1 }),
+            "branches-joined",
+            json!({ "is": "not-signed-in" }),
+        ),
+        (
+            asked(
+                ForgeQuestion::Titles { repositories: 3 },
+                AskedBecause::PullRequestLookedAt,
+                AskOutcome::NotSignedIn,
+            ),
+            json!({ "about": "titles", "repositories": 3 }),
+            "pull-request-looked-at",
+            json!({ "is": "not-signed-in" }),
+        ),
+        (
+            asked(text, AskedBecause::SomebodyWaits, AskOutcome::Unreachable),
+            json!({ "about": "text", "number": 1234, "repository": "github.com/acme/widgets" }),
+            "somebody-waits",
+            json!({ "is": "unreachable" }),
+        ),
+    ] {
+        kind_is_written_as(
+            kind,
+            json!({
+                "kind": "forge-asked",
+                "question": question,
+                "because": because,
+                "took_ms": 230,
+                "outcome": outcome,
+            }),
+        );
+    }
+}
+
+#[test]
+fn each_kind_about_a_change() {
+    let (from, to) = (commit("a"), commit("b"));
+    for (head, called) in [(Head::Local, "local"), (Head::Pushed, "pushed")] {
+        kind_is_written_as(
+            Kind::ChangeMoved {
+                head,
+                from: from.clone(),
+                to: to.clone(),
+            },
+            json!({
+                "kind": "change-moved",
+                "head": called,
+                "from": from.as_str(),
+                "to": to.as_str(),
+            }),
+        );
+    }
+    for (became, json) in [
+        (PullRequestBecame::Came, json!({ "is": "came" })),
+        (PullRequestBecame::Went, json!({ "is": "went" })),
+        (
+            PullRequestBecame::Merged {
+                head: to.clone(),
+                at: at(LATER),
+            },
+            json!({ "is": "merged", "head": to.as_str(), "at": LATER }),
+        ),
+        (
+            PullRequestBecame::ChecksEnded {
+                passed: 12,
+                failed: 2,
+                running: 0,
+            },
+            json!({ "is": "checks-ended", "passed": 12, "failed": 2, "running": 0 }),
+        ),
+    ] {
+        kind_is_written_as(
+            Kind::PullRequestChanged {
+                pull_request: item(13),
+                became,
+            },
+            json!({ "kind": "pull-request-changed", "pull_request": 13, "became": json }),
+        );
+    }
+}
+
+#[test]
+fn each_kind_with_nothing_more_to_say() {
+    for (kind, called) in [
+        (Kind::ChangeAppeared, "change-appeared"),
+        (Kind::ChangeLeft, "change-left"),
+        (Kind::WorkspacePlaced, "workspace-placed"),
+        (Kind::WorkspaceAdopted, "workspace-adopted"),
+        (Kind::WorkspaceArchived, "workspace-archived"),
+        (Kind::WorkspaceRemoved, "workspace-removed"),
+        (Kind::WorkspaceWithdrawn, "workspace-withdrawn"),
+        (Kind::SessionStarted, "session-started"),
+        (Kind::SessionEnded, "session-ended"),
+    ] {
+        kind_is_written_as(kind, json!({ "kind": called }));
+    }
+}
+
+#[test]
+fn each_kind_about_a_message_and_what_was_missed() {
+    let to = || "tom".parse().expect("an address");
+    for (of, called) in [
+        (MessageKind::Note, "note"),
+        (MessageKind::Question, "question"),
+        (MessageKind::Answer, "answer"),
+        (MessageKind::Escalation, "escalation"),
+    ] {
+        kind_is_written_as(
+            Kind::MessageSent { to: to(), of },
+            json!({ "kind": "message-sent", "to": "tom", "type": called }),
+        );
+    }
+    kind_is_written_as(
+        Kind::MessageHandedOver { to: to() },
+        json!({ "kind": "message-handed-over", "to": "tom" }),
+    );
+    kind_is_written_as(
+        Kind::EventsMissed { events: 37 },
+        json!({ "kind": "events-missed", "events": 37 }),
+    );
+}
+
+#[test]
+fn the_state_and_its_change() {
+    let entry = numbered(1, Kind::ChangeAppeared);
+    let json = json!({ "number": 1, "at": AT, "kind": "change-appeared" });
+
+    is_written_as(
+        &Tail {
+            most: 2000,
+            entries: [entry.clone()].into(),
+        },
+        &json!({ "most": 2000, "entries": [json] }),
+    );
+    is_written_as(
+        &JournalChange::EntryAdded {
+            entry: Box::new(entry),
+        },
+        &json!({ "change": "entry-added", "entry": json }),
+    );
+}
+
+#[test]
+fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
+    let tail: Tail = serde_json::from_value(json!({
+        "most": 2000,
+        "budgets": [],
+        "entries": [
+            {
+                "number": 1, "at": AT, "machine": "minipc",
+                "actor": { "who": "me" },
+                "subject": { "is": "workspace", "address": "kp/radio" },
+                "kind": "task-ready", "task": { "id": 4 }, "number_of": [1, 2],
+            },
+            {
+                "number": 2, "at": AT,
+                "actor": { "who": "machine", "name": "devbox" },
+                "subject": { "is": "task", "id": 4 },
+                "kind": "workspace-placed", "how": "by hand",
+            },
+            {
+                "number": 3, "at": AT, "kind": "forge-asked", "took_ms": 1,
+                "question": { "about": "reviews", "of": 3 },
+                "because": "a-task-needs-it",
+                "outcome": { "is": "half-answered", "missing": 3 },
+            },
+            {
+                "number": 4, "at": AT, "kind": "pull-request-changed", "pull_request": 13,
+                "became": { "is": "queued", "place": 2 },
+            },
+            { "number": 5, "at": AT, "kind": "message-sent", "to": "tom", "type": "poem" },
+            {
+                "number": 6, "at": AT, "kind": "change-moved", "head": "mirrored",
+                "from": "a".repeat(40), "to": "b".repeat(40),
+            },
+        ],
+    }))
+    .expect("the tail is read");
+
+    let entries: Vec<_> = tail.entries.into_iter().collect();
+    assert_eq!(
+        entries[0],
+        Entry {
+            actor: Some(Actor::Me),
+            subject: Some(Subject::Workspace {
+                address: "kp/radio".parse().expect("an address"),
+            }),
+            ..numbered(1, Kind::Unknown)
+        }
+    );
+    assert_eq!(
+        entries[1],
+        Entry {
+            actor: Some(Actor::Unknown),
+            subject: Some(Subject::Unknown),
+            ..numbered(2, Kind::WorkspacePlaced)
+        }
+    );
+    let kinds: Vec<_> = entries[2..]
+        .iter()
+        .map(|entry| entry.kind.clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::ForgeAsked {
+                question: ForgeQuestion::Unknown,
+                because: AskedBecause::Unknown,
+                took_ms: 1,
+                outcome: AskOutcome::Unknown,
+            },
+            Kind::PullRequestChanged {
+                pull_request: item(13),
+                became: PullRequestBecame::Unknown,
+            },
+            Kind::MessageSent {
+                to: "tom".parse().expect("an address"),
+                of: MessageKind::Unknown,
+            },
+            Kind::ChangeMoved {
+                head: Head::Unknown,
+                from: commit("a"),
+                to: commit("b"),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_kind_of_a_later_version_is_read_with_no_key_of_its_own() {
+    let entry: Entry =
+        serde_json::from_value(json!({ "number": 7, "at": AT, "kind": "journal-read" }))
+            .expect("read");
+
+    assert_eq!(entry, numbered(7, Kind::Unknown));
+}
+
+#[test]
+fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() {
+    let entry: Entry = serde_json::from_value(json!({
+        "number": 7, "at": AT, "kind": "task-ready",
+        "actor": { "task": 4, "who": "worker" },
+        "subject": { "is": "task", "number": 4 },
+    }))
+    .expect("read");
+    // So a kind that had a number of its own could not say it next to that of its entry.
+    let twice = format!(r#"{{ "number": 7, "at": "{AT}", "kind": "task-ready", "number": 4 }}"#);
+    let twice = serde_json::from_str::<Entry>(&twice);
+
+    assert_eq!(
+        entry,
+        Entry {
+            actor: Some(Actor::Unknown),
+            subject: Some(Subject::Unknown),
+            ..numbered(7, Kind::Unknown)
+        }
+    );
+    assert!(twice.is_err(), "{twice:?}");
+}
+
+#[test]
+fn a_change_of_a_later_version_leaves_the_entries_as_they_are() {
+    let change: JournalChange =
+        serde_json::from_value(json!({ "change": "budget-changed", "left": 3 })).expect("read");
+    let mut tail = Tail {
+        most: 2,
+        entries: [numbered(1, Kind::ChangeLeft)].into(),
+    };
+    let before = tail.clone();
+
+    assert_eq!(change, JournalChange::Unknown);
+    tail.apply(change);
+
+    assert_eq!(tail, before);
+}
+
+#[test]
+fn a_change_adds_an_entry_once_and_the_oldest_goes_when_the_tail_is_full() {
+    let added = |number| JournalChange::EntryAdded {
+        entry: Box::new(numbered(number, Kind::ChangeLeft)),
+    };
+    let numbers = |tail: &Tail| -> Vec<u64> {
+        tail.entries
+            .iter()
+            .map(|entry| entry.number.get())
+            .collect()
+    };
+    let mut tail = Tail {
+        most: 2,
+        entries: [].into(),
+    };
+
+    tail.apply(added(1));
+    tail.apply(added(2));
+    assert_eq!(numbers(&tail), [1, 2]);
+    tail.apply(added(3));
+    assert_eq!(numbers(&tail), [2, 3]);
+    tail.apply(added(3));
+    tail.apply(added(2));
+    assert_eq!(numbers(&tail), [2, 3]);
+}

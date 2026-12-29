@@ -1,0 +1,16 @@
+[package]
+name = "komrade_journal_client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "A typed client of the journal on komrade's control plane"
+
+[dependencies]
+komrade_control_client.workspace = true
+komrade_journal_api.workspace = true
+
+[dev-dependencies]
+# For the example in the documentation.
+chrono.workspace = true

@@ -109,7 +109,10 @@ fn is_shaped_by_a_joiner(c: char) -> bool {
 }
 
 /// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), which can spell a text to a
-/// model. Those among them that say something of the characters around them are looked at first.
+/// model, and the braille blank, which looks like a space and is none. Those among them that say something of the
+/// characters around them are looked at first.
+///
+/// `is_not_seen` in the `words` of `komrade_journal_api` is a copy of this list: change both.
 fn hides_text(c: char) -> bool {
     matches!(
         c,
@@ -122,6 +125,7 @@ fn hides_text(c: char) -> bool {
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
             | '\u{3164}'
             | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
@@ -449,7 +453,7 @@ mod tests {
     fn no_character_that_shows_as_nothing_spells_a_text() {
         for hidden in [
             '\u{ad}', '\u{34f}', '\u{115f}', '\u{1160}', '\u{3164}', '\u{206a}', '\u{206f}',
-            '\u{fff9}', '\u{fffb}',
+            '\u{fff9}', '\u{fffb}', '\u{2800}',
         ] {
             let body = Body::new(&format!("a{hidden}b")).unwrap();
             assert_eq!(body.as_str(), "ab", "{hidden:?}");
