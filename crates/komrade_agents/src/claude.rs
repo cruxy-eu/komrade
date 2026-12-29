@@ -177,9 +177,17 @@ const MAIL_HOOKS: [(&str, MailMoment); 3] = [
     ("Stop", MailMoment::TurnEnd),
 ];
 
+pub fn waits_for_the_hook(input: &str) -> bool {
+    let told: Result<Told, _> = serde_json::from_str(input);
+    told.is_ok_and(|told| {
+        let mut hooks = MAIL_HOOKS.iter();
+        hooks.any(|(event, _)| *event == told.hook_event_name)
+    })
+}
+
 /// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it too
 /// was seen with 2.1.358. Without it a subagent would take the mail of its agent.
-pub fn read_mail_moment(input: &str, may: MailOfHook) -> Option<MailMomentOfTurn> {
+pub fn read_mail_moment(input: &str) -> Option<MailMomentOfTurn> {
     let told: Told = serde_json::from_str(input).ok()?;
     if told.is_of_a_subagent() {
         return None;
@@ -189,7 +197,7 @@ pub fn read_mail_moment(input: &str, may: MailOfHook) -> Option<MailMomentOfTurn
     // What a hook says at the end of a turn makes the agent go on, so mail that keeps coming would never let it end.
     let does = match told.stop_hook_active {
         Some(true) => MailOfHook::Confirm,
-        Some(false) | None => may,
+        Some(false) | None => MailOfHook::HandOver,
     };
     Some(MailMomentOfTurn {
         moment,
@@ -560,31 +568,28 @@ mod tests {
             let input = format!(
                 r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2", "prompt": "SECRET"{more} }}"#
             );
-            let may = [MailOfHook::HandOver, MailOfHook::Confirm];
-            may.map(|may| read_mail_moment(&input, may))
+            assert_eq!(
+                waits_for_the_hook(&input),
+                MAIL_HOOKS.iter().any(|(name, _)| *name == event),
+                "{event}"
+            );
+            read_mail_moment(&input)
         };
         let prompt = r#", "prompt_id": "550e8400""#;
         for (event, moment) in MAIL_HOOKS {
-            let of_turn = |does| {
-                Some(MailMomentOfTurn {
-                    moment,
-                    does,
-                    conversation: ConversationId::new("7c41e0b2").unwrap(),
-                    prompt: "550e8400".to_owned(),
-                })
+            let expected = MailMomentOfTurn {
+                moment,
+                does: MailOfHook::HandOver,
+                conversation: ConversationId::new("7c41e0b2").unwrap(),
+                prompt: "550e8400".to_owned(),
             };
-            let expected = [MailOfHook::HandOver, MailOfHook::Confirm].map(of_turn);
-            assert_eq!(read(event, prompt), expected, "{event}");
-            assert_eq!(read(event, ""), [None, None], "{event} of no prompt");
+            assert_eq!(read(event, prompt), Some(expected), "{event}");
+            assert_eq!(read(event, ""), None, "{event} of no prompt");
             let of_a_subagent = format!(r#"{prompt}, "agent_id": "a7""#);
-            assert_eq!(
-                read(event, &of_a_subagent),
-                [None, None],
-                "{event} of a subagent"
-            );
+            assert_eq!(read(event, &of_a_subagent), None, "{event} of a subagent");
         }
         for event in ["PostToolUse", "SubagentStop", "StopFailure", "Interrupt"] {
-            assert_eq!(read(event, prompt), [None, None], "{event}");
+            assert_eq!(read(event, prompt), None, "{event}");
         }
     }
 
@@ -594,7 +599,7 @@ mod tests {
             let input = format!(
                 r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400"{active} }}"#
             );
-            let at = read_mail_moment(&input, MailOfHook::HandOver).unwrap();
+            let at = read_mail_moment(&input).unwrap();
             (at.does, at.may_hold_the_turn())
         };
         let held = does(r#", "stop_hook_active": true"#);
@@ -643,7 +648,7 @@ mod tests {
                 let command = hook["command"].as_str().unwrap();
                 // What it prints elsewhere is thrown away: Claude Code would show it to me, or to the agent.
                 let expected = match MAIL_HOOKS.iter().any(|(name, _)| name == event) {
-                    true => r#""$KOMRADE_BIN" hook claude --mail hand-over 2>/dev/null || true"#,
+                    true => r#""$KOMRADE_BIN" hook claude 2>/dev/null || true"#,
                     false => r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#,
                 };
                 assert_eq!(command, expected, "{event}");

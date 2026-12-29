@@ -40,7 +40,7 @@ use crate::cmd::agent::report::{Reports, cli_as_told};
 use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
-pub use hook::{MailOfHookArg, hook};
+pub use hook::hook;
 
 /// An agent CLI, as a command names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

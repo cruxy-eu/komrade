@@ -29,7 +29,7 @@ pub enum Moment {
     Prompt,
     /// Its tools are done, and it goes on with what they brought.
     ToolBoundary,
-    /// It is done, and read what it was given before.
+    /// It is done, and read what it was given before. It is told that mail waits, and goes on to read it.
     TurnEnd,
 }
 
@@ -38,7 +38,7 @@ pub enum Moment {
 #[serde(rename_all = "kebab-case")]
 pub enum Takes {
     Mail,
-    /// What its hook prints reaches nobody. It only says that the agent went on after what it was handed before.
+    /// It only says that the agent went on after what it was handed before: its turn was held already.
     Nothing,
 }
 
@@ -67,9 +67,20 @@ impl Operation for TakeDelivery {
     type Error = DeliveryError;
 }
 
-/// What an agent is handed.
+/// What an agent is answered that takes its mail.
+///
+/// `{ "is": "waits", "address": "claude@kp/main", "messages": 2, "from": ["claude@kp/api"] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Delivery {
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum Delivery {
+    Mail(HandedMail),
+    /// Its turn would end, and goes on for this.
+    Waits(Unread),
+}
+
+/// Mail that an agent is handed, or none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<Message>,
@@ -89,15 +100,13 @@ pub struct Delivery {
     /// Missing when it is known whether the agent reads the mail to its workspace too, and when it was told before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_not_known: Option<WorkspaceNotKnown>,
-    /// What the agent goes on for, when its turn would end: it checks its mail itself then, and nothing else is in the
-    /// delivery. Missing when the turn may end.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unread: Option<Unread>,
 }
 
-/// Mail that waits for a check.
+/// Mail that waits for a check. The daemon may be unable to read some of it, which the check says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unread {
+    /// Whose mail it is.
+    pub address: Address,
     pub messages: usize,
     /// What those who wrote it were called then, each once, in the order of their first message.
     pub from: Vec<Address>,

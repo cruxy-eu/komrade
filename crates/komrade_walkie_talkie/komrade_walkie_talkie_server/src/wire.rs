@@ -387,7 +387,28 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
 }
 
 pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError>) -> Reply {
-    let delivered = delivered.map(|delivery| wire::Delivery {
+    let delivered = delivered.map(|delivery| match delivery {
+        mail::Delivery::Mail(mail) => wire::Delivery::Mail(handed_mail_to(mail)),
+        mail::Delivery::Waits(unread) => wire::Delivery::Waits(wire::Unread {
+            address: unread.address,
+            messages: unread.messages,
+            from: unread.from,
+        }),
+    });
+    Reply::of::<wire::TakeDelivery>(delivered.map_err(|error| match error {
+        mail::DeliveryError::NotASession => wire::DeliveryError::NotASession,
+        mail::DeliveryError::NotItsAgent => wire::DeliveryError::NotItsAgent,
+        mail::DeliveryError::AgentNotKnown { reason } => {
+            wire::DeliveryError::AgentNotKnown { reason }
+        }
+        mail::DeliveryError::Mail { error } => wire::DeliveryError::Mail {
+            error: check_error(error),
+        },
+    }))
+}
+
+fn handed_mail_to(delivery: mail::HandedMail) -> wire::HandedMail {
+    wire::HandedMail {
         address: delivery.address,
         messages: delivery.messages.into_iter().map(handed_to).collect(),
         closed: delivery.closed,
@@ -402,19 +423,7 @@ pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError
         },
         workspace_not_known: (delivery.workspace_not_known)
             .map(|reason| wire::WorkspaceNotKnown { reason }),
-        unread: (delivery.unread)
-            .map(|mail::Unread { messages, from }| wire::Unread { messages, from }),
-    });
-    Reply::of::<wire::TakeDelivery>(delivered.map_err(|error| match error {
-        mail::DeliveryError::NotASession => wire::DeliveryError::NotASession,
-        mail::DeliveryError::NotItsAgent => wire::DeliveryError::NotItsAgent,
-        mail::DeliveryError::AgentNotKnown { reason } => {
-            wire::DeliveryError::AgentNotKnown { reason }
-        }
-        mail::DeliveryError::Mail { error } => wire::DeliveryError::Mail {
-            error: check_error(error),
-        },
-    }))
+    }
 }
 
 fn handed_to(handed: mail::HandedMessage) -> wire::Message {

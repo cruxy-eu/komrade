@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude --mail hand-over 2>/dev/null || true",
+            "command": "\"$KOMRADE_BIN\" hook claude 2>/dev/null || true",
             "timeout": 2
           }
         ]
@@ -85,7 +85,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude --mail hand-over 2>/dev/null || true",
+            "command": "\"$KOMRADE_BIN\" hook claude 2>/dev/null || true",
             "timeout": 2
           }
         ]
@@ -118,7 +118,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$KOMRADE_BIN\" hook claude --mail hand-over 2>/dev/null || true",
+            "command": "\"$KOMRADE_BIN\" hook claude 2>/dev/null || true",
             "timeout": 2
           }
         ]

@@ -19,11 +19,11 @@ use komrade_walkie_talkie::{
 };
 use komrade_walkie_talkie_client::{
     self as wire, Advice, AgentProcess, Ask, Asks, Check, CheckError, Choice, Delivery,
-    DeliveryError, DeliveryPrinted, Field, Lacking, LastMessage, ListError, ListMessages,
-    ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference, MessagesError, MessagesOf,
-    Moment, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope, Send, SendError,
-    SendKind, Since, TakeDelivery, Takes, Then, ToMark, Turn, Undoing, WaitForMail, Waited,
-    WalkieTalkieClient, Writer,
+    DeliveryError, DeliveryPrinted, Field, HandedMail, Lacking, LastMessage, ListError,
+    ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference,
+    MessagesError, MessagesOf, Moment, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply,
+    Scope, Send, SendError, SendKind, Since, TakeDelivery, Takes, Then, ToMark, Turn, Undoing,
+    WaitForMail, Waited, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
@@ -885,7 +885,7 @@ fn first(process: u32) -> AgentProcess {
 
 impl Served {
     /// What the agent of `kp/main` is handed at a tool boundary.
-    async fn taken(&self, process: u32, order: u64) -> Result<Delivery, DeliveryError> {
+    async fn taken(&self, process: u32, order: u64) -> Result<HandedMail, DeliveryError> {
         let take = TakeDelivery {
             agent: first(process),
             turn: Turn {
@@ -897,7 +897,11 @@ impl Served {
             order,
             characters: 9_000,
         };
-        soon(self.agent(MAIN).take_delivery(&take)).await.unwrap()
+        let delivery = soon(self.agent(MAIN).take_delivery(&take)).await.unwrap();
+        delivery.map(|it| match it {
+            Delivery::Mail(mail) => mail,
+            Delivery::Waits(_) => panic!("only the end of a turn is answered so"),
+        })
     }
 }
 

@@ -5,8 +5,8 @@ use komrade_agents::{
     UnreadMail, unread_text,
 };
 use komrade_walkie_talkie_client::{
-    AgentProcess, Delivery, DeliveryPrinted, Moment, Rest, TakeDelivery, Takes, Turn, Unread,
-    WalkieTalkieClient, WorkspaceNotKnown,
+    AgentProcess, Delivery, DeliveryPrinted, HandedMail, Moment, Rest, TakeDelivery, Takes, Turn,
+    Unread, WalkieTalkieClient, WorkspaceNotKnown,
 };
 
 use crate::cmd::radio::to_read;
@@ -83,35 +83,38 @@ impl Hook {
         if take.takes == Takes::Nothing {
             return None;
         }
-        if at.moment == MailMoment::TurnEnd {
-            // Whatever is printed there makes the agent go on, so nothing is but that mail waits.
-            let Unread { messages, from } = delivery.unread?;
-            let text = unread_text(&UnreadMail {
-                address: delivery.address.to_string(),
+        let (text, handed) = match delivery {
+            Delivery::Waits(Unread {
+                address,
                 messages,
-                from: from.iter().map(ToString::to_string).collect(),
-            });
-            print(&cli.hook_answer(at.moment, &text)?).ok()?;
-            return Some(Handed::Note);
-        }
-        let (text, handed) = match cli.handed_over_text(&handed_over(&delivery)) {
-            HandedOverText::Nothing => return None,
-            HandedOverText::TooLong(text) => (text, Handed::Note),
-            HandedOverText::Whole(text) if delivery.messages.is_empty() => (text, Handed::Note),
-            HandedOverText::Whole(text) => {
-                let printed = Printed {
-                    agent,
-                    taken: order,
-                };
-                (text, Handed::Mail(printed))
+                from,
+            }) => {
+                let text = unread_text(&UnreadMail {
+                    address: address.to_string(),
+                    messages,
+                    from: from.iter().map(ToString::to_string).collect(),
+                });
+                (text, Handed::Note)
             }
+            Delivery::Mail(mail) => match cli.handed_over_text(&handed_over(&mail)) {
+                HandedOverText::Nothing => return None,
+                HandedOverText::TooLong(text) => (text, Handed::Note),
+                HandedOverText::Whole(text) if mail.messages.is_empty() => (text, Handed::Note),
+                HandedOverText::Whole(text) => {
+                    let printed = Printed {
+                        agent,
+                        taken: order,
+                    };
+                    (text, Handed::Mail(printed))
+                }
+            },
         };
         print(&cli.hook_answer(at.moment, &text)?).ok()?;
         Some(handed)
     }
 }
 
-fn handed_over(delivery: &Delivery) -> MailHandedOver<'_> {
+fn handed_over(delivery: &HandedMail) -> MailHandedOver<'_> {
     let named = |ids: &[_]| ids.iter().map(ToString::to_string).collect();
     MailHandedOver {
         address: delivery.address.to_string(),
@@ -144,7 +147,7 @@ pub mod tests {
         r#"login@kp/main: {"agent":{"run":"one","process":31},"taken":9,"order":12}"#;
 
     pub fn delivery(body: &str) -> Delivery {
-        Delivery {
+        Delivery::Mail(HandedMail {
             messages: vec![Message {
                 id: "msg-7f3a9c-813".parse().unwrap(),
                 safehouse: "sh-7f3a9c-813".parse().unwrap(),
@@ -162,22 +165,20 @@ pub mod tests {
                 cut: None,
             }],
             ..nothing()
-        }
+        })
     }
 
     /// What an agent is told as its turn ends while a message waits.
     pub fn one_waits() -> Delivery {
-        Delivery {
-            unread: Some(Unread {
-                messages: 1,
-                from: vec!["claude@kp/api".parse().unwrap()],
-            }),
-            ..nothing()
-        }
+        Delivery::Waits(Unread {
+            address: "login@kp/main".parse().unwrap(),
+            messages: 1,
+            from: vec!["claude@kp/api".parse().unwrap()],
+        })
     }
 
-    fn nothing() -> Delivery {
-        Delivery {
+    pub fn nothing() -> HandedMail {
+        HandedMail {
             address: "login@kp/main".parse().unwrap(),
             messages: vec![],
             closed: vec![],
@@ -185,7 +186,6 @@ pub mod tests {
             unreadable: vec![],
             rest: None,
             workspace_not_known: None,
-            unread: None,
         }
     }
 
@@ -250,10 +250,10 @@ pub mod tests {
         );
         assert_eq!(asked.len(), 1, "nothing was handed over: {asked:?}");
 
-        let (printed, asked) = ends(MailOfHook::HandOver, nothing()).await;
+        let (printed, asked) = ends(MailOfHook::HandOver, Delivery::Mail(nothing())).await;
         assert_eq!((printed, asked.len()), (None, 1));
 
-        let (printed, asked) = ends(MailOfHook::Confirm, one_waits()).await;
+        let (printed, asked) = ends(MailOfHook::Confirm, Delivery::Mail(nothing())).await;
         assert_eq!((printed, asked.len()), (None, 1));
         assert!(asked[0].contains(r#""takes":"nothing""#), "{asked:?}");
     }
@@ -273,7 +273,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn an_agent_without_mail_and_one_that_is_refused_get_nothing_to_read() {
-        let (printed, asked) = handed(AFTER_TOOLS, Ok(nothing()), |_| Ok(())).await;
+        let (printed, asked) = handed(AFTER_TOOLS, Ok(Delivery::Mail(nothing())), |_| Ok(())).await;
         assert_eq!((printed, asked.len()), (None, 1));
 
         let refused = Err(DeliveryError::NotItsAgent);

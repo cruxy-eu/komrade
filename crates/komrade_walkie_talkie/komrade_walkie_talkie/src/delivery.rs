@@ -86,9 +86,17 @@ pub struct DeliveryPrinted {
     pub order: u64,
 }
 
-/// What an agent is handed. It is unread until the agent is seen to go on with it.
+/// What an agent is answered that takes its mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Delivery {
+pub enum Delivery {
+    Mail(HandedMail),
+    /// Its turn would end, and goes on for this.
+    Waits(Unread),
+}
+
+/// Mail that an agent is handed, or none. It is unread until the agent is seen to go on with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedMail {
     pub address: Address,
     pub messages: Vec<HandedMessage>,
     /// As in a [`CheckedMail`](crate::CheckedMail).
@@ -100,13 +108,13 @@ pub struct Delivery {
     pub rest: Rest,
     /// Why the mail to its workspace is not among this.
     pub workspace_not_known: Option<String>,
-    /// What the agent goes on for, when its turn would end. Nothing else is in the delivery then.
-    pub unread: Option<Unread>,
 }
 
-/// Mail that waits for a check.
+/// Mail that waits for a check. The daemon may be unable to read some of it, which the check says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unread {
+    /// Whose mail it is.
+    pub address: Address,
     pub messages: usize,
     /// What those who wrote it were called then, each once, in the order of their first message.
     pub from: Vec<Address>,
@@ -115,6 +123,12 @@ pub struct Unread {
 impl Delivery {
     /// There is nothing for the agent at `address`.
     pub fn nothing(address: Address) -> Self {
+        Self::Mail(HandedMail::nothing(address))
+    }
+}
+
+impl HandedMail {
+    pub(crate) fn nothing(address: Address) -> Self {
         Self {
             address,
             messages: Vec::new(),
@@ -123,7 +137,6 @@ impl Delivery {
             unreadable: Vec::new(),
             rest: Rest::Nothing,
             workspace_not_known: None,
-            unread: None,
         }
     }
 }
@@ -225,7 +238,6 @@ pub(crate) struct ToGive {
     pub(crate) given_before: Vec<MessageId>,
     /// Those for which there is no room in this turn.
     pub(crate) waiting: usize,
-    pub(crate) unread: Option<Unread>,
 }
 
 impl Given {
@@ -336,14 +348,17 @@ impl Given {
         self.seen.contains(message) || given.any(|it| it.messages.contains(message))
     }
 
-    /// What of `unread` keeps the turn from ending, once in a turn. It counts all that waits, and is there only while a
-    /// message is in it that did not do so too often yet: an agent may leave its mail alone.
+    /// What of `unread` keeps the turn of the agent at `address` from ending, once in a turn. It counts all that waits, and
+    /// is there only while a message is in it that did not do so too often yet: an agent may leave its mail alone.
+    ///
+    /// No delivery is on its way at the end of a turn, so one that nobody said was printed did not reach the agent.
     pub(crate) fn hold(
         &mut self,
+        address: &Address,
         unread: &[(&MessageId, &Address)],
         limits: &DeliveryLimits,
     ) -> Option<Unread> {
-        let waits = unread.iter().filter(|(id, _)| !self.is_given(id));
+        let waits = unread.iter().filter(|(id, _)| !self.was_printed(id));
         let waits: Vec<_> = waits.copied().collect();
         let held_for = |id: &MessageId| self.held_for.get(id).copied().unwrap_or_default();
         let is_new = waits.iter().any(|(id, _)| held_for(id) < limits.times);
@@ -358,6 +373,7 @@ impl Given {
             }
         }
         Some(Unread {
+            address: address.clone(),
             messages: waits.len(),
             from,
         })
@@ -389,7 +405,7 @@ impl Given {
     pub(crate) fn give(
         &mut self,
         take: &TakeDelivery,
-        delivery: &mut Delivery,
+        delivery: &mut HandedMail,
         characters: usize,
         now: DateTime<Utc>,
     ) {

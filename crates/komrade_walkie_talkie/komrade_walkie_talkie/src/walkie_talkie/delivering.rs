@@ -10,8 +10,8 @@ use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wan
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::{
-    Delivery, DeliveryError, DeliveryPrinted, Given, Moment, Rest, Speaks, TakeDelivery, Takes,
-    ToGive,
+    Delivery, DeliveryError, DeliveryPrinted, Given, HandedMail, Moment, Rest, Speaks,
+    TakeDelivery, Takes, ToGive,
 };
 use crate::events::WalkieTalkieEvent;
 use crate::mailbox::Mailbox;
@@ -157,12 +157,18 @@ impl WalkieTalkie {
         let limits = &self.config.delivery;
         let give = match (take.takes, take.moment) {
             (Takes::Mail, Moment::Prompt | Moment::ToolBoundary) => given.to_give(&unread, limits),
-            // The agent checks its mail itself then: what a hook says there is on my screen too.
-            (Takes::Mail, Moment::TurnEnd) => ToGive {
-                unread: given.hold(&mailboxes.unread_with_senders(), limits),
-                ..ToGive::default()
-            },
-            (Takes::Nothing, _) => ToGive::default(),
+            // The agent is told that mail waits, and reads it with a check.
+            (Takes::Mail, Moment::TurnEnd) => {
+                let unread = mailboxes.unread_with_senders();
+                let held = given.hold(&delivering.address, &unread, limits);
+                let nothing = || Delivery::nothing(delivering.address.clone());
+                let delivery = held.map_or_else(nothing, Delivery::Waits);
+                return self.keep_seen(delivering, mailboxes, delivery);
+            }
+            (Takes::Nothing, _) => {
+                let nothing = Delivery::nothing(delivering.address.clone());
+                return self.keep_seen(delivering, mailboxes, nothing);
+            }
         };
         if give.messages.is_empty() {
             return self.delivered(delivering, mailboxes, give, Vec::new(), now);
@@ -176,7 +182,7 @@ impl WalkieTalkie {
         Step::Load(Box::new(stage), Wanted::Messages { ids })
     }
 
-    /// Answers with what there is to give, once what the agent went on with was kept as read.
+    /// Answers with what there is to give.
     pub(super) fn delivered(
         &mut self,
         delivering: Delivering,
@@ -185,10 +191,10 @@ impl WalkieTalkie {
         loaded: Vec<LoadedMessage>,
         now: DateTime<Utc>,
     ) -> Step {
-        let mut delivery = Delivery {
+        let mut delivery = HandedMail {
             given_before: give.given_before,
             workspace_not_known: delivering.workspace_not_known.clone(),
-            ..Delivery::nothing(delivering.address.clone())
+            ..HandedMail::nothing(delivering.address.clone())
         };
         let room = delivering.take.characters.min(self.config.check_characters);
         let mut taken = 0;
@@ -226,17 +232,22 @@ impl WalkieTalkie {
                 messages: next + waiting,
             },
         };
-        // An agent is kept from ending its turn for mail that it can read, and for no other word: its next prompt has that.
-        if delivering.take.moment == Moment::TurnEnd {
-            delivery = Delivery {
-                unread: give.unread,
-                ..Delivery::nothing(delivery.address)
-            };
+        if let Some(given) = self.given.get_mut(&delivering.session) {
+            given.give(&delivering.take, &mut delivery, taken, now);
         }
-        let Some(given) = self.given.get_mut(&delivering.session) else {
+        self.keep_seen(delivering, mailboxes, Delivery::Mail(delivery))
+    }
+
+    /// Answers with `delivery`, once what the agent went on with is kept as read.
+    fn keep_seen(
+        &mut self,
+        delivering: Delivering,
+        mailboxes: Mailboxes,
+        delivery: Delivery,
+    ) -> Step {
+        let Some(given) = self.given.get(&delivering.session) else {
             return Step::done(Answer::Delivered(Ok(delivery)));
         };
-        given.give(&delivering.take, &mut delivery, taken, now);
         let unread = mailboxes.unread();
         let read = unread.iter().filter(|it| given.seen().contains(**it));
         let read: Vec<MessageId> = read.map(|it| (*it).clone()).collect();

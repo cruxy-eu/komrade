@@ -6,14 +6,14 @@ use std::fmt::Debug;
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
     Advice, AgentProcess, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Delivery,
-    DeliveryError, DeliveryPrinted, Ended, Field, KeptMessage, Kind, Lacking, LastMessage,
-    ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses,
-    MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError, MessagesOf, Moment,
-    MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
-    ReadSafehouse, Reply, Rest, Scope, Send, SendError, SendKind, Sent, Since, TakeBack,
-    TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Undoing, Unread, WaitForMail, Waited,
-    Waiting, WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe, WorkspaceNotKnown,
-    Writer,
+    DeliveryError, DeliveryPrinted, Ended, Field, HandedMail, KeptMessage, Kind, Lacking,
+    LastMessage, ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse,
+    ListedSafehouses, MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError,
+    MessagesOf, Moment, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, Rest, Scope, Send, SendError, SendKind, Sent,
+    Since, TakeBack, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Undoing, Unread,
+    WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe,
+    WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -156,7 +156,7 @@ fn agent() -> AgentProcess {
 
 #[test]
 fn a_delivery_leaves_out_what_there_is_not() {
-    let nothing = Delivery {
+    let nothing = HandedMail {
         address: "claude@kp/0.19/main".parse().unwrap(),
         messages: vec![],
         closed: vec![],
@@ -164,26 +164,23 @@ fn a_delivery_leaves_out_what_there_is_not() {
         unreadable: vec![],
         rest: None,
         workspace_not_known: None,
-        unread: None,
     };
     travels(
-        &Delivery {
-            unread: Some(Unread {
-                messages: 2,
-                from: vec!["claude@kp/0.19/api".parse().unwrap()],
-            }),
-            ..nothing.clone()
-        },
+        &Delivery::Waits(Unread {
+            address: "claude@kp/0.19/main".parse().unwrap(),
+            messages: 2,
+            from: vec!["claude@kp/0.19/api".parse().unwrap()],
+        }),
         json!({
-            "address": "claude@kp/0.19/main", "messages": [], "unread": { "messages": 2, "from": ["claude@kp/0.19/api"] },
+            "is": "waits", "address": "claude@kp/0.19/main", "messages": 2, "from": ["claude@kp/0.19/api"],
         }),
     );
     travels(
-        &nothing,
-        json!({ "address": "claude@kp/0.19/main", "messages": [] }),
+        &Delivery::Mail(nothing.clone()),
+        json!({ "is": "mail", "address": "claude@kp/0.19/main", "messages": [] }),
     );
     travels(
-        &Delivery {
+        &Delivery::Mail(HandedMail {
             messages: vec![message()],
             closed: vec!["msg-7f3a9c-815".parse().unwrap()],
             given_before: vec!["msg-7f3a9c-811".parse().unwrap()],
@@ -193,9 +190,9 @@ fn a_delivery_leaves_out_what_there_is_not() {
                 reason: "it is torn".to_owned(),
             }),
             ..nothing
-        },
+        }),
         json!({
-            "address": "claude@kp/0.19/main", "messages": [message_json()], "closed": ["msg-7f3a9c-815"],
+            "is": "mail", "address": "claude@kp/0.19/main", "messages": [message_json()], "closed": ["msg-7f3a9c-815"],
             "given_before": ["msg-7f3a9c-811"],
             "unreadable": ["msg-7f3a9c-812"], "rest": { "how": "waits-for-a-check", "messages": 3 },
             "workspace_not_known": { "reason": "it is torn" },

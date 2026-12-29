@@ -222,7 +222,7 @@ What komrade hands the agent, in both cases:
 
 ## `komrade hook`
 
-Every hook of every agent CLI runs one command: `komrade hook <cli>`, with `--mail` where it may [speak of mail](#how-mail-reaches-an-agent).
+Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 
 1. It reads the event the agent CLI wrote on its standard input, which names itself.
 2. It sends what follows from it to the daemon of its machine, on the Unix socket, as an operation of the feature `sessions`, with the token from its environment.
@@ -359,11 +359,13 @@ For a session, what the recipient is doing decides how and when.
   Three senders are named at most, and no subject, which is what another agent wrote.
   The messages count as read when the agent checks its mail, as with every check, so the line itself marks nothing, and an `Esc` after it loses nothing.
 - **A message keeps a turn from ending twice at most in one conversation**, so an agent that leaves its mail alone is not held at every end.
+  A line that the hook gave up on, because the daemon answered too late, counts as one of the two.
   Its messages still come whole at a tool boundary and with my prompt.
   An agent that runs another tool before it checks is handed them there, and the check prints them once more.
 - **An agent waits 200 ms at most for what the daemon says of its mail**, from when the hook starts.
   What was not said by then comes with a later hook.
   The report of its status goes next to it, and gives up on the daemon at the same moment.
+  Mail that a hook gave up on right before the end of a turn keeps that turn from ending.
   At the end of a turn the report comes after it, because the mail decides whether the turn ends, and has 200 ms of its own.
   That the mail was printed is said last, once the report is done, and the daemon has 200 ms again to hear it: Claude Code throws away what a hook that takes too long has printed.
   So the end of a turn takes 400 ms on a daemon that never answers, with the write to disk.
@@ -374,19 +376,16 @@ For a session, what the recipient is doing decides how and when.
 - **The first hook of an agent may bring no mail.**
   Its report and its question go side by side, and the daemon hands over nothing before a report said which process the agent is.
   The mail then comes at the next batch.
-- **A hook takes mail only when its command says that the agent reads what it prints.**
-  An agent reads its hooks as it starts, and goes on with them when komrade is updated.
-  Those of an older komrade throw the output away, and mail that is printed there would count as read.
-  So `--mail hand-over` stands in the three hooks that hand over.
-  An agent whose `Stop` has `--mail confirm` was started before the end of a turn handed over mail: that hook says that the agent went on, and is given nothing.
-  An agent that was started before gets its mail with `komrade radio check`, until it is started again.
 - **A held stop is held once in a row.**
   When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter, and until that is built for my next prompt.
   Claude Code says so in `stop_hook_active`, also when the hook of another plugin held it.
   Should it not say so, a turn still ends, because the daemon holds the turn of one `prompt_id` once.
   With neither, two agents that answer each other have no fixed end, and only the limit of what a session sends slows them.
-- **A stop is held for a message, and for no other word.**
-  That the mail of the workspace is not known, or that the daemon cannot read a message, is said at the next tool boundary or with my next prompt.
+- **A stop is held for unread mail, and for no other word.**
+  Nothing is read to say that some waits, so a message that the daemon cannot read counts too, and the check names it.
+  That the mail of the workspace is not known is said at the next tool boundary or with my next prompt.
+- **Without a rule for it, Claude Code may ask me before the agent runs the check.**
+  The agent then stands as blocked where it would have been done, until I answer: see [the rule](#the-skills).
 - **I can stop an agent whose stop was held**, with `Esc` as ever.
   No hook runs at the end of such a turn, so nothing holds it, and the mail that the agent did not go on with comes with my next prompt.
 - **The waiter is answered only when it is safe to wake.**

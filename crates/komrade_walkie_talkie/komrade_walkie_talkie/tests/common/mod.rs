@@ -10,14 +10,14 @@ use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, AskQuestion, Asks, Body,
     CheckError, CheckMail, CheckedMail, Choices, Delivery, DeliveryError, DeliveryPrinted, Ended,
-    Filed, HearError, HearMail, HeardMail, Input, KnownMail, KnownProject, KnownWorkspace,
-    KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
-    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
-    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
-    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says,
-    Scope, SendError, SendMessage, Sent, SettleQuestion, Settles, Sought, Speaks, Stands, Subject,
-    TakeDelivery, Takes, Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted,
-    Whose, Why,
+    Filed, HandedMail, HearError, HearMail, HeardMail, Input, KnownMail, KnownProject,
+    KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded,
+    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MarkError, MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only,
+    Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
+    RequestId, Says, Scope, SendError, SendMessage, Sent, SettleQuestion, Settles, Sought, Speaks,
+    Stands, Subject, TakeDelivery, Takes, Then, Ticket, ToSend, Turn, WalkieTalkie,
+    WalkieTalkieEvent, Wanted, Whose, Why,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -163,6 +163,14 @@ pub fn process() -> AgentProcess {
     AgentProcess {
         run: "run-1".to_owned(),
         process: 4711,
+    }
+}
+
+/// The mail that an agent is handed, when its turn is not held.
+pub fn handed(delivery: Delivery) -> HandedMail {
+    match delivery {
+        Delivery::Mail(mail) => mail,
+        Delivery::Waits(unread) => panic!("the turn is held: {unread:?}"),
     }
 }
 

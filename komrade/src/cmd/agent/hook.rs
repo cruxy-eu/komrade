@@ -5,9 +5,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::ValueEnum;
 use komrade_agents::environment::{RUN, SESSION};
-use komrade_agents::{AgentCli, AgentEvent, MailOfHook};
+use komrade_agents::{AgentCli, AgentEvent};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_session::{AgentReport, AgentRun, Moment};
@@ -29,37 +28,18 @@ const DONE_WITHIN: Duration = Duration::from_secs(1);
 /// saying that the mail was printed, and once more for the report where that [waits for the mail](mail_then_report).
 const ANSWERED_WITHIN: Duration = Duration::from_millis(200);
 
-/// What a hook may do with the mail of its agent, as `hooks.json` writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum MailOfHookArg {
-    /// Hand it over: the agent reads what the hook prints
-    HandOver,
-    /// Only say that the agent went on after what it was handed before
-    Confirm,
-}
-
-impl From<MailOfHookArg> for MailOfHook {
-    fn from(mail: MailOfHookArg) -> Self {
-        match mail {
-            MailOfHookArg::HandOver => Self::HandOver,
-            MailOfHookArg::Confirm => Self::Confirm,
-        }
-    }
-}
-
-/// Says what the agent does now, does with its mail what `mail` says, and always succeeds: a hook never keeps an agent
-/// from going on. It prints nothing but that mail.
-pub async fn hook(cli: AgentCliArg, mail: Option<MailOfHookArg>) -> ExitCode {
+/// Says what the agent does now, hands it its mail, and always succeeds: a hook never keeps an agent from going on. It
+/// prints nothing but what it says of mail.
+pub async fn hook(cli: AgentCliArg) -> ExitCode {
     let moment = now();
     let since = Instant::now();
-    let mail = mail.map(MailOfHook::from);
-    let _ = tokio::time::timeout(DONE_WITHIN, say(cli.into(), mail, moment, since)).await;
+    let _ = tokio::time::timeout(DONE_WITHIN, say(cli.into(), moment, since)).await;
     // The end of `main` would wait for a read of the input that nobody closes.
     std::process::exit(0)
 }
 
 /// `None` when there is nothing to say.
-async fn say(cli: AgentCli, may: Option<MailOfHook>, moment: Moment, since: Instant) -> Option<()> {
+async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
     // It is a copy of the agent, or was moved out of the terminal of the session.
     if std::env::var_os(cli.background_variable()).is_some() {
         return None;
@@ -77,7 +57,6 @@ async fn say(cli: AgentCli, may: Option<MailOfHook>, moment: Moment, since: Inst
     let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket);
     let called = Called {
         cli,
-        may,
         session,
         run,
         process,
@@ -98,7 +77,6 @@ async fn say(cli: AgentCli, may: Option<MailOfHook>, moment: Moment, since: Inst
 /// A hook that an agent CLI called.
 struct Called {
     cli: AgentCli,
-    may: Option<MailOfHook>,
     session: SessionId,
     run: AgentRun,
     process: Option<u32>,
@@ -119,7 +97,6 @@ impl Called {
     ) {
         let Self {
             cli,
-            may,
             session,
             run,
             process,
@@ -129,16 +106,20 @@ impl Called {
             answered_within,
         } = self;
         let answered_by = since
-            + match may {
-                Some(MailOfHook::HandOver) => answered_within,
-                Some(MailOfHook::Confirm) | None => DONE_WITHIN,
+            + match cli.waits_for_the_hook(&told) {
+                true => answered_within,
+                false => DONE_WITHIN,
             };
         let hook = process.and_then(|process| {
-            let agent = AgentProcess {
-                run: run.as_str().to_owned(),
-                process,
-            };
-            hook_of_mail(cli, may, agent, &told, moment)
+            Some(Hook {
+                cli,
+                agent: AgentProcess {
+                    run: run.as_str().to_owned(),
+                    process,
+                },
+                at: cli.read_mail_moment(&told)?,
+                order: moment.order,
+            })
         });
         let event = cli.read_hook(&told);
         let may_hold_the_turn = hook.as_ref().is_some_and(|it| it.at.may_hold_the_turn());
@@ -182,24 +163,6 @@ impl Called {
             let _ = tokio::time::timeout(answered_within, said).await;
         }
     }
-}
-
-/// The hook that asks for the mail of `agent`. One that was not told what it `may` do with it asks for none: it is of an
-/// agent that an older komrade started, and what it prints is thrown away.
-fn hook_of_mail(
-    cli: AgentCli,
-    may: Option<MailOfHook>,
-    agent: AgentProcess,
-    told: &str,
-    moment: Moment,
-) -> Option<Hook> {
-    let may = may?;
-    Some(Hook {
-        cli,
-        agent,
-        at: cli.read_mail_moment(told, may)?,
-        order: moment.order,
-    })
 }
 
 /// Neither waits for the other, or the agent would wait for both. The mail is given up at `mail_by` and comes with a later
@@ -264,13 +227,13 @@ mod tests {
     use tokio::sync::Barrier;
 
     use super::*;
-    use crate::cmd::agent::mail::tests::one_waits;
+    use crate::cmd::agent::mail::tests::{nothing, one_waits};
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
 
     /// What a whole hook at the end of a turn prints and asks the daemon, which answers `delivered`.
     async fn ends_its_turn(
-        delivered: Result<Delivery, DeliveryError>,
+        delivered: std::result::Result<Delivery, DeliveryError>,
         active: bool,
     ) -> (Option<String>, Vec<String>) {
         let daemon = FakeDaemon::with(Answers {
@@ -288,7 +251,6 @@ mod tests {
         let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
         let called = Called {
             cli: AgentCli::Claude,
-            may: Some(MailOfHook::HandOver),
             session: "a1b2c3d4".into(),
             run: AgentRun::new("one"),
             process: Some(31),
@@ -327,13 +289,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_that_is_not_held_is_reported_as_done() {
-        let nothing = Delivery {
-            unread: None,
-            ..one_waits()
-        };
         for (delivered, active) in [
             (Err(DeliveryError::NotItsAgent), false),
-            (Ok(nothing), false),
+            (Ok(Delivery::Mail(nothing())), false),
             (Ok(one_waits()), true),
         ] {
             let (printed, asked) = ends_its_turn(delivered, active).await;
@@ -343,28 +301,6 @@ mod tests {
             let is_done = |it: &String| it.contains(r#""status":{"state":"done"}"#);
             assert!(asked.iter().any(is_done), "{asked:?}");
         }
-    }
-
-    #[test]
-    fn a_hook_of_an_agent_that_an_older_komrade_started_asks_for_no_mail() {
-        let does = |may: Option<MailOfHook>, event: &str| {
-            let agent = AgentProcess {
-                run: "one".to_owned(),
-                process: 31,
-            };
-            let told = format!(
-                r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2", "prompt_id": "550e8400" }}"#
-            );
-            hook_of_mail(AgentCli::Claude, may, agent, &told, now()).map(|hook| hook.at.does)
-        };
-        for event in ["UserPromptSubmit", "PostToolBatch", "Stop"] {
-            assert_eq!(does(None, event), None, "{event}");
-            let hand_over = Some(MailOfHook::HandOver);
-            assert_eq!(does(hand_over, event), hand_over, "{event}");
-        }
-        // That of an agent which was started before the end of a turn handed over mail.
-        let confirm = Some(MailOfHook::Confirm);
-        assert_eq!(does(confirm, "Stop"), confirm);
     }
 
     #[tokio::test(start_paused = true)]

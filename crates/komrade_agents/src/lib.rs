@@ -141,16 +141,13 @@ pub enum MailMoment {
     TurnEnd,
 }
 
-/// What a hook may do with the mail of its agent.
-///
-/// An agent reads its hooks as it starts, and goes on with them when komrade is updated. Those of before it handed over
-/// mail throw away what they print, so a hook takes no mail unless its command says that it reaches the agent.
+/// What a hook does with the mail of its agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailOfHook {
     /// Hand it over: the agent reads what the hook prints, and waits for it.
     HandOver,
     /// Say that the agent went on after what it was handed before, and hand over nothing. So does the end of a turn that
-    /// was held already, and that of an agent whose hook prints for nobody.
+    /// was held already.
     Confirm,
 }
 
@@ -158,7 +155,6 @@ pub enum MailOfHook {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailMomentOfTurn {
     pub moment: MailMoment,
-    /// No more than the command of the hook lets it do.
     pub does: MailOfHook,
     pub conversation: ConversationId,
     /// What the agent CLI calls the prompt that began the turn.
@@ -273,11 +269,18 @@ impl AgentCli {
         }
     }
 
-    /// The moment that the hook was told of in `input`, when the agent itself is at one, with what the hook does there of
-    /// what it `may`.
-    pub fn read_mail_moment(self, input: &str, may: MailOfHook) -> Option<MailMomentOfTurn> {
+    /// Whether it goes on only once the hook that was told `input` is done, because such a hook may hand over mail. That
+    /// of a helper of the agent hands over none, and is waited for all the same.
+    pub fn waits_for_the_hook(self, input: &str) -> bool {
         match self {
-            Self::Claude => claude::read_mail_moment(input, may),
+            Self::Claude => claude::waits_for_the_hook(input),
+        }
+    }
+
+    /// The moment that the hook was told of in `input`, when the agent itself is at one, with what the hook does there.
+    pub fn read_mail_moment(self, input: &str) -> Option<MailMomentOfTurn> {
+        match self {
+            Self::Claude => claude::read_mail_moment(input),
         }
     }
 
