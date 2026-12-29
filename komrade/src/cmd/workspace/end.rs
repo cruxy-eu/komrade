@@ -333,8 +333,8 @@ mod tests {
     use komrade_workspaces_client::{NestedRepository, UnfinishedEnd, Unknown, WorkToLose};
 
     use super::*;
+    use crate::caller::Caller;
     use crate::cmd::workspace::list::tests::workspace;
-    use crate::here::Here;
     use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
@@ -564,7 +564,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_my_own_session_is_no_question_and_the_agents_next_to_it_are() {
         let how = How::Stop {
-            caller: Here::in_terminal("claude").of_workspaces(),
+            caller: Caller::in_terminal("claude").of_workspaces(),
             session: "claude".into(),
         };
         let working = with_agents(&["claude", "docs"], &[]);

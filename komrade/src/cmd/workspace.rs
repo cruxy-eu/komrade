@@ -19,12 +19,12 @@ use komrade_workspaces_client::{
     RenameWorkspace, Tree, Workspace, WorkspaceAddress, WorkspaceName,
 };
 
+use crate::caller::Caller;
 use crate::cmd::CmdError;
 use crate::cmd::session::named::here;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, named, repository_named, workspaces_of};
-use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 
@@ -162,9 +162,7 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
 /// Add another repository of its project to a workspace.
 pub async fn workspace_add_repo(args: WorkspaceAddRepoArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
-    let here = std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let here = here()?;
     let tree = daemon.tree().await?;
     let (Named::Exactly(workspace) | Named::Loosely(workspace)) =
         named(&tree, &args.workspace, &here)?;
@@ -200,35 +198,35 @@ pub async fn workspace_archive(
     args: WorkspaceArchiveArgs,
     seat: &impl Seat,
 ) -> Result<(), CmdError> {
-    let here = Here::at(seat).await;
+    let caller = Caller::at(seat).await;
     archive_from(
         args,
         seat,
-        here.as_ref(),
-        asked_from(prompt::in_terminal(), here.as_ref()),
+        caller.as_ref(),
+        asked_from(prompt::in_terminal(), caller.as_ref()),
     )
     .await
 }
 
 /// Remove a workspace.
 pub async fn workspace_rm(args: WorkspaceRmArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let here = Here::at(seat).await;
+    let caller = Caller::at(seat).await;
     remove_from(
         args,
         seat,
-        here.as_ref(),
-        asked_from(prompt::in_terminal(), here.as_ref()),
+        caller.as_ref(),
+        asked_from(prompt::in_terminal(), caller.as_ref()),
     )
     .await
 }
 
 /// How whoever runs this is asked: in their terminal when they can `agree` there, and otherwise over the terminal that they
-/// are in, `here`.
-fn asked_from<'a>(agree: Option<Agree<'a>>, here: Option<&Here>) -> HowIAmAsked<'a> {
-    match (agree, here) {
+/// are in, that of `caller`.
+fn asked_from<'a>(agree: Option<Agree<'a>>, caller: Option<&Caller>) -> HowIAmAsked<'a> {
+    match (agree, caller) {
         (Some(agree), _) => HowIAmAsked::InTerminal { agree },
-        (None, Some(here)) => HowIAmAsked::InPopup {
-            over: here.terminal.clone(),
+        (None, Some(caller)) => HowIAmAsked::InPopup {
+            over: caller.terminal.clone(),
         },
         (None, None) => HowIAmAsked::NobodyIsThere,
     }
@@ -237,20 +235,20 @@ fn asked_from<'a>(agree: Option<Agree<'a>>, here: Option<&Here>) -> HowIAmAsked<
 async fn archive_from(
     args: WorkspaceArchiveArgs,
     seat: &impl Seat,
-    here: Option<&Here>,
+    caller: Option<&Caller>,
     asked: HowIAmAsked<'_>,
 ) -> Result<(), CmdError> {
-    let caller = here.map(Here::of_workspaces);
+    let caller = caller.map(Caller::of_workspaces);
     end(args.workspace, seat, How::Archive { caller }, asked).await
 }
 
 async fn remove_from(
     args: WorkspaceRmArgs,
     seat: &impl Seat,
-    here: Option<&Here>,
+    caller: Option<&Caller>,
     asked: HowIAmAsked<'_>,
 ) -> Result<(), CmdError> {
-    let caller = here.map(Here::of_workspaces);
+    let caller = caller.map(Caller::of_workspaces);
     let asked = if args.force {
         HowIAmAsked::NotAtAll
     } else {
@@ -545,15 +543,18 @@ mod tests {
     #[test]
     fn whoever_ends_a_workspace_is_asked_in_a_popup_when_only_tmux_can_reach_them() {
         let yes = |_: &str| true;
-        let here = Here::in_terminal("kp/login/claude");
+        let me = Caller::in_terminal("kp/login/claude");
 
-        for here in [None, Some(&here)] {
-            let asked = asked_from(Some(&yes), here);
-            assert!(matches!(asked, HowIAmAsked::InTerminal { .. }), "{here:?}");
+        for caller in [None, Some(&me)] {
+            let asked = asked_from(Some(&yes), caller);
+            assert!(
+                matches!(asked, HowIAmAsked::InTerminal { .. }),
+                "{caller:?}"
+            );
         }
         assert!(matches!(
-            asked_from(None, Some(&here)),
-            HowIAmAsked::InPopup { over } if over == here.terminal
+            asked_from(None, Some(&me)),
+            HowIAmAsked::InPopup { over } if over == me.terminal
         ));
         assert!(matches!(asked_from(None, None), HowIAmAsked::NobodyIsThere));
     }

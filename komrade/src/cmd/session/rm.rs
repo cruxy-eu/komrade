@@ -1,7 +1,7 @@
+use crate::caller::Caller;
 use crate::cmd::CmdError;
 use crate::cmd::session::end_with_worktree::{Outcome, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::{dir_name, find, short_id};
-use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt;
 use clap::Args;
@@ -38,8 +38,8 @@ pub async fn rm(args: RmArgs, seat: &impl Seat) -> Result<(), CmdError> {
         println!("Aborted.");
         return Ok(());
     }
-    let here = Here::at(seat).await;
-    let caller = here.map(|here| here.of_sessions()).transpose()?;
+    let caller = Caller::at(seat).await;
+    let caller = caller.map(|it| it.of_sessions()).transpose()?;
     let mut worktree_stays = None;
     if matches!(session.place, Place::Free) && session.branch.is_some() {
         let when = if args.force {

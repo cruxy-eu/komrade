@@ -1,6 +1,6 @@
+use crate::caller::name_of;
 use crate::cmd::CmdError;
 use crate::cmd::session::named::{here, named, short_id};
-use crate::here::name_of;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;

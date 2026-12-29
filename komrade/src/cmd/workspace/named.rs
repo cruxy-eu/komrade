@@ -15,8 +15,8 @@ use crate::cmd::CmdError;
 fn contents_of(tree: &Tree) -> Vec<&Contents> {
     let mut contents: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     let mut at = 0;
-    while let Some(here) = contents.get(at).copied() {
-        contents.extend(here.folders.iter().map(|folder| &folder.contents));
+    while let Some(outer) = contents.get(at).copied() {
+        contents.extend(outer.folders.iter().map(|folder| &folder.contents));
         at += 1;
     }
     contents

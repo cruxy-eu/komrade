@@ -34,9 +34,9 @@ use komrade_sessions_client::{
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
+use crate::caller::Caller;
 use crate::cmd::CmdError;
 use crate::cmd::agent::report::{Reports, cli_as_told};
-use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
 pub use hook::hook;
@@ -558,23 +558,23 @@ async fn session_here(
     daemon: &ControlPlane,
     seat: &impl Seat,
 ) -> Result<(Session, Vec<Session>), CmdError> {
-    let here = Here::at(seat).await.ok_or_raise(|| {
+    let caller = Caller::at(seat).await.ok_or_raise(|| {
         CmdError::failed("You are in no tmux session. Start one with `komrade session start`.")
     })?;
-    session_in(daemon.session_list().await?, here.terminal.as_str())
+    session_in(daemon.session_list().await?, caller.terminal.as_str())
 }
 
 fn session_in(list: SessionList, terminal: &str) -> Result<(Session, Vec<Session>), CmdError> {
     let mut sessions = list.sessions;
-    let here = sessions
+    let at = sessions
         .iter()
         .position(|session| session.terminal == terminal);
-    let here = here.ok_or_raise(|| {
+    let at = at.ok_or_raise(|| {
         CmdError::failed(format!(
             "The tmux session `{terminal}` is no session of komrade. Start one with `komrade session start`."
         ))
     })?;
-    Ok((sessions.remove(here), sessions))
+    Ok((sessions.remove(at), sessions))
 }
 
 /// Holds that the agent of `session` runs. One that just exited is in the way until its watcher said so, and a daemon

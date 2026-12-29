@@ -21,6 +21,7 @@ use komrade_workspaces_client::{
 use crate::cmd::CmdError;
 use crate::cmd::agent::{AgentArgs, not_started, start_session};
 use crate::cmd::project::project_around;
+use crate::cmd::session::named::here;
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
 use crate::local_daemon::{ControlPlane, SocketArgs};
@@ -67,9 +68,7 @@ pub struct WorkspaceStartArgs {
 
 /// Start a workspace, with a terminal in it.
 pub async fn workspace_start(args: WorkspaceStartArgs) -> Result<(), CmdError> {
-    let here = std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let here = here()?;
     let daemon = ControlPlane::at(args.daemon.clone())?;
     start_from(&daemon, &here, args).await
 }

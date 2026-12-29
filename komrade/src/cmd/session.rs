@@ -17,9 +17,9 @@ use komrade_sessions_client::{
     EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, TerminalName,
 };
 
+use crate::caller::Caller;
 use crate::cmd::CmdError;
 use crate::cmd::session::named::{Named, address, here, named};
-use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 
@@ -100,8 +100,8 @@ async fn end(
             session
         }
     };
-    let caller = Here::at(seat).await;
-    let caller = caller.map(|here| here.of_sessions()).transpose()?;
+    let caller = Caller::at(seat).await;
+    let caller = caller.map(|it| it.of_sessions()).transpose()?;
     let ended = daemon
         .sessions()
         .end_session(EndSession {

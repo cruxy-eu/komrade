@@ -1,10 +1,10 @@
 pub(super) mod ask;
 
+use crate::caller::Caller;
 use crate::cmd::CmdError;
 use crate::cmd::session::end_with_worktree::{self, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::short_id;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
-use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -27,18 +27,18 @@ pub struct StopArgs {
 
 /// Stops the session I am in, with the workspace it is in, or the worktree that was made for it.
 pub async fn stop(args: StopArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let here = Here::at(seat).await.ok_or_raise(|| {
+    let caller = Caller::at(seat).await.ok_or_raise(|| {
         CmdError::failed(
             "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
              `komrade session rm` removes any other.",
         )
     })?;
-    stop_as(&here, seat, &ControlPlane::at(args.daemon)?, args.force).await
+    stop_as(&caller, seat, &ControlPlane::at(args.daemon)?, args.force).await
 }
 
-/// Stops the session that `here` is in.
+/// Stops the session that `caller` is in.
 async fn stop_as(
-    here: &Here,
+    caller: &Caller,
     seat: &impl Seat,
     daemon: &ControlPlane,
     force: bool,
@@ -47,24 +47,24 @@ async fn stop_as(
     let session = list
         .sessions
         .into_iter()
-        .find(|session| session.terminal == here.terminal.as_str())
+        .find(|session| session.terminal == caller.terminal.as_str())
         .ok_or_raise(|| {
             CmdError::failed(format!(
                 "Komrade, the tmux session `{}` is none of komrade's. There is nothing to stop.",
-                here.terminal
+                caller.terminal
             ))
         })?;
 
     if let Place::Workspace { workspace } = &session.place {
         let how = How::Stop {
-            caller: here.of_workspaces(),
+            caller: caller.of_workspaces(),
             session: session.id.clone(),
         };
         let asked = if force {
             HowIAmAsked::NotAtAll
         } else {
             HowIAmAsked::InPopup {
-                over: here.terminal.clone(),
+                over: caller.terminal.clone(),
             }
         };
         match end_workspace(daemon, seat, workspace, &how, asked).await? {
@@ -90,11 +90,10 @@ async fn stop_as(
             WhenWorkIsLost::LoseIt
         } else {
             WhenWorkIsLost::AskInPopup {
-                over: here.terminal.clone(),
+                over: caller.terminal.clone(),
             }
         };
-        let caller = Some(here.of_sessions()?);
-        match end_with_worktree(daemon, seat, &session, caller, when).await? {
+        match end_with_worktree(daemon, seat, &session, Some(caller.of_sessions()?), when).await? {
             end_with_worktree::Outcome::Ended => stopped_as(&session.terminal),
             end_with_worktree::Outcome::WorktreeStays { reason } => {
                 stopped_as(&session.terminal);
@@ -109,7 +108,7 @@ async fn stop_as(
         .sessions()
         .end_session(EndSession {
             id: session.id,
-            caller: Some(here.of_sessions()?),
+            caller: Some(caller.of_sessions()?),
         })
         .await
         .map_err(|error| daemon.unsent(&error))?;
@@ -160,8 +159,11 @@ mod tests {
     }
     /// Stopping the session of the daemon, from inside it.
     async fn stopped(daemon: &FakeDaemon) -> Result<(), CmdError> {
-        let (here, seat) = (Here::in_terminal("login"), MemorySeat::in_terminal("login"));
-        soon(stop_as(&here, &seat, &daemon.plane, true)).await
+        let (caller, seat) = (
+            Caller::in_terminal("login"),
+            MemorySeat::in_terminal("login"),
+        );
+        soon(stop_as(&caller, &seat, &daemon.plane, true)).await
     }
 
     #[tokio::test]

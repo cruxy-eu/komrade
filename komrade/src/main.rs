@@ -7,10 +7,10 @@
 //! No script, no test and no agent runs `komrade agent` or `komrade hook`: the first becomes a real agent, and the
 //! second reports for the session that its environment names, which nothing proves.
 
+mod caller;
 mod cmd;
 mod fmt;
 mod global;
-mod here;
 mod live;
 mod local_daemon;
 mod log;
@@ -487,29 +487,29 @@ async fn carry_out(cli: Cli) -> ExitCode {
         _ => log::init(),
     }
 
-    let seat = Arc::new(runtime::seat());
-    let here = &*seat;
+    let shared_seat = Arc::new(runtime::seat());
+    let seat = &*shared_seat;
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
         Commands::Start { args } => run(cmd::workspace_start(args).await),
-        Commands::Attach { args } => run(cmd::open(args, here).await),
-        Commands::Pick { args } => run(cmd::pick(args, here).await),
-        Commands::Stop { args } => run(cmd::stop(args, here).await),
+        Commands::Attach { args } => run(cmd::open(args, seat).await),
+        Commands::Pick { args } => run(cmd::pick(args, seat).await),
+        Commands::Stop { args } => run(cmd::stop(args, seat).await),
         Commands::StopAsk { args } => cmd::stop_ask(args),
-        Commands::Lobby { args } => run(cmd::lobby(args, seat).await),
+        Commands::Lobby { args } => run(cmd::lobby(args, shared_seat).await),
         Commands::Session { command } => match command {
-            SessionCommands::Start { args } => run(cmd::session_start(args, here).await),
+            SessionCommands::Start { args } => run(cmd::session_start(args, seat).await),
             SessionCommands::List { args } => run(cmd::list(args).await),
-            SessionCommands::End { args } => run(cmd::session_end(args, here).await),
+            SessionCommands::End { args } => run(cmd::session_end(args, seat).await),
             SessionCommands::Rename { args } => run(cmd::session_rename(args).await),
             SessionCommands::Read { args } => run(cmd::session_read(args).await),
             SessionCommands::Prune { args } => run(cmd::prune(args).await),
-            SessionCommands::Rm { args } => run(cmd::rm(args, here).await),
-            SessionCommands::Open { args } => run(cmd::open(args, here).await),
-            SessionCommands::Pick { args } => run(cmd::pick(args, here).await),
+            SessionCommands::Rm { args } => run(cmd::rm(args, seat).await),
+            SessionCommands::Open { args } => run(cmd::open(args, seat).await),
+            SessionCommands::Pick { args } => run(cmd::pick(args, seat).await),
         },
         Commands::Agent { command } => match command {
-            AgentCommands::Claude { args } => run(cmd::agent_claude(args, here).await),
+            AgentCommands::Claude { args } => run(cmd::agent_claude(args, seat).await),
         },
         Commands::Whoami { args } => run(cmd::whoami(args).await),
         Commands::Radio { command } => match command {
@@ -550,10 +550,10 @@ async fn carry_out(cli: Cli) -> ExitCode {
             WorkspaceCommands::AddRepo { args } => run(cmd::workspace_add_repo(args).await),
             WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
             WorkspaceCommands::Show { args } => run(cmd::workspace_show(args).await),
-            WorkspaceCommands::Open { args } => run(cmd::workspace_open(args, here).await),
+            WorkspaceCommands::Open { args } => run(cmd::workspace_open(args, seat).await),
             WorkspaceCommands::Rename { args } => run(cmd::workspace_rename(args).await),
-            WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args, here).await),
-            WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args, here).await),
+            WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args, seat).await),
+            WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args, seat).await),
             WorkspaceCommands::Forget { args } => run(cmd::workspace_forget(args).await),
         },
         Commands::Machine { command } => match command {

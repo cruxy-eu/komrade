@@ -22,10 +22,10 @@ use komrade_sessions_client::{
     TerminalName, TerminalOf,
 };
 
+use crate::caller::name_of;
 use crate::cmd::CmdError;
 use crate::cmd::session::open::attach;
 use crate::global::GlobalArgs;
-use crate::here::name_of;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use recent::RecentlyOpened;
 use screen::Screen;
@@ -324,7 +324,7 @@ mod tests {
 
     #[tokio::test]
     async fn from_outside_i_attach_here_and_the_daemon_only_starts_a_session() {
-        let here = |terminal: &str| {
+        let shown = |terminal: &str| {
             let terminal = komrade_session::TerminalName::new(terminal);
             SeatCall::Show(terminal, Show::Here)
         };
@@ -335,6 +335,6 @@ mod tests {
 
         assert_eq!(started, ["start the terminal of `a1b2c3d4`"]);
         assert!(attached.is_empty(), "{attached:?}");
-        assert_eq!(seat.calls(), [here("login"), here("notes")]);
+        assert_eq!(seat.calls(), [shown("login"), shown("notes")]);
     }
 }
