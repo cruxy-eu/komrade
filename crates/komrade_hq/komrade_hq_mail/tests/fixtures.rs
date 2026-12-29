@@ -1,7 +1,8 @@
 //! The fixtures, taken in as the app takes in what a daemon says.
 
 use komrade_hq_mail::talk::{self, Part, Talk};
-use komrade_hq_mail::{Contact, MailEvent, MailInput, MailState, Names, Shown, fixtures};
+use komrade_hq_mail::{Contact, MailEvent, MailInput, MailState, Shown, fixtures};
+use komrade_hq_shell::Names;
 
 #[test]
 fn the_fixtures_have_mail_for_the_place_and_for_a_workspace() {
@@ -12,7 +13,7 @@ fn the_fixtures_have_mail_for_the_place_and_for_a_workspace() {
 
     mail.handle(MailInput::InSight(Some(Shown::Place)), now);
     let place = mail.view().list.as_ref().unwrap();
-    assert_eq!(place.filters.map(|it| it.count), [2, 1, 4]);
+    assert_eq!(place.filters.map(|it| it.count), [2, 4]);
 
     let workspace: komrade_walkie_talkie_api::WorkspaceAddress =
         "platform/0.19/spike".parse().unwrap();

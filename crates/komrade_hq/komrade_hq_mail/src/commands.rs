@@ -90,16 +90,6 @@ pub const COMMANDS: &[Named<MailCommand, MailState>] = &[
     )
     .with_symbol(Symbol::Filter),
     Named::new(
-        "Mail: Waits for me",
-        Group::WalkieTalkie,
-        Kind::Acts,
-        MailCommand::Show {
-            filter: Filter::WaitsForMe,
-        },
-        is_in_sight,
-    )
-    .with_symbol(Symbol::Filter),
-    Named::new(
         "Mail: All",
         Group::WalkieTalkie,
         Kind::Acts,

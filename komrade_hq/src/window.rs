@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
+use komrade_hq_hotline::ui::HotlinePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_mail::ui::MailPane;
@@ -69,6 +70,8 @@ pub(crate) enum Feed {
     FixturesTerminal(fixtures::TerminalScene),
     /// The inbox that the state holds itself, with three sessions in the workspace that is selected first.
     FixturesOfThreeSessions,
+    /// The inbox that the state holds itself, with my Hotline as this.
+    FixturesHotline(fixtures::HotlineScene),
 }
 
 /// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
@@ -212,6 +215,7 @@ pub struct HqWindow {
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
     mail: MailPane,
+    hotline: HotlinePane,
     change: ChangePane,
     terminal: TerminalPane,
     palette: PalettePane,
@@ -330,6 +334,7 @@ impl HqWindow {
             },
             inbox,
             mail,
+            hotline: HotlinePane::default(),
             change: ChangePane::new(),
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
@@ -362,6 +367,7 @@ impl HqWindow {
             | Feed::FixturesEnding(_)
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
+            | Feed::FixturesHotline(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 // Nobody keeps how the tabs are laid out: the window does so itself.
@@ -373,9 +379,15 @@ impl HqWindow {
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
-                let sessions = Input::Sessions(fixtures::sessions_at(now));
-                this.arrive(sessions, now, window, cx);
-                this.arrive(Input::Mail(fixtures::mail_at(now)), now, window, cx);
+                let (sessions, mail) = match feed {
+                    Feed::FixturesHotline(scene) => (scene.sessions_at(now), scene.mail_at(now)),
+                    _ => (
+                        fixtures::sessions_at(now),
+                        fixtures::mail_with_questions_at(now),
+                    ),
+                };
+                this.arrive(Input::Sessions(sessions), now, window, cx);
+                this.arrive(Input::Mail(mail), now, window, cx);
                 if !matches!(feed, Feed::FixturesWithoutProject) {
                     this.arrive(Input::Fleet(fixtures::fleet()), now, window, cx);
                 }
@@ -573,8 +585,12 @@ impl HqWindow {
         let before = self.inbox.before_a_command(self.hq.view().inbox);
         let open = |hq: &Hq| hq.view().mail.open.as_ref().map(|it| it.id.clone());
         let was_open = open(&self.hq);
+        let was_at = self.hq.view().hotline.selected.clone();
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
+        if self.hq.view().hotline.selected != was_at {
+            self.hotline.show_the_selected(self.hq.view().hotline);
+        }
         if open(&self.hq) != was_open {
             self.mail.show_the_selected(self.hq.view().mail);
         }
@@ -929,6 +945,7 @@ impl Render for HqWindow {
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_mail = Self::run(Command::Mail, cx);
+        let run_on_the_hotline = Self::run(Command::Hotline, cx);
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
         let run_in_the_switch = Self::run(Command::Factories, cx);
@@ -1061,11 +1078,10 @@ impl Render for HqWindow {
                 )
         };
         // A place covers the tabs.
+        let before = || is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell));
         let place = match view.front {
             Screen::Workspace => None,
             Screen::WalkieTalkie => {
-                let before =
-                    is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell));
                 let around = komrade_hq_mail::ui::Around {
                     connection: view.mail_connection,
                     as_of: view.mail_as_of,
@@ -1074,19 +1090,34 @@ impl Render for HqWindow {
                     zone: around.zone,
                 };
                 let run = &run_in_the_mail;
-                let place = self.mail.place(before, view.mail, around, &theme, run);
-                let run = Rc::clone(&run_in_the_shell);
-                let is_elsewhere = view.keys_in == Area::List;
-                let take_the_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                    run(ShellCommand::Show(Screen::WalkieTalkie), window, cx);
+                let place = self.mail.place(before(), view.mail, around, &theme, run);
+                Some(place.into_any_element())
+            }
+            Screen::Hotline => {
+                let around = komrade_hq_hotline::ui::Around {
+                    connection: view.mail_connection,
+                    as_of: view.mail_as_of,
+                    now: around.now,
+                    zone: around.zone,
                 };
-                let place = div()
-                    .size_full()
-                    .when(is_elsewhere, |it| it.capture_any_mouse_down(take_the_keys))
-                    .child(place);
-                Some(place)
+                let run = &run_on_the_hotline;
+                let place = self
+                    .hotline
+                    .place(before(), view.hotline, around, &theme, run);
+                Some(place.into_any_element())
             }
         };
+        let place = place.map(|place| {
+            let (run, front) = (Rc::clone(&run_in_the_shell), view.front);
+            let is_elsewhere = view.keys_in == Area::List;
+            let take_the_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                run(ShellCommand::Show(front), window, cx);
+            };
+            div()
+                .size_full()
+                .when(is_elsewhere, |it| it.capture_any_mouse_down(take_the_keys))
+                .child(place)
+        });
         let tabs = place.is_none().then_some(&view.tabs);
         let panes = tabs.into_iter().flat_map(|it| &it.panes);
         let panes: Vec<_> = panes.map(&mut pane).collect();

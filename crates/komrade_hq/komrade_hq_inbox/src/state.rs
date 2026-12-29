@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, ShownWorktree,
-    Symbol, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts, Within, WorkspaceLayout,
-    bound_to, offered,
+    ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SESSIONS_HOLD_FOR,
+    SelectedBy, ShownWorktree, Symbol, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
+    Within, WorkspaceLayout, bound_to, offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
@@ -79,6 +79,11 @@ pub enum InboxInput {
     WorkspaceMade { workspace: WorkspaceAddress },
     /// Go to `workspace`, which the mail that I was at is about.
     GoToWorkspace { workspace: WorkspaceAddress },
+    /// Go to `session` of `workspace`, which asks something of me on another screen.
+    GoToSession {
+        workspace: WorkspaceAddress,
+        session: SessionId,
+    },
     /// I typed in a session: the selection stays at its workspace, whatever I asked for before.
     TypedInASession,
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
@@ -170,8 +175,6 @@ pub enum InboxCommand {
     StartWorkBesideTheOpen,
     /// Start work under `heading`.
     StartWorkUnder { heading: HeadingId },
-    /// Open the messages that wait for me and are on no card.
-    OpenMail,
     /// Go to where I answer what waits for me.
     OpenHotline,
 }
@@ -215,8 +218,6 @@ pub enum InboxEvent {
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
-    /// I want to see the messages that wait for me.
-    MailAsked,
     /// I want to answer what waits for me.
     HotlineAsked,
     /// The selection went to the workspace that [`InboxInput::GoToWorkspace`] named.
@@ -294,13 +295,19 @@ pub struct SelectedRow {
     pub by: SelectedBy,
 }
 
+fn is_not_listed(workspace: &WorkspaceAddress) -> Toast {
+    Toast {
+        about: ToastSubject::new(format!("workspace:{workspace}")),
+        tone: ToastTone::Warning,
+        title: format!("`{workspace}` is not in the list"),
+        reason: "It was archived or removed, or the daemon has not said it yet.".to_owned(),
+        button: None,
+    }
+}
+
 /// How long after the selected row left the inbox the selection goes back to it. Each group is a message of its own, so
 /// a row that goes to another one may be gone before it is there.
 const COMES_BACK_WITHIN: TimeDelta = TimeDelta::minutes(1);
-
-/// How long after their stream ended the sessions still give the items their order and their place in `Inbox`. A daemon
-/// that starts again is back before that, so no tile moves for it.
-const SESSIONS_HOLD_FOR: TimeDelta = TimeDelta::seconds(10);
 
 /// How the selection came to the row it is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -500,14 +507,14 @@ impl InboxState {
                     self.go_there(&row, &mut events);
                     events.push(InboxEvent::WentToTheWorkspace);
                 }
-                None => events.push(InboxEvent::Say(Toast {
-                    about: ToastSubject::new(format!("workspace:{workspace}")),
-                    tone: ToastTone::Warning,
-                    title: format!("`{workspace}` is not in the list"),
-                    reason: "It was archived or removed, or the daemon has not said it yet."
-                        .to_owned(),
-                    button: None,
-                })),
+                None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
+            },
+            InboxInput::GoToSession { workspace, session } => match self.row_of(&workspace) {
+                Some(row) => {
+                    self.go_there(&row, &mut events);
+                    events.push(InboxEvent::SessionChosen(session));
+                }
+                None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
             InboxInput::TypedInASession => self.stay_where_i_go(),
@@ -1095,7 +1102,6 @@ impl InboxState {
             }
             InboxCommand::StartWorkUnder { heading } => Self::start_work(Some(heading), events),
             InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(&group, events),
-            InboxCommand::OpenMail => events.push(InboxEvent::MailAsked),
             InboxCommand::OpenHotline => events.push(InboxEvent::HotlineAsked),
             InboxCommand::OpenNotAdoptedHere => {
                 if let Some(group) = view::group_of_the_key(&self.view.groups) {

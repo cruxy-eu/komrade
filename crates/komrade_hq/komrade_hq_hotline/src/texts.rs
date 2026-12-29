@@ -6,12 +6,14 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::{Cut, MailText, MyMail, Waiting};
 
+use crate::state::Text;
+
 /// The longest text that was ever there of each question. A message never changes, so that is its beginning, or all of it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Texts(BTreeMap<MessageId, Text>);
+pub(crate) struct Texts(BTreeMap<MessageId, Held>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Text {
+struct Held {
     /// When the question was sent: after an older archive another one may have its ID.
     sent_at: Timestamp,
     body: MailText,
@@ -35,7 +37,7 @@ impl Texts {
                 }
                 Some(held) if held.body == question.body && held.cut == question.cut => {}
                 Some(_) | None => {
-                    let text = Text {
+                    let text = Held {
                         sent_at: question.sent_at,
                         body: question.body.clone(),
                         cut: question.cut,
@@ -44,6 +46,19 @@ impl Texts {
                 }
             }
         }
+    }
+
+    /// Has `text` be that of the question `message` of `mine`, unless there is more of it already.
+    pub(crate) fn found(&mut self, message: &MessageId, text: Text, mine: &mut MyMail) {
+        let question = questions(mine).find(|it| it.message == *message);
+        if let Some(question) = question
+            && question.cut.is_some()
+            && question.body.as_str().len() < text.body.as_str().len()
+        {
+            question.body = text.body;
+            question.cut = text.cut;
+        }
+        self.complete(mine);
     }
 
     /// Lets go of the texts of what is not in `mine`. That is for a whole mailbox alone: between two changes a question

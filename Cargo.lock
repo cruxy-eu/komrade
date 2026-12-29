@@ -6563,8 +6563,10 @@ name = "komrade_hq_hotline"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "gpui-pre",
  "komrade_control_api",
  "komrade_hq_shell",
+ "komrade_hq_theme",
  "komrade_kernel",
  "komrade_sessions_api",
  "komrade_walkie_talkie_api",

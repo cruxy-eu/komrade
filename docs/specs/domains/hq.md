@@ -196,7 +196,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
   While the fleet has not said whose a project is, the switch says nothing of it, so the question is on the card at the top.
   The main screen does not draw this card: it is an addition to it.
   A search hides it and does not count it, as it does with every card that it does not find.
-  A click on it opens the [Walkie Talkie](#places) on `Waits for me`, and the [Hotline](#the-hotline) once that is built.
+  A click on it opens the [Hotline](#the-hotline).
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
@@ -631,7 +631,7 @@ A place is a screen of its own that is about no workspace.
 - **`esc` leaves a place** for what I came from, which may be another place, and the keys that go to a session or to Changes leave every one.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
-- **The Walkie Talkie is built**, and the others come with what they show.
+- **The Hotline and the Walkie Talkie are built**, and the others come with what they show.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, and the Walkie Talkie also with a click on the [card of what waits for me](#the-inbox-is-a-filter).
@@ -647,9 +647,9 @@ The place is built, and the tab is not yet.
 | Filter | Has |
 |---|---|
 | `Unread` | The safehouses with a message to me that I did not read, and those that wait for me though I read them. The place opens on it. |
-| `Waits for me` | Those with a question to me that is open, or an escalation that I neither read nor answered. It goes when [the Hotline](#the-hotline) is there, which is that list. |
 | `All` | Every one: of mine the 50 newest, next to those with something left to do. A tab opens on it, because the mail between its sessions is never unread for me. |
 
+- **What waits for my answer has no filter**, because [the Hotline](#the-hotline) is that list.
 - **What is left for me comes first**, and the newest first among those, and among the others.
 - **The one that I am at stays where it is once I read it**, until I go to another one.
   Opening the search or choosing the same filter again is not going to another one.
@@ -662,8 +662,6 @@ The place is built, and the tab is not yet.
   A safehouse that the daemon cannot read is named under every filter.
 - **While the daemon cannot be asked for my mail, what the list has stays**, and a line above it says why and of when it is.
   A daemon that serves no mail says so in the same place, and then nothing is listed.
-- **Under `Waits for me` a row shows the question**: its type and its subject, in the place of the last message.
-  With several in one safehouse it is the oldest.
 - **A subject stands next to who opened the safehouse**, first among those who take part, because those are the words of that one.
 
 ### Reading a safehouse
@@ -777,8 +775,8 @@ What waits for my answer is on two screens, and both show the same questions.
 | **The Briefing** | What needs a closer look. One question fills the window, and after my answer the next one does. |
 
 The design is [`hotline-and-briefing.html`](../hotline-and-briefing.html): open it in a browser and answer.
-Built of it are the word [`Hotline`](#reaching-them) with its number, and [the order](#the-order): the rest comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
-Until then the word opens the [Walkie Talkie](#places) on `Waits for me`, and what waits is in [`Inbox`](#the-inbox-is-a-filter) too.
+Built of it are the word [`Hotline`](#reaching-them) with its number, [the order](#the-order), and the Hotline as a list to read: the rest comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
+Until then no key answers on a row, and `⏎` or a click opens the [safehouse](#reading-a-safehouse) of its question, where I can answer.
 
 Both hold every [question to me](walkie-talkie.md#a-question-and-its-answer) that is open, every escalation that I neither read nor answered, every [gate](orchestration.md#gate) that waits for me, and every session that is blocked on a permission.
 A session that is blocked on a login, or on a question in its own terminal, stays on its card and in `Inbox` alone.
@@ -822,6 +820,14 @@ The Hotline is a [place](#places), so the list of workspaces stays next to it.
 - **No row moves while I am there.**
   A row that I answered stays where it is, dimmed, with what I said and "Undo".
   It is gone the next time I come in.
+- **A row that waits no more stays in its place too**, dimmed, so nothing shifts under the pointer.
+  It says that I read it when it was an escalation that I opened from here, and that it waits no more otherwise.
+- *Assumed*: **a question that its agent asked in the place of another one has the row of that one**, marked as asked anew.
+  It would jump to the end otherwise, and no row moves.
+- **A row whose text my mailbox left out says so**, and HQ asks the daemon for it while I am there.
+- **A question that does not say whether it can be turned round says that on its row.**
+- **`T` goes to the session that asks.**
+  *Assumed*: one that is in no workspace has no tab, so it opens in my terminal.
 - **A new question joins at the end**, under a heading of its own, and stands in its group the next time.
 - **When nothing waits it says so**: "Radio silence. Nothing waits for you, Komrade."
   `⏎` goes back to where I was then.
@@ -848,7 +854,7 @@ Such a row takes no answer: it says why, and `⏎` or `B` opens it in the Briefi
 - **A question that recommends nothing and says why is decided on the row**, by its number.
   `⏎` takes nothing there.
 - **`L` works on each of these rows, and `P` on each but a command**: they decide nothing.
-- **The keys that answer rest for a second when a row opened the Briefing.**
+- **The keys that answer rest for a second when a row opened the Briefing, or a safehouse.**
   A quick run of `⏎` down the list would open such a question and answer it unread.
 - **`⏎` never goes to a terminal, and `T` alone does.**
   In a prompt for a permission the next `⏎` would say yes.
@@ -910,7 +916,8 @@ In each, who stands still is before who works on, then comes the one that someth
 - *Assumed*: **when nobody says whether the one who asks stands still, it comes after who works on.**
   That is so for a plain shell, and for a session whose terminal is gone.
 
-- **It is sorted when I come in from the workspaces**, and not while I go between the two.
+- **It is sorted when I come in from the workspaces**, and not while I go between the two, or to a safehouse and back.
+- **While nobody says what the sessions do, what they did last counts for ten seconds**, as in [`Inbox`](#the-inbox-is-a-filter).
 - The cost: a release that holds up much stands below a small question.
 
 ### One state

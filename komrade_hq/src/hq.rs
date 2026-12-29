@@ -15,15 +15,17 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
     FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
 };
-use komrade_hq_hotline::{HotlineEvent, HotlineInput, HotlineState};
+use komrade_hq_hotline::{
+    HotlineCommand, HotlineEvent, HotlineInput, HotlineState, HotlineView, NoText, Shown,
+};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WaitingMail,
     WorkspaceEnd,
 };
 use komrade_hq_mail::{
-    Filter as MailFilter, MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView,
-    QuestionId, Shown as MailShown,
+    MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
+    Shown as MailShown,
 };
 use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
@@ -45,7 +47,9 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{Repository, SafehouseId, SessionId, WorkspaceAddress};
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
-use komrade_walkie_talkie_client::{ListMessages, MailText, Mark, MessageId, Scope};
+use komrade_walkie_talkie_client::{
+    ListMessages, ListedMessages, MailText, Mark, MessageId, Scope,
+};
 use komrade_workspaces_client::{
     BranchesToStartFrom, Consent, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
 };
@@ -94,6 +98,11 @@ pub enum Input {
     MailEnded,
     /// What the streams of the messages say, and the answers to what the mail asked and told.
     Messages(MailInput),
+    /// What came of [`Effect::AskText`].
+    Text {
+        message: MessageId,
+        answer: Result<ListedMessages, NoText>,
+    },
     /// What came of a reply that I sent.
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
@@ -214,6 +223,8 @@ pub enum Command {
     Terminal(TerminalCommand),
     /// Something I did in the mail.
     Mail(MailCommand),
+    /// Something of what waits for my answer.
+    Hotline(HotlineCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
     /// Something I did with the switch of factories.
@@ -272,6 +283,11 @@ pub enum Effect {
     AskMessages {
         question: QuestionId,
         safehouse: SafehouseId,
+        list: ListMessages,
+    },
+    /// Ask for the text of `message` alone. The answer comes back as [`Input::Text`], always.
+    AskText {
+        message: MessageId,
         list: ListMessages,
     },
     /// Mark what I read. The answer comes back as [`MailInput::Marked`], always, as that of
@@ -423,8 +439,11 @@ pub enum Event {
     Mail(MailEvent),
     Replies(RepliesEvent),
     Hotline(HotlineEvent),
-    /// This screen came to the front.
-    Screen(Screen),
+    /// This screen came to the front, and the place of the Hotline is there now.
+    Screen {
+        front: Screen,
+        hotline: Shown,
+    },
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -527,17 +546,11 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
-        // The Hotline has no place yet: the safehouses show each question that waits.
-        Event::Inbox(InboxEvent::MailAsked | InboxEvent::HotlineAsked) => vec![
-            Routed::Shell(ShellInput::Command(ShellCommand::Show(
-                Screen::WalkieTalkie,
-            ))),
-            // What I searched for before may leave out what the card says.
-            Routed::Mail(MailInput::Command(MailCommand::CloseSearch)),
-            Routed::Mail(MailInput::Command(MailCommand::Show {
-                filter: MailFilter::WaitsForMe,
-            })),
-        ],
+        Event::Inbox(InboxEvent::HotlineAsked) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
+                Screen::Hotline,
+            )))]
+        }
         Event::Inbox(InboxEvent::WentToTheWorkspace) => {
             vec![Routed::Shell(ShellInput::WentToTheList)]
         }
@@ -663,6 +676,27 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Hotline(HotlineEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }
+        Event::Hotline(HotlineEvent::SafehouseAsked { safehouse, message }) => vec![
+            Routed::Shell(ShellInput::Command(ShellCommand::Show(
+                Screen::WalkieTalkie,
+            ))),
+            Routed::Mail(MailInput::OpenAt { safehouse, message }),
+        ],
+        Event::Hotline(HotlineEvent::SessionAsked { workspace, session }) => {
+            vec![Routed::Inbox(InboxInput::GoToSession {
+                workspace,
+                session,
+            })]
+        }
+        Event::Hotline(HotlineEvent::TerminalAsked(session)) => {
+            vec![Routed::Task(Effect::OpenSession { session })]
+        }
+        Event::Hotline(HotlineEvent::Done) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::LeavePlace))]
+        }
+        Event::Hotline(HotlineEvent::TextAsked { message, list }) => {
+            vec![Routed::Task(Effect::AskText { message, list })]
+        }
         Event::Replies(RepliesEvent::Changed(drafts)) => {
             vec![Routed::Mail(MailInput::Drafts(drafts))]
         }
@@ -747,6 +781,13 @@ pub fn route(event: Event) -> Vec<Routed> {
             safehouse,
             mark,
         })],
+        Event::Mail(MailEvent::NotListed) => vec![Routed::Shell(ShellInput::Say(Toast {
+            about: ToastSubject::new("safehouse".to_owned()),
+            tone: ToastTone::Warning,
+            title: "The safehouse of that question is not in the list".to_owned(),
+            reason: "It is of another factory, or older than what your mailbox has.".to_owned(),
+            button: None,
+        }))],
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
@@ -758,12 +799,15 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         // It comes of the tab of a workspace, and no window has that yet.
         Event::Mail(MailEvent::ListAsked { .. }) => Vec::new(),
-        Event::Screen(screen) => {
-            let shown = match screen {
-                Screen::Workspace => None,
+        Event::Screen { front, hotline } => {
+            let shown = match front {
+                Screen::Workspace | Screen::Hotline => None,
                 Screen::WalkieTalkie => Some(MailShown::Place),
             };
-            vec![Routed::Mail(MailInput::InSight(shown))]
+            vec![
+                Routed::Mail(MailInput::InSight(shown)),
+                Routed::Hotline(HotlineInput::Place(hotline)),
+            ]
         }
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
@@ -870,6 +914,8 @@ pub struct View<'a> {
     pub inbox: &'a InboxView,
     /// The mail in sight.
     pub mail: &'a MailView,
+    /// What waits for my answer. It goes by the stream that the mail does.
+    pub hotline: &'a HotlineView,
     /// How the stream of my mailbox stands, and when it was last known to be live.
     pub mail_connection: Connection,
     pub mail_as_of: Option<Timestamp>,
@@ -1057,7 +1103,13 @@ impl Hq {
             Input::Command(Command::Mail(command)) => {
                 vec![Routed::Mail(MailInput::Command(command))]
             }
+            Input::Command(Command::Hotline(command)) => {
+                vec![Routed::Hotline(HotlineInput::Command(command))]
+            }
             Input::Messages(input) => vec![Routed::Mail(input)],
+            Input::Text { message, answer } => {
+                vec![Routed::Hotline(HotlineInput::Text { message, answer })]
+            }
             Input::Replies(input) => vec![Routed::Replies(input)],
             Input::Command(Command::Terminal(command)) => {
                 vec![Routed::Terminal(TerminalInput::Command(command))]
@@ -1123,6 +1175,7 @@ impl Hq {
             }
             Input::SessionsEnded => vec![
                 Routed::Shell(ShellInput::Ended(Stream::Sessions)),
+                Routed::Hotline(HotlineInput::SessionsEnded),
                 Routed::Inbox(InboxInput::SessionsEnded),
             ],
             Input::Fleet(message) => vec![
@@ -1267,9 +1320,12 @@ impl Hq {
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
                 let mail = self.mail.wakes_at().is_some_and(|at| now >= at);
                 let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
+                let hotline = self.hotline.wakes_at().is_some_and(|at| now >= at);
+                let hotline = hotline.then_some(Routed::Hotline(HotlineInput::TimePassed));
                 let answers = self.replies.wakes_at().is_some_and(|at| now >= at);
                 let answers = answers.then_some(Routed::Replies(RepliesInput::TimePassed));
-                let others = woke.into_iter().chain(settled).chain(mail).chain(answers);
+                let others = woke.into_iter().chain(settled).chain(mail);
+                let others = others.chain(hotline).chain(answers);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
@@ -1318,10 +1374,12 @@ impl Hq {
         let of_the_terminal = offered(komrade_hq_terminal::COMMANDS, &self.terminal).into_iter();
         let of_the_terminal = of_the_terminal.filter(|_| !is_covered);
         let of_the_mail = self.mail.commands().into_iter();
+        let of_the_hotline = self.hotline.commands().into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
             .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_hotline.map(|offer| offer.map(Command::Hotline)))
             .chain(of_the_mail.map(|offer| offer.map(Command::Mail)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .chain(of_the_terminal.map(|offer| offer.map(Command::Terminal)))
@@ -1392,7 +1450,16 @@ impl Hq {
                             return None;
                         }
                         ShellEffect::CameToTheFront(screen) => {
-                            events.push(Event::Screen(screen));
+                            events.push(Event::Screen {
+                                front: screen,
+                                hotline: match screen {
+                                    Screen::Hotline => Shown::InFront,
+                                    _ if self.shell.is_behind(Screen::Hotline) => {
+                                        Shown::BehindAnotherPlace
+                                    }
+                                    Screen::Workspace | Screen::WalkieTalkie => Shown::Away,
+                                },
+                            });
                             return None;
                         }
                         ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
@@ -1461,7 +1528,7 @@ impl Hq {
                 events.into_iter().map(Event::Factories).collect()
             }
             Routed::Hotline(input) => {
-                let events = self.hotline.handle(input);
+                let events = self.hotline.handle(input, now);
                 events.into_iter().map(Event::Hotline).collect()
             }
             Routed::Mail(input) => {
@@ -1530,6 +1597,7 @@ impl Hq {
             front: self.shell.front(),
             inbox: self.inbox.view(),
             mail: self.mail.view(),
+            hotline: self.hotline.view(),
             mail_connection: self.shell.connection(&Stream::Mail),
             mail_as_of: self.shell.live_at(&Stream::Mail),
             tabs: self.shell.tabs(),
@@ -1579,6 +1647,13 @@ impl Hq {
             let of_the_start = self.start.command_for(key).map(Command::Start);
             return of_the_start.or_else(of_the_question);
         }
+        // `T` goes to the session of the question, and elsewhere to the one in front.
+        if self.is_in_the_place()
+            && self.shell.front() == Screen::Hotline
+            && let Some(command) = self.hotline.command_for(key, focus)
+        {
+            return Some(Command::Hotline(command));
+        }
         self.shell
             .command_for(key)
             .map(Command::Shell)
@@ -1601,6 +1676,7 @@ impl Hq {
         let of_the_place = match self.shell.front() {
             Screen::Workspace => None,
             Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
+            Screen::Hotline => self.hotline.command_for(key, focus).map(Command::Hotline),
         };
         let of_the_list = || self.inbox.command_in_a_place(key, focus);
         of_the_place.or_else(|| of_the_list().map(Command::Inbox))
@@ -1612,6 +1688,7 @@ impl Hq {
             && match self.shell.front() {
                 Screen::Workspace => false,
                 Screen::WalkieTalkie => is_a_first_key(komrade_hq_mail::COMMANDS, key, focus),
+                Screen::Hotline => is_a_first_key(komrade_hq_hotline::COMMANDS, key, focus),
             }
     }
 
@@ -1687,6 +1764,7 @@ impl Hq {
             self.terminal_wakes_at,
             self.inbox.wakes_at(),
             self.mail.wakes_at(),
+            self.hotline.wakes_at(),
             self.replies.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
@@ -1738,6 +1816,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(InboxCommand::InTheQuestion(command)) => command.repeats(),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
+        Command::Hotline(command) => repeats(komrade_hq_hotline::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
@@ -1753,6 +1832,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain([TABS_BY_PLACE])
         .chain(PANES_BY_ARROW)
         .chain(key_lines(komrade_hq_change::COMMANDS))
+        .chain(key_lines(komrade_hq_hotline::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
@@ -1774,7 +1854,6 @@ pub mod fixtures {
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
-    use komrade_hq_mail::fixtures::messages_at;
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
     use komrade_hq_replies::{Outcome, RepliesInput};
     use komrade_hq_shell::{ChangeRef, Timestamp};
@@ -1786,9 +1865,11 @@ pub mod fixtures {
         StreamSaid, TerminalInput, WhenDown,
     };
 
-    use komrade_kernel::SessionId;
+    use komrade_hq_hotline::NoText;
+    use komrade_kernel::{SafehouseId, SessionId};
     use komrade_review_client::{Attachment, ReadFileError};
-    use komrade_walkie_talkie_client::{Newest, Scope};
+    use komrade_sessions_client::AgentState;
+    use komrade_walkie_talkie_client::{ListedMessages, MessagesOf, Newest, Scope};
     use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
     use super::{Effect, Failure, FleetMessage, Input, MailMessage};
@@ -1890,6 +1971,45 @@ pub mod fixtures {
                 Self::HoldsMore => Self::HoldsMuch,
                 other => other,
             }
+        }
+    }
+
+    /// What waits for my answer.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum HotlineScene {
+        /// Nothing does.
+        Silence,
+    }
+
+    impl HotlineScene {
+        /// My mailbox as the first message of a stream.
+        pub fn mail_at(self, now: komrade_hq_shell::Timestamp) -> MailMessage {
+            let mut message = mail_at(now);
+            match self {
+                Self::Silence => {
+                    if let StreamMessage::Snapshot(snapshot) = &mut message {
+                        snapshot.state.waits.clear();
+                    }
+                }
+            }
+            message
+        }
+
+        /// The sessions as the first message of a stream.
+        pub fn sessions_at(self, now: komrade_hq_shell::Timestamp) -> SessionsMessage {
+            let mut message = sessions_at(now);
+            match self {
+                Self::Silence => {
+                    if let StreamMessage::Snapshot(snapshot) = &mut message {
+                        let sessions = snapshot.state.sessions.iter_mut();
+                        let agents = sessions.filter_map(|it| it.agent.as_mut());
+                        for agent in agents.filter(|it| it.status.needs_me()) {
+                            agent.status = AgentState::Working;
+                        }
+                    }
+                }
+            }
+            message
         }
     }
 
@@ -2051,7 +2171,7 @@ pub mod fixtures {
                         let Scope::Safehouse { id } = &scope else {
                             return None;
                         };
-                        let position = messages_at(id, now)?.newest;
+                        let position = messages_in(id, now)?.newest;
                         let said = ScopeSaid::Message(StreamMessage::Snapshot(Snapshot {
                             run: RunId::from_random_bits(0),
                             revision: Revision::new(1),
@@ -2107,12 +2227,19 @@ pub mod fixtures {
                         read,
                     })
                 }
+                Effect::AskText { message, list } => {
+                    let MessagesOf::Scope(Scope::Safehouse { id }) = &list.of else {
+                        return None;
+                    };
+                    let answer = messages_in(id, now).ok_or(NoText::Never);
+                    Some(Input::Text { message, answer })
+                }
                 Effect::AskMessages {
                     question,
                     safehouse,
                     ..
                 } => {
-                    let answer = messages_at(&safehouse, now);
+                    let answer = messages_in(&safehouse, now);
                     let answer = answer.ok_or_else(|| NoAnswer::Refused {
                         reason: "these are fixtures: no daemon is followed".to_owned(),
                     });
@@ -2227,6 +2354,32 @@ pub mod fixtures {
     /// My mailbox as the first message of a stream: one question waits for me, of a session of the inbox.
     pub fn mail_at(now: komrade_hq_shell::Timestamp) -> MailMessage {
         komrade_hq_mail::fixtures::mine_at(now)
+    }
+
+    /// The same, with a question of each kind that the Hotline tells apart, each in a safehouse of its own.
+    pub fn mail_with_questions_at(now: komrade_hq_shell::Timestamp) -> MailMessage {
+        let mut message = mail_at(now);
+        if let StreamMessage::Snapshot(snapshot) = &mut message {
+            let mine = &mut snapshot.state;
+            let safehouses = komrade_hq_hotline::fixtures::safehouses_at(now, &mine.me);
+            mine.unread += safehouses.iter().map(|it| it.unread).sum::<usize>();
+            mine.safehouses.extend(safehouses);
+            mine.safehouses.sort_by(|a, b| a.id.cmp(&b.id));
+            mine.waits
+                .extend(komrade_hq_hotline::fixtures::waiting_at(now));
+            mine.waits.sort_by(|a, b| a.message.cmp(&b.message));
+            mine.went_on = komrade_hq_hotline::fixtures::went_on_at(now);
+        }
+        message
+    }
+
+    /// The messages of `safehouse`, whichever feature it is a fixture of.
+    fn messages_in(
+        safehouse: &SafehouseId,
+        now: komrade_hq_shell::Timestamp,
+    ) -> Option<ListedMessages> {
+        komrade_hq_mail::fixtures::messages_at(safehouse, now)
+            .or_else(|| komrade_hq_hotline::fixtures::messages_at(safehouse, now))
     }
 
     /// The inbox as the first message of a stream.

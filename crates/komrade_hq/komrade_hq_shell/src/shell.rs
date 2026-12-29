@@ -33,6 +33,8 @@ pub enum Screen {
     Workspace,
     /// The place that has my mail. It covers the tabs, which are as I left them once it is gone.
     WalkieTalkie,
+    /// The place where I answer what waits for me.
+    Hotline,
 }
 
 impl Screen {
@@ -104,6 +106,10 @@ pub enum UnreadCounts {
 /// session in sight is attached to at that same moment.
 pub const RESTS_AFTER: Duration = Duration::from_millis(250);
 
+/// How long after their stream ended what the sessions do still counts, wherever it is shown. A daemon that starts again
+/// is back before that, so nothing moves for it.
+pub const SESSIONS_HOLD_FOR: Duration = Duration::from_secs(10);
+
 /// Which projects a list is about, by the switch of factories.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Within {
@@ -163,6 +169,10 @@ pub enum ShellCommand {
     Drag(DragCommand),
     /// Bring a screen to the front, with the keys in it. A workspace has them where they were before the place.
     Show(Screen),
+    /// Bring this place to the front, or go back to where I came from when it is there.
+    GoToOrLeave(Screen),
+    /// Go from the place in front to where I came from.
+    LeavePlace,
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
     /// Open the palette on this page, or close it when it is open on it.
@@ -229,6 +239,8 @@ impl ShellCommand {
             Self::Drag(_)
             | Self::Menu(_)
             | Self::Show(_)
+            | Self::GoToOrLeave(_)
+            | Self::LeavePlace
             | Self::Refresh
             | Self::ToggleKeys
             | Self::ToggleList
@@ -259,6 +271,15 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         |shell: &Shell| shell.front != Screen::WalkieTalkie,
     )
     .with_symbol(Symbol::WalkieTalkie),
+    Named::new(
+        "Hotline",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::GoToOrLeave(Screen::Hotline),
+        |_| true,
+    )
+    .with_symbol(Symbol::Hotline)
+    .with_keys("G H", &["g h"]),
     Named::new(
         "Refresh",
         Group::Workspace,
@@ -784,6 +805,13 @@ impl Shell {
                     .collect()
             }
             ShellInput::Command(ShellCommand::Show(screen)) => self.show(screen),
+            ShellInput::Command(ShellCommand::GoToOrLeave(screen)) => {
+                match self.front == screen && self.area() == Area::Main {
+                    true => self.leaves_the_place(),
+                    false => self.show(screen),
+                }
+            }
+            ShellInput::Command(ShellCommand::LeavePlace) => self.leaves_the_place(),
             ShellInput::Command(ShellCommand::Tabs(command)) => {
                 if command == TabCommand::GoToTheList {
                     self.list = Panel::Shown;
@@ -1162,6 +1190,11 @@ impl Shell {
         self.came_from.clear();
     }
 
+    fn leaves_the_place(&mut self) -> Vec<ShellEffect> {
+        let under = self.came_from.last().copied();
+        self.show(under.unwrap_or_default())
+    }
+
     fn show(&mut self, screen: Screen) -> Vec<ShellEffect> {
         let before = self.area();
         if screen == self.front {
@@ -1451,6 +1484,11 @@ impl Shell {
             id: newest.id,
             command: ToastCommand::Dismiss,
         })
+    }
+
+    /// Whether I went from `screen` to the place in front, and come back to it.
+    pub fn is_behind(&self, screen: Screen) -> bool {
+        self.came_from.contains(&screen)
     }
 
     /// What `key` does with the place in front when nothing else wants it: `escape` goes back to where I came from,

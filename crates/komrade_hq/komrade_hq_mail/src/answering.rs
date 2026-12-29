@@ -204,12 +204,13 @@ impl MailState {
         reading.is_some_and(|it| it.is_on_the_screen(message))
     }
 
-    fn brings_in_sight(&mut self, message: MessageId) {
-        let number = self.brings.as_ref().map_or(0, |it| it.number) + 1;
+    pub(crate) fn brings_in_sight(&mut self, message: MessageId) {
+        self.brought += 1;
+        let number = self.brought;
         self.brings = Some(Brings { message, number });
     }
 
-    fn leaves_the_reply(&mut self) -> Option<MailEvent> {
+    pub(crate) fn leaves_the_reply(&mut self) -> Option<MailEvent> {
         let was_writing = self.is_writing();
         self.answering = None;
         was_writing.then_some(MailEvent::FieldLeft)
@@ -261,7 +262,7 @@ impl MailState {
         messages.filter_map(|it| it.message.as_ref())
     }
 
-    fn message(&self, id: &MessageId) -> Option<&Message> {
+    pub(crate) fn message(&self, id: &MessageId) -> Option<&Message> {
         self.open_messages().find(|it| it.id == *id)
     }
 

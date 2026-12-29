@@ -802,3 +802,68 @@ fn no_key_answers_when_no_safehouse_is_open() {
         assert_eq!(mail.state.command_for(key, Focus::Tab), None);
     }
 }
+
+/// Has another screen open the safehouse at `opened_by` at `number`.
+fn opens_at(mail: &mut Mail, opened_by: u64, number: u64) -> Vec<MailEvent> {
+    mail.takes(MailInput::OpenAt {
+        safehouse: common::id(opened_by),
+        message: message(number),
+    })
+}
+
+fn brought(mail: &Mail) -> Option<MessageId> {
+    let brings = mail.open().brings.as_ref();
+    brings.map(|it| it.message.clone())
+}
+
+#[test]
+fn a_question_that_another_screen_opens_comes_on_the_screen_once_its_messages_are_there() {
+    let mut mail = Mail::with(my_mail());
+    mail.shows(Shown::Place);
+    mail.does(MailCommand::Show {
+        filter: komrade_hq_mail::Filter::Unread,
+    });
+
+    opens_at(&mut mail, 813, ASKS);
+    assert_eq!(mail.selected(), Some(common::id(813)));
+    assert_eq!(brought(&mail), None);
+    if mail.open().messages.is_empty() {
+        brings_the_messages(&mut mail, 813);
+    }
+    assert_eq!(brought(&mail), Some(message(ASKS)));
+}
+
+#[test]
+fn the_keys_that_answer_rest_for_a_second_when_another_screen_opened_the_question() {
+    let mut mail = at_the_question();
+    opens_at(&mut mail, 813, ASKS);
+
+    assert_eq!(press(&mut mail, "1"), []);
+    assert!(reply(&mail).draft.is_empty(), "it was meant for a row");
+
+    mail.now = common::at(1_001);
+    let chosen = press(&mut mail, "1");
+    assert!(matches!(
+        chosen.as_slice(),
+        [MailEvent::Reply(ReplyCommand::Choose { .. })]
+    ));
+}
+
+#[test]
+fn a_click_on_an_answer_does_not_wait_for_the_keys() {
+    let mut mail = at_the_question();
+    opens_at(&mut mail, 813, ASKS);
+
+    let chosen = mail.does(MailCommand::ChooseOptionOf {
+        message: message(ASKS),
+        number: 1,
+    });
+    assert_eq!(chosen.len(), 1);
+}
+
+#[test]
+fn a_safehouse_that_is_not_listed_is_said_and_what_i_am_at_stays() {
+    let mut mail = at_the_question();
+    assert_eq!(opens_at(&mut mail, 9, 9), [MailEvent::NotListed]);
+    assert_eq!(mail.selected(), Some(common::id(813)));
+}

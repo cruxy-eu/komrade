@@ -1,7 +1,7 @@
 # The crates of komrade HQ that `hq-checks` tests, those that it lints, and the feature that builds their views
 hq_tested := "--package komrade_hq --package komrade_hq_replies --package komrade_hq_hotline --package komrade_hq_inbox --package komrade_hq_change --package komrade_hq_mail --package komrade_hq_start --package komrade_hq_terminal"
 hq_linted := hq_tested + " --package komrade_hq_theme"
-hq_views := "--features komrade_hq_inbox/ui,komrade_hq_change/ui,komrade_hq_mail/ui,komrade_hq_start/ui,komrade_hq_terminal/ui"
+hq_views := "--features komrade_hq_inbox/ui,komrade_hq_change/ui,komrade_hq_mail/ui,komrade_hq_hotline/ui,komrade_hq_start/ui,komrade_hq_terminal/ui"
 
 default:
     @just --list
