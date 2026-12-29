@@ -1458,22 +1458,23 @@ impl Hq {
         self.shell.front().is_a_place() && self.shell.area() == Area::Main
     }
 
-    /// The command that `key` runs in the place in front. Of the list there are those that are about none of its lines.
+    /// The command that `key` runs in the place in front. Of the list there are those that it has in a place.
     fn in_the_place(&self, key: &str, focus: Focus) -> Option<Command> {
-        let of_the_mail = self.mail.command_for(key, focus).map(Command::Mail);
-        of_the_mail.or_else(|| {
-            let of_the_list = self.inbox.command_for(key, focus)?;
-            let works_anywhere = matches!(
-                of_the_list,
-                InboxCommand::ToggleInbox
-                    | InboxCommand::StartWork
-                    | InboxCommand::StartWorkBesideTheOpen
-                    | InboxCommand::OpenNotAdoptedHere
-                    | InboxCommand::NextWorkspace
-                    | InboxCommand::PreviousWorkspace
-            );
-            works_anywhere.then_some(Command::Inbox(of_the_list))
-        })
+        let of_the_place = match self.shell.front() {
+            Screen::Workspace => None,
+            Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
+        };
+        let of_the_list = || self.inbox.command_in_a_place(key, focus);
+        of_the_place.or_else(|| of_the_list().map(Command::Inbox))
+    }
+
+    /// Whether `key` is the first of two that run a command of the place in front.
+    fn is_a_first_key_in_the_place(&self, key: &str, focus: Focus) -> bool {
+        self.is_in_the_place()
+            && match self.shell.front() {
+                Screen::Workspace => false,
+                Screen::WalkieTalkie => is_a_first_key(komrade_hq_mail::COMMANDS, key, focus),
+            }
     }
 
     /// The command that `key` runs of what is in sight. The terminal and the code have the same keys for what both can do,
@@ -1525,7 +1526,7 @@ impl Hq {
         let focus = self.shell.focus();
         let waits = is_a_first_key(komrade_hq_shell::COMMANDS, key, focus)
             || is_a_first_key(komrade_hq_inbox::COMMANDS, key, focus)
-            || self.is_in_the_place() && is_a_first_key(komrade_hq_mail::COMMANDS, key, focus)
+            || self.is_a_first_key_in_the_place(key, focus)
             || self.change.is_in_front() && is_a_first_key(komrade_hq_change::COMMANDS, key, focus);
         if waits {
             self.shell.wait_after(key, now);
