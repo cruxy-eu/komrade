@@ -30,7 +30,7 @@ mod token;
 
 pub use agent::{
     AgentIs, AgentReport, AgentRun, AgentStanding, AgentStatus, AgentStatusChange, Asked,
-    Conversation, HelperBlocked, HelperStanding, Moment,
+    Conversation, HelperBlocked, HelperStanding, Moment, WaitsSince,
 };
 pub use contracts::{
     AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError, FromTerminal,

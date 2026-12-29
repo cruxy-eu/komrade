@@ -315,6 +315,8 @@ struct Written {
     run: String,
     heard: u64,
     alone: u64,
+    #[serde(default)]
+    went_on: u64,
     last: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<u64>,
@@ -383,6 +385,8 @@ struct WrittenHelper {
     heard: u64,
     #[serde(default)]
     works: bool,
+    #[serde(default)]
+    went_on: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     blocked: Option<WrittenBlocked>,
 }
@@ -436,6 +440,7 @@ impl From<&AgentStanding> for Written {
             process: standing.process,
             heard: standing.heard,
             alone: standing.alone,
+            went_on: standing.went_on,
             last: standing.last,
             ended: standing.ended,
             own: standing.own.map(Into::into),
@@ -450,6 +455,7 @@ impl From<&AgentStanding> for Written {
                     let written = WrittenHelper {
                         heard: helper.heard,
                         works: helper.works,
+                        went_on: helper.went_on,
                         blocked: helper.blocked.map(|blocked| WrittenBlocked {
                             on: blocked.on.map(on_to),
                             since: blocked.since,
@@ -488,6 +494,7 @@ impl From<Written> for AgentStanding {
             process: written.process,
             heard: written.heard,
             alone: written.alone,
+            went_on: written.went_on,
             last: written.last,
             ended: written.ended,
             own: written.own.map(Into::into),
@@ -502,6 +509,7 @@ impl From<Written> for AgentStanding {
                     let read = HelperStanding {
                         heard: helper.heard,
                         works: helper.works,
+                        went_on: helper.went_on,
                         blocked: helper.blocked.map(|blocked| HelperBlocked {
                             on: blocked.on.map(on_from),
                             since: blocked.since,
