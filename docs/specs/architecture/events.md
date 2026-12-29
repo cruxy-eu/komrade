@@ -15,8 +15,8 @@ An event is a fact that a feature states: something that happened in it.
 | Feature | Events, for example |
 |---|---|
 | `fleet` | `ProjectDeclared`, `ProjectChanged` and `ProjectRemoved`, with the project, and the same three of a factory: `FleetEvent` in `komrade_fleet`. All six are built. `DirectoryStated`: the fleet directory after one of them, whole. `ProjectRemoved` goes to `workspaces`, which forgets the clones that were workspaces of it; when it is lost, they are workspaces again once I declare the project again. Later `MachineJoined`, and `MachineStoppedAnswering`, with since when. |
-| `workspaces` | `WorkspacePlaced`, with its machine. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. `CheckoutRemoved`: a worktree or a clone that was no workspace is gone, with its path. `TreeStated`: every project with what is in it, [whole](#the-tree-is-stated-whole). |
-| `sessions` | `SessionStarted`, with its place. `SessionEnded`. `ConversationKept`, when another conversation of its agent is kept with it. `SessionsPlaced`, when some came into another place, and so have another address. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
+| `workspaces` | `WorkspacePlaced`, with its machine, and whether it was started or adopted. `WorkspaceMade`, on its machine, with its directory and what its first session is started with. `WorkspaceArchived`, `WorkspaceRemoved`. `CheckoutRemoved`: a worktree or a clone that was no workspace is gone, with its path. `TreeStated`: every project with what is in it, [whole](#the-tree-is-stated-whole). |
+| `sessions` | `SessionStarted` and `SessionEnded`, with its place and its address then, when it is in a workspace: whoever hears of an end cannot work that out, because the record is gone. A session in a worktree that was made for it says so too: it has no address, and gets one when that worktree is adopted. `ConversationKept`, when another conversation of its agent is kept with it. `SessionsPlaced`, when some came into another place, and so have another address. `SessionStatusChanged`, with the status it left and the one it has, where that matters: its agent stopped, or it waits for me. `SessionsStated`: the sessions of this machine, whole, each with its place and its status. |
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageHandedOver`, once its recipient read it. |
 | `orchestration` | `TaskReady`. `DispatchEnded`, with its outcome. `GateOpened`. `GateResolved`. |
 | `komrades` | `KomradeWoke`, with what woke it. `KomradeSlept`. |
@@ -78,9 +78,9 @@ What happened to a change:
 
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
-| `ChangeAppeared` | The change. | The change is known now. | A source states a checkout on its branch, a forge delivers a pull request of it, or the archive kept one, and review did not know it. | The inbox puts it on the item of its workspace, in the stacks it is part of, or gives it an item of its own. Later a notification: "this asks for your review". |
-| `ChangeMoved` | The change, which head, its commit, and when. | One of its [heads](../domains/changes.md#heads) is another commit. | Local: a source states another head commit for its branch. Pushed: a delivery names another head for its pull request. | The inbox writes the read state of its item again, in each inbox that is followed for that head, and when it moved. In the same step review works out unread for that head, and asks its clones for the commit: at once when the change is followed, and ahead from [step 19](../plan.md#19-fetching-ahead). |
-| `PullRequestChanged` | The change, the number or none, and when. | What its forge says of its pull request changed: one came, it went, it is another one, or its title, its checks or its base changed. | A delivery. "When" is what the forge says: `updated_at`. | The inbox attaches it again, with its checks. In the same step review tells the followers of the change, and hands the feed the set to look at. |
+| `ChangeAppeared` | The change, and [since when it is known](#what-was-there-before-the-start). | The change is known now. | A source states a checkout on its branch, a forge delivers a pull request of it, or the archive kept one, and review did not know it. | The inbox puts it on the item of its workspace, in the stacks it is part of, or gives it an item of its own. Later a notification: "this asks for your review". |
+| `ChangeMoved` | The change, which head, the commit it was at, its commit, and when. It was at none when the change had no such head until now: a local head is not kept, so each start says so once of every checkout of a change that was kept. | One of its [heads](../domains/changes.md#heads) is another commit. | Local: a source states another head commit for its branch. Pushed: a delivery names another head for its pull request. | The inbox writes the read state of its item again, in each inbox that is followed for that head, and when it moved. In the same step review works out unread for that head, and asks its clones for the commit: at once when the change is followed, and ahead from [step 19](../plan.md#19-fetching-ahead). |
+| `PullRequestChanged` | The change, the news with the number, and when. | What its forge says of its pull request changed. The news is the first of these that is so: one came, also when it takes the place of another one; it went, with the number it had; its checks ended, which is all of them, or one that failed, and once for a head; or it was edited, which is anything else. | A delivery. One that comes with a change that nobody knew is said after its `ChangeAppeared`, but not of what was there before the start. "When" is what the forge says: `updated_at`. | The inbox attaches it again, with its checks. In the same step review tells the followers of the change, and hands the feed the set to look at. |
 | `PullRequestMerged` | The change, the number, the commit its head was at, and when. | A pull request of it was merged. | The feed says what was merged from the branches that checkouts have, or from the one that someone asked about, and review did not know of this one. Once for each. "When" is the moment of the merge. | Nobody yet. Later the workspaces, over the bus: a branch that was merged at the commit it is at is [safe to archive](../domains/workspaces.md#the-life-of-a-workspace). Whoever starts, or lost an event, reads every known merge from review. |
 | `MergeDescribed` | The change and the number. | The title, the base and the address of a merged pull request are known now. | The feed says them of a merge that was kept without them. | The inbox. |
 | `UnmergedChanged` | The change. | The pull request of its branch that was not merged is another one, or was closed or opened again. | The feed says it of a branch that a checkout has. | The inbox: the row of the branch names that one, or the merged one. |
@@ -115,6 +115,20 @@ What I decided:
 - **An event arrives with the [step](../plan.md) that builds what it says.**
   `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged`, `PullRequestMerged`, `MergeDescribed`, `UnmergedChanged` and `ChangeLeft` are built.
   `BaseChanged` and `ForgeStatusChanged` come with step 29, `ChangeRead`, `ChangeMarkedUnread`, `HeadFetched` and the local head of `ChangeMoved` with step 17, the events of the seen mark and the viewed mark with step 18, and `ChangeReviewed` with step 23.
+
+### What was there before the start
+
+As a daemon starts it hears of every change anew, and none of that is news.
+So `ChangeAppeared`, and a pull request that came, say since when it is known: `BeforeTheStart` or `ThisRun`.
+
+| Said by | Is from before the start | Is of this run |
+|---|---|---|
+| The archive | Everything. | |
+| A forge | Its first delivery, when nothing that it delivered was kept. | Every other one. What came while no daemon ran is news. |
+| A source of checkouts | Everything, up to the first statement for which it looked everywhere. | What it states after that. |
+
+A source of checkouts states what it has so far, and the first rows of a daemon come before any project was searched.
+So a statement says whether its source looked everywhere, `Looked`, which the daemon takes from the [search of the tree](control-plane.md).
 
 ## An event inside a feature
 

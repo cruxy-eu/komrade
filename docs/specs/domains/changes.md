@@ -55,7 +55,7 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | A pull request from `feature/two` asks for my review, and I have no workspace on it. | A change like any other, with a pushed head. It [gets an item](#a-change-with-no-checkout). |
 | A pull request in the stack under my item, with no workspace of its own. | A change like any other. It is listed in that stack, and not a second time. |
 | I remove the workspace of `feature/one`, and its pull request stays open. | The change stays, and loses its local head. No event says that it left. |
-| The pull request merges, and the workspace stays. | `PullRequestChanged`, with no number, and then `PullRequestMerged`, with the commit it was merged at. The change keeps its local head. |
+| The pull request merges, and the workspace stays. | `PullRequestChanged`, which says that it went, and then `PullRequestMerged`, with the commit it was merged at. The change keeps its local head. |
 | The workspace and the pull request are both gone. | `ChangeLeft`. The days of `review.keep_marks` count from it. |
 | A pull request from a fork. | No change: its head branch is in another repository. [Forks](../open-questions.md#pull-requests-from-forks) are open. |
 

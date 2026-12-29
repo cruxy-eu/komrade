@@ -449,8 +449,8 @@ What goes is reading the git state of a worktree, and what changes is shape.
 | Where | Now | Becomes |
 |---|---|---|
 | `komrade_review`: the inbox | Groups by repository, each with the status of its forge, and entries with a reason. | `Inbox { sources, groups }`, `Group { id, title, rows }`, `Row { id, title, badges, attachments, children }`, and `Attachment`: a session, a worktree, a branch, a pull request. |
-| `komrade_review`: what a source states | Checkouts, handed in by the daemon. | `RowSource`, a stream whose `next` yields `RowsStated`: the whole set and its moment. `Input::RowsStated` names its source. An older set than the one held is left out. |
-| `komrade_review`: a change | A checkout, a pull request, or both, with the state git read. | A `ChangeId`, the branch that is attached to a row. `ReviewEvent`s are about the changes that rows name, and `PullRequestChanged` names the pull request, or none. |
+| `komrade_review`: what a source states | Checkouts, handed in by the daemon. | `RowSource`, a stream whose `next` yields `RowsStated`: the whole set, its moment, and whether the source looked everywhere in this run. `Input::RowsStated` names its source. An older set than the one held is left out. |
+| `komrade_review`: a change | A checkout, a pull request, or both, with the state git read. | A `ChangeId`, the branch that is attached to a row. `ReviewEvent`s are about the changes that rows name, and `PullRequestChanged` says what became of the pull request, with its number. |
 | `komrade_review`: `PullRequestFeed` | `follow`, `work`, `rest`, `ask_now(repository)`, `next`. | `work`, `rest`, `look_at(pull requests)`, `ask_now()`, `next`. |
 | `komrade_review`: `Delivery` | Every open pull request of one repository. | Every open pull request that concerns me on one forge, by its host, a `ForgeHost`. |
 | `komrade_review`: `PullRequestSummary` | — | It gains its `repository`, how it concerns me, and where git fetches it: the address of its repository and the ref of its head. |
