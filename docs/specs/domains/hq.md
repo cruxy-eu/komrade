@@ -662,6 +662,8 @@ The place is built, and the tab is not yet.
   A safehouse that the daemon cannot read is named under every filter.
 - **While the daemon cannot be asked for my mail, what the list has stays**, and a line above it says why and of when it is.
   A daemon that serves no mail says so in the same place, and then nothing is listed.
+- **Under `Waits for me` a row shows the question**: its type and its subject, in the place of the last message.
+  With several in one safehouse it is the oldest.
 - **A subject stands next to who opened the safehouse**, first among those who take part, because those are the words of that one.
 
 ### Reading a safehouse
@@ -682,13 +684,57 @@ One that my mailbox does not know yet is one that I did not read.
   When they do not, the first one is at the top, and those below are read as I scroll to them.
 - **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
   Its message says so, and since when.
-  *Assumed*: its options are shown and cannot be chosen until I can answer in the window.
+  I [answer it](#answering-in-a-safehouse) in its card.
 - **A message has its own subject over its text**, unless that is the subject of the safehouse, or the "Re:" of it: an agent asks its question there.
 - **A message is shown as plain text**, whole, as it was written, and one that the daemon cannot read has a card that says so.
 - **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
 - **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
   When the daemon is back with an archive of before, the safehouse is read from its start.
   One that the daemon does not serve is asked for again when my mailbox is back, because another daemon may serve it.
+
+### Answering in a safehouse
+
+A question that waits for me has its options, a field and a button in its card.
+
+| Key | Does |
+|---|---|
+| `1` to `8` | Chooses that option of the question I am at, or of the oldest one that waits for me, and leaves the keys where they are. The same key again lets go of it. When the question is not whole on the screen, the first press only brings it there. |
+| `M` | My own words: puts the keys in the field of the question I am at, or of the oldest one that waits for me, or else of the newest message to me. |
+| `⏎` | Sends what I chose and wrote, while I am at the reply. When its message is not on the screen, the first press only brings it there. |
+| `⇧⏎` | Is a line break in the field. |
+| `esc` | Leaves the reply. What I chose and wrote stays. |
+
+- **An answer is an option, words, or both.**
+  With both, it is the option, an empty line and the words.
+- **To a message that asks nothing I write a reply**, also in mail between two agents: a click on "Reply" in its card begins one.
+- **What I write to a question or an escalation between two agents may be its answer, and close it.**
+  Its field says so before I send, and its button says "Answer".
+  No key goes to such a message by itself.
+  A question to me that my mailbox does not know yet says the same.
+- **When the newest message to me says that its asker [went on without me](walkie-talkie.md#a-question-that-its-asker-closes), `M` is for the question**: a reply to that message would be a note.
+- **`⏎` sends only while I am at the reply.**
+  When I come back to one that I left, it reads the safehouse, as everywhere in the list.
+  I left it too when the keys went to another part of the window.
+- **Only I leave the field**: with `esc`, `⏎`, a click elsewhere, or for another safehouse or place.
+  It keeps the keys when its question is answered meanwhile, and while the messages are read again from an archive of before.
+  It goes only when its message is not among those.
+- **Messages that come while I write do not move the ones on the screen.**
+- **What I did not send stays for as long as the window is open**, for each message.
+- **What was not sent keeps its words and says why**, in the words of the daemon.
+  When no daemon answers it is not sent, and HQ does not send it later by itself.
+- **What may have been sent goes out again by itself**, with the same request ID, so it is never there twice.
+  It does so when the daemon is heard again, and after ten seconds.
+  Its field is closed until it is known, and I can copy it, or let go of it.
+  Then no other try is made, and when one that was on its way still sends it, a [toast](#toasts) says so.
+- **What I let go of is on the clipboard**, and a toast says that too, so a wrong click costs nothing.
+- **What was sent and cannot be read any more** says so, also in a [toast](#toasts).
+  It stays to be copied until I let go of it, and is never sent again.
+- **A question is "answered" when an answer to it is among the messages.**
+  One that does not wait for another reason, because its asker is gone, "waits no more".
+- **A question that somebody else answered meanwhile says so.**
+  Its option is let go of, and named, and the words that I wrote to it go as a reply.
+  When my answer was on its way already, a [toast](#toasts) says that it was closed already, and mine is a later answer.
+- **While a daemon serves no mail, it is not known what waits**, so no option goes then.
 
 ## The Hotline and the Briefing
 

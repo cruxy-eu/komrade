@@ -5,13 +5,15 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{
-    API, DOCS, Mail, ended, id, listed, mine, newest, of_workspace, opened, safehouse, waiting,
+    API, DOCS, Mail, at, ended, id, listed, mine, newest, of_workspace, opened, safehouse, waiting,
     workspace,
 };
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_mail::{Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, Shown};
 use komrade_hq_shell::Within;
-use komrade_walkie_talkie_api::{ListSafehouses, MessagesOf, MyMailChange};
+use komrade_walkie_talkie_api::{
+    Kind, ListSafehouses, MailText, MessagesOf, MyMailChange, Waiting,
+};
 
 const ALL: MailCommand = MailCommand::Show {
     filter: Filter::All,
@@ -209,7 +211,7 @@ fn a_search_finds_words_of_a_subject_an_address_and_the_last_message() {
     mail.does(ALL);
     assert_eq!(
         mail.does(MailCommand::OpenSearch),
-        [MailEvent::SearchEntered]
+        [MailEvent::FieldEntered]
     );
 
     mail.does(search("GMQ on"));
@@ -219,9 +221,9 @@ fn a_search_finds_words_of_a_subject_an_address_and_the_last_message() {
     mail.does(search("nothing has this"));
     assert_eq!(mail.list().empty, Some(Empty::NotFound));
 
-    assert_eq!(mail.does(MailCommand::KeepSearch), [MailEvent::SearchLeft]);
+    assert_eq!(mail.does(MailCommand::KeepSearch), [MailEvent::FieldLeft]);
     assert!(mail.list().search.is_some());
-    assert_eq!(mail.does(MailCommand::CloseSearch), [MailEvent::SearchLeft]);
+    assert_eq!(mail.does(MailCommand::CloseSearch), [MailEvent::FieldLeft]);
     assert_eq!(mail.does(MailCommand::CloseSearch), []);
     assert_eq!(mail.rows().len(), 4);
 }
@@ -294,10 +296,7 @@ fn what_waits_for_me_is_said_when_it_is_something_else_wherever_i_am() {
         mail.mine_is(mine(&[safehouse(1, API, 0)], &[waiting(1)])),
         []
     );
-    assert_eq!(
-        mail.takes(MailInput::NotServed),
-        [MailEvent::WaitsForMe(vec![])]
-    );
+    assert_eq!(mail.takes(MailInput::NotServed), [MailEvent::WaitsNotKnown]);
 }
 
 #[test]
@@ -397,4 +396,27 @@ fn a_change_of_before_the_snapshot_changes_nothing() {
     mail.changes(MyMailChange::SafehouseLeft { id: id(5) });
 
     assert_eq!(mail.rows(), [id(5), id(3)], "the selected one stays");
+}
+
+#[test]
+fn a_row_shows_the_oldest_question_where_the_list_is_about_what_waits_and_the_last_message_elsewhere()
+ {
+    let asks = |number: u64, subject: &str, seconds| Waiting {
+        safehouse: id(1),
+        subject: Some(MailText::new(subject)),
+        sent_at: at(seconds),
+        ..waiting(number)
+    };
+    let waits = [asks(3, "The later one", 9), asks(2, "Which order?", 5)];
+    let mut mail = Mail::with(mine(&[safehouse(1, API, 1)], &waits));
+    mail.shows(Shown::Place);
+    assert_eq!(mail.list().rows[0].asks, None);
+
+    mail.does(MailCommand::Show {
+        filter: Filter::WaitsForMe,
+    });
+
+    let asks = mail.list().rows[0].asks.as_ref().expect("a question");
+    let said = (asks.kind, asks.subject.as_str());
+    assert_eq!(said, (Kind::Question, "Which order?"));
 }

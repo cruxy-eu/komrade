@@ -805,7 +805,7 @@ Delivers:
   The screens that are made for answering are [step B5](#b5-the-hotline-and-the-briefing).
 - The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
-  Built, with the place, where I read and do not answer yet.
+  Built, with the place, where I read and answer.
 - `Listening`, which `komrade radio listen` goes by, in a sans-IO crate: a feature of HQ may not depend on a client.
   Built, as `komrade_walkie_talkie_listening`.
 

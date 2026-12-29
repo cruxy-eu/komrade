@@ -5,7 +5,7 @@ use komrade_hq_shell::{Connection, Timestamp};
 use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
-use crate::view::{Empty, Older};
+use crate::view::{Empty, Older, Over, ReplyIs, ReplyView};
 
 pub fn filter(filter: Filter) -> &'static str {
     match filter {
@@ -36,6 +36,61 @@ pub fn kind(kind: Kind) -> &'static str {
         Kind::Escalation => "escalation",
         // The daemon is newer than this window, and its text is there all the same.
         Kind::Unknown => "message",
+    }
+}
+
+/// What the chip of a question that does not wait any more says.
+pub fn over(over: Over) -> &'static str {
+    match over {
+        Over::Answered => "answered",
+        Over::WaitsNoMore => "waits no more",
+    }
+}
+
+/// What begins a reply to a message.
+pub const BEGINS: &str = "Reply";
+
+/// What copies what was sent or may be, and what drops it.
+pub const COPY: &str = "Copy";
+pub const LET_GO: &str = "Let go of it";
+
+/// What is said under the field of `reply`, before I send it, when that does something else than it looks like.
+pub fn note(reply: &ReplyView) -> Option<String> {
+    let is = match reply.is {
+        ReplyIs::Answer | ReplyIs::Reply => None,
+        ReplyIs::MayAnswer => Some("This may be the answer that closes it."),
+        ReplyIs::After(Over::Answered) => {
+            Some("This was answered already. What you write goes as a reply.")
+        }
+        ReplyIs::After(Over::WaitsNoMore) => Some("This question waits no more."),
+    };
+    let went = reply
+        .draft
+        .went
+        .as_ref()
+        .map(komrade_hq_replies::words::went);
+    let parts: Vec<_> = is.map(str::to_owned).into_iter().chain(went).collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// What the field of `reply` says while I wrote nothing.
+pub fn invites(reply: &ReplyView) -> String {
+    let to = &reply.to;
+    match (reply.is, &reply.draft.option) {
+        (ReplyIs::Answer, Some(option)) => format!(
+            "Answer {to}… (option {} is chosen; add a note if you like)",
+            option.number
+        ),
+        (ReplyIs::Answer | ReplyIs::MayAnswer, _) => format!("Answer {to}…"),
+        (ReplyIs::Reply | ReplyIs::After(_), _) => format!("Reply to {to}…"),
+    }
+}
+
+/// What its button says.
+pub fn sends(is: ReplyIs) -> &'static str {
+    match is {
+        ReplyIs::Answer | ReplyIs::MayAnswer => "Answer",
+        ReplyIs::Reply | ReplyIs::After(_) => "Reply",
     }
 }
 

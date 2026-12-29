@@ -16,7 +16,9 @@ use komrade_hq_inbox::{
     Sign,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
-use komrade_hq_replies::{Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber};
+use komrade_hq_replies::{
+    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
+};
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
     PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
@@ -2414,8 +2416,16 @@ fn sees_the_last_message(hq: &mut Hq) -> Vec<Effect> {
     let seen = MailCommand::InView {
         safehouse: open.id.clone(),
         up_to: open.messages.last().map(|it| it.position),
+        whole: open.messages.iter().map(|it| it.position).collect(),
     };
     in_the_mail(hq, seen)
+}
+
+/// The same as [`at_my_mail`], with the question to me on the screen.
+fn at_the_question() -> Hq {
+    let mut hq = at_my_mail();
+    sees_the_last_message(&mut hq);
+    hq
 }
 
 fn marks(effects: &[Effect]) -> usize {
@@ -2544,9 +2554,34 @@ fn reply_of(effects: &[Effect]) -> (RequestNumber, &str) {
     reply
 }
 
+/// How the draft of the question to me stands.
+fn standing(hq: &Hq) -> Standing {
+    let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
+    open.replies[0].draft.standing.clone()
+}
+
 fn comes_of(hq: &mut Hq, request: RequestNumber, outcome: AnswerOutcome) -> Vec<Effect> {
     let answered = RepliesInput::Answered { request, outcome };
     hq.handle(Input::Replies(answered), morning())
+}
+
+#[test]
+fn an_option_that_i_choose_in_a_safehouse_is_sent_and_says_why_when_it_was_not() {
+    let mut hq = at_the_question();
+    press(&mut hq, "2");
+    assert_eq!(hq.focus(), Focus::Tab);
+
+    let effects = press(&mut hq, "enter");
+
+    let (request, body) = reply_of(&effects);
+    assert_eq!(body, "The leader hands out the numbers");
+    assert_eq!(standing(&hq), Standing::Sending);
+    let reason = "nobody listens".to_owned();
+    let not_asked = AnswerOutcome::NotAsked {
+        reason: reason.clone(),
+    };
+    comes_of(&mut hq, request, not_asked);
+    assert_eq!(standing(&hq), Standing::NotSent { reason });
 }
 
 /// Sends an answer to the question to me of the fixtures, whichever feature I do it in.
@@ -2578,6 +2613,41 @@ fn what_may_be_sent_goes_out_again_once_the_daemon_is_heard_or_after_a_while() {
     let at = morning() + komrade_hq_replies::ASKS_AGAIN_AFTER;
     assert!(hq.wakes_at().is_some_and(|it| it <= at));
     assert_eq!(reply_of(&hq.handle(Input::TimePassed, at)), first);
+}
+
+#[test]
+fn the_field_of_a_reply_has_the_keys_until_i_leave_it() {
+    let mut hq = at_my_mail();
+    press(&mut hq, "m");
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    assert_eq!(hq.command_for("j"), None, "it is text");
+    assert_eq!(hq.command_for("down"), None, "it is a key of the field");
+
+    press(&mut hq, "escape");
+    assert_eq!(hq.focus(), Focus::Tab);
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+
+    press(&mut hq, "m");
+    let elsewhere = ShellCommand::Show(Screen::Workspace);
+    hq.handle(Input::Command(Command::Shell(elsewhere)), morning());
+    assert_ne!(hq.focus(), Focus::TextInPlace);
+}
+
+#[test]
+fn the_palette_over_the_field_leaves_what_i_write_and_gives_the_keys_back() {
+    let mut hq = at_my_mail();
+    press(&mut hq, "m");
+    let words = MailText::new("Not yet");
+    let write = Command::Mail(MailCommand::Write { words });
+    hq.handle(Input::Command(write), morning());
+
+    press(&mut hq, "cmd-k");
+    assert_eq!(hq.focus(), Focus::Menu);
+    press(&mut hq, "cmd-k");
+
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    let writes = hq.view().mail.writes().expect("I am still at it");
+    assert_eq!(writes.draft.words.as_str(), "Not yet");
 }
 
 #[test]
@@ -2620,6 +2690,19 @@ fn what_was_sent_and_is_damaged_is_said_in_a_toast_and_not_sent_again() {
     assert_eq!(hq.view().toasts.len(), 1);
     let heard = hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
     assert!(!heard.iter().any(|it| matches!(it, Effect::Reply { .. })));
+}
+
+#[test]
+fn what_i_chose_is_not_sent_when_i_come_back_from_the_list() {
+    let mut hq = at_the_question();
+    press(&mut hq, "1");
+    let to_the_list = ShellCommand::Tabs(TabCommand::GoToTheList);
+    hq.handle(Input::Command(Command::Shell(to_the_list)), morning());
+    let back = ShellCommand::Show(Screen::WalkieTalkie);
+    hq.handle(Input::Command(Command::Shell(back)), morning());
+
+    let read = Command::Mail(MailCommand::OpenSelected);
+    assert_eq!(hq.command_for("enter"), Some(read));
 }
 
 #[test]

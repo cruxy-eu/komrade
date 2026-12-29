@@ -2605,7 +2605,11 @@ async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere
         }),
     );
     asks(&mut app, mail(MailCommand::OpenSelected));
-    let in_view = MailCommand::InView { safehouse, up_to };
+    let in_view = MailCommand::InView {
+        safehouse,
+        up_to,
+        whole: std::collections::BTreeSet::new(),
+    };
     let read = asks(&mut app, mail(in_view));
     let marked = read.iter().find_map(|effect| match effect {
         Effect::MarkMail { question, .. } => Some(*question),

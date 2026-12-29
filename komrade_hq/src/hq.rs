@@ -646,8 +646,19 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Factories(FactoriesEvent::Gone) => {
             vec![Routed::Shell(ShellInput::FactoriesClosed)]
         }
-        // No feature shows them yet.
-        Event::Replies(RepliesEvent::Changed(_)) => Vec::new(),
+        Event::Mail(MailEvent::Reply(command)) => {
+            vec![Routed::Replies(RepliesInput::Command(command))]
+        }
+        Event::Mail(MailEvent::Copied { text }) => {
+            let text = text.as_str().to_owned();
+            vec![Routed::Task(Effect::Copy { text })]
+        }
+        Event::Mail(MailEvent::WaitsNotKnown) => {
+            vec![Routed::Inbox(InboxInput::MailWaits(Vec::new()))]
+        }
+        Event::Replies(RepliesEvent::Changed(drafts)) => {
+            vec![Routed::Mail(MailInput::Drafts(drafts))]
+        }
         Event::Replies(RepliesEvent::Reply {
             request,
             message,
@@ -732,10 +743,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
-        Event::Mail(MailEvent::SearchEntered) => {
+        Event::Mail(MailEvent::FieldEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
         }
-        Event::Mail(MailEvent::SearchLeft) => {
+        Event::Mail(MailEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
         // It comes of the tab of a workspace, and no window has that yet.
@@ -904,6 +915,8 @@ pub struct Hq {
     terminal_wakes_at: Option<Timestamp>,
     /// Who has the keys, as the terminals were last told.
     told_keys: Option<KeysAt>,
+    /// Whether the keys were in the mail when it was last told.
+    keys_in_the_mail: bool,
     /// The workspaces that I opened last.
     opening: Opening,
     /// What I left in front in each workspace.
@@ -938,6 +951,7 @@ impl Hq {
             }),
             terminal_wakes_at: None,
             told_keys: None,
+            keys_in_the_mail: false,
             opening: Opening::default(),
             fronts: Fronts::default(),
             palette: None,
@@ -1464,8 +1478,8 @@ impl Hq {
         self.take(Routed::Shell(opened), now, effects)
     }
 
-    /// Tells the terminals who has the keys, when that is another than they were last told.
-    fn keys_moved(&mut self) -> Option<Routed> {
+    /// Tells the terminals who has the keys, when that is another than they were last told, and the mail when they left it.
+    fn keys_moved(&mut self) -> Vec<Routed> {
         let keys = match self.shell.focus() {
             Focus::Session => KeysAt::Terminal,
             Focus::Commands | Focus::Tab | Focus::Text | Focus::TextInPlace | Focus::Menu => {
@@ -1473,7 +1487,12 @@ impl Hq {
             }
         };
         let moved = self.told_keys.replace(keys) != Some(keys);
-        moved.then_some(Routed::Terminal(TerminalInput::Keys(keys)))
+        let moved = moved.then_some(Routed::Terminal(TerminalInput::Keys(keys)));
+        let is_in_the_mail = self.shell.front() == Screen::WalkieTalkie && self.is_in_the_place();
+        let was_in_the_mail = std::mem::replace(&mut self.keys_in_the_mail, is_in_the_mail);
+        let left = was_in_the_mail && !is_in_the_mail;
+        let left = left.then_some(Routed::Mail(MailInput::KeysLeft));
+        moved.into_iter().chain(left).collect()
     }
 
     /// What the window shows now.

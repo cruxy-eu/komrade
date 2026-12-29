@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
+use komrade_hq_replies::Draft;
 use komrade_hq_shell::{Attention, Timestamp};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
-use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
+use komrade_walkie_talkie_api::{KeptMessage, Kind, LastMessage, MailText, Opener};
 
+use crate::answering::Brings;
 use crate::list::Filter;
 
 /// Where mail is in sight.
@@ -25,6 +27,57 @@ pub struct MailView {
     pub list: Option<ListView>,
     /// The selected safehouse of that list.
     pub open: Option<OpenView>,
+}
+
+impl MailView {
+    /// The reply whose field has the keys. While there is none, a field of the mail that has them is the one of the search.
+    pub fn writes(&self) -> Option<&ReplyView> {
+        let mut replies = self.open.as_ref()?.replies.iter();
+        replies.find(|it| it.is_at == ReplyAt::Field)
+    }
+}
+
+/// What I can send to a message, which is drawn in its card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyView {
+    pub message: MessageId,
+    /// Who wrote the message.
+    pub to: Address,
+    pub is: ReplyIs,
+    pub draft: Draft,
+    pub is_at: ReplyAt,
+}
+
+/// What something that I send to a message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyIs {
+    /// The answer to a question that waits for me, whose options I can choose from.
+    Answer,
+    /// It may answer a question or an escalation, and close it: one that is not to me, or a question that my mailbox does not
+    /// know yet. Whether that is open is not known.
+    MayAnswer,
+    /// A reply to a question to me that does not wait any more.
+    After(Over),
+    Reply,
+}
+
+/// Why a question to me does not wait any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// An answer to it is among the messages.
+    Answered,
+    /// It is not said why. Whoever asked may be gone.
+    WaitsNoMore,
+}
+
+/// Whether the keys are for a reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyAt {
+    /// They choose an option of it, and send it.
+    Options,
+    /// They write in its field.
+    Field,
+    Elsewhere,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +138,18 @@ pub struct RowView {
     pub waits: bool,
     pub last_at: Timestamp,
     pub last: Option<LastMessage>,
+    /// The oldest question or other message in it that waits for me, which stands in the place of the last message where the
+    /// list is about that.
+    pub asks: Option<AsksView>,
     pub is_selected: bool,
+}
+
+/// Something that waits for me.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsksView {
+    pub kind: Kind,
+    /// Its subject, or what it says when it has none.
+    pub subject: MailText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +170,13 @@ pub struct OpenView {
     pub goes_on_at: Option<usize>,
     /// Those of them that wait for me, the oldest first.
     pub waits: Vec<MessageId>,
+    /// The questions to me among them that do not wait any more, and why.
+    pub over: Vec<(MessageId, Over)>,
+    /// The message that a key asked for, which comes on the screen whole each time that this is another value.
+    pub brings: Option<Brings>,
+    /// What I can send to some of them: to each question that waits for me, and where I began something. The one that I
+    /// write is here also while its message is on its way again.
+    pub replies: Vec<ReplyView>,
     pub contact: Contact,
     /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.
     pub window: Attention,
