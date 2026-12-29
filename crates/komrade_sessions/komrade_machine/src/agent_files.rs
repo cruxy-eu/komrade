@@ -637,6 +637,30 @@ mod tests {
     }
 
     #[test]
+    fn a_dialog_has_ended_for_its_own_session_until_that_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let other = SessionId::from("e5f6a7b8");
+        let first = QuestionId::new("q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8").unwrap();
+        let second = QuestionId::new("q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p9").unwrap();
+        assert!(!files.has_dialog_ended(&id(), &first).unwrap());
+
+        files.end_dialog(&id(), &first).unwrap();
+        assert!(files.has_dialog_ended(&id(), &first).unwrap());
+        assert!(!files.has_dialog_ended(&id(), &second).unwrap());
+        assert!(!files.has_dialog_ended(&other, &first).unwrap());
+
+        files.end_dialog(&id(), &second).unwrap();
+        assert!(files.has_dialog_ended(&id(), &first).unwrap());
+        assert!(files.has_dialog_ended(&id(), &second).unwrap());
+
+        files.keep_only(&BTreeSet::from([id()])).unwrap();
+        assert!(files.has_dialog_ended(&id(), &first).unwrap());
+        files.keep_only(&BTreeSet::from([other])).unwrap();
+        assert!(!files.has_dialog_ended(&id(), &first).unwrap());
+    }
+
+    #[test]
     fn it_runs_while_another_process_holds_it() {
         let dir = tempfile::tempdir().unwrap();
         let files = AgentFiles::new(dir.path());
