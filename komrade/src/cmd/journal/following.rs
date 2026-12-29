@@ -644,7 +644,11 @@ mod tests {
         failing.state.keeping = not_kept();
 
         let first = following.heard(StreamMessage::Snapshot(failing));
-        assert_eq!(first[..1], printed([1]));
+        let not_to_go_on_from = Line::Entry {
+            id: None,
+            entry: Box::new(entry(1)),
+        };
+        assert_eq!(first[..1], [not_to_go_on_from]);
         let reason = "the disk is full".to_owned();
         assert_eq!(first[1..], [Line::Say(Notice::NotKept { reason })]);
         assert_eq!(following.heard(changed(not_kept())), []);

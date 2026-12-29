@@ -673,6 +673,9 @@ fn the_state_and_its_change() {
 #[test]
 fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
     let tail: Tail = serde_json::from_value(json!({
+        "journal": "7f3a9c",
+        "started": 1,
+        "keeping": { "is": "kept-elsewhere", "where": "minipc" },
         "most": 2000,
         "budgets": [],
         "entries": [
@@ -707,6 +710,7 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
     }))
     .expect("the tail is read");
 
+    assert_eq!(tail.keeping, Keeping::Unknown);
     let entries: Vec<_> = tail.entries.into_iter().collect();
     assert_eq!(
         entries[0],
