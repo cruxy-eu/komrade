@@ -1,0 +1,75 @@
+//! What the window shows of the mail, as plain values. A moment is written by the window, which knows the zone.
+
+use komrade_hq_shell::Timestamp;
+use komrade_kernel::{Address, SafehouseId, WorkspaceAddress};
+use komrade_walkie_talkie_api::{LastMessage, MailText, Opener};
+
+use crate::list::Filter;
+
+/// Where mail is in sight.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shown {
+    /// The place, which has my own mail.
+    Place,
+    /// The tab of a workspace, which has the mail of its sessions, also what I have no part in.
+    Workspace(WorkspaceAddress),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailView {
+    /// Missing while no mail is in sight.
+    pub list: Option<ListView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListView {
+    pub shown: Shown,
+    pub filters: [FilterView; 3],
+    /// What the search field holds, while there is one.
+    pub search: Option<String>,
+    pub rows: Vec<RowView>,
+    /// Why there is no row.
+    pub empty: Option<Empty>,
+    /// The safehouses that the daemon cannot read, which no filter hides.
+    pub unreadable: Vec<SafehouseId>,
+    /// Whether the daemon has older ones that are not listed.
+    pub more: bool,
+    /// Why the list may not be current, in the words of the daemon.
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilterView {
+    pub filter: Filter,
+    /// How many safehouses it has, whatever the search.
+    pub count: usize,
+    pub is_on: bool,
+}
+
+/// Why a list has no row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Empty {
+    /// The daemon said nothing yet.
+    NotRead,
+    NoMail,
+    NothingUnread,
+    NothingWaits,
+    /// The search finds none.
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowView {
+    pub id: SafehouseId,
+    /// In the words of whoever opened it, who is said with it.
+    pub subject: MailText,
+    pub opened_by: Opener,
+    pub with: Vec<Address>,
+    /// How many messages to me I did not read.
+    pub unread: usize,
+    /// Whether a message in it waits for me.
+    pub waits: bool,
+    pub last_at: Timestamp,
+    pub last: Option<LastMessage>,
+    pub is_selected: bool,
+}

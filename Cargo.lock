@@ -6559,6 +6559,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_hq_mail"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_hq_shell",
+ "komrade_kernel",
+ "komrade_walkie_talkie_api",
+]
+
+[[package]]
 name = "komrade_hq_shell"
 version = "0.1.0"
 dependencies = [

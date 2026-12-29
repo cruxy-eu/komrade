@@ -1,0 +1,22 @@
+//! The Walkie Talkie, as a feature of komrade HQ: the safehouses I am in, those of a workspace, and what waits for me.
+//!
+//! `docs/specs/domains/hq.md` describes it. [`MailState`] holds my mailbox as the daemon says it, and a list of
+//! safehouses for the place and for the tab of each workspace. It sends nothing and asks nobody: what has to be
+//! followed, asked or told is an event, which the app carries out.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`MailState`] | The state: [`MailState::handle`] takes a [`MailInput`] and returns [`MailEvent`]s. |
+//! | [`MailCommand`] | What I do in the list that is in sight. |
+//! | [`Shown`] | Where mail is in sight: in the place, or in the tab of a workspace. |
+//! | [`Filter`], [`Within`] | Which safehouses a list has: by what is left for me in them, and by the switch of factories. |
+//! | [`ScopeSaid`], [`NoAnswer`] | What the stream of some messages said, and why a question has no answer. |
+//! | [`MailView`], [`ListView`], [`RowView`] | What the window shows, as plain values. |
+
+mod list;
+mod state;
+mod view;
+
+pub use list::{Filter, Within};
+pub use state::{MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid};
+pub use view::{Empty, FilterView, ListView, MailView, RowView, Shown};
