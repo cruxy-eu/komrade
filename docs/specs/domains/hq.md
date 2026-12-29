@@ -182,10 +182,16 @@ The card that I am on keeps its place in the list when I looked at what failed o
   |---|---|
   | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
   | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me, or whose turn failed and I did not look since. |
-  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions. |
+  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions that is open, or an escalation that I did not read. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
 
-  *Assumed*: a question or a gate that is of no workspace, such as one of a Komrade, has a card of its own at the top of `Inbox`.
+  A session whose message waits for me has the sign of one that waits, and says "waits for you" since that was sent, whatever its agent does, and also when it is a plain shell.
+  One whose agent is blocked keeps that sign, because it needs me more.
+- *Assumed*: **a question or a gate that is of no workspace, such as one of a Komrade, has a card of its own at the top of `Inbox`.**
+  One card is for all of them: "2 messages wait for you", and from whom.
+  It counts as one, and is there whatever factory I chose, also for a session that is in no project.
+  A session in another project is on its own card there, which the dot of the switch tells.
+  Today it opens nothing, because the [place](#places) that has the messages is not built.
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
@@ -624,7 +630,7 @@ A place is a screen of its own that is about no workspace.
 ### The safehouses in a list
 
 The place of the Walkie Talkie and the tab of a workspace each have a list of safehouses.
-Its state is built, and no window draws it yet.
+Its state is built, and no window draws it yet: of my mail the window shows [what waits for me](#the-inbox-is-a-filter).
 
 | Filter | Has |
 |---|---|
@@ -1236,6 +1242,7 @@ Review's are the first two kinds:
 | [One change](../architecture/control-plane.md#the-live-state-of-a-change), with the same choice of head | While its workspace is open: its card, the files at the side and Changes are about it. | I look at this change: read its content, fetch its head, keep its pull request current. |
 | [The files of a worktree](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) | While `Files` lists them. One that ends is opened again, also when the daemon does not know the worktree yet, and every few seconds when it serves no such stream: a newer daemon may take its place. | Nothing: it is no stream of review. |
 | [The sessions](../architecture/control-plane.md#sessions) of its machine | While the app has a window on the screen. | Nothing: it is no stream of review. |
+| My mailbox | While the app has a window on the screen. | Nothing. What it said last stays while the daemon is away, and goes when the daemon that answers serves no mail. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
