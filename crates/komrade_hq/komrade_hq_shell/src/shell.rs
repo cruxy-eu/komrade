@@ -225,7 +225,15 @@ impl ShellCommand {
             Self::Tabs(command) => command.is_about_what_is_in_sight(),
             Self::Open(page) => *page == Page::NEW_TAB,
             Self::OpenNewTabIn(_) | Self::OpenSessionMenu { .. } | Self::AskToEnd => true,
-            _ => false,
+            // No key drags, and the menu of a session has keys of its own.
+            Self::Drag(_)
+            | Self::Menu(_)
+            | Self::Show(_)
+            | Self::Refresh
+            | Self::ToggleKeys
+            | Self::ToggleList
+            | Self::ToggleFactories
+            | Self::Toast { .. } => false,
         }
     }
 }
@@ -782,7 +790,15 @@ impl Shell {
                 }
                 if self.front.is_a_place() {
                     match command {
-                        _ if command.is_about_what_is_in_sight() => return Vec::new(),
+                        TabCommand::GoToPlace(_)
+                        | TabCommand::Next
+                        | TabCommand::Previous
+                        | TabCommand::Go(_)
+                        | TabCommand::Move(_)
+                        | TabCommand::EnterPane(_)
+                        | TabCommand::CloseFront
+                        | TabCommand::Close(_)
+                        | TabCommand::StartShellBeside => return Vec::new(),
                         TabCommand::GoToTheList => {
                             self.put_the_keys(Focus::Commands);
                             return Vec::new();
@@ -791,7 +807,7 @@ impl Shell {
                         | TabCommand::GoToSession
                         | TabCommand::Enter
                         | TabCommand::Start(_) => self.uncovers_the_tabs(),
-                        _ => {}
+                        TabCommand::OpenInMyTerminal => {}
                     }
                 }
                 if command == TabCommand::StartShellBeside && self.tabs.lacks_room_beside() {
