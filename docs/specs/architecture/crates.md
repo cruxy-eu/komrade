@@ -144,7 +144,7 @@ Asking the system what time it is happens at the edge alone.
 ### Test-support crates
 
 A test-support crate is for the tests of other crates, and never ships: only a dev-dependency names it.
-A `_conformance` crate holds what every implementation of a store contract does, as one check.
+A `_conformance` crate holds what every implementation of a contract does, above all of a store, as one check.
 The store in memory and the store in SQLite of a feature both pass it, so a test over memory says something about a daemon.
 
 A crate declares itself test support in its `Cargo.toml`:

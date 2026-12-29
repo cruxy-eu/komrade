@@ -12,7 +12,10 @@ use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
     Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed, TypeError,
 };
-use komrade_session::{Question, QuestionAnswer, Seat as _, SeatError, Show, Sits, TerminalName};
+use komrade_session::{
+    Question, QuestionAnswer, Seat as _, SeatError, SeatName, Show, Sits, TerminalName,
+};
+use komrade_session_conformance::{SeatUnderTest, check_seat};
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
 use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
 use tempfile::TempDir;
@@ -300,6 +303,57 @@ fn a_stream_that_gives_way_leaves_a_session_as_it_is_next_to_a_client_of_another
 
     let after = server.says("fix", "#{window_width}x#{window_height}");
     assert_eq!(after, before);
+}
+
+/// The seat of tmux, with a window of the user on `notes`.
+struct WithWindow {
+    seat: TmuxSeat<Tmux>,
+    window: Window,
+    server: Server,
+}
+
+impl WithWindow {
+    /// What tmux says of the window, for `format`.
+    fn says(&self, format: &str) -> String {
+        let listed = Client::with_backend(self.server.tmux.backend())
+            .list_clients()
+            .format(&format!("#{{client_pid}} {format}"))
+            .execute()
+            .unwrap();
+        let process = format!("{} ", self.window.0.id());
+        let said = listed.iter().find_map(|line| line.strip_prefix(&process));
+        said.unwrap().to_owned()
+    }
+}
+
+impl SeatUnderTest for WithWindow {
+    type Seat = TmuxSeat<Tmux>;
+
+    async fn new() -> Self {
+        let server = Server::with(&["notes", "main"]);
+        Self {
+            seat: server.seat(),
+            window: server.window("notes"),
+            server,
+        }
+    }
+
+    fn seat(&self) -> &TmuxSeat<Tmux> {
+        &self.seat
+    }
+
+    fn mine(&self) -> SeatName {
+        SeatName::new(self.says("#{client_name}"))
+    }
+
+    fn shows(&self) -> TerminalName {
+        TerminalName::new(self.says("#{client_session}"))
+    }
+}
+
+#[tokio::test]
+async fn the_seat_of_tmux_keeps_the_contract() {
+    check_seat::<WithWindow>().await;
 }
 
 #[tokio::test]

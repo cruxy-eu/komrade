@@ -6999,6 +6999,7 @@ dependencies = [
  "exn",
  "komrade_pty",
  "komrade_session",
+ "komrade_session_conformance",
  "rustix 1.1.6",
  "tempfile",
  "thiserror 2.0.17",
