@@ -134,6 +134,12 @@ pub trait QuestionStore: Send + Sync {
         question: &KeptQuestion,
     ) -> impl Future<Output = Result<(), QuestionStoreError>> + Send;
 
+    /// The question `id` of the log. `None` when it is not over, or nobody asked it.
+    fn one(
+        &self,
+        id: &QuestionId,
+    ) -> impl Future<Output = Result<Option<LogRow>, QuestionStoreError>> + Send;
+
     /// Those that are over, the one that ended last first and `most` at most: the last ones, or those before the question
     /// `before`. Of two that ended in one moment, the one with the later ID comes first.
     ///
@@ -145,7 +151,7 @@ pub trait QuestionStore: Send + Sync {
     ) -> impl Future<Output = Result<Option<LogPage>, QuestionStoreError>> + Send;
 }
 
-/// Why the questions were not read or written. All three fail in one way for whoever asks, which tries again or says so.
+/// Why the questions were not read or written. All of it fails in one way for whoever asks, which tries again or says so.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the questions are not available: {reason}")]
 pub struct QuestionStoreError {

@@ -18,9 +18,9 @@ use komrade_questions::{
 };
 use komrade_questions_client::{
     Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened,
-    EndedWith, Facts, How, Keeping, LeftDialog, OpenQuestions, Part, PartGiven, Pick, QuestionText,
-    QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError, Speaker, Standing, Terminals,
-    TookAnswerError, Waited,
+    EndedWith, Facts, How, Keeping, LeftDialog, OneQuestion, OpenQuestions, Part, PartGiven, Pick,
+    QuestionText, QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError,
+    ReadQuestionError, Speaker, Standing, Terminals, TookAnswerError, Waited,
 };
 use komrade_questions_server::{LeftIs, NoMail, QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -812,6 +812,71 @@ async fn the_log_is_read_in_parts_the_last_first_and_by_me_alone() {
     assert_eq!(refused, Err(ReadLogError::NotInIt { id: id() }));
     let refused = served.session(API).read_log(ReadLog::default()).await;
     assert_eq!(refused.unwrap(), Err(ReadLogError::NotYours));
+}
+
+#[tokio::test]
+async fn a_question_that_ended_long_ago_is_read_by_its_id_and_takes_another_answer() {
+    let store = MemoryQuestionStore::new();
+    let served = Served::over(store.clone()).await;
+    let agent = served.asked().await;
+    let read = || async { served.me().read_question(id()).await.unwrap() };
+    assert!(matches!(read().await, Ok(OneQuestion::Open { .. })));
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+    let ended = DialogEnded {
+        id: id(),
+        speaker: speaker(20),
+        at: Utc::now() - chrono::TimeDelta::days(9),
+        ended: EndedWith::Answer {
+            reads: vec![number(2)],
+        },
+    };
+    agent.dialog_ended(ended).await.unwrap().unwrap();
+    assert!(matches!(read().await, Ok(OneQuestion::Over { .. })));
+    let refused = agent.read_question(id()).await.unwrap();
+    assert_eq!(refused, Err(ReadQuestionError::NotYours));
+    served.questions.stop(Duration::from_secs(20)).await;
+    // The next daemon knows the one that ended last alone.
+    let KeptQuestion::Over(mut last) = over(5) else {
+        panic!("it is over")
+    };
+    last.at = Utc::now();
+    store.save(&KeptQuestion::Over(last)).await.unwrap();
+
+    let config = QuestionsConfig {
+        over_known: 1,
+        ..Served::config()
+    };
+    let mut next = Served::with(TwoSessions, config, store.clone()).await;
+    assert!(!next.questions.knows(&id()));
+    let read = next.me().read_question(id()).await.unwrap();
+    let Ok(OneQuestion::Over { over }) = read else {
+        panic!("{read:?}")
+    };
+    let instead_of = over.last_answer().map(|it| it.at);
+    let another = Answer {
+        instead_of,
+        ..answer(1)
+    };
+    let changed = next.me().answer(another.clone()).await.unwrap();
+    assert!(
+        matches!(changed, Ok(Answered::Changed { .. })),
+        "{changed:?}"
+    );
+    assert!(next.brought.recv().await.is_some(), "its session is told");
+
+    let nobody = id_of(77);
+    let read = next.me().read_question(nobody.clone()).await.unwrap();
+    assert_eq!(
+        read,
+        Err(ReadQuestionError::NoSuchQuestion { id: nobody.clone() })
+    );
+    store.fails("the disk is full");
+    let another = Answer {
+        id: nobody,
+        ..another
+    };
+    let not_read = next.me().answer(another).await.unwrap();
+    assert!(matches!(not_read, Err(AnswerError::NotRead { .. })));
 }
 
 #[tokio::test]

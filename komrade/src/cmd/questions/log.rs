@@ -6,8 +6,8 @@ use chrono::TimeZone;
 use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Asked, Change, How, LogPage, Over, Part, QuestionId, QuestionRef, Reached, ReadLog,
-    ReadLogError,
+    Asked, Change, How, LogPage, OneQuestion, Over, Part, QuestionId, QuestionRef, Reached,
+    ReadLog, ReadLogError, ReadQuestionError,
 };
 
 use super::{ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who};
@@ -29,6 +29,19 @@ pub(super) async fn read(
         error => CmdError::failed(format!("Nothing was read: {error}.")),
     })?;
     Ok(page)
+}
+
+/// The question `id`, open or over.
+pub(super) async fn one(daemon: &ControlPlane, id: QuestionId) -> Result<OneQuestion, CmdError> {
+    let read = daemon.questions().read_question(id).await;
+    let read = read.map_err(|error| match &error {
+        SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
+        error => daemon.unsent(error),
+    })?;
+    Ok(read.map_err(|error| match error {
+        ReadQuestionError::NotYours => for_the_user_alone(),
+        error => CmdError::failed(format!("Nothing was read: {error}.")),
+    })?)
 }
 
 /// The questions by the day on which each ended, in the time of `zone`.

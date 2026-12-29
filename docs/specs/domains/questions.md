@@ -162,7 +162,7 @@ The question stays over, and how it ended stays too.
   It is what the agent says of its dialog, and has no answer from here that another one could name.
 - *Assumed*: of a question that is not over there is none yet.
   It ends a moment after its asker was told.
-- The daemon takes one for the last 1,000 questions that are over.
+- However long ago the question ended, the daemon reads it from the [decision log](#the-decision-log) and takes one.
 
 ### The dialog of a question
 
@@ -239,6 +239,7 @@ When a session cannot be read, or no look was through in time, there may be more
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, or puts [another answer](#another-answer) in the place of the one that it names, and returns once that is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
+| `read-question` | Me | Reads one question by its whole ID, open or over, however long ago it ended. It is refused as `answer` is. |
 | `read-log` | Me | Reads 50 questions of the [decision log](#the-decision-log): the last ones, or those that ended before a question that it names. It is refused as `answer` is. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, how the last ones ended, and whether what is asked and decided now is kept.

@@ -26,12 +26,14 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
+use komrade_hq_questions::{AnswerOutcome, LogSaid, LookedUp, QuestionsInput};
 use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
-use komrade_questions_client::{Answer, LogPage, QuestionsClient, ReadLogError};
+use komrade_questions_client::{
+    Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
+};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
     Timestamp, Unread,
@@ -455,6 +457,15 @@ async fn serve(
                     let said = log_said(questions.read_log(read.clone()).await);
                     let came = QuestionsInput::LogRead { read, said };
                     // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
+                });
+            }
+            Effect::LookUp(question) => {
+                let (questions, arrived) = (questions.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let said = looked_up(questions.read_question(question.clone()).await);
+                    let came = QuestionsInput::LookedUp { question, said };
+                    // As above.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
             }
@@ -1270,6 +1281,24 @@ fn answer_unsent(unsent: &SendError) -> AnswerOutcome {
     match reached(unsent) {
         Reached::Nobody => AnswerOutcome::NotAsked { reason },
         Reached::NotKnown => AnswerOutcome::NotKnown { reason },
+    }
+}
+
+fn looked_up(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) -> LookedUp {
+    match answer {
+        Ok(Ok(OneQuestion::Over { .. } | OneQuestion::Unreadable { .. })) => LookedUp::IsOver,
+        Ok(Ok(OneQuestion::Open { .. }) | Err(ReadQuestionError::NoSuchQuestion { .. })) => {
+            LookedUp::IsNotOver
+        }
+        Ok(
+            Ok(OneQuestion::Unknown)
+            | Err(
+                ReadQuestionError::NotYours
+                | ReadQuestionError::NotRead { .. }
+                | ReadQuestionError::Unknown,
+            ),
+        )
+        | Err(_) => LookedUp::NotSaid,
     }
 }
 

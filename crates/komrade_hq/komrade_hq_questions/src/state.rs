@@ -50,6 +50,11 @@ pub enum QuestionsInput {
         read: ReadLog,
         said: LogSaid,
     },
+    /// What came of a [`QuestionsEvent::LooksUp`].
+    LookedUp {
+        question: QuestionId,
+        said: LookedUp,
+    },
     /// The stream of the sessions brought a message. They say where the one is that asks.
     Sessions(SessionsMessage),
     /// Nobody says what sessions there are.
@@ -183,6 +188,10 @@ pub enum QuestionsEvent {
     },
     /// Read this of the decision log.
     LogAsked(ReadLog),
+    /// Ask the daemon whether this question is over. What comes of it is taken in as [`QuestionsInput::LookedUp`], always.
+    LooksUp {
+        question: QuestionId,
+    },
     FieldEntered,
     FieldLeft,
     /// An answer of mine was not sent: say this.
@@ -546,17 +555,11 @@ impl QuestionsState {
                 events.extend(self.tells(AnswersInput::Away, now));
             }
             QuestionsInput::LogRead { read, said } => {
-                // Those before a question are refused when it is not in the log itself.
-                if let Some(question) = read.before.clone() {
-                    let said = match &said {
-                        LogSaid::Page(_) => LookedUp::IsInIt,
-                        LogSaid::NotInIt => LookedUp::IsNotInIt,
-                        LogSaid::NotServed | LogSaid::NotRead { .. } => LookedUp::NotSaid,
-                    };
-                    events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
-                }
                 let next = self.log.said(&read, said);
                 events.extend(next.map(QuestionsEvent::LogAsked));
+            }
+            QuestionsInput::LookedUp { question, said } => {
+                events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
             }
             QuestionsInput::Sessions(message) => self.take_sessions(message),
             QuestionsInput::SessionsNotServed => self.sessions = None,
@@ -778,9 +781,7 @@ impl QuestionsState {
                 given,
                 instead_of,
             }),
-            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LogAsked(ReadLog {
-                before: Some(question),
-            })),
+            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LooksUp { question }),
             AnswersEvent::NotSent {
                 question,
                 reason,

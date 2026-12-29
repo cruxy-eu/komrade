@@ -243,6 +243,8 @@ pub enum Input {
     AgentsChanged,
     /// What [`Output::WakeIn`] asked for.
     TimePassed,
+    /// This one is in the store, and the daemon does not know it any more. It takes another answer again.
+    Recalled(Box<Over>),
     /// The question of the last [`Output::Save`] is kept.
     Saved,
     /// It is not known to be kept.
@@ -552,6 +554,16 @@ impl Questions {
         !self.keeper.is_unsaved(id)
     }
 
+    /// The question `id` while it is open.
+    pub fn open_one(&self, id: &QuestionId) -> Option<&OpenQuestion> {
+        self.open().find(|it| it.question.id == *id)
+    }
+
+    /// The question `id` when it is one of the last that are over.
+    pub fn over_one(&self, id: &QuestionId) -> Option<&Over> {
+        self.over.by_id.get(id)
+    }
+
     /// Whether `id` is open, or one of the last that are over.
     pub fn knows(&self, id: &QuestionId) -> bool {
         self.over.by_id.contains_key(id) || self.open().any(|it| it.question.id == *id)
@@ -579,6 +591,7 @@ impl Questions {
         let mut out = Vec::new();
         match input {
             Input::Loaded(kept) => self.load(kept, now, &mut out),
+            Input::Recalled(over) => self.recall(*over, now),
             Input::Ask(ask) => {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
@@ -794,6 +807,16 @@ impl Questions {
             self.over.keep(over, self.config.over_known, |_| false);
         }
         self.look(now, out);
+    }
+
+    fn recall(&mut self, over: Over, now: Now) {
+        // What is known here may be newer than what was read.
+        if self.knows(&over.question.id) {
+            return;
+        }
+        // One that waits since before the daemon started goes out now.
+        self.telling.begin(&over, now.awake);
+        self.knows_from_now_on(over);
     }
 
     fn came_of_a_save(&self, changed: Changed, out: &mut Vec<Output>) {
@@ -1331,6 +1354,10 @@ impl Questions {
         };
         out.push(Output::Left(Box::new(over.clone())));
         self.keeper.save(id);
+        self.knows_from_now_on(over);
+    }
+
+    fn knows_from_now_on(&mut self, over: Over) {
         let (keeper, telling) = (&self.keeper, &self.telling);
         let is_needed = |id: &QuestionId| keeper.is_unsaved(id) || telling.is_of(id);
         self.over.keep(over, self.config.over_known, is_needed);
@@ -2060,6 +2087,23 @@ mod tests {
             let out = questions.handle(Input::TimePassed, at(20));
             assert_eq!(letter(&out).is_some(), goes_out);
         }
+    }
+
+    #[test]
+    fn a_question_that_is_recalled_takes_another_answer_and_one_that_is_known_stays() {
+        let first = answered_in_a_dialog().over_one(&id('a')).unwrap().clone();
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(Input::Recalled(Box::new(first.clone())), at(9));
+        let out = questions.handle(instead(1, 1), at(10));
+        let Replied::Answered(Ok(Answered::Changed(changed))) = replied(&out) else {
+            panic!("{out:?}")
+        };
+        assert_eq!(changed.changes.len(), 1);
+        assert!(goes_out(&mut questions, 11).contains("red"));
+
+        questions.handle(Input::Recalled(Box::new(first)), at(12));
+        let known = questions.over_one(&id('a')).unwrap();
+        assert_eq!(known.changes.len(), 1, "what was read is older");
     }
 
     #[test]

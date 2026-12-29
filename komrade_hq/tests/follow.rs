@@ -30,7 +30,9 @@ use komrade_hq_shell::{
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{AskedBy, ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
-use komrade_questions_api::{LogPage, QuestionsOperation, ReadLog};
+use komrade_questions_api::{
+    LogPage, QuestionsOperation, ReadLog, ReadQuestion, ReadQuestionError,
+};
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, OpenQuestion, OpenQuestions, PartGiven,
     Question, Questions, QuestionsChange,
@@ -1739,6 +1741,9 @@ impl FeatureServer for AgentsAsk {
             QuestionsOperation::Answer(answer) => answer,
             QuestionsOperation::ReadLog(_) => {
                 return Reply::of::<ReadLog>(Ok(LogPage::default()));
+            }
+            QuestionsOperation::ReadQuestion(ReadQuestion { id }) => {
+                return Reply::of::<ReadQuestion>(Err(ReadQuestionError::NoSuchQuestion { id }));
             }
             operation => panic!("the app asks nothing else of the questions: {operation:?}"),
         };

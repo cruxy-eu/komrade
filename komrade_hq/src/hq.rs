@@ -310,6 +310,8 @@ pub enum Effect {
     FollowQuestions,
     /// Read this of the decision log. What comes of it comes back as [`QuestionsInput::LogRead`], always.
     ReadLog(ReadLog),
+    /// Ask whether this question of an agent is over. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
+    LookUp(komrade_kernel::QuestionId),
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
     /// answer may come again, and has to count once.
     Answer {
@@ -725,6 +727,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::LogAsked(read)) => {
             vec![Routed::Task(Effect::ReadLog(read))]
+        }
+        Event::Questions(QuestionsEvent::LooksUp { question }) => {
+            vec![Routed::Task(Effect::LookUp(question))]
         }
         Event::Questions(QuestionsEvent::FieldEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
@@ -2274,6 +2279,14 @@ pub mod fixtures {
                     let said = self.questions.reads(&read, now);
                     let read = QuestionsInput::LogRead { read, said };
                     Some(Input::Questions(read))
+                }
+                // The daemon that is made up is always heard, so nothing ended while it was not.
+                Effect::LookUp(question) => {
+                    let said = komrade_hq_questions::LookedUp::IsNotOver;
+                    Some(Input::Questions(QuestionsInput::LookedUp {
+                        question,
+                        said,
+                    }))
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,
