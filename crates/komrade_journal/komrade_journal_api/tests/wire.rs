@@ -176,13 +176,13 @@ fn a_question_to_a_forge() {
         (
             asked(
                 ForgeQuestion::PullRequests,
-                AskedBecause::SomebodyLooks,
+                AskedBecause::BeganToWork,
                 AskOutcome::Answered {
                     points: Some(points),
                 },
             ),
             json!({ "about": "pull-requests" }),
-            "somebody-looks",
+            "began-to-work",
             json!({
                 "is": "answered",
                 "points": { "cost": 1, "remaining": 4942, "limit": 5000, "resets_at": LATER },
@@ -207,6 +207,16 @@ fn a_question_to_a_forge() {
             json!({ "about": "number", "number": 1234, "repositories": 3 }),
             "somebody-waits",
             json!({ "is": "must-wait", "until": LATER }),
+        ),
+        (
+            asked(
+                ForgeQuestion::Merges { branches: 1 },
+                AskedBecause::BranchesJoined,
+                AskOutcome::NotSignedIn,
+            ),
+            json!({ "about": "merges", "branches": 1 }),
+            "branches-joined",
+            json!({ "is": "not-signed-in" }),
         ),
         (
             asked(

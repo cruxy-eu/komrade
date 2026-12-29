@@ -61,7 +61,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 | Kind | Class | Its fields | Stated by |
 |---|---|---|---|
-| `forge-asked` | traffic | The host, the question, why (someone looks, or I asked now), the outcome, how long, the cost, the budget left, its limit and when it resets | `komrade_review_github`, later the Forgejo adapter |
+| `forge-asked` | traffic | The host, the question, why (review began to work, was told to ask now, has new branches, or somebody waits), the outcome, how long, the cost, the budget left, its limit and when it resets | `komrade_review_github`, later the Forgejo adapter |
 | `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
 | `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
 | `pull-request-changed` | fact | The pull request, and what changed: opened, merged, closed, its checks | `komrade_review` |
@@ -85,6 +85,8 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 - **A kind that a reader does not know reads as unknown.**
   An older HQ shows such an entry by its number, its time, its actor and its subject, and skips its fields.
+- **What is left of a budget can go up from one entry to the next.**
+  GitHub counts one login in several windows at once, each with its own reset, and an entry says what is left in the one that its question was counted in.
 - **Not every status is an entry.**
   A session goes from working to working at every tool call; only a change that someone would look for, such as a session that went blocked or done, is kept.
 - **The text of a message is never an entry.**

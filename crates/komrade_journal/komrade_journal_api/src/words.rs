@@ -187,7 +187,7 @@ where
         AskOutcome::Answered {
             points: Some(points),
         } => format!(
-            "{} {}, {took_ms} ms, {} of {} left until {}",
+            "{} {}, {took_ms} ms, {} of {} left in the window that ends at {}",
             points.cost,
             if points.cost == 1 { "point" } else { "points" },
             points.remaining,
@@ -208,9 +208,10 @@ where
 
 fn reason(because: AskedBecause) -> &'static str {
     match because {
-        AskedBecause::SomebodyLooks => "somebody looks",
+        AskedBecause::BeganToWork => "review began to work",
         AskedBecause::PullRequestOpened => "somebody looks at a pull request",
-        AskedBecause::ToldToAsk => "a refresh",
+        AskedBecause::ToldToAsk => "review was told to ask now",
+        AskedBecause::BranchesJoined => "there are new branches",
         AskedBecause::SomebodyWaits => "somebody waits for it",
         AskedBecause::Unknown => "for a reason that this komrade does not know",
     }
@@ -419,22 +420,28 @@ mod tests {
 
     #[test]
     fn a_question_to_a_forge_says_what_was_asked_what_it_cost_and_why() {
-        use AskedBecause::{PullRequestOpened, SomebodyLooks, SomebodyWaits, ToldToAsk};
+        use AskedBecause::{
+            BeganToWork, BranchesJoined, PullRequestOpened, SomebodyWaits, ToldToAsk,
+        };
         let widgets = || "github.com/acme/widgets".parse().unwrap();
         for (line, expected) in [
             (
                 asking(ForgeQuestion::PullRequests, ToldToAsk, cost(1)),
                 "asked github.com for the open pull requests that concern me: \
-                 1 point, 412 ms, 4943 of 5000 left until 14:51 (a refresh)",
+                 1 point, 412 ms, 4943 of 5000 left in the window that ends at 14:51 (review was told to ask now)",
+            ),
+            (
+                asking(ForgeQuestion::Merges { branches: 23 }, BeganToWork, cost(2)),
+                "asked github.com what was merged from 23 branches: \
+                 2 points, 412 ms, 4943 of 5000 left in the window that ends at 14:51 (review began to work)",
             ),
             (
                 asking(
-                    ForgeQuestion::Merges { branches: 23 },
-                    SomebodyLooks,
-                    cost(2),
+                    ForgeQuestion::Merges { branches: 2 },
+                    BranchesJoined,
+                    AskOutcome::NotSignedIn,
                 ),
-                "asked github.com what was merged from 23 branches: \
-                 2 points, 412 ms, 4943 of 5000 left until 14:51 (somebody looks)",
+                "asked github.com what was merged from 2 branches: not signed in (there are new branches)",
             ),
             (
                 asking(

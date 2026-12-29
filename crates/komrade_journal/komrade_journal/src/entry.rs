@@ -154,12 +154,14 @@ pub enum ForgeQuestion {
 /// Why a forge was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskedBecause {
-    /// Somebody began to look at what review shows.
-    SomebodyLooks,
+    /// The feed was told to work after a rest: somebody began to look, or the daemon keeps review current by itself.
+    BeganToWork,
     /// Somebody opened a pull request to look at it.
     PullRequestOpened,
-    /// Somebody, or the daemon, asked for a refresh.
+    /// The feed was told to ask now: a refresh, the daemon's own round, or somebody who began to look while it worked.
     ToldToAsk,
+    /// Checkouts have branches that the forge was not asked about yet.
+    BranchesJoined,
     /// Somebody waits for this answer.
     SomebodyWaits,
 }
@@ -178,7 +180,9 @@ pub enum AskOutcome {
     Unreachable,
 }
 
-/// What a question cost, and what is left of the budget.
+/// What a question cost, and what is left of the budget that the forge counted it in.
+///
+/// A forge may count me in several at once, so more can be left after a later question than after an earlier one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Points {
     pub cost: u32,

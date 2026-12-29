@@ -130,9 +130,10 @@ fn question(question: &core::ForgeQuestion) -> api::ForgeQuestion {
 
 fn reason(because: core::AskedBecause) -> api::AskedBecause {
     match because {
-        core::AskedBecause::SomebodyLooks => api::AskedBecause::SomebodyLooks,
+        core::AskedBecause::BeganToWork => api::AskedBecause::BeganToWork,
         core::AskedBecause::PullRequestOpened => api::AskedBecause::PullRequestOpened,
         core::AskedBecause::ToldToAsk => api::AskedBecause::ToldToAsk,
+        core::AskedBecause::BranchesJoined => api::AskedBecause::BranchesJoined,
         core::AskedBecause::SomebodyWaits => api::AskedBecause::SomebodyWaits,
     }
 }
@@ -247,14 +248,18 @@ mod tests {
         }
         for (said, expected) in [
             (
-                core::AskedBecause::SomebodyLooks,
-                api::AskedBecause::SomebodyLooks,
+                core::AskedBecause::BeganToWork,
+                api::AskedBecause::BeganToWork,
             ),
             (
                 core::AskedBecause::PullRequestOpened,
                 api::AskedBecause::PullRequestOpened,
             ),
             (core::AskedBecause::ToldToAsk, api::AskedBecause::ToldToAsk),
+            (
+                core::AskedBecause::BranchesJoined,
+                api::AskedBecause::BranchesJoined,
+            ),
             (
                 core::AskedBecause::SomebodyWaits,
                 api::AskedBecause::SomebodyWaits,
