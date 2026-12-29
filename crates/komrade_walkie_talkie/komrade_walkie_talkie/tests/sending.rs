@@ -3,13 +3,12 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, checking, choosing, message_id, note, numbers, replying,
-    request_id, safehouse_id, workspace,
+    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, request_id,
+    safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, AddressesError, BareKind, Body, FindAddressError, Kind, KnownWorkspaces, MailConfig,
-    MailStore, Reaches, Reference, Says, SendError, SendMessage, Sent, Stands, WalkieTalkieEvent,
-    Wanted, Writer,
+    Actor, AddressesError, Body, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
+    Reaches, Reference, SendError, SendMessage, Sent, Stands, WalkieTalkieEvent, Wanted, Writer,
 };
 
 #[tokio::test]
@@ -27,7 +26,6 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
             safehouse: safehouse_id(1),
             to: API.parse().unwrap(),
             reaches: Reaches::Session(API.parse().unwrap()),
-            closes: None,
         })
     );
     let kept = mail.store.message(&message_id(1)).await.unwrap().unwrap();
@@ -48,8 +46,8 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
     assert_eq!(
         kinds,
         [
-            ("sent", Some(BareKind::Note)),
-            ("arrived", Some(BareKind::Note)),
+            ("sent", Some(Kind::Note)),
+            ("arrived", Some(Kind::Note)),
             ("handed over", None)
         ]
     );
@@ -99,9 +97,6 @@ async fn the_short_forms_of_a_session_start_from_its_own_workspace() {
 async fn a_request_that_comes_again_sends_nothing_and_gets_the_first_answer() {
     let mut mail = Mail::new();
     let message = SendMessage {
-        says: Says::Question {
-            asks: Box::new(choosing(["yes", "no"])),
-        },
         body: Body::new("Now?").unwrap(),
         ..note("1", "claude@api", "Do we stack?")
     };
@@ -132,9 +127,7 @@ async fn a_request_that_comes_again_sends_nothing_and_gets_the_first_answer() {
             ..message.clone()
         },
         SendMessage {
-            says: Says::Question {
-                asks: Box::default(),
-            },
+            kind: Kind::Escalation,
             ..message.clone()
         },
         SendMessage {
@@ -308,13 +301,13 @@ async fn a_message_goes_on_in_a_safehouse_that_its_sender_is_in() {
     let read = mail
         .read(Actor::Me, Reference::Safehouse(safehouse_id(1)))
         .await;
-    let answers: Vec<_> = read
+    let follows: Vec<_> = read
         .unwrap()
         .messages
         .into_iter()
-        .map(|it| it.in_reply_to.map(|id| id.number().get()))
+        .map(|it| it.follows.map(|it| it.message().number().get()))
         .collect();
-    assert_eq!(answers, [None, Some(1), Some(2), Some(3)]);
+    assert_eq!(follows, [None, Some(1), Some(2), Some(3)]);
 
     let outside = mail
         .send(agent("claude@gadgets/login"), within("5", API))
@@ -405,7 +398,7 @@ async fn a_message_that_is_not_kept_is_sent_with_the_same_request() {
 fn small() -> MailConfig {
     MailConfig {
         messages_in_a_safehouse: 2,
-        entries_in_a_mailbox: 3,
+        unread_in_a_mailbox: 3,
         sends: 2,
         ..MailConfig::default()
     }
@@ -463,22 +456,13 @@ async fn a_clock_that_is_set_back_holds_no_session() {
 #[tokio::test]
 async fn my_mailbox_is_never_full() {
     let mut mail = Mail::with(small());
-    let question = |request: &str| SendMessage {
-        says: Says::Question {
-            asks: Box::default(),
-        },
-        ..note(request, "tom", "What now?")
-    };
-
-    // They were read, and nothing answers them.
     for request in ["1", "2", "3", "4"] {
-        let sent = mail.send(agent(API), question(request)).await;
+        let sent = mail.send(agent(API), note(request, "tom", "One")).await;
         assert!(sent.is_ok(), "{sent:?}");
-        mail.check(Actor::Me, checking(request)).await.unwrap();
         mail.wait(10);
     }
 
-    assert_eq!(mail.mine().await.unwrap().waits.len(), 4);
+    assert_eq!(mail.mine().await.unwrap().unread, 4);
 }
 
 #[tokio::test]
@@ -529,40 +513,37 @@ async fn a_safehouse_that_is_full_takes_no_more_of_an_agent() {
 }
 
 #[tokio::test]
-async fn a_full_mailbox_first_lets_go_of_questions_that_nobody_asks_any_more() {
+async fn a_full_mailbox_takes_no_more_of_an_agent_until_something_is_read() {
     let mut mail = Mail::with(small());
-    let question = |request: &str| SendMessage {
-        says: Says::Question {
-            asks: Box::default(),
-        },
-        ..note(request, MAIN, "What now?")
-    };
-    mail.send(agent("writer@kp/0.20/docs"), question("1"))
-        .await
-        .unwrap();
-    mail.send(agent(API), question("1")).await.unwrap();
+    for request in ["1", "2", "3"] {
+        mail.send(Actor::Me, note(request, MAIN, "Hello"))
+            .await
+            .unwrap();
+    }
+
+    let refused = mail.send(agent(API), note("1", MAIN, "Four")).await;
     mail.check(agent(MAIN), checking("a")).await.unwrap();
-    mail.send(Actor::Me, note("1", MAIN, "Three"))
-        .await
-        .unwrap();
-    let full = SendError::MailboxFull {
-        address: MAIN.parse().unwrap(),
-        most: 3,
+    let after = mail.send(agent(API), note("1", MAIN, "Four")).await;
+
+    let address = MAIN.parse().unwrap();
+    assert_eq!(refused, Err(SendError::MailboxFull { address, most: 3 }));
+    assert!(after.is_ok(), "{after:?}");
+}
+
+/// Nobody would see it: what needs me is a question.
+#[tokio::test]
+async fn an_escalation_goes_to_another_agent_and_never_to_me() {
+    let mut mail = Mail::new();
+    let escalation = |request: &str, to: &str| SendMessage {
+        kind: Kind::Escalation,
+        ..note(request, to, "The disk is full")
     };
 
-    let refused = mail.send(agent(API), note("2", MAIN, "Four")).await;
-    assert_eq!(refused, Err(full.clone()));
+    let to_me = mail.send(agent(API), escalation("1", "tom")).await;
+    let to_an_agent = mail.send(agent(API), escalation("2", MAIN)).await;
+    let note_to_me = mail.send(agent(API), note("3", "tom", "It is done")).await;
 
-    let kp = &mut mail.addresses.as_mut().unwrap().projects[0];
-    let komrade_walkie_talkie::KnownWorkspaces::Read(workspaces) = &mut kp.workspaces else {
-        panic!("it was read");
-    };
-    let archived = komrade_walkie_talkie::Stands::Ended(komrade_walkie_talkie::Ended::Archived);
-    let docs = "kp/0.20/docs".parse().unwrap();
-    let docs = workspaces.iter_mut().find(|it| it.address == docs);
-    docs.unwrap().stands = archived;
-    assert!(mail.send(agent(API), note("2", MAIN, "Four")).await.is_ok());
-
-    let refused = mail.send(agent(REVIEWER), note("1", MAIN, "Five")).await;
-    assert_eq!(refused, Err(full));
+    assert_eq!(to_me, Err(SendError::EscalationToMe));
+    assert!(to_an_agent.is_ok());
+    assert!(note_to_me.is_ok());
 }

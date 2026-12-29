@@ -7,7 +7,7 @@
 //!
 //! The live state is my own mailbox, which no session may follow. While somebody follows it, the task works it out again
 //! after each request that changed something of it, and when the daemon says that [addresses](WalkieTalkieServer::addresses_changed)
-//! are others: nobody waits any more in a workspace that ended.
+//! are others: I may be called something else.
 //!
 //! The subject `messages` says where the newest message of a scope is, to me alone. The task publishes that once a message
 //! was kept, under a revision that is its position.
@@ -211,8 +211,8 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         (server, WalkieTalkieEvents { events })
     }
 
-    /// A workspace came or went, or a project, or a session has another address: who waits for me may be others, and who
-    /// reads the mail of a workspace.
+    /// A workspace came or went, or a project, or a session has another address: who
+    /// reads the mail of a workspace may be another one.
     pub fn addresses_changed(&self) {
         // The task is gone when it failed, and then nobody waits.
         let _ = self.messages.send(Message::AddressesChanged);
@@ -693,18 +693,9 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend {
-            to,
-            asked,
-            within,
-            reader,
-        } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend { to, within, reader } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
-            asked: match asked {
-                Some(asked) => Some(store.mailbox(&asked).await?),
-                None => None,
-            },
             within: match within {
                 Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,

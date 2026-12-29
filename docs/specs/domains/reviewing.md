@@ -350,7 +350,7 @@ The comments of the draft that have no stamp go along.
 
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
-- *Assumed*: **it is a [question](walkie-talkie.md#types)**, so it waits until the agent [replies once](#what-an-agent-does-with-stamps), when it is through.
+- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent to [reply once](#what-an-agent-does-with-stamps), when it is through.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
@@ -409,7 +409,7 @@ I see that in the code, so a stamp has no answer of its own.
 - *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and resolves the stamp.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
-- *Assumed*: **all of that is one text**, the reply that closes the question.
+- *Assumed*: **all of that is one text**, the reply to that message.
   When there is nothing to say, it says that it is through.
 - *Assumed*: **it resolves with a command**, `komrade stamp resolve`, which the message gives whole.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
@@ -513,6 +513,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 9 | Who read a question that was read and has no answer yet. |
 | 10 | [The journal](journal.md#retention): each entry, and what tells this journal from every other one. |
 | 11 | [The questions](questions.md#what-is-kept), open and over. |
+| 12 | Mail without questions and answers. The mail of version 11 is let go, as before, and the journal calls what was sent a note where it was a question, its answer or what closed it. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.

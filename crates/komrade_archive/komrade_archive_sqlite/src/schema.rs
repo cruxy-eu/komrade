@@ -105,6 +105,23 @@ pub(crate) const STEPS: &[Step] = &[
             "CREATE INDEX questions_by_end ON questions (over_at, id)",
         ],
     },
+    Step {
+        version: 12,
+        // A message is a note or an escalation now, and a mailbox has what nobody read alone. The mail of before had
+        // questions, with what they were asked and who had to answer: it is let go, as in version 8. The journal still
+        // says that each was sent.
+        statements: &[
+            "DELETE FROM mail_messages",
+            "DELETE FROM mailboxes",
+            r#"UPDATE journal_entries SET entry = replace(replace(replace(replace(
+                entry,
+                '"of":"question"', '"of":"note"'),
+                '"of":"answer"', '"of":"note"'),
+                '"of":"taken-back"', '"of":"note"'),
+                '"of":"went-on"', '"of":"note"')
+                WHERE entry LIKE '%"message-sent":%'"#,
+        ],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

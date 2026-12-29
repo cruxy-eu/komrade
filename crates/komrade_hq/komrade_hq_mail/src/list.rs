@@ -12,7 +12,6 @@ use crate::view::{Empty, FilterView, ListView, Older, RowView, Shown};
 /// questions alone: they leave the mail for a place of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
-    /// What is unread, and what waits for me though I read it.
     Unread,
     All,
 }
@@ -21,59 +20,38 @@ impl Filter {
     pub const ALL: [Self; 2] = [Self::Unread, Self::All];
 }
 
-/// What is left for me in a safehouse.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Left {
-    unread: usize,
-    waits: bool,
-}
-
-impl Left {
-    fn is_something(self) -> bool {
-        self.unread > 0 || self.waits
-    }
-
-    /// As my mailbox has it, which has every safehouse with something left in it. The list of a workspace is as of its last
-    /// message, and I may have read some since.
-    fn in_mine(mine: &MyMail, id: &SafehouseId) -> Self {
-        let listed = mine.safehouses.iter().find(|it| it.id == *id);
-        Self {
-            unread: listed.map_or(0, |it| it.unread),
-            waits: mine.waits.iter().any(|it| it.safehouse == *id),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
     safehouse: ListedSafehouse,
-    left: Left,
+    unread: usize,
 }
 
 impl Row {
+    /// What is unread is as my mailbox has it, which has every safehouse with something unread. The list of a workspace is as
+    /// of its last message, and I may have read some since.
     fn new(safehouse: &ListedSafehouse, mine: Option<&MyMail>) -> Self {
-        let left = mine.map_or_else(
-            || Left {
-                unread: safehouse.unread,
-                waits: safehouse.open_question.is_some(),
-            },
-            |mine| Left::in_mine(mine, &safehouse.id),
-        );
+        let unread = match mine {
+            Some(mine) => {
+                let listed = mine.safehouses.iter().find(|it| it.id == safehouse.id);
+                listed.map_or(0, |it| it.unread)
+            }
+            None => safehouse.unread,
+        };
         Self {
             safehouse: safehouse.clone(),
-            left,
+            unread,
         }
     }
 
-    /// Whether somebody of what the list is about is in it. What waits for me is, wherever it is from.
+    /// Whether somebody of what the list is about is in it.
     fn is_within(&self, within: &Within) -> bool {
         let mut with = self.safehouse.with.iter();
-        *within == Within::Everything || self.left.waits || with.any(|it| within.has(it.project()))
+        *within == Within::Everything || with.any(|it| within.has(it.project()))
     }
 
     fn passes(&self, filter: Filter) -> bool {
         match filter {
-            Filter::Unread => self.left.is_something(),
+            Filter::Unread => self.unread > 0,
             Filter::All => true,
         }
     }
@@ -107,17 +85,17 @@ enum Chosen {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Selected {
-    /// As it was last listed. It stays in the list though nothing is left in it any more, until I select another one.
+    /// As it was last listed. It stays in the list though I read all of it, until I select another one.
     row: Row,
-    /// Whether something was left in it since I selected it, by which it keeps its place.
-    had_something_left: bool,
+    /// Whether something in it was unread since I selected it, by which it keeps its place.
+    had_unread: bool,
     chosen: Chosen,
 }
 
 impl Selected {
     fn new(row: Row, chosen: Chosen) -> Self {
         Self {
-            had_something_left: row.left.is_something(),
+            had_unread: row.unread > 0,
             row,
             chosen,
         }
@@ -132,13 +110,13 @@ impl Selected {
     }
 
     pub(crate) fn unread(&self) -> usize {
-        self.row.left.unread
+        self.row.unread
     }
 
     /// How many messages in it I read by looking at them: none before I chose it.
     pub(crate) fn unread_that_i_look_at(&self) -> usize {
         match self.chosen {
-            Chosen::ByMe => self.row.left.unread,
+            Chosen::ByMe => self.row.unread,
             Chosen::Passing { .. } | Chosen::ByItself => 0,
         }
     }
@@ -198,13 +176,13 @@ impl List {
                     self.rows.push(selected.row.clone());
                 }
             }
-            selected.had_something_left |= selected.row.left.is_something();
+            selected.had_unread |= selected.row.unread > 0;
         }
-        let keeps_its_place = self.selected.as_ref().filter(|it| it.had_something_left);
+        let keeps_its_place = self.selected.as_ref().filter(|it| it.had_unread);
         let keeps_its_place = keeps_its_place.map(|it| it.id().clone());
         self.rows.sort_by_cached_key(|row| {
             let id = &row.safehouse.id;
-            let is_first = row.left.is_something() || keeps_its_place.as_ref() == Some(id);
+            let is_first = row.unread > 0 || keeps_its_place.as_ref() == Some(id);
             Reverse((is_first, row.safehouse.last_at, id.clone()))
         });
         self.select_something();
@@ -238,7 +216,7 @@ impl List {
     }
 
     pub(crate) fn show(&mut self, filter: Filter) {
-        // The one that I am at may have nothing left in it since I went there, and stays all the same.
+        // The one that I am at may have nothing unread since I went there, and stays all the same.
         if filter != self.filter {
             self.filter = filter;
             self.keep_the_selected_if(|row| row.passes(filter));
@@ -350,13 +328,12 @@ impl List {
         let selected = self.selected.as_ref().map(Selected::id);
         let rows: Vec<_> = self
             .drawn()
-            .map(|Row { safehouse, left }| RowView {
+            .map(|Row { safehouse, unread }| RowView {
                 id: safehouse.id.clone(),
                 subject: safehouse.subject.clone(),
                 opened_by: safehouse.opened_by.clone(),
                 with: safehouse.with.clone(),
-                unread: left.unread,
-                waits: left.waits,
+                unread: *unread,
                 last_at: safehouse.last_at,
                 last: safehouse.last.clone(),
                 is_selected: Some(&safehouse.id) == selected,

@@ -43,8 +43,6 @@ pub(super) enum Lacking {
     WhatAnswersLeadTo { answers: Vec<usize> },
     /// Which answer the asker would take, or why they recommend none.
     Advice,
-    /// Something that a later daemon asks for.
-    Unknown,
 }
 
 /// Why what was typed is no question.
@@ -252,7 +250,6 @@ pub(super) fn goes_back(lacks: &[Lacking]) -> String {
             Lacking::Advice => "- what you would do: `--recommend '<answer>: <why>'`, or \
                             `--no-recommendation '<why>'`"
                 .to_owned(),
-            Lacking::Unknown => "- something that this komrade does not know of".to_owned(),
         }
     }));
     lines.push("Say it and ask again".to_owned());

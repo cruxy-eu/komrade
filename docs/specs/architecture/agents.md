@@ -344,7 +344,7 @@ Two more things are not from a hook:
   Switching to its tmux session by tmux alone is not seen.
   This is what lets the [roll-up of a workspace](../domains/sessions.md#status) say Done: a session is done, and I have not looked at it.
 - **Waiting by mail is not blocked.**
-  While a session waits in `komrade radio ask` for another agent, nothing is asked of me, and it is working.
+  While a session waits in `komrade radio send --wait` for another agent, nothing is asked of me, and it is working.
 
 - **A status is live state, and is never kept.**
   The machine holds it in memory, and `sessions` states it in its live state, which the hub follows.
@@ -480,7 +480,7 @@ sequenceDiagram
   A->>H: PostToolBatch
   H->>D: event
   D->>W: mail for this session?
-  W-->>D: message 813 from yuri, an answer
+  W-->>D: message 813 from yuri, a reply
   D-->>H: the message, as text for the model
   H-->>A: additionalContext
   H->>D: 813 is printed
@@ -493,9 +493,9 @@ sequenceDiagram
 ## How mail leaves an agent
 
 - **`komrade radio send` from its shell.**
-  The skill `mail` teaches it: `komrade radio ask --to yuri "Which Kafka version does gmq pin?"`.
+  The skill `mail` teaches it: `komrade radio send --to yuri --subject "Which Kafka version does gmq pin?"`.
   The CLI finds the address and the token in its environment, so the message is from the session.
-  `komrade radio reply`, `komrade radio ask` and `komrade radio check` work the same way.
+  `komrade radio reply` and `komrade radio check` work the same way.
 - **Proposed: the agent's own send-message tool, caught by a hook.**
   Claude Code has its own messaging between sessions on one machine, the tool `SendMessage`.
   To reach another machine it needs its Remote Control, which komrade makes unnecessary: see [what the Walkie Talkie is for](../domains/walkie-talkie.md#what-it-is-for).
@@ -511,7 +511,7 @@ They teach any agent komrade's CLI, in the agent's own terms, and an agent loads
 
 | Skill | Teaches | Built |
 |---|---|---|
-| `mail` | Mail with other agents and with me: `komrade radio check` and what each type of message asks of the agent, `send`, `reply`, `ask` and waiting for the answer. | Yes |
+| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. | Yes |
 | `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me), with `komrade ask` or in a dialog, that I can decide in seconds, when to ask none, and where to ask. | Yes |
 | `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
 | For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |

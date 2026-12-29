@@ -1,6 +1,5 @@
 //! What the window shows of the mail, as plain values. A moment is written by the window, which knows the zone.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use komrade_hq_replies::Draft;
@@ -22,8 +21,6 @@ pub enum Shown {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MailView {
-    /// What I am called, once the daemon said it.
-    pub me: Option<Address>,
     /// Missing while no mail is in sight.
     pub list: Option<ListView>,
     /// The selected safehouse of that list.
@@ -44,39 +41,13 @@ pub struct ReplyView {
     pub message: MessageId,
     /// Who wrote the message.
     pub to: Address,
-    pub is: ReplyIs,
     pub draft: Draft,
     pub is_at: ReplyAt,
-}
-
-/// What something that I send to a message is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReplyIs {
-    /// The answer to a question that waits for me, whose options I can choose from, or to an escalation to me that nobody
-    /// answered.
-    Answer,
-    /// It may answer a question or an escalation, and close it: one that is not to me, or a question that my mailbox does not
-    /// know yet. Whether that is open is not known.
-    MayAnswer,
-    /// A reply to a question to me that does not wait any more.
-    After(Over),
-    Reply,
-}
-
-/// Why a question to me does not wait any more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Over {
-    /// An answer to it is among the messages.
-    Answered,
-    /// It is not said why. Whoever asked may be gone.
-    WaitsNoMore,
 }
 
 /// Whether the keys are for a reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyAt {
-    /// They choose an option of it, and send it.
-    Options,
     /// They write in its field.
     Field,
     Elsewhere,
@@ -120,7 +91,6 @@ pub enum Empty {
     /// The daemon said nothing yet.
     NotRead,
     NoMail,
-    /// Nothing is unread, and nothing waits for me.
     NothingUnread,
     /// The search finds none.
     NotFound,
@@ -135,8 +105,6 @@ pub struct RowView {
     pub with: Vec<Address>,
     /// How many messages to me I did not read.
     pub unread: usize,
-    /// Whether a message in it waits for me.
-    pub waits: bool,
     pub last_at: Timestamp,
     pub last: Option<LastMessage>,
     pub is_selected: bool,
@@ -158,22 +126,16 @@ pub struct OpenView {
     /// Where they went on to since: the place of the first of those that came while I was at the end. That one is at the
     /// top, or the last one at the bottom when they fit. It is another place each time that they do.
     pub goes_on_at: Option<usize>,
-    /// Those of them that wait for me, the oldest first.
-    pub waits: Vec<MessageId>,
-    /// Those of them that waited for me at some time since the safehouse was opened, which keep their box.
-    pub waited: BTreeSet<MessageId>,
-    /// The questions to me among them that do not wait any more, and why.
-    pub over: Vec<(MessageId, Over)>,
     /// The message that a key asked for, which comes on the screen whole each time that this is another value.
     pub brings: Option<Brings>,
     /// What those who take part are called.
     pub names: Names,
-    /// What I can send to some of them: to each question that waits for me, and where I began something.
+    /// What I can send to some of them: where I began something.
     pub replies: Vec<ReplyView>,
     /// The reply that the field under the messages is for: the one that I am at, also while its message is on its way again,
     /// or else the one that I would go to with the key. Missing when there is no message to go to by itself.
     pub field: Option<ReplyView>,
-    /// The message of that reply, when it is marked: I am at it, or it is one of several that wait for me.
+    /// The message of that reply while I am at it.
     pub marked: Option<MessageId>,
     pub contact: Contact,
     /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.

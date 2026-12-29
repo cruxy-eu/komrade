@@ -4,7 +4,7 @@ mod common;
 
 use common::{API, MAIN, Mail, agent, message_id, note, replying, safehouse_id};
 use komrade_walkie_talkie::{
-    Actor, Holder, MailStoreError, MarkError, MarkRead, Says, SendError, SendMessage, Sought, Then,
+    Actor, Holder, MailStoreError, MarkError, MarkRead, SendError, SendMessage, Sought, Then,
     WalkieTalkieEvent,
 };
 
@@ -95,37 +95,6 @@ async fn marking_twice_is_the_same_as_once() {
 }
 
 #[tokio::test]
-async fn a_question_that_i_read_waits_for_my_answer_and_an_escalation_does_not() {
-    let mut mail = Mail::new();
-    for (request, says) in [
-        (
-            "1",
-            Says::Question {
-                asks: Box::default(),
-            },
-        ),
-        ("2", Says::Escalation),
-    ] {
-        let message = SendMessage {
-            says,
-            ..note(request, "tom", "Which base?")
-        };
-        mail.send(agent(API), message).await.unwrap();
-    }
-
-    mail.mark(Actor::Me, up_to(1, 1)).await.unwrap();
-    mail.mark(Actor::Me, up_to(2, 2)).await.unwrap();
-
-    let mine = mail.mine().await.unwrap();
-    let waits: Vec<_> = mine.waits.iter().map(|it| it.message.id.clone()).collect();
-    assert_eq!((mine.unread, waits), (0, vec![message_id(1)]));
-    mail.reply(Actor::Me, replying("a", 1, "Main."))
-        .await
-        .unwrap();
-    assert_eq!(mail.mine().await.unwrap().waits, []);
-}
-
-#[tokio::test]
 async fn a_damaged_message_that_i_was_shown_is_read_too() {
     let mut mail = Mail::new();
     mail.send(agent(API), note("1", "tom", "One"))
@@ -136,25 +105,6 @@ async fn a_damaged_message_that_i_was_shown_is_read_too() {
     mail.mark(Actor::Me, up_to(1, 1)).await.unwrap();
 
     assert_eq!(mail.mine().await.unwrap().unread, 0);
-}
-
-#[tokio::test]
-async fn a_damaged_question_that_i_was_shown_is_read_and_still_waits() {
-    let mut mail = Mail::new();
-    let question = SendMessage {
-        says: Says::Question {
-            asks: Box::default(),
-        },
-        ..note("1", "tom", "Which base?")
-    };
-    mail.send(agent(API), question).await.unwrap();
-    mail.store.make_unreadable(message_id(1));
-
-    mail.mark(Actor::Me, up_to(1, 1)).await.unwrap();
-
-    let mine = mail.mine().await.unwrap();
-    assert_eq!((mine.unread, mine.waits), (0, vec![]));
-    assert!(mine.unreadable.contains(&safehouse_id(1)), "it is named");
 }
 
 #[tokio::test]
@@ -180,13 +130,9 @@ async fn a_position_after_the_last_message_marks_that_safehouse_alone_and_none_t
 #[tokio::test]
 async fn my_mail_is_another_one_also_when_a_save_only_seemed_to_fail() {
     let mut mail = Mail::new();
-    let question = SendMessage {
-        says: Says::Question {
-            asks: Box::default(),
-        },
-        ..note("1", "tom", "Which base?")
-    };
-    mail.send(agent(API), question).await.unwrap();
+    mail.send(agent(API), note("1", "tom", "Which base?"))
+        .await
+        .unwrap();
     mail.send(agent(API), note("2", "tom", "Two"))
         .await
         .unwrap();
@@ -220,7 +166,6 @@ async fn my_mail_is_another_one_also_when_a_save_only_seemed_to_fail() {
         "{answered:?}"
     );
     assert!(has_changed(&mail), "answered");
-    assert_eq!(mail.mine().await.unwrap().waits, []);
 }
 
 #[tokio::test]

@@ -1,11 +1,9 @@
-//! What I chose and wrote for a message, and that it is sent once.
-
-use std::collections::BTreeSet;
+//! What I wrote for a message, and that it is sent once.
 
 use chrono::TimeDelta;
 use komrade_hq_replies::{
-    ASKS_AGAIN_AFTER, Came, ChosenOption, Draft, Outcome, Replies, RepliesEvent, RepliesInput,
-    ReplyCommand, RequestNumber, Standing,
+    ASKS_AGAIN_AFTER, Came, Draft, Outcome, Replies, RepliesEvent, RepliesInput, ReplyCommand,
+    RequestNumber, Standing,
 };
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
@@ -17,34 +15,6 @@ fn at(seconds: i64) -> Timestamp {
 
 fn message(number: u64) -> MessageId {
     format!("msg-7f3a9c-{number}").parse().unwrap()
-}
-
-/// With the question 1, which waits for me.
-fn asked() -> Replies {
-    let mut replies = Replies::default();
-    replies.handle(waits(&[1]), at(0));
-    replies
-}
-
-fn waits(numbers: &[u64]) -> RepliesInput {
-    RepliesInput::Waits(
-        numbers
-            .iter()
-            .map(|it| message(*it))
-            .collect::<BTreeSet<_>>(),
-    )
-}
-
-fn option(says: &str) -> ChosenOption {
-    let says = MailText::new(says);
-    ChosenOption { number: 2, says }
-}
-
-fn choose(says: &str) -> RepliesInput {
-    RepliesInput::Command(ReplyCommand::Choose {
-        message: message(1),
-        option: Some(option(says)),
-    })
 }
 
 fn write(number: u64, words: &str) -> RepliesInput {
@@ -84,10 +54,6 @@ fn has_a_reply(events: &[RepliesEvent]) -> bool {
     events.any(|it| matches!(it, RepliesEvent::Reply { .. }))
 }
 
-fn sent(closes: Option<MessageId>) -> Outcome {
-    Outcome::Sent { closes }
-}
-
 fn why() -> String {
     "it is away".to_owned()
 }
@@ -97,14 +63,13 @@ fn answered(request: RequestNumber, outcome: Outcome) -> RepliesInput {
 }
 
 #[test]
-fn an_option_and_what_i_wrote_are_one_body_and_go_out_once() {
-    let mut replies = asked();
-    replies.handle(choose("The second way"), at(0));
-    replies.handle(write(1, "\nBut not yet.\n"), at(0));
+fn what_i_wrote_goes_out_once() {
+    let mut replies = Replies::default();
+    replies.handle(write(1, "\nNot yet.\n"), at(0));
 
     let events = replies.handle(send(1), at(0));
     let (request, body) = reply(&events);
-    assert_eq!(body, "The second way\n\nBut not yet.");
+    assert_eq!(body, "Not yet.");
     assert_eq!(draft(&replies).standing, Standing::Sending);
     assert_eq!(replies.handle(send(1), at(0)), []);
     assert_eq!(
@@ -113,7 +78,7 @@ fn an_option_and_what_i_wrote_are_one_body_and_go_out_once() {
         "it is closed"
     );
 
-    let events = replies.handle(answered(request, sent(Some(message(1)))), at(1));
+    let events = replies.handle(answered(request, Outcome::Sent), at(1));
     assert_eq!(replies.drafts().of(&message(1)), None);
     let came = Came::AsSent;
     let message = message(1);
@@ -122,7 +87,7 @@ fn an_option_and_what_i_wrote_are_one_body_and_go_out_once() {
 
 #[test]
 fn nothing_is_sent_when_i_have_nothing() {
-    let mut replies = asked();
+    let mut replies = Replies::default();
     assert_eq!(replies.handle(send(1), at(0)), []);
     replies.handle(write(1, " \n"), at(0));
     assert_eq!(replies.handle(send(1), at(0)), []);
@@ -136,7 +101,7 @@ fn what_was_not_sent_keeps_its_words_and_says_why_until_i_change_it() {
         Outcome::Refused { reason: why() },
         Outcome::NotAsked { reason: why() },
     ] {
-        let mut replies = asked();
+        let mut replies = Replies::default();
         replies.handle(write(1, "Yes"), at(0));
         let (first, _) = reply(&replies.handle(send(1), at(0)));
 
@@ -160,7 +125,7 @@ fn what_was_not_sent_keeps_its_words_and_says_why_until_i_change_it() {
 
 #[test]
 fn what_may_be_sent_goes_out_again_as_the_same_request_until_the_daemon_says() {
-    let mut replies = asked();
+    let mut replies = Replies::default();
     replies.handle(write(1, "Yes"), at(0));
     let first = reply(&replies.handle(send(1), at(0)));
     let not_known = Outcome::NotKnown { reason: why() };
@@ -182,7 +147,7 @@ fn what_may_be_sent_goes_out_again_as_the_same_request_until_the_daemon_says() {
 
     let heard = replies.handle(RepliesInput::DaemonHeard, at(13));
     assert_eq!(reply(&heard), first);
-    replies.handle(answered(first.0, sent(Some(message(1)))), at(14));
+    replies.handle(answered(first.0, Outcome::Sent), at(14));
     assert_eq!(replies.drafts().of(&message(1)), None);
     assert!(!has_a_reply(
         &replies.handle(RepliesInput::DaemonHeard, at(15))
@@ -190,42 +155,9 @@ fn what_may_be_sent_goes_out_again_as_the_same_request_until_the_daemon_says() {
 }
 
 #[test]
-fn an_option_goes_with_its_question_and_what_i_wrote_stays() {
-    let mut replies = asked();
-    replies.handle(choose("The second way"), at(0));
-    replies.handle(waits(&[]), at(1));
-    assert_eq!(replies.drafts().of(&message(1)), None);
-
-    replies.handle(waits(&[1]), at(2));
-    replies.handle(choose("The second way"), at(2));
-    replies.handle(write(1, "But not yet."), at(2));
-    replies.handle(waits(&[]), at(3));
-    assert_eq!(draft(&replies).option, None);
-    let went = draft(&replies).went.as_ref();
-    assert_eq!(went, Some(&option("The second way")), "the view names it");
-    let (_, body) = reply(&replies.handle(send(1), at(4)));
-    assert_eq!(body, "But not yet.");
-}
-
-/// The mailbox may say it before the answer to the request comes.
-#[test]
-fn a_question_that_goes_while_mine_is_on_its_way_takes_nothing_from_it() {
-    let mut replies = asked();
-    replies.handle(choose("The second way"), at(0));
-    let (request, _) = reply(&replies.handle(send(1), at(0)));
-
-    assert_eq!(replies.handle(waits(&[]), at(1)), []);
-
-    let events = replies.handle(answered(request, sent(None)), at(2));
-    let message = message(1);
-    let came = Came::AfterAnAnswer;
-    assert!(events.contains(&RepliesEvent::Sent { message, came }));
-}
-
-#[test]
 fn each_message_has_a_draft_of_its_own_and_none_is_said_in_debug() {
-    let mut replies = asked();
-    replies.handle(choose("Secret one"), at(0));
+    let mut replies = Replies::default();
+    replies.handle(write(1, "Secret one"), at(0));
     replies.handle(write(2, "Secret two"), at(0));
 
     let (_, body) = reply(&replies.handle(send(2), at(0)));
@@ -235,21 +167,9 @@ fn each_message_has_a_draft_of_its_own_and_none_is_said_in_debug() {
     assert!(!format!("{replies:?}").contains("Secret"));
 }
 
-/// What the daemon says of a question that did not wait for me closes nothing that I was told of.
-#[test]
-fn a_reply_to_what_did_not_wait_for_me_is_never_second() {
-    let mut replies = Replies::default();
-    replies.handle(write(1, "Thank you"), at(0));
-    let (request, _) = reply(&replies.handle(send(1), at(0)));
-    let events = replies.handle(answered(request, sent(None)), at(1));
-    let message = message(1);
-    let came = Came::AsSent;
-    assert!(events.contains(&RepliesEvent::Sent { message, came }));
-}
-
 #[test]
 fn what_was_sent_and_is_damaged_keeps_its_words_and_never_goes_out_again() {
-    let mut replies = asked();
+    let mut replies = Replies::default();
     replies.handle(write(1, "Yes"), at(0));
     let (request, _) = reply(&replies.handle(send(1), at(0)));
 
@@ -280,7 +200,7 @@ fn what_was_sent_and_is_damaged_keeps_its_words_and_never_goes_out_again() {
 
 #[test]
 fn i_let_go_of_what_may_be_sent_and_of_nothing_else() {
-    let mut replies = asked();
+    let mut replies = Replies::default();
     replies.handle(write(1, "Yes"), at(0));
     assert_eq!(replies.handle(let_go(1), at(0)), [], "I still write it");
     let (request, _) = reply(&replies.handle(send(1), at(0)));
@@ -295,13 +215,13 @@ fn i_let_go_of_what_may_be_sent_and_of_nothing_else() {
     assert_eq!(replies.drafts().of(&message(1)), None);
     assert_eq!(replies.wakes_at(), None);
     assert_eq!(replies.handle(RepliesInput::DaemonHeard, at(3)), []);
-    let late = answered(request, sent(Some(message(1))));
+    let late = answered(request, Outcome::Sent);
     assert_eq!(replies.handle(late, at(4)), []);
 }
 
 /// With a second try of my answer on its way, which has this number.
 fn on_its_way_again() -> (Replies, RequestNumber) {
-    let mut replies = asked();
+    let mut replies = Replies::default();
     replies.handle(write(1, "Yes"), at(0));
     let (request, _) = reply(&replies.handle(send(1), at(0)));
     let not_known = Outcome::NotKnown { reason: why() };
@@ -313,7 +233,7 @@ fn on_its_way_again() -> (Replies, RequestNumber) {
 
 #[test]
 fn what_i_let_go_of_while_a_try_was_on_its_way_says_when_it_was_sent_after_all() {
-    for outcome in [sent(None), Outcome::Damaged { reason: why() }] {
+    for outcome in [Outcome::Sent, Outcome::Damaged { reason: why() }] {
         let (mut replies, request) = on_its_way_again();
         replies.handle(let_go(1), at(3));
 
@@ -343,6 +263,6 @@ fn what_i_write_after_i_let_go_is_not_touched_by_the_try_of_before() {
     let (mut replies, request) = on_its_way_again();
     replies.handle(let_go(1), at(3));
     replies.handle(write(1, "No"), at(3));
-    replies.handle(answered(request, sent(None)), at(4));
+    replies.handle(answered(request, Outcome::Sent), at(4));
     assert_eq!(draft(&replies).words.as_str(), "No");
 }

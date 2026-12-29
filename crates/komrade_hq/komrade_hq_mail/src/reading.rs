@@ -58,8 +58,6 @@ pub(crate) struct Reading {
     opens_at: Option<OpensAt>,
     goes_on_at: Option<usize>,
     marked: Marked,
-    /// The messages that waited for me at some time since it was opened.
-    waited: BTreeSet<MessageId>,
 }
 
 /// How far my mailbox was told that I read it.
@@ -109,17 +107,7 @@ impl Reading {
             opens_at: None,
             goes_on_at: None,
             marked: Marked::default(),
-            waited: BTreeSet::new(),
         }
-    }
-
-    /// Takes in what waits for me in it now.
-    pub(crate) fn waits(&mut self, now: impl Iterator<Item = MessageId>) {
-        self.waited.extend(now);
-    }
-
-    pub(crate) fn waited(&self) -> &BTreeSet<MessageId> {
-        &self.waited
     }
 
     /// Which of the safehouses that were opened in this window it is.

@@ -5,7 +5,6 @@
 //! in a `Debug`.
 
 mod addresses;
-mod asks;
 mod contracts;
 mod delivery;
 mod events;
@@ -22,10 +21,6 @@ pub use addresses::{
     AddressBook, Addresses, AddressesError, Ended, FindAddressError, KnownProject, KnownWorkspace,
     KnownWorkspaces, Placed, Stands,
 };
-pub use asks::{
-    Advice, Asks, AsksError, Choice, Choices, ChoicesError, HoldsUp, HoldsUpError, Lacking,
-    Undoing, Why, WhyError,
-};
 pub use contracts::{
     Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
     MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage, ScopePage, Since,
@@ -35,24 +30,23 @@ pub use delivery::{
     Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
 };
 pub use events::{Moved, WalkieTalkieEvent};
-pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
+pub use mailbox::{Entry, Handed, Mailbox, MailboxError};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    BareKind, Comes, Draft, Holder, Kind, Message, MessageSummary, NotClosedError, NotInSafehouse,
-    Reader, Safehouse, SafehouseError, Says, Settled, Writer,
+    Draft, Follows, Holder, Kind, Message, MessageSummary, NotInSafehouse, Reader, RepliedTo,
+    Safehouse, SafehouseError, Writer,
 };
 pub use requests::{
-    Actor, Answer, Arrived, AskQuestion, Asked, CheckError, CheckMail, CheckedMail, HandedMessage,
-    HearError, HearMail, HeardMail, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses,
-    MarkError, MarkRead, MessageReference, MyMail, MyMailError, Only, Reaches, ReadError,
-    ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage, Sent,
-    SettleQuestion, Settles, Sought, Then, ToHear, WaitsForMain, WentOn, Whose,
+    Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, HearError, HearMail,
+    HeardMail, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, MarkError, MarkRead,
+    MessageReference, MyMail, MyMailError, Only, Reaches, ReadError, ReadSafehouse, Reference,
+    ReplyToMessage, Request, SendError, SendMessage, Sent, Sought, Then, ToHear, WaitsForMain,
+    Whose,
 };
 pub use scope::{Filed, Scope};
 pub use text::{
-    Body, BodyError, Question, QuestionError, ReplyBody, ReplyBodyError, RequestId, RequestIdError,
-    Subject, SubjectError,
+    Body, BodyError, ReplyBody, ReplyBodyError, RequestId, RequestIdError, Subject, SubjectError,
 };
 pub use walkie_talkie::{
     AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,

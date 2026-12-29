@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use common::{
     API, At, DOCS, Mail, ended, id, in_safehouse, listed, mine, newest, of_workspace, opened,
-    safehouse, waiting, workspace,
+    safehouse, workspace,
 };
 use komrade_hq_mail::{
     Contact, MailCommand, MailEvent, MailInput, NoAnswer, OpensAt, Shown, fixtures,
@@ -19,10 +19,7 @@ use komrade_walkie_talkie_api::{
 
 /// Two unread safehouses, of which the newer one is selected by itself.
 fn two() -> Mail {
-    let mut mail = Mail::with(mine(
-        &[safehouse(1, API, 1), safehouse(3, DOCS, 2)],
-        &[waiting(3)],
-    ));
+    let mut mail = Mail::with(mine(&[safehouse(1, API, 1), safehouse(3, DOCS, 2)]));
     mail.shows(Shown::Place);
     mail
 }
@@ -130,7 +127,6 @@ fn the_selected_safehouse_is_followed_and_shows_its_messages_as_they_come() {
     assert_eq!(mail.follows, BTreeSet::from([in_safehouse(3)]));
     assert_eq!(mail.open().contact, Contact::Connecting);
     assert_eq!(mail.open().subject.as_str(), "Subject 3");
-    assert_eq!(mail.open().waits.len(), 1);
 
     assert_eq!(
         mail.said(in_safehouse(3), opened(Some(5))),
@@ -202,10 +198,7 @@ fn what_i_chose_is_read_up_to_the_last_message_that_is_there() {
     assert_eq!(mail.takes(answers(&mail, 5, &[8], 8)), [marks(&mail, 8)]);
     mail.takes(marked(&mail, Ok(())));
 
-    mail.mine_is(mine(
-        &[safehouse(1, API, 1), safehouse(3, DOCS, 0)],
-        &[waiting(3)],
-    ));
+    mail.mine_is(mine(&[safehouse(1, API, 1), safehouse(3, DOCS, 0)]));
     assert_eq!(mail.does(MailCommand::OpenSelected), []);
 }
 
@@ -217,7 +210,7 @@ fn what_was_not_on_the_screen_is_not_read() {
     mail.takes(answers(&mail, 0, &[3, 5], 5));
     assert_eq!(mail.does(choose(3)), [marks(&mail, 3)]);
     mail.takes(marked(&mail, Ok(())));
-    mail.mine_is(mine(&[safehouse(3, DOCS, 1)], &[]));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 1)]));
 
     assert_eq!(mail.does(MailCommand::OpenSelected), []);
     assert_eq!(mail.scrolls_to(At::Top(1)), [marks(&mail, 5)]);
@@ -227,7 +220,7 @@ fn what_was_not_on_the_screen_is_not_read() {
 #[test]
 fn a_safehouse_opens_at_the_first_message_that_i_did_not_read_and_stays_there() {
     let now = fixtures::as_of();
-    let mut mail = Mail::with(mine(&[], &[]));
+    let mut mail = Mail::with(mine(&[]));
     mail.takes(MailInput::Mine(fixtures::mine_at(now)));
     mail.shows(Shown::Place);
     let id = mail.open().id.clone();
@@ -268,7 +261,7 @@ fn a_safehouse_opens_at_its_first_message_that_may_be_unread_and_at_its_end_when
     assert_eq!(opens_at, Some(OpensAt::Unread(0)), "none can be read");
 
     // `Unread`, which the place starts with, does not list it.
-    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)], &[]));
+    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)]));
     mail.shows(Shown::Place);
     mail.does(choose(3));
     mail.said(in_safehouse(3), opened(Some(5)));
@@ -289,7 +282,7 @@ fn opens_with_a_mailbox_of_before(unread: usize) -> Option<OpensAt> {
     let me = "dev".parse().unwrap();
     let mut mail = Mail::with(MyMail {
         me,
-        ..mine(&[before], &[])
+        ..mine(&[before])
     });
     mail.shows(Shown::Place);
     mail.does(choose(813));
@@ -319,7 +312,7 @@ fn read_to_its_end() -> Mail {
 
 /// The mailbox says that so many messages of the safehouse at 3 are unread.
 fn unread(mail: &mut Mail, unread: usize) {
-    mail.mine_is(mine(&[safehouse(3, DOCS, unread)], &[]));
+    mail.mine_is(mine(&[safehouse(3, DOCS, unread)]));
 }
 
 #[test]
@@ -354,7 +347,7 @@ fn several_that_come_as_the_stream_opens_again_start_at_the_first_of_them() {
 
 /// The safehouse at 3, which I read to 5, and which was not drawn since its messages came.
 fn opened_at_its_end_and_not_drawn() -> Mail {
-    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)], &[]));
+    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)]));
     mail.shows(Shown::Place);
     mail.does(choose(3));
     mail.has_room_for(2, &[]);
@@ -378,7 +371,7 @@ fn what_came_before_an_end_was_drawn_starts_at_the_first_new_one() {
     mail.takes(MailInput::Window(Attention::InFront));
 
     assert_eq!(mail.open().goes_on_at, Some(2));
-    let marks_two = mail.mine_is(mine(&[safehouse(3, DOCS, 5)], &[]));
+    let marks_two = mail.mine_is(mine(&[safehouse(3, DOCS, 5)]));
     assert_eq!(
         marks_two,
         [marks(&mail, 9)],
@@ -442,12 +435,12 @@ fn g_w_goes_to_the_workspace_of_whoever_opened_the_safehouse() {
 #[test]
 fn my_mailbox_may_say_later_than_the_messages_that_something_is_unread() {
     let mut mail = open();
-    mail.mine_is(mine(&[safehouse(3, DOCS, 0)], &[]));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 0)]));
     assert_eq!(mail.does(choose(3)), []);
     mail.said(in_safehouse(3), newest(8));
     assert_eq!(mail.takes(answers(&mail, 5, &[8], 8)), []);
 
-    let said = mail.mine_is(mine(&[safehouse(3, DOCS, 1)], &[]));
+    let said = mail.mine_is(mine(&[safehouse(3, DOCS, 1)]));
 
     assert_eq!(said, [marks(&mail, 8)]);
 }
@@ -472,7 +465,7 @@ fn what_came_behind_another_window_is_read_once_it_was_on_the_screen_in_front() 
 
     mail.takes(MailInput::Window(Attention::Behind));
     mail.said(in_safehouse(3), newest(8));
-    mail.mine_is(mine(&[safehouse(3, DOCS, 2)], &[]));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 2)]));
     assert_eq!(mail.takes(answers(&mail, 5, &[7, 8], 8)), []);
     assert_eq!(mail.open().window, Attention::Behind);
 

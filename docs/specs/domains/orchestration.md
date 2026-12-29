@@ -189,8 +189,8 @@ The brief that komrade hands a worker starts with its rules.
   Everything the coordinator learns comes from the worker's mail.
 - **It does this task, itself.**
   It starts no subagents and no other workers, unless the brief asks for them.
-- **It asks with `komrade radio ask`, and then ends its turn.**
-  komrade wakes it with the answer.
+- **It asks its coordinator with `komrade radio send`, and then ends its turn.**
+  komrade wakes it with the reply.
   It never asks in a dialog of its own terminal, which nobody who could answer sees.
 - **When it is blocked, it sends one `escalation`**, which says what the coordinator must do before it can go on.
 - **It sends exactly one `done`.**
@@ -268,11 +268,11 @@ A gate is a decision that waits for a human.
   A coordinator or a worker opens one; I resolve it, from HQ or with `komrade gate resolve`.
   A Komrade never resolves a gate.
 - **A pending gate waits for me**, in [`Inbox`](hq.md#the-inbox-is-a-filter) of HQ and on its [Questions](hq.md#the-screen-of-the-questions).
-- **Resolving it wakes whoever opened it**, with the resolution as an `answer`.
+- **Resolving it wakes whoever opened it**, with the resolution as a message.
 - **A gate waits until it is resolved.**
   It has no deadline.
 
-A gate differs from a question to me: a question is mail and blocks nobody but its asker, and a gate blocks a task on the board, where everyone sees it.
+A gate differs from a question to me: a question comes with [`komrade ask`](questions.md) and blocks nobody but its asker, and a gate blocks a task on the board, where everyone sees it.
 
 ## The board
 

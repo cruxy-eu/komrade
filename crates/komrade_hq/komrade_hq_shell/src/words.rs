@@ -34,11 +34,6 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
     })
 }
 
-/// Why an agent recommends the answer that this stands under.
-pub fn recommended(why: &str) -> String {
-    format!("Recommended: {}", on_one_line(why))
-}
-
 /// Why an agent recommends none of its answers.
 pub fn recommends_nothing(why: &str) -> String {
     format!("It recommends nothing: {}", on_one_line(why))

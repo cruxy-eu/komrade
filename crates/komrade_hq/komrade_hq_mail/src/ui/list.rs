@@ -10,7 +10,7 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::SafehouseId;
 use komrade_walkie_talkie_api::LastMessage;
 
-use super::{Around, MailPane, Run, chip, kind, on_one_line, waits};
+use super::{Around, MailPane, Run, chip, kind, on_one_line};
 use crate::commands::FIELD_KEYS;
 use crate::state::MailCommand;
 use crate::view::{FilterView, ListView, RowView};
@@ -246,7 +246,6 @@ fn row(row: &RowView, around: Around, theme: &Theme, run: &Run) -> Stateful<Div>
                         .font_weight(weight)
                         .child(on_one_line(row.subject.as_str())),
                 )
-                .children(row.waits.then(|| waits("waits for me", theme)))
                 .child(div().flex_1())
                 .child(
                     div()

@@ -1,17 +1,16 @@
-//! What I send to a message: the options of a question in its box, the field under the messages, and what I have for the
-//! other ones.
+//! What I send to a message: the field under the messages, and what I have for the other ones.
 
 use gpui::{Div, Entity, MouseButton, SharedString, Stateful, Window, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
 use komrade_hq_replies::Standing;
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::{answer, kbd, once};
-use komrade_walkie_talkie_api::{Advice, Choice, MailText, Message};
+use komrade_hq_theme::bits::{kbd, once};
+use komrade_walkie_talkie_api::Message;
 
 use super::Run;
 use crate::answering::ReplyTo;
 use crate::state::MailCommand;
-use crate::view::{ReplyAt, ReplyIs, ReplyView};
+use crate::view::{ReplyAt, ReplyView};
 use crate::words;
 
 /// An element that is pressed, and leaves the keys where they are. After the first click another message may be meant, so
@@ -27,76 +26,8 @@ fn pressed(id: String, command: MailCommand, run: &Run) -> Stateful<Div> {
         .on_click(click)
 }
 
-/// The options of `message`, each of which a click chooses while `reply` answers it.
-pub(super) fn options(
-    message: &Message,
-    reply: Option<&ReplyView>,
-    theme: &Theme,
-    run: &Run,
-) -> Div {
-    let answers = reply.filter(|it| it.is == ReplyIs::Answer);
-    let chosen = answers.and_then(|it| it.draft.option.as_ref());
-    let chosen = chosen.map(|it| it.number);
-    let can_choose = answers.is_some_and(|it| !it.draft.is_closed());
-    let advice = message.asks.as_ref().and_then(|it| it.advice.as_ref());
-    let (recommended, none) = match advice {
-        Some(Advice::Recommends { answer, why }) => (Some((*answer, why.as_str())), None),
-        Some(Advice::NoPreference { why }) => (None, Some(why.as_str())),
-        Some(Advice::Unknown) | None => (None, None),
-    };
-    let none = none.map(komrade_hq_shell::words::recommends_nothing);
-    let option = |(option, number): (&Choice, usize)| {
-        let is_chosen = chosen == Some(number);
-        let leads_to = option.leads_to.as_ref().map(MailText::as_str);
-        let why = recommended.filter(|(answer, _)| *answer == number);
-        let why = why.map(|(_, why)| komrade_hq_shell::words::recommended(why));
-        let says = answer(option.answer.as_str(), leads_to, why, theme);
-        let command = MailCommand::ChooseOptionOf {
-            message: message.id.clone(),
-            number,
-        };
-        let row = match can_choose {
-            true => pressed(format!("option:{}:{number}", message.id), command, run)
-                .cursor_pointer()
-                .when(!is_chosen, |it| it.hover(|it| it.bg(theme.hover))),
-            false => div().id(SharedString::from(format!(
-                "option:{}:{number}",
-                message.id
-            ))),
-        };
-        row.flex()
-            .items_start()
-            .gap(px(10.))
-            .px(px(10.))
-            .py(px(7.))
-            .rounded(px(7.))
-            .border_1()
-            .border_color(if is_chosen {
-                theme.accent
-            } else {
-                theme.line_2
-            })
-            .when(is_chosen, |it| it.bg(theme.accent_soft))
-            .child(kbd(&number.to_string(), theme).flex_none())
-            .child(says)
-    };
-    let options = message.asks.iter().flat_map(|it| &it.options);
-    div()
-        .mt(px(9.))
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .children(options.zip(1..).map(option))
-        .children(none.map(|says| {
-            div()
-                .text_size(theme.small_size)
-                .text_color(theme.muted)
-                .child(says)
-        }))
-}
-
-/// The field under the messages with its button, over it what it does, and under it why it was not sent. `reply` is what it
-/// is for, to the one at `name`, about `title`, and never one that is on its way.
+/// The field under the messages with its button, over it which message it replies to, and under it why it was not sent.
+/// `reply` is what it is for, to the one at `name`, about `title`, and never one that is on its way.
 pub(super) fn field(
     reply: Option<&ReplyView>,
     name: &str,
@@ -121,13 +52,13 @@ pub(super) fn field(
             theme,
         )
         .border_color(theme.accent),
-        ReplyAt::Options | ReplyAt::Elsewhere => {
+        ReplyAt::Elsewhere => {
             let command = MailCommand::Reply(ReplyTo::This(id.clone()));
             let says = match words.trim().is_empty() {
                 true => div()
                     .text_color(theme.faint)
                     .truncate()
-                    .child(words::invites(reply, name)),
+                    .child(words::invites(name)),
                 false => div().text_color(theme.text_2).child(words.to_owned()),
             };
             let box_of = pressed(format!("words:{id}"), command, run).cursor_text();
@@ -155,14 +86,13 @@ pub(super) fn field(
         .bg(theme.accent)
         .text_color(gpui::white())
         .whitespace_nowrap()
-        .child(words::sends(reply.is))
+        .child(words::BEGINS)
         .child(
             kbd("⏎", theme)
                 .bg(gpui::transparent_black())
                 .border_color(gpui::white().opacity(0.35))
                 .text_color(gpui::white()),
         );
-    let says_first = words::note(reply);
     div()
         .child(
             div()
@@ -170,7 +100,7 @@ pub(super) fn field(
                 .truncate()
                 .text_size(theme.small_size)
                 .text_color(theme.text_2)
-                .child(words::goes_to(reply, name, title)),
+                .child(words::goes_to(name, title)),
         )
         .child(
             div()
@@ -180,7 +110,6 @@ pub(super) fn field(
                 .child(holds)
                 .child(button),
         )
-        .children(says_first.map(|says| note(says, theme.muted, theme)))
         .children(became(reply, theme, run))
 }
 

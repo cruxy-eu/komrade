@@ -168,10 +168,6 @@ fn statuses() -> Vec<AgentStatus> {
 fn message_kinds() -> Vec<MessageKind> {
     each![MessageKind:
         MessageKind::Note => MessageKind::Note,
-        MessageKind::Question => MessageKind::Question,
-        MessageKind::TakenBack => MessageKind::TakenBack,
-        MessageKind::WentOn => MessageKind::WentOn,
-        MessageKind::Answer => MessageKind::Answer,
         MessageKind::Escalation => MessageKind::Escalation,
     ]
 }

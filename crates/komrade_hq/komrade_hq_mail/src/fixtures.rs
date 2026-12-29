@@ -8,8 +8,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
-    Advice, Asks, Choice, KeptMessage, Kind, LastMessage, ListedMessages, ListedSafehouse,
-    ListedSafehouses, MailText, Message, MyMail, Opener, Scope, Undoing, Waiting, Writer,
+    KeptMessage, Kind, LastMessage, ListedMessages, ListedSafehouse, ListedSafehouses, MailText,
+    Message, MyMail, Opener, RepliedTo, Scope, Writer,
 };
 
 use crate::MailMessage;
@@ -19,52 +19,24 @@ const FAIL_FETCH: &str = "claude@platform/0.19/fail-fetch";
 const SPIKE: &str = "claude@platform/0.19/spike";
 const BACKUP: &str = "claude@platform/backup-resume";
 
-/// The ID that the fixtures of the inbox give the session at [`FAIL_FETCH`].
-const FAIL_FETCH_ID: &str = "e5f6a7b8";
-
-/// The question to me.
-const ASKS: &str = "How do we number the records?";
-
-/// What the question to me says next to its words.
-fn two_ways() -> Asks {
-    let options = [
-        (
-            "A counter for each partition",
-            "The numbers have gaps when a leader changes",
-        ),
-        (
-            "The leader hands out the numbers",
-            "No gaps, and one more request for each batch",
-        ),
-    ];
-    let options = options.map(|(answer, leads_to)| Choice {
-        answer: MailText::new(answer),
-        leads_to: Some(MailText::new(leads_to)),
-    });
-    Asks {
-        options: options.into(),
-        advice: Some(Advice::Recommends {
-            answer: 1,
-            why: MailText::new("Nothing reads the numbers as a count."),
-        }),
-        undoing: Some(Undoing::CanBeUndone),
-        ..Asks::default()
-    }
-}
-
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
 
-/// What is left for me in a safehouse.
+/// What a message is.
+#[derive(Clone, Copy)]
+enum Says {
+    Note,
+    /// It replies to the one before it.
+    Reply,
+    /// It has a subject of its own, so it replies to none.
+    About(&'static str),
+}
+
+/// Whether the last message to me in a safehouse is unread.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LeftForMe {
     Nothing,
     Unread,
-    /// The question that is this many messages from the end, which asks this.
-    Answer {
-        from_the_end: usize,
-        asks: &'static str,
-    },
 }
 
 struct Talk {
@@ -78,7 +50,7 @@ struct Said {
     number: u64,
     from: &'static str,
     to: &'static str,
-    kind: Kind,
+    says: Says,
     minutes_ago: i64,
     body: &'static str,
 }
@@ -87,7 +59,7 @@ const fn said(
     number: u64,
     from: &'static str,
     to: &'static str,
-    kind: Kind,
+    says: Says,
     minutes_ago: i64,
     body: &'static str,
 ) -> Said {
@@ -95,7 +67,7 @@ const fn said(
         number,
         from,
         to,
-        kind,
+        says,
         minutes_ago,
         body,
     }
@@ -105,16 +77,13 @@ const fn said(
 const TALKS: &[Talk] = &[
     Talk {
         subject: "Offsets: numbering records across partitions",
-        left: LeftForMe::Answer {
-            from_the_end: 1,
-            asks: ASKS,
-        },
+        left: LeftForMe::Unread,
         messages: &[
             said(
                 813,
                 SPIKE,
                 FAIL_FETCH,
-                Kind::Question,
+                Says::Note,
                 18,
                 "The spec says that records are ordered. Per partition, or across all of them? A counter for each \
                  partition is trivial; one order for all needs the leader to answer every append.",
@@ -123,7 +92,7 @@ const TALKS: &[Talk] = &[
                 815,
                 FAIL_FETCH,
                 SPIKE,
-                Kind::Answer,
+                Says::Reply,
                 16,
                 "Per partition for now. Write it so that either works. I ask dev which one we build.",
             ),
@@ -131,7 +100,7 @@ const TALKS: &[Talk] = &[
                 816,
                 FAIL_FETCH,
                 ME,
-                Kind::Question,
+                Says::About("How do we number the records?"),
                 13,
                 "Both branches depend on it. We go on with the parts that do not.",
             ),
@@ -139,7 +108,7 @@ const TALKS: &[Talk] = &[
                 821,
                 SPIKE,
                 FAIL_FETCH,
-                Kind::Note,
+                Says::Note,
                 1,
                 "The part that does not depend on it is done: 3 files, with tests.",
             ),
@@ -152,7 +121,7 @@ const TALKS: &[Talk] = &[
             820,
             BACKUP,
             ME,
-            Kind::Note,
+            Says::Note,
             3,
             "The test fails before the fix and passes after it.",
         )],
@@ -165,7 +134,7 @@ const TALKS: &[Talk] = &[
                 817,
                 SPIKE,
                 FAIL_FETCH,
-                Kind::Question,
+                Says::Note,
                 12,
                 "Two versions are pinned.",
             ),
@@ -173,7 +142,7 @@ const TALKS: &[Talk] = &[
                 818,
                 FAIL_FETCH,
                 SPIKE,
-                Kind::Answer,
+                Says::Reply,
                 7,
                 "The newer one, which CI pulls already.",
             ),
@@ -187,7 +156,7 @@ const TALKS: &[Talk] = &[
                 802,
                 ME,
                 FAIL_FETCH,
-                Kind::Note,
+                Says::Note,
                 2 * HOUR + 45,
                 "A first slice: a consumer that fails once, and a restart. No retention yet.",
             ),
@@ -195,7 +164,7 @@ const TALKS: &[Talk] = &[
                 803,
                 FAIL_FETCH,
                 ME,
-                Kind::Note,
+                Says::Note,
                 2 * HOUR + 31,
                 "The broker has a place for this already: a filter that sees each record on its way out.",
             ),
@@ -203,7 +172,7 @@ const TALKS: &[Talk] = &[
                 804,
                 FAIL_FETCH,
                 ME,
-                Kind::Note,
+                Says::Note,
                 2 * HOUR + 30,
                 "So a fetch can stop after N records, and the protocol stays as it is. A consumer sees what it sees \
                  when a broker goes away in the middle of an answer, and that is the case that we want to test.",
@@ -212,7 +181,7 @@ const TALKS: &[Talk] = &[
                 805,
                 FAIL_FETCH,
                 ME,
-                Kind::Note,
+                Says::Note,
                 2 * HOUR + 28,
                 "This is all of it:\n\n```rust\nimpl FetchFilter for FailAfter {\n    fn next(&mut self, record: &Record) \
                  -> Result<(), FetchError> {\n        self.seen += 1;\n        (self.seen <= self.records).then_some(()).\
@@ -223,7 +192,7 @@ const TALKS: &[Talk] = &[
                 806,
                 ME,
                 FAIL_FETCH,
-                Kind::Note,
+                Says::Note,
                 2 * HOUR + 12,
                 "The whole fetch is good. Leave it off unless a test asks for it.",
             ),
@@ -231,7 +200,7 @@ const TALKS: &[Talk] = &[
                 807,
                 FAIL_FETCH,
                 BACKUP,
-                Kind::Question,
+                Says::Note,
                 HOUR + 30,
                 "Your test starts a consumer again. Does it wait until the group is stable, or does it sleep?",
             ),
@@ -239,7 +208,7 @@ const TALKS: &[Talk] = &[
                 808,
                 BACKUP,
                 FAIL_FETCH,
-                Kind::Answer,
+                Says::Reply,
                 HOUR + 24,
                 "It waits, and gives up after ten seconds.",
             ),
@@ -247,7 +216,7 @@ const TALKS: &[Talk] = &[
                 809,
                 FAIL_FETCH,
                 ME,
-                Kind::Note,
+                Says::Note,
                 45,
                 "The first slice works: the consumer fails once, starts again, and reads on from where it was.",
             ),
@@ -261,7 +230,7 @@ const TALKS: &[Talk] = &[
                 781,
                 BACKUP,
                 ME,
-                Kind::Escalation,
+                Says::Note,
                 4 * DAY,
                 "It stopped after 3 tries. The disk is full.",
             ),
@@ -269,7 +238,7 @@ const TALKS: &[Talk] = &[
                 782,
                 ME,
                 BACKUP,
-                Kind::Note,
+                Says::Reply,
                 4 * DAY - 20,
                 "There is room again.",
             ),
@@ -293,8 +262,6 @@ pub fn mine_at(now: Timestamp) -> MailMessage {
         state: MyMail {
             me: address(ME),
             unread: safehouses.iter().map(|it| it.unread).sum(),
-            waits: TALKS.iter().filter_map(|it| it.waiting(now)).collect(),
-            went_on: Vec::new(),
             safehouses,
             unreadable: Vec::new(),
         },
@@ -374,40 +341,28 @@ impl Talk {
         SafehouseId::opened_by(&message_id(self.messages[0].number))
     }
 
-    /// The question to me, and what it asks.
-    fn question(&self) -> Option<(&Said, &'static str)> {
-        match self.left {
-            LeftForMe::Answer { from_the_end, asks } => {
-                let said = self.messages.get(self.messages.len() - 1 - from_the_end)?;
-                Some((said, asks))
-            }
-            LeftForMe::Nothing | LeftForMe::Unread => None,
-        }
-    }
-
     fn message(&self, said: &Said, now: Timestamp) -> Message {
-        let is_first = said.number == self.messages[0].number;
-        let (from, to) = (address(said.from), address(said.to));
-        let before = self
-            .messages
-            .iter()
-            .take_while(|it| it.number < said.number);
-        let answered = before.last().filter(|_| said.kind == Kind::Answer);
-        let asked = self.question().filter(|(it, _)| it.number == said.number);
-        let asks = asked.map(|(_, asks)| asks);
+        let mut before = self.messages.iter();
+        let before = before.rfind(|it| it.number < said.number);
+        let (subject, in_reply_to) = match said.says {
+            Says::Note if before.is_none() => (Some(self.subject), None),
+            Says::Note => (None, None),
+            Says::Reply => (None, before),
+            Says::About(subject) => (Some(subject), None),
+        };
         Message {
             id: message_id(said.number),
             safehouse: self.id(),
-            kind: said.kind,
+            kind: Kind::Note,
             written_by: writer(said.from),
-            asked_by: answered.map(|_| to.clone()),
-            from,
-            to,
-            in_reply_to: answered.map(|it| message_id(it.number)),
-            instead_of: None,
-            subject: asks.or(is_first.then_some(self.subject)).map(MailText::new),
+            from: address(said.from),
+            to: address(said.to),
+            in_reply_to: in_reply_to.map(|it| RepliedTo {
+                message: message_id(it.number),
+                from: address(it.from),
+            }),
+            subject: subject.map(MailText::new),
             body: MailText::new(said.body),
-            asks: asks.is_some().then(|| Box::new(two_ways())),
             sent_at: said.sent_at(now),
             cut: None,
         }
@@ -427,31 +382,13 @@ impl Talk {
             with: with.into_iter().collect(),
             messages: self.messages.len(),
             unread: usize::from(self.left != LeftForMe::Nothing),
-            open_question: self.question().map(|(it, _)| message_id(it.number)),
             last_at: last.sent_at(now),
             last: Some(LastMessage::Read {
-                kind: last.kind,
+                kind: Kind::Note,
                 from: address(last.from),
                 written_by: writer(last.from),
                 text: MailText::new(last.body),
             }),
         }
-    }
-
-    fn waiting(&self, now: Timestamp) -> Option<Waiting> {
-        let (question, asks) = self.question()?;
-        Some(Waiting {
-            message: message_id(question.number),
-            safehouse: self.id(),
-            kind: question.kind,
-            from: address(question.from),
-            session: Some(FAIL_FETCH_ID.into()),
-            subject: Some(MailText::new(asks)),
-            body: MailText::new(question.body),
-            asks: Some(Box::new(two_ways())),
-            instead_of: None,
-            sent_at: question.sent_at(now),
-            cut: None,
-        })
     }
 }

@@ -1,6 +1,6 @@
 //! The state: what I have for each message, and the requests that are not known to be done.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::TimeDelta;
@@ -8,7 +8,7 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::MailText;
 
-use crate::draft::{ChosenOption, Draft, Drafts, RequestNumber, Sending, Standing};
+use crate::draft::{Draft, Drafts, RequestNumber, Sending, Standing};
 
 /// How long after a request without an answer the same one goes out again. It does so before when the daemon is heard.
 pub const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
@@ -16,11 +16,6 @@ pub const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
 /// What I do with a reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyCommand {
-    /// I chose this answer of the question `message`, or none of them.
-    Choose {
-        message: MessageId,
-        option: Option<ChosenOption>,
-    },
     /// This is what I have in the field of `message`.
     Write { message: MessageId, words: MailText },
     /// Send what I have for `message`. It does nothing when that is nothing, or is on its way.
@@ -39,8 +34,6 @@ pub enum RepliesInput {
         request: RequestNumber,
         outcome: Outcome,
     },
-    /// These messages wait for me now, and no other. While that is not known, it is not said.
-    Waits(BTreeSet<MessageId>),
     /// The daemon said something after it could not be heard.
     DaemonHeard,
     /// The moment came that [`Replies::wakes_at`] named.
@@ -50,24 +43,29 @@ pub enum RepliesInput {
 /// What came of a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// It was, and it is the answer that closed this question, if it closed one.
-    Sent { closes: Option<MessageId> },
+    Sent,
     /// The daemon says that it was not sent, and why. The same request will not be either.
-    Refused { reason: String },
+    Refused {
+        reason: String,
+    },
     /// Nobody was asked this time.
-    NotAsked { reason: String },
+    NotAsked {
+        reason: String,
+    },
     /// It may have been sent.
-    NotKnown { reason: String },
+    NotKnown {
+        reason: String,
+    },
     /// It was sent, and the daemon cannot read it any more. The same request never says more.
-    Damaged { reason: String },
+    Damaged {
+        reason: String,
+    },
 }
 
 /// Whether what I sent is what it was sent as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Came {
     AsSent,
-    /// The question was closed already, so mine is a later answer.
-    AfterAnAnswer,
     /// It was on its way when I [let go](ReplyCommand::LetGo) of it.
     AfterILetGo,
 }
@@ -103,7 +101,6 @@ pub enum RepliesEvent {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Replies {
     drafts: Drafts,
-    waits: BTreeSet<MessageId>,
     last_request: RequestNumber,
     /// The requests that were on their way when I let go of them.
     let_go: BTreeMap<RequestNumber, MessageId>,
@@ -127,29 +124,16 @@ impl Replies {
             RepliesInput::Answered { request, outcome } => {
                 self.answered(request, outcome, now).into_iter().collect()
             }
-            RepliesInput::Waits(waits) => {
-                self.waits = waits;
-                Vec::new()
-            }
             RepliesInput::DaemonHeard => self.sends_again(|_| true),
             RepliesInput::TimePassed => self.sends_again(|at| at <= now),
         };
-        self.let_go_of_answered_options();
         let changed = (self.drafts != before).then(|| RepliesEvent::Changed(self.drafts.clone()));
         changed.into_iter().chain(events).collect()
     }
 
     fn command(&mut self, command: ReplyCommand) -> Option<RepliesEvent> {
         match command {
-            ReplyCommand::Choose { message, option } => {
-                self.edit(message, |draft| {
-                    draft.option = option;
-                    draft.went = None;
-                });
-            }
-            ReplyCommand::Write { message, words } => {
-                self.edit(message, |draft| draft.words = words);
-            }
+            ReplyCommand::Write { message, words } => self.write(message, words),
             ReplyCommand::Send { message } => return self.send(message),
             ReplyCommand::LetGo { message } => return self.lets_go(message),
         }
@@ -170,26 +154,24 @@ impl Replies {
         Some(RepliesEvent::LetGo { message, body })
     }
 
-    fn edit(&mut self, message: MessageId, edit: impl FnOnce(&mut Draft)) {
+    fn write(&mut self, message: MessageId, words: MailText) {
         let drafts = Arc::make_mut(&mut self.drafts.0);
         let mut draft = drafts.get(&message).cloned().unwrap_or_default();
         if draft.is_closed() {
             return;
         }
-        let before = (draft.option.clone(), draft.words.clone());
-        edit(&mut draft);
-        if (&draft.option, &draft.words) != (&before.0, &before.1) {
+        if draft.words != words {
+            draft.words = words;
             draft.standing = Standing::Writing;
         }
         // A line break alone is not lost while I write.
-        match draft.option.is_none() && draft.words.is_empty() {
+        match draft.words.is_empty() {
             true => drafts.remove(&message),
             false => drafts.insert(message, draft),
         };
     }
 
     fn send(&mut self, message: MessageId) -> Option<RepliesEvent> {
-        let waited = self.waits.contains(&message);
         let drafts = Arc::make_mut(&mut self.drafts.0);
         let draft = drafts.get_mut(&message)?;
         if draft.is_closed() || draft.is_empty() {
@@ -202,7 +184,6 @@ impl Replies {
         draft.sending = Some(Sending {
             request,
             body: body.clone(),
-            waited,
             again_at: None,
         });
         Some(RepliesEvent::Reply {
@@ -221,7 +202,7 @@ impl Replies {
     ) -> Option<RepliesEvent> {
         if let Some(message) = self.let_go.remove(&request) {
             let came = Came::AfterILetGo;
-            let is_sent = matches!(outcome, Outcome::Sent { .. } | Outcome::Damaged { .. });
+            let is_sent = matches!(outcome, Outcome::Sent | Outcome::Damaged { .. });
             return is_sent.then_some(RepliesEvent::Sent { message, came });
         }
         let drafts = Arc::make_mut(&mut self.drafts.0);
@@ -234,13 +215,10 @@ impl Replies {
         let (message, draft) = drafts.iter_mut().find(|(_, draft)| is_it(draft))?;
         let may_be_sent = matches!(draft.standing, Standing::MayBeSent { .. });
         match outcome {
-            Outcome::Sent { closes } => {
+            Outcome::Sent => {
                 let message = message.clone();
-                let sending = drafts.remove(&message)?.sending?;
-                let came = match (sending.waited, closes) {
-                    (true, None) => Came::AfterAnAnswer,
-                    (true, Some(_)) | (false, _) => Came::AsSent,
-                };
+                drafts.remove(&message);
+                let came = Came::AsSent;
                 return Some(RepliesEvent::Sent { message, came });
             }
             // An earlier try may have sent it, and only the daemon knows.
@@ -277,20 +255,5 @@ impl Replies {
             })
         });
         again.collect()
-    }
-
-    /// An option answers a question, and nothing once somebody else did. What I wrote is still a reply.
-    fn let_go_of_answered_options(&mut self) {
-        let is_over = |message: &MessageId, draft: &Draft| {
-            draft.option.is_some() && !draft.is_closed() && !self.waits.contains(message)
-        };
-        if self.drafts.0.iter().any(|(it, draft)| is_over(it, draft)) {
-            Arc::make_mut(&mut self.drafts.0).retain(|message, draft| {
-                if is_over(message, draft) {
-                    draft.went = draft.option.take();
-                }
-                !draft.is_empty() || draft.is_closed()
-            });
-        }
     }
 }

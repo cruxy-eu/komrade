@@ -8,26 +8,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, AskQuestion, Asks, Body,
-    CheckError, CheckMail, CheckedMail, Choices, Delivery, DeliveryError, DeliveryPrinted, Ended,
-    Filed, HandedMail, HearError, HearMail, HeardMail, Input, KnownMail, KnownProject,
-    KnownWorkspace, KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded,
-    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MarkError, MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only,
-    Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
-    RequestId, Says, Scope, SendError, SendMessage, Sent, SettleQuestion, Settles, Sought, Speaks,
-    Stands, Subject, TakeDelivery, Takes, Then, Ticket, ToSend, Turn, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, Whose, Why,
+    Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, Body, CheckError, CheckMail,
+    CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
+    HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWorkspace, KnownWorkspaces,
+    ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox, LoadedMessage, MailBook,
+    MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead, MemoryMailStore,
+    MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed, ReadError, ReadSafehouse,
+    Reference, ReplyBody, ReplyToMessage, Request, RequestId, Scope, SendError, SendMessage, Sent,
+    Sought, Speaks, Stands, Subject, TakeDelivery, Takes, Then, Ticket, ToSend, Turn, WalkieTalkie,
+    WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
 pub const MAIN: &str = "claude@kp/0.19/main";
 pub const REVIEWER: &str = "reviewer@kp/0.19/main";
-
-/// What a question says that gives two answers to choose from, and no more.
-pub fn choosing(answers: [&str; 2]) -> Asks {
-    Asks::choosing(Choices::new(&answers.map(|it| (it, None))).unwrap())
-}
 
 /// The ID of each session is the address that it has here, as [`agent`] has it.
 pub fn workspace(address: &str, stands: Stands, sessions: &[&str]) -> KnownWorkspace {
@@ -115,7 +109,7 @@ pub fn note(request: &str, to: &str, subject: &str) -> SendMessage {
         request: request_id(request),
         to: to.to_owned(),
         near: None,
-        says: Says::Note,
+        kind: Kind::Note,
         subject: Subject::new(subject).unwrap(),
         body: Body::default(),
         within: None,
@@ -127,26 +121,6 @@ pub fn replying(request: &str, to: u64, body: &str) -> ReplyToMessage {
         request: request_id(request),
         message: MessageReference::Id(message_id(to)),
         body: ReplyBody::new(body).unwrap(),
-    }
-}
-
-pub fn taking_back(request: &str, question: u64, because: Option<&str>) -> SettleQuestion {
-    SettleQuestion {
-        request: request_id(request),
-        question: MessageReference::Id(message_id(question)),
-        settles: Settles::TakesBack {
-            because: because.map(|it| Why::new(it).unwrap()),
-        },
-    }
-}
-
-pub fn went_on(request: &str, question: u64, with: &str) -> SettleQuestion {
-    SettleQuestion {
-        settles: Settles::WentOn {
-            with: Why::new(with).unwrap(),
-            took: None,
-        },
-        ..taking_back(request, question, None)
     }
 }
 
@@ -315,30 +289,8 @@ impl Mail {
         }
     }
 
-    pub async fn ask_question(
-        &mut self,
-        actor: Actor,
-        question: AskQuestion,
-    ) -> Result<Sent, SendError> {
-        match self.ask(actor, Request::Ask(Box::new(question))).await {
-            Answer::Sent(sent) => sent,
-            other => panic!("another answer: {other:?}"),
-        }
-    }
-
     pub async fn reply(&mut self, actor: Actor, reply: ReplyToMessage) -> Result<Sent, SendError> {
         match self.ask(actor, Request::Reply(Box::new(reply))).await {
-            Answer::Sent(sent) => sent,
-            other => panic!("another answer: {other:?}"),
-        }
-    }
-
-    pub async fn settle(
-        &mut self,
-        actor: Actor,
-        settle: SettleQuestion,
-    ) -> Result<Sent, SendError> {
-        match self.ask(actor, Request::Settle(Box::new(settle))).await {
             Answer::Sent(sent) => sent,
             other => panic!("another answer: {other:?}"),
         }
@@ -475,18 +427,9 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
         Wanted::SentBefore { by, request } => {
             Loaded::SentBefore(store.sent_with(&by, &request).await?.map(Box::new))
         }
-        Wanted::ToSend {
-            to,
-            asked,
-            within,
-            reader,
-        } => Loaded::ToSend(Box::new(ToSend {
+        Wanted::ToSend { to, within, reader } => Loaded::ToSend(Box::new(ToSend {
             book: store.book().await?,
             mailbox: store.mailbox(&to).await?,
-            asked: match asked {
-                Some(asked) => Some(store.mailbox(&asked).await?),
-                None => None,
-            },
             within: match within {
                 Some(id) => store.safehouse(&id, &reader).await?,
                 None => None,

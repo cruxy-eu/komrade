@@ -6,7 +6,7 @@ use common::{
     API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, replying, safehouse_id,
 };
 use komrade_walkie_talkie::{
-    Actor, Body, LastMessage, ListError, Only, Says, Scope, SendMessage, Writer,
+    Actor, Body, LastMessage, ListError, Only, Scope, SendMessage, Writer,
 };
 
 fn workspace() -> Scope {
@@ -78,14 +78,9 @@ async fn a_damaged_last_message_hides_no_safehouse_of_mine() {
 
 /// The tab of a workspace follows the same scope, so each message that it hears of is in a safehouse that it lists.
 #[tokio::test]
-async fn a_workspace_has_the_safehouses_of_all_its_sessions_with_what_is_left_for_me() {
+async fn a_workspace_has_the_safehouses_of_all_its_sessions_with_what_is_unread_for_me() {
     let mut mail = Mail::new();
-    let ask = SendMessage {
-        says: Says::Question {
-            asks: Box::default(),
-        },
-        ..note("1", "tom", "Which base?")
-    };
+    let ask = note("1", "tom", "Which base?");
     mail.send(agent(REVIEWER), ask).await.unwrap();
     mail.send(agent(API), note("1", MAIN, "Between agents"))
         .await
@@ -96,22 +91,15 @@ async fn a_workspace_has_the_safehouses_of_all_its_sessions_with_what_is_left_fo
 
     let listed = mail.list_within(Actor::Me, workspace(), &[]).await.unwrap();
 
-    assert_eq!(listed.of.to_string(), "tom", "what is left is for me");
+    assert_eq!(listed.of.to_string(), "tom", "what is unread is for me");
     let of_each = listed.safehouses.iter();
-    let of_each = of_each.map(|it| {
-        let id = it.safehouse.id.clone();
-        (id, it.unread, it.open_question.clone())
-    });
+    let of_each = of_each.map(|it| (it.safehouse.id.clone(), it.unread));
     assert_eq!(
         of_each.collect::<Vec<_>>(),
-        [
-            (safehouse_id(2), 0, None),
-            (safehouse_id(1), 1, Some(message_id(1)))
-        ]
+        [(safehouse_id(2), 0), (safehouse_id(1), 1)]
     );
-    let waiting = mail.list_within(Actor::Me, workspace(), &[Only::Waiting]);
-    let waiting = waiting.await.unwrap().safehouses;
-    assert_eq!(waiting.len(), 1);
+    let unread = mail.list_within(Actor::Me, workspace(), &[Only::Unread]);
+    assert_eq!(unread.await.unwrap().safehouses.len(), 1);
     mail.check(Actor::Me, checking("a")).await.unwrap();
     let unread = mail.list_within(Actor::Me, workspace(), &[Only::Unread]);
     assert_eq!(unread.await.unwrap().safehouses, []);

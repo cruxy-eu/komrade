@@ -18,7 +18,6 @@ use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 use crate::arrange::{ChangedIn, Show};
 use crate::asked::Asked;
 use crate::ending::{Answer, Because, Came, Held, Stage, WorkspaceEnd};
-use crate::mail::MailCard;
 use crate::signs::Sign;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
@@ -100,16 +99,6 @@ pub fn stands(agent: Option<Agent>, state: TerminalState) -> Option<&'static str
     }
 }
 
-/// What a line says of a session of which a message waits for me: also that nobody can go on with the answer there, so
-/// that I know it before I write one.
-pub fn waits(state: TerminalState) -> &'static str {
-    match state {
-        TerminalState::Gone => "waits for you, directory gone",
-        TerminalState::Unreachable => "waits for you, out of reach",
-        TerminalState::Live | TerminalState::Down | TerminalState::Unknown => sign(Sign::Waits),
-    }
-}
-
 /// What an agent does, or nothing for one that is idle.
 pub fn agent(state: AgentState) -> Option<&'static str> {
     match state {
@@ -133,20 +122,6 @@ pub fn sign(sign: Sign) -> &'static str {
         Sign::Done => "done",
         Sign::Works => "works",
     }
-}
-
-/// What the card over the list says: `2 messages wait for you`.
-pub fn mail(card: &MailCard) -> String {
-    match card.messages {
-        1 => "1 message waits for you".to_owned(),
-        messages => format!("{messages} messages wait for you"),
-    }
-}
-
-/// Who wrote them: `from claude@platform/0.19/fail-fetch, tom`.
-pub fn mail_from(card: &MailCard) -> String {
-    let from: Vec<String> = card.from.iter().map(ToString::to_string).collect();
-    format!("from {}", from.join(", "))
 }
 
 /// How the terminal of a session stands.

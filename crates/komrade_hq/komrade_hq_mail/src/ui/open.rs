@@ -15,12 +15,12 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie_api::{KeptMessage, MailText, Message, Opener, Writer};
 
-use super::{Around, MailPane, Run, chip, kind, on_one_line, reply, waits};
+use super::{Around, MailPane, Run, chip, kind, on_one_line, reply};
 use crate::answering::Brings;
 use crate::reading;
 use crate::state::MailCommand;
-use crate::talk::{self, Head, Part, Stands, Talk};
-use crate::view::{Contact, OpenView, OpensAt, Over, ReplyAt, ReplyView};
+use crate::talk::{self, Head, Part, Talk};
+use crate::view::{Contact, OpenView, OpensAt, ReplyAt, ReplyView};
 use crate::words;
 
 /// The room at the left and the right of the messages and of the field.
@@ -97,7 +97,6 @@ impl Messages {
     pub(super) fn open(
         &self,
         open: &OpenView,
-        me: Option<&Address>,
         pane: &MailPane,
         around: Around,
         theme: &Theme,
@@ -107,15 +106,11 @@ impl Messages {
         let drawing = Drawing {
             messages: Arc::clone(&open.messages),
             subject: open.subject.clone(),
-            waits: open.waits.clone(),
-            waited: open.waited.clone(),
-            over: open.over.clone(),
             replies: open.replies.clone(),
             field: open.field.as_ref().map(|it| it.message.clone()),
             marked: open.marked.clone(),
             names: open.names.clone(),
             run: Rc::clone(run),
-            me: me.cloned(),
             around,
             theme: theme.clone(),
         };
@@ -417,16 +412,12 @@ struct Drawing {
     messages: Arc<Vec<KeptMessage>>,
     /// That of the safehouse, which its head says.
     subject: MailText,
-    waits: Vec<MessageId>,
-    waited: BTreeSet<MessageId>,
-    over: Vec<(MessageId, Over)>,
     replies: Vec<ReplyView>,
     /// The message that the field is for.
     field: Option<MessageId>,
     marked: Option<MessageId>,
     names: Names,
     run: Run,
-    me: Option<Address>,
     around: Around,
     theme: Theme,
 }
@@ -452,8 +443,6 @@ impl Drawing {
         let talk = Talk {
             messages: &self.messages,
             names: &self.names,
-            me: self.me.as_ref(),
-            waited: &self.waited,
             now: self.around.now,
             zone: self.around.zone,
         };
@@ -466,10 +455,7 @@ impl Drawing {
         };
         row(over)
             .children(line.day.map(|day| self.separator(day)))
-            .child(match line.stands {
-                Stands::Apart => self.apart(message, line.head.as_ref()),
-                Stands::InTheTalk => self.in_the_talk(message, line.head.as_ref()),
-            })
+            .child(self.in_the_talk(message, line.head.as_ref()))
             .into_any_element()
     }
 
@@ -503,57 +489,7 @@ impl Drawing {
         self.marked.as_ref() == Some(&message.id)
     }
 
-    /// A question to me, in a box. What waits for me has a ring around it, and the one that the field is for a stronger one.
-    fn apart(&self, message: &Message, head: Option<&Head>) -> Div {
-        let theme = &self.theme;
-        let does_wait = self.waits.contains(&message.id);
-        let edge = match (self.is_marked(message), does_wait) {
-            (true, _) => theme.accent,
-            (false, true) => theme.accent.opacity(0.45),
-            (false, false) => theme.line_2,
-        };
-        let when = match does_wait {
-            true => {
-                let Around { now, zone, .. } = self.around;
-                let since = komrade_hq_shell::words::moment(message.sent_at, now, zone);
-                waits(format!("waits for you since {since}"), theme)
-            }
-            false => self.time(message),
-        };
-        let first = head.map(|head| {
-            // In a small window that it waits goes to a line of its own, before a name is cut.
-            let says = self.head(message, head).flex_wrap().child(when);
-            div()
-                .flex()
-                .items_start()
-                .gap(px(8.))
-                .mb(px(4.))
-                .child(says.flex_1().min_w_0())
-                .child(reply::begins(message, theme, &self.run))
-        });
-        let of_box = div()
-            .w_full()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(edge)
-            .bg(theme.panel)
-            .px(px(12.))
-            .py(px(9.))
-            .children(first)
-            .child(self.body(message));
-        let around = div().max_w(px(READS_WELL));
-        match does_wait {
-            true => around
-                .mx(px(-3.))
-                .p(px(3.))
-                .rounded(px(11.))
-                .bg(theme.accent_soft)
-                .child(of_box),
-            false => around.child(of_box),
-        }
-    }
-
-    /// Any other message. What I can do with it shows while I point at it.
+    /// What I can do with it shows while I point at it.
     fn in_the_talk(&self, message: &Message, head: Option<&Head>) -> Div {
         let theme = &self.theme;
         let group = SharedString::from(format!("message:{}", message.id));
@@ -589,7 +525,7 @@ impl Drawing {
             .max_w(px(READS_WELL))
             .children(mark)
             .children(head.map(|it| self.head(message, it).child(self.time(message))))
-            .children(head.and_then(|it| self.answers(it)))
+            .children(head.and_then(|it| self.replies_to(it)))
             .child(self.body(message))
             .child(pointed_at)
     }
@@ -603,16 +539,16 @@ impl Drawing {
             .child(words::time(message.sent_at, self.around.zone))
     }
 
-    /// The question that `message` answers, on one line.
-    fn answers(&self, head: &Head) -> Option<Div> {
+    /// The message that this one replies to, on one line.
+    fn replies_to(&self, head: &Head) -> Option<Div> {
         let theme = &self.theme;
-        let question = head.answers.as_ref()?;
+        let title = head.replies_to.as_ref()?;
         let says = div()
             .mb(px(2.))
             .truncate()
             .text_size(theme.small_size)
             .text_color(theme.muted);
-        Some(says.child(words::answers(question)))
+        Some(says.child(words::replies_to(title)))
     }
 
     /// Who wrote `message`, to whom and what it is, without when.
@@ -630,9 +566,6 @@ impl Drawing {
             let to = div().min_w_0().flex().items_center().gap(px(6.));
             to.child(arrow).child(name.text_color(theme.text_2))
         });
-        let over = self.over.iter().find(|(it, _)| it == id);
-        let over = over.map(|(_, over)| words::over(*over));
-        let over = over.map(|says| chip(theme).text_size(px(11.)).child(says));
         div()
             .flex()
             .items_center()
@@ -642,7 +575,6 @@ impl Drawing {
             .child(writer)
             .children(to)
             .children(head.kind.map(|it| kind(it, theme)))
-            .children(over)
     }
 
     fn body(&self, message: &Message) -> Div {
@@ -652,8 +584,6 @@ impl Drawing {
         let kept = reply.filter(|_| self.field.as_ref() != Some(id));
         let kept = kept.and_then(|it| reply::kept(it, theme, &self.run));
         let subject = words::subject_over(message, &self.subject);
-        let asks = message.asks.as_ref();
-        let has_options = asks.is_some_and(|it| !it.options.is_empty());
         let colour = match message.written_by {
             Writer::User => theme.accent_text,
             Writer::Agent | Writer::Unknown => theme.text_2,
@@ -689,7 +619,6 @@ impl Drawing {
                         cut.of
                     ))
             }))
-            .children(has_options.then(|| reply::options(message, reply, theme, &self.run)))
             .children(kept)
     }
 

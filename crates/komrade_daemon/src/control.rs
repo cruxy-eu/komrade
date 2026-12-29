@@ -2423,59 +2423,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn my_mailbox_says_that_a_question_waits_no_more_once_its_session_ends() {
-        use komrade_walkie_talkie_client::{Ask, MailText, MyMailChange, WalkieTalkieClient};
-
-        let dir = tempfile::tempdir().unwrap();
-        let served = WithSessions::served(&dir).await;
-        served.adopt_by_hand().await;
-        let id = komrade_session::SessionId::from("a1b2c3d4");
-        let taken = served.sessions.take_session_token(id.clone()).await;
-        let configuration = ControlClientConfiguration::new(served.socket.clone());
-        let mine = WalkieTalkieClient::new(ControlClient::new(configuration.clone()).unwrap());
-        let agent = ControlClient::new(ControlClientConfiguration {
-            token: Some(taken.unwrap().unwrap().token),
-            ..configuration
-        });
-        let ask = Ask {
-            request: "request-1".to_owned(),
-            to: Some(Fleet::default().me().to_string()),
-            instead_of: None,
-            question: MailText::new("Which base?"),
-            options: vec![],
-            body: MailText::default(),
-            r#in: None,
-            advice: None,
-            undoing: None,
-            holds_up: None,
-            as_it_is: None,
-        };
-        let asked = WalkieTalkieClient::new(agent.unwrap()).ask(&ask).await;
-        asked.unwrap().unwrap();
-        let mut followed = mine.follow().await.unwrap();
-        let StreamMessage::Snapshot(before) = followed.next().await.unwrap() else {
-            panic!("the snapshot comes first");
-        };
-
-        let ended = komrade_sessions_client::EndSession { id, caller: None };
-        served.sessions.end_session(ended).await.unwrap().unwrap();
-        let waits_no_more = async {
-            loop {
-                let StreamMessage::Change(change) = followed.next().await.unwrap() else {
-                    panic!("only changes come after the snapshot");
-                };
-                if let MyMailChange::WaitingLeft { message } = change.change {
-                    return message;
-                }
-            }
-        };
-        let in_time = tokio::time::timeout(LONG_ENOUGH, waits_no_more).await;
-
-        let waited: Vec<_> = before.state.waits.iter().map(|it| &it.message).collect();
-        assert_eq!(waited, [&in_time.expect("it is told in time")]);
-    }
-
     /// Ending the session `by-hand` with its worktree, agreeing to `lose` that.
     fn with_its_worktree(
         lose: Option<komrade_sessions_client::WorkToLose>,

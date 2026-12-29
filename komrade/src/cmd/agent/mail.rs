@@ -117,7 +117,7 @@ fn handed_over(delivery: &HandedMail) -> MailHandedOver<'_> {
     let named = |ids: &[_]| ids.iter().map(ToString::to_string).collect();
     MailHandedOver {
         address: delivery.address.to_string(),
-        messages: to_read(&delivery.messages, &delivery.closed),
+        messages: to_read(&delivery.messages),
         given_before: named(&delivery.given_before),
         unreadable: named(&delivery.unreadable),
         rest: match delivery.rest {
@@ -157,11 +157,8 @@ pub mod tests {
                 written_by: Writer::Agent,
                 to: "login@kp/main".parse().unwrap(),
                 in_reply_to: None,
-                instead_of: None,
-                asked_by: None,
                 subject: Some(MailText::new("The port is 8443 now")),
                 body: MailText::new(body),
-                asks: None,
                 sent_at: Timestamp::UNIX_EPOCH,
                 cut: None,
             }],
@@ -184,7 +181,6 @@ pub mod tests {
         HandedMail {
             address: "login@kp/main".parse().unwrap(),
             messages: vec![],
-            closed: vec![],
             given_before: vec![],
             unreadable: vec![],
             rest: None,

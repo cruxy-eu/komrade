@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_kernel::{Address, MessageId, SafehouseId};
+use komrade_kernel::{Address, SafehouseId};
 
-use super::checking::hand_on;
 use super::sending::workspace_of;
 use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
 use crate::contracts::{Among, InList, KeptSafehouse, LastOf, ListFilter, ListOf, MailOf};
-use crate::mailbox::{Mailbox, Read, Wants};
+use crate::mailbox::Mailbox;
 use crate::message::{Holder, Reader, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, Only, ReadError,
@@ -17,23 +16,15 @@ use crate::requests::{
 };
 use crate::scope::Scope;
 
-/// What is left to do in each safehouse.
-pub(super) type Left = BTreeMap<SafehouseId, LeftIn>;
-
-#[derive(Debug, Default)]
-pub(super) struct LeftIn {
-    unread: usize,
-    /// The oldest one, with its position.
-    open_question: Option<(u64, MessageId)>,
-    waits: bool,
-}
+/// How much is unread in each safehouse in which anything is.
+pub(super) type Unread = BTreeMap<SafehouseId, usize>;
 
 #[derive(Debug)]
 pub(super) struct Listing {
     by: Writer,
     /// What was asked for, in full.
     pub(super) address: Address,
-    /// Whose mailboxes say what is left to do.
+    /// Whose mailboxes say what is unread.
     pub(super) of: MailOf,
     /// What the safehouses are listed by, when it is not that mail.
     within: Option<Scope>,
@@ -41,18 +32,12 @@ pub(super) struct Listing {
     pub(super) most: usize,
     /// Why nobody has the address now. It may have mail all the same.
     pub(super) missing: Option<FindAddressError>,
-    /// Whether the one who asked still waits is found in it, when it is known.
-    addresses: Option<AddressBook>,
     workspace_not_known: Option<String>,
 }
 
 impl Listing {
     /// The mailboxes that were `loaded`, but a damaged one of the workspace of whoever lists their own: that one is said.
-    pub(super) fn take(
-        &mut self,
-        mut loaded: Vec<LoadedMailbox>,
-    ) -> Result<Vec<Mailbox>, ListError> {
-        hand_on(&mut loaded, self.addresses.as_ref());
+    pub(super) fn take(&mut self, loaded: Vec<LoadedMailbox>) -> Result<Vec<Mailbox>, ListError> {
         let mut mailboxes = Vec::new();
         for (at, mailbox) in loaded.into_iter().enumerate() {
             match (mailbox, &mut self.of) {
@@ -157,7 +142,6 @@ impl WalkieTalkie {
             only: list.only,
             most: list.most.min(self.config.listed),
             missing,
-            addresses: addresses.ok(),
             workspace_not_known,
         })
     }
@@ -174,17 +158,11 @@ impl WalkieTalkie {
     }
 
     pub(super) fn list(&self, listing: Listing, mailboxes: &[Mailbox]) -> Step {
-        let left = left_in(mailboxes, listing.addresses.as_ref(), &listing.by);
-        let holds = |only: &Only, left: &LeftIn| match only {
-            Only::Unread => left.unread > 0,
-            Only::Waiting => left.waits,
-        };
-        let among = if listing.only.is_empty() {
-            Among::All
+        let unread = unread_in(mailboxes, &listing.by);
+        let among = if listing.only.contains(&Only::Unread) {
+            Among::Only(unread.keys().cloned().collect())
         } else {
-            let asked = left.iter();
-            let asked = asked.filter(|(_, left)| listing.only.iter().all(|only| holds(only, left)));
-            Among::Only(asked.map(|(id, _)| id.clone()).collect())
+            Among::All
         };
         let is_none = matches!(&among, Among::Only(ids) if ids.is_empty());
         let by = match &listing.within {
@@ -209,39 +187,30 @@ impl WalkieTalkie {
         };
         let stage = Stage::List {
             listing,
-            left,
+            unread,
             among,
         };
         Step::Load(Box::new(stage), Wanted::Safehouses { filter })
     }
 }
 
-/// What is left to do in the safehouses of `mailboxes`, as `by` lists them. What a session wrote to its own workspace is
-/// left to the next main session, and not to that one. A session that ended waits for no answer any more, as
-/// `addresses` say.
-pub(super) fn left_in<'a>(
+/// How much is unread in the safehouses of `mailboxes`, as `by` lists them. What a session wrote to its own workspace is
+/// left to the next main session, and not to that one.
+pub(super) fn unread_in<'a>(
     mailboxes: impl IntoIterator<Item = &'a Mailbox>,
-    addresses: Option<&AddressBook>,
     by: &Writer,
-) -> Left {
-    let mut left = Left::new();
-    let entries = mailboxes.into_iter().flat_map(Mailbox::entries);
+) -> Unread {
+    let mut unread = Unread::new();
+    let entries = mailboxes.into_iter().flat_map(Mailbox::unread);
     for entry in entries.filter(|it| *by == Writer::Me || it.is_for(by)) {
-        let left = left.entry(entry.safehouse.clone()).or_default();
-        left.unread += usize::from(entry.read == Read::Unread);
-        let waits = addresses.map_or_else(|| entry.waits(), |it| it.waits(entry));
-        left.waits |= waits;
-        let is_older = (left.open_question.as_ref()).is_none_or(|(at, _)| entry.position < *at);
-        if entry.wants == Wants::AnAnswer && waits && is_older {
-            left.open_question = Some((entry.position, entry.message.clone()));
-        }
+        *unread.entry(entry.safehouse.clone()).or_default() += 1;
     }
-    left
+    unread
 }
 
 pub(super) fn listed(
     listing: Listing,
-    left: &Left,
+    unread: &Unread,
     among: &Among,
     kept: Vec<InList>,
 ) -> Result<ListedSafehouses, ListError> {
@@ -263,7 +232,7 @@ pub(super) fn listed(
     let mut unreadable = Vec::new();
     for place in kept {
         match place {
-            InList::Safehouse(safehouse) => safehouses.push(with_left(left, *safehouse)),
+            InList::Safehouse(safehouse) => safehouses.push(with_unread(unread, *safehouse)),
             InList::Unreadable { id } => unreadable.push(id),
         }
     }
@@ -283,13 +252,10 @@ pub(super) fn id_of(place: &InList) -> &SafehouseId {
     }
 }
 
-/// `safehouse` with what is `left` to do in it.
-pub(super) fn with_left(left: &Left, safehouse: KeptSafehouse) -> ListedSafehouse {
-    let left = left.get(&safehouse.id);
-    let open = left.and_then(|it| it.open_question.as_ref());
+/// `safehouse` with how much is `unread` in it.
+pub(super) fn with_unread(unread: &Unread, safehouse: KeptSafehouse) -> ListedSafehouse {
     ListedSafehouse {
-        unread: left.map_or(0, |it| it.unread),
-        open_question: open.map(|(_, message)| message.clone()),
+        unread: unread.get(&safehouse.id).copied().unwrap_or_default(),
         safehouse,
     }
 }

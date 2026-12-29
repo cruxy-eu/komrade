@@ -53,7 +53,7 @@ pub(super) fn mark(marking: Marking, mut mailbox: Mailbox) -> Step {
     if read.is_empty() {
         return Step::done(Answer::Marked(Ok(())));
     }
-    mailbox.mark_read(&read, &Writer::Me);
+    mailbox.mark_read(&read);
     let changes = MailChanges {
         sent: None,
         mailboxes: vec![mailbox],

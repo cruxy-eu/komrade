@@ -15,7 +15,7 @@ use crate::sessions::{AgentsAre, Sessions};
 pub enum Sign {
     /// Its agent cannot go on without me: it needs a permission or a login, or does not say what.
     Blocked,
-    /// Its agent asked me a question, or a message of it waits for me.
+    /// Its agent asked me a question.
     Waits,
     /// The turn of its agent failed, and I did not look since.
     Failed,

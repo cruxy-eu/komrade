@@ -1,6 +1,6 @@
 //! What a view says of a draft, in words.
 
-use crate::draft::{ChosenOption, Standing};
+use crate::draft::Standing;
 
 /// Why a draft is still there, or nothing while I write it.
 pub fn standing(standing: &Standing) -> Option<String> {
@@ -15,13 +15,4 @@ pub fn standing(standing: &Standing) -> Option<String> {
             "It was sent, and cannot be read any more: {reason}. HQ does not send it again."
         )),
     }
-}
-
-/// What is said of an option that went because its question does not wait any more.
-pub fn went(option: &ChosenOption) -> String {
-    let says = option.says.as_str();
-    format!(
-        "Option {}, “{says}”, is not chosen any more.",
-        option.number
-    )
 }

@@ -12,7 +12,7 @@ use std::rc::Rc;
 use chrono::FixedOffset;
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    ScrollHandle, SharedString, Window, div, prelude::*, px, relative,
+    ScrollHandle, Window, div, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_shell::{Connection, Focus, Timestamp};
@@ -165,7 +165,7 @@ impl MailPane {
             let words = writes.draft.words.as_str().to_owned();
             let open = view.open.as_ref();
             let to = open.map_or_else(|| writes.to.to_string(), |it| it.names.of(&writes.to));
-            let invites = words::invites(writes, &to);
+            let invites = words::invites(&to);
             self.reply.update(cx, |reply, cx| {
                 if reply.value().as_ref() != words {
                     reply.set_value(words, window, cx);
@@ -194,9 +194,7 @@ impl MailPane {
         run: &Run,
     ) -> impl IntoElement + use<> {
         let open = match &view.open {
-            Some(open) => self
-                .messages
-                .open(open, view.me.as_ref(), self, around, theme, run),
+            Some(open) => self.messages.open(open, self, around, theme, run),
             None => div()
                 .size_full()
                 .child(div().h(px(HEAD_HEIGHT)))
@@ -236,24 +234,10 @@ fn chip(theme: &Theme) -> Div {
         .text_color(theme.text_2)
 }
 
-/// That something waits for me, in the colour that it has in the list of the workspaces.
-fn waits(says: impl Into<SharedString>, theme: &Theme) -> Div {
-    chip(theme)
-        .px(px(6.))
-        .py(px(0.))
-        .border_color(theme.accent.opacity(0.5))
-        .bg(theme.accent_soft)
-        .text_size(px(11.))
-        .text_color(theme.accent_text)
-        .child(says.into())
-}
-
 /// The type of a message.
 fn kind(kind: Kind, theme: &Theme) -> Div {
     let (soft, colour) = match kind {
-        Kind::Note | Kind::TakenBack | Kind::WentOn | Kind::Unknown => (theme.raised, theme.text_2),
-        Kind::Question => (theme.purple_soft, theme.purple),
-        Kind::Answer => (theme.accent_soft, theme.accent_text),
+        Kind::Note | Kind::Unknown => (theme.raised, theme.text_2),
         Kind::Escalation => (theme.orange_soft, theme.orange),
     };
     div()

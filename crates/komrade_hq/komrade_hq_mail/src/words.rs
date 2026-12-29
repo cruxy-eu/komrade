@@ -5,7 +5,7 @@ use komrade_hq_shell::{Connection, Timestamp};
 use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
-use crate::view::{Empty, Older, Over, ReplyIs, ReplyView};
+use crate::view::{Empty, Older};
 
 pub fn filter(filter: Filter) -> &'static str {
     match filter {
@@ -19,7 +19,7 @@ pub fn empty(empty: Empty) -> (&'static str, &'static str) {
     match empty {
         Empty::NotRead => ("Reading the mail…", ""),
         Empty::NoMail => ("No mail, Komrade.", ""),
-        Empty::NothingUnread => ("Nothing is unread, and nothing waits for you.", ""),
+        Empty::NothingUnread => ("Nothing is unread.", ""),
         Empty::NotFound => ("No safehouse has these words.", "esc ends the search"),
     }
 }
@@ -27,50 +27,30 @@ pub fn empty(empty: Empty) -> (&'static str, &'static str) {
 pub fn kind(kind: Kind) -> &'static str {
     match kind {
         Kind::Note => "note",
-        Kind::Question => "question",
-        Kind::TakenBack => "no answer needed",
-        Kind::WentOn => "went on without an answer",
-        Kind::Answer => "answer",
         Kind::Escalation => "escalation",
         // The daemon is newer than this window, and its text is there all the same.
         Kind::Unknown => "message",
     }
 }
 
-/// What the chip of a question that does not wait any more says.
-pub fn over(over: Over) -> &'static str {
-    match over {
-        Over::Answered => "answered",
-        Over::WaitsNoMore => "waits no more",
-    }
-}
-
-/// What begins a reply to a message.
+/// What begins a reply to a message, and what sends it.
 pub const BEGINS: &str = "Reply";
 
 /// What copies what was sent or may be, and what drops it.
 pub const COPY: &str = "Copy";
 pub const LET_GO: &str = "Let go of it";
 
-/// What is said over the field, before I send: what `reply` does, to the message of `name` that is about `title`.
-pub fn goes_to(reply: &ReplyView, name: &str, title: Option<&str>) -> String {
-    let does = match reply.is {
-        ReplyIs::Answer => match &reply.draft.option {
-            Some(option) => format!("Answers {name} with option {}", option.number),
-            None => format!("Answers {name}"),
-        },
-        ReplyIs::MayAnswer => format!("May answer {name}, and close it"),
-        ReplyIs::Reply | ReplyIs::After(_) => return format!("Reply to {name}"),
-    };
+/// What is said over the field, before I send: that it replies to the message of `name` that is about `title`.
+pub fn goes_to(name: &str, title: Option<&str>) -> String {
     match title {
-        Some(title) => format!("{does}: {title}"),
-        None => does,
+        Some(title) => format!("Reply to {name}: {title}"),
+        None => format!("Reply to {name}"),
     }
 }
 
-/// What is over an answer to `question`.
-pub fn answers(question: &str) -> String {
-    format!("Answers: {question}")
+/// What is over a reply to the message that is about `title`.
+pub fn replies_to(title: &str) -> String {
+    format!("Replies to: {title}")
 }
 
 /// What the field says while there is no message that it is for.
@@ -79,42 +59,9 @@ pub const FOR_NOTHING: &str = "Click “Reply” at a message to write to it";
 /// What is said under something that I wrote to a message and did not send.
 pub const NOT_SENT_YET: &str = "Not sent yet";
 
-/// What is said under the field of `reply`, before I send it, when there is more to say than what it does.
-pub fn note(reply: &ReplyView) -> Option<String> {
-    let is = match reply.is {
-        ReplyIs::Answer | ReplyIs::MayAnswer | ReplyIs::Reply => None,
-        ReplyIs::After(Over::Answered) => {
-            Some("This was answered already. What you write goes as a reply.")
-        }
-        ReplyIs::After(Over::WaitsNoMore) => Some("This question waits no more."),
-    };
-    let went = reply
-        .draft
-        .went
-        .as_ref()
-        .map(komrade_hq_replies::words::went);
-    let parts: Vec<_> = is.map(str::to_owned).into_iter().chain(went).collect();
-    (!parts.is_empty()).then(|| parts.join(" "))
-}
-
-/// What the field of `reply`, which is to `to`, says while I wrote nothing.
-pub fn invites(reply: &ReplyView, to: &str) -> String {
-    match (reply.is, &reply.draft.option) {
-        (ReplyIs::Answer, Some(option)) => format!(
-            "Answer {to}… (option {} is chosen; add a note if you like)",
-            option.number
-        ),
-        (ReplyIs::Answer | ReplyIs::MayAnswer, _) => format!("Answer {to}…"),
-        (ReplyIs::Reply | ReplyIs::After(_), _) => format!("Reply to {to}…"),
-    }
-}
-
-/// What its button says.
-pub fn sends(is: ReplyIs) -> &'static str {
-    match is {
-        ReplyIs::Answer | ReplyIs::MayAnswer => "Answer",
-        ReplyIs::Reply | ReplyIs::After(_) => "Reply",
-    }
+/// What the field of a reply to `name` says while I wrote nothing.
+pub fn invites(name: &str) -> String {
+    format!("Reply to {name}…")
 }
 
 /// `text` on one line.
@@ -122,7 +69,7 @@ pub fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The subject to show over the body of `message`, in which an agent asks its question. Nothing when it says no more than
+/// The subject to show over the body of `message`, in which an agent may ask something. Nothing when it says no more than
 /// that of the `safehouse`, which is over all of its messages.
 pub fn subject_over<'m>(message: &'m Message, safehouse: &MailText) -> Option<&'m str> {
     let subject = message.subject.as_ref()?.as_str().trim();
@@ -156,7 +103,7 @@ pub fn notice(connection: Connection, as_of: Option<&str>) -> Option<String> {
         Connection::Live | Connection::NotServed | Connection::NotKnown => return None,
         Connection::Connecting => "Connecting to the daemon.",
         Connection::NoDaemon => {
-            "The daemon cannot be asked for your mail now. What came or was answered since is not shown."
+            "The daemon cannot be asked for your mail now. What came since is not shown."
         }
     };
     Some(match as_of {

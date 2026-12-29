@@ -7,7 +7,7 @@ use common::{API, MAIN, Mail, agent, checking, message_id, note, numbers, safeho
 use komrade_kernel::SessionId;
 use komrade_walkie_talkie::{
     Actor, FindAddressError, KnownWorkspace, KnownWorkspaces, ListError, MailStore, Only, Reaches,
-    ReadError, Reference, Says, SendError, SendMessage,
+    ReadError, Reference, SendError, SendMessage,
 };
 
 /// What the session at `MAIN` is called once it was renamed.
@@ -59,32 +59,24 @@ fn end(mail: &mut Mail, name: &str) {
     main_of(mail).sessions.remove(&name).unwrap();
 }
 
-fn question(request: &str, to: &str) -> SendMessage {
-    SendMessage {
-        says: Says::Question {
-            asks: Box::default(),
-        },
-        ..note(request, to, "Which base?")
-    }
-}
-
 #[tokio::test]
-async fn unread_mail_and_open_questions_follow_a_rename() {
+async fn unread_mail_follows_a_rename() {
     let mut mail = Mail::new();
-    mail.send(agent(API), question("1", MAIN)).await.unwrap();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
     mail.send(agent(MAIN), note("1", API, "Mine"))
         .await
         .unwrap();
     rename(&mut mail);
     start_the_next(&mut mail);
 
-    let waiting = mail.list(renamed(), None, &[Only::Waiting]).await.unwrap();
+    let unread = mail.list(renamed(), None, &[Only::Unread]).await.unwrap();
     let all = mail.list(renamed(), None, &[]).await.unwrap();
     let checked = mail.check(renamed(), checking("a")).await.unwrap();
 
-    assert_eq!(waiting.of.to_string(), WORKER);
-    assert_eq!(waiting.safehouses.len(), 1);
-    assert_eq!(waiting.safehouses[0].open_question, Some(message_id(1)));
+    assert_eq!(unread.of.to_string(), WORKER);
+    assert_eq!(unread.safehouses.len(), 1);
     assert_eq!(
         all.safehouses.len(),
         2,
@@ -104,7 +96,9 @@ async fn unread_mail_and_open_questions_follow_a_rename() {
 async fn a_session_has_nothing_of_the_one_that_had_its_name_before() {
     for before in ["renamed", "ended"] {
         let mut mail = Mail::new();
-        mail.send(agent(API), question("1", MAIN)).await.unwrap();
+        mail.send(agent(API), note("1", MAIN, "Which base?"))
+            .await
+            .unwrap();
         mail.send(agent(MAIN), note("1", API, "Mine"))
             .await
             .unwrap();
@@ -114,7 +108,7 @@ async fn a_session_has_nothing_of_the_one_that_had_its_name_before() {
         }
         start_the_next(&mut mail);
 
-        for only in [&[][..], &[Only::Unread], &[Only::Waiting]] {
+        for only in [&[][..], &[Only::Unread]] {
             let listed = mail.list(next(), None, only).await.unwrap();
             assert_eq!(listed.safehouses, [], "{before}");
         }

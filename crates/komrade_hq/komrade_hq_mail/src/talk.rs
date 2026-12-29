@@ -1,8 +1,6 @@
 //! The messages of a safehouse as a talk: which of them go on from the one before, what is said over the others, and what of
 //! a text is code.
 
-use std::collections::BTreeSet;
-
 use chrono::{FixedOffset, TimeDelta};
 use komrade_hq_shell::{Names, Timestamp};
 use komrade_kernel::{Address, MessageId};
@@ -20,7 +18,6 @@ pub struct Line {
     pub day: Option<String>,
     /// Missing when it goes on from the message before it.
     pub head: Option<Head>,
-    pub stands: Stands,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,16 +26,8 @@ pub struct Head {
     pub to: Option<Address>,
     /// Its type, when it is no note.
     pub kind: Option<Kind>,
-    /// The question that it answers, on one line.
-    pub answers: Option<String>,
-}
-
-/// How a message stands among the others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stands {
-    /// In a box: something is asked of me, or was.
-    Apart,
-    InTheTalk,
+    /// The message that it replies to, on one line, when that does not stand right over it.
+    pub replies_to: Option<String>,
 }
 
 /// The messages of a safehouse, with what has to be known to say who talks to whom.
@@ -46,9 +35,6 @@ pub enum Stands {
 pub struct Talk<'a> {
     pub messages: &'a [KeptMessage],
     pub names: &'a Names,
-    pub me: Option<&'a Address>,
-    /// Those that waited for me at some time since the safehouse was opened.
-    pub waited: &'a BTreeSet<MessageId>,
     pub now: Timestamp,
     pub zone: FixedOffset,
 }
@@ -63,45 +49,47 @@ impl Talk<'_> {
         let day_before = readable.next().map(day);
         let day = Some(day(message)).filter(|it| day_before.as_ref() != Some(it));
         let before = earlier.last().and_then(|it| it.message.as_ref());
-        let stands = self.stands(message);
+        let replies_to = self.replies_to(before, message);
         let goes_on = day.is_none()
-            && stands == Stands::InTheTalk
+            && replies_to.is_none()
             && before.is_some_and(|it| self.goes_on(it, message));
         Some(Line {
             day,
-            head: (!goes_on).then(|| self.head(before, message)),
-            stands,
+            head: (!goes_on).then(|| self.head(before, message, replies_to)),
         })
-    }
-
-    fn stands(&self, message: &Message) -> Stands {
-        let asks_me = message.kind == Kind::Question && self.me == Some(&message.to);
-        match asks_me || self.waited.contains(&message.id) {
-            true => Stands::Apart,
-            false => Stands::InTheTalk,
-        }
     }
 
     fn goes_on(&self, before: &Message, message: &Message) -> bool {
         let are_notes = before.kind == Kind::Note && message.kind == Kind::Note;
         are_notes
-            && self.stands(before) == Stands::InTheTalk
             && before.from == message.from
             && before.to == message.to
             && message.sent_at - before.sent_at <= GOES_ON_WITHIN
     }
 
-    fn head(&self, before: Option<&Message>, message: &Message) -> Head {
+    /// The message that `message` replies to, unless that is clear from the one `before`.
+    fn replies_to(&self, before: Option<&Message>, message: &Message) -> Option<String> {
+        let id = &message.in_reply_to.as_ref()?.message;
+        let is_clear = before.is_some_and(|it| {
+            let goes_on = it.from == message.from
+                && (it.in_reply_to.as_ref()).is_some_and(|it| it.message == *id);
+            it.id == *id || goes_on
+        });
+        let replied_to = (!is_clear).then(|| message_of(self.messages, id))?;
+        replied_to.map(title)
+    }
+
+    fn head(
+        &self,
+        before: Option<&Message>,
+        message: &Message,
+        replies_to: Option<String>,
+    ) -> Head {
         let is_obvious = self.names.are_two() || before.is_some_and(|it| it.from == message.to);
-        let answered = message
-            .in_reply_to
-            .as_ref()
-            .filter(|_| message.kind == Kind::Answer);
-        let answered = answered.and_then(|id| message_of(self.messages, id));
         Head {
             to: (!is_obvious).then(|| message.to.clone()),
             kind: (message.kind != Kind::Note).then_some(message.kind),
-            answers: answered.map(title),
+            replies_to,
         }
     }
 }
@@ -290,7 +278,7 @@ impl Fence {
 
 #[cfg(test)]
 mod tests {
-    use komrade_walkie_talkie_api::MailText;
+    use komrade_walkie_talkie_api::{MailText, RepliedTo};
 
     use super::*;
     use crate::fixtures;
@@ -318,19 +306,12 @@ mod tests {
 
     /// How each of `messages` is drawn, when `dev` is me.
     fn lines(messages: &[KeptMessage]) -> Vec<Line> {
-        lines_when(messages, [])
-    }
-
-    /// The same when those at `waited` waited for me.
-    fn lines_when<const N: usize>(messages: &[KeptMessage], waited: [MessageId; N]) -> Vec<Line> {
         let me: Address = "dev".parse().unwrap();
         let read = || messages.iter().filter_map(|it| it.message.as_ref());
         let names = Names::new(read().flat_map(|it| [&it.from, &it.to]), Some(&me));
         let talk = Talk {
             messages,
             names: &names,
-            me: Some(&me),
-            waited: &waited.into(),
             now: fixtures::as_of() + TimeDelta::days(3),
             zone: FixedOffset::east_opt(0).unwrap(),
         };
@@ -360,8 +341,8 @@ mod tests {
     }
 
     #[test]
-    fn a_question_and_an_answer_have_a_head_and_so_has_what_follows_them() {
-        for kind in [Kind::Question, Kind::Answer, Kind::Escalation] {
+    fn an_escalation_has_a_head_and_so_has_what_follows_it() {
+        for kind in [Kind::Escalation, Kind::Unknown] {
             let messages = [
                 said(1, AGENT, OTHER, Kind::Note, 0),
                 said(2, AGENT, OTHER, kind, 0),
@@ -419,31 +400,35 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_says_which_question_it_answers_on_one_line() {
+    fn a_reply_says_what_it_replies_to_when_that_does_not_stand_right_over_it() {
         let mut messages = [
-            said(1, AGENT, OTHER, Kind::Question, 0),
-            said(2, OTHER, AGENT, Kind::Answer, 1),
+            said(1, AGENT, OTHER, Kind::Note, 0),
+            said(2, OTHER, AGENT, Kind::Note, 1),
+            said(3, OTHER, AGENT, Kind::Note, 2),
+            said(4, AGENT, OTHER, Kind::Note, 3),
+            said(5, OTHER, AGENT, Kind::Note, 4),
+            said(6, OTHER, AGENT, Kind::Note, 5),
         ];
-        let asked = messages[0].message.as_ref().unwrap().id.clone();
-        messages[1].message.as_mut().unwrap().in_reply_to = Some(asked);
-        let answers = lines(&messages)[1].head.clone().unwrap().answers;
-        assert_eq!(answers.as_deref(), Some("Text of 1"));
-    }
-
-    #[test]
-    fn only_what_is_asked_of_me_stands_apart() {
-        let messages = [
-            said(1, AGENT, OTHER, Kind::Question, 0),
-            said(2, AGENT, "dev", Kind::Question, 0),
-            said(3, AGENT, "dev", Kind::Note, 0),
-        ];
-        let stands: Vec<_> = lines(&messages).iter().map(|it| it.stands).collect();
-        let (apart, among) = (Stands::Apart, Stands::InTheTalk);
-        assert_eq!(stands, [among, apart, among]);
-
-        let escalation = [said(1, AGENT, "dev", Kind::Escalation, 0)];
-        let id = escalation[0].message.as_ref().unwrap().id.clone();
-        assert_eq!(lines_when(&escalation, [id])[0].stands, apart);
+        let replies = |message: &mut KeptMessage, to: u64| {
+            let id = format!("msg-7f3a9c-{to}").parse().unwrap();
+            message.message.as_mut().unwrap().in_reply_to = Some(RepliedTo {
+                message: id,
+                from: AGENT.parse().unwrap(),
+            });
+        };
+        for (at, to) in [(1, 1), (2, 1), (4, 1), (5, 4)] {
+            replies(&mut messages[at], to);
+        }
+        let lines = lines(&messages);
+        let says = lines
+            .iter()
+            .map(|it| it.head.as_ref()?.replies_to.as_deref());
+        let says: Vec<_> = says.collect();
+        assert_eq!(
+            says,
+            [None, None, None, None, Some("Text of 1"), Some("Text of 4")]
+        );
+        assert!(lines[2].head.is_none(), "it goes on from the one before");
     }
 
     #[test]

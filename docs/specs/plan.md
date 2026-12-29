@@ -762,7 +762,7 @@ Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
   Built, for mail to a session, to a workspace and to me.
-- [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list, show and listen.
+- [`komrade radio`](cli.md#the-walkie-talkie): send, reply, check, list, show and listen.
   Built.
 - The skills that teach an agent its mail, how to ask me something, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
   Built.
@@ -796,8 +796,6 @@ Delivers:
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
   Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
-- A question to a workspace that its main session was handed and left open is handed to the next main session.
-  Built.
 - A wait for mail looks at once when a message was kept although its save failed.
   Until then it finds that message at its next look, 20 seconds later at most.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
@@ -814,9 +812,9 @@ Depends on: B1 and B2.
 
 Delivers:
 
-- `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer in the safehouse of the question.
+- `komrade_hq_mail`: safehouses, the one that is open, and my reply in it.
   The screens that are made for answering are [step B5](#b5-questions-and-the-briefing).
-- The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
+- The tab Walkie Talkie of a workspace.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
   Built, with the place, where I read and answer.
 - `Listening`, which `komrade radio listen` goes by, in a sans-IO crate: a feature of HQ may not depend on a client.
@@ -826,6 +824,7 @@ Later:
 
 - Which session may attach to [the bytes](architecture/control-plane.md#byte-streams) of which terminal, a question to Tom.
   Until then every one may, also to the terminal in which I listen.
+- `komrade_hq_replies` goes into `komrade_hq_mail`, the one feature that is left of those that it was for.
 - `komrade radio listen | head -1` ends with the next message, and not once `head` is gone.
 
 Depends on: B2.
@@ -837,12 +836,8 @@ It lands as several pull requests, in this order.
 
 Delivers:
 
-1. A question [says more](domains/walkie-talkie.md#what-a-question-can-say): what each answer leads to, what is recommended and why, whether it can be turned round, whether the code has to be looked at first, and what waits for it.
-   One to me with answers that lacks the first two [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
-   My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
-   It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill for asking.
-   It is first, because without it a question would say too little to be answered.
-   Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
+1. A question says more: what each answer leads to, what is recommended and why, whether it can be turned round, whether the code has to be looked at first, and what waits for it.
+   Built with [the questions](#questions) and `komrade ask`, but for the code.
 2. Questions, and the state that both screens share: `komrade_hq_questions`.
    Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
    An answer is held for its 8 seconds in the same crate, and can be taken back or left for later.
@@ -852,7 +847,7 @@ Delivers:
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
-4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
+4. To change an answer that left, with "Change".
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:
@@ -874,10 +869,10 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 2. The hook that waits: a dialog of Claude Code comes to the list, and my answer goes back to it.
    With it, the daemon looks at who is at the other end of its socket, so that no agent answers itself.
 3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
-4. The questions in HQ with the decision log, and one command to ask with, in the place of `komrade radio ask`.
+4. The questions in HQ with the decision log, and one command to ask with.
+   The Walkie Talkie only sends messages then.
 
-*Built today*: 1 to 3, [the questions in HQ](#b5-questions-and-the-briefing), `komrade ask` of 4, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
-`komrade radio ask` still takes the name of the user as well.
+*Built today*: all four, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
 
 Later: an operation that reads one question, so that HQ does not read 50 of the decision log to learn whether one is over.
 
@@ -1236,7 +1231,7 @@ Delivers:
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
-What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a question with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
+What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
 Not there: an anchor, a draft, a line that is marked, and the right button on the code.
 
 It is built as these pull requests, in this order, and each leaves komrade working.

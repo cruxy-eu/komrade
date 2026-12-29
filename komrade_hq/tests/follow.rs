@@ -20,7 +20,7 @@ use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Pro
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
-use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
+use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_replies::{RepliesInput, ReplyCommand};
@@ -52,8 +52,8 @@ use komrade_sessions_client::{
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_walkie_talkie_api::WalkieTalkieOperation;
 use komrade_walkie_talkie_client::{
-    Kind, MailText, MessageReference, Messages, MyMail, MyMailChange, Newest, Reply as ReplyToMail,
-    Scope, SendError as MailSendError, Waiting, WalkieTalkie,
+    Address, ListedSafehouse, MailText, MessageReference, Messages, MyMail, MyMailChange, Newest,
+    Opener, Reply as ReplyToMail, Scope, SendError as MailSendError, WalkieTalkie, Writer,
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
@@ -1605,9 +1605,9 @@ impl FeatureServer for OneProject {
     fn followers_changed(&self, _: usize) {}
 }
 
-/// My mailbox, with questions that wait for me from a session that no row has.
+/// My mailbox, with this many safehouses that I did not read.
 struct MyMailbox {
-    questions: u64,
+    unread: u64,
     changes: Publisher<MyMailChange>,
     /// What I sent. The daemon does not know whether the first one was kept.
     replies: tokio::sync::mpsc::UnboundedSender<ReplyToMail>,
@@ -1617,24 +1617,24 @@ struct MyMailbox {
 /// A daemon on `socket` that serves this mailbox alone.
 fn serve_my_mailbox(
     socket: &Path,
-    questions: u64,
+    unread: u64,
     changes: &Publisher<MyMailChange>,
 ) -> ControlServer {
     let (replies, _) = tokio::sync::mpsc::unbounded_channel();
-    serve_my_mailbox_that_takes(socket, questions, changes, replies)
+    serve_my_mailbox_that_takes(socket, unread, changes, replies)
 }
 
 /// The same, which tells the test of each reply.
 fn serve_my_mailbox_that_takes(
     socket: &Path,
-    questions: u64,
+    unread: u64,
     changes: &Publisher<MyMailChange>,
     replies: tokio::sync::mpsc::UnboundedSender<ReplyToMail>,
 ) -> ControlServer {
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let changes = changes.clone();
     let mailbox = MyMailbox {
-        questions,
+        unread,
         changes,
         replies,
         was_asked: std::sync::atomic::AtomicBool::new(false),
@@ -1669,25 +1669,24 @@ impl FeatureServer for MyMailbox {
     }
 
     async fn snapshot(&self) -> SnapshotResult<MyMail> {
-        let question = |number| Waiting {
-            message: format!("msg-7f3a9c-{number}").parse().unwrap(),
-            safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
-            kind: Kind::Question,
-            from: "claude@platform/api".parse().unwrap(),
-            session: Some(SessionId::from("elsewhere")),
-            subject: None,
-            body: MailText::default(),
-            asks: None,
-            instead_of: None,
-            sent_at: nine(),
-            cut: None,
+        let from: Address = "claude@platform/api".parse().unwrap();
+        let safehouse = |number| ListedSafehouse {
+            id: format!("sh-7f3a9c-{number}").parse().unwrap(),
+            subject: MailText::new("The port"),
+            opened_by: Opener {
+                from: from.clone(),
+                written_by: Writer::Agent,
+            },
+            with: vec![from.clone(), "tom".parse().unwrap()],
+            messages: 1,
+            unread: 1,
+            last_at: nine(),
+            last: None,
         };
         Ok(first_snapshot(MyMail {
             me: "tom".parse().unwrap(),
-            unread: self.questions.try_into().unwrap(),
-            waits: (1..=self.questions).map(question).collect(),
-            went_on: Vec::new(),
-            safehouses: Vec::new(),
+            unread: self.unread.try_into().unwrap(),
+            safehouses: (1..=self.unread).map(safehouse).collect(),
             unreadable: Vec::new(),
         }))
     }
@@ -2468,30 +2467,19 @@ async fn the_switch_of_factories_follows_the_fleet() {
 }
 
 #[tokio::test]
-async fn a_question_to_me_is_in_the_inbox_while_my_mailbox_cannot_be_read_and_the_stream_opens_again()
- {
+async fn my_mail_stays_in_the_list_while_my_mailbox_cannot_be_read_and_the_stream_opens_again() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
     let changes = Publisher::new();
     let server = serve_my_mailbox(&socket, 1, &changes);
     let mut app = App::open(&socket);
-    let now = nine();
-    app.take(
-        Input::Review(fixtures::snapshot_without_project_at(now)),
-        now,
-    );
-
-    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
-        filter: Filter::Inbox,
-    });
-    app.take(Input::Command(only_what_needs_me), now);
-    // `operations` and `keep-selection` have new commits.
-    let without_mail = app.hq.view().inbox.need_me;
-    assert_eq!(without_mail, 2);
-
-    let messages = |view: &View<'_>| view.inbox.mail.as_ref().map(|it| it.messages);
-    let view = app.until(|view| messages(view).is_some()).await;
-    assert_eq!(view.inbox.need_me, without_mail + 1);
+    let place = Command::Shell(ShellCommand::Show(Screen::WalkieTalkie));
+    app.take(Input::Command(place), nine());
+    let messages = |view: &View<'_>| {
+        let list = view.mail.list.as_ref();
+        list.map(|it| it.rows.len()).filter(|it| *it > 0)
+    };
+    app.until(|view| messages(view) == Some(1)).await;
 
     changes.close();
     let refused = async {
@@ -2506,7 +2494,7 @@ async fn a_question_to_me_is_in_the_inbox_while_my_mailbox_cannot_be_read_and_th
     };
     let refused = tokio::time::timeout(PATIENCE, refused).await;
     refused.expect("the stream does not open again");
-    assert_eq!(messages(&app.hq.view()), Some(1), "it waits still");
+    assert_eq!(messages(&app.hq.view()), Some(1), "it is there still");
 
     server.stop().await;
     std::fs::remove_file(&socket).unwrap();
@@ -2599,7 +2587,7 @@ async fn messages_that_one_daemon_does_not_serve_are_asked_for_again_when_my_mai
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let (replies, _) = tokio::sync::mpsc::unbounded_channel();
     let mailbox = MyMailbox {
-        questions: 1,
+        unread: 1,
         changes: Publisher::new(),
         replies,
         was_asked: AtomicBool::new(false),

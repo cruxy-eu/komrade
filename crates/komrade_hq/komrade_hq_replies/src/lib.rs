@@ -1,4 +1,4 @@
-//! What I send to the messages of the Walkie Talkie in komrade HQ: what I chose and wrote and did not send yet, and
+//! What I send to the messages of the Walkie Talkie in komrade HQ: what I wrote and did not send yet, and
 //! sending it once.
 //!
 //! No feature owns it. The app holds one [`Replies`], a feature says what I did in it with a [`ReplyCommand`], and every
@@ -15,14 +15,14 @@
 //! | [`ReplyCommand`] | What I do with a reply, which is all that a feature says. |
 //! | [`Drafts`], [`Draft`] | What I have for each message, and how it stands. |
 //! | [`Outcome`] | What came of a request. |
-//! | [`Came`] | Whether somebody else answered the question before me. |
+//! | [`Came`] | Whether I had let go of it before it was sent. |
 //! | [`words`] | What a view says of a draft. |
 
 mod draft;
 mod replies;
 pub mod words;
 
-pub use draft::{ChosenOption, Draft, Drafts, RequestNumber, Standing};
+pub use draft::{Draft, Drafts, RequestNumber, Standing};
 pub use replies::{
     ASKS_AGAIN_AFTER, Came, Outcome, Replies, RepliesEvent, RepliesInput, ReplyCommand,
 };

@@ -3,9 +3,8 @@
 use chrono::{DateTime, Utc};
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    Advice, Asks, Body, Choices, Entry, Holder, HoldsUp, Kind, MailBook, MailChanges, MailStore,
-    MailStores, Mailbox, Message, NewMessage, Read, RequestId, Subject, Undoing, Wants, Why,
-    Writer,
+    Body, Entry, Holder, Kind, MailBook, MailChanges, MailStore, MailStores, Mailbox, Message,
+    NewMessage, RequestId, Subject, Writer,
 };
 use komrade_walkie_talkie_server::WalkieTalkieContext;
 
@@ -20,8 +19,7 @@ struct Seed {
     from: &'static str,
     to: &'static str,
     holder: fn() -> Holder,
-    kind: fn() -> Kind,
-    wants: Wants,
+    kind: Kind,
     subject: &'static str,
     body: &'static str,
     sent_at: &'static str,
@@ -35,8 +33,7 @@ const SEEDS: [Seed; 3] = [
         holder: || Holder::Session {
             id: "b7c8d9e0".into(),
         },
-        kind: || Kind::Note,
-        wants: Wants::Nothing,
+        kind: Kind::Note,
         subject: "The login page moved to /sign-in",
         body: "",
         sent_at: "2026-06-26T10:05:00Z",
@@ -46,11 +43,7 @@ const SEEDS: [Seed; 3] = [
         from: "claude@widgets/auth",
         to: "dev",
         holder: || Holder::Me,
-        kind: || Kind::Question {
-            asks: Box::new(which_base()),
-            instead_of: None,
-        },
-        wants: Wants::AnAnswer,
+        kind: Kind::Note,
         subject: "Which base do I stack on?",
         body: "The issue names no release.\nThe last two went to release/0.19.",
         sent_at: "2026-06-26T10:12:00Z",
@@ -60,31 +53,12 @@ const SEEDS: [Seed; 3] = [
         from: "claude@widgets/main",
         to: "dev",
         holder: || Holder::Me,
-        kind: || Kind::Escalation,
-        wants: Wants::Action,
+        kind: Kind::Note,
         subject: "The tests need a database that is not there",
         body: "Everything else is done.",
         sent_at: "2026-06-26T10:20:00Z",
     },
 ];
-
-fn which_base() -> Asks {
-    let choices = [
-        (
-            "release/0.19",
-            Some("It ships on Friday, and I port it to main after."),
-        ),
-        (
-            "main",
-            Some("0.19 ships without it, and nothing needs a port."),
-        ),
-    ];
-    let why = Why::new("Both others went there.").ok();
-    let advice = why.map(|why| Advice::Recommends { answer: 1, why });
-    let holds_up = HoldsUp::new("The release of 0.19.").ok();
-    let undoing = Some(Undoing::CanBeUndone);
-    Asks::new(Choices::new(&choices).ok(), advice, undoing, holds_up, None).unwrap_or_default()
-}
 
 /// What the mail of `komrade-dev` is handed.
 pub struct DevMail {
@@ -125,15 +99,13 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         .mailbox(&holder)
         .await
         .expect("memory reads it");
-    let mut entries = mailbox.entries().to_vec();
-    entries.push(Entry {
+    let mut unread = mailbox.unread().to_vec();
+    unread.push(Entry {
         message: id.clone(),
         safehouse: safehouse.clone(),
         from: from.clone(),
         by: by.clone(),
         position: book.last.get(),
-        read: Read::Unread,
-        wants: seed.wants,
     });
     let message = Message {
         request: RequestId::new(&format!("seed-{:04}", book.last)).expect("an ID"),
@@ -144,15 +116,15 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         to,
         holder: holder.clone(),
         typed_to: Some(seed.to.to_owned()),
-        kind: (seed.kind)(),
+        kind: seed.kind,
         subject: Some(Subject::new(seed.subject).expect("a subject")),
         body: Body::new(seed.body).expect("a body"),
-        in_reply_to: None,
+        follows: None,
         sent_at,
     };
     MailChanges {
         sent: Some(NewMessage { book, message }),
-        mailboxes: vec![Mailbox::kept(holder, entries, Vec::new()).expect("a mailbox")],
+        mailboxes: vec![Mailbox::kept(holder, unread, Vec::new()).expect("a mailbox")],
     }
 }
 
@@ -170,18 +142,14 @@ mod tests {
     use crate::fleet;
 
     #[tokio::test]
-    async fn two_messages_wait_for_me_and_one_for_a_session() {
+    async fn two_messages_are_there_for_me_and_one_for_a_session() {
         let mail = DevMail::seeded(DevArchive::with(fleet::directory(), [])).await;
-        let waiting = async |holder: Holder| {
+        let unread = async |holder: Holder| {
             let mailbox = mail.archive.mail().mailbox(&holder).await.unwrap();
-            let unread = mailbox.unread().count();
-            (
-                unread,
-                mailbox.entries().iter().filter(|it| it.waits()).count(),
-            )
+            mailbox.unread().len()
         };
 
-        assert_eq!(waiting(Holder::Me).await, (2, 2));
-        assert_eq!(waiting((SEEDS[0].holder)()).await, (1, 0));
+        assert_eq!(unread(Holder::Me).await, 2);
+        assert_eq!(unread((SEEDS[0].holder)()).await, 1);
     }
 }

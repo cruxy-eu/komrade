@@ -670,10 +670,8 @@ mod tests {
         let of_before = &schema::STEPS[..9];
         assert_eq!(schema::newest(of_before), 9);
         migrate(&data, of_before).await.expect("made");
-        for statement in [
-            "INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 813)",
-            "INSERT INTO mailboxes (holder, mailbox) VALUES ('me', '{}')",
-        ] {
+        for statement in ["INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 813)"]
+        {
             write_to(&data.database, statement).await;
         }
         assert_eq!(state(&data.database, "journal_entries").await, (9, None));
@@ -685,7 +683,6 @@ mod tests {
         let newest = schema::newest(schema::STEPS);
         for (table, rows) in [
             ("mail_book", 1),
-            ("mailboxes", 1),
             ("journal_book", 0),
             ("journal_entries", 0),
         ] {

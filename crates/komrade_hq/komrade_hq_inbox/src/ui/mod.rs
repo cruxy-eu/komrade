@@ -4,7 +4,6 @@
 //! the [`Run`] that the app hands in.
 
 mod list;
-mod mail;
 mod question;
 mod tiles;
 
