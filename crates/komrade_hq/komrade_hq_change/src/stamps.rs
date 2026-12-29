@@ -487,6 +487,33 @@ pub(crate) fn is_partly_on(threads: &Threads, path: &FilePath, place: &Place) ->
         })
 }
 
+/// What selects `place` of the file at `path` of `change`, as `code` shows it.
+pub(crate) fn selects(
+    code: &Code,
+    change: &ChangeRef,
+    path: &FilePath,
+    place: &Place,
+) -> Option<Selection> {
+    match code {
+        Code::NoFile => None,
+        Code::File(diff) => selection_of(diff, 0, place),
+        Code::AllFiles(all) => {
+            let file = all.find(change, path)?;
+            let first = all.first_row(file)? + HEAD_ROWS;
+            selection_of(&all.lay_out(file)?, first, place)
+        }
+    }
+}
+
+/// Selects what the stamp `number` of `change` is on in the code of `files`, and says what that is.
+pub(crate) fn choose(files: &mut FilesView, change: &ChangeRef, number: u32) -> Option<Place> {
+    let mut stamps = files.stamps.iter();
+    let stamp = stamps.find(|it| it.change == *change && it.number == number)?;
+    let place = stamp.place.clone();
+    files.selection = Some(selects(&files.code, change, &stamp.path, &place)?);
+    Some(place)
+}
+
 /// What I wrote at a place of the code, as a key finds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing<'a> {
