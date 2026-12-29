@@ -259,7 +259,9 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .await
         .or_raise(|| {
             CmdError::failed(format!(
-                "The daemon does not start without its journal, which is kept in `{}`",
+                "The daemon does not start without its journal, which is kept in `{}`. Only when it is damaged: \
+                 emptying the tables `journal_book` and `journal_entries` there begins a new journal, and leaves \
+                 everything else",
                 kept_in.display()
             ))
         })?;

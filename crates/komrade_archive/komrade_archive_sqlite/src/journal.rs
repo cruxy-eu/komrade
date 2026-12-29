@@ -438,6 +438,25 @@ mod tests {
         }
     }
 
+    /// The way out of a damaged journal, as the daemon and the spec tell it.
+    #[tokio::test]
+    async fn a_damaged_journal_whose_tables_are_emptied_begins_anew() {
+        let kept = InArchive::new().await;
+        let store = kept.store();
+        store.append(&journal(), &[entry(7)]).await.unwrap();
+        kept.write("UPDATE journal_book SET journal = 'not an ID'")
+            .await;
+
+        kept.write("DELETE FROM journal_book").await;
+        kept.write("DELETE FROM journal_entries").await;
+
+        assert_eq!(store.load(1).await, Ok(None));
+        let fresh = JournalId::new("c81e02").unwrap();
+        store.append(&fresh, &[entry(1)]).await.unwrap();
+        let loaded = store.load(1).await.unwrap().expect("a journal");
+        assert_eq!(loaded.id, fresh);
+    }
+
     #[tokio::test]
     async fn what_is_read_belongs_together_while_somebody_writes() {
         let kept = InArchive::new().await;

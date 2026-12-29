@@ -176,6 +176,11 @@ flowchart LR
 - **A daemon does not start without its journal.**
   When what is kept cannot be loaded, it says why, and in which file, and changes nothing.
   An archive that is not available is tried again, and one that hangs is waited for, for two seconds at most.
+- **A damaged journal keeps the daemon from starting each time, until I repair it.**
+  That is one whose ID or whose last number cannot be read, or that has only one of the two.
+  With the daemon stopped, as in step 2 of [putting a copy back](reviewing.md#the-version-of-the-archive), emptying the tables `journal_book` and `journal_entries` of `archive.db`, both of them, begins a new journal.
+  The entries are gone then, and everything else in the archive stays.
+  Where the file itself is damaged, a copy is put back, without what came after it.
 - **One entry that cannot be read is left out, and the log names it.**
   So is one with a field that this komrade does not know: without it, it might say something else.
 

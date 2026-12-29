@@ -191,13 +191,11 @@ impl JournalServer {
     }
 }
 
-/// Why a journal does not start.
+/// A journal does not start.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum LoadJournalError {
-    #[error("{error}")]
-    NotLoaded { error: JournalStoreError },
-    #[error("where the journal is kept did not answer within {seconds} seconds")]
-    NoAnswer { seconds: u64 },
+#[error("what is kept of the journal is not there to go on from: {reason}")]
+pub struct LoadJournalError {
+    pub reason: String,
 }
 
 /// What is kept in `stores`, after [`LOAD_WITHIN`] at most.
@@ -221,13 +219,16 @@ async fn load<S: JournalStores + 'static>(
     let Ok(ended) = tokio::time::timeout(LOAD_WITHIN, &mut loading).await else {
         loading.abort();
         let seconds = LOAD_WITHIN.as_secs();
-        return Err(LoadJournalError::NoAnswer { seconds });
+        return Err(LoadJournalError {
+            reason: format!("the archive did not answer within {seconds} seconds"),
+        });
     };
-    let loaded = ended.unwrap_or_else(|error| {
-        let reason = error.to_string();
-        Err(JournalStoreError::Unavailable { reason })
-    });
-    loaded.map_err(|error| LoadJournalError::NotLoaded { error })
+    let loaded = ended.map_err(|error| LoadJournalError {
+        reason: format!("loading it broke off: {error}"),
+    })?;
+    loaded.map_err(|error| LoadJournalError {
+        reason: error.to_string(),
+    })
 }
 
 fn warn_of_unreadable(kept: &KeptJournal) {
