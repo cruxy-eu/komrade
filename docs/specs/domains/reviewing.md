@@ -541,6 +541,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 10 | [The journal](journal.md#retention): each entry, and what tells this journal from every other one. |
 | 11 | [The questions](questions.md#what-is-kept), open and over. |
 | 12 | Mail without questions and answers. The mail of version 11 is let go, as before, and the journal calls what was sent a note where it was a question, its answer or what closed it. |
+| 13 | [What I wrote about each change](#review-log), with since when the change is gone. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -631,7 +632,7 @@ Everything I wrote about one change.
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
 | **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
-| **Store** | `ReviewStore`: load one root, save one root, remove one root. |
+| **Store** | `ReviewStore`: list which logs are kept, load one root, save one root, note since when its change is gone, remove one root. |
 
 Invariants:
 
@@ -663,7 +664,13 @@ A log is small, so loading and saving it whole costs nothing that matters.
 - **It is saved at the speed I type.**
   One comment is one save of one small root.
 - **A log ends with its change.**
-  It is dropped some time after its branch is gone, so no log grows for years.
+  It is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  Nobody can write it again, so the change counts as gone only once this run knows it: every source of checkouts has looked everywhere, and the forge of the repository has answered.
+  While its forge cannot be asked or is switched off, the log stays.
+  It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
+- **What I do is said to be there once it is kept**, and not before.
+  When it cannot be kept, nothing is done or taken, and I hear so.
+  Only what resolves by itself stays without that, as it does so again after a restart.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
 Agents that answer in threads, or orchestration that writes its own notes there, would be the first.

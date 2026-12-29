@@ -1,0 +1,561 @@
+//! What the database keeps of a review log, as a document of its own, and how it is read back.
+//!
+//! The change that it is about stands in columns next to the document, and nowhere in it. No reason here says what I
+//! wrote or what code it is on. A field that this build does not know is an error: without it the log may say
+//! something else.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, Utc};
+use komrade_kernel::{Address, MessageId, RequestId, SessionId};
+use komrade_review::{
+    ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Resolved,
+    ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind, Thread, ThreadId,
+    Words,
+};
+use komrade_review_diff::{
+    Anchor, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Sided, Stood,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::document::place_of;
+
+/// What is kept is no review log that this build reads, or a log could not be written.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum KeptReviewLogError {
+    #[error("it is no review log: {reason}")]
+    NotALog { reason: String },
+    #[error("it cannot be written: {reason}")]
+    NotWritten { reason: String },
+}
+
+fn not_a_log(reason: impl ToString) -> KeptReviewLogError {
+    KeptReviewLogError::NotALog {
+        reason: reason.to_string(),
+    }
+}
+
+/// The document of `log`: everything of the root but the change that names it.
+pub(crate) fn write(log: &ReviewLog) -> Result<String, KeptReviewLogError> {
+    let ReviewLogParts {
+        change: _,
+        last_thread,
+        last_comment,
+        threads,
+        sending,
+        ended,
+    } = log.parts();
+    let document = Document {
+        last_thread,
+        last_comment,
+        threads: threads.into_iter().map(KeptThread::of).collect(),
+        sending: sending.map(|it| KeptSending {
+            request: it.request.as_str().to_owned(),
+            to: it.to,
+            text: it.text,
+            comments: numbers(&it.comments),
+        }),
+        ended: ended.map(|it| KeptEnded {
+            request: it.request.as_str().to_owned(),
+            comments: numbers(&it.comments),
+        }),
+    };
+    serde_json::to_string(&document).map_err(|error| KeptReviewLogError::NotWritten {
+        reason: place_of(&error),
+    })
+}
+
+/// The log that `document` is, of `change`.
+pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptReviewLogError> {
+    let document: Document =
+        serde_json::from_str(document).map_err(|error| not_a_log(place_of(&error)))?;
+    let threads = document.threads.into_iter().map(KeptThread::into_thread);
+    let sending = document.sending.map(|it| {
+        Ok(Sending {
+            request: request(&it.request)?,
+            to: it.to,
+            text: it.text,
+            comments: comments(&it.comments),
+        })
+    });
+    let ended = document.ended.map(|it| {
+        Ok(Ended {
+            request: request(&it.request)?,
+            comments: comments(&it.comments),
+        })
+    });
+    ReviewLog::from_parts(ReviewLogParts {
+        change,
+        last_thread: document.last_thread,
+        last_comment: document.last_comment,
+        threads: threads.collect::<Result<_, _>>()?,
+        sending: sending.transpose()?,
+        ended: ended.transpose()?,
+    })
+    .map_err(not_a_log)
+}
+
+fn numbers(comments: &BTreeSet<CommentId>) -> Vec<u32> {
+    comments.iter().map(|comment| comment.0).collect()
+}
+
+fn comments(numbers: &[u32]) -> BTreeSet<CommentId> {
+    numbers.iter().copied().map(CommentId).collect()
+}
+
+fn request(id: &str) -> Result<RequestId, KeptReviewLogError> {
+    RequestId::new(id).map_err(|_| not_a_log("a request has no ID"))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    last_thread: u32,
+    last_comment: u32,
+    threads: Vec<KeptThread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sending: Option<KeptSending>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended: Option<KeptEnded>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptSending {
+    request: String,
+    to: Address,
+    text: String,
+    comments: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptEnded {
+    request: String,
+    comments: Vec<u32>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptThread {
+    id: u32,
+    /// One, until a thread takes replies.
+    comments: Vec<KeptComment>,
+    path: String,
+    at_base: KeptAtBase,
+    on: KeptSides<KeptLines>,
+    base: String,
+    head: String,
+    file: KeptSides<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    again: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resolved: Option<KeptResolved>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptComment {
+    id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<KeptStamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<KeptWords>,
+    written_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sent: Option<KeptSent>,
+}
+
+/// Something of the old file, of the new one, or of both.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptSides<T> {
+    #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    old: Option<T>,
+    #[serde(default = "none", skip_serializing_if = "Option::is_none")]
+    new: Option<T>,
+}
+
+fn none<T>() -> Option<T> {
+    None
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptAtBase {
+    SamePath,
+    RenamedFrom(String),
+    Nothing,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptLines {
+    first: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    columns: Option<(u32, u32)>,
+    text: Vec<String>,
+    before: Vec<String>,
+    after: Vec<String>,
+    clues: Vec<KeptClue>,
+    before_stood: u32,
+    after_stood: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptClue {
+    Once,
+    Place,
+    Apart,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptStamp {
+    kind: KeptKind,
+    sentence: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptKind {
+    Delete,
+    PutBack,
+    Move,
+    Bad,
+    Overdone,
+    Rename,
+    Test,
+    Why,
+    ProveIt,
+    Keep,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum KeptWords {
+    Typed(String),
+    Spoken(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptSent {
+    request: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<MessageId>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptResolved {
+    by: KeptResolvedBy,
+    at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptResolvedBy {
+    Me,
+    Session(SessionId),
+    Itself,
+}
+
+impl KeptThread {
+    fn of(thread: Thread) -> Self {
+        let Thread {
+            id,
+            anchor,
+            written_on,
+            written_in,
+            comment,
+            again,
+            resolved,
+        } = thread;
+        let AnchorParts { path, at_base, on } = anchor.parts().clone();
+        let (old, new) = match on {
+            Sided::Old(old) => (Some(old), None),
+            Sided::New(new) => (None, Some(new)),
+            Sided::Both { old, new } => (Some(old), Some(new)),
+        };
+        Self {
+            id: id.0,
+            comments: vec![KeptComment::of(comment)],
+            path,
+            at_base: match at_base {
+                AtBase::SamePath => KeptAtBase::SamePath,
+                AtBase::RenamedFrom(from) => KeptAtBase::RenamedFrom(from),
+                AtBase::Nothing => KeptAtBase::Nothing,
+            },
+            on: KeptSides {
+                old: old.map(KeptLines::of),
+                new: new.map(KeptLines::of),
+            },
+            base: written_on.base.to_string(),
+            head: written_on.head.to_string(),
+            file: KeptSides {
+                old: written_in.old.map(|hash| hash.to_string()),
+                new: written_in.new.map(|hash| hash.to_string()),
+            },
+            again: again.map(|again| again.0),
+            resolved: resolved.map(|resolved| KeptResolved {
+                by: match resolved.by {
+                    ResolvedBy::Me => KeptResolvedBy::Me,
+                    ResolvedBy::Session(session) => KeptResolvedBy::Session(session),
+                    ResolvedBy::Itself => KeptResolvedBy::Itself,
+                },
+                at: resolved.at,
+            }),
+        }
+    }
+
+    fn into_thread(self) -> Result<Thread, KeptReviewLogError> {
+        let commit = |id: &str| CommitId::new(id).map_err(|_| not_a_log("a commit has no ID"));
+        let hash = |hash: Option<String>| {
+            let hash = hash.map(|it| it.parse::<FileHash>());
+            hash.transpose()
+                .map_err(|_| not_a_log("a file has no hash"))
+        };
+        let old = self.on.old.map(KeptLines::into_lines);
+        let new = self.on.new.map(KeptLines::into_lines);
+        let on = match (old, new) {
+            (Some(old), Some(new)) => Sided::Both { old, new },
+            (Some(old), None) => Sided::Old(old),
+            (None, Some(new)) => Sided::New(new),
+            (None, None) => return Err(not_a_log("a thread is on no lines")),
+        };
+        let anchor = Anchor::from_parts(AnchorParts {
+            path: self.path,
+            at_base: match self.at_base {
+                KeptAtBase::SamePath => AtBase::SamePath,
+                KeptAtBase::RenamedFrom(from) => AtBase::RenamedFrom(from),
+                KeptAtBase::Nothing => AtBase::Nothing,
+            },
+            on,
+        });
+        let [comment] = <[KeptComment; 1]>::try_from(self.comments)
+            .map_err(|_| not_a_log("a thread has another number of comments than one"))?;
+        Ok(Thread {
+            id: ThreadId(self.id),
+            anchor: anchor.map_err(not_a_log)?,
+            written_on: CommitRange {
+                base: commit(&self.base)?,
+                head: commit(&self.head)?,
+            },
+            written_in: FileSides {
+                old: hash(self.file.old)?,
+                new: hash(self.file.new)?,
+            },
+            comment: comment.into_comment()?,
+            again: self.again.map(CommentId),
+            resolved: self.resolved.map(|resolved| Resolved {
+                by: match resolved.by {
+                    KeptResolvedBy::Me => ResolvedBy::Me,
+                    KeptResolvedBy::Session(session) => ResolvedBy::Session(session),
+                    KeptResolvedBy::Itself => ResolvedBy::Itself,
+                },
+                at: resolved.at,
+            }),
+        })
+    }
+}
+
+impl KeptComment {
+    fn of(comment: Comment) -> Self {
+        Self {
+            id: comment.id.0,
+            stamp: comment.says.stamp().map(|stamp| KeptStamp {
+                kind: KeptKind::of(stamp.kind),
+                sentence: stamp.sentence.clone(),
+            }),
+            words: comment.says.words().map(|words| {
+                let text = words.as_str().to_owned();
+                match words.given() {
+                    Given::Typed => KeptWords::Typed(text),
+                    Given::Spoken => KeptWords::Spoken(text),
+                }
+            }),
+            written_at: comment.written_at,
+            sent: comment.sent.map(|sent| KeptSent {
+                request: sent.request.as_str().to_owned(),
+                message: sent.message,
+            }),
+        }
+    }
+
+    fn into_comment(self) -> Result<Comment, KeptReviewLogError> {
+        let words = self.words.map(|words| match words {
+            KeptWords::Typed(text) => Words::new(&text, Given::Typed),
+            KeptWords::Spoken(text) => Words::new(&text, Given::Spoken),
+        });
+        let stamp = self.stamp.map(|it| Stamp {
+            kind: it.kind.into_kind(),
+            sentence: it.sentence,
+        });
+        let sent = self.sent.map(|sent| {
+            Ok(Sent {
+                request: request(&sent.request)?,
+                message: sent.message,
+            })
+        });
+        Ok(Comment {
+            id: CommentId(self.id),
+            says: match (stamp, words.transpose().map_err(not_a_log)?) {
+                (Some(stamp), Some(words)) => Says::Both { stamp, words },
+                (Some(stamp), None) => Says::Stamp(stamp),
+                (None, Some(words)) => Says::Words(words),
+                (None, None) => return Err(not_a_log("a comment says nothing")),
+            },
+            written_at: self.written_at,
+            sent: sent.transpose()?,
+        })
+    }
+}
+
+impl KeptLines {
+    fn of(lines: AnchoredLines) -> Self {
+        Self {
+            first: lines.first,
+            columns: lines.columns.map(|it| (it.first, it.last)),
+            text: lines.text,
+            before: lines.before,
+            after: lines.after,
+            clues: lines.clues.into_iter().map(KeptClue::of).collect(),
+            before_stood: lines.stood.before,
+            after_stood: lines.stood.after,
+        }
+    }
+
+    fn into_lines(self) -> AnchoredLines {
+        AnchoredLines {
+            first: self.first,
+            columns: self.columns.map(|(first, last)| Columns { first, last }),
+            text: self.text,
+            before: self.before,
+            after: self.after,
+            clues: self.clues.into_iter().map(KeptClue::into_clue).collect(),
+            stood: Stood {
+                before: self.before_stood,
+                after: self.after_stood,
+            },
+        }
+    }
+}
+
+impl KeptClue {
+    fn of(clue: Clue) -> Self {
+        match clue {
+            Clue::Once => Self::Once,
+            Clue::Place => Self::Place,
+            Clue::Apart => Self::Apart,
+        }
+    }
+
+    fn into_clue(self) -> Clue {
+        match self {
+            Self::Once => Clue::Once,
+            Self::Place => Clue::Place,
+            Self::Apart => Clue::Apart,
+        }
+    }
+}
+
+impl KeptKind {
+    fn of(kind: StampKind) -> Self {
+        match kind {
+            StampKind::Delete => Self::Delete,
+            StampKind::PutBack => Self::PutBack,
+            StampKind::Move => Self::Move,
+            StampKind::Bad => Self::Bad,
+            StampKind::Overdone => Self::Overdone,
+            StampKind::Rename => Self::Rename,
+            StampKind::Test => Self::Test,
+            StampKind::Why => Self::Why,
+            StampKind::ProveIt => Self::ProveIt,
+            StampKind::Keep => Self::Keep,
+        }
+    }
+
+    fn into_kind(self) -> StampKind {
+        match self {
+            Self::Delete => StampKind::Delete,
+            Self::PutBack => StampKind::PutBack,
+            Self::Move => StampKind::Move,
+            Self::Bad => StampKind::Bad,
+            Self::Overdone => StampKind::Overdone,
+            Self::Rename => StampKind::Rename,
+            Self::Test => StampKind::Test,
+            Self::Why => StampKind::Why,
+            Self::ProveIt => StampKind::ProveIt,
+            Self::Keep => StampKind::Keep,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A log with everything that one can hold: a thread on a part of a line that was sent and is resolved, one on both
+    /// sides that is on its way, and one on an old line that was not sent.
+    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","comments":[1]}}"#;
+
+    fn document() -> String {
+        LOG.replace("HASH", &"ab".repeat(32))
+    }
+
+    fn change() -> ChangeId {
+        ChangeId {
+            repository: "example.com/acme/widgets".parse().expect("a repository"),
+            branch: "feature/one".parse().expect("a branch"),
+        }
+    }
+
+    #[test]
+    fn a_log_is_read_as_it_was_written() {
+        let log = read(change(), &document()).expect("it reads");
+
+        assert_eq!(write(&log), Ok(document()));
+        assert_eq!(log.threads().count(), 3);
+    }
+
+    #[test]
+    fn every_stamp_is_kept_under_a_name_of_its_own() {
+        for kind in [
+            "delete", "put-back", "move", "bad", "overdone", "rename", "test", "why", "prove-it",
+            "keep",
+        ] {
+            let of_kind = document().replace(r#""kind":"rename""#, &format!(r#""kind":"{kind}""#));
+            let log = read(change(), &of_kind).expect("it reads");
+            assert_eq!(write(&log), Ok(of_kind));
+        }
+    }
+
+    #[test]
+    fn what_is_no_log_is_an_error_that_does_not_say_what_i_wrote() {
+        let fine = document();
+        for (part, other) in [
+            (r#""last_thread":4"#, r#""last_thread":3"#),
+            (r#""id":2,"comments""#, r#""id":1,"comments""#),
+            (r#""comments":[{"id":3"#, r#""comments":[{"id":1"#),
+            (r#""again":1"#, r#""again":9"#),
+            (r#""comments":[3]"#, r#""comments":[1]"#),
+            (r#""head":"1111"#, r#""head":"xyz"#),
+            (r#""new":"abab"#, r#""new":"ab"#),
+            (r#""columns":[5,8]"#, r#""columns":[5,80]"#),
+            (r#"{"spoken":"resync"}"#, r#"{"spoken":" "}"#),
+            (r#"{"spoken":"resync"}"#, r#"{"sung":"resync"}"#),
+            (r#""again":1"#, r#""later":1"#),
+        ] {
+            let damaged = fine.replacen(part, other, 1);
+            assert_ne!(damaged, fine, "{part}");
+            let error = read(change(), &damaged).expect_err(other).to_string();
+            assert!(
+                !error.contains("resync") && !error.contains("data"),
+                "{error}"
+            );
+        }
+        assert!(read(change(), "[]").is_err());
+    }
+}

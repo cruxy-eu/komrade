@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
 use komrade_review::{
-    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KnownPullRequests,
-    KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewLog, ReviewStore, ReviewStoreError,
-    ReviewStores,
+    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptReviewLog,
+    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewLog, ReviewStore,
+    ReviewStoreError, ReviewStores, Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -189,10 +189,17 @@ impl ChangeMarksStore for MemoryChangeMarksStore {
     }
 }
 
+/// A log with since when its change is gone.
+#[derive(Clone)]
+struct Kept {
+    log: ReviewLog,
+    gone_since: Option<Timestamp>,
+}
+
 /// What I wrote about each change, in memory. A clone is the same store.
 #[derive(Clone, Default)]
 pub struct MemoryReviewStore {
-    roots: Arc<Roots<ChangeId, ReviewLog>>,
+    roots: Arc<Roots<ChangeId, Kept>>,
 }
 
 impl MemoryReviewStore {
@@ -208,7 +215,7 @@ impl MemoryReviewStore {
         }
     }
 
-    fn held(&self) -> Result<MutexGuard<'_, BTreeMap<ChangeId, ReviewLog>>, ReviewStoreError> {
+    fn held(&self) -> Result<MutexGuard<'_, BTreeMap<ChangeId, Kept>>, ReviewStoreError> {
         if self.roots.unavailable {
             return Err(ReviewStoreError::Failed {
                 reason: "the store is unavailable".to_owned(),
@@ -219,12 +226,32 @@ impl MemoryReviewStore {
 }
 
 impl ReviewStore for MemoryReviewStore {
+    async fn list(&self) -> Result<Vec<KeptReviewLog>, ReviewStoreError> {
+        let held = self.held()?;
+        let logs = held.iter().map(|(change, kept)| KeptReviewLog {
+            change: change.clone(),
+            gone_since: kept.gone_since,
+        });
+        Ok(logs.collect())
+    }
+
+    async fn note_gone(&self, log: &KeptReviewLog) -> Result<(), ReviewStoreError> {
+        if let Some(kept) = self.held()?.get_mut(&log.change) {
+            kept.gone_since = log.gone_since;
+        }
+        Ok(())
+    }
+
     async fn load(&self, change: &ChangeId) -> Result<Option<ReviewLog>, ReviewStoreError> {
-        Ok(self.held()?.get(change).cloned())
+        Ok(self.held()?.get(change).map(|kept| kept.log.clone()))
     }
 
     async fn save(&self, log: &ReviewLog) -> Result<(), ReviewStoreError> {
-        self.held()?.insert(log.change().clone(), log.clone());
+        let mut held = self.held()?;
+        let change = log.change().clone();
+        let gone_since = held.get(&change).and_then(|kept| kept.gone_since);
+        let log = log.clone();
+        held.insert(change, Kept { log, gone_since });
         Ok(())
     }
 

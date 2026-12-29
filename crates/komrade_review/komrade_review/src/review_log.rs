@@ -5,6 +5,8 @@
 mod for_agent;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::str::FromStr;
 
 use komrade_kernel::{Address, MessageId, RequestId, SessionId};
 use komrade_review_diff::{Anchor, FilePatch, FileSides, Patch, Placed, Sided, Span};
@@ -82,7 +84,9 @@ pub enum ResolvedBy {
 }
 
 /// Comments that are on their way to a session. None of it changes until it ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` does not say the text, which has my words in it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Sending {
     pub request: RequestId,
     pub to: Address,
@@ -90,10 +94,44 @@ pub struct Sending {
     pub comments: BTreeSet<CommentId>,
 }
 
+/// How the last sending of a log ended: which comments it was about.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Ended {
-    request: RequestId,
-    comments: BTreeSet<CommentId>,
+pub struct Ended {
+    pub request: RequestId,
+    pub comments: BTreeSet<CommentId>,
+}
+
+/// What a [`ReviewLog`] is made of, to keep it and to [make it again](ReviewLog::from_parts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewLogParts {
+    pub change: ChangeId,
+    /// The last numbers that were handed out. None is used again.
+    pub last_thread: u32,
+    pub last_comment: u32,
+    pub threads: Vec<Thread>,
+    pub sending: Option<Sending>,
+    pub ended: Option<Ended>,
+}
+
+/// Parts that no [`ReviewLog`] has.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReviewLogError {
+    #[error("a number in thread {} was never handed out, or is there twice", thread.0)]
+    Number { thread: ThreadId },
+    #[error("thread {} is resolved, and was never sent", thread.0)]
+    ResolvedUnsent { thread: ThreadId },
+    #[error("comment {} is on its way, and was sent or is not there", comment.0)]
+    NotOnItsWay { comment: CommentId },
+}
+
+impl fmt::Debug for Sending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sending")
+            .field("request", &self.request)
+            .field("to", &self.to)
+            .field("comments", &self.comments)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How the sending of a request ended.
@@ -139,6 +177,26 @@ pub enum OldLines {
 /// What a file held, to tell whether it is the same one again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileHash(pub [u8; 32]);
+
+/// A text that is no [`FileHash`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the hash of a file is 64 hexadecimal digits")]
+pub struct FileHashError;
+
+impl fmt::Display for FileHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&blake3::Hash::from(self.0).to_hex())
+    }
+}
+
+impl FromStr for FileHash {
+    type Err = FileHashError;
+
+    fn from_str(hash: &str) -> Result<Self, Self::Err> {
+        let hash = blake3::Hash::from_hex(hash).map_err(|_| FileHashError)?;
+        Ok(Self(*hash.as_bytes()))
+    }
+}
 
 impl FileHash {
     /// The hash of the file of `anchor` on each side that it is on.
@@ -320,6 +378,63 @@ impl ReviewLog {
         }
     }
 
+    /// The log that `parts` are of.
+    ///
+    /// # Errors
+    ///
+    /// A [`ReviewLogError`] when they are of none.
+    pub fn from_parts(parts: ReviewLogParts) -> Result<Self, ReviewLogError> {
+        let ReviewLogParts {
+            change,
+            last_thread,
+            last_comment,
+            threads: all,
+            sending,
+            ended,
+        } = parts;
+        let (mut threads, mut comments) = (BTreeMap::new(), BTreeSet::new());
+        for it in all {
+            let (thread, comment) = (it.id, it.comment.id);
+            let was_handed_out = (1..=last_thread).contains(&thread.0)
+                && (1..=last_comment).contains(&comment.0)
+                && it.again.is_none_or(|again| again < comment)
+                && comments.insert(comment);
+            if it.resolved.is_some() && it.comment.sent.is_none() {
+                return Err(ReviewLogError::ResolvedUnsent { thread });
+            }
+            if !was_handed_out || threads.insert(thread, it).is_some() {
+                return Err(ReviewLogError::Number { thread });
+            }
+        }
+        let log = Self {
+            change,
+            last_thread,
+            last_comment,
+            threads,
+            sending,
+            ended,
+        };
+        let on_its_way = log.sending.iter().flat_map(|it| &it.comments);
+        for comment in on_its_way.copied() {
+            let thread = log.thread_of(comment);
+            if thread.is_none_or(|it| it.comment.sent.is_some()) {
+                return Err(ReviewLogError::NotOnItsWay { comment });
+            }
+        }
+        Ok(log)
+    }
+
+    pub fn parts(&self) -> ReviewLogParts {
+        ReviewLogParts {
+            change: self.change.clone(),
+            last_thread: self.last_thread,
+            last_comment: self.last_comment,
+            threads: self.threads.values().cloned().collect(),
+            sending: self.sending.clone(),
+            ended: self.ended.clone(),
+        }
+    }
+
     /// The change that it is about: what names the root.
     pub fn change(&self) -> &ChangeId {
         &self.change
@@ -438,6 +553,8 @@ impl ReviewLog {
             && (1..=self.last_comment).contains(&comment.0)
             && !self.threads.contains_key(&thread.id)
             && self.thread_of(comment).is_none()
+            // A comment asks again for an earlier one.
+            && thread.again.is_none_or(|again| (1..comment.0).contains(&again.0))
             // What was sent or resolved never went.
             && thread.comment.sent.is_none()
             && thread.resolved.is_none();

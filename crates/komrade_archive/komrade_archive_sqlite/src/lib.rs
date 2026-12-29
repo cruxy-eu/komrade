@@ -7,6 +7,7 @@
 //! |---|---|---|---|
 //! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
 //! | [`SqliteChangeMarksStore`] | `komrade_review::ChangeMarksStore` | The marks of each change: one root for each change, by its repository and its branch. | `review_change_marks` |
+//! | [`SqliteReviewStore`] | `komrade_review::ReviewStore` | What I wrote about each change: one root for each, with since when the change is gone. | `review_logs` |
 //! | [`SqliteDirectoryStore`] | `komrade_fleet::DirectoryStore` | This daemon's copy of the fleet directory: one root, in one row. | `fleet_directory` |
 //! | [`SqlitePollingStore`] | `komrade_fleet::PollingStore` | What the daemon was last told to poll, in one row. | `polling` |
 //! | [`SqliteWorkspaceStore`] | `komrade_workspaces::WorkspaceStore` | The workspaces of each project: one root for each, by its address, which stays when it is removed, and the directory of each that was only forgotten. | `workspaces`, `workspaces_forgotten` |
@@ -55,6 +56,7 @@ mod kept_marks;
 mod kept_message;
 mod kept_polling;
 mod kept_question;
+mod kept_review_log;
 mod kept_session;
 mod kept_workspace;
 mod known_pull_requests;
@@ -80,6 +82,7 @@ pub use layouts::SqliteLayoutStore;
 pub use mail::SqliteMailStore;
 pub use polling::SqlitePollingStore;
 pub use questions::SqliteQuestionStore;
+pub use review_logs::SqliteReviewStore;
 pub use sessions::SqliteSessionStore;
 pub use token_key::SqliteTokenKeyStore;
 pub use workspaces::SqliteWorkspaceStore;

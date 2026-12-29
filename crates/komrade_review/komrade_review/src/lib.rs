@@ -46,7 +46,10 @@ pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
 pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
-pub use drafts::{DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, ReviewLogNotLoaded};
+pub use drafts::{
+    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, ReviewLogNotLoaded,
+    ReviewLogNotSaved,
+};
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
@@ -65,9 +68,9 @@ pub use pull_request::{
 pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
-    Changed, Comment, CommentError, CommentId, FileHash, NewComment, NoSuchRequest, OldLines,
-    Places, Resolved, ResolvedBy, ReviewLog, Sending, SendingEnded, Sent, Sits, Stands, TakeError,
-    Thread, ThreadId, ToSend,
+    Changed, Comment, CommentError, CommentId, Ended, FileHash, FileHashError, NewComment,
+    NoSuchRequest, OldLines, Places, Resolved, ResolvedBy, ReviewLog, ReviewLogError,
+    ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
 };
 pub use source::{Source, SourceStatus};
 pub use stamp::{Given, Says, Stamp, StampKind, Words, WordsError};
