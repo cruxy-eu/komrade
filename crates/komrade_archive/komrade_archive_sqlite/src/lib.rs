@@ -15,6 +15,7 @@
 //! | [`SqliteTokenKeyStore`] | `komrade_session::TokenKeyStore` | The key that signs the tokens of the sessions, in one row. | `sessions_token_key` |
 //! | [`SqliteMailStore`] | `komrade_walkie_talkie::MailStore` | The mail: one row for each message, which is never written again, one root for each mailbox, by its holder, and what the IDs of the messages are made from. | `mail_messages`, `mailboxes`, `mail_book` |
 //! | [`SqliteJournalStore`] | `komrade_journal::JournalStore` | The journal: one row for each entry, by its number, which is never written again, and what tells the journal from every other one. | `journal_entries`, `journal_book` |
+//! | [`SqliteQuestionStore`] | `komrade_questions::QuestionStore` | The questions, open and over: one root for each, by its ID. | `questions` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own (the key is
 //! its bytes),
@@ -34,8 +35,8 @@
 //!
 //! This crate is part of the IO edge: it reads and writes one database file, and the copies of it.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
-//! `kept_directory`, `kept_polling`, `kept_workspace`, `kept_layout`, `kept_session`, `kept_message`, `kept_mailbox` and `kept_entry`, and which tables each version has
-//! is in `schema`.
+//! `kept_directory`, `kept_polling`, `kept_workspace`, `kept_layout`, `kept_session`, `kept_message`, `kept_mailbox`, `kept_entry` and `kept_question`, and
+//! which tables each version has is in `schema`.
 
 mod archive;
 mod change_marks;
@@ -53,6 +54,7 @@ mod kept_mailbox;
 mod kept_marks;
 mod kept_message;
 mod kept_polling;
+mod kept_question;
 mod kept_session;
 mod kept_workspace;
 mod known_pull_requests;
@@ -61,6 +63,7 @@ mod mail;
 mod migration;
 mod polling;
 mod private;
+mod questions;
 mod schema;
 mod sessions;
 mod token_key;
@@ -75,6 +78,7 @@ pub use known_pull_requests::SqliteKnownPullRequestsStore;
 pub use layouts::SqliteLayoutStore;
 pub use mail::SqliteMailStore;
 pub use polling::SqlitePollingStore;
+pub use questions::SqliteQuestionStore;
 pub use sessions::SqliteSessionStore;
 pub use token_key::SqliteTokenKeyStore;
 pub use workspaces::SqliteWorkspaceStore;

@@ -7,6 +7,7 @@ use komrade_fleet::{
     FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores, MemoryPollingStore,
 };
 use komrade_journal::{JournalStores, MemoryJournalStore};
+use komrade_questions::{MemoryQuestionStore, QuestionStores};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
 use komrade_session::{MemorySessionStore, MemoryTokenKeyStore, SessionStores};
@@ -26,6 +27,7 @@ pub struct DevArchive {
     token_key: Arc<MemoryTokenKeyStore>,
     mail: MemoryMailStore,
     journal: MemoryJournalStore,
+    questions: MemoryQuestionStore,
 }
 
 impl DevArchive {
@@ -111,6 +113,14 @@ impl JournalStores for DevArchive {
 
     fn journal(&self) -> &MemoryJournalStore {
         &self.journal
+    }
+}
+
+impl QuestionStores for DevArchive {
+    type QuestionStore = MemoryQuestionStore;
+
+    fn questions(&self) -> &MemoryQuestionStore {
+        &self.questions
     }
 }
 
