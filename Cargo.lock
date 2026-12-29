@@ -6015,6 +6015,7 @@ dependencies = [
  "komrade_walkie_talkie",
  "komrade_walkie_talkie_api",
  "komrade_walkie_talkie_client",
+ "komrade_walkie_talkie_listening",
  "komrade_walkie_talkie_server",
  "komrade_workspaces",
  "komrade_workspaces_api",
@@ -6946,6 +6947,13 @@ dependencies = [
  "komrade_kernel",
  "komrade_walkie_talkie",
  "tokio",
+]
+
+[[package]]
+name = "komrade_walkie_talkie_listening"
+version = "0.1.0"
+dependencies = [
+ "komrade_walkie_talkie_api",
 ]
 
 [[package]]

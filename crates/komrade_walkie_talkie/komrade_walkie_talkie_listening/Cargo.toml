@@ -1,0 +1,11 @@
+[package]
+name = "komrade_walkie_talkie_listening"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Goes through the messages of komrade's Walkie Talkie as they are sent, and misses none"
+
+[dependencies]
+komrade_walkie_talkie_api.workspace = true

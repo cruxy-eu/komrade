@@ -802,7 +802,8 @@ Delivers:
 - `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer.
 - The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
-- `Listening`, which `komrade radio listen` goes by, moves to a sans-IO crate: a feature of HQ may not depend on a client.
+- `Listening`, which `komrade radio listen` goes by, in a sans-IO crate: a feature of HQ may not depend on a client.
+  Built, as `komrade_walkie_talkie_listening`.
 
 Later:
 

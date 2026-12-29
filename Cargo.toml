@@ -123,6 +123,7 @@ komrade_walkie_talkie = { path = "crates/komrade_walkie_talkie/komrade_walkie_ta
 komrade_walkie_talkie_api = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_api" }
 komrade_walkie_talkie_client = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_client" }
 komrade_walkie_talkie_conformance = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_conformance" }
+komrade_walkie_talkie_listening = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_listening" }
 komrade_walkie_talkie_server = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_server" }
 komrade_workspaces = { path = "crates/komrade_workspaces/komrade_workspaces" }
 komrade_workspaces_api = { path = "crates/komrade_workspaces/komrade_workspaces_api" }

@@ -1,5 +1,5 @@
 //! A typed client of the Walkie Talkie on the control plane: one method for each operation, and my own mailbox, as it is
-//! now or as it changes. [`Listening`] goes through the messages of a daemon as they are sent, and misses none.
+//! now or as it changes.
 //!
 //! Whose mail it sends and reads is whoever its [`ControlClient`] asks as: the session whose token it shows, or else me.
 //! It re-exports the types of `komrade_walkie_talkie_api` that its methods name, so its callers depend on it alone.
@@ -7,8 +7,6 @@
 //! # IO
 //!
 //! It does none of its own: it calls `komrade_control_client`.
-
-mod listening;
 
 use komrade_control_api::Operation;
 use komrade_control_client::{
@@ -24,7 +22,6 @@ pub use komrade_walkie_talkie_api::{
     SendError, SendKind, Sent, SessionAddress, SessionId, Since, Then, Timestamp, WaitForMail,
     Waited, Waiting, WaitsForMain, WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
-pub use listening::{Heard, Listening, Notice, Step};
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
