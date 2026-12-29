@@ -95,6 +95,12 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
 - *Built today*: a feature is handed me or a session, free or not, with every operation, and only `who-am-i` uses it.
   A Komrade and a machine come with [C2](../plan.md#c2-who-asks).
 - *Built today*: a request with no token is mine because only I reach the Unix socket.
+- **A feature may say that nobody whom an agent runs is me.**
+  An agent can leave its token out, and not whose child it is.
+  The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
+  When that cannot be found out, the request is refused.
+  The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
+  It is no wall against a program that means harm and runs as me: one that lets go of its parents is nobody's child.
   The check is the same for every router, so before the control plane is served [over the mesh](#over-the-mesh), the listener has to say who a request without a proof is: there it is the machine at the other end, and never me.
   The actor then also says [by way of which machine](fleet.md#one-protocol-two-transports) it came.
 - **An actor acts as itself.**

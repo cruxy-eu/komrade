@@ -4,8 +4,7 @@ A question is something that an agent wants of me.
 One that it asks in a dialog it does not go on without.
 All of them are in one list, which the daemon of their machine makes, and I answer from there without a look for the terminal.
 
-*Built today*: the list, `komrade questions` and `komrade answer`, for the dialog in which Claude Code lets its agent ask.
-The hook that brings such a dialog to the list and its answer back comes [next](../plan.md#questions).
+*Built today*: the list, `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
 What agents ask over the Walkie Talkie, with `komrade radio ask`, is still [a question of the Walkie Talkie](walkie-talkie.md), and is not in this list yet.
 
 **No question is lost.**
@@ -101,6 +100,12 @@ A CLI may number its dialogs anew in each start, and they are other questions al
 - Whoever waits asks its question again, with its key, when the daemon does not know it: it may have started since then.
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.
+- **An answer goes into the dialog as text**: the answers that I chose in their order, and then my own words, with `, ` between them.
+  What the dialog ended with is read in the same way, so my answer is known when it comes back, also when my words are one of the answers.
+- **A dialog that asks two things with one text, or gives two answers with one, is answered in its terminal.**
+  So is one where I may choose several and an answer has a `, ` in it.
+- **What an agent took is said by its dialog alone.**
+  When its end got lost, the list says that I answered, and that it is not known whether its agent took that, and never that it went on without an answer.
 
 ## Who stands still in a terminal
 
@@ -135,7 +140,7 @@ When a session cannot be read, or no look was through in time, there may be more
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the key of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
-| `answer` | Me | Answers. It is refused for a session. |
+| `answer` | Me | Answers. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, and how the last ones ended.
 It is for me alone, and a session that follows it is refused.
