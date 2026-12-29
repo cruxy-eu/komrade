@@ -8,7 +8,7 @@ use komrade_pty::{Pty, PtyBackend, TypeError};
 use komrade_session::{
     Answer, AttachTerminalError, EndShellsError as ShellsLeft, OpenShellError as ShellRefusal,
     OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, Seat as _,
-    SeatError, SeatName, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize, Terminals,
+    SeatName, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize, Terminals,
 };
 use tokio::time::Instant;
 
@@ -86,17 +86,12 @@ pub enum OpenShellError {
     NotAnswered { reason: String },
 }
 
+/// Why nothing was shown next to a session. Whoever wanted that only writes it down, so the cases are one.
 #[derive(thiserror::Error, Debug)]
-pub enum AnnounceError {
-    #[error("the sessions could not be read: {reason}")]
-    NotLoaded { reason: String },
-    #[error("there is no session `{id}`")]
-    UnknownSession { id: SessionId },
-    #[error("nothing was shown next to the terminal `{name}`: {error}")]
-    NotShown {
-        name: TerminalName,
-        error: SeatError,
-    },
+#[error("nothing was shown next to the session `{id}`: {reason}")]
+pub struct AnnounceError {
+    pub id: SessionId,
+    pub reason: String,
 }
 
 #[tracing::instrument(skip_all, fields(%id))]
@@ -106,15 +101,15 @@ pub(in crate::client) async fn announce_in<C: Context>(
     id: &SessionId,
     lines: &[String],
 ) -> Result<(), AnnounceError> {
-    let kept = session_kept(ctx, places, id)
-        .await
-        .map_err(|error| AnnounceError::NotLoaded {
-            reason: error.reason,
-        })?
-        .ok_or_else(|| AnnounceError::UnknownSession { id: id.clone() })?;
-    let name = kept.session.terminal();
-    let shown = ctx.seat().announce(&name, lines).await;
-    shown.map_err(|error| AnnounceError::NotShown { name, error })
+    let not_shown = |reason: String| AnnounceError {
+        id: id.clone(),
+        reason,
+    };
+    let kept = session_kept(ctx, places, id).await;
+    let kept = kept.map_err(|error| not_shown(error.reason))?;
+    let kept = kept.ok_or_else(|| not_shown("there is no such session".to_owned()))?;
+    let shown = ctx.seat().announce(&kept.session.terminal(), lines).await;
+    shown.map_err(|error| not_shown(error.to_string()))
 }
 
 #[tracing::instrument(skip_all)]

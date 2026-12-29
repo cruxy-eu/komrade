@@ -43,6 +43,7 @@ pub trait Seat: Send + Sync {
     ) -> impl Future<Output = Result<(), SeatError>> + Send;
 
     /// Asks `question` where `terminal` is shown, at the seat that was used last of several, and waits for the answer.
+    /// Whoever is [attached](crate::Terminals::attach) to it as a stream, such as a tab of HQ, is asked as well.
     fn ask(
         &self,
         terminal: &TerminalName,
