@@ -234,7 +234,7 @@ An agent whose turn is over begins another one for what it waits for, and for wh
 |---|---|
 | A reply to a message that somebody else sent, mine too | Yes: whoever asked goes on with it. |
 | An `escalation` | Yes: the work of its sender stands still. |
-| [An answer of mine](questions.md) that comes as mail | Yes, always: the agent asked, and nothing else tells it. |
+| [An answer of mine](questions.md) that comes as mail, also [one that I changed](questions.md#another-answer) | Yes, always: the agent asked, and nothing else tells it. |
 | A note | No: it is there in the next turn, whoever begins that. |
 | A reply to one's own message | No: it goes to whoever that was sent to, and is one more note to them. |
 
