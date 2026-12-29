@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree, Toast,
-    ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
+    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree,
+    Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
@@ -85,16 +85,6 @@ impl Subject {
             Self::Changes { at, .. } => at.as_ref(),
         }
     }
-}
-
-/// Whether I look at the window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Attention {
-    /// It is in front.
-    #[default]
-    InFront,
-    /// It is behind another one, or another app is in front.
-    Behind,
 }
 
 /// What reaches the state.

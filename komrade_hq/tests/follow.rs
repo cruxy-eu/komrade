@@ -18,9 +18,9 @@ use komrade_control_server::{
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
-use komrade_hq::hq::{Command, Effect, Hq, Input, View};
+use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
-use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
+use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
@@ -42,6 +42,7 @@ use komrade_sessions_client::{
     TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
+use komrade_walkie_talkie_client::{Kind, MyMail, MyMailChange, Waiting, WalkieTalkie};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
     CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState,
@@ -1592,6 +1593,61 @@ impl FeatureServer for OneProject {
     fn followers_changed(&self, _: usize) {}
 }
 
+/// My mailbox, with questions that wait for me from a session that no row has.
+struct MyMailbox {
+    questions: u64,
+    changes: Publisher<MyMailChange>,
+}
+
+/// A daemon on `socket` that serves this mailbox alone.
+fn serve_my_mailbox(
+    socket: &Path,
+    questions: u64,
+    changes: &Publisher<MyMailChange>,
+) -> ControlServer {
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let changes = changes.clone();
+    plane.mount(MyMailbox { questions, changes }).unwrap();
+    ControlServer::start(plane, UnixListener::bind(socket).unwrap())
+}
+
+impl FeatureServer for MyMailbox {
+    type Feature = WalkieTalkie;
+
+    async fn carry_out(&self, _: Actor, operation: <WalkieTalkie as Feature>::Operation) -> Reply {
+        panic!("the app asks nothing of the mail: {operation:?}");
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<MyMail> {
+        let question = |number| Waiting {
+            message: format!("msg-7f3a9c-{number}").parse().unwrap(),
+            safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
+            kind: Kind::Question,
+            from: "claude@platform/api".parse().unwrap(),
+            session: Some(SessionId::from("elsewhere")),
+            subject: None,
+            sent_at: nine(),
+        };
+        Ok(first_snapshot(MyMail {
+            me: "tom".parse().unwrap(),
+            unread: self.questions.try_into().unwrap(),
+            waits: (1..=self.questions).map(question).collect(),
+            safehouses: Vec::new(),
+            unreadable: Vec::new(),
+        }))
+    }
+
+    fn publisher(&self) -> &Publisher<MyMailChange> {
+        &self.changes
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
 /// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the
 /// test. The first question finds them still reading.
 struct Making {
@@ -2223,5 +2279,53 @@ async fn the_switch_of_factories_follows_the_fleet() {
     let name = "workshop".parse().unwrap();
     changes.publish(Revision::new(2), DirectoryChange::FactoryRemoved { name });
     app.until(|view| view.switch.is_none()).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_question_to_me_is_in_the_inbox_while_my_mailbox_cannot_be_read_and_the_stream_opens_again()
+ {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let changes = Publisher::new();
+    let server = serve_my_mailbox(&socket, 1, &changes);
+    let mut app = App::open(&socket);
+    let now = nine();
+    app.take(
+        Input::Review(fixtures::snapshot_without_project_at(now)),
+        now,
+    );
+
+    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
+        filter: Filter::Inbox,
+    });
+    app.take(Input::Command(only_what_needs_me), now);
+    // `operations` and `keep-selection` have new commits.
+    let without_mail = app.hq.view().inbox.need_me;
+    assert_eq!(without_mail, 2);
+
+    let messages = |view: &View<'_>| view.inbox.mail.as_ref().map(|it| it.messages);
+    let view = app.until(|view| messages(view).is_some()).await;
+    assert_eq!(view.inbox.need_me, without_mail + 1);
+
+    changes.close();
+    let refused = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            let is_refused = matches!(arrived.input, Input::MailRefused(_));
+            app.take(arrived.input, arrived.at);
+            if is_refused {
+                return;
+            }
+        }
+    };
+    let refused = tokio::time::timeout(PATIENCE, refused).await;
+    refused.expect("the stream does not open again");
+    assert_eq!(messages(&app.hq.view()), Some(1), "it waits still");
+
+    server.stop().await;
+    std::fs::remove_file(&socket).unwrap();
+    let server = serve_my_mailbox(&socket, 2, &Publisher::new());
+    app.until(|view| messages(view) == Some(2)).await;
     server.stop().await;
 }

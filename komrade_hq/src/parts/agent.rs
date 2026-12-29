@@ -1,24 +1,24 @@
-//! The sign of the agent of a session, as its tab has it.
+//! The agent of a session with its sign, as its tab has it.
 
 use std::time::Duration;
 
 use gpui::{Div, Hsla, div, prelude::*, px};
-use komrade_hq_inbox::{Sign, words};
+use komrade_hq_inbox::{AgentView, Sign, words};
 use komrade_hq_theme::bits::turning;
 use komrade_hq_theme::{Icon, Theme};
-use komrade_sessions_client::{Agent, AgentCli};
+use komrade_sessions_client::AgentCli;
 
 /// How long the ring around an agent that works takes to turn around.
 const TURN: Duration = Duration::from_millis(1300);
 
 /// What runs in a session, with a mark for what needs me: its `agent`, or a plain shell when it has none. `behind` is
 /// the colour that it stands on.
-pub(super) fn agent_icon(agent: Option<Agent>, behind: Hsla, theme: &Theme) -> Div {
-    let icon = match agent.map(|it| it.cli) {
+pub(super) fn agent_icon(agent: Option<AgentView>, behind: Hsla, theme: &Theme) -> Div {
+    let icon = match agent.and_then(|it| it.cli) {
         Some(AgentCli::Claude) => Icon::Claude,
         Some(AgentCli::Unknown) | None => Icon::Session,
     };
-    let sign = agent.and_then(|it| Sign::of(it.status));
+    let sign = agent.and_then(|it| it.sign);
     let (colour, size) = match sign {
         Some(Sign::Works) => (theme.text, 11.),
         Some(Sign::Waits | Sign::Blocked | Sign::Failed) => (theme.text, 14.),
@@ -56,14 +56,16 @@ pub(super) fn agent_icon(agent: Option<Agent>, behind: Hsla, theme: &Theme) -> D
         .children(marks)
 }
 
-/// What an agent is called, and what it does: `Claude, waits for you`, or `Claude` alone for one that is idle.
-pub(super) fn says(agent: Agent) -> String {
+/// What an agent is called, and what its session asks of me: `Claude, waits for you`, or `Claude` alone for one that is
+/// idle.
+pub(super) fn says(agent: AgentView) -> String {
     let name = match agent.cli {
-        AgentCli::Claude => "Claude",
-        AgentCli::Unknown => "An agent",
+        Some(AgentCli::Claude) => "Claude",
+        Some(AgentCli::Unknown) => "An agent",
+        None => "A session",
     };
-    match words::agent(agent.status) {
-        Some(does) => format!("{name}, {does}"),
+    match agent.sign {
+        Some(sign) => format!("{name}, {}", words::sign(sign)),
         None => name.to_owned(),
     }
 }

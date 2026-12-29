@@ -3,21 +3,23 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
-    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, WorkspaceKind,
+    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, Within, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
     Adoption, Attachment, Checks, Group, Inbox, ReadState, Row, Source, SourceStatus,
 };
-use komrade_sessions_api::{Agent, Session, TerminalState};
+use komrade_sessions_api::{Agent, AgentCli, Session, TerminalState};
 
 use crate::adding;
 use crate::adopting::Adoptions;
 use crate::apart::Apart;
 use crate::arrange::{
     self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
-    Section, Sessions, Show, Waiting,
+    Section, Show, Waiting,
 };
+use crate::mail::MailCard;
+use crate::sessions::Sessions;
 use crate::signs::{self, Sign};
 use crate::state::{InboxState, LEFT_OUT, SelectedRow};
 use crate::tiles::{self, Tile, Under};
@@ -31,8 +33,8 @@ pub struct InboxView {
     pub main: Option<OpenWorkspace>,
     /// The row that each session is at, also of the ones that are not listed.
     pub sessions_at: BTreeMap<SessionId, RowId>,
-    /// What the agent of each session does, while somebody says it. A session with no agent is not here.
-    pub agents: BTreeMap<SessionId, Agent>,
+    /// The agent of each session and what it asks of me, while somebody says it. A session with neither is not here.
+    pub agents: BTreeMap<SessionId, AgentView>,
     /// How many repositories the selected tile has to go through. One that is the row of the one it has counts none.
     pub repositories: usize,
     pub filter: Filter,
@@ -47,6 +49,8 @@ pub struct InboxView {
     pub display: DisplayOptions,
     /// The row of the workspace that the window shows, when the selected tile is one.
     pub open: Option<RowId>,
+    /// The card over the list, while `Inbox` is listed and a message waits for me whose session is on no other card.
+    pub mail: Option<MailCard>,
     /// The last line of the list, while the time filter leaves an item out.
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
@@ -62,6 +66,14 @@ pub struct InboxView {
     /// The sessions of the machine that no row names, by their terminals. They are said below the list, so none of
     /// its tiles moves when one starts.
     pub sessions_in_no_row: Vec<String>,
+}
+
+/// What runs in a session, and what it asks of me.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentView {
+    /// None for a plain shell, and while nobody says what runs there.
+    pub cli: Option<AgentCli>,
+    pub sign: Option<Sign>,
 }
 
 /// The last line of the list: what the time filter leaves out, which Enter on it widens one step.
@@ -280,7 +292,17 @@ pub enum Tone {
 }
 
 impl Stands {
-    fn of(session: &Session) -> Self {
+    /// How a session stands of which a message waits for me since `since`, whatever became of its terminal.
+    pub(crate) fn waiting(since: Timestamp) -> Self {
+        Self {
+            says: Some(words::sign(Sign::Waits)),
+            tone: Tone::Sign(Sign::Waits),
+            since: Some(since),
+        }
+    }
+
+    /// How `session` stands by its agent and its terminal.
+    pub(crate) fn of(session: &Session) -> Self {
         let says = words::stands(session.agent, session.state);
         let speaks = |agent: &Agent| words::agent(agent.status).is_some();
         let does = session.agent.map(|agent| agent.since);
@@ -348,16 +370,33 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let groups = groups(inbox, &arranged, listing);
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
     let within = inbox.within();
-    let mut listed_groups = apart.inbox.groups.iter().filter(|it| within.has(it));
+    let mut listed_groups = apart
+        .inbox
+        .groups
+        .iter()
+        .filter(|it| arrange::is_within(it, within));
     let some_are_behind = listed_groups.any(|group| apart.count(&group.id) > 0);
-    let mut listed_groups = inbox.inbox().groups.iter().filter(|it| within.has(it));
+    let mut listed_groups = inbox
+        .inbox()
+        .groups
+        .iter()
+        .filter(|it| arrange::is_within(it, within));
     let nothing_is_here = listed_groups.all(|group| group.rows.is_empty());
+    let on_no_card = inbox.mail_on_no_card(within);
+    // A search lists and counts what it finds, and this is on no card that it could find.
+    let has_a_card = !on_no_card.is_empty() && words.is_empty();
+    let need_me = arranged.need_me + usize::from(has_a_card);
+    let mail = MailCard::of(&on_no_card).filter(|_| has_a_card && inbox.filter() == Filter::Inbox);
+    let mut waiting = arrange::waiting(&apart.inbox, listing);
+    waiting.everywhere += usize::from(!inbox.mail_on_no_card(&Within::Everything).is_empty());
     // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
     let nothing_needs_me = inbox.filter() == Filter::Inbox
         && arranged.need_me == 0
+        && on_no_card.is_empty()
         && items_left_out == 0
         && (arranged.all > 0 || some_are_behind || nothing_is_here);
     let empty = match rows_in_the_inbox {
+        _ if mail.is_some() => None,
         0 if groups.is_empty() => Some(Empty::NoRows),
         _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
             Some(Empty::NothingNeedsMe)
@@ -383,11 +422,12 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         agents: agents(listing),
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
-        need_me: arranged.need_me,
-        waiting: arrange::waiting(&apart.inbox, listing),
+        need_me,
+        waiting,
         all: arranged.all,
         display,
         open: open.map(|tile| RowId::new(&tile.row.id)),
+        mail,
         left_out: (items_left_out > 0).then(|| LeftOut {
             items: items_left_out,
             unread: unread_left_out,
@@ -435,10 +475,18 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     (view, selected)
 }
 
-fn agents(listing: Listing<'_>) -> BTreeMap<SessionId, Agent> {
-    let said = listing.said_sessions.into_iter().flatten();
-    said.filter_map(|(id, session)| Some((id.clone(), session.agent?)))
-        .collect()
+fn agents(listing: Listing<'_>) -> BTreeMap<SessionId, AgentView> {
+    let agents_are = listing.agents_are();
+    let agents = listing.sessions.every_id().map(|id| {
+        let said = listing.said_sessions.and_then(|said| said.get(id));
+        let agent = AgentView {
+            cli: said.and_then(|it| it.agent).map(|agent| agent.cli),
+            sign: listing.sessions.sign(id, agents_are),
+        };
+        (id.clone(), agent)
+    });
+    let has_one = |(_, agent): &(SessionId, AgentView)| agent.cli.is_some() || agent.sign.is_some();
+    agents.filter(has_one).collect()
 }
 
 /// The groups that are listed, with their headings and the tiles that are drawn.
@@ -474,7 +522,7 @@ pub(crate) fn groups(
         .inbox
         .groups
         .iter()
-        .filter(|it| listing.within.has(it))
+        .filter(|it| arrange::is_within(it, listing.within))
     {
         let line = lines.remove(group.id.as_str());
         let holds_nothing = group.rows.is_empty() && apart.count(&group.id) == 0;
@@ -738,9 +786,7 @@ fn tile_view(tile: &Tile<'_>, listing: Listing<'_>) -> TileView {
             RowIcon::Worktree if !tile.repositories.is_empty() => RowIcon::Branch,
             other => other,
         },
-        sign: listing
-            .said_sessions
-            .and_then(|said| signs::sign_of(arrange::sessions_of(row, said))),
+        sign: signs::sign_of(row, listing.sessions, listing.agents_are()),
         title: row.title.clone(),
         dot: unread().next().map(|_| Dot {
             new: Some(new.sum()).filter(|new| *new > 0),
@@ -797,17 +843,18 @@ fn change_line(row: &Row, tile: &Tile<'_>, opened: Option<&Row>) -> ChangeLine {
 
 /// The lines of the sessions of `row`, with what `said` says of each.
 pub(crate) fn tile_sessions(row: &Row, said: &Sessions) -> Vec<TileSession> {
-    let line = |(id, name): (&SessionId, Option<&str>)| tile_session(row, id, name, said.get(id));
+    let line = |(id, name): (&SessionId, Option<&str>)| tile_session(row, id, name, Some(said));
     row.sessions().map(line).collect()
 }
 
-/// The session `id` of `row`, whose terminal its source calls `terminal`, with what the sessions of the machine say of it.
+/// The session `id` of `row`, whose terminal its source calls `terminal`, with what `sessions` say of it.
 pub(crate) fn tile_session(
     row: &Row,
     id: &SessionId,
     terminal: Option<&str>,
-    said: Option<&Session>,
+    sessions: Option<&Sessions>,
 ) -> TileSession {
+    let said = sessions.and_then(|sessions| sessions.get(id));
     let below_the_workspace = || {
         let address = row.full_title.as_deref()?;
         terminal?.strip_prefix(address)?.strip_prefix('/')
@@ -823,7 +870,7 @@ pub(crate) fn tile_session(
         about: prompt
             .and_then(|prompt| prompt.lines().map(str::trim).find(|line| !line.is_empty()))
             .map(str::to_owned),
-        stands: said.map(Stands::of),
+        stands: sessions.and_then(|sessions| sessions.stands(id)),
         terminal: said.map(|session| TerminalView {
             state: session.state,
             started_at: session.started_at,

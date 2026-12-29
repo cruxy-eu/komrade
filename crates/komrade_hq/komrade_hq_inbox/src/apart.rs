@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use komrade_hq_shell::RowId;
 use komrade_review_api::{Adoption, Group, Inbox, Row};
 
-use crate::arrange::{self, Attached, Sessions, is_unread};
+use crate::arrange::{self, Attached, is_unread};
+use crate::sessions::Sessions;
 use crate::tiles;
 
 /// The inbox without the worktrees that are behind a line, and those by their group.

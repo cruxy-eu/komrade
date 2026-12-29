@@ -369,6 +369,7 @@ impl HqWindow {
                 this.arrive(Input::Review(inbox), now, window, cx);
                 let sessions = Input::Sessions(fixtures::sessions_at(now));
                 this.arrive(sessions, now, window, cx);
+                this.arrive(Input::Mail(fixtures::mail_at(now)), now, window, cx);
                 if !matches!(feed, Feed::FixturesWithoutProject) {
                     this.arrive(Input::Fleet(fixtures::fleet()), now, window, cx);
                 }

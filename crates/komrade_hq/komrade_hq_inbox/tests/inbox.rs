@@ -1,6 +1,6 @@
 //! The list as state, driven as the app drives it: inputs in, the view and the events out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_inbox::{
@@ -8,15 +8,15 @@ use komrade_hq_inbox::{
     DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
     HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
     LEFT_OUT, LeftOut, LineView, QuestionCommand, QuestionView, RowIcon, SearchView, SelectedRow,
-    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, Within,
+    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, WaitingMail,
     WorkspaceEnd, fixtures, words,
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
-    SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, WorkspaceKind,
-    WorkspaceLayout, bound_to, command_for,
+    SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, Within,
+    WorkspaceKind, WorkspaceLayout, bound_to, command_for,
 };
-use komrade_kernel::SessionId;
+use komrade_kernel::{Address, SessionId};
 use komrade_review_api::{
     Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, PullRequest, ReadState,
     Row, Source, SourceStatus, Timestamp,
@@ -4390,6 +4390,211 @@ fn a_workspace_whose_agent_failed_needs_me_until_i_looked_and_stays_where_i_am()
     command(&mut inbox, select("new"));
     inbox.handle(doing(THIRD_REVISION, &looked), morning());
     assert_eq!(listed(inbox.view()), ["new", "failed", "old"]);
+}
+
+/// A message that waits for me since `since`, from `session` or from a workspace.
+fn waiting(session: Option<&str>, from: &str, since: Timestamp) -> WaitingMail {
+    WaitingMail {
+        session: session.map(SessionId::from),
+        from: from.parse().unwrap(),
+        since,
+    }
+}
+
+const API: &str = "claude@platform/api";
+const DOCS: &str = "codex@notes/docs";
+
+#[test]
+fn a_session_whose_message_waits_for_me_waits_for_me_whatever_its_agent_does() {
+    let mut inbox = at_work_in_every_way();
+    let every_one = ["quiet", "idle", "failed", "works", "done", "blocked"];
+    let mail = every_one.map(|it| waiting(Some(it), API, an_hour_ago()));
+    let earlier = waiting(Some("idle"), API, an_hour_ago() - RESTS_AFTER);
+
+    let mut all = mail.to_vec();
+    all.push(earlier.clone());
+    // The daemon says of this one that it is there, with no agent in it.
+    let shell = Box::new(session("quiet", "shell", None));
+    let quiet = SessionListChange::SessionChanged { session: shell };
+    let change = StreamMessage::Change(Change {
+        revision: Revision::new(SECOND_REVISION),
+        change: quiet,
+    });
+    inbox.handle(InboxInput::Sessions(change), morning());
+    inbox.handle(InboxInput::MailWaits(all), morning());
+
+    let of = |inbox: &InboxState, title: &str| {
+        let tile = tiles(inbox.view()).find(|it| it.title == title);
+        let tile = tile.expect("it is listed");
+        let stands = tile.sessions[0].stands.expect("somebody says it");
+        (tile.sign, stands.says, stands.since)
+    };
+    let waits = |since| (Some(Sign::Waits), Some("waits for you"), Some(since));
+    for title in ["quiet", "failed", "works", "done"] {
+        assert_eq!(of(&inbox, title), waits(an_hour_ago()), "{title}");
+    }
+    assert_eq!(of(&inbox, "idle"), waits(earlier.since), "since the first");
+    let blocked = (Some(Sign::Blocked), Some("blocked"), Some(morning()));
+    assert_eq!(of(&inbox, "blocked"), blocked, "it needs me more");
+    assert_eq!(inbox.view().need_me, 7);
+    assert_eq!(inbox.view().mail, None, "each is on a card");
+    let shell = inbox.view().agents[&SessionId::from("quiet")];
+    assert_eq!((shell.cli, shell.sign), (None, Some(Sign::Waits)));
+
+    inbox.handle(InboxInput::MailWaits(Vec::new()), morning());
+    assert_eq!(of(&inbox, "idle").0, None);
+    assert_eq!(inbox.view().need_me, 3);
+}
+
+#[test]
+fn a_question_is_said_in_the_palette_and_on_a_collapsed_heading_and_no_display_option_leaves_it_out()
+ {
+    let mut inbox = at_work_in_every_way();
+    let mail = vec![waiting(Some("done"), API, an_hour_ago())];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+    let (_, word) = inbox.stands(&SessionId::from("done"));
+    assert_eq!(word, "waits for you");
+
+    let changed_in = ChangedIn::LastDay;
+    command(&mut inbox, InboxCommand::ChangeIn { changed_in });
+    let show = Show::WithPullRequest;
+    command(&mut inbox, InboxCommand::ShowItems { show });
+    assert!(listed(inbox.view()).contains(&"done"));
+
+    // Nothing but the question needs me now.
+    inbox.handle(InboxInput::SessionsNotServed, morning());
+    command(&mut inbox, toggle(&[]));
+    let has_a_dot = |inbox: &InboxState| {
+        let mut headings = headings(inbox.view());
+        headings.any(|heading| heading.dot.is_some())
+    };
+    assert!(has_a_dot(&inbox));
+    inbox.handle(InboxInput::MailWaits(Vec::new()), morning());
+    assert!(!has_a_dot(&inbox));
+}
+
+#[test]
+fn a_question_of_a_session_whose_directory_is_gone_is_said_on_its_line_too() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![at_work(row("one"))],
+    )]);
+    let gone = Session {
+        state: TerminalState::Gone,
+        ..session("one", "claude", None)
+    };
+    let said = InboxInput::Sessions(sessions(run(), FIRST_REVISION, vec![gone]));
+    inbox.handle(said, morning());
+    let mail = vec![waiting(Some("one"), API, an_hour_ago())];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+
+    let tile = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!(tile.sign, Some(Sign::Waits));
+    let stands = tile.sessions[0].stands.expect("somebody says it");
+    assert_eq!(stands.says, Some("waits for you"));
+}
+
+#[test]
+fn what_waits_for_me_stays_when_nobody_says_any_more_what_the_agents_do() {
+    let mut inbox = at_work_in_every_way();
+    let mail = vec![waiting(Some("idle"), API, an_hour_ago())];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+
+    inbox.handle(InboxInput::SessionsNotServed, morning());
+
+    assert_eq!(inbox.view().need_me, 1);
+    let first = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!(
+        (first.title.as_str(), first.sign),
+        ("idle", Some(Sign::Waits))
+    );
+    let signs = inbox.view().agents.values().filter(|it| it.sign.is_some());
+    assert_eq!(signs.count(), 1);
+    assert_eq!(inbox.view().mail, None, "its card is there");
+}
+
+#[test]
+fn a_message_of_no_session_in_the_list_has_a_card_over_the_inbox() {
+    let mut inbox = InboxState::new();
+    let mail = vec![
+        waiting(Some("gone"), API, an_hour_ago()),
+        waiting(None, DOCS, morning()),
+        waiting(Some("gone"), API, morning()),
+    ];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+    assert_eq!(inbox.view().mail, None, "review did not say its rows yet");
+
+    let rows = vec![at_work(aged("one", 0, READ))];
+    let groups = vec![group(WIDGETS_GROUP, "widgets", rows)];
+    inbox.handle(InboxInput::Review(snapshot(groups)), morning());
+    let filter = |filter| InboxCommand::Show { filter };
+    command(&mut inbox, filter(Filter::Inbox));
+
+    let card = inbox.view().mail.clone().expect("a card");
+    assert_eq!(words::mail(&card), "3 messages wait for you");
+    assert_eq!(words::mail_from(&card), format!("from {API}, {DOCS}"));
+    assert_eq!(inbox.view().need_me, 1, "it is one card");
+    assert_eq!(inbox.view().waiting.everywhere, 1);
+    assert_eq!(inbox.view().empty, None);
+
+    let query = "one".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(inbox.view().mail, None, "a search lists what it finds");
+    assert_eq!(inbox.view().need_me, 0, "and counts that alone");
+    let query = "nothing has this".to_owned();
+    command(&mut inbox, InboxCommand::Search { query });
+    assert_eq!(inbox.view().empty, Some(Empty::NoneKept));
+    command(&mut inbox, InboxCommand::CloseSearch);
+    command(&mut inbox, filter(Filter::All));
+    assert_eq!(inbox.view().mail, None);
+    assert_eq!(inbox.view().need_me, 1, "the filter says it all the same");
+
+    let mail = vec![waiting(Some("one"), API, morning())];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+    command(&mut inbox, filter(Filter::Inbox));
+    assert_eq!(inbox.view().mail, None, "it is on the card of its session");
+    assert_eq!(listed(inbox.view()), ["one"]);
+}
+
+/// The switch says that something waits in a project, and nothing of what is in none.
+#[test]
+fn the_card_has_what_the_switch_of_factories_would_hide() {
+    let mut inbox = holding(vec![
+        group(PROJECT_GROUP, "platform", vec![at_work(row("one"))]),
+        group(OTHER_PROJECT_GROUP, "notes", vec![at_work(row("ideas"))]),
+        group(OUTSIDE_GROUP, "/work", vec![at_work(row("loose"))]),
+    ]);
+    command(
+        &mut inbox,
+        InboxCommand::Show {
+            filter: Filter::Inbox,
+        },
+    );
+    let mail = vec![
+        waiting(Some("ideas"), DOCS, morning()),
+        waiting(Some("loose"), API, morning()),
+    ];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+    assert_eq!(inbox.view().mail, None);
+
+    inbox.handle(within(&["platform"]), morning());
+
+    let card = inbox.view().mail.clone().expect("a card");
+    let both = "the fleet has not told of the other project";
+    assert_eq!(words::mail(&card), "2 messages wait for you", "{both}");
+
+    let told = BTreeSet::from(["platform", "notes"].map(|it| it.parse().unwrap()));
+    inbox.handle(InboxInput::SwitchTellsOf(told), morning());
+
+    let card = inbox.view().mail.clone().expect("a card");
+    assert_eq!(words::mail(&card), "1 message waits for you");
+    let from: Vec<Address> = vec![API.parse().unwrap()];
+    assert_eq!(card.from, from);
+    let waiting = &inbox.view().waiting;
+    assert_eq!(waiting.everywhere, 2, "each has its own");
+    let notes = "notes".parse().unwrap();
+    assert_eq!(waiting.in_projects.get(&notes), Some(&1), "for the dot");
 }
 
 fn holding_links_with_a_session() -> InboxState {

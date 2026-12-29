@@ -4,13 +4,15 @@
 
 use std::borrow::Cow;
 
-use komrade_hq_shell::{Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts};
+use komrade_hq_shell::{
+    Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts, Within,
+};
 use komrade_review_api::{Group, PullRequest, Row};
 use komrade_sessions_api::{AgentCli, Session};
 
 use crate::adding;
 use crate::apart::Worktree;
-use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show, Within};
+use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show};
 use crate::state::{InboxCommand, InboxState};
 use crate::tiles::{self, Tile};
 use crate::view::{self, ChecksMark};
@@ -135,8 +137,8 @@ fn sessions_of(
     let row = tile.row;
     row.sessions().map(move |(id, terminal)| {
         let said = listing.said_sessions.and_then(|said| said.get(id));
-        let session = view::tile_session(row, id, terminal, said);
-        let stands = said.and_then(|it| words::stands(it.agent, it.state));
+        let session = view::tile_session(row, id, terminal, listing.said_sessions);
+        let stands = session.stands.and_then(|it| it.says);
         let about = [group.title.clone(), session.about];
         Offer {
             id: format!("{}#session:{id}", row.id),

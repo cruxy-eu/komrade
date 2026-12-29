@@ -1,6 +1,6 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
-//! the fleet, how the tabs of the workspaces are laid out, the stream of each change that the window looks at, the files of each worktree that it lists and the [terminals](crate::attached) that it is
-//! attached to, send the operations of review, change the layouts, ask the sessions to start, open and end one, and ask the workspaces to
+//! the fleet, my mailbox, how the tabs of the workspaces are laid out, the stream of each change that the window looks at,
+//! the files of each worktree that it lists and the [terminals](crate::attached) that it is attached to, send the operations of review, change the layouts, ask the sessions to start, open and end one, and ask the workspaces to
 //! adopt a worktree, to add a repository, or to archive or remove a workspace.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
@@ -35,6 +35,7 @@ use komrade_review_client::{
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
+use komrade_walkie_talkie_client::WalkieTalkieClient;
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError,
     FilesIn, RemoveWorkspace, UnfinishedEnd, WorkspaceAddress, WorkspacesClient,
@@ -172,6 +173,7 @@ struct Clients {
     review: ReviewClient,
     sessions: SessionsClient,
     workspaces: WorkspacesClient,
+    mail: WalkieTalkieClient,
     starting: Starting,
 }
 
@@ -185,6 +187,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
     let sessions = SessionsClient::new(control.clone());
     let workspaces = WorkspacesClient::new(patient);
     Ok(Clients {
+        mail: WalkieTalkieClient::new(control.clone()),
         starting: Starting {
             fleet: FleetClient::new(control.clone()),
             sessions: sessions.clone(),
@@ -206,6 +209,7 @@ async fn serve(
         review,
         sessions,
         workspaces,
+        mail,
         starting,
     }: Clients,
     configuration: FollowConfiguration,
@@ -224,6 +228,7 @@ async fn serve(
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
+    let mut following_mail: Option<JoinHandle<()>> = None;
     let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
@@ -296,7 +301,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Sessions,
-                        refused: Input::SessionsRefused,
+                        refused: |error| Input::SessionsRefused(state_refusal(error)),
                         ended: Input::SessionsEnded,
                     },
                     configuration.clone(),
@@ -315,8 +320,27 @@ async fn serve(
                     },
                     Says {
                         message: Input::Fleet,
-                        refused: Input::FleetRefused,
+                        refused: |error| Input::FleetRefused(state_refusal(error)),
                         ended: Input::FleetEnded,
+                    },
+                    configuration.clone(),
+                    arrived.clone(),
+                )));
+            }
+            Effect::FollowMail => {
+                if let Some(stream) = following_mail.take() {
+                    stream.abort();
+                }
+                let mail = mail.clone();
+                following_mail = Some(tokio::spawn(follow_state(
+                    move || {
+                        let mail = mail.clone();
+                        async move { Ok(mail.follow().await?) }
+                    },
+                    Says {
+                        message: Input::Mail,
+                        refused: |error| Input::MailRefused(mail_refusal(error)),
+                        ended: Input::MailEnded,
                     },
                     configuration.clone(),
                     arrived.clone(),
@@ -695,6 +719,7 @@ async fn serve(
         following,
         following_sessions,
         following_fleet,
+        following_mail,
         following_layouts,
     ];
     let one_each = one_each.into_iter().flatten();
@@ -1062,7 +1087,7 @@ fn refusal(error: &SubjectStreamError) -> Refusal {
 /// What the live state of the feature `F` becomes for the window.
 struct Says<F: Feature> {
     message: fn(StreamMessage<F::State, F::Change>) -> Input,
-    refused: fn(Refusal) -> Input,
+    refused: fn(&StreamError) -> Input,
     ended: Input,
 }
 
@@ -1089,7 +1114,7 @@ async fn follow_state<F: Feature, Opening>(
     .retry(waits)
     .notify(|error: &Exn<StreamError>, _| {
         tracing::debug!(feature = F::NAME, "a stream did not open: {error:?}");
-        say((says.refused)(state_refusal(error)));
+        say((says.refused)(error));
     })
     .await;
     let Ok((mut stream, first)) = opened else {
@@ -1122,9 +1147,28 @@ fn state_refusal(error: &StreamError) -> Refusal {
     }
 }
 
+/// Why the stream of my mailbox did not open. A daemon that serves it and cannot read my mail now closes it: what waited
+/// for me does so still, as when no daemon answers.
+fn mail_refusal(error: &StreamError) -> Refusal {
+    match error {
+        StreamError::Closed { .. } => Refusal::Unreachable,
+        error => state_refusal(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_that_cannot_read_my_mail_now_serves_it_all_the_same() {
+        let closed = StreamError::Closed {
+            reason: "no snapshot".to_owned(),
+        };
+        assert_eq!(mail_refusal(&closed), Refusal::Unreachable);
+        assert_eq!(state_refusal(&closed), Refusal::NotServed);
+        assert_eq!(mail_refusal(&StreamError::Unreadable), Refusal::NotServed);
+    }
 
     #[test]
     fn a_daemon_that_is_not_there_is_unreachable_and_one_of_another_version_does_not_serve() {

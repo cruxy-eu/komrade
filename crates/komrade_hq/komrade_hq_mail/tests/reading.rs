@@ -8,7 +8,8 @@ use common::{
     API, DOCS, Mail, ended, id, in_safehouse, listed, mine, newest, of_workspace, opened,
     safehouse, waiting, workspace,
 };
-use komrade_hq_mail::{Attention, Contact, MailCommand, MailEvent, MailInput, NoAnswer, Shown};
+use komrade_hq_mail::{Contact, MailCommand, MailEvent, MailInput, NoAnswer, Shown};
+use komrade_hq_shell::Attention;
 use komrade_walkie_talkie_api::{
     KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Since,
 };

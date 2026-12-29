@@ -82,8 +82,7 @@ pub use options::{ChangeOptions, DiffScope, FileTree};
 pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
 pub use side::{ChangedView, FilesMessage, Listing, SideNote, SideView};
 pub use state::{
-    Attention, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead,
-    Subject,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, Subject,
 };
 pub use tree::{FolderPath, FolderView, Holds, TreeRow, TreeView, UnchangedFile};
 pub use view::{
