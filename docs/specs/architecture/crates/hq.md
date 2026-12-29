@@ -52,7 +52,7 @@ flowchart BT
 
   ```rust
   impl InboxState {
-      pub fn handle(&mut self, input: InboxInput) -> Vec<InboxEvent>;
+      pub fn handle(&mut self, input: InboxInput, now: Timestamp) -> Vec<InboxEvent>;
       pub fn view(&self) -> &InboxView;
       pub fn commands(&self) -> Vec<Offer<InboxCommand>>;
       pub fn offers(&self, page: &Page) -> Vec<Offer<InboxCommand>>;
@@ -60,7 +60,7 @@ flowchart BT
   ```
 
   `commands` is what can be done now, from the table `COMMANDS` that also holds its keys, and `offers` is what else the palette lists of it.
-  A feature that decides by the time takes the time as an argument too, as the shell does.
+  A feature that does not decide by the time, as the change, takes the input alone.
 - **The view of a feature is behind its cargo feature `ui`.**
   Without it the crate is sans-IO, builds on any system and tests in a moment, and [the `sans-io` check](../crates.md#sans-io-code) holds it to that.
   With it, the crate has a module `ui` that draws the view with gpui: a pane that holds what a view keeps between two frames, such as how far a list is scrolled.

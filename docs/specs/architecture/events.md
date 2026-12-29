@@ -46,7 +46,7 @@ Only two of them are events.
 
 | The way | Between | Carried by | Can one get lost? | For example |
 |---|---|---|---|---|
-| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade_daemon`. | Yes. The bus in memory drops the oldest for a listener that falls behind. | `DirectoryStated`, which review and the workspaces take. Every `ReviewEvent`, to which nothing listens today. |
+| An event on the bus | Two features. | `FeatureEvent`, on the `Bus` of `komrade_events`. `route` in the host turns it into an input of another feature: `komrade_daemon`. | Yes. The bus in memory drops the oldest for a listener that falls behind. | `DirectoryStated`, which review and the workspaces take. Every `ReviewEvent`, which the journal alone hears today. |
 | An event inside a feature | Review's changes and the inbox. | Review's server hands each event to the inbox, in order, before it puts it on the bus. It is the same value. | No. It is one task, one event after the other. | How the inbox hears that a change moved. |
 | An input | The edge, into a state machine. | `Review::handle(input, now)`. | No. | `Delivered`, `BranchesStated`, `Fetched`, an operation. |
 | An output | A state machine, out to the edge. | What `handle` returns. The server carries it out, mostly by calling a contract. | No. | `Fetch`, `AskNow`, `LookAt`, `SaveMarks`, `Emit`. |
@@ -114,8 +114,7 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged`, `PullRequestMerged`, `MergeDescribed`, `UnmergedChanged`, `ChangeLeft` and `ForgeAsked` are built.
-  `BaseChanged` and `ForgeStatusChanged` come with step 29, `ChangeRead`, `ChangeMarkedUnread`, `HeadFetched` and the local head of `ChangeMoved` with step 17, the events of the seen mark and the viewed mark with step 18, and `ChangeReviewed` with step 23.
+  All of them are built but the events of the seen mark and the viewed mark, which come with step 18, and `ChangeReviewed`, which comes with step 23.
 
 ### What was there before the start
 
@@ -210,7 +209,7 @@ flowchart LR
 - **The host routes.**
   `komrade_daemon` holds one function that takes every event and says which input of which feature it becomes.
   It is an exhaustive `match`: a new event does not compile until the host says what happens to it, even when that is nothing.
-  Today every event of review ends in an empty arm: nothing listens to one yet.
+  Today every event of review ends in an empty arm of it: the journal alone hears them, in [a match of its own](../domains/journal.md#how-an-entry-gets-there).
 - **A reaction is an input.**
   What a feature does about another feature's event goes through its own `handle`, like everything else it does.
 - **The app has a root too.**
@@ -242,7 +241,7 @@ So a stream or a bus may deliver twice, or late, and nothing is made twice.
 
 The bus of a daemon carries one enum, `FeatureEvent`, with a variant for each feature that holds that feature's events.
 `komrade_events` is its seam: the `Bus` and `Subscription` contracts, and `MemoryBus`.
-Review, the fleet, the workspaces and the sessions state events today.
+Review, the fleet, the workspaces, the sessions and the Walkie Talkie state events today.
 
 - **The bus is a seam.**
   `Bus` puts an event on it, and a `Subscription` takes every event that was published after it was made, in order.

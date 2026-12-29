@@ -2,7 +2,7 @@
 //!
 //! [`SessionsServer`] is the `FeatureServer` that the control plane mounts under `sessions`.
 //! It carries out each operation through the [`SessionsContext`] it is handed: the daemon's works with
-//! `komrade_machine`, as the CLI does, and `komrade-dev`'s has seeded sessions that run nowhere.
+//! `komrade_machine`, and `komrade-dev`'s has seeded sessions that run nowhere.
 //! It holds no logic of sessions: it says what the list of its context is, and what of it is another one.
 //!
 //! # The terminal of a session
@@ -25,10 +25,10 @@
 //!
 //! # How it notices what it did not do
 //!
-//! The CLI and the session picker start and end sessions without the daemon, and so does anyone who types `tmux`.
-//! Nothing tells the daemon, so it looks while someone follows the live state: when they start,
-//! after each operation but reading a terminal and a report that says nothing new, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at
-//! most. When nobody follows it never looks, and no look counts as activity of the daemon.
+//! Whoever types `tmux` starts and ends terminals without the daemon, and nothing tells it. So it looks while someone
+//! follows the live state: when they start, after each operation but reading a terminal and a report that says nothing
+//! new, and every [`LOOK_EVERY`]. What changed outside the daemon is seen that much later at most. When nobody follows
+//! it never looks, and no look counts as activity of the daemon.
 //! A look that finds nothing new publishes nothing, and one never starts before the one before it ended.
 //! What could not be read says nothing: when tmux cannot list its sessions, each state is unknown, and no session
 //! and no terminal leaves the list.

@@ -13,14 +13,14 @@
 //! | [`SqliteLayoutStore`] | `komrade_workspaces::LayoutStore` | How the panes of each workspace are laid out: one root for each, by the address of its workspace, which goes with that. | `workspace_layouts` |
 //! | [`SqliteSessionStore`] | `komrade_session::SessionStore` | The records of the sessions of this machine: one root for each, by its ID. | `sessions` |
 //! | [`SqliteTokenKeyStore`] | `komrade_session::TokenKeyStore` | The key that signs the tokens of the sessions, in one row. | `sessions_token_key` |
-//! | [`SqliteMailStore`] | `komrade_walkie_talkie::MailStore` | The mail: one row for each message, which is never written again, one root for each mailbox, by its address, and what the IDs of the messages are made from. | `mail_messages`, `mailboxes`, `mail_book` |
+//! | [`SqliteMailStore`] | `komrade_walkie_talkie::MailStore` | The mail: one row for each message, which is never written again, one root for each mailbox, by its holder, and what the IDs of the messages are made from. | `mail_messages`, `mailboxes`, `mail_book` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own (the key is
 //! its bytes),
 //! so a save is one statement and a root is never kept in part.
 //! A store checks nothing: it hands back what it was handed.
 //! An implementation returns only the errors of its contract, and no error here names the database behind it:
-//! what the database said travels below the error, as its cause.
+//! what the database said is text in the field `reason`.
 //!
 //! The archive has a version, and `schema` holds the steps from each to the next. An archive of an earlier version is
 //! copied, and then brought to the version of this build; one of a later version is refused and left as it is.

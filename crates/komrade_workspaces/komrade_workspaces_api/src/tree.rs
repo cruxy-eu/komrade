@@ -68,7 +68,8 @@ pub enum ProjectStatus {
     Reading,
     /// Everything that was kept and found is listed.
     Ready,
-    /// What was kept of it cannot be read, so its workspaces are not known, and none can be started.
+    /// What was kept of it cannot be read, or its directory cannot be, or that is empty and had something: its disk may
+    /// be missing. None can be started.
     Unavailable { reason: String },
 }
 

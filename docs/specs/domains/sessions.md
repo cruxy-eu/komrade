@@ -80,7 +80,6 @@ A session lives in one of three places, and its place never changes, but for one
   That place is then kept with the session, so whoever reads the record knows it, also without a daemon.
   Until it is kept, the daemon goes by what the host told it, and tries again, ever longer apart up to a minute.
   Keeping a place changes nothing else of the record but a name that is taken there, and never brings back one that was removed meanwhile.
-  While the records are files, the CLI and the daemon can still write one at the same moment, so a session that is opened just then can lose its kept place until the host tells `sessions` the places again, and one that is removed just then can come back.
   A session that a worktree was made for is in a workspace only when that worktree is the workspace, and not when it lies somewhere below one: its worktree is then still its own.
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
   Tom decided it on 2026-12-22.
@@ -425,15 +424,15 @@ Those that are built are described in [the control plane](../architecture/contro
 - **A worktree is not removed with its session while another session lives in it.**
   `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.
   So does the picker, when it deletes a worktree or a clone in which a session lives that was handed its directory.
-- **An older komrade does not see a session that was handed its directory.**
-  It would take the directory for a worktree that was made for the session, and remove it, so the record has no `branch`, which an older komrade needs to read one.
 - **What a hand on tmux did without the daemon is noticed by looking.**
   Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation but `read-terminal`, which changes nothing, and every five seconds.
-  A look costs one short `tmux` process, and a record is read again only when its file changed, by its modification time and its length. Such a change is seen about five seconds late at most.
+  A look costs one short `tmux` process and one read of the records.
+  Such a change is seen about five seconds late at most.
   A look that finds nothing new publishes nothing, and none starts before the one before it ended.
 - **What cannot be read takes nothing off the list.**
   When tmux cannot list its sessions, the state of each is `unknown`, never `down`, and the tmux sessions komrade did not start stay listed as they were.
-  A record that cannot be read for once keeps what it last said.
+  When the records cannot be read, the list stays as it was.
+  One record that this build cannot read is left out, and the log says so once.
   While nobody follows, nothing runs, and looking is no activity of the daemon: an idle daemon stays idle.
 
 - **It names no other feature.**
@@ -491,7 +490,7 @@ Invariants:
 
 - A session is a terminal, and an agent is what may run in it.
 - `sessions` is a feature of its own, next to `workspaces`, and not a part of it.
-  Its three crates, which serve the sessions of a machine without agents today, grow, over a sans-IO core, `komrade_session`, a store in the archive, and the terminal runtime, `komrade_machine`.
+  Its three crates, which serve the sessions of a machine and the agents in them, grow, over a sans-IO core, `komrade_session`, a store in the archive, and the terminal runtime, `komrade_machine`.
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
 - Each session is a tmux session of its own, named after its address with the project first: `komrade/fix-inbox/claude`.

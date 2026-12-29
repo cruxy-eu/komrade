@@ -173,7 +173,7 @@ impl<S: SessionStore> Context for DefaultContext<S> {
 /// The komrade client.
 pub struct Client<C: Context> {
     context: C,
-    /// Whose each directory is, as was stated last. Nobody states it to the CLI.
+    /// Whose each directory is, as was stated last.
     places: RwLock<Places>,
 }
 

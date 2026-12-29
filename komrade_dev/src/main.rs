@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let control = control().await?;
 
-    // A separate socket from the real daemon's, so both can run side by side.
+    // A separate socket from the real daemon's. Next to one that runs, `--listen` is needed too.
     let socket = match args.socket {
         Some(socket) => socket,
         None => KomradeDirs::from_env()?.socket("komrade-dev"),

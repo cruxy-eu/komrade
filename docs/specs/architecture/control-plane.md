@@ -259,7 +259,7 @@ The terminal of a session needs no count: it travels to each follower for as lon
   A ping waits behind the bytes that were sent before it, so on [a byte stream](#byte-streams) making room on a full connection counts as an answer.
 - **A client can take a silent daemon for gone.**
   A daemon that hangs keeps its socket open, and sends no ping.
-  A client that sets a silence limit has its stream end as unreachable when nothing came for that long; without one it waits.
+  A client that sets a silence limit has its stream end when nothing came for that long, that of a feature as unanswered and that of a subject as unreachable; without one it waits.
   The menu bar item sets two ping intervals, and then shows the daemon as not running until it answers again.
 
 ## Over the network
@@ -816,7 +816,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **`not-ended` lists the `worktrees` that were not removed**, when one of them stayed after the sessions had ended: that one, and those after it, which were not tried.
   It is missing when something else kept the workspace from ending.
 - **`komrade workspace rename`, `archive`, `rm` and `forget` call `rename-workspace`, `archive-workspace`, `remove-workspace` and `forget-workspace`**, and `komrade stop` calls `remove-workspace`.
-  No client calls `place-tab`, `close-tab` and `share-split` yet, nor `remove-worktree`, `remove-clone` and `clean-build-directories` yet.
+  HQ calls `place-tab`, `close-tab` and `share-split`, and the session picker `remove-worktree`, `remove-clone` and `clean-build-directories`.
 - **A daemon whose fleet does not run answers `503`** to each of them: which projects there are is not known.
   It logs why, and serves everything else.
 
@@ -1123,7 +1123,7 @@ A terminal is `attached` when a tmux client shows it, and has `is_shell` when it
 | `session-removed` | The `id` of a session that is gone from the list. |
 | `terminals-changed` | Every one of the `terminals`. |
 
-A change that the CLI, the picker or tmux made without the daemon comes five seconds late at most: see [what the feature serves](../domains/sessions.md#what-the-feature-serves).
+A change that I made in tmux without the daemon comes five seconds late at most: see [what the feature serves](../domains/sessions.md#what-the-feature-serves).
 
 `start-session` and `rename-session` answer the session as the live state has it, and `end-session` as it was.
 `prune-sessions` answers the `sessions` that it forgot, as they were:

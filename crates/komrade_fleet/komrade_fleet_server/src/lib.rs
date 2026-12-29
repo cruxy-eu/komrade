@@ -88,8 +88,8 @@ pub trait FleetContext: Send + Sync + 'static {
     /// What this machine is called, for the directory of a first start. A kept directory names its machine itself.
     fn this_machine(&self) -> MachineName;
 
-    /// What I am called, for a directory that has no name for me yet: that of a first start, or one that was kept before
-    /// it had one. A name that is kept wins.
+    /// What I am called, for the directory of a first start. A kept directory has my name itself, and one without it
+    /// cannot be read.
     fn me(&self) -> KomradeName;
 }
 
