@@ -1077,6 +1077,31 @@ impl<C: ReviewContext> Task<C> {
                     );
                 });
             }
+            Output::ListHeads { repository } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    match context.clones().heads(&repository).await {
+                        Ok(heads) => send(&messages, Input::HeadsListed { repository, heads }),
+                        Err(error) => {
+                            tracing::warn!(%repository, ?error, "the heads of a clone could not be read, so it keeps all of them");
+                        }
+                    }
+                });
+            }
+            Output::LetGoOfHeads { repository, heads } => {
+                let context = Arc::clone(&self.context);
+                tokio::spawn(async move {
+                    match context.clones().let_go(&repository, &heads).await {
+                        Ok(()) => {
+                            tracing::debug!(%repository, heads = heads.len(), "heads that nothing needs were let go");
+                        }
+                        Err(error) => {
+                            tracing::warn!(%repository, ?error, "a clone could not let go of its heads");
+                        }
+                    }
+                });
+            }
             Output::Compare {
                 change,
                 seen,

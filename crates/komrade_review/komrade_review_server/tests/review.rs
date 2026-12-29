@@ -12,7 +12,7 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
-    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId,
+    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
     CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeHost,
     ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind, KnownSince, Looked, LookedUp,
     MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent,
@@ -1863,6 +1863,28 @@ mod changes {
             removed: Vec::new(),
         };
         assert_eq!((files, left), (vec![new_line], Vec::new()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_clones_let_go_of_heads_that_no_change_is_at_once_everything_is_found() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+        let kept = CommitId::new(HEAD).unwrap();
+        let only_one_is_kept = async {
+            while *clones.heads(&widgets()).await.unwrap() != [kept.clone()] {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, only_one_is_kept)
+            .await
+            .expect("the other one goes");
         served.server.stop().await;
     }
 

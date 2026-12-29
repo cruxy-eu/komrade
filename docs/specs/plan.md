@@ -1139,6 +1139,7 @@ Delivers:
 - The seen mark names commits: the head I looked at, and the commit it was compared with.
   Review's clone keeps every head that a mark names, and `Clones` gains letting go of a head that no mark names and no pull request has.
   No diff is kept for a mark.
+  This is built.
 - `komrade_review_diff` works out what is new between two diffs, and the hash of the patch of a file that a viewed mark keeps.
   This is built.
 - In `komrade_review`: the diff at the seen mark is read in the clone again, and `files-changed` carries the lines of each file that are new, and which files are viewed.
@@ -1332,3 +1333,19 @@ Depends on: 13 and 21.
 
 A bot that listens to GitHub's webhooks could later replace the feed of `komrade_review_github`, behind the same contract.
 It has no step, and nothing is designed for it.
+
+### 29. Collecting the garbage of review's clones
+
+Nothing of this is built, and nobody has decided when it is worth it: until then a clone only grows.
+
+Delivers:
+
+- The garbage of [review's own clones](domains/changes.md#reviews-own-clone) is collected: the commits of the heads that review [let go of](#18-new-since-my-last-look).
+  Open: who does it, git or `komrade_review_git`, and when.
+- The clone of a repository of which review knows no change and no mark goes, or its heads do.
+  Review never asks such a clone today.
+- A mark that is set or put back keeps its head under a ref again.
+  Today it is enough that the clone holds the commit, which it does also without a ref: once garbage is collected, undo would set a mark that names a commit that is gone.
+- A comment that needs a file of a head that was let go of waits until that head is fetched again.
+
+Depends on: 18.

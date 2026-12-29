@@ -24,19 +24,17 @@ pub(super) enum AboutSeen {
     Unmark,
 }
 
-/// The changes whose marks are kept and could not be read. Nothing is written over them: a read mark that is set by
-/// opening a change would take the place of what I have seen and viewed of it.
-#[derive(Debug, Clone)]
-pub(super) enum MarksNotRead {
-    Of(BTreeSet<ChangeId>),
-    /// The store gave none, so nobody knows which there are.
-    Any,
-}
-
-impl Default for MarksNotRead {
-    fn default() -> Self {
-        Self::Of(BTreeSet::new())
-    }
+/// What review knows of the marks that are kept.
+#[derive(Debug, Clone, Default)]
+pub(super) enum KeptMarks {
+    /// The store did not say them yet in this run.
+    #[default]
+    NotLoaded,
+    /// All of them, `but` those of these changes, which are kept and could not be read. Nothing is written over them: a read
+    /// mark that is set by opening a change would take the place of what I have seen and viewed of it.
+    Loaded { but: BTreeSet<ChangeId> },
+    /// The store gave none, so nobody knows which there are, and nothing is written over any.
+    NotRead,
 }
 
 /// What the clone of `repository` said when it was asked for both ends of `range`.
@@ -50,7 +48,9 @@ impl Review {
         for marks in kept.marks {
             self.marks.entry(marks.change().clone()).or_insert(marks);
         }
-        self.marks_not_read = MarksNotRead::Of(kept.not_read.into_iter().collect());
+        self.kept_marks = KeptMarks::Loaded {
+            but: kept.not_read.into_iter().collect(),
+        };
     }
 
     /// Sets the read mark of `change` to `head`, and returns the one it replaced.
@@ -319,9 +319,18 @@ impl Review {
     }
 
     fn may_write_marks_of(&self, change: &ChangeId) -> bool {
-        match &self.marks_not_read {
-            MarksNotRead::Of(changes) => !changes.contains(change),
-            MarksNotRead::Any => false,
+        match &self.kept_marks {
+            KeptMarks::NotLoaded => true,
+            KeptMarks::Loaded { but } => !but.contains(change),
+            KeptMarks::NotRead => false,
+        }
+    }
+
+    /// Whether review knows every mark of the changes of `repository`.
+    pub(super) fn knows_marks_of(&self, repository: &Repository) -> bool {
+        match &self.kept_marks {
+            KeptMarks::Loaded { but } => !but.iter().any(|it| it.repository == *repository),
+            KeptMarks::NotLoaded | KeptMarks::NotRead => false,
         }
     }
 

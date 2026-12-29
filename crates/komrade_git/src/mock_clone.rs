@@ -137,6 +137,25 @@ impl GitClone for MockGitClone {
         Ok(())
     }
 
+    fn refs_below(&self, prefix: &str) -> exn::Result<Vec<String>, GitCloneError> {
+        let clones = locked(&self.clones);
+        let refs = clones.held.get(&self.path).map(|held| held.refs.keys());
+        let below = refs
+            .into_iter()
+            .flatten()
+            .filter(|it| it.starts_with(prefix));
+        let mut below: Vec<String> = below.cloned().collect();
+        below.sort();
+        Ok(below)
+    }
+
+    fn let_go(&self, reference: &str) -> exn::Result<(), GitCloneError> {
+        if let Some(held) = locked(&self.clones).held.get_mut(&self.path) {
+            held.refs.remove(reference);
+        }
+        Ok(())
+    }
+
     fn commit(&self, revision: &str) -> exn::Result<Option<String>, GitCloneError> {
         Ok(locked(&self.clones).commit(&self.path, revision))
     }

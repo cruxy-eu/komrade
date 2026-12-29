@@ -263,6 +263,36 @@ impl GitClone for GitoxideClone {
         Ok(())
     }
 
+    fn refs_below(&self, prefix: &str) -> exn::Result<Vec<String>, GitCloneError> {
+        if !self.is_made() {
+            return Ok(Vec::new());
+        }
+        let failed = || self.failed();
+        let repo = self.reading()?;
+        let refs = repo.references().map_err(said).or_raise(failed)?;
+        let below = refs.prefixed(prefix).map_err(said).or_raise(failed)?;
+        let names = below.map(|reference| {
+            let reference = reference.map_err(said).or_raise(failed)?;
+            Ok(reference.name().as_bstr().to_string())
+        });
+        let mut names = names.collect::<exn::Result<Vec<_>, _>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    fn let_go(&self, reference: &str) -> exn::Result<(), GitCloneError> {
+        if !self.is_made() {
+            return Ok(());
+        }
+        let failed = || self.failed();
+        let repo = self.reading()?;
+        let found = repo.try_find_reference(reference);
+        if let Some(found) = found.map_err(said).or_raise(failed)? {
+            found.delete().map_err(said).or_raise(failed)?;
+        }
+        Ok(())
+    }
+
     fn commit(&self, revision: &str) -> exn::Result<Option<String>, GitCloneError> {
         if !self.is_made() {
             return Ok(None);
@@ -552,6 +582,47 @@ mod tests {
         assert_eq!(
             clone.merge_base(&second, &first).expect("asked"),
             Some(first)
+        );
+    }
+
+    #[test]
+    fn what_was_kept_is_listed_until_it_is_let_go_and_its_commit_can_be_read_after_that() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let remote = Remote::new();
+        let commit = remote.commit("one.txt", "one\n", "first");
+        let clone = clone_in(&directory);
+        let refs_of =
+            |clone: &GitoxideClone| clone.refs_below("refs/komrade/heads/").expect("read");
+        assert_eq!(refs_of(&clone), [] as [&str; 0]);
+        clone
+            .let_go("refs/komrade/heads/one")
+            .expect("nothing to do");
+        clone
+            .fetch(
+                &remote.address(),
+                &[branch("main", Some("refs/komrade/bases/main"))],
+            )
+            .expect("fetched");
+
+        for name in ["refs/komrade/heads/two", "refs/komrade/heads/one"] {
+            clone.keep(&commit, name).expect("kept");
+        }
+        assert_eq!(
+            refs_of(&clone),
+            ["refs/komrade/heads/one", "refs/komrade/heads/two"]
+        );
+
+        clone.let_go("refs/komrade/heads/one").expect("let go");
+        clone
+            .let_go("refs/komrade/heads/one")
+            .expect("it is no error");
+        assert_eq!(refs_of(&clone), ["refs/komrade/heads/two"]);
+        assert_eq!(clone.commit(&commit).expect("asked"), Some(commit.clone()));
+        assert!(
+            clone
+                .commit("refs/komrade/bases/main")
+                .expect("asked")
+                .is_some()
         );
     }
 

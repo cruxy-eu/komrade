@@ -1,6 +1,7 @@
 //! Review as one state machine: everything that happens goes in through [`Review::handle`], and what follows comes out.
 
 mod comparing;
+mod held_heads;
 mod marking;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -25,7 +26,7 @@ use crate::drafts::{
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::gone::{Gone, Keeping};
+use crate::gone::{Found, Gone, Keeping};
 use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
     TitleSearch, TitleWords, TitlesKnown,
@@ -42,7 +43,7 @@ use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
 use self::comparing::Comparison;
-use self::marking::{AboutSeen, MarksNotRead};
+use self::marking::{AboutSeen, KeptMarks};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
 #[derive(Debug, Clone)]
@@ -175,6 +176,11 @@ pub enum Input {
         repository: Repository,
         range: CommitRange,
         held: Result<(), ReadError>,
+    },
+    /// The heads that review's clone of `repository` keeps, as it was [asked](Output::ListHeads).
+    HeadsListed {
+        repository: Repository,
+        heads: Vec<CommitId>,
     },
     /// What is new in the files of `change` at `now` since it was as `seen` has it, as it was
     /// [asked](Output::Compare): `None` when review's clone lost what I saw.
@@ -363,6 +369,13 @@ pub enum Output {
         repository: Repository,
         range: CommitRange,
     },
+    /// Say as [`Input::HeadsListed`] which heads review's clone of `repository` keeps.
+    ListHeads { repository: Repository },
+    /// Have review's clone of `repository` let go of `heads`, which no mark names and no change is at.
+    LetGoOfHeads {
+        repository: Repository,
+        heads: Vec<CommitId>,
+    },
     /// Read in review's clone what `change` was as `seen` has it, with no network, work out
     /// [what is new](FilesAtHead::new_since) in `files` since then, and hand it back as [`Input::Compared`].
     Compare {
@@ -453,11 +466,13 @@ pub struct Review {
     told: BTreeMap<(ChangeId, ChangeHead), ChangeContent>,
     /// The marks of each change that has any.
     marks: BTreeMap<ChangeId, ChangeMarks>,
-    /// The changes whose marks are kept and could not be read.
-    marks_not_read: MarksNotRead,
+    /// Whether the marks that are kept are known, and which could not be read.
+    kept_marks: KeptMarks,
     /// What was asked about the seen mark of each change and has no answer yet, in that order. None goes before another,
     /// so the last one asked is the one that stays.
     about_seen: BTreeMap<ChangeId, VecDeque<(Ticket, AboutSeen)>>,
+    /// The repositories whose clone was asked in this run which heads it keeps.
+    heads_asked: BTreeSet<Repository>,
     /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
     /// from, and what they said, or `None` while they were asked or when they could not count.
     counted: BTreeMap<(ChangeId, CommitId), (CommitId, Option<CommitsSince>)>,
@@ -632,7 +647,8 @@ impl Review {
             change_followers: BTreeMap::new(),
             told: BTreeMap::new(),
             marks: BTreeMap::new(),
-            marks_not_read: MarksNotRead::default(),
+            kept_marks: KeptMarks::default(),
+            heads_asked: BTreeSet::new(),
             about_seen: BTreeMap::new(),
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
@@ -677,7 +693,7 @@ impl Review {
                 }
             }
             Input::ChangeMarksLoaded(kept) => self.marks_loaded(kept),
-            Input::ChangeMarksNotLoaded => self.marks_not_read = MarksNotRead::Any,
+            Input::ChangeMarksNotLoaded => self.kept_marks = KeptMarks::NotRead,
             Input::Delivered(Delivery {
                 host,
                 pull_requests,
@@ -874,6 +890,9 @@ impl Review {
                 range,
                 held,
             } => self.commits_looked_for(&repository, &range, &held, &mut outputs),
+            Input::HeadsListed { repository, heads } => {
+                self.heads_listed(repository, heads, &mut outputs);
+            }
             Input::Compared {
                 change,
                 seen,
@@ -1259,11 +1278,7 @@ impl Review {
     fn follow_up_gone(&mut self, now: Timestamp, outputs: &mut Vec<Output>) {
         let gone = Gone {
             changes: &self.changes,
-            looked: match self.every_checkout_is_found() {
-                true => Looked::Everywhere,
-                false => Looked::NotEverywhere,
-            },
-            unheard: self.unheard_forges(),
+            found: self.found(),
             keep: self.config.keep_marks,
             now,
         };
@@ -1276,7 +1291,19 @@ impl Review {
             .filter(|(_, keeping)| *keeping != Keeping::AsItWas)
             .collect();
         self.drafts.follow_up_gone(&gone, outputs);
+        let found = gone.found;
         self.follow_up_marks(marks, outputs);
+        self.ask_for_held_heads(&found, outputs);
+    }
+
+    fn found(&self) -> Found {
+        Found {
+            looked: match self.every_checkout_is_found() {
+                true => Looked::Everywhere,
+                false => Looked::NotEverywhere,
+            },
+            unheard: self.unheard_forges(),
+        }
     }
 
     /// An event for each forge that is not as current as the last event about it said, and holds what they say.
