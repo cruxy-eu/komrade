@@ -1233,7 +1233,7 @@ A click on a line of code, or on its numbers, marks that line with a thin frame.
 - **They are for Changes alone.**
   The code on [the Hotline and in the Briefing](#the-hotline-and-the-briefing) takes no stamps, so their keys stay theirs.
 - **`U` takes off the stamp that is there now, and `⌘Z` takes back the last step**, so it brings back a stamp that another one replaced.
-- *Assumed*: **on a stamp that was sent, `U` and `⌫` resolve it**, with an answer or without one.
+- *Assumed*: **on a stamp that was sent, `U` and `⌫` resolve it**, whatever its agent did.
   On one that is [on its way](reviewing.md#stamps) no key does anything, and a toast says why.
 
 ### The ring
@@ -1281,7 +1281,7 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **The word of each stamp is at the end of its line**, with the part it is on and my words.
   In a long line that can be out of sight; the mark is not, and the list has them all.
 - **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
-- **A stamp that was sent is fainter**, and an answer stands under its last line.
+- **A stamp that was sent is fainter**, and one that is resolved is in [the list](#the-list-of-stamps) alone.
 - **A stamp moves along when the code changes**: see [where a thread sits](reviewing.md#where-a-thread-sits).
   One that lost its place is in the list alone, with the old text crossed out.
 - **A stamp on a line that the diff does not have** is seen in the whole file, and its row in the list opens that.
@@ -1289,8 +1289,10 @@ It is one thin band with eight icons and their keys, and the word is there only 
 ### The list of stamps
 
 A button in the head of Changes has the number of stamps that were not sent, and opens the list.
-It holds those that were not sent, those that are on their way or with the agent, and those with an answer, each under its change and in the order of the code.
-One that is resolved leaves it.
+It holds those that were not sent, and those that are on their way or with the agent, each under its change and in the order of the code.
+*Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it, until the next review is finished.
+`⌫` or a click on "Open again" makes [a new stamp of one](reviewing.md#what-an-agent-does-with-stamps), which takes the place of one that was not sent there, and `⌘Z` takes that back.
+On a pull request the code on my screen changes with the push, so a stamp can be resolved before I see what was done.
 
 - **A row names the stamp, the part it is on, my words and the place.**
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
@@ -1311,6 +1313,7 @@ One that is resolved leaves it.
   Any other key does nothing, but for one that leaves Changes.
 - **It ends when Changes or the window loses the keys**, and the words are thrown away, as with `esc`.
   So the microphone is never on out of sight.
+- **It hears English**, which is what I speak to agents.
 - *Assumed*: **nothing leaves the Mac.**
   It is macOS's own dictation on the device, `DictationTranscriber`, from macOS 26, and HQ keeps no sound.
 
@@ -1319,7 +1322,7 @@ It has to be tried before anything is built on it:
 1. **The microphone.**
    macOS ends an app that listens without saying what for, and `komrade_hq` is a plain binary that is not signed and has nowhere to say it.
    Find out what it needs, and whether macOS asks again after each update.
-2. **How well it hears me**: names of code, and Dutch with English words in it.
+2. **How well it hears me**: English, with names of code in it.
 3. **How soon the first word is there**, and what it takes in memory.
 
 ## The session of a change
@@ -1808,7 +1811,6 @@ Open:
 - [An agent that goes on by itself.](../open-questions.md#an-agent-that-goes-on-by-itself)
 - [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)
 - [A key for the ring.](../open-questions.md#a-key-for-the-ring)
-- [Which language I speak.](../open-questions.md#which-language-i-speak)
 - [What is assumed of projects.](../open-questions.md#what-is-assumed-of-projects)
 - [How a place is reached.](../open-questions.md#how-a-place-is-reached)
 - [What the main screen needs of issues.](../open-questions.md#issues-of-a-forge)
