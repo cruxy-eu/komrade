@@ -4,7 +4,8 @@
 //! when it starts to work, when someone starts to look at a pull request and when review asks it to,
 //! and never by the clock.
 //! Each time it asks which open pull requests concern me, page after page. Then it asks what was merged from the
-//! branches that review looks for, but not when it asked only because someone looks at a pull request.
+//! branches that review looks for, but not when it asked only because someone looks at a pull request. A branch that
+//! joins them while the feed works is asked after at once, with no other question.
 //! For someone who waits it asks at once, also while it rests: what was merged from a branch, what has a number, its
 //! text, and which titles have some words.
 //! It reaches GitHub through `komrade_github` alone.

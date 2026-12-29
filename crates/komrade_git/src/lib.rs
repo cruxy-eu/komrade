@@ -3,7 +3,7 @@
 //! - [`GitBackend`] is opened in a repository of mine, and [`GitoxideBackend`] fills it.
 //! - [`GitClone`] is a bare clone that komrade keeps for itself. It starts no `git` command.
 //! - The module [`command`] runs the `git` program.
-//! - [`HeadWatch`] and [`IndexWatch`] say when git wrote something. Neither has a timer or watches a working tree.
+//! - [`HeadWatch`] and [`IndexWatch`] say when git wrote something. Neither polls, and neither watches a working tree.
 
 mod around;
 mod branches;
