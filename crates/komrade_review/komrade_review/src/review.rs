@@ -364,9 +364,9 @@ pub struct Review {
     answered: BTreeSet<ChangeId>,
     /// When this run took its first input: what was merged before is no news.
     started: Option<Timestamp>,
-    /// Every pull request that was open when the run before this one last heard of it, and that is not known as merged
-    /// since: the merge of one is news, though it may be from before the start.
-    kept_open: BTreeSet<PullRequestId>,
+    /// Every pull request that a forge named as open, in this run or in what was kept of it, and that is not known as
+    /// merged since: the merge of one is news, though the clock of this machine may say that it is from before the start.
+    seen_open: BTreeSet<PullRequestId>,
     /// Every merge that this run said. One is said again when its branch comes back after its merges were let go.
     said_merged: BTreeSet<PullRequestId>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
@@ -509,7 +509,7 @@ impl Review {
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
             started: None,
-            kept_open: BTreeSet::new(),
+            seen_open: BTreeSet::new(),
             said_merged: BTreeSet::new(),
             answered: BTreeSet::new(),
             ask_merged: BTreeMap::new(),
@@ -540,7 +540,7 @@ impl Review {
                         if kept.was_delivered() {
                             self.delivered.insert(kept.host().clone());
                         }
-                        self.kept_open.extend(kept.pull_requests().map(id_of));
+                        self.seen_open.extend(kept.pull_requests().map(id_of));
                         *held = kept;
                     }
                 }
@@ -561,6 +561,7 @@ impl Review {
                         branch: open.head.clone(),
                     });
                 }
+                self.seen_open.extend(pull_requests.iter().map(id_of));
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
@@ -1311,6 +1312,14 @@ impl Review {
         found: Vec<(MergedBranch, BTreeSet<CommitId>)>,
         outputs: &mut Vec<Output>,
     ) {
+        for (branch, _) in &found {
+            if let Some(open) = branch.unmerged.as_ref().filter(|it| it.is_open()) {
+                self.seen_open.insert(PullRequestId {
+                    repository: branch.change.repository.clone(),
+                    number: open.number,
+                });
+            }
+        }
         let mut learned = Vec::new();
         self.told_by(host, outputs, |known| {
             for (branch, commits) in found {
@@ -1326,7 +1335,7 @@ impl Review {
             }
             outputs.extend(learned.merged.into_iter().map(|merged| {
                 Output::Emit(ReviewEvent::PullRequestMerged {
-                    known: self.merge_known_since(&change, &merged),
+                    known: self.count_merge_as_said(&change, &merged),
                     change: change.clone(),
                     pull_request: merged.number,
                     head: merged.head,
@@ -1342,13 +1351,14 @@ impl Review {
         }
     }
 
-    /// Whether `merged`, a pull request of `change` that was not known as merged, is news.
-    fn merge_known_since(&mut self, change: &ChangeId, merged: &MergedPullRequest) -> KnownSince {
+    /// Takes that `merged`, a pull request of `change` that was not known as merged, is said now, and returns whether it
+    /// is news: it is no news the next time.
+    fn count_merge_as_said(&mut self, change: &ChangeId, merged: &MergedPullRequest) -> KnownSince {
         let id = PullRequestId {
             repository: change.repository.clone(),
             number: merged.number,
         };
-        let was_open = self.kept_open.remove(&id);
+        let was_open = self.seen_open.remove(&id);
         let is_since_the_start = self.started.is_some_and(|started| merged.at >= started);
         let is_said_first = self.said_merged.insert(id);
         if is_said_first && (was_open || is_since_the_start) {

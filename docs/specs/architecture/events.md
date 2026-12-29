@@ -131,7 +131,7 @@ So `ChangeAppeared`, a pull request that came, and `PullRequestMerged` say since
 Of a merge it is told by the pull request and by the moment, because a forge names the last merges of every branch that is checked out, however old they are:
 - It is of this run when it was merged after the daemon started, whenever its branch became known.
   While nobody looks, the daemon watches no branches, so a pull request that an agent opened and merged at night is first heard of in the morning, and is news then.
-- It is of this run when it was merged while no daemon ran, and the archive had the pull request as open.
+- It is of this run when its forge named the pull request as open, in this run or in what the archive kept: so a merge while no daemon ran is news, and so is one that is from before the start by a clock that is ahead of the forge's.
 - Every other one is from before the start: a project that I declare now brings only the merges since the daemon started, and none of the hundreds of before.
 - One that this run said already, of a branch that is checked out again after its merges were let go, counts as known before the start too, so it is news once.
 

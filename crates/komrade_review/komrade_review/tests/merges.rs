@@ -191,6 +191,30 @@ fn on_a_first_start_a_merge_of_before_is_no_news_and_one_that_comes_after_is() {
 }
 
 #[test]
+fn a_merge_that_this_run_saw_open_is_news_also_when_the_clock_here_is_ahead() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let open = scene.pull_request(&scene.widgets(), NUMBER, BRANCH, DEFAULT_BRANCH);
+    review.handle(Input::Delivered(scene.delivery(vec![open])), scene.at(1));
+    let nothing_open = Input::Delivered(scene.delivery(Vec::new()));
+    review.handle(nothing_open, scene.at(3));
+
+    // By the clock of the forge that is before the start, for both.
+    let merges = vec![
+        merged_at_minute(&scene, NUMBER, -3),
+        merged_at_minute(&scene, 2, -3),
+    ];
+    let mut said = said_with_since(&review.handle(found(&scene, merges), scene.at(4)));
+
+    said.sort_by_key(|(number, _)| *number != NUMBER);
+    let expected = [
+        (NUMBER, KnownSince::ThisRun),
+        (2, KnownSince::BeforeTheStart),
+    ];
+    assert_eq!(said, expected);
+}
+
+#[test]
 fn a_branch_that_is_known_late_brings_the_merges_since_the_start_and_none_of_before() {
     let scene = Scene::new();
     let mut review = Review::new(Scene::config());
