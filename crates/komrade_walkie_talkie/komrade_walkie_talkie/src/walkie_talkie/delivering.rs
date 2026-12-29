@@ -211,6 +211,7 @@ impl WalkieTalkie {
             taken += characters;
             delivery.messages.push(handed);
         }
+        delivery.closed = mailboxes.closed(&delivery.messages);
         delivery.rest = match (comes_next, give.waiting) {
             (0, 0) => Rest::Nothing,
             (0, messages) => Rest::WaitsForACheck { messages },

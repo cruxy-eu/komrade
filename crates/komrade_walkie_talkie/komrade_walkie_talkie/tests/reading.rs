@@ -9,8 +9,8 @@ use common::{
 use komrade_walkie_talkie::{
     Actor, AddressesError, Advice, Answer, Asks, Body, CheckError, CheckMail, Ended, Entry,
     FindAddressError, Holder, Kind, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
-    MailChanges, MailConfig, MailStore, Mailbox, Only, Read, ReadError, Reference, Request, Says,
-    SendMessage, Stands, Then, Undoing, Wants, Why, Writer,
+    MailChanges, MailConfig, MailStore, Mailbox, MyMail, Only, Read, ReadError, Reference, Request,
+    Says, SendMessage, Stands, Then, Undoing, Wants, Why, Writer,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -532,6 +532,38 @@ async fn what_waits_for_me_is_whole_but_for_the_end_of_a_long_body() {
     };
     assert_eq!(mine.waits[0].message.kind, kind);
     assert_eq!(mine.waits[1].message.kind, Kind::Escalation);
+}
+
+#[tokio::test]
+async fn the_oldest_that_wait_keep_their_bodies_when_there_are_too_many() {
+    let mut mail = Mail::with(MailConfig {
+        waiting_characters: 100,
+        all_waiting_characters: 250,
+        ..MailConfig::default()
+    });
+    for (request, characters) in [("1", 100), ("2", 120), ("3", 60), ("4", 10), ("5", 0)] {
+        let message = SendMessage {
+            says: Says::Escalation,
+            ..long(request, characters)
+        };
+        mail.send(agent(API), message).await.unwrap();
+    }
+    let bodies = |mine: MyMail| -> Vec<_> {
+        let waits = mine.waits.into_iter();
+        waits
+            .map(|it| (it.message.body.characters(), it.cut_of))
+            .collect()
+    };
+
+    let before = bodies(mail.mine().await.unwrap());
+    mail.reply(Actor::Me, replying("6", 1, "Go on."))
+        .await
+        .unwrap();
+    let after = bodies(mail.mine().await.unwrap());
+
+    let (whole, cut, gone) = ((100, None), (100, Some(120)), |of| (0, Some(of)));
+    assert_eq!(before, [whole, cut, gone(60), gone(10), (0, None)]);
+    assert_eq!(after, [cut, (60, None), (10, None), (0, None)]);
 }
 
 /// The workspaces of `book` were placed at the beginning of time.

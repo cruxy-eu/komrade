@@ -844,7 +844,7 @@ Both screens are two views of one state: an answer on one is there on the other.
 | Its session ended | The question stays until I go on, with its answers off. A [question waits](walkie-talkie.md#a-question-and-its-answer) only while its asker is there. | `⏎` goes on. |
 | It was answered elsewhere | The same, and where. | `⏎` goes on. |
 | It was taken back, or replaced by another question | Its row goes, and the new question is in the list. | Nothing. |
-| Its agent went on, because it found the answer | What it went on with. The answers keep their numbers, and the question goes to "Went on without you". | `⏎` leaves it so. Another number turns it round. |
+| Its agent went on, because it found the answer | What it went on with. The answers keep their numbers, and the question goes to "Went on without you". | `⏎` leaves it so. Another number turns it round: it is a reply to the question itself, because one to what says that its agent went on is [a note and no answer](walkie-talkie.md#a-question-that-its-asker-closes). |
 
 - **When that happens to the question I am at, keys do nothing for 0.7 seconds**, so a key that was on its way does not land on something else.
 - **An answer that did not leave yet then leaves as any [later answer](walkie-talkie.md#a-question-and-its-answer) does**, or is dropped where nobody is left to read it.

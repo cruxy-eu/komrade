@@ -48,7 +48,7 @@ Nothing tells you that mail came, so check when you start on a task, before a st
 Do not check in a loop.
 
 - **note**: something to know. It wants no reply.
-- **question**: answer it with a reply.
+- **question**: answer it with a reply, unless `nobody waits for an answer any more` stands below it.
 - **answer**: what somebody says to a question or an escalation of yours.
 - **no answer needed**: whoever asked you that question took it back. Do not answer it any more.
 - **went on without an answer**: whoever asked you that question says what they did. Reply only when that is wrong.

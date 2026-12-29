@@ -351,6 +351,7 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
                 ..message_to(handed.message)
             })
             .collect(),
+        closed: checked.closed,
         unreadable: checked.unreadable,
         more_unreadable: checked.more_unreadable,
         left: checked.left,

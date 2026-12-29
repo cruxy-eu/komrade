@@ -304,6 +304,8 @@ pub struct CheckedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<HandedMessage>,
+    /// The questions among the messages whose answer nobody waits for any more.
+    pub closed: Vec<MessageId>,
     /// The first ones that are there and that this build cannot read. They stay unread.
     pub unreadable: Vec<MessageId>,
     /// How many more of those there were among the mail that this check came to.
@@ -335,6 +337,11 @@ pub struct HandedMessage {
 }
 
 impl HandedMessage {
+    /// `message` with nothing of its body.
+    pub(crate) fn without_body(message: Message) -> Self {
+        Self::beginning(message, 0)
+    }
+
     /// `message` with as much of its body as takes `most` characters where it is read.
     pub(crate) fn beginning(message: Message, most: usize) -> Self {
         let beginning = message.body.beginning(most);

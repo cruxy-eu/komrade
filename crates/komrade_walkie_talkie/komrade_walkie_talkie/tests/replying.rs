@@ -101,6 +101,28 @@ async fn i_answer_a_question_to_me_and_one_that_an_agent_asked_another() {
 }
 
 #[tokio::test]
+async fn whoever_did_not_read_a_question_before_it_was_closed_is_told_that_it_is() {
+    let mut mail = Mail::new();
+    // To the session, and to the workspace whose main session it is.
+    for (request, to) in [("1", MAIN), ("2", "kp/0.19/main"), ("3", MAIN)] {
+        mail.send(agent(API), question(request, to)).await.unwrap();
+    }
+    for (request, answered) in [("1", 1), ("2", 2)] {
+        mail.reply(Actor::Me, replying(request, answered, "On main."))
+            .await
+            .unwrap();
+    }
+
+    let checked = mail.check(agent(MAIN), checking("a")).await.unwrap();
+    let again = mail.check(agent(MAIN), checking("a")).await.unwrap();
+
+    assert_eq!(numbers(&checked), [1, 2, 3]);
+    assert_eq!(checked.closed, [message_id(1), message_id(2)]);
+    assert_eq!(again.closed, checked.closed, "the same request again");
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1);
+}
+
+#[tokio::test]
 async fn a_reply_to_what_is_no_question_of_somebody_else_is_a_note() {
     let mut mail = Mail::new();
     mail.send(agent(API), question("1", MAIN)).await.unwrap();

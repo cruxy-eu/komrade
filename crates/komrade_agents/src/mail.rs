@@ -43,6 +43,8 @@ pub struct MailToRead<'a> {
     pub subject: Option<&'a str>,
     pub body: &'a str,
     pub asks: AsksToRead<'a>,
+    /// It is a question, and nobody waits for its answer any more.
+    pub is_closed: bool,
     /// How many characters the whole body has, when this is its beginning alone.
     pub cut_of: Option<usize>,
 }
@@ -178,6 +180,9 @@ fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<Str
         message.id, message.from, message.by, message.to, message.sent_at
     ));
     lines.push(format!("safehouse {}", message.safehouse));
+    if message.is_closed {
+        lines.push("nobody waits for an answer any more".to_owned());
+    }
     if let Some(subject) = message.subject {
         quote(subject, width, lines);
     }
@@ -306,6 +311,7 @@ mod tests {
             subject: Some(subject),
             body,
             asks: AsksToRead::default(),
+            is_closed: false,
             cut_of: None,
         }
     }
@@ -382,6 +388,19 @@ safehouse sh-7f3a9c-813
 > Yes
 this is the beginning of 41200 characters: `komrade radio show msg-7f3a9c-813` prints all of it"#;
         assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn a_question_that_was_closed_says_so_before_its_text() {
+        let closed = MailToRead {
+            is_closed: true,
+            ..message("Which base?", "")
+        };
+
+        let text = mail_text("1 message.", &[closed], LineWidth::Any);
+
+        let said = "safehouse sh-7f3a9c-813\nnobody waits for an answer any more\n> Which base?";
+        assert!(text.ends_with(said), "{text}");
     }
 
     #[test]
