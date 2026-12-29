@@ -1,15 +1,19 @@
 //! What to print of a journal that is followed, over streams that break off and daemons that start again.
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_journal_client::{Entry, JournalChange, Tail};
+use komrade_journal_client::{Entry, JournalChange, JournalId, Keeping, Tail};
 
 /// What was printed so far.
 #[derive(Debug, Default)]
 pub struct Following {
     /// The run of the daemon that was heard last, and `None` before the first.
     run: Option<RunId>,
-    /// The number of the last entry of that run that was printed, or 0.
+    /// The journal that was heard last, and `None` before the first.
+    journal: Option<JournalId>,
+    /// The number of the last entry of that journal that was printed, or 0.
     last: u64,
+    /// What was heard last of whether it is kept.
+    keeping: Option<Keeping>,
     contact: Contact,
 }
 
@@ -36,7 +40,16 @@ pub enum Notice {
     Lost {
         reason: String,
     },
-    StartedAgain,
+    /// The archive is another one, or the journal could not be read there: its numbers say nothing of those before.
+    AnotherJournal,
+    /// The daemon that started gives the numbers from this one on to other entries than those that were printed.
+    GivenAgain {
+        from: u64,
+    },
+    NotKept {
+        reason: String,
+    },
+    KeptAgain,
     /// So many entries were let go of before they were read, by a daemon that holds `most`.
     Missing {
         entries: u64,
@@ -47,7 +60,7 @@ pub enum Notice {
 impl Following {
     /// Whether a daemon was heard.
     pub fn has_begun(&self) -> bool {
-        self.run.is_some()
+        self.journal.is_some()
     }
 
     pub fn heard(&mut self, message: StreamMessage<Tail, JournalChange>) -> Vec<Line> {
@@ -57,6 +70,9 @@ impl Following {
             }
             StreamMessage::Change(change) => match change.change {
                 JournalChange::EntryAdded { entry } => self.new_ones([*entry]),
+                JournalChange::KeepingChanged { keeping } => {
+                    self.is_kept(keeping).into_iter().collect()
+                }
                 JournalChange::Unknown => vec![],
             },
         }
@@ -65,15 +81,21 @@ impl Following {
     /// The lines for `tail`, what the daemon holds now in its `run`. Whoever reads it once needs no run.
     pub fn opened(&mut self, run: Option<RunId>, tail: Tail) -> Vec<Line> {
         self.contact = Contact::Held;
-        let before = std::mem::replace(&mut self.run, run);
+        let run_before = std::mem::replace(&mut self.run, run);
+        let before = self.journal.replace(tail.journal.clone());
         let mut lines = Vec::new();
         match before {
             None if tail.entries.is_empty() => lines.push(Line::Say(Notice::Nothing)),
             None => {}
-            Some(before) => {
-                if Some(before) != run {
-                    self.last = 0;
-                    lines.push(Line::Say(Notice::StartedAgain));
+            Some(before) if before != tail.journal => {
+                self.last = 0;
+                lines.push(Line::Say(Notice::AnotherJournal));
+            }
+            Some(_) => {
+                let from = tail.started.get();
+                if run_before != run && self.last >= from {
+                    self.last = from - 1;
+                    lines.push(Line::Say(Notice::GivenAgain { from }));
                 }
                 let oldest = tail.entries.front().map(|entry| entry.number.get());
                 let entries = oldest.map_or(0, |oldest| oldest.saturating_sub(self.last + 1));
@@ -84,7 +106,22 @@ impl Following {
             }
         }
         lines.extend(self.new_ones(tail.entries));
+        lines.extend(self.is_kept(tail.keeping));
         lines
+    }
+
+    /// What to say of whether the journal is kept, when that is news.
+    fn is_kept(&mut self, now: Keeping) -> Option<Line> {
+        let before = self.keeping.replace(now.clone());
+        if before.as_ref() == Some(&now) {
+            return None;
+        }
+        match now {
+            Keeping::NotKept { reason } => Some(Line::Say(Notice::NotKept { reason })),
+            Keeping::Kept => matches!(before, Some(Keeping::NotKept { .. }))
+                .then_some(Line::Say(Notice::KeptAgain)),
+            Keeping::Unknown => None,
+        }
     }
 
     /// That the daemon is not heard, once until it is again.
@@ -128,6 +165,9 @@ mod tests {
 
     fn tail(numbers: impl IntoIterator<Item = u64>) -> Tail {
         Tail {
+            journal: "7f3a9c".parse().unwrap(),
+            started: std::num::NonZeroU64::MIN,
+            keeping: Keeping::Kept,
             most: MOST,
             entries: numbers.into_iter().map(entry).collect(),
         }
@@ -193,16 +233,66 @@ mod tests {
         assert_eq!(back[1..], printed([8, 9, 10]));
     }
 
+    /// The tail of the run `run`, which began with the entry `started`.
+    fn of_run(run: u64, started: u64, numbers: impl IntoIterator<Item = u64>) -> Snapshot<Tail> {
+        let mut now = now(run, numbers);
+        now.state.started = started.try_into().unwrap();
+        now
+    }
+
     #[test]
-    fn the_numbers_of_another_run_begin_again() {
+    fn the_numbers_go_on_in_the_next_run_and_one_that_is_given_again_is_said() {
         let mut following = Following::default();
         let empty = following.heard(StreamMessage::Snapshot(now(1, [])));
         assert_eq!(empty, [Line::Say(Notice::Nothing)]);
         following.heard(StreamMessage::Resync(now(1, 1..=3)));
 
-        let again = following.heard(StreamMessage::Snapshot(now(2, 1..=2)));
+        let next = following.heard(StreamMessage::Snapshot(of_run(2, 4, 3..=5)));
+        assert_eq!(next, printed([4, 5]));
 
-        assert_eq!(again[0], Line::Say(Notice::StartedAgain));
-        assert_eq!(again[1..], printed([1, 2]));
+        // The third run knows of nothing after 4: the fifth was shown, and never kept.
+        let third = following.heard(StreamMessage::Snapshot(of_run(3, 5, 3..=5)));
+        assert_eq!(third[0], Line::Say(Notice::GivenAgain { from: 5 }));
+        assert_eq!(third[1..], printed([5]));
+        let behind = following.heard(StreamMessage::Resync(of_run(3, 5, 4..=6)));
+        assert_eq!(behind, printed([6]), "it is said once");
+    }
+
+    #[test]
+    fn another_journal_begins_anew() {
+        let mut following = Following::default();
+        following.heard(StreamMessage::Snapshot(now(1, 1..=3)));
+        let mut other = now(2, 1..=2);
+        other.state.journal = "000000".parse().unwrap();
+
+        let lines = following.heard(StreamMessage::Snapshot(other));
+
+        assert_eq!(lines[0], Line::Say(Notice::AnotherJournal));
+        assert_eq!(lines[1..], printed([1, 2]));
+    }
+
+    #[test]
+    fn that_nothing_is_kept_is_said_once_and_so_is_that_it_is_again() {
+        let mut following = Following::default();
+        let not_kept = || Keeping::NotKept {
+            reason: "the disk is full".to_owned(),
+        };
+        let changed = |keeping| {
+            StreamMessage::Change(Change {
+                revision: Revision::INITIAL,
+                change: JournalChange::KeepingChanged { keeping },
+            })
+        };
+        let mut failing = now(1, [1]);
+        failing.state.keeping = not_kept();
+
+        let first = following.heard(StreamMessage::Snapshot(failing));
+        assert_eq!(first[..1], printed([1]));
+        let reason = "the disk is full".to_owned();
+        assert_eq!(first[1..], [Line::Say(Notice::NotKept { reason })]);
+        assert_eq!(following.heard(changed(not_kept())), []);
+        let again = following.heard(changed(Keeping::Kept));
+        assert_eq!(again, [Line::Say(Notice::KeptAgain)]);
+        assert_eq!(following.heard(changed(Keeping::Kept)), []);
     }
 }

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_kernel::JournalId;
 
 use crate::contracts::{
-    CUT_AT_ONCE, Cut, JournalStore, JournalStoreError, Keep, KeptEntry, KeptJournal, Page, Span,
+    CUT_AT_ONCE, Cut, JournalStore, JournalStoreError, JournalStores, Keep, KeptEntry, KeptJournal,
+    Page, Span,
 };
 use crate::{Entry, EntryNumber, Timestamp};
 
@@ -78,6 +79,15 @@ impl Kept {
             return Err(JournalStoreError::NumberGiven { number });
         }
         Ok(())
+    }
+}
+
+/// It is every store of the journal by itself.
+impl JournalStores for MemoryJournalStore {
+    type JournalStore = Self;
+
+    fn journal(&self) -> &Self {
+        self
     }
 }
 

@@ -28,9 +28,10 @@ use komrade_control_client::{ControlClient, LiveStream, StreamError};
 
 pub use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal,
-    JournalChange, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+    JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
     WaitsFor, words,
 };
+pub use komrade_kernel::JournalId;
 
 /// A client of the journal, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]

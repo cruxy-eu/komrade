@@ -181,19 +181,27 @@ fn in_words(entry: &Entry, width: usize) -> String {
 fn said(notice: &Notice) -> String {
     let now = Local::now().format("%H:%M:%S");
     match notice {
-        Notice::Nothing => "Nothing happened since the daemon started.".to_owned(),
+        Notice::Nothing => "Nothing is in the journal yet.".to_owned(),
         Notice::Lost { reason } => {
             format!("{now}  Lost contact: {reason}. Following goes on as soon as it is back.")
         }
-        Notice::StartedAgain => {
-            format!("{now}  The daemon started again, and its journal with it: numbers begin at 1.")
+        Notice::AnotherJournal => {
+            format!(
+                "{now}  This is another journal, whose numbers have nothing to do with those before."
+            )
         }
+        Notice::GivenAgain { from } => format!(
+            "{now}  The daemon started again, and gives the numbers from {from} on once more: what was printed with \
+             them before was not kept."
+        ),
+        Notice::NotKept { reason } => format!("{now}  What happens now is not kept: {reason}."),
+        Notice::KeptAgain => format!("{now}  What happens is kept again."),
         Notice::Missing { entries, most } => {
             let (entries, are) = match entries {
                 1 => ("1 entry".to_owned(), "is"),
                 entries => (format!("{entries} entries"), "are"),
             };
-            format!("{now}  {entries} {are} missing here: the daemon keeps the last {most}.")
+            format!("{now}  {entries} {are} missing here: the daemon shows the last {most}.")
         }
     }
 }
@@ -206,7 +214,7 @@ mod tests {
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
-    use komrade_journal::{Actor, Happened, JournalConfig, Kind, Subject};
+    use komrade_journal::{Actor, Happened, JournalConfig, Kind, MemoryJournalStore, Subject};
     use komrade_journal_server::JournalServer;
     use tokio::net::UnixListener;
 
@@ -232,9 +240,16 @@ mod tests {
         }
     }
 
-    /// A daemon with nothing but a journal, in the run `run`.
-    fn daemon_at(socket: &Path, run: u64) -> (JournalServer, ControlServer) {
-        let journal = JournalServer::new(JournalConfig::default(), RunId::from_random_bits(run));
+    /// A daemon with nothing but the journal in `store`, in the run `run`.
+    async fn daemon_at(
+        socket: &Path,
+        store: &MemoryJournalStore,
+        run: u64,
+    ) -> (JournalServer, ControlServer) {
+        let run = RunId::from_random_bits(run);
+        let fresh = "7f3a9c".parse().unwrap();
+        let config = JournalConfig::default();
+        let journal = JournalServer::start(store.clone(), config, fresh, run).await;
         let mut plane = Served::new(ControlServerConfiguration::default());
         plane.mount(journal.clone()).unwrap();
         plane.prove_with(OneSession);
@@ -272,6 +287,20 @@ mod tests {
         ControlPlane::at(at(socket)).unwrap()
     }
 
+    /// What `komrade journal` prints of the daemon at `socket` once it has `entries`.
+    async fn printed_of(entries: usize, socket: &Path, output: TextOrJson) -> (String, String) {
+        soon(async {
+            loop {
+                let printed = printed(socket, output).await;
+                if printed.0.lines().count() == entries {
+                    return printed;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+    }
+
     /// What `komrade journal` prints of the daemon at `socket`: the entries, and what it says of itself.
     async fn printed(socket: &Path, output: TextOrJson) -> (String, String) {
         let (entries, notices) = (Paper::default(), Paper::default());
@@ -284,21 +313,18 @@ mod tests {
     async fn the_tail_is_one_line_for_each_entry_with_the_newest_last() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (journal, _daemon) = daemon_at(&socket, 1);
-
-        let (nothing, said) = printed(&socket, TextOrJson::Text).await;
-        assert_eq!(nothing, "");
-        assert_eq!(said, "-- Nothing happened since the daemon started.\n");
-
+        let (journal, _daemon) = daemon_at(&socket, &MemoryJournalStore::new(), 1).await;
         journal.record(change_on("fix-inbox"));
         journal.record(sent_by("claude@kp/api"));
-        let (entries, said) = printed(&socket, TextOrJson::Text).await;
+        let (entries, said) = printed_of(3, &socket, TextOrJson::Text).await;
 
         let lines: Vec<_> = entries.lines().collect();
-        let [appeared, handed] = lines[..] else {
-            panic!("two entries: {entries}")
+        let [started, appeared, handed] = lines[..] else {
+            panic!("three entries: {entries}")
         };
-        assert!(appeared.starts_with("    1  20"), "{appeared}");
+        assert!(started.starts_with("    1  20"), "{started}");
+        assert!(started.ends_with("  komrade        started"), "{started}");
+        assert!(appeared.starts_with("    2  20"), "{appeared}");
         let ends = "  -              branch fix-inbox of github.com/acme/widgets appeared";
         assert!(appeared.ends_with(ends), "{appeared}");
         assert!(handed.contains("  claude@kp/api  handed msg-7f3a9c-813 to tom"));
@@ -309,12 +335,12 @@ mod tests {
     async fn json_is_one_document_on_a_line_and_shows_what_a_name_hides() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (journal, _daemon) = daemon_at(&socket, 1);
+        let (journal, _daemon) = daemon_at(&socket, &MemoryJournalStore::new(), 1).await;
         let branch = "fix\u{202e}\u{e0041}\u{9b}inbox";
         journal.record(change_on(branch));
         journal.record(change_on("main"));
 
-        let (entries, _) = printed(&socket, TextOrJson::Json).await;
+        let (entries, _) = printed_of(3, &socket, TextOrJson::Json).await;
 
         assert!(
             entries.contains(r"fix\u202e\udb40\udc41\u009binbox"),
@@ -324,16 +350,16 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert_eq!(read.len(), 2);
-        assert_eq!(read[0]["subject"]["branch"], branch);
-        assert_eq!(read[1]["number"], 2);
+        assert_eq!(read[1]["subject"]["branch"], branch);
+        assert_eq!(read[2]["number"], 3);
     }
 
     #[tokio::test]
     async fn following_goes_on_with_a_daemon_that_started_again() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (journal, daemon) = daemon_at(&socket, 1);
+        let store = MemoryJournalStore::new();
+        let (journal, daemon) = daemon_at(&socket, &store, 1).await;
         journal.record(change_on("before"));
         let (entries, notices) = (Paper::default(), Paper::default());
         let paper = Printed::on(entries.clone(), notices.clone(), TextOrJson::Text);
@@ -346,7 +372,7 @@ mod tests {
             daemon.stop().await;
             std::fs::remove_file(&socket).unwrap();
             notices.until("Lost contact").await;
-            let (journal, _daemon) = daemon_at(&socket, 2);
+            let (journal, _daemon) = daemon_at(&socket, &store, 2).await;
             journal.record(change_on("after"));
             entries.until("branch after").await;
         };
@@ -363,17 +389,17 @@ mod tests {
             .lines()
             .map(|line| line.split_whitespace().next().unwrap())
             .collect();
-        assert_eq!(numbers, ["1", "2", "1"], "{entries}");
+        assert_eq!(numbers, ["1", "2", "3", "4", "5"], "{entries}");
+        assert!(entries.contains("started; the entry before this one is of "));
         let said = notices.text();
-        assert_eq!(said.matches("Lost contact").count(), 1, "{said}");
-        assert!(said.contains("numbers begin at 1"), "{said}");
+        assert_eq!(said.lines().count(), 1, "that it lost contact: {said}");
     }
 
     #[tokio::test]
     async fn a_session_is_refused_and_told_why_also_with_the_token_of_one_that_ended() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (journal, _daemon) = daemon_at(&socket, 1);
+        let (journal, _daemon) = daemon_at(&socket, &MemoryJournalStore::new(), 1).await;
         journal.record(change_on("fix-inbox"));
         let paper = Paper::default();
         let on_paper = || Printed::on(paper.clone(), Paper::default(), TextOrJson::Text);
@@ -413,7 +439,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (journal, _daemon) = daemon_at(&socket, 1);
+        let (journal, _daemon) = daemon_at(&socket, &MemoryJournalStore::new(), 1).await;
         journal.record(change_on("fix-inbox"));
         let older = dir.path().join("older.sock");
         let _older = OlderDaemon::default().listen(&older);

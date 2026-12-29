@@ -320,7 +320,7 @@ The [journal](../domains/journal.md) is where what happened is kept.
 
 - **The host says which entry an event becomes.**
   A second `match`, next to the one that routes events between features and as exhaustive, maps each one to an entry of the journal, or to none.
-- **A feature never names the journal**, and the journal states nothing about itself.
+- **A feature never names the journal**, and the journal states one thing about itself: that the daemon started.
 - **A trigger of a Komrade is a filter on the journal**, such as "a pull request opened in `platform`".
 - **The journal is no event sourcing.**
   No state is rebuilt from it.

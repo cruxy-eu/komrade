@@ -1,71 +1,250 @@
 //! The journal inside a daemon.
 //!
 //! Whoever hosts the features [records](JournalServer::record) what happened, and the control server mounts the journal
-//! as a feature: its last entries as live state, and no operation. I alone may follow it: no
-//! session and no Komrade.
+//! as a feature: its last entries as live state, and no operation. I alone may follow it: no session and no Komrade.
 //!
-//! The journal is behind a lock and not on a task of its own, because nothing in it waits. An entry is numbered and
-//! published under that lock, so the revisions of the live stream have the order of the numbers.
+//! The journal is behind a lock, because recording waits for nothing: an entry has its number and its moment when
+//! `record` returns. What it publishes goes out under that lock, so the revisions of the live stream have the order of the
+//! numbers. A task does what it wants of its store, one thing at a time, and says what came of it. A store that hangs
+//! holds up that task alone: nobody is shown an entry meanwhile, and whoever records one does not notice.
 //!
 //! # IO
 //!
-//! This crate is part of the IO edge: it asks the system what time it is.
+//! This crate is part of the IO edge: it asks the system what time it is, and runs a task on Tokio.
 //! The mapping to the wire is sans-IO code.
 
 mod wire;
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Duration;
 
 use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
-use komrade_journal::{Happened, Input, Journal, JournalConfig, Output};
+use komrade_journal::{
+    Entry, Happened, Input, Journal, JournalConfig, JournalStore, JournalStores, Keep, Keeping,
+    KeptEntry, KeptJournal, Output, Timestamp,
+};
 use komrade_journal_api::{JournalChange, JournalOperation, Tail};
+use komrade_kernel::JournalId;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 
 /// The journal of a daemon. A clone is the same journal.
 #[derive(Clone)]
 pub struct JournalServer {
-    held: Arc<Mutex<Held>>,
-    publisher: Publisher<JournalChange>,
+    shared: Arc<Shared>,
     run: RunId,
+}
+
+struct Shared {
+    held: Mutex<Held>,
+    publisher: Publisher<JournalChange>,
+    jobs: mpsc::UnboundedSender<Job>,
 }
 
 struct Held {
     journal: Journal,
-    /// That of the last entry that was published.
+    /// That of the last change that was published.
     revision: Revision,
+    /// Whoever waits until the journal has stopped.
+    stopping: Vec<oneshot::Sender<()>>,
+}
+
+/// What the journal wants of the task. It never wants a second thing before it heard of the first, but for a
+/// [`Job::WakeIn`], which a stop overtakes.
+enum Job {
+    Save {
+        journal: JournalId,
+        entries: Vec<Entry>,
+    },
+    Cut {
+        journal: JournalId,
+        keep: Keep,
+        now: Timestamp,
+    },
+    WakeIn(Duration),
 }
 
 impl JournalServer {
-    /// An empty journal. The snapshots of its live state name `run`, the run of the daemon.
-    pub fn new(config: JournalConfig, run: RunId) -> Self {
-        Self {
-            held: Arc::new(Mutex::new(Held {
-                journal: Journal::new(config),
-                revision: Revision::INITIAL,
-            })),
-            publisher: Publisher::new(),
-            run,
-        }
-    }
-
-    /// Makes what happened the next entry, and publishes it. It waits for no follower.
-    pub fn record(&self, happened: Happened) {
-        let mut held = self.held();
-        for output in held.journal.handle(Input::Happened(happened), Utc::now()) {
-            match output {
-                Output::Publish(entry) => {
-                    held.revision = held.revision.next();
-                    let entry = Box::new(wire::entry(&entry));
-                    self.publisher
-                        .publish(held.revision, JournalChange::EntryAdded { entry });
-                }
+    /// The journal that is kept in `stores`, or a new one with the ID `fresh`. Its first entry says that the daemon
+    /// started. The snapshots of its live state name `run`, the run of the daemon.
+    ///
+    /// When what is kept cannot be read, this is a journal of this run alone, with the ID `fresh`: it says so in its live
+    /// state, and leaves what is kept as it is.
+    pub async fn start<S: JournalStores + 'static>(
+        stores: S,
+        config: JournalConfig,
+        fresh: JournalId,
+        run: RunId,
+    ) -> Self {
+        let journal = match stores.journal().load(config.tail.get()).await {
+            Ok(Some(kept)) => {
+                warn_of_unreadable(&kept);
+                Journal::after(config, kept)
             }
-        }
+            Ok(None) => Journal::new(config, fresh),
+            Err(error) => {
+                tracing::error!(%error, "what happens in this run is not kept, and what was kept before is left as it is");
+                Journal::of_this_run(config, fresh, error.to_string())
+            }
+        };
+        let (jobs, wanted) = mpsc::unbounded_channel();
+        let shared = Arc::new(Shared {
+            held: Mutex::new(Held {
+                journal,
+                revision: Revision::INITIAL,
+                stopping: Vec::new(),
+            }),
+            publisher: Publisher::new(),
+            jobs,
+        });
+        // Without the task nothing new would be shown, and a follower would not know.
+        let closing = shared.publisher.close_on_panic();
+        let work = work(stores, wanted, Arc::downgrade(&shared));
+        tokio::spawn(async move {
+            let _closing = closing;
+            work.await;
+        });
+        shared.tell(Input::Started);
+        Self { shared, run }
     }
 
+    /// Makes what happened the next entry, of this moment. It waits for no store and no follower.
+    pub fn record(&self, happened: Happened) {
+        self.shared.tell(Input::Happened(Box::new(happened)));
+    }
+
+    /// Saves what is not kept yet, once, for `within` at most.
+    pub async fn stop(&self, within: Duration) {
+        let (stopped, waits) = oneshot::channel();
+        self.shared.held().stopping.push(stopped);
+        self.shared.tell(Input::Stop);
+        if tokio::time::timeout(within, waits).await.is_err() {
+            tracing::warn!(
+                "the last entries of the journal may not be kept: the archive took too long"
+            );
+        }
+    }
+}
+
+fn warn_of_unreadable(kept: &KeptJournal) {
+    for entry in &kept.tail {
+        if let KeptEntry::Unreadable { number, reason, .. } = entry {
+            tracing::warn!(%number, %reason, "an entry of the journal cannot be read, and is left out");
+        }
+    }
+}
+
+impl Shared {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells the journal `input`, and does what it says or has the task do it.
+    fn tell(&self, input: Input) {
+        let mut held = self.held();
+        for output in held.journal.handle(input, Utc::now()) {
+            let job = match output {
+                Output::Publish(entry) => {
+                    let entry = Box::new(wire::entry(&entry));
+                    self.publish(&mut held, JournalChange::EntryAdded { entry });
+                    continue;
+                }
+                Output::Keeping(keeping) => {
+                    match &keeping {
+                        Keeping::Kept => tracing::info!("the journal is kept again"),
+                        Keeping::NotKept { reason } => {
+                            tracing::warn!(%reason, "what happens now is not kept in the journal");
+                        }
+                    }
+                    let keeping = wire::keeping(&keeping);
+                    self.publish(&mut held, JournalChange::KeepingChanged { keeping });
+                    continue;
+                }
+                Output::Stopped => {
+                    for stopped in held.stopping.drain(..) {
+                        let _ = stopped.send(());
+                    }
+                    continue;
+                }
+                Output::Save(entries) => Job::Save {
+                    journal: held.journal.id().clone(),
+                    entries,
+                },
+                Output::Cut { keep, now } => Job::Cut {
+                    journal: held.journal.id().clone(),
+                    keep,
+                    now,
+                },
+                Output::WakeIn(pause) => Job::WakeIn(pause.to_std().unwrap_or_default()),
+            };
+            // The task lives for as long as this does.
+            let _ = self.jobs.send(job);
+        }
+    }
+
+    fn publish(&self, held: &mut Held, change: JournalChange) {
+        held.revision = held.revision.next();
+        self.publisher.publish(held.revision, change);
+    }
+}
+
+/// Does what the journal wants of its store and of the clock, until nobody has the journal any more.
+async fn work<S: JournalStores>(
+    stores: S,
+    mut wanted: mpsc::UnboundedReceiver<Job>,
+    shared: Weak<Shared>,
+) {
+    let mut wakes_at: Option<Instant> = None;
+    loop {
+        let job = tokio::select! {
+            job = wanted.recv() => job,
+            () = sleep_until(wakes_at) => {
+                wakes_at = None;
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                shared.tell(Input::TimePassed);
+                continue;
+            }
+        };
+        let Some(job) = job else {
+            return;
+        };
+        wakes_at = None;
+        let came_of_it = match job {
+            Job::Save { journal, entries } => {
+                match stores.journal().append(&journal, &entries).await {
+                    Ok(()) => Input::Saved,
+                    Err(error) => Input::SaveFailed(error),
+                }
+            }
+            Job::Cut { journal, keep, now } => {
+                match stores.journal().cut(&journal, keep, now).await {
+                    Ok(cut) => Input::CutDone(cut),
+                    Err(error) => {
+                        tracing::warn!(%error, "old entries of the journal are still there");
+                        Input::CutFailed
+                    }
+                }
+            }
+            Job::WakeIn(pause) => {
+                wakes_at = Some(Instant::now() + pause);
+                continue;
+            }
+        };
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        shared.tell(came_of_it);
+    }
+}
+
+async fn sleep_until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => tokio::time::sleep_until(moment).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -85,7 +264,7 @@ impl FeatureServer for JournalServer {
     }
 
     async fn snapshot(&self) -> SnapshotResult<Tail> {
-        let held = self.held();
+        let held = self.shared.held();
         Ok(Snapshot {
             run: self.run,
             revision: held.revision,
@@ -94,7 +273,7 @@ impl FeatureServer for JournalServer {
     }
 
     fn publisher(&self) -> &Publisher<JournalChange> {
-        &self.publisher
+        &self.shared.publisher
     }
 
     /// The journal records while nobody follows it.

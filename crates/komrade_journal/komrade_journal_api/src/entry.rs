@@ -15,7 +15,7 @@ use crate::Timestamp;
 /// `{ "number": 816, "at": "2026-12-28T13:59:12Z", "subject": { … }, "kind": "change-moved", "head": "local", … }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    /// One more than that of the entry before it. It means something only in the run of the daemon that gave it.
+    /// One more than that of the entry before it. It means something only next to the ID of its journal.
     pub number: NonZeroU64,
     /// When the daemon heard of it, by its own clock.
     pub at: Timestamp,
@@ -125,6 +125,12 @@ pub enum Kind {
     },
     MessageHandedOver {
         to: Address,
+    },
+    /// The daemon started. What happened between the entry before this one and it has no entry.
+    DaemonStarted {
+        /// When the entry before was. Missing when there is none, or it cannot be read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_entry_at: Option<Timestamp>,
     },
     /// The daemon did not hear of so many events, which have no entry.
     EventsMissed {

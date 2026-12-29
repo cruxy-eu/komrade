@@ -11,9 +11,9 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
-use komrade_journal::{Happened, JournalConfig};
+use komrade_journal::{Happened, JournalConfig, JournalStores};
 use komrade_journal_server::JournalServer;
-use komrade_kernel::{MailMark, SessionId};
+use komrade_kernel::{JournalId, MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
 use komrade_review::ReviewEvent;
@@ -111,7 +111,8 @@ impl Control {
         }
     }
 
-    /// The same control plane, which also mounts the journal, and records in it what the events of every feature say.
+    /// The same control plane, which also mounts the journal that is kept in `stores`, and records in it what the events
+    /// of every feature say.
     ///
     /// Without a journal nothing is recorded.
     ///
@@ -119,17 +120,31 @@ impl Control {
     ///
     /// [`ControlError::JournalAfterReview`] when review is mounted already, and [`ControlError::NotMounted`] when the
     /// journal is.
-    pub fn with_journal(mut self, config: JournalConfig) -> exn::Result<Self, ControlError> {
+    pub async fn with_journal<S>(
+        mut self,
+        stores: S,
+        config: JournalConfig,
+    ) -> exn::Result<Self, ControlError>
+    where
+        S: JournalStores + 'static,
+    {
         if self.mounted.review.get().is_some() {
             exn::bail!(ControlError::JournalAfterReview);
         }
-        let journal = JournalServer::new(config, self.run);
+        let fresh = random_characters(JournalId::CHARACTERS, JournalId::LENGTH);
+        let fresh = JournalId::new(&fresh).expect("an ID is made of those characters");
+        let journal = JournalServer::start(stores, config, fresh, self.run).await;
         let not_mounted = || ControlError::NotMounted {
             feature: <komrade_journal_api::Journal as komrade_control_api::Feature>::NAME,
         };
         self.plane.mount(journal.clone()).or_raise(not_mounted)?;
         self.mounted.journal.get_or_init(|| journal);
         Ok(self)
+    }
+
+    /// The journal, once it is mounted: whoever stops the daemon has it [save](JournalServer::stop) what waits.
+    pub fn journal(&self) -> Option<&JournalServer> {
+        self.mounted.journal.get()
     }
 
     /// The same control plane, which also mounts review over `context`, with the stream of the inbox for each head that
@@ -641,11 +656,16 @@ async fn put_mail_on_bus<B: Bus<Event = FeatureEvent>>(mut events: WalkieTalkieE
 
 /// A mark for the mail of a daemon that kept none yet.
 fn random_mark() -> MailMark {
-    let characters = MailMark::CHARACTERS.as_bytes();
-    let mark: String = (0..MailMark::LENGTH)
-        .map(|_| char::from(characters[rand::random_range(0..characters.len())]))
-        .collect();
+    let mark = random_characters(MailMark::CHARACTERS, MailMark::LENGTH);
     MailMark::new(&mark).expect("a mark is made of those characters")
+}
+
+/// So many of `characters`, each of which is one byte.
+fn random_characters(characters: &str, length: usize) -> String {
+    let characters = characters.as_bytes();
+    (0..length)
+        .map(|_| char::from(characters[rand::random_range(0..characters.len())]))
+        .collect()
 }
 
 /// Has the workspaces search each time the rows say that the tree may miss something, until either is gone.
@@ -713,6 +733,7 @@ pub(crate) mod tests {
     use komrade_control_api::StreamMessage;
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
+    use komrade_journal::MemoryJournalStore;
     use komrade_journal_client::{self as journal_wire, JournalChange, JournalClient};
     use komrade_review::{
         BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, KnownSince, Looked,
@@ -918,21 +939,24 @@ pub(crate) mod tests {
         &inbox.sources[1]
     }
 
-    /// The kinds of the entries that `journal` has once there are `count`.
+    /// The kinds of the entries that `journal` has once there are `count` after the first, which says that it started.
     async fn kinds_in(journal: &JournalClient, count: usize) -> Vec<journal_wire::Kind> {
         let mut stream = journal.follow().await.unwrap();
         let mut kinds = Vec::new();
-        while kinds.len() < count {
+        while kinds.len() <= count {
             match stream.next().await.unwrap() {
                 StreamMessage::Snapshot(now) | StreamMessage::Resync(now) => {
                     kinds = now.state.entries.into_iter().map(|it| it.kind).collect();
                 }
                 StreamMessage::Change(change) => match change.change {
                     JournalChange::EntryAdded { entry } => kinds.push(entry.kind),
+                    JournalChange::KeepingChanged { .. } => {}
                     JournalChange::Unknown => panic!("this build knows every change"),
                 },
             }
         }
+        let started = kinds.remove(0);
+        assert!(matches!(started, journal_wire::Kind::DaemonStarted { .. }));
         kinds
     }
 
@@ -959,7 +983,8 @@ pub(crate) mod tests {
         let after = control
             .await
             .unwrap()
-            .with_journal(JournalConfig::default());
+            .with_journal(MemoryJournalStore::new(), JournalConfig::default())
+            .await;
 
         let Err(error) = after else {
             panic!("the journal has no first events")
@@ -974,7 +999,8 @@ pub(crate) mod tests {
         let memory = Memory::with_the_worktree([], MemoryStores::new());
         let bus = MemoryBus::default();
         let control = Control::default()
-            .with_journal(JournalConfig::default())
+            .with_journal(MemoryJournalStore::new(), JournalConfig::default())
+            .await
             .unwrap();
         let mut heard = bus.subscribe().await.unwrap();
         let control = control.with_review(memory, bus.clone()).await.unwrap();
@@ -1014,7 +1040,8 @@ pub(crate) mod tests {
             let socket = dir.path().join("daemon.sock");
             let bus = MemoryBus::default();
             let control = Control::default()
-                .with_journal(JournalConfig::default())
+                .with_journal(MemoryJournalStore::new(), JournalConfig::default())
+                .await
                 .unwrap()
                 .with_recorded_sessions(recorded);
             let subscription = bus.subscribe().await.unwrap();
@@ -1042,7 +1069,8 @@ pub(crate) mod tests {
         let socket = dir.path().join("daemon.sock");
         let bus = MemoryBus::new(std::num::NonZeroUsize::MIN);
         let control = Control::default()
-            .with_journal(JournalConfig::default())
+            .with_journal(MemoryJournalStore::new(), JournalConfig::default())
+            .await
             .unwrap();
         let subscription = bus.subscribe().await.unwrap();
         for _ in 0..3 {
@@ -1855,7 +1883,8 @@ pub(crate) mod tests {
             let bus = MemoryBus::default();
             let review = Memory::with_the_worktree(forges, MemoryStores::new());
             let control = Control::default()
-                .with_journal(JournalConfig::default())
+                .with_journal(MemoryJournalStore::new(), JournalConfig::default())
+                .await
                 .unwrap()
                 .with_review(review, bus.clone())
                 .await

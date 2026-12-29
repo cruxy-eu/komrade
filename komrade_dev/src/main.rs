@@ -81,7 +81,8 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
     let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let mail = DevMail::seeded(archive.clone()).await;
     let control = Control::default()
-        .with_journal(JournalConfig::default())?
+        .with_journal(archive.clone(), JournalConfig::default())
+        .await?
         .with_review(DevReview::seeded(archive.clone()), bus.clone())
         .await?
         .with_fleet(DevFleet::seeded(archive), bus.clone())

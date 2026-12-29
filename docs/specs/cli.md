@@ -278,13 +278,14 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 The journal is [for me alone](domains/journal.md#who-reads-it): the command asks as the session it runs in, so an agent that runs it is refused and told why.
 
 *Built today*: `komrade journal [--follow] [-o text|json]`, over the last [`journal.tail`](domains/journal.md#retention) entries that the daemon holds.
-The rest of the table comes with the store of the journal, in [C3](plan.md#c3-kept).
+`--since` comes with the last part of [C3](plan.md#c3-kept), and the rest of the table later.
 
 - **It prints everything that the daemon holds**, one line for each entry: `komrade journal | tail -50` has the last fifty.
 - **`-o json` prints one entry on each line**, the same with `--follow` and without, for `jq`.
   A character of a name that no reader sees is written as its escape there, as it is in text.
-- **With `--follow` it goes on when the daemon starts again**, and says so: the numbers begin at 1 then.
+- **With `--follow` it goes on when the daemon starts again**: the numbers go on, and the first new entry says that the daemon started.
   When more happened meanwhile than the daemon holds, it says how many entries are missing.
+- **It says when what happens is not kept**, and why, and when it is again; and when the daemon gives a number once more that was printed before, because that entry [was not kept](domains/journal.md#how-an-entry-is-kept).
 - **What komrade says of itself is on standard error**, with `-- ` in front, so a pipe has the entries alone.
 
 ## The fleet

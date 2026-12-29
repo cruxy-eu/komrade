@@ -13,6 +13,8 @@
 {"kind":{"session-status-changed":{"from":"working","to":"done","became_at":"2024-10-04T00:00:00.123456789Z"}}}
 {"kind":{"message-sent":{"to":"tom","of":"note"}}}
 {"kind":{"message-handed-over":{"to":"tom"}}}
+{"kind":{"daemon-started":{"last_entry_at":"2024-10-04T00:00:00.123456789Z"}}}
+{"kind":{"daemon-started":{}}}
 {"kind":{"events-missed":{"events":3}}}
 {"kind":{"forge-asked":{"question":"pull-requests","because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}
 {"kind":{"forge-asked":{"question":{"merges":{"branches":7}},"because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}

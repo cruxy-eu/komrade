@@ -135,6 +135,11 @@ pub enum Kind {
     MessageHandedOver {
         to: Address,
     },
+    /// The daemon started. What happened between the entry before this one and it has no entry.
+    DaemonStarted {
+        /// When the entry before was. `None` when there is none, or it cannot be read.
+        last_entry_at: Option<Timestamp>,
+    },
     /// The host did not hear of so many events, which have no entry.
     EventsMissed {
         events: u64,

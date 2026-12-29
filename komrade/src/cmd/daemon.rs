@@ -254,7 +254,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let bus = MemoryBus::default();
     let workspace_rows = checkouts.workspaces();
     let control = Control::default()
-        .with_journal(journal)
+        .with_journal(archive.clone(), journal)
+        .await
         .or_raise(|| CmdError::failed("Failed to mount the journal"))?;
     let mut control = review::mounted_on(
         control,
@@ -292,6 +293,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?
         .with_walkie_talkie(mail, bus)
         .or_raise(|| CmdError::failed("Failed to mount the mail"))?;
+    let journal = control.journal().cloned();
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
@@ -302,11 +304,19 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         served = komrade_daemon::serve_on(ops, listeners, control) => served,
         () = stopped() => Ok(()),
     };
-    if let Ok(mesh) = mesh.mesh() {
-        // Telling the others is a courtesy; a relay that does not answer
-        // must not keep the daemon from stopping.
-        let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
-    }
+    let leaves_the_mesh = async {
+        if let Ok(mesh) = mesh.mesh() {
+            // Telling the others is a courtesy; a relay that does not answer
+            // must not keep the daemon from stopping.
+            let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
+        }
+    };
+    let keeps_the_journal = async {
+        if let Some(journal) = journal {
+            journal.stop(JOURNAL_WAIT).await;
+        }
+    };
+    tokio::join!(leaves_the_mesh, keeps_the_journal);
     served.or_raise(|| CmdError::failed("Server failed"))
 }
 
@@ -399,6 +409,9 @@ fn client_in(
 
 /// How long the daemon takes to tell the other machines that it goes.
 const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long the daemon waits for the last entries of the journal to be kept.
+const JOURNAL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Resolves when the daemon is told to stop, so it can leave the mesh
 /// before it goes.

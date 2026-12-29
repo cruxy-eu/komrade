@@ -6663,6 +6663,7 @@ dependencies = [
  "chrono",
  "komrade_control_client",
  "komrade_journal_api",
+ "komrade_kernel",
 ]
 
 [[package]]
@@ -6689,6 +6690,7 @@ dependencies = [
  "komrade_kernel",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

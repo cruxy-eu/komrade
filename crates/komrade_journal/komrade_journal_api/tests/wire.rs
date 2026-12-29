@@ -6,7 +6,7 @@ use std::num::NonZeroU64;
 use komrade_control_api::Feature;
 use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal,
-    JournalChange, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+    JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
     WaitsFor,
 };
 use komrade_kernel::{CommitId, ItemNumber};
@@ -27,6 +27,16 @@ fn commit(digit: &str) -> CommitId {
 
 fn item(number: u64) -> ItemNumber {
     ItemNumber::new(number).expect("a number")
+}
+
+fn tail(most: usize, entries: impl IntoIterator<Item = Entry>) -> Tail {
+    Tail {
+        journal: "7f3a9c".parse().expect("an ID"),
+        started: NonZeroU64::MIN,
+        keeping: Keeping::Kept,
+        most,
+        entries: entries.into_iter().collect(),
+    }
 }
 
 fn numbered(number: u64, kind: Kind) -> Entry {
@@ -269,6 +279,7 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
         },
         Kind::MessageSent { .. } => Kind::MessageSent { to: to(), of: MessageKind::Note },
         Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
+        Kind::DaemonStarted { .. } => Kind::DaemonStarted { last_entry_at: Some(at(LATER)) },
         Kind::EventsMissed { .. } => Kind::EventsMissed { events: 3 },
         Kind::Unknown => Kind::Unknown,
     ];
@@ -582,6 +593,22 @@ fn what_the_agent_of_a_session_became_says_what_it_was() {
 }
 
 #[test]
+fn a_start_of_the_daemon_says_when_the_entry_before_was() {
+    kind_is_written_as(
+        Kind::DaemonStarted {
+            last_entry_at: Some(at(LATER)),
+        },
+        json!({ "kind": "daemon-started", "last_entry_at": LATER }),
+    );
+    kind_is_written_as(
+        Kind::DaemonStarted {
+            last_entry_at: None,
+        },
+        json!({ "kind": "daemon-started" }),
+    );
+}
+
+#[test]
 fn each_kind_about_a_message_and_what_was_missed() {
     let to = || "tom".parse().expect("an address");
     for (of, called) in [
@@ -613,11 +640,24 @@ fn the_state_and_its_change() {
     let json = json!({ "number": 1, "at": AT, "kind": "change-appeared" });
 
     is_written_as(
-        &Tail {
-            most: 2000,
-            entries: [entry.clone()].into(),
+        &tail(2000, [entry.clone()]),
+        &json!({
+            "journal": "7f3a9c",
+            "started": 1,
+            "keeping": { "is": "kept" },
+            "most": 2000,
+            "entries": [json],
+        }),
+    );
+    let reason = "the disk is full".to_owned();
+    is_written_as(
+        &JournalChange::KeepingChanged {
+            keeping: Keeping::NotKept { reason },
         },
-        &json!({ "most": 2000, "entries": [json] }),
+        &json!({
+            "change": "keeping-changed",
+            "keeping": { "is": "not-kept", "reason": "the disk is full" },
+        }),
     );
     is_written_as(
         &JournalChange::EntryAdded {
@@ -749,10 +789,7 @@ fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() 
 fn a_change_of_a_later_version_leaves_the_entries_as_they_are() {
     let change: JournalChange =
         serde_json::from_value(json!({ "change": "budget-changed", "left": 3 })).expect("read");
-    let mut tail = Tail {
-        most: 2,
-        entries: [numbered(1, Kind::ChangeLeft)].into(),
-    };
+    let mut tail = tail(2, [numbered(1, Kind::ChangeLeft)]);
     let before = tail.clone();
 
     assert_eq!(change, JournalChange::Unknown);
@@ -772,10 +809,7 @@ fn a_change_adds_an_entry_once_and_the_oldest_goes_when_the_tail_is_full() {
             .map(|entry| entry.number.get())
             .collect()
     };
-    let mut tail = Tail {
-        most: 2,
-        entries: [].into(),
-    };
+    let mut tail = tail(2, []);
 
     tail.apply(added(1));
     tail.apply(added(2));

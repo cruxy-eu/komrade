@@ -200,6 +200,11 @@ pull_request_limit = 200
 # from 1 to 20000.
 # User config only. Default: 2000
 tail = 2000
+# For how many days and up to how many entries the journal is kept: an entry
+# goes when either says so.
+# User config only. Default: 90 and 100000
+keep_days = 90
+keep_entries = 100000
 ```
 
 ### Glob Pattern Syntax

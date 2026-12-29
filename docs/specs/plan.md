@@ -888,6 +888,8 @@ Delivers:
 - The entries in the archive, with retention.
 - Reading from a number onward.
 
+Built, but for the last point.
+
 Depends on: C1.
 
 ### C4. The journal in HQ

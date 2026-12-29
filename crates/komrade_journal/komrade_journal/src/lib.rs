@@ -1,18 +1,19 @@
 //! What happened on the machine of a daemon, numbered, as a state machine.
 //!
 //! Whoever hosts the features says what happened, as a [`Happened`]. The [`Journal`] gives it its number and its moment,
-//! holds the last ones, and says to publish each. It knows no feature, and it says nothing about itself.
+//! holds the last ones, and says when to save them, when to publish each and when to let old ones go. It knows no feature,
+//! and what it says about itself is that the daemon started.
 //!
 //! An entry holds identifiers, counts, durations and closed choices, and never a text that somebody wrote: no title, no
 //! prompt, no message, no path and no token. No field of it is a `String`; keep it so.
 //!
-//! What keeps the entries is a [`JournalStore`]. The daemon does not use one yet: they are gone when it stops, and the next
-//! run numbers from 1 again.
+//! What keeps the entries is a [`JournalStore`]. The next run goes on with the number after the last one that is kept.
 //!
 //! | Type | Is |
 //! |---|---|
 //! | [`Journal`] | The state machine: [`Journal::handle`] takes an [`Input`] and returns [`Output`]s. |
-//! | [`JournalConfig`], [`TailLimit`] | How many entries it holds. |
+//! | [`JournalConfig`], [`TailLimit`] | How many entries it holds, and how long they are kept. |
+//! | [`Keeping`] | Whether what happens now is kept. |
 //! | [`Entry`], [`EntryNumber`] | What happened, with its place in the journal and when the daemon heard of it. |
 //! | [`JournalStore`], [`JournalStores`] | Where the entries are kept, for as long as [`Keep`] says. |
 //! | [`Happened`] | [Who](Actor) did [what](Kind) [to what](Subject). |
@@ -31,7 +32,7 @@ pub use entry::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
     Head, Kind, MessageKind, Points, PullRequestBecame, Subject, WaitsFor,
 };
-pub use journal::{Input, Journal, JournalConfig, Output, TailLimit, TailLimitError};
+pub use journal::{Input, Journal, JournalConfig, Keeping, Output, TailLimit, TailLimitError};
 #[cfg(feature = "memory")]
 pub use memory::MemoryJournalStore;
 

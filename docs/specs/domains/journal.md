@@ -5,8 +5,8 @@ Every daemon keeps one, for what happened there.
 I read it from a number onward and miss nothing, in HQ's journal place and with the CLI.
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
-*Built today* is the first slice, [step C1](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, holds the last entries in memory, and `komrade journal` prints and follows them.
-The store with its retention, the filters, the totals, the journal in HQ and the journal of the fleet are the target; [the plan](../plan.md) builds them in phase C and later.
+*Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries and follows them.
+Reading from a number is the next part of C3; the filters, the totals, the journal in HQ and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
 
 ## Entry
@@ -83,6 +83,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `machine-paired`, `machine-refused` | fact | The machine, its key | `komrade_mesh` |
 | `machine-asked` | traffic | The machine, the question, the outcome, how long | `komrade_mesh` |
 | `machine-stopped-answering`, `machine-answered-again` | fact | The machine, since when | `komrade_fleet` |
+| `daemon-started` | fact | When the entry before it was, when there is one and its moment can be read | `komrade_journal`, as the first entry of each run |
 | `events-missed` | fact | How many events went by before the host heard them | `komrade_daemon` |
 
 - **The fields of a kind stand next to those that every entry has**, so none has the name of one of them.
@@ -144,10 +145,34 @@ flowchart LR
 - **Later: a session whose terminal did not start and that I open after that** has no entry of its start and none of its end: opening is no event.
 - **Later: the end of a session says whether it ever started**, in `SessionEnded` itself.
   Until then the host works it out, from the starts of its run and the records that were there as it began.
-- **The journal states nothing about itself.**
+- **The journal states one thing about itself: that the daemon started.**
+  With the moment of the entry before it, `daemon-started` says from when to when nothing was recorded.
+  A daemon that stops has no entry, because one that is killed could not make it.
   Reading the journal, following it and letting old entries go are no entries.
 - **The journal records while nobody follows.**
   An entry asks nobody anything, so keeping it costs nothing that waits for a reader.
+
+## How an entry is kept
+
+- **An entry gets its number and its moment as it happens, and is shown once it is kept.**
+  So nobody was shown an entry that a daemon which starts again does not have.
+- **Many entries go into one commit.**
+  One save runs at a time, and takes everything that waits, whole or not at all; what comes meanwhile goes together into the next one.
+  Nothing waits for more to come: an entry that comes alone is saved at once.
+- **A disk that hangs holds up what the journal shows, and never the daemon.**
+  No save is given up for taking long, because it may still go through.
+- **When a save fails, entries are shown all the same**, and the live state says that they are not kept, and why.
+  The save is tried again after a second, then after twice as long each time, up to a minute, also when nothing happens; what waits goes with it.
+  At most 20,000 entries wait: past that the oldest is never kept, and its number is missing.
+- **A daemon that is told to stop saves what waits**, once, for two seconds at most.
+- **The numbers go on when the daemon starts again**, after the last one that is kept.
+- **A number is given twice only when its first entry was not kept.**
+  Whoever was shown entries that were not kept saw numbers that the next run gives to others.
+  The live state says with which number this run began, so a reader whose last number of an earlier run is that one or a later one knows it, says so and goes on from there.
+- **A journal whose ID or last number cannot be read stops no daemon.**
+  What is kept stays as it is, and this run has a journal of its own, under another ID and from 1, of which nothing is kept, and which says so.
+- **One entry that cannot be read is left out, and the log names it.**
+  So is one with a field that this komrade does not know: without it, it might say something else.
 
 ## Reading
 
@@ -190,12 +215,12 @@ It names the branches, the sessions and the mail of every project, and no agent 
 - **There is one bound for every entry**, and facts and traffic have none of their own.
   The oldest entries go once they are too old or too many, whichever comes first, a piece of 500 at a time, so that nothing that is kept meanwhile waits for long.
 - **An entry goes only when every one before it does**, so a clock that was set back leaves no hole in the middle.
+- **A clock that is set months ahead lets go of what is then too old**, and what went does not come back.
 - **The newest entry always stays**, because the next number follows from it.
-  Numbers are never given again, so an entry that went leaves a gap that a reader sees as such.
+  The number of an entry that was kept is never given again, so one that went leaves a gap that a reader sees as such.
 - **The space of what went is used again**, and the file does not shrink.
 - **A copy of the archive keeps what it held.**
   The [copies that are made before a step](reviewing.md#the-version-of-the-archive) have the entries of then, and komrade removes none, so an entry can be in one for longer than 90 days.
-- **The first slice keeps entries in memory alone**, the last `journal.tail`, and loses them when the daemon stops.
 
 ## The fleet
 
@@ -272,7 +297,7 @@ A journal only grows, so the store appends to it and reads ranges of it, and `Jo
 
 Invariants:
 
-- Each entry has the number after the one before it; no number is given twice.
+- Each entry has the number after the one before it; no number is given twice, [but for that of an entry that was not kept](#how-an-entry-is-kept).
 - An entry never changes once it is kept.
 - An entry holds no token, no text of a message and no text of a comment.
 - Retention takes the oldest entries, and never the newest one.

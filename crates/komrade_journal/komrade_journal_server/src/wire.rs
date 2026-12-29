@@ -5,8 +5,20 @@ use komrade_journal_api as api;
 
 pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
     api::Tail {
+        journal: journal.id().clone(),
+        started: journal.started().get(),
+        keeping: keeping(journal.keeping()),
         most: journal.config().tail.get(),
         entries: journal.tail().map(entry).collect(),
+    }
+}
+
+pub(crate) fn keeping(keeping: &core::Keeping) -> api::Keeping {
+    match keeping {
+        core::Keeping::Kept => api::Keeping::Kept,
+        core::Keeping::NotKept { reason } => api::Keeping::NotKept {
+            reason: reason.clone(),
+        },
     }
 }
 
@@ -111,6 +123,9 @@ fn kind(kind: &core::Kind) -> api::Kind {
             },
         },
         core::Kind::MessageHandedOver { to } => api::Kind::MessageHandedOver { to: to.clone() },
+        core::Kind::DaemonStarted { last_entry_at } => api::Kind::DaemonStarted {
+            last_entry_at: *last_entry_at,
+        },
         core::Kind::EventsMissed { events } => api::Kind::EventsMissed { events: *events },
     }
 }
