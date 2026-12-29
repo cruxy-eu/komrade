@@ -239,6 +239,8 @@ struct OpenedAt {
 enum Arriving {
     OnItsWay,
     There,
+    /// I sent something for it.
+    Answered,
 }
 
 /// What the list of the place is made of.
@@ -543,11 +545,40 @@ impl MailState {
         events
     }
 
+    /// Goes on when somebody else ends the question that another screen opened: to the one that was asked in its place, or
+    /// to none, and then the keys rest, because the next one is for another question.
+    fn leaves_what_it_opened_at(&mut self, now: Timestamp) {
+        let (Some(opened), Some(mine)) = (&self.opened_at, &self.mine) else {
+            return;
+        };
+        let old = opened.message.clone();
+        let is_instead = |it: &&Waiting| {
+            it.instead_of.as_ref() == Some(&old) && it.safehouse == opened.safehouse
+        };
+        if let Some(instead) = mine.waits.iter().find(is_instead) {
+            self.opened_at = Some(OpenedAt {
+                safehouse: opened.safehouse.clone(),
+                message: instead.message.clone(),
+                is: Arriving::OnItsWay,
+            });
+            self.leaves_the_options_of(&old);
+            return;
+        }
+        let is_over = self
+            .message(&old)
+            .is_some_and(|it| !self.wants_an_answer(it));
+        if opened.is == Arriving::There && is_over {
+            self.opened_at = None;
+            self.rests_until = Some(now + ANSWERS_REST_FOR);
+        }
+    }
+
     fn brings_what_it_opened_at(&mut self, now: Timestamp) {
         // None is open while the place is not in front, as before it came there.
         if let Some(open) = self.open_in_sight().cloned() {
             self.opened_at.take_if(|it| it.safehouse != open);
         }
+        self.leaves_what_it_opened_at(now);
         let is_there = |mail: &Self, id: &MessageId| mail.message(id).is_some();
         let on_its_way = self.opened_at.as_ref();
         let on_its_way = on_its_way.filter(|it| it.is == Arriving::OnItsWay);
@@ -559,7 +590,10 @@ impl MailState {
                 // Nobody read it before it was there.
                 self.rests_until = Some(now + ANSWERS_REST_FOR);
                 self.brings_in_sight(message);
-            } else if self.reading_in_sight().is_some_and(Reading::has_all) {
+            } else if self
+                .reading_in_sight()
+                .is_some_and(|it| it.is_past(&message))
+            {
                 self.opened_at = None;
             }
         }
@@ -575,6 +609,13 @@ impl MailState {
         let opened = self.opened_at.as_ref();
         opened.is_some_and(|it| it.is == Arriving::OnItsWay)
             || self.rests_until.is_some_and(|it| now < it)
+    }
+
+    /// I sent something for `message`, so whoever ends it now, that was me.
+    pub(crate) fn has_sent_for(&mut self, message: &MessageId) {
+        if let Some(opened) = self.opened_at.as_mut().filter(|it| it.message == *message) {
+            opened.is = Arriving::Answered;
+        }
     }
 
     /// The message at which another screen opened its safehouse.

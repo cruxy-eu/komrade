@@ -194,6 +194,7 @@ impl MailState {
     }
 
     fn sends(&mut self, message: MessageId) -> Vec<MailEvent> {
+        self.has_sent_for(&message);
         let left = self.leaves_the_reply();
         let sends = MailEvent::Reply(ReplyCommand::Send { message });
         left.into_iter().chain([sends]).collect()
@@ -215,6 +216,12 @@ impl MailState {
         let was_writing = self.is_writing();
         self.answering = None;
         was_writing.then_some(MailEvent::FieldLeft)
+    }
+
+    /// Leaves the options of `message`, which take no answer any more. What I write to it is mine to leave.
+    pub(crate) fn leaves_the_options_of(&mut self, message: &MessageId) {
+        self.answering
+            .take_if(|it| it.message == *message && it.keys == Keys::Options);
     }
 
     /// The keys went somewhere else in the window, which the app knows.
@@ -344,14 +351,16 @@ impl MailState {
     /// The message at which another screen opened the safehouse, for as long as it wants an answer of mine.
     fn opened_and_open(&self) -> Option<&Message> {
         let message = self.message(self.opened_at()?)?;
+        (self.wants_an_answer(message) && !self.is_closed(&message.id)).then_some(message)
+    }
+
+    /// Whether `message` waits for me still, or went on without me, which I can turn round.
+    pub(crate) fn wants_an_answer(&self, message: &Message) -> bool {
         let went_on = || {
             let mut went_on = self.mine().into_iter().flat_map(|it| &it.went_on);
             went_on.any(|it| it.question.message == message.id)
         };
-        let is_open = self.waits_for_an_answer(message)
-            || self.is_an_open_escalation_to_me(message)
-            || went_on();
-        (is_open && !self.is_closed(&message.id)).then_some(message)
+        self.waits_for_an_answer(message) || self.is_an_open_escalation_to_me(message) || went_on()
     }
 
     /// The message that [`ReplyTo::TheNext`] goes to.

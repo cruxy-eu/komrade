@@ -175,6 +175,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
 ### The inbox is a filter
 
 `Workspaces` and `Inbox` above the list are two views of the same list, and `G` `I` goes from one to the other.
+In a list that is too narrow for every word, `Workspaces` is left out.
 `Hotline` next to them is no view of it: it leads to [the screens on which I answer](#the-hotline-and-the-briefing).
 
 - **`Inbox` keeps what needs me**, and its number counts it.
@@ -716,6 +717,7 @@ Under the messages is one field with its button, and it is always there.
 
 - **The field is for one message**: the one I am at, or else the oldest question that waits for me.
   A question that I opened from [the Hotline](#the-hotline) is the one I am at, until it is answered.
+  When its agent asks it anew meanwhile, I am at the new one, and when it ends without me the keys that answer rest for a second.
   *Assumed*: when nothing waits, it is the newest message to me.
   A line over it says what it does before I send: "Answers fail-fetch: How do we number the records?", or "Reply to spike".
   It names the option that I chose too.

@@ -35,8 +35,8 @@ use komrade_hq_shell::{
     PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy, SessionMenuView,
     SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast,
     StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, Toast,
-    ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines,
-    offered, repeats,
+    ToastSubject, ToastTone, UnreadCounts, Within, bound_to, command_for, is_a_first_key,
+    key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -803,9 +803,11 @@ pub fn route(event: Event) -> Vec<Routed> {
             let show = ShellCommand::Show(Screen::WalkieTalkie);
             vec![Routed::Shell(ShellInput::Command(show))]
         }
-        Event::Mail(MailEvent::WentOutside { project }) => {
-            vec![Routed::Factories(FactoriesInput::WentOutside { project })]
-        }
+        // The switch takes it that whoever went outside lists everything already, which the inbox does not here.
+        Event::Mail(MailEvent::WentOutside { project }) => vec![
+            Routed::Inbox(InboxInput::ListWithin(Within::Everything)),
+            Routed::Factories(FactoriesInput::WentOutside { project }),
+        ],
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
