@@ -1404,6 +1404,9 @@ It is one thin band with eight icons and their keys, and the word is there only 
   The circle stays where I pressed, and the way counts from there, so left is still Delete.
   *Assumed*: there is always room for the widest word, so the ring does not move while I choose.
 - **The right button on the letter or the word of a stamp** is about what that stamp is on, as a click there.
+- **`--ring 600x300..660x300` draws the window with it into an image**: the button goes down at the first point and is held at the second.
+  `--ring-left-open` lets go at the first point, and points at the second.
+  Both come after `--select`.
 
 ### Stamps on the code
 

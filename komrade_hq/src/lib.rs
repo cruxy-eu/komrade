@@ -57,7 +57,7 @@ mod window;
 #[cfg(target_os = "macos")]
 pub use app::{Source, run};
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
-pub use draw::{Before, Drag, DrawError, draw};
+pub use draw::{Before, Drag, DrawError, RingDrawn, draw};
 #[cfg(target_os = "macos")]
 pub use window::KeptIn;
 
