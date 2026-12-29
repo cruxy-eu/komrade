@@ -143,7 +143,7 @@ pub enum MailCommand {
     },
     /// Send the reply that I am at. When its message is not on the screen, that comes there, and nothing is sent.
     Send,
-    /// Send what I have for `message`, by a click.
+    /// Send what I have for `message`, by a click. When that is not on the screen, it comes there, and nothing is sent.
     SendTo {
         message: MessageId,
     },
@@ -424,6 +424,7 @@ impl MailState {
         }
         self.renew_the_list();
         self.keep_what_is_open();
+        self.remember_what_waits();
         self.open_at_what_is_unread();
         events.extend(self.leaves_a_reply_that_is_over());
         self.go_on_to_what_came();
@@ -625,6 +626,17 @@ impl MailState {
         }
     }
 
+    /// An escalation waits until it is read, which is as soon as I see it.
+    fn remember_what_waits(&mut self) {
+        let Some(mine) = &self.mine else {
+            return;
+        };
+        for (id, reading) in &mut self.readings {
+            let waits = mine.waits.iter().filter(|it| it.safehouse == *id);
+            reading.waits(waits.map(|it| it.message.clone()));
+        }
+    }
+
     /// When the last message of `safehouse` was sent that my mailbox knows of.
     pub(crate) fn mailbox_knows_up_to(&self, safehouse: &SafehouseId) -> Option<Timestamp> {
         knows_up_to(self.mine.as_ref()?, safehouse)
@@ -697,6 +709,7 @@ impl MailState {
             goes_on_at: reading.and_then(Reading::goes_on_at),
             brings: self.brings.clone(),
             waits,
+            waited: reading.map(|it| it.waited().clone()).unwrap_or_default(),
             over: self.questions_that_are_over(),
             replies,
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),

@@ -106,6 +106,12 @@ fn sends(number: u64) -> MailEvent {
     MailEvent::Reply(ReplyCommand::Send { message })
 }
 
+/// What a click on the button of the field does while it is for `number`.
+fn clicks_send(mail: &mut Mail, number: u64) -> Vec<MailEvent> {
+    let message = message(number);
+    mail.does(MailCommand::SendTo { message })
+}
+
 /// The mailbox once the question to me was answered.
 fn without_the_question() -> MyMail {
     MyMail {
@@ -322,9 +328,10 @@ fn the_field_keeps_the_keys_while_the_messages_of_an_older_archive_are_read() {
     assert!(!older.contains(&MailEvent::FieldLeft));
     assert_eq!(mail.open().messages.len(), 0);
     write(&mut mail, "Not yet");
-    assert_eq!(reply(&mail).is_at, ReplyAt::Field);
-    assert_eq!(reply(&mail).draft.words.as_str(), "Not yet");
+    let writes = mail.state.view().writes().expect("I am still at it");
+    assert_eq!(writes.draft.words.as_str(), "Not yet");
     assert_eq!(press(&mut mail, "enter"), [], "nobody sees to what");
+    assert_eq!(clicks_send(&mut mail, ASKS), [], "nor by a click");
 
     mail.takes(MailInput::Messages {
         question: mail.last_asked(),
@@ -498,6 +505,49 @@ fn a_message_that_i_go_to_reply_to_comes_in_sight_when_it_is_not() {
     assert_eq!(mail.open().brings, None, "it is there already");
 }
 
+#[test]
+fn a_click_on_the_button_sends_nothing_that_i_scrolled_away_and_brings_it_first() {
+    let (mut mail, [_, second]) = with_two_questions();
+    mail.scrolls_to(common::At::End);
+    let message = message(second);
+    mail.does(MailCommand::ChooseOptionOf { message, number: 2 });
+    mail.scrolls_to(common::At::Top(0));
+
+    assert_eq!(clicks_send(&mut mail, second), []);
+    let brings = mail.open().brings.as_ref().unwrap();
+    assert_eq!(brings.message, self::message(second));
+    assert_eq!(clicks_send(&mut mail, second), [sends(second)]);
+    assert_eq!(clicks_send(&mut mail, second), [], "it is on its way");
+}
+
+#[test]
+fn the_line_over_the_field_names_the_option_also_when_i_wrote_words() {
+    let mut mail = at_the_question();
+    press(&mut mail, "2");
+    press(&mut mail, "m");
+    write(&mut mail, "But not yet");
+    let field = mail.open().field.as_ref().unwrap();
+    let says = komrade_hq_mail::words::goes_to(field, "fail-fetch", Some("How?"));
+    assert_eq!(says, "Answers fail-fetch with option 2: How?");
+}
+
+#[test]
+fn a_click_on_reply_where_mine_is_on_its_way_scrolls_nowhere() {
+    let mut mail = at_the_question();
+    press(&mut mail, "1");
+    press(&mut mail, "enter");
+    let other = message(815);
+    mail.does(MailCommand::Reply(ReplyTo::This(other.clone())));
+    mail.has_room_for(1, &[]);
+    mail.scrolls_to(common::At::End);
+
+    let on_its_way = ReplyTo::This(message(ASKS));
+    assert_eq!(mail.does(MailCommand::Reply(on_its_way)), []);
+
+    assert_eq!(mail.open().brings, None);
+    assert_eq!(field_is_for(&mail), Some(other), "I still write to it");
+}
+
 /// The tab of a workspace with `messages` in the safehouse at 817, in which I have no part.
 fn between_two_agents(messages: ListedMessages) -> Mail {
     let mut mail = Mail::with(my_mail());
@@ -561,6 +611,29 @@ fn a_reply_to_an_escalation_to_me_is_its_answer_until_there_is_one() {
     assert_eq!(reply(&answered).is, ReplyIs::Reply);
 }
 
+/// It is read as soon as I see it, and the text under my eyes stays where it is.
+#[test]
+fn an_escalation_that_i_read_keeps_its_box_for_as_long_as_the_safehouse_is_open() {
+    let mut mine = my_mail();
+    let read = mine.clone();
+    let escalation = Waiting {
+        message: message(781),
+        safehouse: common::id(781),
+        kind: Kind::Escalation,
+        asks: None,
+        ..mine.waits[0].clone()
+    };
+    mine.waits.insert(0, escalation);
+    let mut mail = opens(781, mine);
+    brings_the_messages(&mut mail, 781);
+    assert_eq!(mail.open().waits, [message(781)]);
+
+    mail.mine_is(read);
+
+    assert_eq!(mail.open().waits, []);
+    assert_eq!(mail.open().waited, [message(781)].into());
+}
+
 /// A reply to the message that says so is a note.
 #[test]
 fn a_reply_to_what_went_on_without_me_goes_to_the_question() {
@@ -582,6 +655,13 @@ fn a_reply_to_what_went_on_without_me_goes_to_the_question() {
     assert!(press(&mut mail, "enter").contains(&sends(ASKS)));
     let key = mail.state.command_for("m", Focus::Tab);
     assert_eq!(key, None, "not to the message instead, while that goes out");
+
+    // What became of mine stands at the question.
+    mail.has_room_for(1, &[]);
+    mail.scrolls_to(common::At::End);
+    mail.does(MailCommand::Reply(ReplyTo::This(message(830))));
+    let brings = mail.open().brings.as_ref().unwrap();
+    assert_eq!(brings.message, message(ASKS));
 }
 
 /// Its end is in sight then, and its beginning is not.

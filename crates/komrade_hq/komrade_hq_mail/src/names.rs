@@ -63,13 +63,10 @@ fn workspace_of(address: &Address) -> Option<&WorkspaceAddress> {
 /// The least of the end of the path of `workspace` that is not the end of another one.
 fn short(workspace: &WorkspaceAddress, addresses: &BTreeSet<&Address>) -> String {
     let path = path(workspace);
-    let others = addresses
-        .iter()
-        .filter_map(|it| match workspace_of(it) {
-            Some(it) => (it != workspace).then(|| self::path(it)),
-            None => Some(vec![it.to_string()]),
-        })
-        .chain([vec![YOU.to_owned()]]);
+    let others = addresses.iter().filter_map(|it| match workspace_of(it) {
+        Some(it) => (it != workspace).then(|| self::path(it)),
+        None => Some(vec![it.to_string()]),
+    });
     let others: Vec<_> = others.collect();
     let ends = (0..path.len()).rev().map(|from| &path[from..]);
     let mut free = ends.filter(|end| !others.iter().any(|it| it.ends_with(end)));

@@ -44,22 +44,7 @@ impl MailState {
     /// What `command` does with a reply, or none when it is about something else.
     pub(crate) fn answers(&mut self, command: &MailCommand) -> Option<Vec<MailEvent>> {
         let events = match command {
-            MailCommand::Reply(to) => {
-                let message = match to {
-                    ReplyTo::TheNext => self.next_to_reply_to(),
-                    ReplyTo::This(message) => {
-                        let is_for = self.message(message).and_then(|it| self.is_for(it));
-                        is_for.map(|it| it.id.clone())
-                    }
-                };
-                let events = self.is_at(message, Keys::Field);
-                // I see what I write to, and can send it then.
-                let writes_to = self.writes_to().cloned();
-                if let Some(message) = writes_to.filter(|it| !self.is_on_the_screen(it)) {
-                    self.brings_in_sight(message);
-                }
-                events
-            }
+            MailCommand::Reply(to) => self.goes_to(to),
             MailCommand::ChooseOption { number } => match self.asks_with_option(*number) {
                 Some(message) if self.is_on_the_screen(&message) => {
                     self.chooses(Some(message), *number)
@@ -82,19 +67,9 @@ impl MailState {
             }
             MailCommand::Send => {
                 let message = self.answering.as_ref().map(|it| it.message.clone());
-                match message.filter(|it| self.has_something_for(it)) {
-                    Some(message) if self.is_on_the_screen(&message) => self.sends(message),
-                    Some(message) => {
-                        self.brings_in_sight(message);
-                        Vec::new()
-                    }
-                    None => Vec::new(),
-                }
+                self.sends_what_i_see(message)
             }
-            MailCommand::SendTo { message } if self.has_something_for(message) => {
-                self.sends(message.clone())
-            }
-            MailCommand::SendTo { .. } => Vec::new(),
+            MailCommand::SendTo { message } => self.sends_what_i_see(Some(message.clone())),
             MailCommand::CopyReply { message } => {
                 let draft = self.drafts.of(message);
                 let copied = draft.map(|it| MailEvent::Copied { text: it.body() });
@@ -113,6 +88,38 @@ impl MailState {
             _ => return None,
         };
         Some(events)
+    }
+
+    /// Puts the keys in the field for the message that `to` names. That message comes in sight, so I see what I write to and
+    /// can send it then.
+    fn goes_to(&mut self, to: &ReplyTo) -> Vec<MailEvent> {
+        let message = match to {
+            ReplyTo::TheNext => self.next_to_reply_to(),
+            ReplyTo::This(id) => self.message(id).map(|it| self.is_for(it).id.clone()),
+        };
+        let Some(message) = message else {
+            return Vec::new();
+        };
+        let is_closed = self.is_closed(&message);
+        let events = self.is_at(Some(message.clone()), Keys::Field);
+        // What became of my answer stands at the question, and not at the message that says that its asker went on.
+        let is_elsewhere = matches!(to, ReplyTo::This(id) if *id != message);
+        if (!is_closed || is_elsewhere) && !self.is_on_the_screen(&message) {
+            self.brings_in_sight(message);
+        }
+        events
+    }
+
+    /// Sends what I have for `message`, unless that is not on the screen: then it comes there, and nothing is sent.
+    fn sends_what_i_see(&mut self, message: Option<MessageId>) -> Vec<MailEvent> {
+        match message.filter(|it| self.has_something_for(it)) {
+            Some(message) if self.is_on_the_screen(&message) => self.sends(message),
+            Some(message) => {
+                self.brings_in_sight(message);
+                Vec::new()
+            }
+            None => Vec::new(),
+        }
     }
 
     /// The message whose field has the keys.
@@ -191,7 +198,7 @@ impl MailState {
         left.into_iter().chain([sends]).collect()
     }
 
-    /// Whether `message` is on the screen with all that I can choose and write under it.
+    /// Whether `message` is on the screen with all that I can choose from.
     fn is_on_the_screen(&self, message: &MessageId) -> bool {
         let reading = self.reading_in_sight();
         reading.is_some_and(|it| it.is_on_the_screen(message))
@@ -307,11 +314,11 @@ impl MailState {
     }
 
     /// What a reply that I write because of `message` is for: the question itself, when that says that its asker went on
-    /// without me, because a reply to that is a note and turns nothing round. None when I have something for it on its way.
-    fn is_for<'m>(&'m self, message: &'m Message) -> Option<&'m Message> {
+    /// without me, because a reply to that is a note and turns nothing round.
+    fn is_for<'m>(&'m self, message: &'m Message) -> &'m Message {
         let went_on = Some(message).filter(|it| it.kind == Kind::WentOn);
         let question = went_on.and_then(|it| self.message(it.in_reply_to.as_ref()?));
-        Some(question.unwrap_or(message)).filter(|it| !self.is_closed(&it.id))
+        question.unwrap_or(message)
     }
 
     /// What a reply to `message` is, or none when that is mine.
@@ -340,8 +347,8 @@ impl MailState {
         let newest = || {
             let me = &self.mine()?.me;
             let to_me = |it: &&Message| it.written_by != Writer::User && it.to == *me;
-            let mut messages = self.open_messages().rev().filter(to_me);
-            messages.find_map(|it| self.is_for(it))
+            let messages = self.open_messages().rev().filter(to_me);
+            messages.map(|it| self.is_for(it)).find(is_free)
         };
         let at = self.answering.as_ref().map(|it| it.message.clone());
         at.or_else(|| Some(asks.or_else(newest)?.id.clone()))
@@ -400,11 +407,7 @@ impl MailState {
             let is_shown = waits || has_a_draft || reply.is_at != ReplyAt::Elsewhere;
             is_shown.then_some(reply)
         });
-        // The field keeps the keys while its message is on its way again.
-        let is_away = |it: &&Answering| self.message(&it.message).is_none();
-        let of_none = self.answering.as_ref().filter(is_away);
-        let of_none = of_none.map(|it| self.reply_view(&it.message, &it.to, it.is));
-        of_messages.chain(of_none).collect()
+        of_messages.collect()
     }
 
     /// The one of `replies` that the field under the messages is for, or one that I did not begin.
@@ -412,7 +415,11 @@ impl MailState {
         let id = self.next_to_reply_to()?;
         let begun = replies.iter().find(|it| it.message == id).cloned();
         begun.or_else(|| {
-            let message = self.message(&id)?;
+            let Some(message) = self.message(&id) else {
+                // The field keeps the keys while its message is on its way again.
+                let at = self.answering.as_ref()?;
+                return Some(self.reply_view(&at.message, &at.to, at.is));
+            };
             let is = self.reply_is(message)?;
             Some(self.reply_view(&message.id, &message.from, is))
         })

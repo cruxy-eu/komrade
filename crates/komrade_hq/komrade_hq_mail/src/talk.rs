@@ -1,6 +1,8 @@
 //! The messages of a safehouse as a talk: which of them go on from the one before, what is said over the others, and what of
 //! a text is code.
 
+use std::collections::BTreeSet;
+
 use chrono::{FixedOffset, TimeDelta};
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::{Address, MessageId};
@@ -46,17 +48,18 @@ pub struct Talk<'a> {
     pub messages: &'a [KeptMessage],
     pub names: &'a Names,
     pub me: Option<&'a Address>,
-    /// Those that wait for me.
-    pub waits: &'a [MessageId],
+    /// Those that waited for me at some time since the safehouse was opened.
+    pub waited: &'a BTreeSet<MessageId>,
     pub now: Timestamp,
     pub zone: FixedOffset,
 }
 
 impl Talk<'_> {
-    /// How `message` is drawn, which is the one at `at`.
-    pub fn line(&self, at: usize, message: &Message) -> Line {
+    /// How the message at `at` is drawn, when it can be read.
+    pub fn line(&self, at: usize) -> Option<Line> {
+        let message = self.messages.get(at)?.message.as_ref()?;
         let day = |message: &Message| words::day(message.sent_at, self.now, self.zone);
-        let earlier = &self.messages[..at.min(self.messages.len())];
+        let earlier = &self.messages[..at];
         let mut readable = earlier.iter().rev().filter_map(|it| it.message.as_ref());
         let day_before = readable.next().map(day);
         let day = Some(day(message)).filter(|it| day_before.as_ref() != Some(it));
@@ -65,16 +68,16 @@ impl Talk<'_> {
         let goes_on = day.is_none()
             && stands == Stands::InTheTalk
             && before.is_some_and(|it| self.goes_on(it, message));
-        Line {
+        Some(Line {
             day,
             head: (!goes_on).then(|| self.head(before, message)),
             stands,
-        }
+        })
     }
 
     fn stands(&self, message: &Message) -> Stands {
         let asks_me = message.kind == Kind::Question && self.me == Some(&message.to);
-        match asks_me || self.waits.contains(&message.id) {
+        match asks_me || self.waited.contains(&message.id) {
             true => Stands::Apart,
             false => Stands::InTheTalk,
         }
@@ -121,14 +124,15 @@ pub fn title(message: &Message) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part<'t> {
     Text(&'t str),
-    /// The lines between two fences, whose breaks mean something.
+    /// The lines between two fences, whose breaks mean something. What stands on the line of the first one is with them,
+    /// unless it is the name of a language.
     Code(&'t str),
 }
 
 /// The parts of `text`, in their order. A block of code that nothing ends goes on to the end, as in a text that was cut.
 pub fn parts(text: &str) -> Vec<Part<'_>> {
     let mut parts = Vec::new();
-    let mut open: Option<Fence> = None;
+    let mut open: Option<Block> = None;
     let (mut from, mut at) = (0, 0);
     for line in text.split_inclusive('\n') {
         let (start, end) = (at, at + line.len());
@@ -136,14 +140,19 @@ pub fn parts(text: &str) -> Vec<Part<'_>> {
         let part = match open {
             None => match Fence::opened_by(line) {
                 Some(fence) => {
-                    open = Some(fence);
+                    let says = line
+                        .trim_start()
+                        .trim_start_matches(fence.sign)
+                        .trim_start();
+                    let says = end - says.len();
+                    open = Some(Block { fence, says, end });
                     Part::Text(&text[from..start])
                 }
                 None => continue,
             },
-            Some(fence) if fence.is_closed_by(line) => {
+            Some(block) if block.fence.is_closed_by(line) => {
                 open = None;
-                Part::Code(&text[from..start])
+                Part::Code(block.code(text, start))
             }
             Some(_) => continue,
         };
@@ -152,7 +161,7 @@ pub fn parts(text: &str) -> Vec<Part<'_>> {
     }
     parts.push(match open {
         None => Part::Text(&text[from..]),
-        Some(_) => Part::Code(&text[from..]),
+        Some(block) => Part::Code(block.code(text, text.len())),
     });
     // The break before a fence, and an empty line on either side of it, are the room that is drawn there.
     let parts = parts.into_iter().map(|part| match part {
@@ -163,6 +172,98 @@ pub fn parts(text: &str) -> Vec<Part<'_>> {
         Part::Text(text) | Part::Code(text) => !text.trim().is_empty(),
     };
     parts.filter(is_something).collect()
+}
+
+/// A block of code that a fence opened.
+#[derive(Debug, Clone, Copy)]
+struct Block {
+    fence: Fence,
+    /// Where what stands next to the fence begins, and where its line ends.
+    says: usize,
+    end: usize,
+}
+
+impl Block {
+    /// What of `text` it has when its last line ends at `to`. Nothing that somebody wrote is left out, but for the name of
+    /// a language over code.
+    fn code(self, text: &str, to: usize) -> &str {
+        let (says, code) = (&text[self.says..self.end], &text[self.end..to]);
+        match is_a_language(says.trim()) && !code.trim().is_empty() {
+            true => code,
+            false if says.trim().is_empty() => code,
+            false => &text[self.says..to],
+        }
+    }
+}
+
+/// The languages that agents write next to a fence. Any other word may be code, and is shown.
+const LANGUAGES: &[&str] = &[
+    "bash",
+    "c",
+    "c++",
+    "console",
+    "cpp",
+    "cs",
+    "csharp",
+    "css",
+    "csv",
+    "diff",
+    "dockerfile",
+    "fish",
+    "go",
+    "graphql",
+    "hcl",
+    "html",
+    "ini",
+    "java",
+    "javascript",
+    "js",
+    "json",
+    "json5",
+    "jsonc",
+    "jsonl",
+    "jsx",
+    "kotlin",
+    "log",
+    "lua",
+    "makefile",
+    "markdown",
+    "md",
+    "mermaid",
+    "nix",
+    "output",
+    "patch",
+    "php",
+    "plaintext",
+    "proto",
+    "protobuf",
+    "py",
+    "python",
+    "rb",
+    "rs",
+    "ruby",
+    "rust",
+    "scala",
+    "sh",
+    "shell",
+    "sql",
+    "swift",
+    "terraform",
+    "text",
+    "toml",
+    "ts",
+    "tsx",
+    "txt",
+    "typescript",
+    "xml",
+    "yaml",
+    "yml",
+    "zig",
+    "zsh",
+];
+
+fn is_a_language(word: &str) -> bool {
+    LANGUAGES.iter().any(|it| it.eq_ignore_ascii_case(word))
 }
 
 /// What begins and ends a block of code: three or more of a sign.
@@ -218,6 +319,11 @@ mod tests {
 
     /// How each of `messages` is drawn, when `dev` is me.
     fn lines(messages: &[KeptMessage]) -> Vec<Line> {
+        lines_when(messages, [])
+    }
+
+    /// The same when those at `waited` waited for me.
+    fn lines_when<const N: usize>(messages: &[KeptMessage], waited: [MessageId; N]) -> Vec<Line> {
         let me: Address = "dev".parse().unwrap();
         let read = || messages.iter().filter_map(|it| it.message.as_ref());
         let names = Names::new(read().flat_map(|it| [&it.from, &it.to]), Some(&me));
@@ -225,12 +331,12 @@ mod tests {
             messages,
             names: &names,
             me: Some(&me),
-            waits: &[],
+            waited: &waited.into(),
             now: fixtures::as_of() + TimeDelta::days(3),
             zone: FixedOffset::east_opt(0).unwrap(),
         };
-        let line = |(at, it): (usize, &KeptMessage)| Some(talk.line(at, it.message.as_ref()?));
-        messages.iter().enumerate().filter_map(line).collect()
+        let lines = (0..messages.len()).filter_map(|at| talk.line(at));
+        lines.collect()
     }
 
     fn have_a_head(messages: &[KeptMessage]) -> Vec<bool> {
@@ -335,6 +441,10 @@ mod tests {
         let stands: Vec<_> = lines(&messages).iter().map(|it| it.stands).collect();
         let (apart, among) = (Stands::Apart, Stands::InTheTalk);
         assert_eq!(stands, [among, apart, among]);
+
+        let escalation = [said(1, AGENT, "dev", Kind::Escalation, 0)];
+        let id = escalation[0].message.as_ref().unwrap().id.clone();
+        assert_eq!(lines_when(&escalation, [id])[0].stands, apart);
     }
 
     #[test]
@@ -349,6 +459,21 @@ mod tests {
         assert_eq!(parts(text), wanted);
         assert_eq!(parts("One\n\nTwo"), [Part::Text("One\n\nTwo")]);
         assert_eq!(parts(""), []);
+    }
+
+    /// I may be asked about it.
+    #[test]
+    fn what_stands_next_to_a_fence_is_shown_unless_it_is_the_language_of_some_code() {
+        assert_eq!(parts("```rust\na\n```"), [Part::Code("a")]);
+        assert_eq!(parts("``` JSON \na\n```"), [Part::Code("a")]);
+
+        let command = parts("```cargo test --all\n```");
+        assert_eq!(command, [Part::Code("cargo test --all")]);
+        let diff = parts("```diff --git a/x b/x\n+a\n```");
+        assert_eq!(diff, [Part::Code("diff --git a/x b/x\n+a")]);
+        assert_eq!(parts("```pwd\nls\n```"), [Part::Code("pwd\nls")]);
+        assert_eq!(parts("```rust\n```"), [Part::Code("rust")]);
+        assert_eq!(parts("```cargo build"), [Part::Code("cargo build")]);
     }
 
     #[test]

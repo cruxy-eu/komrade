@@ -57,7 +57,10 @@ pub const LET_GO: &str = "Let go of it";
 /// What is said over the field, before I send: what `reply` does, to the message of `name` that is about `title`.
 pub fn goes_to(reply: &ReplyView, name: &str, title: Option<&str>) -> String {
     let does = match reply.is {
-        ReplyIs::Answer => format!("Answers {name}"),
+        ReplyIs::Answer => match &reply.draft.option {
+            Some(option) => format!("Answers {name} with option {}", option.number),
+            None => format!("Answers {name}"),
+        },
         ReplyIs::MayAnswer => format!("May answer {name}, and close it"),
         ReplyIs::Reply | ReplyIs::After(_) => return format!("Reply to {name}"),
     };
@@ -75,7 +78,7 @@ pub fn answers(question: &str) -> String {
 /// What the field says while there is no message that it is for.
 pub const FOR_NOTHING: &str = "Click “Reply” at a message to write to it";
 
-/// What is over something that I wrote to a message and did not send.
+/// What is said under something that I wrote to a message and did not send.
 pub const NOT_SENT_YET: &str = "Not sent yet";
 
 /// What is said under the field of `reply`, before I send it, when there is more to say than what it does.

@@ -109,6 +109,7 @@ impl Messages {
             messages: Arc::clone(&open.messages),
             subject: open.subject.clone(),
             waits: open.waits.clone(),
+            waited: open.waited.clone(),
             over: open.over.clone(),
             replies: open.replies.clone(),
             field: open.field.as_ref().map(|it| it.message.clone()),
@@ -418,6 +419,7 @@ struct Drawing {
     /// That of the safehouse, which its head says.
     subject: MailText,
     waits: Vec<MessageId>,
+    waited: BTreeSet<MessageId>,
     over: Vec<(MessageId, Over)>,
     replies: Vec<ReplyView>,
     /// The message that the field is for.
@@ -444,19 +446,21 @@ impl Drawing {
                 .pt(px(if at == 0 { 14. } else { over }))
                 .when(is_last, |it| it.pb(px(14.)))
         };
-        let Some(message) = &kept.message else {
+        let unreadable = || {
             let says = self.unreadable(kept.position).max_w(px(READS_WELL));
-            return row(14.).child(says).into_any_element();
+            row(14.).child(says).into_any_element()
         };
         let talk = Talk {
             messages: &self.messages,
             names: &self.names,
             me: self.me.as_ref(),
-            waits: &self.waits,
+            waited: &self.waited,
             now: self.around.now,
             zone: self.around.zone,
         };
-        let line = talk.line(at, message);
+        let Some((message, line)) = kept.message.as_ref().zip(talk.line(at)) else {
+            return unreadable();
+        };
         let over = match line.head {
             Some(_) => 14.,
             None => 5.,

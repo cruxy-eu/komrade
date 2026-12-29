@@ -63,14 +63,12 @@ fn a_talk_of_the_fixtures_has_three_sides_a_group_and_a_block_of_code() {
         messages: &messages,
         names: &names,
         me: Some(&me),
-        waits: &[],
+        waited: &Default::default(),
         now: fixtures::as_of(),
         zone: chrono::FixedOffset::east_opt(0).unwrap(),
     };
-    let goes_on = read().enumerate().filter(|(at, message)| {
-        let line = talk.line(*at, message);
-        line.head.is_none()
-    });
+    let lines = (0..messages.len()).filter_map(|at| talk.line(at));
+    let goes_on = lines.filter(|it| it.head.is_none());
     assert_eq!(goes_on.count(), 2, "three in a row have one head");
     let has_code = |body: &str| {
         talk::parts(body)

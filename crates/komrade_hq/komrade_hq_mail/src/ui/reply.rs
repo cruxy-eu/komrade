@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::input::{Textarea, TextareaState};
 use komrade_hq_replies::Standing;
 use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::kbd;
+use komrade_hq_theme::bits::{kbd, once};
 use komrade_walkie_talkie_api::{Choice, Message};
 
 use super::Run;
@@ -16,15 +16,17 @@ use crate::state::MailCommand;
 use crate::view::{ReplyAt, ReplyIs, ReplyView};
 use crate::words;
 
-/// An element that is pressed, and leaves the keys where they are.
+/// An element that is pressed, and leaves the keys where they are. After the first click another message may be meant, so
+/// the second one of a double click does nothing.
 fn pressed(id: String, command: MailCommand, run: &Run) -> Stateful<Div> {
     let run = Run::clone(run);
+    let click = once(move |window, cx| run(command.clone(), window, cx));
     div()
         .id(SharedString::from(id))
         .on_mouse_down(MouseButton::Left, |_, window: &mut Window, _| {
             window.prevent_default();
         })
-        .on_click(move |_, window, cx| run(command.clone(), window, cx))
+        .on_click(click)
 }
 
 /// The options of `message`, each of which a click chooses while `reply` answers it.
@@ -85,8 +87,8 @@ pub(super) fn options(
         .children(options.zip(1..).map(option))
 }
 
-/// The field under the messages with its button, over it what it does, and under it what became of that. `reply` is what it
-/// is for, to the one at `name`, about `title`.
+/// The field under the messages with its button, over it what it does, and under it why it was not sent. `reply` is what it
+/// is for, to the one at `name`, about `title`, and never one that is on its way.
 pub(super) fn field(
     reply: Option<&ReplyView>,
     name: &str,
@@ -120,21 +122,17 @@ pub(super) fn field(
                     .child(words::invites(reply, name)),
                 false => div().text_color(theme.text_2).child(words.to_owned()),
             };
-            let box_of = match draft.is_closed() {
-                true => div().id(SharedString::from(format!("words:{id}"))),
-                false => pressed(format!("words:{id}"), command, run).cursor_text(),
-            };
+            let box_of = pressed(format!("words:{id}"), command, run).cursor_text();
             let says = box_of.px(px(10.)).py(px(6.)).child(says);
             edge(says.max_h(px(MOST_HEIGHT)).overflow_hidden(), theme)
         }
     };
-    let can_send = !draft.is_empty() && !draft.is_closed();
     let send = MailCommand::SendTo {
         message: id.clone(),
     };
-    let button = match can_send {
-        true => pressed(format!("send:{id}"), send, run).cursor_pointer(),
-        false => div()
+    let button = match draft.is_empty() {
+        false => pressed(format!("send:{id}"), send, run).cursor_pointer(),
+        true => div()
             .id(SharedString::from(format!("send:{id}")))
             .opacity(0.5),
     };
@@ -156,8 +154,7 @@ pub(super) fn field(
                 .border_color(gpui::white().opacity(0.35))
                 .text_color(gpui::white()),
         );
-    let is_open = !draft.is_closed();
-    let says_first = is_open.then(|| words::note(reply)).flatten();
+    let says_first = words::note(reply);
     div()
         .child(
             div()
@@ -179,8 +176,8 @@ pub(super) fn field(
         .children(became(reply, theme, run))
 }
 
-/// As high as the field with the most lines that it grows to.
-const MOST_HEIGHT: f32 = 172.;
+/// As high as the field with the most lines that it grows to: each of them, and the room over and under them.
+const MOST_HEIGHT: f32 = super::MOST_LINES as f32 * 20. + 12.;
 
 fn edge<E: Styled>(of: E, theme: &Theme) -> E {
     of.flex_1()
