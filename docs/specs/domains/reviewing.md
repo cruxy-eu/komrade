@@ -596,7 +596,7 @@ Decided:
 - Agents and orchestration act on komrade's reviews, not on a forge's.
 - Nine [stamps](#stamps) say the most frequent things with one key: Delete, Move, Bad, Overdone, Rename, Test, Why?, Prove it and Keep.
   They are gathered, and sent together.
-- A stamp is on exactly what I selected, also a single word.
+- A stamp is on exactly what I selected, also a single word, and otherwise on the line I clicked.
 - Reviews are kept durably, in the archive: SQLite for now, behind contracts that one context defines for all stores.
 - Looking at changes comes first, and review feedback after it.
 

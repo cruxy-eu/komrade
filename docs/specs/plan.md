@@ -1203,7 +1203,7 @@ Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
 What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a question with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
-Not there: an anchor, a draft, and anything about the mouse over the code while no button is down.
+Not there: an anchor, a draft, a line that is marked, and the right button on the code.
 
 It is built as these pull requests, in this order, and each leaves komrade working:
 
@@ -1213,11 +1213,11 @@ It is built as these pull requests, in this order, and each leaves komrade worki
    Also `ReviewStore`, in memory.
 3. **Kept and served**: the table and its migration in `komrade_archive_sqlite`, the operations, and the stamps in the live state of a change.
    Also seeded stamps in `komrade-dev`.
-4. **The letters**, in `komrade_hq_change`: a stamp on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
+4. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    A selection keeps what it does today.
 5. **The list and `⇧T`**: the button with the number, the list, sending, and the number on the card and in the tree.
-   From here on stamps can be used, on selected code.
-6. **The ring**: the right button, the line I point at, and its icons in `komrade_hq_theme`.
+   From here on stamps can be used, on a line and on selected code.
+6. **The ring**: the right button, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
 7. **An answer for each stamp**: [how an agent gives it](open-questions.md#how-an-agent-answers-a-stamp), what the skill says of it, the answer under the code, and resolving.
 8. **The rest of reviews**: replies, suggestions, `KeptDiff`, finishing with a verdict, `ChangeReviewed`, and outdated threads in the overview.
 9. **Voice, tried**: a small program that is not merged, and that finds out [what has to be known first](domains/hq.md#voice).

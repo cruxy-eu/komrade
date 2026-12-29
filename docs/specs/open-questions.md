@@ -157,7 +157,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 
 #### What is assumed of the stamps
 
-Tom chose on 2026-12-29 the [nine stamps](domains/reviewing.md#stamps) with their letters, the thin ring, when the letters count, and that a stamp is on exactly the selection.
+Tom chose on 2026-12-29 the [nine stamps](domains/reviewing.md#stamps) with their letters, the thin ring, and that a stamp is on exactly the selection, or otherwise on the line I clicked.
 These parts of it he did not decide.
 komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
 
@@ -168,9 +168,11 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | Delete resolves itself once its code is gone, and Keep with the stamps it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
 | A stamp on a name goes along to the new name. When its place is not clear, it is outdated and goes to no other word. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
 | The stamps go to the workspace, as one question. | [Sending stamps](domains/reviewing.md#sending-stamps) |
-| The selection stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
+| A click on a line is enough for the letters to be the stamps', without the ring. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| How the marked line looks and what ends it. No key moves it, and a click on a stamp chooses that stamp. | [The marked line](domains/hq.md#the-marked-line) |
+| The selection or the mark stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | A stamp is on one file. The ring on the row of a hunk or the head of a file is about all of it. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
-| `⌫` works without the ring, on the stamp I point at, and `U` and `⌫` resolve one that was answered. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| `U` and `⌫` resolve a stamp that was answered. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The card and the tree say how many were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | A stamp that I name while I speak is proposed, and never set by itself. | [Voice](domains/hq.md#voice) |
@@ -191,6 +193,7 @@ A thread becomes a root of its own when agents start to talk in them.
 #### A key for the ring
 
 The right button opens [the ring](domains/hq.md#the-ring) for now, and Tom thinks about a key for it.
+Until then a line without a selection needs the mouse.
 
 #### Which language I speak
 
