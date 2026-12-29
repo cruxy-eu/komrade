@@ -1260,6 +1260,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    A log goes when its change has been gone for as long as marks are kept, also when the change has no marks.
    This is built.
 4. **Served**: the operations, `end-sending` also for a message that was sent and is damaged, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
+   This is built, for me alone.
+   How long a message may be is written where the mail has it, and the daemon hands it to review.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it, where it goes to the nearest ones today.
    `⌘Z` needs step 20, and joins when that is there.
@@ -1267,7 +1269,9 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 6. **The list and `⇧T`**: the button with the number, the list, sending, resolving and opening again, and the number in the tree.
    From here on stamps can be used, on a line and on selected code.
    Until 8 the text asks for no command: the agent does the stamps and replies once, and I resolve them.
+   `⇧T` follows each change before it takes its stamps: review holds the files of a change that somebody follows, and takes nothing without them.
    What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
+   After a restart the app learns that something is on its way from the answer of `take-comments-to-send`, and uses the address in that answer.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
    The command takes the number of a comment, and `resolve-thread` names a thread, so the daemon or the CLI looks up which.

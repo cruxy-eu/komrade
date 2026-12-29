@@ -8,17 +8,17 @@ use std::time::Duration;
 use exn::OptionExt;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    Closing, FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SubjectPublisher,
+    Closing, FeatureServer, MayFollow, MeIs, Publisher, Reply, SnapshotError, SubjectPublisher,
     SubjectServer, SubjectSnapshotError,
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
-    FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost, ForgeSwitch,
-    FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError, MergedAt,
-    MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
+    DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost,
+    ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError,
+    MergedAt, MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
     ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores,
-    SinceMark, SourceId, Ticket, TitleWords, TitlesKnown,
+    SinceMark, SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -28,6 +28,7 @@ use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ReviewContext;
+use crate::drafts::{self, Answer as DraftReply, Operation as Draft};
 use crate::wire;
 
 /// Review inside a daemon: the handle of the task that owns it.
@@ -64,6 +65,8 @@ enum Message {
     /// The code of each repository that has one now, for the inbox.
     Codes(BTreeMap<Repository, RepositoryCode>),
     Request(Request, oneshot::Sender<Reply>),
+    /// What I do with my draft on a change.
+    Draft(ChangeId, DraftRequest, oneshot::Sender<Reply>),
     /// Whether review is kept current with nobody following it.
     Upkeep(Upkeep),
     /// Bring every forge up to date now, for nobody who follows review.
@@ -166,14 +169,21 @@ impl ReviewServer {
     ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
-    pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
+    ///
+    /// A message to an agent has `longest_message` bytes at most: as many as the mail takes, which the daemon knows.
+    pub fn start<C: ReviewContext>(
+        context: C,
+        run: RunId,
+        longest_message: usize,
+    ) -> (Self, ReviewEvents) {
         let config = ReviewConfig::new(
             context
                 .forges()
                 .iter()
                 .map(|(host, forge)| (host.clone(), forge.title.clone())),
         )
-        .keeping_marks_for(context.keep_marks());
+        .keeping_marks_for(context.keep_marks())
+        .with_messages_up_to(longest_message);
         let review = Review::new(config);
         let shown = InboxProjection::new(
             context
@@ -219,6 +229,7 @@ impl ReviewServer {
             live: Arc::clone(&live),
             emitted,
             pending: BTreeMap::new(),
+            drafts_pending: BTreeMap::new(),
             merged_at_pending: BTreeMap::new(),
             look_ups_pending: BTreeMap::new(),
             titles_pending: BTreeMap::new(),
@@ -349,6 +360,23 @@ impl ReviewServer {
         let _ = self.messages.send(message);
     }
 
+    /// Has review do something with what I write, which is mine alone.
+    async fn draft(&self, actor: &Actor, operation: Draft) -> Reply {
+        match actor {
+            Actor::Me => {}
+            Actor::Session { .. } => {
+                return DraftReply::reply(Err(api::DraftError::NotYours));
+            }
+        }
+        let (change, request) = match drafts::asked(operation) {
+            Ok(asked) => asked,
+            Err(error) => return DraftReply::reply(Err(error)),
+        };
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::Draft(change, request, answer));
+        answered.await.unwrap_or_else(|_| Reply::unavailable())
+    }
+
     /// Asks the task, and waits for its answer.
     async fn ask(&self, request: Request) -> Reply {
         let (answer, answered) = oneshot::channel();
@@ -406,8 +434,33 @@ impl SubjectServer for ReviewInboxes {
 impl FeatureServer for ReviewServer {
     type Feature = api::Review;
 
-    async fn carry_out(&self, _: Actor, operation: ReviewOperation) -> Reply {
+    /// What I write goes to an agent as mine, so none may write it.
+    fn me_is(&self) -> MeIs {
+        MeIs::NoAgent
+    }
+
+    async fn carry_out(&self, actor: Actor, operation: ReviewOperation) -> Reply {
         match operation {
+            ReviewOperation::AddComment(add) => self.draft(&actor, Draft::Add(add)).await,
+            ReviewOperation::ChangeComment(change) => {
+                self.draft(&actor, Draft::Change(change)).await
+            }
+            ReviewOperation::DeleteComment(delete) => {
+                self.draft(&actor, Draft::Delete(delete)).await
+            }
+            ReviewOperation::RestoreComment(restore) => {
+                self.draft(&actor, Draft::Restore(restore)).await
+            }
+            ReviewOperation::ResolveThread(resolve) => {
+                self.draft(&actor, Draft::Resolve(resolve)).await
+            }
+            ReviewOperation::ReopenThread(reopen) => {
+                self.draft(&actor, Draft::Reopen(reopen)).await
+            }
+            ReviewOperation::TakeCommentsToSend(take) => {
+                self.draft(&actor, Draft::Take(take)).await
+            }
+            ReviewOperation::EndSending(end) => self.draft(&actor, Draft::End(end)).await,
             ReviewOperation::Refresh(Refresh { repository }) => {
                 self.ask(Request::Refresh { repository }).await
             }
@@ -516,6 +569,8 @@ struct Task<C> {
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
     pending: BTreeMap<Ticket, oneshot::Sender<Reply>>,
+    /// Who waits to hear what became of my draft on a change.
+    drafts_pending: BTreeMap<Ticket, (ChangeId, oneshot::Sender<Reply>)>,
     /// Who waits to hear whether a commit was merged.
     merged_at_pending: BTreeMap<Ticket, oneshot::Sender<MergedAt>>,
     /// Who waits to hear what has a number.
@@ -595,6 +650,15 @@ impl<C: ReviewContext> Task<C> {
                     let id = self.next_ticket();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
+                }
+                Message::Draft(change, request, answer) => {
+                    let id = self.next_ticket();
+                    self.drafts_pending.insert(id, (change.clone(), answer));
+                    Input::DraftAsked {
+                        id,
+                        change,
+                        request,
+                    }
                 }
                 Message::Upkeep(upkeep) => {
                     self.upkeep = upkeep;
@@ -1045,8 +1109,20 @@ impl<C: ReviewContext> Task<C> {
                     );
                 });
             }
-            // No operation does anything with a draft yet, so nobody waits for it.
-            Output::AnswerDraft { .. } => {}
+            Output::AnswerDraft { id, answer } => {
+                if let Some((change, pending)) = self.drafts_pending.remove(&id) {
+                    let changes = self.review.changes();
+                    let log = changes.review_log(&change).map(|(log, _)| log);
+                    let stands = |thread: &Thread| match log {
+                        Some(log) => log.stands(thread),
+                        // It went with its change just now.
+                        None => Stands::NotSent,
+                    };
+                    let answer = drafts::answer(answer, stands);
+                    // A client that went away takes no answer.
+                    let _ = pending.send(DraftReply::reply(answer));
+                }
+            }
             Output::PublishChange {
                 change,
                 unread,

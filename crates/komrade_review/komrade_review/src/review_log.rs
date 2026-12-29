@@ -94,10 +94,11 @@ pub struct Sending {
     pub comments: BTreeSet<CommentId>,
 }
 
-/// How the last sending of a log ended: which comments it was about.
+/// The last sending of a log that ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub request: RequestId,
+    /// Those of its comments that still say what they said in it.
     pub comments: BTreeSet<CommentId>,
 }
 
@@ -312,6 +313,8 @@ pub struct Changed {
 pub enum CommentError {
     #[error("there is no comment {} on this change", comment.0)]
     NoSuchComment { comment: CommentId },
+    #[error("there is no thread {} on this change", thread.0)]
+    NoSuchThread { thread: ThreadId },
     #[error("comment {} is on its way to an agent, so it does not change now", comment.0)]
     OnItsWay { comment: CommentId },
     #[error("comment {} was sent, so it does not change any more", comment.0)]
@@ -349,9 +352,12 @@ pub enum TakeError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("nothing of this change is on its way with the request `{request}`")]
-pub struct NoSuchRequest {
-    pub request: RequestId,
+pub enum EndError {
+    #[error("nothing of this change is on its way with the request `{request}`")]
+    NoSuchRequest { request: RequestId },
+    /// Somebody else ended it, and it cannot count as this one says.
+    #[error("somebody said already that the request `{request}` ended in another way")]
+    EndedOtherwise { request: RequestId },
 }
 
 /// What comments are sent about, and to whom.
@@ -491,6 +497,7 @@ impl ReviewLog {
                 },
                 ..before.clone()
             };
+            self.says_now(before, &thread);
             self.threads.insert(thread.id, thread.clone());
             return Changed {
                 thread,
@@ -523,6 +530,7 @@ impl ReviewLog {
         };
         let mut thread = before.clone();
         thread.comment.says = says;
+        self.says_now(&before, &thread);
         self.threads.insert(thread.id, thread.clone());
         Ok(Changed {
             thread,
@@ -575,19 +583,21 @@ impl ReviewLog {
     /// A session knows the number from the message, so one that it resolves arrived, also while it is on its way.
     pub fn resolve(
         &mut self,
-        comment: CommentId,
+        thread: ThreadId,
         by: ResolvedBy,
         now: Timestamp,
     ) -> Result<Thread, CommentError> {
-        let thread = self.thread_of(comment);
-        let thread = thread.ok_or(CommentError::NoSuchComment { comment })?.id;
-        let stands = self.threads.get(&thread).map(|it| self.stands(it));
-        match (stands, &by) {
-            (Some(Stands::NotSent) | None, _) => return Err(CommentError::NotSent { comment }),
-            (Some(Stands::OnItsWay), ResolvedBy::Me | ResolvedBy::Itself) => {
+        let unknown = CommentError::NoSuchThread { thread };
+        let Some(held) = self.threads.get(&thread) else {
+            return Err(unknown);
+        };
+        let comment = held.comment.id;
+        match (self.stands(held), &by) {
+            (Stands::NotSent, _) => return Err(CommentError::NotSent { comment }),
+            (Stands::OnItsWay, ResolvedBy::Me | ResolvedBy::Itself) => {
                 return Err(CommentError::OnItsWay { comment });
             }
-            (Some(Stands::OnItsWay), ResolvedBy::Session(_)) => {
+            (Stands::OnItsWay, ResolvedBy::Session(_)) => {
                 if let Some(sending) = &mut self.sending {
                     sending.comments.remove(&comment);
                     let request = sending.request.clone();
@@ -595,23 +605,23 @@ impl ReviewLog {
                 }
                 self.mark_resolved(thread, by, now);
             }
-            (Some(Stands::Sent), _) => self.mark_resolved(thread, by, now),
-            (Some(Stands::Resolved), _) => {}
+            (Stands::Sent, _) => self.mark_resolved(thread, by, now),
+            (Stands::Resolved, _) => {}
         }
         self.resolve_keeps(now);
-        let thread = self.threads.get(&thread).cloned();
-        thread.ok_or(CommentError::NoSuchComment { comment })
+        self.threads.get(&thread).cloned().ok_or(unknown)
     }
 
     /// Asks again for what a resolved comment asked for: a new one on the same place, which was not sent.
     pub fn ask_again(
         &mut self,
-        comment: CommentId,
+        thread: ThreadId,
         places: &mut Places,
         now: Timestamp,
     ) -> Result<Changed, CommentError> {
-        let old = self.thread_of(comment);
-        let old = old.ok_or(CommentError::NoSuchComment { comment })?.clone();
+        let old = self.threads.get(&thread);
+        let old = old.ok_or(CommentError::NoSuchThread { thread })?.clone();
+        let comment = old.comment.id;
         if old.resolved.is_none() {
             return Err(CommentError::NotResolved { comment });
         }
@@ -682,13 +692,16 @@ impl ReviewLog {
     }
 
     /// The sending of `request` ended. Returns its threads as they stand now, and the same when it is asked again.
+    ///
+    /// Two windows can send the same, and one may learn that it was refused before the other one sends it. What was sent
+    /// once was sent, whoever says so first, and does not go again.
     pub fn end_sending(
         &mut self,
         request: &RequestId,
         how: SendingEnded,
         places: &mut Places,
         now: Timestamp,
-    ) -> Result<Vec<Thread>, NoSuchRequest> {
+    ) -> Result<Vec<Thread>, EndError> {
         if let Some(sending) = self.sending.take_if(|it| it.request == *request) {
             for comment in &sending.comments {
                 match &how {
@@ -703,9 +716,11 @@ impl ReviewLog {
                 comments: sending.comments,
             });
             self.settle(places, now);
+        } else {
+            self.ended_again(request, how, places, now)?;
         }
         let ended = self.ended.as_ref().filter(|it| it.request == *request);
-        let ended = ended.ok_or_else(|| NoSuchRequest {
+        let ended = ended.ok_or_else(|| EndError::NoSuchRequest {
             request: request.clone(),
         })?;
         let threads = self.threads.values();
@@ -713,6 +728,43 @@ impl ReviewLog {
             .filter(|it| ended.comments.contains(&it.comment.id))
             .cloned()
             .collect())
+    }
+
+    /// Somebody says how `request` ended, which is not on its way any more.
+    fn ended_again(
+        &mut self,
+        request: &RequestId,
+        how: SendingEnded,
+        places: &mut Places,
+        now: Timestamp,
+    ) -> Result<(), EndError> {
+        let ended = self.ended.as_ref().filter(|it| it.request == *request);
+        let ended = ended.ok_or_else(|| EndError::NoSuchRequest {
+            request: request.clone(),
+        })?;
+        let of_it = |it: &&Thread| ended.comments.contains(&it.comment.id);
+        let was_sent = self.threads.values().any(|it| {
+            let sent = it.comment.sent.as_ref();
+            sent.is_some_and(|sent| sent.request == *request)
+        });
+        let not_sent = self.threads.values().filter(of_it);
+        let not_sent = not_sent.filter(|it| self.stands(it) == Stands::NotSent);
+        let not_sent: Vec<CommentId> = not_sent.map(|it| it.comment.id).collect();
+        let otherwise = || EndError::EndedOtherwise {
+            request: request.clone(),
+        };
+        match how {
+            SendingEnded::Refused if was_sent => Err(otherwise()),
+            SendingEnded::Refused => Ok(()),
+            SendingEnded::Sent { .. } if !was_sent && not_sent.is_empty() => Err(otherwise()),
+            SendingEnded::Sent { message } => {
+                for comment in not_sent {
+                    self.mark_sent(comment, request.clone(), message.clone());
+                }
+                self.settle(places, now);
+                Ok(())
+            }
+        }
     }
 
     /// The files moved on, and `places` says where the threads are now: resolves those with nothing left to do. One that
@@ -819,6 +871,15 @@ impl ReviewLog {
         };
         self.threads.insert(thread.id, thread.clone());
         thread
+    }
+
+    /// A comment that was not sent is about to say something else: what the last sending had of it is not what it says.
+    fn says_now(&mut self, before: &Thread, now: &Thread) {
+        if let Some(ended) = &mut self.ended
+            && before.comment.says != now.comment.says
+        {
+            ended.comments.remove(&before.comment.id);
+        }
     }
 
     fn take_out(&mut self, thread: ThreadId, places: &mut Places) {
