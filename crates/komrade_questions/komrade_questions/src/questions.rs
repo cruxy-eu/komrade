@@ -407,6 +407,8 @@ enum Mail {
     No,
     /// It does once nobody took it for long enough since then, by [`Now::awake`].
     Since(Duration),
+    /// It does once it is kept: its agent is gone, and with it the command that would take the answer.
+    AtOnce,
     /// Whoever waits meanwhile is told nothing, so the answer comes once.
     OnItsWay,
     /// It was not sent, or that is not known, and is tried again once nobody took the answer for long enough since then.
@@ -914,11 +916,9 @@ impl Questions {
             return Waited::Answered(sent.given.clone());
         }
         match self.over.by_id.get(id) {
-            Some(over) if is_it(&over.question) => match (&over.how, &over.sent) {
-                // Nothing else says it to them again. A dialog has it already.
-                (How::Answered, Some(sent))
-                    if over.question.asker.standing == Standing::WorksOn =>
-                {
+            Some(over) if is_it(&over.question) => match &over.sent {
+                // Nothing else says it to them again, also when their agent before this one is gone. A dialog has it already.
+                Some(sent) if over.question.asker.standing == Standing::WorksOn => {
                     Waited::Answered(sent.given.clone())
                 }
                 _ => Waited::Over,
@@ -1048,7 +1048,7 @@ impl Questions {
         };
         let hand_over = match held.mail {
             Mail::OnItsWay | Mail::MayHaveArrived(_) => HandOver::Done,
-            Mail::No | Mail::Since(_) | Mail::NoMailbox => held.hand_over,
+            Mail::No | Mail::Since(_) | Mail::AtOnce | Mail::NoMailbox => held.hand_over,
         };
         let open = &mut held.open;
         match (&open.sent, hand_over, open.answered) {
@@ -1084,11 +1084,28 @@ impl Questions {
     }
 
     fn looked(&mut self, id: &QuestionId, asker: StillAsks, now: Now, out: &mut Vec<Output>) {
-        let of_it = self.held.iter().find(|it| it.open.question.id == *id);
-        // What came of the mail says how it ended.
-        if of_it.is_some_and(|it| it.mail == Mail::OnItsWay) {
-            return;
+        let of_it = self.held.iter_mut().find(|it| it.open.question.id == *id);
+        if let Some(held) = of_it {
+            match (held.mail, asker) {
+                // What came of the mail says how it ended.
+                (Mail::OnItsWay, _) => return,
+                // I answered, so its session is told, whoever runs in it next.
+                (Mail::Since(_), StillAsks::Gone) => {
+                    held.mail = Mail::AtOnce;
+                    return;
+                }
+                (Mail::AtOnce | Mail::MayHaveArrived(_), StillAsks::Gone) => return,
+                (
+                    Mail::No
+                    | Mail::NoMailbox
+                    | Mail::Since(_)
+                    | Mail::AtOnce
+                    | Mail::MayHaveArrived(_),
+                    _,
+                ) => {}
+            }
         }
+        let of_it = self.held.iter().find(|it| it.open.question.id == *id);
         let standing = of_it.map(|it| it.open.question.asker.standing);
         let how = match asker {
             StillAsks::Asks | StillAsks::NotKnown => return,
@@ -1212,6 +1229,7 @@ impl Held {
     fn is_mailed_at(&self, after: Duration) -> Option<Duration> {
         match self.mail {
             Mail::Since(since) | Mail::MayHaveArrived(since) => since.checked_add(after),
+            Mail::AtOnce => Some(Duration::ZERO),
             Mail::No | Mail::OnItsWay | Mail::NoMailbox => None,
         }
     }
@@ -1719,6 +1737,42 @@ mod tests {
         }
         let out = questions.handle(looked(StillAsks::Gone), at(6));
         assert_eq!(how(&out), Some(&How::AskerGone));
+    }
+
+    #[test]
+    fn an_answer_that_nobody_has_goes_out_as_mail_at_once_when_its_agent_is_gone() {
+        let mut questions = answered_one_that_works_on();
+        let out = questions.handle(looked(StillAsks::Gone), at(2));
+        assert_eq!((how(&out), questions.open().count()), (None, 1));
+        assert!(out.contains(&Output::WakeIn(Duration::ZERO)), "{out:?}");
+        let out = questions.handle(Input::TimePassed, at(2));
+        assert!(letter(&out).is_some());
+        let out = questions.handle(mailed(Mailed::Sent), at(3));
+        assert_eq!(how(&out), Some(&How::Answered));
+    }
+
+    #[test]
+    fn an_answer_that_its_session_cannot_be_mailed_is_given_to_who_asks_for_it_after_its_agent_is_gone()
+     {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(looked(StillAsks::Gone), at(2));
+        questions.handle(Input::TimePassed, at(2));
+        questions.handle(mailed(Mailed::NoMailbox), at(3));
+        let out = questions.handle(looked(StillAsks::Gone), at(4));
+        assert_eq!(how(&out), Some(&How::AskerGone));
+        let out = questions.handle(wait(), at(5));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
+    }
+
+    #[test]
+    fn mail_that_may_have_arrived_is_tried_again_in_its_time_when_its_agent_is_gone() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(Input::TimePassed, at(46));
+        questions.handle(mailed(Mailed::NotNow), at(47));
+        let out = questions.handle(looked(StillAsks::Gone), at(48));
+        assert_eq!((how(&out), questions.open().count()), (None, 1));
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(49))), None);
+        assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
     }
 
     #[test]
