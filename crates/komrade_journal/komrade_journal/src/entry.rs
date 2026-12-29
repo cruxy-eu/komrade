@@ -121,6 +121,8 @@ pub enum Kind {
     SessionStatusChanged {
         from: AgentStatus,
         to: AgentStatus,
+        /// When, as the agent said it. The daemon may hear of it later.
+        at: Timestamp,
     },
     MessageSent {
         to: Address,

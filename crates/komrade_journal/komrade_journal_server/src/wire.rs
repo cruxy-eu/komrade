@@ -91,9 +91,10 @@ fn kind(kind: &core::Kind) -> api::Kind {
         core::Kind::WorkspaceWithdrawn => api::Kind::WorkspaceWithdrawn,
         core::Kind::SessionStarted => api::Kind::SessionStarted,
         core::Kind::SessionEnded => api::Kind::SessionEnded,
-        core::Kind::SessionStatusChanged { from, to } => api::Kind::SessionStatusChanged {
+        core::Kind::SessionStatusChanged { from, to, at } => api::Kind::SessionStatusChanged {
             from: agent_status(*from),
             to: agent_status(*to),
+            at: *at,
         },
         core::Kind::MessageSent { to, of } => api::Kind::MessageSent {
             to: to.clone(),
@@ -270,22 +271,26 @@ mod tests {
                     to: core::AgentStatus::Blocked {
                         on: Some(core::WaitsFor::Login),
                     },
+                    at: noon(),
                 },
                 api::Kind::SessionStatusChanged {
                     from: api::AgentStatus::Working,
                     to: api::AgentStatus::Blocked {
                         on: Some(api::WaitsFor::Login),
                     },
+                    at: noon(),
                 },
             ),
             (
                 core::Kind::SessionStatusChanged {
                     from: core::AgentStatus::Idle,
                     to: core::AgentStatus::NoStatus,
+                    at: noon(),
                 },
                 api::Kind::SessionStatusChanged {
                     from: api::AgentStatus::Idle,
                     to: api::AgentStatus::NoStatus,
+                    at: noon(),
                 },
             ),
         ] {

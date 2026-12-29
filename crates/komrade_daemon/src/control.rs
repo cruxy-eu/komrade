@@ -2129,7 +2129,8 @@ pub(crate) mod tests {
             loop {
                 let entries = journal.tail().await.unwrap().entries;
                 let of_agents = entries.into_iter().filter_map(|entry| match entry.kind {
-                    journal_wire::Kind::SessionStatusChanged { from, to } => {
+                    journal_wire::Kind::SessionStatusChanged { from, to, at } => {
+                        assert_eq!(at, nine());
                         assert!(matches!(
                             entry.subject,
                             Some(journal_wire::Subject::Session { ref id, .. })

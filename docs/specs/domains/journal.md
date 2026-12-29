@@ -17,7 +17,7 @@ An entry is one fact, in komrade's words.
 |---|---|---|
 | Number | Its place in the journal of its machine, given by that journal. One more than the entry before it. | `4813` |
 | Machine | The machine whose daemon kept it. With the number, it identifies the entry. | `minipc` |
-| When | The moment it happened, by the clock of that machine. | `2026-12-11T13:58:02Z` |
+| When | The moment its daemon heard of it, by the clock of that machine. A merge and what an agent became may be heard of later, so their kinds say when they happened. | `2026-12-11T13:58:02Z` |
 | Actor | Who did it. See [actor](#actor). | `claude@komrade/fix-inbox` |
 | Kind | What happened, from a closed set, with the fields of that kind. See [kinds](#kinds). | `message-sent` |
 | Subject | What it happened to, when it has one: a workspace, a session, a change, a task, a machine, a forge. | `komrade/fix-inbox` |
@@ -72,7 +72,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
 | `workspace-adopted`, `workspace-withdrawn`, `workspace-archived`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
 | `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
-| `session-status-changed` | fact | The session, the status it left, the status it took, and what it waits for when it is blocked | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
+| `session-status-changed` | fact | The session, the status it left, the status it took, what it waits for when it is blocked, and when, as the agent said it | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |
 | `task-ready` | fact | The task, its mission, its project and its factory | `komrade_orchestration`, at the hub |
@@ -95,6 +95,7 @@ Each kind has its own fields, and the feature that states it is the one that did
   The status is the one that [a card shows](sessions.md#status), so a helper that waits for me makes one, and one that is done does not.
   What an agent did before the daemon started is no entry, and neither is that I looked at what it finished.
   An agent that exits after it was done or failed stays so until I look, and has no entry for its exit.
+  When a helper asks me something and the agent itself then waits for a permission, before the daemon heard of either, the question has no entry, also when the card comes to it.
 - **The text of a message is never an entry.**
   `message-sent` says that a message went from whom to whom, of which type, in which safehouse.
   What it said is in [the Walkie Talkie](walkie-talkie.md).

@@ -358,11 +358,13 @@ fn what_the_agent_of_a_session_became_says_what_it_was() {
         let changed = Kind::SessionStatusChanged {
             from: AgentStatus::Working,
             to: status,
+            at: AT.parse().unwrap(),
         };
         let json = json!({
             "kind": "session-status-changed",
             "from": { "is": "working" },
             "to": json,
+            "at": AT,
         });
         kind_is_written_as(changed, json);
     }

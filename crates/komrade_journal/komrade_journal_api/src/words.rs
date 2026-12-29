@@ -101,20 +101,26 @@ where
         Kind::SessionStarted => format!("{it} started{}", no_address(subject)),
         Kind::SessionEnded => format!("{it} ended{}", no_address(subject)),
         // What it was before is in the JSON alone. The words are those of a card in HQ.
-        Kind::SessionStatusChanged { to, .. } => match to {
-            AgentStatus::NoStatus => format!("the agent of {it} is gone"),
-            AgentStatus::Idle => format!("{it} is idle"),
-            AgentStatus::Working => format!("{it} works"),
-            AgentStatus::Done => format!("{it} is done"),
-            AgentStatus::Failed => format!("{it} failed"),
-            AgentStatus::Blocked {
-                on: Some(WaitsFor::Question),
-            } => format!("{it} waits for you"),
-            AgentStatus::Blocked { .. } => format!("{it} is blocked"),
-            AgentStatus::Unknown => {
-                format!("{it} does something that this komrade does not know")
-            }
-        },
+        Kind::SessionStatusChanged { to, at, .. } => {
+            let became = match to {
+                AgentStatus::NoStatus => format!("the agent of {it} is gone"),
+                AgentStatus::Idle => format!("{it} is idle"),
+                AgentStatus::Working => format!("{it} works"),
+                AgentStatus::Done => format!("{it} is done"),
+                AgentStatus::Failed => format!("{it} failed"),
+                AgentStatus::Blocked {
+                    on: Some(WaitsFor::Question),
+                } => format!("{it} waits for you"),
+                AgentStatus::Blocked { .. } => format!("{it} is blocked"),
+                AgentStatus::Unknown => {
+                    format!("{it} does something that this komrade does not know")
+                }
+            };
+            format!(
+                "{became}, at {}",
+                at.with_timezone(zone).format("%Y-%m-%d %H:%M:%S")
+            )
+        }
         Kind::MessageSent { to, of } => {
             let kind = match of {
                 MessageKind::Note => "a note",
@@ -357,7 +363,8 @@ mod tests {
 
     fn agent_became(to: AgentStatus) -> Kind {
         let from = AgentStatus::Working;
-        Kind::SessionStatusChanged { from, to }
+        let at = at("13:59:12");
+        Kind::SessionStatusChanged { from, to, at }
     }
 
     fn at(time: &str) -> Timestamp {
@@ -699,34 +706,34 @@ mod tests {
                 agent_became(AgentStatus::Blocked {
                     on: Some(WaitsFor::Permission),
                 }),
-                "session claude@kp/0.19/radio is blocked",
+                "session claude@kp/0.19/radio is blocked, at 2026-12-28 13:59:12",
             ),
             (
                 started_in(),
                 agent_became(AgentStatus::Blocked {
                     on: Some(WaitsFor::Question),
                 }),
-                "session claude@kp/0.19/radio waits for you",
+                "session claude@kp/0.19/radio waits for you, at 2026-12-28 13:59:12",
             ),
             (
                 started_in(),
                 agent_became(AgentStatus::Done),
-                "session claude@kp/0.19/radio is done",
+                "session claude@kp/0.19/radio is done, at 2026-12-28 13:59:12",
             ),
             (
                 session(None),
                 agent_became(AgentStatus::Failed),
-                "session c3d4e5f6 failed",
+                "session c3d4e5f6 failed, at 2026-12-28 13:59:12",
             ),
             (
                 started_in(),
                 agent_became(AgentStatus::NoStatus),
-                "the agent of session claude@kp/0.19/radio is gone",
+                "the agent of session claude@kp/0.19/radio is gone, at 2026-12-28 13:59:12",
             ),
             (
                 started_in(),
                 agent_became(AgentStatus::Unknown),
-                "session claude@kp/0.19/radio does something that this komrade does not know",
+                "session claude@kp/0.19/radio does something that this komrade does not know, at 2026-12-28 13:59:12",
             ),
             (
                 in_safehouse(),
