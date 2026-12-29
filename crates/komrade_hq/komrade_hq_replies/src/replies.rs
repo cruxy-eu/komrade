@@ -303,6 +303,7 @@ impl Replies {
     /// Sends, keeps or drops each answer that is held, the one that I gave first before the others.
     fn settles_what_is_held(&mut self, now: Timestamp) -> Vec<RepliesEvent> {
         self.counts_at = None;
+        self.mailbox = self.mailbox.at(now);
         let drafts = self.drafts.0.iter();
         let held = drafts.filter_map(|(id, it)| Some((it.held.as_ref()?.leaves_at(), id.clone())));
         let mut held: Vec<_> = held.collect();

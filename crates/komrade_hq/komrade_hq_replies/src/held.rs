@@ -1,6 +1,7 @@
 //! An answer that I gave and that did not leave yet: until when it is held, and what becomes of it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::discriminant;
 
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
@@ -114,6 +115,18 @@ pub(crate) enum Mailbox {
     },
 }
 
+impl Mailbox {
+    /// As it is at `now`: once the clock was set back, nothing was heard later than that.
+    pub(crate) fn at(self, now: Timestamp) -> Self {
+        match self {
+            Self::Away => Self::Away,
+            Self::Live { heard_at } => Self::Live {
+                heard_at: heard_at.min(now),
+            },
+        }
+    }
+}
+
 /// What is known of the question of an answer that is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Held {
@@ -162,10 +175,11 @@ impl Held {
         if let Some(Became::WentOn { took: Some(took) }) = said {
             self.took = Some(took);
         }
-        // What was found out is of a moment: a question can wait again, as after an older archive, or not any more.
+        // That it waits is of a moment. How it ended may be told before my mailbox says that it left, and nobody says it
+        // twice.
         let does_wait = said == Some(Became::StillWaits);
         self.found
-            .take_if(|it| (*it == Became::StillWaits) != does_wait);
+            .take_if(|it| *it == Became::StillWaits && !does_wait);
         let Some(became) = said.or_else(|| self.found.clone()) else {
             return Fate::Stays(Holds::NotKnown);
         };
@@ -182,6 +196,8 @@ impl Held {
             }
             Became::StillWaits | Became::AnsweredByAnother => {}
         }
+        // The clock was set back.
+        self.leaves_at = self.leaves_at.min(now + LEAVES_AFTER);
         if now < self.leaves_at {
             return Fate::Stays(Holds::Until(self.leaves_at));
         }
@@ -189,7 +205,11 @@ impl Held {
             Mailbox::Away => Fate::Stays(Holds::MailIsAway),
             Mailbox::Live { heard_at } => {
                 let is_in_time = now <= self.leaves_at + LATE || heard_at >= self.leaves_at;
-                match is_in_time || self.found.is_some() {
+                // What was told may contradict what my mailbox says still.
+                let found = self.found.as_ref();
+                let is_confirmed =
+                    found.is_some_and(|it| discriminant(it) == discriminant(&became));
+                match is_in_time || is_confirmed {
                     true => Fate::Leaves,
                     false => Fate::Stays(Holds::NotKnown),
                 }

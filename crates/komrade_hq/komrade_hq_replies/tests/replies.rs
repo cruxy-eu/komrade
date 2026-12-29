@@ -677,3 +677,36 @@ fn an_older_answer_that_leaves_does_not_hide_a_newer_one() {
     let message = message(3);
     assert!(events.contains(&RepliesEvent::TookBack { message }));
 }
+
+/// The machine slept, and how the question ended is told before my mailbox says that it left.
+#[test]
+fn how_a_question_ended_counts_also_when_my_mailbox_says_later_that_it_left() {
+    let mut replies = held();
+    replies.handle(RepliesInput::TimePassed, at(3600));
+    let events = replies.handle(became(Became::AnsweredByMe), at(3601));
+    assert!(!has_a_reply(&events), "my mailbox says that it waits");
+    assert!(is_held(&replies, 1));
+
+    let events = replies.handle(waits(&[2]), at(3602));
+    assert_eq!(dropped(&events), Some(&Became::AnsweredByMe));
+}
+
+#[test]
+fn a_clock_that_is_set_back_holds_an_answer_no_longer_than_from_now() {
+    let mut replies = held();
+    let back = at(-3600);
+    replies.handle(RepliesInput::TimePassed, back);
+    let says = words::standing(&draft(&replies).standing, back);
+    assert_eq!(says.as_deref(), Some("Leaves in 8 s"));
+    assert!(has_a_reply(&passes(&mut replies, back + LEAVES_AFTER)));
+}
+
+/// What was heard before the clock was set back is no word of the daemon after the sleep.
+#[test]
+fn an_answer_waits_for_a_word_of_the_daemon_also_when_the_clock_was_set_back_before_the_sleep() {
+    let mut replies = held();
+    replies.handle(RepliesInput::TimePassed, at(-3600));
+    let events = replies.handle(RepliesInput::TimePassed, at(-1800));
+    assert!(!has_a_reply(&events));
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotKnown));
+}

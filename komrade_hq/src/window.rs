@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::{FixedOffset, Local, Offset, Utc};
+use chrono::{FixedOffset, Local, Offset, TimeDelta, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
@@ -200,6 +200,9 @@ const DIALOG_BELOW_THE_TOP: f32 = 0.09;
 
 /// What stays free under it at least.
 const DIALOG_ABOVE_THE_BOTTOM: Pixels = px(20.);
+
+/// How far the clock is behind a timer at least when it was set back.
+const SET_BACK: TimeDelta = TimeDelta::seconds(1);
 
 const MINUTE: Duration = Duration::from_mins(1);
 
@@ -544,9 +547,17 @@ impl HqWindow {
             let wait = (at - Utc::now()).to_std().unwrap_or_default();
             let task = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
-                // A window that is gone needs no input. The clock may be a little behind the timer.
+                // A window that is gone needs no input.
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.arrive(Input::TimePassed, Utc::now().max(at), window, cx);
+                    let mut now = Utc::now();
+                    if at - now < SET_BACK {
+                        // The clock may be a little behind the timer.
+                        now = now.max(at);
+                    } else {
+                        // It waits anew, also for the same moment.
+                        this.wakes = None;
+                    }
+                    this.arrive(Input::TimePassed, now, window, cx);
                 });
             });
             (at, task)
