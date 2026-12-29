@@ -66,6 +66,16 @@ fn a_picture_has_another_hash_with_other_content() {
 }
 
 #[test]
+fn a_text_that_lost_its_bytes_has_another_hash_with_other_content() {
+    // Both an `é` and an `è` that are no UTF-8 are read as the same sign.
+    let lost = SEEN.replace("good morning", "caf\u{fffd}");
+    let other_content = lost.replace("5d6e7f8", "9f8e7d6");
+
+    assert_eq!(PatchHash::of(&lost), PatchHash::of(&lost));
+    assert_ne!(PatchHash::of(&lost), PatchHash::of(&other_content));
+}
+
+#[test]
 fn a_hash_is_kept_as_its_digits_and_nothing_else_is_one() {
     let hash = PatchHash::of(SEEN);
 

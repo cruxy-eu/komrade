@@ -1,21 +1,39 @@
 //! Whether a changed line of a file stands where an earlier diff had it.
 //!
 //! A line that the change adds stands between two lines of the base that it leaves alone. When the base of both diffs is
-//! the same, their numbers say which these are. When it is another one, the lines that the hunks show around it do.
+//! the same, their numbers say which these are. When it is another one, the lines that the hunks show around it do, as long
+//! as none of them is another one on either side: one equal line stands in many places.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::matched::matched;
-use crate::patch::{FilePatch, HUNK, LineKind, LineRange};
+use crate::patch::{FilePatch, HUNK, LineKind, LineRange, has_lost_bytes};
 use crate::since::NewLines;
 
 /// The lines of one file in a diff, as the patch writes them: with their line ends, which a change can be about too.
 pub(crate) struct Written<'a> {
-    /// The name git gives to what the base has, when the patch says it.
-    blob: Option<&'a str>,
+    /// The names git gives to what the base has and to what the change made of it, when the patch says them.
+    blobs: Option<Blobs<'a>>,
     /// What the hunks show of the base: the lines around a change, and the ones that it removes.
     base: Vec<BaseLine<'a>>,
     added: Vec<AddedLine<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Blobs<'a> {
+    base: &'a str,
+    head: &'a str,
+}
+
+impl<'a> Blobs<'a> {
+    /// Those of the file of `patch`.
+    fn of(patch: &'a str) -> Option<Self> {
+        let mut header = patch.lines().take_while(|line| !line.starts_with(HUNK));
+        let (base, head) = header.find_map(|line| line.strip_prefix("index ")?.split_once(".."))?;
+        // The mode comes after them when it stays.
+        let head = head.split(' ').next()?;
+        Some(Self { base, head })
+    }
 }
 
 struct BaseLine<'a> {
@@ -52,7 +70,7 @@ impl<'a> Written<'a> {
     /// The lines of `file`, whose patch is `patch`.
     pub(crate) fn read(file: &FilePatch, patch: &'a str) -> Self {
         let mut written = Self {
-            blob: base_blob(patch),
+            blobs: Blobs::of(patch),
             base: Vec::new(),
             added: Vec::new(),
         };
@@ -91,13 +109,21 @@ impl<'a> Written<'a> {
 
     /// The lines that the change adds or removes, and did not when it was `then`.
     pub(crate) fn new_since(&self, then: &Self) -> NewLines {
-        let places = match self.blob.is_some() && self.blob == then.blob {
+        let (same_base, same_head) = match (self.blobs, then.blobs) {
+            (Some(now), Some(then)) => (now.base == then.base, now.head == then.head),
+            _ => (false, false),
+        };
+        // Two texts that lost their bytes look alike, and only the same file has the same ones.
+        let is_told = |text: &str, same_file: bool| same_file || !has_lost_bytes(text);
+        let places = match same_base {
             true => self.by_number(then),
             false => self.by_what_is_around(then),
         };
         let mut stretches: BTreeMap<usize, (Vec<&str>, Vec<&AddedLine<'_>>)> = BTreeMap::new();
         for (line, place) in then.added.iter().zip(places.then) {
-            if let Some(place) = place {
+            if let Some(place) = place
+                && is_told(line.text, same_head)
+            {
                 stretches.entry(place).or_default().0.push(line.text);
             }
         }
@@ -115,7 +141,10 @@ impl<'a> Written<'a> {
         }
         added.sort_unstable();
         let shown = self.base.iter().zip(places.removed);
-        let removed = shown.filter(|(line, was)| line.kind == LineKind::Removed && !was);
+        let removed = shown.filter(|(line, was)| {
+            let was = *was && is_told(line.text, same_base);
+            line.kind == LineKind::Removed && !was
+        });
         NewLines {
             added: runs(added.into_iter()),
             removed: runs(removed.map(|(line, _)| line.number)),
@@ -244,9 +273,9 @@ impl<'w, 'a> Around<'w, 'a> {
             let above = above.filter(in_hunk).map(|at| from_above[at]);
             let below = Some(below).filter(in_hunk).map(|at| from_below[at]);
             match (above, below) {
-                (Some(Side::TheSame), _) | (_, Some(Side::TheSame)) => true,
                 (Some(Side::Another), _) | (_, Some(Side::Another)) | (None, None) => false,
-                (Some(Side::WithoutWords), _) | (_, Some(Side::WithoutWords)) => true,
+                (Some(Side::TheSame | Side::WithoutWords), _)
+                | (_, Some(Side::TheSame | Side::WithoutWords)) => true,
             }
         };
         let added = self.written.added.iter().map(|line| {
@@ -273,13 +302,6 @@ impl<'w, 'a> Around<'w, 'a> {
 fn has_a_word(text: &str) -> bool {
     let line = text.lines().next().unwrap_or_default();
     line.chars().any(char::is_alphanumeric)
-}
-
-/// The name git gives to what the base has of the file of `patch`.
-fn base_blob(patch: &str) -> Option<&str> {
-    let mut header = patch.lines().take_while(|line| !line.starts_with(HUNK));
-    let (base, _) = header.find_map(|line| line.strip_prefix("index ")?.split_once(".."))?;
-    Some(base)
 }
 
 /// The text of each line in the hunks of `patch`, with its line end, and with what git writes below one that has none.

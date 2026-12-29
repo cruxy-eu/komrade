@@ -395,6 +395,11 @@ impl Hunk {
     }
 }
 
+/// Whether bytes of `text` were lost when it was read: it is no UTF-8, and each of them became the sign for that.
+pub(crate) fn has_lost_bytes(text: &str) -> bool {
+    text.contains(char::REPLACEMENT_CHARACTER)
+}
+
 /// `line` without the return that ends it in a file with the line ends of Windows: a line of a patch has none.
 pub(crate) fn without_return(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)

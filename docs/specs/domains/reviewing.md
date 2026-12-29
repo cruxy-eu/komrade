@@ -90,6 +90,7 @@ The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
 Where its lines are, the function that git finds around them and the names git gives to its content are no part of the hash of a text, so a file stays viewed on a newer base for as long as the lines around each change are the same.
 So does a file in which a change moved to another place that has the same lines around it.
+Of a text that is no UTF-8 those names are a part, as of a picture, because the bytes that the diff lost are in neither.
 Review says `FileViewed` when I set it, and `FileMarkedUnviewed` when I take it back.
 Setting it names the head that was on the screen and the commit it was compared with: when review holds something else by then, nobody viewed what that has, and it is refused.
 A mark of a file whose patch changed since stays until I set it again or take it back.
@@ -187,8 +188,10 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
   A line that is there twice now, and was there once, is new once.
   A line whose line end changed is new, and so is a last one that lost its newline.
 - **On the same base, the numbers of its lines say where something stands.**
-  On a newer one, the lines around it do, above or below, up to the first with a word in it: a brace is everywhere.
-  When they are other ones on both sides, the line is new, since one line too many is better than one that nobody is shown.
+  On a newer one, the lines around it do, above and below, up to the first with a word in it: a brace is everywhere.
+  When they are other ones on either side, the line is new, since one line too many is better than one that nobody is shown.
+- **A line that is no UTF-8 is there as before only in the same file.**
+  Its bytes are lost when the diff is read, so an `é` that became an `è` looks the same, and only the name git gives to the content says that it is not.
 - **A file is the one with the same path at my seen mark**, or the one that was made out of the same file of the base when the change gave it another name since.
 - **What has no lines can be new too.**
   A file is new, with no new line, when the change gave it another name or mode since, when it deletes what it had only emptied, or when the file is no text and has other content.

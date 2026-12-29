@@ -76,19 +76,16 @@ fn the_same_diff_has_nothing_new() {
 
 #[test]
 fn a_newer_base_makes_nothing_new() {
-    let hunk = |header: &str, above: &str| {
+    let hunk = |header: &str, first: &str| {
         format!(
-            "{header}\n{above}\n-    format!(\"hello {{name}}\")\n+    let greeting = \"good morning\";\n+    format!(\"{{greeting}} {{name}}\")\n }}\n \n fn main() {{\n"
+            "{header}\n {first}\n     let name = \"world\";\n-    format!(\"hello {{name}}\")\n+    let greeting = \"good morning\";\n+    format!(\"{{greeting}} {{name}}\")\n }}\n \n fn main() {{\n"
         )
     };
-    let seen = hunk(
-        "@@ -4,5 +4,6 @@ fn greeting() -> String {",
-        "     let name = \"world\";",
-    );
-    // The base has twenty lines more before it, and another line next to it.
+    let seen = hunk("@@ -4,6 +4,7 @@ use std::fmt;", "fn greeting() -> String {");
+    // The base has twenty lines more before it, and changed the line above the one next to it.
     let now = hunk(
-        "@@ -24,5 +24,6 @@ fn greeting(who: Who) {",
-        "     let name = \"everybody\";",
+        "@@ -24,6 +24,7 @@ use std::io;",
+        "fn greeting(who: Who) -> String {",
     );
 
     let now = modified_on("7c8d9e0", "greeting.rs", &now);
@@ -195,19 +192,23 @@ fn a_change_that_reaches_further_than_before_is_new_only_where_it_does() {
 }
 
 #[test]
-fn a_newer_base_makes_nothing_new_where_one_side_or_only_braces_are_as_they_were() {
-    let seen = "@@ -10,3 +10,4 @@\n before();\n+added();\n after();\n last();\n";
-    let above_changed = "@@ -30,3 +30,4 @@\n another();\n+added();\n after();\n last();\n";
-    let below_changed = "@@ -30,3 +30,4 @@\n before();\n+added();\n another();\n last();\n";
-    let both_changed = "@@ -30,3 +30,4 @@\n another();\n+added();\n one();\n last();\n";
-    let nothing_new = |seen, now| on_both_bases(seen, now)[1] == FileSince::Same;
-    assert!(nothing_new(seen, above_changed));
-    assert!(nothing_new(seen, below_changed));
-    assert!(
-        !nothing_new(seen, both_changed),
-        "nothing says that it is the same place"
-    );
+fn on_a_newer_base_a_line_is_new_when_the_one_next_to_it_is_another_on_either_side() {
+    let hunk = |above: &str, below: &str| {
+        format!("@@ -30,3 +30,4 @@\n {above}();\n+check();\n {below}();\n last();\n")
+    };
+    let is_new = |seen: &str, now: &str| on_both_bases(seen, now)[1] != FileSince::Same;
+    let seen = hunk("log", "delete");
 
+    // It may stand in another function now, which has one of the two lines as well.
+    assert!(is_new(&seen, &hunk("log", "insert")));
+    assert!(is_new(&seen, &hunk("open", "delete")));
+    assert!(is_new(&seen, &hunk("open", "insert")));
+    assert!(!is_new(&seen, &seen));
+}
+
+#[test]
+fn on_a_newer_base_a_line_with_only_braces_around_it_is_there_as_before() {
+    let nothing_new = |seen: &str, now: &str| on_both_bases(seen, now)[1] == FileSince::Same;
     let at_the_end = |at: u32| {
         format!("@@ -{at},3 +{at},6 @@\n         }}\n     }}\n }}\n+\n+fn two() {{\n+}}\n")
     };
@@ -232,6 +233,31 @@ fn a_changed_line_end_and_a_lost_last_newline_are_new() {
     assert_eq!(
         on_both_bases(without_newline, without_newline),
         [FileSince::Same, FileSince::Same]
+    );
+}
+
+#[test]
+fn a_line_that_lost_its_bytes_is_there_as_before_only_in_the_same_file() {
+    // Both an `é` and an `è` that are no UTF-8 are read as the same sign.
+    let patch = |blobs: &str| {
+        format!(
+            "diff --git a/a.txt b/a.txt\nindex {blobs} 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-t\u{fffd}\n+caf\u{fffd}\n three\n"
+        )
+    };
+    let seen = patch("1a2b3c4..5d6e7f8");
+
+    assert_eq!(one_file(&seen, &seen), FileSince::Same);
+    assert_eq!(
+        one_file(&seen, &patch("1a2b3c4..9f8e7d6")),
+        new(&[(2, 1)], &[])
+    );
+    assert_eq!(
+        one_file(&seen, &patch("7c8d9e0..5d6e7f8")),
+        new(&[], &[(2, 1)])
+    );
+    assert_eq!(
+        one_file(&seen, &patch("7c8d9e0..9f8e7d6")),
+        new(&[(2, 1)], &[(2, 1)])
     );
 }
 
