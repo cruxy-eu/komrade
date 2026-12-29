@@ -685,9 +685,11 @@ fn how_a_question_ended_counts_also_when_my_mailbox_says_later_that_it_left() {
     replies.handle(RepliesInput::TimePassed, at(3600));
     let events = replies.handle(became(Became::AnsweredByMe), at(3601));
     assert!(!has_a_reply(&events), "my mailbox says that it waits");
-    assert!(is_held(&replies, 1));
+    let events = replies.handle(RepliesInput::MailboxHeard, at(3602));
+    assert!(!has_a_reply(&events), "it said something else");
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotKnown));
 
-    let events = replies.handle(waits(&[2]), at(3602));
+    let events = replies.handle(waits(&[2]), at(3603));
     assert_eq!(dropped(&events), Some(&Became::AnsweredByMe));
 }
 

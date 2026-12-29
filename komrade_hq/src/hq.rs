@@ -1379,10 +1379,10 @@ impl Hq {
                 let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
                 let hotline = self.hotline.wakes_at().is_some_and(|at| now >= at);
                 let hotline = hotline.then_some(Routed::Hotline(HotlineInput::TimePassed));
-                let answers = self.replies.wakes_at().is_some_and(|at| now >= at);
-                let answers = answers.then_some(Routed::Replies(RepliesInput::TimePassed));
+                // Also before anything is due: only so do they learn that the clock was set back.
+                let answers = Routed::Replies(RepliesInput::TimePassed);
                 let others = woke.into_iter().chain(settled).chain(mail);
-                let others = others.chain(hotline).chain(answers);
+                let others = others.chain(hotline).chain([answers]);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],

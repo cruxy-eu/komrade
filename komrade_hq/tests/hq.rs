@@ -3068,3 +3068,15 @@ fn an_answer_that_is_held_stays_when_its_question_left_and_nobody_says_why() {
     let effects = hq.handle(send, morning() + LEAVES_AFTER);
     assert_eq!(reply_of(&effects).1, "Yes");
 }
+
+#[test]
+fn a_clock_that_is_set_back_holds_an_answer_no_longer_than_from_now() {
+    let mut hq = with_an_answer_that_is_held();
+    let back = morning() - TimeDelta::hours(1);
+    hq.handle(Input::TimePassed, back);
+    let leaves_at = back + LEAVES_AFTER;
+    assert!(hq.wakes_at().is_some_and(|it| it <= leaves_at));
+
+    let effects = hq.handle(Input::TimePassed, leaves_at);
+    assert_eq!(reply_of(&effects).1, "Yes");
+}

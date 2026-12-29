@@ -180,6 +180,15 @@ impl Held {
         let does_wait = said == Some(Became::StillWaits);
         self.found
             .take_if(|it| *it == Became::StillWaits && !does_wait);
+        if does_wait
+            && self
+                .found
+                .as_ref()
+                .is_some_and(|it| *it != Became::StillWaits)
+        {
+            // My mailbox is behind, and its next word may be about something else.
+            return Fate::Stays(Holds::NotKnown);
+        }
         let Some(became) = said.or_else(|| self.found.clone()) else {
             return Fate::Stays(Holds::NotKnown);
         };
@@ -205,7 +214,7 @@ impl Held {
             Mailbox::Away => Fate::Stays(Holds::MailIsAway),
             Mailbox::Live { heard_at } => {
                 let is_in_time = now <= self.leaves_at + LATE || heard_at >= self.leaves_at;
-                // What was told may contradict what my mailbox says still.
+                // What was told may be something else than what my mailbox says.
                 let found = self.found.as_ref();
                 let is_confirmed =
                     found.is_some_and(|it| discriminant(it) == discriminant(&became));

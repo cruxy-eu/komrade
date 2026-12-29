@@ -549,15 +549,13 @@ impl HqWindow {
                 cx.background_executor().timer(wait).await;
                 // A window that is gone needs no input.
                 let _ = this.update_in(cx, |this, window, cx| {
-                    let mut now = Utc::now();
-                    if at - now < SET_BACK {
-                        // The clock may be a little behind the timer.
-                        now = now.max(at);
-                    } else {
-                        // It waits anew, also for the same moment.
-                        this.wakes = None;
+                    let now = Utc::now();
+                    // The clock may be a little behind the timer, and what is due happens also when it was set back.
+                    this.arrive(Input::TimePassed, now.max(at), window, cx);
+                    if at - now >= SET_BACK {
+                        // An answer that is held counts from the clock as it is.
+                        this.arrive(Input::TimePassed, now, window, cx);
                     }
-                    this.arrive(Input::TimePassed, now, window, cx);
                 });
             });
             (at, task)
