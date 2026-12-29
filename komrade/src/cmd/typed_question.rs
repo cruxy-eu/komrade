@@ -2,7 +2,7 @@
 //! recommended. It asks nobody and prints nothing.
 
 use clap::Args;
-use komrade_walkie_talkie_client::{Advice, Choice, Lacking, MailText, Undoing};
+use komrade_questions_client::{Advice, Choice, QuestionText, Undoing};
 
 /// Between an answer and what is said of it.
 const THEN: &str = ": ";
@@ -34,6 +34,17 @@ pub struct AsksArgs {
     /// What else waits for the answer, as `the release of 0.19`
     #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = text)]
     pub holds_up: Option<String>,
+}
+
+/// What a question does not say, for somebody who has not seen the work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Lacking {
+    /// What these answers lead to, by their numbers.
+    WhatAnswersLeadTo { answers: Vec<usize> },
+    /// Which answer the asker would take, or why they recommend none.
+    Advice,
+    /// Something that a later daemon asks for.
+    Unknown,
 }
 
 /// Why what was typed is no question.
@@ -94,8 +105,8 @@ pub(super) fn text(typed: &str) -> Result<String, TypedQuestionError> {
 pub(super) fn choice(typed: &str) -> Choice {
     let (answer, leads_to) = parted(typed);
     Choice {
-        answer: MailText::new(answer),
-        leads_to: leads_to.map(MailText::new),
+        answer: QuestionText::new(answer),
+        leads_to: leads_to.map(QuestionText::new),
     }
 }
 
@@ -159,8 +170,8 @@ pub(super) fn advice(
     options: &[Choice],
 ) -> Result<Option<Advice>, TypedQuestionError> {
     if let Some(why) = &args.no_recommendation {
-        let why = MailText::new(why.as_str());
-        return Ok(Some(Advice::NoPreference { why }));
+        let why = QuestionText::new(why.as_str());
+        return Ok(Some(Advice::Nothing { why }));
     }
     let Some(typed) = &args.recommend else {
         return Ok(None);
@@ -185,7 +196,7 @@ pub(super) fn advice(
     match fits.as_slice() {
         [(at, _, why)] => Ok(Some(Advice::Recommends {
             answer: at + 1,
-            why: MailText::new(why.as_str()),
+            why: Some(QuestionText::new(why.as_str())),
         })),
         [] => Err(TypedQuestionError::RecommendsNoAnswer {
             answers: answers.iter().map(|it| (*it).to_owned()).collect(),
@@ -316,7 +327,7 @@ mod tests {
             (r"C:\: it is old", 4, "it is old"),
             (r"C:\\: it is old", 4, "it is old"),
         ] {
-            let why = MailText::new(why);
+            let why = Some(QuestionText::new(why));
             let advice = Advice::Recommends { answer, why };
             assert_eq!(recommended(typed, &options), Ok(Some(advice)), "{typed}");
         }

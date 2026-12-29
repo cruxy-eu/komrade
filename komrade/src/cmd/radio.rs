@@ -19,8 +19,9 @@ use komrade_agents::{
 };
 use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
+use komrade_questions_client as questions;
 use komrade_walkie_talkie_client::{
-    Address, Advice, Ask, Check, CheckError, Checked, Field, Lacking, ListSafehouses,
+    Address, Advice, Ask, Check, CheckError, Checked, Choice, Field, Lacking, ListSafehouses,
     ListedSafehouse, ListedSafehouses, MailReference, MailText, Message, MessageId,
     MessageReference, MessagesOf, Only, Opener, Reaches, Read, Reply, SafehouseId, Send, SendError,
     SendKind, Sent, TakeBack, Then, Timestamp, Undoing, WaitForMail, Waited, WaitsForMain, WentOn,
@@ -464,7 +465,7 @@ impl Radio {
                         true => " When you cannot say what they lead to, say why with `--as-it-is '<why>'`.",
                         false => "",
                     };
-                    CmdError::failed(format!("Nothing was sent: {}.{cannot_say}", question::goes_back(&lacks)))
+                    CmdError::failed(format!("Nothing was sent: {}.{cannot_say}", question::goes_back(&lacks.iter().map(lacking).collect::<Vec<_>>())))
                 }
                 ref refused @ SendError::Answered { ref answer, .. } => {
                     CmdError::failed(format!(
@@ -756,11 +757,56 @@ pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
         },
         subject: MailText::new(args.subject),
         body: MailText::new(body),
-        options: args.options.iter().map(|it| question::choice(it)).collect(),
+        options: args
+            .options
+            .iter()
+            .map(|it| choice(question::choice(it)))
+            .collect(),
         r#in: args.within,
     };
     let sent = radio.send(&send, tried).await?;
     print(args.radio.output, &sent, || sent_line(&sent))
+}
+
+fn text(text: &questions::QuestionText) -> MailText {
+    MailText::new(text.as_str())
+}
+
+/// What was typed for a question, as the mail has it, and the same for the three after it.
+fn choice(typed: questions::Choice) -> Choice {
+    Choice {
+        answer: text(&typed.answer),
+        leads_to: typed.leads_to.as_ref().map(text),
+    }
+}
+
+fn mail_advice(typed: questions::Advice) -> Advice {
+    match typed {
+        questions::Advice::Recommends { answer, why } => Advice::Recommends {
+            answer,
+            why: why.as_ref().map(text).unwrap_or_default(),
+        },
+        questions::Advice::Nothing { why } => Advice::NoPreference { why: text(&why) },
+        questions::Advice::Unknown => Advice::Unknown,
+    }
+}
+
+fn undoing(typed: questions::Undoing) -> Undoing {
+    match typed {
+        questions::Undoing::CanBeUndone => Undoing::CanBeUndone,
+        questions::Undoing::Final => Undoing::Final,
+        questions::Undoing::Unknown => Undoing::Unknown,
+    }
+}
+
+fn lacking(lacks: &Lacking) -> question::Lacking {
+    match lacks {
+        Lacking::WhatAnswersLeadTo { answers } => question::Lacking::WhatAnswersLeadTo {
+            answers: answers.clone(),
+        },
+        Lacking::Advice => question::Lacking::Advice,
+        Lacking::Unknown => question::Lacking::Unknown,
+    }
 }
 
 /// Ask a question, and wait for the answer when that is asked for.
@@ -781,9 +827,9 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
         question: MailText::new(question),
         body: MailText::new(body),
         r#in: args.within,
-        options,
-        advice,
-        undoing: question::undoing(&args.asks),
+        options: options.into_iter().map(choice).collect(),
+        advice: advice.map(mail_advice),
+        undoing: question::undoing(&args.asks).map(undoing),
         holds_up: args.asks.holds_up.map(MailText::new),
         as_it_is: args.as_it_is.map(MailText::new),
     };
@@ -1395,7 +1441,7 @@ mod tests {
         KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Choice, Kind, ListError, NotMarked};
+    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;

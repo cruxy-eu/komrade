@@ -18,11 +18,10 @@ use komrade_questions_client::{
     Advice, AnsweredWhere, Ask, Asked, Choice, Facts, Part, PartGiven, Pick, Question, QuestionId,
     QuestionText, Speaker, Standing, Undoing, Waited,
 };
-use komrade_walkie_talkie_client::{self as mail, Lacking};
 
 use crate::cmd::agent::exit_of;
 use crate::cmd::radio::body;
-use crate::cmd::typed_question::{self, AsksArgs};
+use crate::cmd::typed_question::{self, AsksArgs, Lacking};
 use crate::error::CmdError;
 use crate::local_daemon::asking::{Asks, as_who_asks};
 use crate::local_daemon::{ControlPlane, SocketArgs};
@@ -157,7 +156,7 @@ fn question(args: AskArgs, agent: Option<u32>) -> Result<Ask, CmdError> {
         facts: Facts {
             holds_up: asks.holds_up.as_deref().map(QuestionText::new),
             without_an_answer: without_an_answer.as_deref().map(QuestionText::new),
-            undoing: undoing(&asks),
+            undoing: typed_question::undoing(&asks),
         },
         asked_at: moment.at,
         answered: AnsweredWhere::Here,
@@ -187,38 +186,24 @@ fn part(question: Vec<String>, body: String, asks: &AsksArgs) -> Result<Part, Cm
             typed_question::goes_back(&lacks)
         )));
     }
-    let text = |it: &mail::MailText| QuestionText::new(it.as_str());
     Ok(Part {
         text: QuestionText::new(question),
         title: None,
         background: (!body.trim().is_empty()).then(|| QuestionText::new(body)),
-        choices: options
-            .iter()
-            .map(|it| Choice {
-                answer: text(&it.answer),
-                leads_to: it.leads_to.as_ref().map(text),
-            })
-            .collect(),
-        advice: advice.map(|advice| match advice {
-            mail::Advice::Recommends { answer, why } => Advice::Recommends {
-                answer,
-                why: Some(text(&why)),
-            },
-            mail::Advice::NoPreference { why } => Advice::Nothing { why: text(&why) },
-            mail::Advice::Unknown => Advice::Unknown,
-        }),
+        choices: options,
+        advice,
         pick: Pick::One,
         is_cut: false,
     })
 }
 
-/// What is missing for somebody who has not seen the work, as the Walkie Talkie says it of a question. One without answers
+/// What is missing for somebody who has not seen the work. One without answers
 /// to choose from lacks nothing.
-fn lacks(options: &[mail::Choice], advice: Option<&mail::Advice>) -> Vec<Lacking> {
+fn lacks(options: &[Choice], advice: Option<&Advice>) -> Vec<Lacking> {
     if options.is_empty() {
         return Vec::new();
     }
-    let is_said = |it: &mail::Choice| {
+    let is_said = |it: &Choice| {
         let leads_to = it.leads_to.as_ref();
         leads_to.is_some_and(|it| !it.as_str().trim().is_empty())
     };
@@ -232,14 +217,6 @@ fn lacks(options: &[mail::Choice], advice: Option<&mail::Advice>) -> Vec<Lacking
         lacks.push(Lacking::Advice);
     }
     lacks
-}
-
-fn undoing(asks: &AsksArgs) -> Option<Undoing> {
-    typed_question::undoing(asks).map(|undoing| match undoing {
-        mail::Undoing::CanBeUndone => Undoing::CanBeUndone,
-        mail::Undoing::Final => Undoing::Final,
-        mail::Undoing::Unknown => Undoing::Unknown,
-    })
 }
 
 /// Who waits for my answer to one question.
