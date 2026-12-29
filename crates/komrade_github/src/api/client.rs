@@ -26,6 +26,9 @@ pub struct GitHubClientConfig {
     pub host: String,
     /// How long one request may take.
     pub timeout: Duration,
+    /// How long connecting to GitHub may take of that. A request that takes too long later may have reached it, and one
+    /// that never got a connection did not.
+    pub connect_timeout: Duration,
     /// How long `gh` may take to hand out its token.
     pub token_timeout: Duration,
     /// How long to wait when GitHub refuses for a rate limit and names no time.
@@ -42,6 +45,7 @@ impl Default for GitHubClientConfig {
             api_url: "https://api.github.com".into(),
             host: "github.com".into(),
             timeout: Duration::from_secs(30),
+            connect_timeout: Duration::from_secs(10),
             token_timeout: Duration::from_secs(10),
             wait_when_unsaid: Duration::from_secs(60),
             titles_per_search: 20,
@@ -91,6 +95,7 @@ impl GitHubClient {
     pub fn new(config: GitHubClientConfig) -> exn::Result<Self, GitHubClientError> {
         let http = reqwest::Client::builder()
             .timeout(config.timeout)
+            .connect_timeout(config.connect_timeout)
             .build()
             .or_raise(|| GitHubClientError)?;
         Ok(Self {
@@ -143,10 +148,11 @@ fn never_left(error: &reqwest::Error) -> bool {
 
 /// A request that got no answer, with the reason that is shown for it.
 fn unanswered(error: reqwest::Error) -> Exn<AskError> {
-    let reason = if error.is_timeout() {
-        "GitHub did not answer in time"
-    } else if error.is_connect() {
+    // Connecting that took too long is both.
+    let reason = if error.is_connect() {
         "no connection to GitHub"
+    } else if error.is_timeout() {
+        "GitHub did not answer in time"
     } else {
         "the request to GitHub failed"
     };
@@ -508,6 +514,30 @@ mod tests {
         let answer = client.items(4, &[widgets()]).await;
         assert_eq!(answer.spent, Spent::Nothing, "there is no connection");
         answer.found.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn a_question_for_which_connecting_hangs_never_left() {
+        // The system takes the connection, and nobody answers what would make it a secure one.
+        let silent = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = silent.local_addr().expect("it is bound");
+        let client = GitHubClient::new(GitHubClientConfig {
+            api_url: format!("https://{address}"),
+            connect_timeout: Duration::from_millis(10),
+            ..GitHubClientConfig::default()
+        })
+        .expect("a client");
+        *client.token.lock().await = Some("a token".into());
+
+        let answer = client.items(4, &[widgets()]).await;
+
+        assert_eq!(answer.spent, Spent::Nothing);
+        assert_eq!(
+            *answer.found.unwrap_err(),
+            AskError::Unreachable {
+                reason: "no connection to GitHub".into()
+            }
+        );
     }
 
     #[tokio::test]
