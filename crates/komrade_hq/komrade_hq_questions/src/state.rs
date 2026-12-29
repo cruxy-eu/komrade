@@ -1101,7 +1101,8 @@ impl QuestionsState {
         };
     }
 
-    /// The last answer that did not leave yet, of those that none of `rows` tells me of.
+    /// The last answer that did not leave yet, unless one of `rows` tells me of it. It is the one that `⌘Z` takes back, so an
+    /// older one waits until it is the last.
     fn leaves_unseen(&self, rows: &[RowView]) -> Option<Leaves> {
         let rows = match self.shown {
             Shown::List | Shown::Briefing => rows,
@@ -1111,12 +1112,14 @@ impl QuestionsState {
             let mut rows = rows.iter();
             rows.any(|it| it.mine.is_some() && it.question.id == ItemId::Question(id.clone()))
         };
-        let mut unseen = self.mine.held().iter().rev().filter(|it| !is_seen(it));
-        let last = unseen.next()?;
+        let (last, older) = self.mine.held().split_last()?;
+        if is_seen(last) {
+            return None;
+        }
         Some(Leaves {
             question: self.answered.get(last)?.clone(),
             mine: self.mine.to(last)?.clone(),
-            others: unseen.count(),
+            others: older.iter().filter(|it| !is_seen(it)).count(),
         })
     }
 
@@ -1150,7 +1153,8 @@ impl QuestionsState {
 
     /// Goes back to the part that I answered last, when I did nothing after it.
     fn takes_a_part_back(&mut self) -> bool {
-        if !self.shows_the_question() {
+        // What is said to leave is what the key takes back.
+        if !self.shows_the_question() || self.view.leaves.is_some() {
             return false;
         }
         while let Some(did) = self.did.last().cloned() {

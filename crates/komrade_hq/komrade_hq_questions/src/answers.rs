@@ -42,7 +42,8 @@ pub enum AnswerCommand {
     SendAllTheSame { question: QuestionId },
     /// Take back what is held for `question`, or have it back that was for later.
     TakeBack { question: QuestionId },
-    /// The same for the last one, and for nothing older when that one left.
+    /// The same for the last one that is held, and only without one for what I did last. That may have left, and then it takes
+    /// back nothing older.
     TakeBackTheLast,
 }
 
@@ -284,7 +285,7 @@ pub struct Answers {
     /// Those of which the decision log was asked since the daemon is heard, and what it said of the ones that nobody could
     /// say.
     looked_up: BTreeMap<QuestionId, Option<LookedUp>>,
-    /// Those that I answered, the last one at the end. Nothing older than one that left is among them.
+    /// Those that I answered, the last one at the end. Older than one that left are only those that are held still.
     order: Vec<QuestionId>,
     /// When what is said of one that is held changes, or it leaves.
     counts_at: Option<Timestamp>,
@@ -292,16 +293,25 @@ pub struct Answers {
 
 impl Answers {
     pub fn all(&self) -> MyAnswers {
-        let last = self.order.last();
+        let last = self.last();
         let is_there = |it: &&QuestionId| self.all.get(*it).is_some_and(can_be_taken_back);
-        let mut held: Vec<_> = self.leaves_at.iter().map(|(id, at)| (*at, id)).collect();
-        held.sort();
         MyAnswers {
             all: Arc::clone(&self.all),
             last: last.filter(is_there).cloned(),
-            held: held.into_iter().map(|(_, id)| id.clone()).collect(),
+            held: self.held().cloned().collect(),
             just_left: self.just_left_until.is_some(),
         }
+    }
+
+    /// Those that did not leave yet, in the order in which I gave them.
+    fn held(&self) -> impl DoubleEndedIterator<Item = &QuestionId> {
+        let held = |it: &&QuestionId| self.leaves_at.contains_key(*it);
+        self.order.iter().filter(held)
+    }
+
+    /// What is taken back when nobody says which: what is about to leave comes before what is for later.
+    fn last(&self) -> Option<&QuestionId> {
+        self.held().next_back().or(self.order.last())
     }
 
     pub fn wakes_at(&self) -> Option<Timestamp> {
@@ -391,7 +401,7 @@ impl Answers {
                 return self.takes_back(question).or(is_gone.then_some(too_late));
             }
             AnswerCommand::TakeBackTheLast => {
-                let question = self.order.last()?.clone();
+                let question = self.last()?.clone();
                 let too_late = AnswersEvent::TooLate {
                     question: question.clone(),
                 };
@@ -490,11 +500,13 @@ impl Answers {
         Arc::make_mut(&mut self.all).remove(question);
     }
 
-    /// `question` is not held any more, so no key takes back what I answered before it either.
+    /// `question` is not held any more, so no key takes back what I did before it either, but for what is held still.
     fn is_not_held_any_more(&mut self, question: &QuestionId) {
         self.leaves_at.remove(question);
         if let Some(at) = self.order.iter().position(|it| it == question) {
-            self.order.drain(..at);
+            let mut before = self.order.drain(..at).collect::<Vec<_>>();
+            before.retain(|it| self.leaves_at.contains_key(it));
+            self.order.splice(..0, before);
         }
     }
 
@@ -890,6 +902,36 @@ mod tests {
         does(&mut answers, AnswerCommand::TakeBack { question }, 4);
         let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 5);
         assert_eq!(events, too_late);
+    }
+
+    #[test]
+    fn undo_takes_back_what_is_about_to_leave_before_what_is_for_later() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        let question = id("b");
+        does(&mut answers, AnswerCommand::Later { question }, 1);
+        for name in ["a", "b"] {
+            assert_eq!(answers.all().last(), Some(&id(name)));
+            let took_back = AnswersEvent::TookBack { question: id(name) };
+            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+            assert_eq!(events, [took_back]);
+        }
+    }
+
+    #[test]
+    fn undo_takes_back_an_older_one_that_is_held_still_and_then_says_that_the_newer_one_left() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        gives(&mut answers, "b", 1);
+        let question = id("b");
+        does(&mut answers, AnswerCommand::SendAllTheSame { question }, 2);
+        assert_eq!(answers.all().held(), [id("a")]);
+        let took_back = AnswersEvent::TookBack { question: id("a") };
+        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 3);
+        assert_eq!(events, [took_back]);
+        let too_late = AnswersEvent::TooLate { question: id("b") };
+        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 3);
+        assert_eq!(events, [too_late]);
     }
 
     #[test]

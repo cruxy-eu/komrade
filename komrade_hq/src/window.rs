@@ -1,6 +1,7 @@
 //! The window: it holds the state and the view of every feature, hands the state what happens, and draws what it
 //! shows.
 
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1093,11 +1094,23 @@ impl Render for HqWindow {
         let last = at_the_top.max_by_key(|pane| pane.place.left);
         let last = last.map(|pane| pane.id);
         let is_alone = view.tabs.panes.len() == 1;
+        // It is in the bar at the top of the window, in the pane that has the most room there.
+        let widest = view.tabs.panes.iter().filter(|pane| pane.place.top == 0);
+        let widest = widest.max_by_key(|pane| (pane.place.width, Reverse(pane.place.left)));
+        let widest = widest.map(|pane| pane.id);
+        let leaves = || {
+            let (leaves, run) = (view.questions.leaves.as_ref()?, &run_in_the_questions);
+            let (now, zone) = (around.now, around.zone);
+            Some(komrade_hq_questions::ui::leaves(
+                leaves, now, zone, &theme, run,
+            ))
+        };
         let mut pane = |pane: &PaneView<'_>| {
             let (is_first, is_last) = (first == Some(pane.id), last == Some(pane.id));
             let beside = Beside {
                 before: (is_first && is_without)
                     .then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
+                leaves: leaves().filter(|_| widest == Some(pane.id)),
                 after: (is_last && view.files == FileTree::Hidden).then(|| {
                     let run = &run_in_the_change;
                     komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
@@ -1163,7 +1176,9 @@ impl Render for HqWindow {
                     zone: around.zone,
                 };
                 let run = &run_in_the_mail;
-                let place = self.mail.place(before(), view.mail, around, &theme, run);
+                let place = self
+                    .mail
+                    .place(before(), leaves(), view.mail, around, &theme, run);
                 Some(place.into_any_element())
             }
             Screen::Questions | Screen::Briefing => {
@@ -1225,13 +1240,6 @@ impl Render for HqWindow {
                 .map(SharedString::from)
         };
         let says = asking.or_else(told);
-        let leaves = view.questions.leaves.as_ref().map(|it| {
-            let run = &run_in_the_questions;
-            komrade_hq_questions::ui::leaves(it, around.now, around.zone, &theme, run)
-                .into_any_element()
-        });
-        let says = says.map(|it| parts::message(it, &theme).into_any_element());
-        let at_the_bottom: Vec<_> = leaves.into_iter().chain(says).collect();
         div()
             .id("hq")
             .relative()
@@ -1373,7 +1381,7 @@ impl Render for HqWindow {
                 });
                 parts::keys(&keys, window, &theme, &(close as _))
             }))
-            .children((!at_the_bottom.is_empty()).then(|| parts::at_the_bottom(at_the_bottom)))
+            .children(says.map(|says| parts::message(says, &theme)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
                 // What a question or the dialog that starts work ends with is where the toasts are in a low window.
@@ -1400,6 +1408,7 @@ mod tests {
     use komrade_hq_inbox::{AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
+    use komrade_hq_theme::bits::HEAD_HEIGHT;
     use komrade_hq_theme::theme;
     use tokio::sync::Semaphore;
 
@@ -1508,6 +1517,20 @@ mod tests {
         );
         cx.simulate_keystrokes("escape escape");
         cx.run_until_parked();
+        let mut widest_answer = px(0.);
+        for width in [1440., 1100., 900., 720.] {
+            cx.simulate_resize(size(px(width), px(860.)));
+            cx.run_until_parked();
+            let mut bounds = |name| cx.debug_bounds(name).expect("it is drawn");
+            let (undo, answer) = (bounds("undo what leaves"), bounds("what i said"));
+            assert!(undo.right() <= px(width) && undo.bottom() <= px(HEAD_HEIGHT));
+            widest_answer = widest_answer.max(answer.size.width);
+            let question_is_there = bounds("what it answers").size.width > px(1.);
+            assert!(
+                !question_is_there || answer.size.width == widest_answer,
+                "{width}: the question is cut first"
+            );
+        }
         let undo = cx.debug_bounds("undo what leaves").expect("it is drawn");
         cx.simulate_click(undo.center(), gpui::Modifiers::default());
         cx.run_until_parked();

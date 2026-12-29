@@ -23,6 +23,9 @@ use super::factories::OnShell;
 
 const WIDEST_TAB: f32 = 220.;
 
+/// Between two things in the row.
+const GAP: f32 = 3.;
+
 /// The state places the panes under a row of this height.
 const _: () = assert!(HEAD_HEIGHT == TABS_HEIGHT as f32);
 
@@ -42,6 +45,8 @@ const TABS_WITH_A_KEY: usize = 9;
 pub(crate) struct Beside {
     /// At its left: how the list comes back, while that is hidden.
     pub before: Option<AnyElement>,
+    /// After the tabs, in the room that they leave: what is about to leave.
+    pub leaves: Option<Div>,
     /// At its right: how the files come back, while those are hidden.
     pub after: Option<AnyElement>,
     /// The menu of the "+" after the tabs, while it is open.
@@ -84,13 +89,32 @@ pub(crate) fn tabs(
     let tabs = pane.tabs.iter().enumerate();
     let dragged = view.dragged.map(|it| it.tab);
     let id = pane.id;
+    let tabs = tabs.map(|(at, shown)| {
+        let is_dragged = dragged == Some(shown.tab);
+        let agent = agent_of(shown.tab, agents);
+        let place = Place {
+            at: at + 1,
+            is_in_my_pane: pane.is_mine,
+            is_dragged,
+        };
+        tab(place, *shown, agent, hand, theme, run)
+    });
+    let tabs: Vec<_> = match beside.leaves {
+        None => tabs.map(IntoElement::into_any_element).collect(),
+        // Tabs for which there is no room are cut then, and what is about to leave stays in the window with its "Undo".
+        Some(_) => {
+            let row = div().min_w_0().overflow_hidden().flex().items_center();
+            vec![row.gap(px(GAP)).children(tabs).into_any_element()]
+        }
+    };
+    let rest = beside.leaves.unwrap_or_else(|| div().flex_1());
     div()
         .relative()
         .h(px(HEAD_HEIGHT))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(3.))
+        .gap(px(GAP))
         .pl(px(if beside.before.is_some() { 0. } else { 10. }))
         .pr(px(10.))
         .border_b_1()
@@ -101,23 +125,14 @@ pub(crate) fn tabs(
             row.child(second.bg(underline))
         })
         .children(beside.before)
-        .children(tabs.map(|(at, shown)| {
-            let is_dragged = dragged == Some(shown.tab);
-            let agent = agent_of(shown.tab, agents);
-            let place = Place {
-                at: at + 1,
-                is_in_my_pane: pane.is_mine,
-                is_dragged,
-            };
-            tab(place, *shown, agent, hand, theme, run)
-        }))
+        .children(tabs)
         .children(view.is_of_a_workspace().then(|| {
             let run = Rc::clone(run);
             let button = icon_button("new-tab", Icon::Plus, "New tab  ⌘T", theme)
                 .on_click(move |_, window, cx| run(ShellCommand::OpenNewTabIn(id), window, cx));
             holding(button, beside.new_tab)
         }))
-        .child(div().flex_1().h_full().when(!pane.is_mine, |rest| {
+        .child(rest.h_full().when(!pane.is_mine, |rest| {
             let run = Rc::clone(run);
             rest.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 run(ShellCommand::Tabs(TabCommand::EnterPane(id)), window, cx);
