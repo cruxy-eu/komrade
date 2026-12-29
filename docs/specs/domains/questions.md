@@ -4,7 +4,7 @@ A question is something that an agent wants of me.
 One that it asks in a dialog it does not go on without.
 All of them are in one list, which the daemon of their machine makes, and I answer from there without a look for the terminal.
 
-*Built today*: the list, the [decision log](#the-decision-log), `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
+*Built today*: the list, the [decision log](#the-decision-log), `komrade ask`, `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
 What agents ask over the Walkie Talkie, with `komrade radio ask`, is still [a question of the Walkie Talkie](walkie-talkie.md), and is not in this list yet.
 
 **No question is lost.**
@@ -15,11 +15,13 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 
 | Part | What it is |
 |---|---|
-| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
+| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it: of [the dialog](#the-dialog-of-a-question) that asks, or by chance in `komrade ask`. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
-| **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
+| **Standing** | Whether its agent [stands still](#who-works-on-while-it-asks) until it has the answer, as in a dialog, or works on. |
+| **Parts** | 1 to 8, each with a text, a title, what is good to know for it, the answers to choose from with what each leads to, the one that the agent recommends and why, or that it recommends none and why, and whether I pick one or several. |
+| **Facts** | What waits for the answer, what happens when I say nothing, and whether what I decide can be undone. Each is there when its agent said it, and is its word alone. A dialog says none of them. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
-| **Refs** | What it is about besides its workspace, all of it optional: pull requests, and *next* a ticket. |
+| **Refs** | What it is about besides its workspace, all of it optional: pull requests, and a ticket. |
 | **Answered where** | Here, or in its terminal alone. |
 
 - **A dialog is taken as it comes.**
@@ -40,7 +42,8 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
   A free session has no workspace, so its questions refer to nothing.
 - **They are values, as they were then.**
   The same question that is asked again keeps its first ones, and they are still there when the workspace is gone.
-- *Next*: an agent that asks with a command of komrade names its ticket, by the key that its tracker uses, as `SHOP-41` or `#12`.
+- **An agent that asks with `komrade ask` may name its ticket**, by the key that its tracker uses, as `SHOP-41` or `#12`.
+  It is kept as it was typed, stands next to the pull requests, and is looked up nowhere.
   Nothing in komrade links a workspace to one, so a question of a dialog has none.
 - A client shows nothing for a kind that it does not know.
 
@@ -72,7 +75,7 @@ These are all the steps:
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |
 | It is not known what its agent does | Stays | Stays | Stays | |
 
-- **Only `dialog-ended` says that an answer arrived.**
+- **Only `dialog-ended` says that an answer arrived in a dialog.**
   That a hook took it says nothing of what the agent CLI did with it.
 - **I can correct an answer that nobody was told.**
   Once its asker was told, it may be in the dialog already, and another one would come too late.
@@ -100,6 +103,37 @@ These are all the steps:
 - One session has at most 20 open questions.
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
   So it is with one that cannot be a question here, such as one with nine parts.
+
+### Who works on while it asks
+
+An agent that asks in a dialog does nothing until that ends, and all the steps above are of such a one.
+One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or ends its turn, and four things are different:
+
+- **Nothing that its agent does ends its question**, because it proves nothing.
+  It ends when its agent has my answer, or when its agent is gone, also when the session stays.
+  An agent that only ended its turn, or that I interrupted, is not gone, and one that was started again is another one, which asks again when it still wants to know.
+- **I can answer it from here at any time**, whether somebody waits for the answer or not.
+- **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
+- One that is too many, or is no question here, is refused, and the command says so: it is in no terminal.
+  So is one with a text that is too long, with how long it may be, and nothing of it is cut.
+
+**The answer reaches it once, and in rare cases twice**, printed by its command or as mail:
+
+1. The command waits in the background, prints my answer, and says `took-answer`.
+   Only that ends the question as answered: a command that was stopped before it printed the answer has not taken it.
+2. When no command took it within 45 seconds after I gave it, or after one last waited for it, komrade sends it to the session as a [note](walkie-talkie.md#types) from me.
+   It is sent once [kept](#what-is-kept), repeats the question, and ends it as answered.
+   From the moment it is sent, no other answer takes its place, and a command that waits is told that the question is open until the mail has arrived or failed.
+   When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
+   It may have arrived by then, so no other answer takes its place either.
+3. A free session has no mail, so my answer stays on the list until a command waits for it again.
+
+- **It is twice the same answer**, and the ID of the question is in both, so its agent sees that.
+  It comes twice when the command printed it and could not say so, because it was stopped just then or the daemon was away, and when a command waits while the mail is on its way.
+- A command that waits for one that is over and was answered is told the answer again.
+- The command ends when its agent does: it would print the answer to nobody.
+- After a restart the 45 seconds begin anew.
+- A note does not wake an agent whose turn is over, so it has the answer in its next turn.
 
 ### The dialog of a question
 
@@ -148,7 +182,7 @@ Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
-For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question is open or while it is not known of every agent whether it stands still.
+For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
 It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**
@@ -169,6 +203,8 @@ When a session cannot be read, or no look was through in time, there may be more
 |---|---|---|
 | `ask` | A session | Puts a question on the list. |
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
+| `took-answer` | The session that asked | Says that the answer arrived, which ends the question of one that works on. Said twice it does nothing. |
+| `find-question` | A session | Finds the questions that it asked with a command, by the beginning of their ID, also those that are over. One of a dialog is none of them. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, and returns once the answer is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |

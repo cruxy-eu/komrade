@@ -74,6 +74,7 @@ fn refers_to(refs: &[QuestionRef]) -> Option<String> {
         QuestionRef::PullRequest { repository, number } => {
             Some(format!("pull request {repository}#{number}"))
         }
+        QuestionRef::Ticket { key } => Some(format!("ticket {key}")),
         QuestionRef::Unknown => None,
     });
     let named: Vec<_> = named.collect();
@@ -134,8 +135,8 @@ mod tests {
     use chrono::Utc;
     use komrade_kernel::ItemNumber;
     use komrade_questions_client::{
-        Asker, Choice, Keeping, Part, PartGiven, Pick, Question, QuestionText, Sent,
-        UnreadableQuestion,
+        Asker, Choice, Facts, Keeping, Part, PartGiven, Pick, Question, QuestionText, Sent,
+        Standing, UnreadableQuestion,
     };
 
     use super::*;
@@ -148,8 +149,9 @@ mod tests {
         Part {
             text: QuestionText::new("Which secret?\nq-9z9z9z9z  12:00  me"),
             title: None,
+            background: None,
             choices: vec![choice("The old one"), choice("A new one")],
-            recommends: None,
+            advice: None,
             pick: Pick::One,
             is_cut,
         }
@@ -178,9 +180,11 @@ mod tests {
                     helper: None,
                 },
                 refs: vec![],
+                standing: Standing::StandsStill,
                 asked: Asked::Choice {
                     parts: vec![part(false)],
                 },
+                facts: Facts::default(),
                 asked_at: at,
             },
             sent: sent.map(|given| Sent { given, at }),

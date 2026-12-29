@@ -13,9 +13,11 @@
 //! | [`Question`], [`OpenQuestion`] | What one agent wants of me and by whom, and how far it is. |
 //! | [`Asker`] | The start of an agent in a session, the helper of it that asks, and when it did. |
 //! | [`Parts`], [`Part`] | What is asked, each part with its answers to choose from. |
+//! | [`Facts`] | What its agent says around it: what waits for it, and whether it can be undone. |
 //! | [`Given`], [`PartGiven`] | An answer: numbers, own words or both, for each part. |
 //! | [`Over`], [`How`] | A question that ended, and how. |
 //! | [`KeptQuestion`], [`LogPage`] | A question as it is kept, and a part of the decision log. |
+//! | [`Letter`], [`Couriers`] | My answer as a message, for an agent whose command is gone, and who brings it. |
 //! | [`InTerminal`] | An agent that stands still in its terminal, and of which no question is on the list. |
 //! | [`QuestionsEvent`] | What the other features are told, which never says a text. |
 //!
@@ -26,15 +28,18 @@ mod asker;
 mod given;
 mod keeping;
 mod kept;
+mod letter;
 #[cfg(feature = "memory")]
 mod memory;
 mod questions;
 
 pub use asked::{
-    Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick, QuestionRef,
+    Advice, AnsweredWhere, Asked, Choice, Facts, Line, Part, Parts, PartsError, Pick, QuestionRef,
+    Undoing,
 };
 pub use asker::{
-    AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
+    AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, Standing, StandsStillOn,
+    StillAsks,
 };
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use keeping::Keeping;
@@ -42,6 +47,7 @@ pub use kept::{
     KeptQuestion, KeptQuestionError, LoadedQuestions, LogPage, LogRow, QuestionStore,
     QuestionStoreError, QuestionStores,
 };
+pub use letter::{Couriers, Letter, Mailed};
 #[cfg(feature = "memory")]
 pub use memory::MemoryQuestionStore;
 pub use questions::{

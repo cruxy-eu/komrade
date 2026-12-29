@@ -872,7 +872,8 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
 4. The questions in HQ with the decision log, and one command to ask with, in the place of `komrade radio ask`.
 
-*Built today*: 1 to 3, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
+*Built today*: 1 to 3, `komrade ask` of 4, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
+`komrade radio ask` still takes the name of the user as well.
 
 ## Phase C: the journal
 

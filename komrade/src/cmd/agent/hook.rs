@@ -342,8 +342,7 @@ async fn introduce(
     print: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Option<()> {
     let daemon = as_who_asks(Some(socket).into(), asks).await.ok()?;
-    let sessions = daemon.sessions();
-    let (actor, fleet) = tokio::join!(sessions.who_am_i(), daemon.fleet_directory());
+    let actor = daemon.sessions().who_am_i().await;
     let Actor::Session {
         address: Some(address),
         ..
@@ -353,7 +352,6 @@ async fn introduce(
     };
     let text = introduction_text(&SessionOfAgent {
         address: address.to_string(),
-        user: fleet.ok()?.me.to_string(),
     });
     print(&cli.beginning_answer(&text)).ok()
 }
@@ -446,7 +444,7 @@ mod tests {
                 printed.contains("The address of this session is login@kp/main."),
                 "{printed}"
             );
-            assert!(printed.contains("--to tom "), "{printed}");
+            assert!(printed.contains("`komrade ask "), "{printed}");
         }
         assert_eq!(begins("startup", Place::Free).await, None);
     }

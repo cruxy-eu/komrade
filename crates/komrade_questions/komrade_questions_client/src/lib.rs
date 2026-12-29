@@ -11,12 +11,13 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
-    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogError, DialogOpened, EndedWith, How, InTerminal, Keeping, LeftDialog, LogPage,
-    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
-    QuestionText, Questions, QuestionsChange, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn,
-    Terminals, Timestamp, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
-    question_of_dialog,
+    Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
+    DialogError, DialogOpened, EndedWith, Facts, FindQuestion, FindQuestionError, Found, How,
+    InTerminal, Keeping, LeftDialog, LogPage, OpenQuestion, OpenQuestions, Opened, Over, Part,
+    PartGiven, Pick, Question, QuestionRef, QuestionText, Questions, QuestionsChange, ReadLog,
+    ReadLogError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer,
+    TookAnswerError, Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited,
+    Waiting, question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.
@@ -100,6 +101,32 @@ impl QuestionsClient {
     ) -> Result<Result<Waited, WaitForAnswerError>, SendError> {
         let waited = self.control.send(WaitForAnswer { id }).await;
         waited.map_err(|error| (*error).clone())
+    }
+
+    /// Which questions of its own the session means by `typed`, the beginning of an ID.
+    ///
+    /// # Errors
+    ///
+    /// The inner error when the client has no session.
+    pub async fn find_question(
+        &self,
+        typed: String,
+    ) -> Result<Result<Found, FindQuestionError>, SendError> {
+        let found = self.control.send(FindQuestion { typed }).await;
+        found.map_err(|error| (*error).clone())
+    }
+
+    /// Says that the answer to a question of its own arrived, which ends it.
+    ///
+    /// # Errors
+    ///
+    /// The inner error when the client has no session.
+    pub async fn took_answer(
+        &self,
+        id: QuestionId,
+    ) -> Result<Result<(), TookAnswerError>, SendError> {
+        let took = self.control.send(TookAnswer { id }).await;
+        took.map_err(|error| (*error).clone())
     }
 
     /// Says that a dialog opened and waits for me, and asks which question is its own.

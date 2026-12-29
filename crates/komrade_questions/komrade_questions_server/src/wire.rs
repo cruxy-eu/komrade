@@ -94,10 +94,11 @@ fn question_ref(of: &core::QuestionRef) -> api::QuestionRef {
             repository: repository.clone(),
             number: *number,
         },
+        core::QuestionRef::Ticket { key } => api::QuestionRef::Ticket { key: key.clone() },
     }
 }
 
-fn question(question: &core::Question) -> api::Question {
+pub(crate) fn question(question: &core::Question) -> api::Question {
     let core::Asked::Choice(parts) = &question.asked;
     api::Question {
         id: question.id.clone(),
@@ -106,16 +107,35 @@ fn question(question: &core::Question) -> api::Question {
             address: question.address.clone(),
             helper: question.asker.helper.clone(),
         },
+        standing: match question.asker.standing {
+            core::Standing::StandsStill => api::Standing::StandsStill,
+            core::Standing::WorksOn => api::Standing::WorksOn,
+        },
         refs: question.refs.iter().map(question_ref).collect(),
         asked: api::Asked::Choice {
             parts: parts.iter().map(part).collect(),
         },
+        facts: facts(&question.facts),
         asked_at: question.asked_at,
     }
 }
 
+fn text(line: &core::Line) -> api::QuestionText {
+    api::QuestionText::new(line.as_str())
+}
+
+fn facts(facts: &core::Facts) -> api::Facts {
+    api::Facts {
+        holds_up: facts.holds_up().map(text),
+        without_an_answer: facts.without_an_answer().map(text),
+        undoing: facts.undoing().map(|it| match it {
+            core::Undoing::CanBeUndone => api::Undoing::CanBeUndone,
+            core::Undoing::Final => api::Undoing::Final,
+        }),
+    }
+}
+
 fn part(part: &core::Part) -> api::Part {
-    let text = |line: &core::Line| api::QuestionText::new(line.as_str());
     let choice = |it: &core::Choice| api::Choice {
         answer: text(it.answer()),
         leads_to: it.leads_to().map(text),
@@ -123,9 +143,14 @@ fn part(part: &core::Part) -> api::Part {
     api::Part {
         text: text(part.text()),
         title: part.title().map(text),
+        background: part.background().map(text),
         choices: part.choices().iter().map(choice).collect(),
-        recommends: part.advice().map(|advice| match advice {
-            core::Advice::Recommends { answer } => answer,
+        advice: part.advice().map(|advice| match advice {
+            core::Advice::Recommends { answer, why } => api::Advice::Recommends {
+                answer: *answer,
+                why: why.as_ref().map(text),
+            },
+            core::Advice::Nothing { why } => api::Advice::Nothing { why: text(why) },
         }),
         pick: match part.pick() {
             core::Pick::One => api::Pick::One,
@@ -163,6 +188,51 @@ fn given(given: &core::Given) -> Vec<api::PartGiven> {
     given.iter().map(part).collect()
 }
 
+/// Whether `text` is shown whole. Whoever asks with a command can write it shorter, and is told so.
+fn is_short(what: &str, text: &api::QuestionText, most: usize) -> Result<(), String> {
+    match text.as_str().chars().count() {
+        given if given > most => Err(format!(
+            "{what} is at most {most} characters, and this one has {given}. Write it shorter"
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn fits(part: &api::Part) -> Result<(), String> {
+    is_short("the question", &part.text, core::Part::LONGEST)?;
+    if let Some(background) = &part.background {
+        is_short("the body", background, core::Part::BACKGROUND_LONGEST)?;
+    }
+    for choice in &part.choices {
+        is_short("an answer", &choice.answer, core::Choice::LONGEST)?;
+        if let Some(leads_to) = &choice.leads_to {
+            let what = "what an answer leads to";
+            is_short(what, leads_to, core::Choice::LEADS_TO_LONGEST)?;
+        }
+    }
+    match &part.advice {
+        Some(api::Advice::Recommends { why: Some(why), .. } | api::Advice::Nothing { why }) => {
+            is_short(
+                "the reason of what you recommend",
+                why,
+                core::Advice::WHY_LONGEST,
+            )
+        }
+        Some(api::Advice::Recommends { why: None, .. } | api::Advice::Unknown) | None => Ok(()),
+    }
+}
+
+fn facts_fit(facts: &api::Facts) -> Result<(), String> {
+    let said = [
+        ("what waits for the answer", &facts.holds_up),
+        ("what happens without an answer", &facts.without_an_answer),
+    ];
+    said.into_iter().try_for_each(|(what, text)| match text {
+        Some(text) => is_short(what, text, core::Facts::LONGEST),
+        None => Ok(()),
+    })
+}
+
 /// What `session` asks, or why it is no question.
 pub(crate) fn ask(
     session: SessionId,
@@ -170,19 +240,38 @@ pub(crate) fn ask(
     ask: api::Ask,
 ) -> Result<core::Ask, String> {
     let parts = match ask.asked {
-        api::Asked::Choice { parts } => core_parts(&parts)?,
+        api::Asked::Choice { parts } => {
+            let taken = core_parts(&parts)?;
+            // A dialog has the whole of it, and is taken all the same.
+            if ask.standing == api::Standing::WorksOn {
+                parts.iter().try_for_each(fits)?;
+                facts_fit(&ask.facts)?;
+            }
+            taken
+        }
         api::Asked::Unknown => return Err("this daemon does not know what it asks".to_owned()),
     };
     Ok(core::Ask {
         id: ask.id,
-        asker: asker(session, ask.speaker),
+        asker: core::Asker {
+            standing: match ask.standing {
+                api::Standing::StandsStill => core::Standing::StandsStill,
+                api::Standing::WorksOn => core::Standing::WorksOn,
+                api::Standing::Unknown => {
+                    return Err("this daemon does not know what its agent does".to_owned());
+                }
+            },
+            ..asker(session, ask.speaker)
+        },
         address,
         asked: core::Asked::Choice(parts),
+        facts: core_facts(&ask.facts)?,
         asked_at: ask.asked_at,
         answered: match ask.answered {
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,
             api::AnsweredWhere::InItsTerminal => core::AnsweredWhere::InItsTerminal,
         },
+        ticket: ask.ticket,
     })
 }
 
@@ -235,14 +324,45 @@ pub(crate) fn core_given(given: &[api::PartGiven]) -> Result<Vec<core::PartGiven
     (1..).zip(given).map(part).collect()
 }
 
+/// Whoever has a dialog.
 pub(crate) fn asker(session: SessionId, speaker: api::Speaker) -> core::Asker {
     core::Asker {
         session,
         start: core::AgentStart::new(speaker.run),
+        standing: core::Standing::StandsStill,
         process: speaker.process,
         helper: speaker.helper,
         prompt: speaker.prompt,
         order: speaker.order,
+    }
+}
+
+/// What this daemon does not know is refused: I would decide without it.
+fn core_facts(facts: &api::Facts) -> Result<core::Facts, String> {
+    let undoing = match facts.undoing {
+        None => None,
+        Some(api::Undoing::CanBeUndone) => Some(core::Undoing::CanBeUndone),
+        Some(api::Undoing::Final) => Some(core::Undoing::Final),
+        Some(api::Undoing::Unknown) => {
+            return Err("this daemon does not know what it says of undoing it".to_owned());
+        }
+    };
+    let text = api::QuestionText::as_str;
+    Ok(core::Facts::new(
+        facts.holds_up.as_ref().map(text),
+        facts.without_an_answer.as_ref().map(text),
+        undoing,
+    ))
+}
+
+fn core_advice(advice: &api::Advice) -> Result<Option<core::Advice>, String> {
+    match advice {
+        api::Advice::Recommends { answer, why } => {
+            let why = why.as_ref().map(api::QuestionText::as_str);
+            Ok(Some(core::Advice::recommends(*answer, why)))
+        }
+        api::Advice::Nothing { why } => Ok(core::Advice::nothing(why.as_str())),
+        api::Advice::Unknown => Err("this daemon does not know what it recommends".to_owned()),
     }
 }
 
@@ -251,23 +371,28 @@ fn core_parts(parts: &[api::Part]) -> Result<core::Parts, String> {
         let text = api::QuestionText::as_str;
         let choice =
             |it: &api::Choice| core::Choice::new(text(&it.answer), it.leads_to.as_ref().map(text));
+        let advice = it.advice.as_ref().map(core_advice).transpose()?;
         let part = core::Part::new(
             text(&it.text),
             it.title.as_ref().map(text),
             it.choices.iter().map(choice).collect(),
-            it.recommends
-                .map(|answer| core::Advice::Recommends { answer }),
+            advice.flatten(),
             match it.pick {
                 api::Pick::One => core::Pick::One,
                 api::Pick::Several => core::Pick::Several,
             },
         );
-        match it.is_cut {
+        let part = match &it.background {
+            Some(background) => part.with_background(background.as_str()),
+            None => part,
+        };
+        Ok::<_, String>(match it.is_cut {
             true => part.with_more_in_its_dialog(),
             false => part,
-        }
+        })
     };
-    core::Parts::new(parts.iter().map(part).collect()).map_err(|error| error.to_string())
+    let parts = parts.iter().map(part).collect::<Result<_, _>>()?;
+    core::Parts::new(parts).map_err(|error| error.to_string())
 }
 
 pub(crate) fn ask_error(error: core::AskError) -> api::AskError {

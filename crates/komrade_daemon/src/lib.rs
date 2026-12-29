@@ -17,6 +17,7 @@ mod checkouts;
 mod configured_projects;
 mod control;
 mod convert;
+mod couriers;
 mod error;
 mod event;
 mod former_polling;

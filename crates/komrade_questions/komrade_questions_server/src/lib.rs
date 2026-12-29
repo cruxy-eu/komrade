@@ -25,8 +25,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Input, Keeping, KeptQuestion, Now, Output, QuestionRef, QuestionStores,
-    Questions, QuestionsConfig, QuestionsEvent, Replied, StillAsks, Waited, Watched,
+    Asker, Askers, Couriers, Input, Keeping, KeptQuestion, Letter, Mailed, Now, Output,
+    QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent, Replied, StillAsks,
+    Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -41,6 +42,9 @@ const WAITS_WITHIN: Duration = Duration::from_secs(20);
 
 /// How long it is asked what those who ask do. What is not known by then is not known.
 const LOOKS_WITHIN: Duration = Duration::from_secs(5);
+
+/// How long a courier has. What is not known to be sent by then is sent again later.
+const MAILS_WITHIN: Duration = Duration::from_secs(10);
 
 /// The questions of a daemon. A clone has the same ones.
 #[derive(Clone)]
@@ -70,6 +74,7 @@ struct Shared {
     emitted: mpsc::UnboundedSender<QuestionsEvent>,
     to_keep: mpsc::UnboundedSender<Box<KeptQuestion>>,
     refs: Refs,
+    post: Post,
     /// Changes when somebody who waits for an answer or for a save has to look again.
     news: watch::Sender<()>,
     looks: Notify,
@@ -106,6 +111,7 @@ impl QuestionsServer {
     /// answered, and write over it.
     pub async fn start<S: QuestionStores + 'static>(
         askers: impl Askers,
+        couriers: impl Couriers,
         stores: S,
         config: QuestionsConfig,
         run: RunId,
@@ -125,6 +131,7 @@ impl QuestionsServer {
             emitted,
             to_keep,
             refs: Refs::of(Arc::clone(&askers)),
+            post: Post::by(couriers),
             news: watch::Sender::new(()),
             looks: Notify::new(),
             looked: watch::Sender::new(0),
@@ -239,9 +246,16 @@ impl QuestionsServer {
         ask: api::Ask,
     ) -> Result<(), api::AskError> {
         let id = ask.id.clone();
-        let asker = wire::asker(session.clone(), ask.speaker.clone());
+        let (standing, speaker) = (ask.standing, ask.speaker.clone());
+        let asker = wire::asker(session.clone(), speaker);
         let ask = wire::ask(session, address, ask).map_err(|reason| {
-            self.shared.tell(Input::NotTaken { id, asker });
+            match standing {
+                api::Standing::StandsStill | api::Standing::Unknown => {
+                    self.shared.tell(Input::NotTaken { id, asker });
+                }
+                // It is told, and stands in no terminal.
+                api::Standing::WorksOn => {}
+            }
             api::AskError::NotValid { reason }
         })?;
         self.take_as_asked(ask)
@@ -323,6 +337,39 @@ impl Refs {
     }
 }
 
+/// A host without mail.
+#[derive(Debug, Clone, Copy)]
+pub struct NoMail;
+
+impl Couriers for NoMail {
+    async fn mail(&self, _: &SessionId, _: &QuestionId, _: &Letter) -> Mailed {
+        Mailed::NoMailbox
+    }
+}
+
+type Carried = Pin<Box<dyn Future<Output = Mailed> + Send>>;
+
+/// Who brings an answer to a session, of [`Couriers`].
+struct Post {
+    carry: Box<dyn Fn(SessionId, QuestionId, Letter) -> Carried + Send + Sync>,
+}
+
+impl Post {
+    fn by(couriers: impl Couriers) -> Self {
+        let couriers = Arc::new(couriers);
+        Self {
+            carry: Box::new(move |session, id, letter| {
+                let couriers = Arc::clone(&couriers);
+                Box::pin(async move {
+                    let mailed = couriers.mail(&session, &id, &letter);
+                    let mailed = tokio::time::timeout(MAILS_WITHIN, mailed).await;
+                    mailed.unwrap_or(Mailed::NotNow)
+                })
+            }),
+        }
+    }
+}
+
 impl Shared {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
@@ -371,6 +418,20 @@ impl Shared {
                         let refs = refs.await;
                         if let Some(shared) = shared.upgrade() {
                             shared.tell(Input::RefersTo { id, refs });
+                        }
+                    });
+                }
+                Output::Mail {
+                    session,
+                    id,
+                    letter,
+                } => {
+                    let carried = (self.post.carry)(session, id.clone(), letter);
+                    let shared = Weak::clone(&self.myself);
+                    tokio::spawn(async move {
+                        let mailed = carried.await;
+                        if let Some(shared) = shared.upgrade() {
+                            shared.tell(Input::Mailed { id, mailed });
                         }
                     });
                 }
@@ -491,7 +552,9 @@ impl FeatureServer for QuestionsServer {
             QuestionsOperation::Ask(_)
             | QuestionsOperation::DialogOpened(_)
             | QuestionsOperation::Answer(_)
-            | QuestionsOperation::ReadLog(_) => WhenStopped::Finishes,
+            | QuestionsOperation::ReadLog(_)
+            | QuestionsOperation::TookAnswer(_)
+            | QuestionsOperation::FindQuestion(_) => WhenStopped::Finishes,
         }
     }
 
@@ -508,6 +571,26 @@ impl FeatureServer for QuestionsServer {
             }
             (QuestionsOperation::WaitForAnswer(_), Actor::Me) => {
                 Reply::of::<api::WaitForAnswer>(Err(api::WaitForAnswerError::NoSession))
+            }
+            (QuestionsOperation::TookAnswer(took), Actor::Session { id, .. }) => {
+                let api::TookAnswer { id: question } = took;
+                self.shared.tell(Input::Took {
+                    session: id,
+                    id: question,
+                });
+                Reply::of::<api::TookAnswer>(Ok(()))
+            }
+            (QuestionsOperation::FindQuestion(find), Actor::Session { id, .. }) => {
+                let held = self.shared.held();
+                let questions = held.questions.asked_by(&id, &find.typed);
+                let questions = questions.map(wire::question).collect();
+                Reply::of::<api::FindQuestion>(Ok(api::Found { questions }))
+            }
+            (QuestionsOperation::FindQuestion(_), Actor::Me) => {
+                Reply::of::<api::FindQuestion>(Err(api::FindQuestionError::NoSession))
+            }
+            (QuestionsOperation::TookAnswer(_), Actor::Me) => {
+                Reply::of::<api::TookAnswer>(Err(api::TookAnswerError::NoSession))
             }
             (QuestionsOperation::DialogOpened(opened), Actor::Session { id, .. }) => {
                 Reply::of::<api::DialogOpened>(self.dialog_opened(id, opened))

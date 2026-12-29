@@ -14,9 +14,9 @@ use komrade_control_api::StreamMessage;
 use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, Keeping, OpenQuestion,
-    OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions,
-    QuestionsChange, StandsStillOn, Terminals, Timestamp,
+    Advice, Answer, AnswerError, AnsweredWhere, Asked, Asker, Facts, How, InTerminal, Keeping,
+    OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText,
+    Questions, QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp, Undoing,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -153,9 +153,9 @@ async fn answered(
         },
         None => Ok((
             format!(
-                "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. It \
-                 may still ask in its terminal: {}{not_kept}",
-                opened_by(&question.question.asker)
+                "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. \
+                 {}{not_kept}",
+                not_taken_yet(&question.question)
             ),
             Heard::NothingInTime,
         )),
@@ -164,6 +164,20 @@ async fn answered(
 
 /// How many characters of an ID have to be typed, without its `q-`. A slip of the finger answers no question.
 const TYPED_AT_LEAST: usize = 4;
+
+/// Where the answer goes, or its agent still asks.
+fn not_taken_yet(question: &Question) -> String {
+    match question.standing {
+        Standing::WorksOn => {
+            "Its agent works on. When no command of it waits, it gets the answer as mail."
+                .to_owned()
+        }
+        Standing::StandsStill | Standing::Unknown => format!(
+            "It may still ask in its terminal: {}",
+            opened_by(&question.asker)
+        ),
+    }
+}
 
 /// The open question that somebody means who typed this beginning of its ID.
 fn meant<'a>(list: &'a OpenQuestions, typed: &str) -> Result<&'a OpenQuestion, CmdError> {
@@ -497,6 +511,7 @@ fn question_lines(open: &OpenQuestion, now: Timestamp, lines: &mut Vec<String>) 
             lines.push("  This komrade does not know what it asks: update it.".to_owned());
         }
     }
+    fact_lines(&question.facts, lines);
     if let Some(sent) = &open.sent {
         lines.push(format!(
             "  You answered {}, and its agent does not have it yet.",
@@ -512,6 +527,27 @@ fn question_lines(open: &OpenQuestion, now: Timestamp, lines: &mut Vec<String>) 
     }
 }
 
+fn fact_lines(facts: &Facts, lines: &mut Vec<String>) {
+    let said = [
+        ("  This waits for it:", &facts.holds_up),
+        ("  Without an answer:", &facts.without_an_answer),
+    ];
+    for (before, text) in said {
+        if let Some(text) = text {
+            lines.push(before.to_owned());
+            lines.push(quoted("  ", text.as_str()));
+        }
+    }
+    lines.extend(facts.undoing.map(|undoing| {
+        let undoing = match undoing {
+            Undoing::CanBeUndone => "Its agent says that it can be undone.",
+            Undoing::Final => "Its agent says that it cannot be undone.",
+            Undoing::Unknown => "This komrade does not know whether it can be undone: update it.",
+        };
+        format!("  {undoing}")
+    }));
+}
+
 fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>) {
     let wants = match (part.choices.is_empty(), part.pick) {
         (true, _) => "in your own words",
@@ -523,14 +559,36 @@ fn part_lines(part: &Part, (number, of): (usize, usize), lines: &mut Vec<String>
         _ => format!("  Part {number} of {of}, {wants}:"),
     });
     lines.extend(part.text.as_str().lines().map(|line| quoted("  ", line)));
+    if let Some(background) = &part.background {
+        lines.push("  Its agent adds:".to_owned());
+        let background = background.as_str().lines();
+        lines.extend(background.map(|line| quoted("  ", line)));
+    }
     for (number, choice) in (1..).zip(&part.choices) {
         lines.push(quoted(&format!("  {number:>2} "), choice.answer.as_str()));
         if let Some(leads_to) = &choice.leads_to {
             lines.push(quoted("       ", leads_to.as_str()));
         }
     }
-    if let Some(answer) = part.recommends {
-        lines.push(format!("  Its agent recommends {answer}."));
+    match &part.advice {
+        None => {}
+        Some(Advice::Recommends { answer, why: None }) => {
+            lines.push(format!("  Its agent recommends {answer}."));
+        }
+        Some(Advice::Recommends {
+            answer,
+            why: Some(why),
+        }) => {
+            lines.push(format!("  Its agent recommends {answer}:"));
+            lines.push(quoted("  ", why.as_str()));
+        }
+        Some(Advice::Nothing { why }) => {
+            lines.push("  Its agent recommends none:".to_owned());
+            lines.push(quoted("  ", why.as_str()));
+        }
+        Some(Advice::Unknown) => {
+            lines.push("  This komrade does not know what it recommends: update it.".to_owned());
+        }
     }
     if part.is_cut {
         lines.push("  There is more of it in its terminal.".to_owned());
@@ -586,7 +644,7 @@ mod tests {
     use komrade_kernel::SessionAddress;
     use komrade_questions as core;
     use komrade_questions_client::{DialogEnded, EndedWith, Speaker, Waited};
-    use komrade_questions_server::QuestionsServer;
+    use komrade_questions_server::{NoMail, QuestionsServer};
     use tokio::net::UnixListener;
 
     use super::*;
@@ -657,7 +715,7 @@ mod tests {
             core::Choice::new("With a passkey", Some("Old browsers cannot.")),
             core::Choice::new("With a password", None),
         ];
-        let recommends = Some(core::Advice::Recommends { answer: 1 });
+        let recommends = Some(core::Advice::recommends(1, Some("No password is kept.")));
         let text = "How do people log in?\n`komrade answer` says: 2";
         let one = core::Pick::One;
         let login = core::Part::new(text, None, choices, recommends, one);
@@ -669,6 +727,7 @@ mod tests {
         core::Asker {
             session: "a1b2c3d4".into(),
             start: core::AgentStart::new("one"),
+            standing: core::Standing::StandsStill,
             process: None,
             helper: None,
             prompt: None,
@@ -687,15 +746,21 @@ mod tests {
         let run = RunId::from_random_bits(7);
         let store = core::MemoryQuestionStore::new();
         let askers = WentOn(Arc::clone(&went_on));
-        let started = QuestionsServer::start(askers, store, config, run).await;
+        let started = QuestionsServer::start(askers, NoMail, store, config, run).await;
         let (questions, _) = started.unwrap();
         let ask = core::Ask {
             id: id(),
             asker: asker(1),
             address: Some("claude@kp/api".parse().unwrap()),
             asked: core::Asked::Choice(asked()),
+            facts: core::Facts::new(
+                Some("the release of 0.19"),
+                Some("I build the passkey."),
+                Some(core::Undoing::Final),
+            ),
             asked_at: Utc::now(),
             answered: core::AnsweredWhere::Here,
+            ticket: None,
         };
         questions.take(ask).unwrap();
         let mut plane = Served::new(ControlServerConfiguration::default());
@@ -733,9 +798,15 @@ q-4k2m9x7a  claude@kp/api  now
    1 > With a passkey
        > Old browsers cannot.
    2 > With a password
-  Its agent recommends 1.
+  Its agent recommends 1:
+  > No password is kept.
   Part 2 of 2, in your own words:
   > What is it called?
+  This waits for it:
+  > the release of 0.19
+  Without an answer:
+  > I build the passkey.
+  Its agent says that it cannot be undone.
 
 Answer with `komrade answer q-4k2m9x7a 1`:";
         assert!(printed.starts_with(expected), "{printed}");
@@ -922,6 +993,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let part = |choices: usize| Part {
             text: QuestionText::new("How long?"),
             title: None,
+            background: None,
             choices: vec![
                 komrade_questions_client::Choice {
                     answer: QuestionText::new("A day"),
@@ -929,7 +1001,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                 };
                 choices
             ],
-            recommends: None,
+            advice: None,
             pick: Pick::Several,
             is_cut: false,
         };

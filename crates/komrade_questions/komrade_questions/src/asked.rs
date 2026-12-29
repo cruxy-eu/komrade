@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use komrade_kernel::{ItemNumber, Repository};
+use komrade_kernel::{ItemNumber, Repository, TicketKey};
 use komrade_text::{is_blank, one_line, several_lines};
 
 /// What somebody wants of me.
@@ -20,6 +20,8 @@ pub enum QuestionRef {
         repository: Repository,
         number: ItemNumber,
     },
+    /// As its asker names it.
+    Ticket { key: TicketKey },
 }
 
 /// Where a question can be answered.
@@ -99,12 +101,84 @@ impl Choice {
 }
 
 /// What the asker would do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Advice {
     Recommends {
         /// The number of the answer.
         answer: usize,
+        /// A dialog does not say it.
+        why: Option<Line>,
     },
+    /// It recommends none, which an honest asker says.
+    Nothing { why: Line },
+}
+
+impl Advice {
+    pub const WHY_LONGEST: usize = 600;
+
+    pub fn recommends(answer: usize, why: Option<&str>) -> Self {
+        Self::Recommends {
+            answer,
+            why: why.and_then(|it| said(it, Self::WHY_LONGEST)),
+        }
+    }
+
+    /// `None` without a reason: then nothing was said.
+    pub fn nothing(why: &str) -> Option<Self> {
+        said(why, Self::WHY_LONGEST).map(|why| Self::Nothing { why })
+    }
+}
+
+/// `text` in one line, when it says something.
+fn said(text: &str, most: usize) -> Option<Line> {
+    let text = one_line(text);
+    (!text.is_empty()).then(|| Line::cut(text, most))
+}
+
+/// Whether what I decide can be turned round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undoing {
+    CanBeUndone,
+    Final,
+}
+
+/// What an agent says around its question, as far as it does. A dialog has none of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facts {
+    holds_up: Option<Line>,
+    without_an_answer: Option<Line>,
+    undoing: Option<Undoing>,
+}
+
+impl Facts {
+    pub const LONGEST: usize = 600;
+
+    pub fn new(
+        holds_up: Option<&str>,
+        without_an_answer: Option<&str>,
+        undoing: Option<Undoing>,
+    ) -> Self {
+        let said = |it: Option<&str>| it.and_then(|it| said(it, Self::LONGEST));
+        Self {
+            holds_up: said(holds_up),
+            without_an_answer: said(without_an_answer),
+            undoing,
+        }
+    }
+
+    /// What else waits for the answer.
+    pub fn holds_up(&self) -> Option<&Line> {
+        self.holds_up.as_ref()
+    }
+
+    /// What happens when I say nothing.
+    pub fn without_an_answer(&self) -> Option<&Line> {
+        self.without_an_answer.as_ref()
+    }
+
+    pub fn undoing(&self) -> Option<Undoing> {
+        self.undoing
+    }
 }
 
 /// How many answers may be taken.
@@ -119,6 +193,7 @@ pub enum Pick {
 pub struct Part {
     pub(crate) text: Line,
     pub(crate) title: Option<Line>,
+    pub(crate) background: Option<Line>,
     pub(crate) choices: Vec<Choice>,
     pub(crate) advice: Option<Advice>,
     pub(crate) pick: Pick,
@@ -128,6 +203,7 @@ pub struct Part {
 impl Part {
     pub const LONGEST: usize = 4_000;
     pub const TITLE_LONGEST: usize = 100;
+    pub const BACKGROUND_LONGEST: usize = 8_000;
 
     /// Advice for an answer that there is not is none.
     pub fn new(
@@ -139,15 +215,27 @@ impl Part {
     ) -> Self {
         let title = title.map(one_line).filter(|it| !it.is_empty());
         let is_there = |it: &Advice| match it {
-            Advice::Recommends { answer } => (1..=choices.len()).contains(answer),
+            Advice::Recommends { answer, .. } => (1..=choices.len()).contains(answer),
+            Advice::Nothing { .. } => true,
         };
         Self {
             text: Line::cut(several_lines(text).trim().to_owned(), Self::LONGEST),
             title: title.map(|it| Line::cut(it, Self::TITLE_LONGEST)),
+            background: None,
             advice: advice.filter(is_there),
             choices,
             pick,
             has_more: false,
+        }
+    }
+
+    /// The same with what is good to know for it. A dialog has none.
+    pub fn with_background(self, background: &str) -> Self {
+        let background = several_lines(background).trim().to_owned();
+        Self {
+            background: (!background.is_empty())
+                .then(|| Line::cut(background, Self::BACKGROUND_LONGEST)),
+            ..self
         }
     }
 
@@ -168,12 +256,16 @@ impl Part {
         self.title.as_ref()
     }
 
+    pub fn background(&self) -> Option<&Line> {
+        self.background.as_ref()
+    }
+
     pub fn choices(&self) -> &[Choice] {
         &self.choices
     }
 
-    pub fn advice(&self) -> Option<Advice> {
-        self.advice
+    pub fn advice(&self) -> Option<&Advice> {
+        self.advice.as_ref()
     }
 
     pub fn pick(&self) -> Pick {
@@ -185,11 +277,20 @@ impl Part {
         self.has_more
     }
 
-    /// Whether all that its dialog shows is here.
+    /// Whether nothing of it was cut off, and all that its dialog shows is here.
     pub fn is_whole(&self) -> bool {
         let choices = self.choices.iter();
         let choices = choices.flat_map(|it| [Some(&it.answer), it.leads_to.as_ref()]);
-        let lines = [Some(&self.text), self.title.as_ref()];
+        let why = self.advice.as_ref().and_then(|it| match it {
+            Advice::Recommends { why, .. } => why.as_ref(),
+            Advice::Nothing { why } => Some(why),
+        });
+        let lines = [
+            Some(&self.text),
+            self.title.as_ref(),
+            self.background.as_ref(),
+            why,
+        ];
         let mut lines = lines.into_iter().chain(choices).flatten();
         !self.has_more && lines.all(Line::is_whole)
     }
@@ -289,11 +390,35 @@ mod tests {
     fn advice_is_for_an_answer_that_there_is() {
         let advised = |answer| {
             let choices = vec![Choice::new("red", None), Choice::new("blue", None)];
-            let advice = Some(Advice::Recommends { answer });
-            Part::new("Which?", None, choices, advice, Pick::One).advice()
+            let advice = Some(Advice::recommends(answer, Some("It stands out.")));
+            let part = Part::new("Which?", None, choices, advice, Pick::One);
+            part.advice().cloned()
         };
-        assert_eq!(advised(2), Some(Advice::Recommends { answer: 2 }));
+        let second = Advice::recommends(2, Some("It stands out."));
+        assert_eq!(advised(2), Some(second));
         assert_eq!(advised(3), None);
         assert_eq!(advised(0), None);
+    }
+
+    #[test]
+    fn what_says_nothing_is_not_said() {
+        assert_eq!(Advice::nothing(" \u{200b}"), None);
+        let without = Advice::Recommends {
+            answer: 1,
+            why: None,
+        };
+        assert_eq!(Advice::recommends(1, Some(" ")), without);
+        assert_eq!(Facts::new(Some(""), Some("\n"), None), Facts::default());
+        assert_eq!(part("Which?").with_background("\n").background(), None);
+    }
+
+    #[test]
+    fn a_background_keeps_its_lines_and_one_that_is_cut_is_said_to_be() {
+        let known = part("Which?").with_background("It is read once.\nSince 0.12.\n");
+        let background = known.background().unwrap();
+        assert_eq!(background.as_str(), "It is read once.\nSince 0.12.");
+        assert!(known.is_whole());
+        let long = "a".repeat(Part::BACKGROUND_LONGEST + 1);
+        assert!(!part("Which?").with_background(&long).is_whole());
     }
 }

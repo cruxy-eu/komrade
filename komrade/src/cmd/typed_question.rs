@@ -2,7 +2,7 @@
 //! recommended. It asks nobody and prints nothing.
 
 use clap::Args;
-use komrade_walkie_talkie_client::{Advice, Choice, Lacking, MailText, Undoing};
+use komrade_questions_client::{Advice, Choice, QuestionText, Undoing};
 
 /// Between an answer and what is said of it.
 const THEN: &str = ": ";
@@ -34,10 +34,17 @@ pub struct AsksArgs {
     /// What else waits for the answer, as `the release of 0.19`
     #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = text)]
     pub holds_up: Option<String>,
+}
 
-    /// Why you cannot say what each answer leads to
-    #[arg(long, value_name = "WHY", allow_hyphen_values = true, value_parser = text)]
-    pub as_it_is: Option<String>,
+/// What a question does not say, for somebody who has not seen the work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Lacking {
+    /// What these answers lead to, by their numbers.
+    WhatAnswersLeadTo { answers: Vec<usize> },
+    /// Which answer the asker would take, or why they recommend none.
+    Advice,
+    /// Something that a later daemon asks for.
+    Unknown,
 }
 
 /// Why what was typed is no question.
@@ -98,8 +105,8 @@ pub(super) fn text(typed: &str) -> Result<String, TypedQuestionError> {
 pub(super) fn choice(typed: &str) -> Choice {
     let (answer, leads_to) = parted(typed);
     Choice {
-        answer: MailText::new(answer),
-        leads_to: leads_to.map(MailText::new),
+        answer: QuestionText::new(answer),
+        leads_to: leads_to.map(QuestionText::new),
     }
 }
 
@@ -163,8 +170,8 @@ pub(super) fn advice(
     options: &[Choice],
 ) -> Result<Option<Advice>, TypedQuestionError> {
     if let Some(why) = &args.no_recommendation {
-        let why = MailText::new(why.as_str());
-        return Ok(Some(Advice::NoPreference { why }));
+        let why = QuestionText::new(why.as_str());
+        return Ok(Some(Advice::Nothing { why }));
     }
     let Some(typed) = &args.recommend else {
         return Ok(None);
@@ -189,7 +196,7 @@ pub(super) fn advice(
     match fits.as_slice() {
         [(at, _, why)] => Ok(Some(Advice::Recommends {
             answer: at + 1,
-            why: MailText::new(why.as_str()),
+            why: Some(QuestionText::new(why.as_str())),
         })),
         [] => Err(TypedQuestionError::RecommendsNoAnswer {
             answers: answers.iter().map(|it| (*it).to_owned()).collect(),
@@ -240,10 +247,7 @@ pub(super) fn goes_back(lacks: &[Lacking]) -> String {
                     [one] => format!("answer {one} leads"),
                     several => format!("the answers {} lead", several.join(", ")),
                 };
-                format!(
-                    "- what {which} to: `--option '<answer>: <what happens then>'`, or \
-                 `--as-it-is '<why you cannot say>'`"
-                )
+                format!("- what {which} to: `--option '<answer>: <what happens then>'`")
             }
             Lacking::Advice => "- what you would do: `--recommend '<answer>: <why>'`, or \
                             `--no-recommendation '<why>'`"
@@ -323,7 +327,7 @@ mod tests {
             (r"C:\: it is old", 4, "it is old"),
             (r"C:\\: it is old", 4, "it is old"),
         ] {
-            let why = MailText::new(why);
+            let why = Some(QuestionText::new(why));
             let advice = Advice::Recommends { answer, why };
             assert_eq!(recommended(typed, &options), Ok(Some(advice)), "{typed}");
         }
@@ -404,7 +408,6 @@ mod tests {
             &["--recommend", "--final"][..],
             &["--holds-up", "--recommend=main: it ships"],
             &["--no-recommendation", "-h"],
-            &["--as-it-is", "--can-undo"],
             &["--option", "--final"],
         ] {
             let refused = read(forgotten).err().expect("a text is missing");
@@ -427,7 +430,7 @@ mod tests {
         assert_eq!(
             goes_back(&[one, Lacking::Advice]),
             "the user reads it in a list, without your context, and cannot tell from it\n\
-             - what answer 2 leads to: `--option '<answer>: <what happens then>'`, or `--as-it-is '<why you cannot say>'`\n\
+             - what answer 2 leads to: `--option '<answer>: <what happens then>'`\n\
              - what you would do: `--recommend '<answer>: <why>'`, or `--no-recommendation '<why>'`\n\
              Say it and ask again"
         );

@@ -129,9 +129,10 @@ mod tests {
         QuestionStore as _, QuestionsConfig, SeenInTerminals, StillAsks,
     };
     use komrade_questions_api::{
-        AnsweredWhere, Ask, Asked, DialogEnded, EndedWith, How, OpenQuestions, Part, PartGiven,
-        Pick, QuestionText, Speaker, question_of_dialog,
+        AnsweredWhere, Ask, Asked, DialogEnded, EndedWith, Facts, How, OpenQuestions, Part,
+        PartGiven, Pick, QuestionText, Speaker, Standing, question_of_dialog,
     };
+    use komrade_questions_server::NoMail;
     use komrade_session::{AgentReport, AgentRun, Moment};
 
     use super::*;
@@ -167,18 +168,22 @@ mod tests {
         Ask {
             id: question_of_dialog("one", dialog),
             speaker: speaker(10),
+            standing: Standing::StandsStill,
             asked: Asked::Choice {
                 parts: vec![Part {
                     text: QuestionText::new("What is it called?"),
                     title: None,
+                    background: None,
                     choices: Vec::new(),
-                    recommends: None,
+                    advice: None,
                     pick: Pick::One,
                     is_cut: false,
                 }],
             },
             asked_at: "2026-06-25T13:58:02Z".parse().unwrap(),
             answered: AnsweredWhere::Here,
+            facts: Facts::default(),
+            ticket: None,
         }
     }
 
@@ -202,7 +207,7 @@ mod tests {
     /// The questions of a daemon that starts over `store` with what is in `files`.
     async fn starts(files: &AgentFiles, store: &MemoryQuestionStore) -> (QuestionsServer, Taken) {
         let (run, config) = (RunId::from_random_bits(7), QuestionsConfig::default());
-        let started = QuestionsServer::start(AllWentOn, store.clone(), config, run).await;
+        let started = QuestionsServer::start(AllWentOn, NoMail, store.clone(), config, run).await;
         let (questions, _events) = started.unwrap();
         // It works again for whoever starts next.
         store.fails("the disk is full");

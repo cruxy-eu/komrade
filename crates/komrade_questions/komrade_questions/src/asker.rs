@@ -19,11 +19,21 @@ impl AgentStart {
     }
 }
 
+/// What an agent does while its question is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// It asked in a dialog, and does nothing until that ends.
+    StandsStill,
+    /// It asked and works on, or ended its turn. So nothing that it does ends its question.
+    WorksOn,
+}
+
 /// Who asks, and when. It names no address: a free session has none, and asks too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asker {
     pub session: SessionId,
     pub start: AgentStart,
+    pub standing: Standing,
     /// The process of the agent, which tells it from one that it runs itself.
     pub process: Option<u32>,
     /// The helper of the agent that asks, which works by itself: what its agent does says nothing of it.
@@ -43,7 +53,10 @@ impl Asker {
 
     /// Whether both are said in the same turn of the same agent, or of the same helper of it.
     pub(crate) fn speaks_as(&self, other: &Self) -> bool {
-        self.is_of_the_agent_of(other) && self.helper == other.helper && self.prompt == other.prompt
+        self.standing == other.standing
+            && self.is_of_the_agent_of(other)
+            && self.helper == other.helper
+            && self.prompt == other.prompt
     }
 }
 
@@ -102,6 +115,9 @@ pub struct AskersError {
 pub trait Askers: Send + Sync + 'static {
     /// By what that speaker did since the [`order`](Asker::order) of `asker`, and never by what it does now: it may ask
     /// something else by then.
+    ///
+    /// One that [works on](Standing::WorksOn) is gone with its session, and not with its agent: the next one there may
+    /// be the same conversation.
     fn still_asks(&self, asker: &Asker) -> impl Future<Output = StillAsks> + Send;
 
     /// What a question of the session at `address` refers to, as far as that is known now, without a look at a forge or at

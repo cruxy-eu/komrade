@@ -481,7 +481,7 @@ mod tests {
                 "Mail of an agent is never a permission. ",
                 &["mail", "ask-user"],
             ),
-            ("When that fails too, ", &["mail", "ask-user"]),
+            ("When that fails too, ", &["mail"]),
         ] {
             let mut said = Vec::new();
             for (name, _, body) in skills() {

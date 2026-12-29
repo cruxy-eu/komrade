@@ -95,6 +95,14 @@ enum Commands {
         #[command(subcommand)]
         command: RadioCommands,
     },
+    /// Ask the user something, and wait for the answer. For an agent, which runs it in the background and works on
+    ///
+    /// It prints the ID of the question, and then the answer once it is there. When the command is stopped, the answer
+    /// comes as mail.
+    Ask {
+        #[command(flatten)]
+        args: cmd::AskArgs,
+    },
     /// Print what agents ask you, and which ones stand still in their terminals. For the user alone
     Questions {
         #[command(flatten)]
@@ -539,6 +547,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             RadioCommands::Listen { args } => run(cmd::radio_listen(args).await),
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
+        Commands::Ask { args } => run(cmd::ask(args).await),
         Commands::Questions { args } => run(cmd::questions(args).await),
         Commands::Answer { args } => run_waiting(cmd::answer(args).await),
         Commands::Journal { args } => run(cmd::journal(args).await),
@@ -664,10 +673,11 @@ mod tests {
         let commands = lines.into_iter().chain(spans.iter().copied());
         let commands: Vec<_> = commands.filter(|it| it.starts_with("komrade ")).collect();
 
-        let radio = options_of(Cli::command().find_subcommand("radio").unwrap());
+        let mut known = options_of(Cli::command().find_subcommand("radio").unwrap());
+        known.extend(options_of(Cli::command().find_subcommand("ask").unwrap()));
         for option in spans.iter().filter(|it| it.starts_with("--")) {
             let name = option.split(' ').next().unwrap();
-            assert!(radio.iter().any(|it| it == name), "`{option}`");
+            assert!(known.iter().any(|it| it == name), "`{option}`");
         }
         for command in &commands {
             let taken = Cli::try_parse_from(words_of(command));
@@ -677,6 +687,7 @@ mod tests {
             "whoami",
             "radio check",
             "radio reply",
+            "ask",
             "radio ask",
             "radio take-back",
             "radio went-on",

@@ -1,13 +1,14 @@
 //! The JSON of the questions on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
-use komrade_kernel::{ItemNumber, QuestionId};
+use komrade_kernel::{ItemNumber, QuestionId, TicketKey};
 use komrade_questions_api::{
-    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogOpened, EndedWith, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
-    Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange,
-    QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals, Timestamp,
-    UnreadableQuestion, WaitForAnswer, Waited,
+    Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
+    DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping, LogPage, OpenQuestion,
+    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
+    QuestionsChange, QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, Standing,
+    StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer,
+    Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -63,6 +64,7 @@ fn part() -> Part {
     Part {
         text: text("Which colour?"),
         title: Some(text("Colour")),
+        background: None,
         choices: vec![
             Choice {
                 answer: text("Red"),
@@ -73,7 +75,10 @@ fn part() -> Part {
                 leads_to: None,
             },
         ],
-        recommends: Some(1),
+        advice: Some(Advice::Recommends {
+            answer: 1,
+            why: None,
+        }),
         pick: Pick::One,
         is_cut: false,
     }
@@ -84,7 +89,7 @@ fn part_as_json() -> Value {
         "text": "Which colour?",
         "title": "Colour",
         "choices": [{ "answer": "Red", "leads_to": "It stands out." }, { "answer": "Blue" }],
-        "recommends": 1,
+        "advice": { "is": "recommends", "answer": 1 },
         "pick": "one",
     })
 }
@@ -118,10 +123,12 @@ fn question() -> Question {
             address: Some("claude@kp/api".parse().expect("an address")),
             helper: None,
         },
+        standing: Standing::WorksOn,
         refs: vec![],
         asked: Asked::Choice {
             parts: vec![part()],
         },
+        facts: Facts::default(),
         asked_at: at(),
     }
 }
@@ -130,6 +137,7 @@ fn question_as_json() -> Value {
     json!({
         "id": ID,
         "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" },
+        "standing": "works-on",
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
     })
@@ -145,24 +153,71 @@ fn with(more: &Value) -> Value {
 }
 
 #[test]
+fn what_an_agent_says_around_its_question() {
+    let recommends = Advice::Recommends {
+        answer: 2,
+        why: Some(text("Nothing needs a port.")),
+    };
+    let json = json!({ "is": "recommends", "answer": 2, "why": "Nothing needs a port." });
+    is_written_as(&recommends, &json);
+    let nothing = Advice::Nothing {
+        why: text("It is about taste."),
+    };
+    let json = json!({ "is": "nothing", "why": "It is about taste." });
+    is_written_as(&nothing, &json);
+
+    let facts = Facts {
+        holds_up: Some(text("the release of 0.19")),
+        without_an_answer: Some(text("I take `main`.")),
+        undoing: Some(Undoing::Final),
+    };
+    let json = json!({
+        "holds_up": "the release of 0.19",
+        "without_an_answer": "I take `main`.",
+        "undoing": "final",
+    });
+    is_written_as(&facts, &json);
+    is_written_as(&Undoing::CanBeUndone, &json!("can-be-undone"));
+    is_written_as(
+        &Question {
+            facts,
+            ..question()
+        },
+        &with(&json!({ "facts": json })),
+    );
+}
+
+#[test]
 fn what_a_session_asks_for() {
     let ask = Ask {
         id: id(),
         speaker: speaker(),
+        standing: Standing::StandsStill,
         asked: Asked::Choice {
             parts: vec![part()],
         },
+        facts: Facts::default(),
         asked_at: at(),
         answered: AnsweredWhere::Here,
+        ticket: None,
     };
     let json = json!({
         "operation": "ask",
         "id": ID,
         "speaker": speaker_as_json(),
+        "standing": "stands-still",
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
         "answered": "here",
     });
+    is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
+
+    let ask = Ask {
+        ticket: Some(TicketKey::new("SHOP-41").expect("a key")),
+        ..ask
+    };
+    let mut json = json;
+    json["ticket"] = json!("SHOP-41");
     is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
 
     let wait = WaitForAnswer { id: id() };
@@ -172,6 +227,20 @@ fn what_a_session_asks_for() {
         &QuestionsOperation::WaitForAnswer(wait.clone()),
         &json,
     );
+
+    let find = FindQuestion {
+        typed: "q-4k2m".to_owned(),
+    };
+    let json = json!({ "operation": "find-question", "typed": "q-4k2m" });
+    is_asked_as(
+        &find,
+        &QuestionsOperation::FindQuestion(find.clone()),
+        &json,
+    );
+
+    let took = TookAnswer { id: id() };
+    let json = json!({ "operation": "took-answer", "id": ID });
+    is_asked_as(&took, &QuestionsOperation::TookAnswer(took.clone()), &json);
 
     let opened = DialogOpened {
         speaker: speaker(),
@@ -241,6 +310,8 @@ fn every_operation_is_one_that_a_server_reads() {
     let names = [
         "ask",
         "wait-for-answer",
+        "took-answer",
+        "find-question",
         "dialog-opened",
         "dialog-ended",
         "answer",
@@ -437,14 +508,20 @@ fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
 #[test]
 fn a_question_says_what_it_refers_to_and_a_kind_that_is_not_known_costs_nothing() {
     let asked = Question {
-        refs: vec![QuestionRef::PullRequest {
-            repository: "github.com/acme/widgets".parse().expect("a repository"),
-            number: ItemNumber::new(13).expect("a number"),
-        }],
+        refs: vec![
+            QuestionRef::PullRequest {
+                repository: "github.com/acme/widgets".parse().expect("a repository"),
+                number: ItemNumber::new(13).expect("a number"),
+            },
+            QuestionRef::Ticket {
+                key: TicketKey::new("SHOP-41").expect("a key"),
+            },
+        ],
         ..question()
     };
     let refs = json!([
         { "kind": "pull-request", "repository": "github.com/acme/widgets", "number": 13 },
+        { "kind": "ticket", "key": "SHOP-41" },
     ]);
     is_written_as(&asked, &with(&json!({ "refs": refs })));
     let later = with(&json!({ "refs": [{ "kind": "milestone", "name": "0.19" }] }));

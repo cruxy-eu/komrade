@@ -8,10 +8,10 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId};
+use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Choice, Given, How, KeptQuestion, Line, Over, OwnWords, Part,
-    PartGiven, Parts, Pick, Question, QuestionRef, Sent,
+    Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, Line, Over,
+    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,8 @@ struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     refs: Vec<KeptRef>,
     asked: KeptAsked,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<KeptFacts>,
     asked_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sent: Option<KeptSent>,
@@ -57,6 +59,7 @@ struct Document {
 struct KeptAsker {
     session: SessionId,
     start: String,
+    standing: KeptStanding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     process: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,11 +70,21 @@ struct KeptAsker {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptStanding {
+    StandsStill,
+    WorksOn,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptRef {
     PullRequest {
         repository: Repository,
         number: ItemNumber,
+    },
+    Ticket {
+        key: TicketKey,
     },
 }
 
@@ -87,10 +100,12 @@ struct KeptPart {
     text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    background: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     choices: Vec<KeptChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    recommends: Option<usize>,
+    advice: Option<KeptAdvice>,
     pick: KeptPick,
     /// Whether something that its dialog shows is not here.
     #[serde(default, skip_serializing_if = "is_not")]
@@ -98,6 +113,37 @@ struct KeptPart {
     /// Whether more than the end of a long text is not here.
     #[serde(default, skip_serializing_if = "is_not")]
     has_more: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum KeptAdvice {
+    Recommends {
+        answer: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+    Nothing {
+        why: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holds_up: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    without_an_answer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    undoing: Option<KeptUndoing>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptUndoing {
+    CanBeUndone,
+    Final,
 }
 
 fn is_not(it: &bool) -> bool {
@@ -155,6 +201,7 @@ fn kept_ref(of: &QuestionRef) -> KeptRef {
             repository: repository.clone(),
             number: *number,
         },
+        QuestionRef::Ticket { key } => KeptRef::Ticket { key: key.clone() },
     }
 }
 
@@ -163,6 +210,7 @@ fn question_ref(kept: KeptRef) -> QuestionRef {
         KeptRef::PullRequest { repository, number } => {
             QuestionRef::PullRequest { repository, number }
         }
+        KeptRef::Ticket { key } => QuestionRef::Ticket { key },
     }
 }
 
@@ -178,6 +226,7 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
         address,
         refs,
         asked,
+        facts,
         asked_at,
     } = question.question();
     let document = Document {
@@ -189,6 +238,7 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
                 parts: parts.iter().map(part_of).collect(),
             },
         },
+        facts: facts_of(facts),
         asked_at: *asked_at,
         sent: sent.map(|Sent { given, at }| KeptSent {
             given: given_of(given),
@@ -236,6 +286,10 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         asker: Asker {
             session: document.asker.session,
             start: AgentStart::new(document.asker.start),
+            standing: match document.asker.standing {
+                KeptStanding::StandsStill => Standing::StandsStill,
+                KeptStanding::WorksOn => Standing::WorksOn,
+            },
             process: document.asker.process,
             helper: document.asker.helper,
             prompt: document.asker.prompt,
@@ -243,6 +297,7 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         },
         address: document.address,
         asked: Asked::Choice(parts),
+        facts: document.facts.map(read_facts).unwrap_or_default(),
         refs: document.refs.into_iter().map(question_ref).collect(),
         asked_at: document.asked_at,
     };
@@ -265,6 +320,7 @@ fn asker_of(asker: &Asker) -> KeptAsker {
     let Asker {
         session,
         start,
+        standing,
         process,
         helper,
         prompt,
@@ -273,11 +329,39 @@ fn asker_of(asker: &Asker) -> KeptAsker {
     KeptAsker {
         session: session.clone(),
         start: start.as_str().to_owned(),
+        standing: match standing {
+            Standing::StandsStill => KeptStanding::StandsStill,
+            Standing::WorksOn => KeptStanding::WorksOn,
+        },
         process: *process,
         helper: helper.clone(),
         prompt: prompt.clone(),
         order: *order,
     }
+}
+
+/// `None` when nothing was said.
+fn facts_of(facts: &Facts) -> Option<KeptFacts> {
+    let text = |line: &Line| line.as_str().to_owned();
+    (*facts != Facts::default()).then(|| KeptFacts {
+        holds_up: facts.holds_up().map(text),
+        without_an_answer: facts.without_an_answer().map(text),
+        undoing: facts.undoing().map(|it| match it {
+            Undoing::CanBeUndone => KeptUndoing::CanBeUndone,
+            Undoing::Final => KeptUndoing::Final,
+        }),
+    })
+}
+
+fn read_facts(facts: KeptFacts) -> Facts {
+    Facts::new(
+        facts.holds_up.as_deref(),
+        facts.without_an_answer.as_deref(),
+        facts.undoing.map(|it| match it {
+            KeptUndoing::CanBeUndone => Undoing::CanBeUndone,
+            KeptUndoing::Final => Undoing::Final,
+        }),
+    )
 }
 
 fn part_of(part: &Part) -> KeptPart {
@@ -289,9 +373,14 @@ fn part_of(part: &Part) -> KeptPart {
     KeptPart {
         text: text(part.text()),
         title: part.title().map(text),
+        background: part.background().map(text),
         choices: part.choices().iter().map(choice).collect(),
-        recommends: part.advice().map(|advice| match advice {
-            Advice::Recommends { answer } => answer,
+        advice: part.advice().map(|advice| match advice {
+            Advice::Recommends { answer, why } => KeptAdvice::Recommends {
+                answer: *answer,
+                why: why.as_ref().map(text),
+            },
+            Advice::Nothing { why } => KeptAdvice::Nothing { why: text(why) },
         }),
         pick: match part.pick() {
             Pick::One => KeptPick::One,
@@ -309,12 +398,21 @@ fn read_part(part: KeptPart) -> Part {
         &part.text,
         part.title.as_deref(),
         choices.collect(),
-        part.recommends.map(|answer| Advice::Recommends { answer }),
+        part.advice.and_then(|it| match it {
+            KeptAdvice::Recommends { answer, why } => {
+                Some(Advice::recommends(answer, why.as_deref()))
+            }
+            KeptAdvice::Nothing { why } => Advice::nothing(&why),
+        }),
         match part.pick {
             KeptPick::One => Pick::One,
             KeptPick::Several => Pick::Several,
         },
     );
+    let read = match &part.background {
+        Some(background) => read.with_background(background),
+        None => read,
+    };
     // A text that was cut is cut again. It is not where a build has more room for it, and then something is missing still.
     if part.has_more || (part.is_cut && read.is_whole()) {
         read.with_more_in_its_dialog()
@@ -360,10 +458,13 @@ mod tests {
     use super::*;
 
     /// Every question of [`examples`](komrade_questions_conformance::examples), one on each line, as it is kept.
+    ///
+    /// The form changed once after it came to main, when `standing` and the reason of an advice came: rows from before that
+    /// are not read, since no release wrote any.
     const KEPT: &str = include_str!("kept_question.jsonl");
 
     #[test]
-    fn a_question_is_kept_as_it_always_was() {
+    fn a_question_is_kept_and_read_in_the_form_of_today() {
         let examples = komrade_questions_conformance::examples();
         assert_eq!(examples.len(), KEPT.lines().count());
 
@@ -396,7 +497,7 @@ mod tests {
         assert!(texts.is_sorted_by(|one, other| one < other), "{texts:?}");
     }
 
-    const ASKED: &str = r#""asker":{"session":"a","start":"one","order":1},"asked":{"choice":{"parts":[{"text":"Secret?","choices":[{"answer":"secret"}],"pick":"one"}]}},"asked_at":"2026-12-29T13:58:02Z""#;
+    const ASKED: &str = r#""asker":{"session":"a","start":"one","standing":"works-on","order":1},"asked":{"choice":{"parts":[{"text":"Secret?","choices":[{"answer":"secret"}],"pick":"one"}]}},"asked_at":"2026-12-29T13:58:02Z""#;
 
     fn read_with(rest: &str, over_at: Option<&str>) -> Result<KeptQuestion, KeptQuestionError> {
         let row = QuestionRow {

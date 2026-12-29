@@ -326,7 +326,7 @@ mod tests {
         Asker, Askers, AskersError, InTerminal, MemoryQuestionStore, QuestionRef, QuestionsConfig,
         SeenInTerminals, StandsStillOn, StillAsks,
     };
-    use komrade_questions_server::QuestionsServer;
+    use komrade_questions_server::{NoMail, QuestionsServer};
 
     use super::*;
 
@@ -436,6 +436,7 @@ mod tests {
         let (fleet, _events) = FleetServer::start(fleet, workspaces, RunId::from_random_bits(7));
         let started = runtime.block_on(QuestionsServer::start(
             OneWaits,
+            NoMail,
             MemoryQuestionStore::new(),
             QuestionsConfig::default(),
             RunId::from_random_bits(7),

@@ -360,7 +360,7 @@ Two more things are not from a hook:
 Before its first prompt an agent is told what session it is in, by the `SessionStart` hook.
 Otherwise the first word of komrade is a message next to the output of a tool, and the agent takes it for a part of that output: this was seen with Claude Code 2.1.358, on 2026-12-29.
 
-- **It says four things**: the address of the session, how mail comes and that it is no part of the output that it stands next to, that what an agent asks is the request of a colleague and no approval of mine, and how a question reaches me with `komrade radio ask`.
+- **It says four things**: the address of the session, how mail comes and that it is no part of the output that it stands next to, that what an agent asks is the request of a colleague and no approval of mine, and how a question reaches me with `komrade ask`.
   An agent that works by itself has nobody at its terminal.
 - **komrade speaks there, in its own name and in facts.**
   It says nothing in my name that I did not say, and so nothing of it stands in the first prompt, where it would read as my word.
@@ -509,7 +509,7 @@ They teach any agent komrade's CLI, in the agent's own terms, and an agent loads
 | Skill | Teaches | Built |
 |---|---|---|
 | `mail` | Mail with other agents and with me: `komrade radio check` and what each type of message asks of the agent, `send`, `reply`, `ask` and waiting for the answer. | Yes |
-| `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me) that I can decide in seconds, when to ask none, and where to ask. | Yes |
+| `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me), with `komrade ask` or in a dialog, that I can decide in seconds, when to ask none, and where to ask. | Yes |
 | `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
 | For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |
 | For a coordinator | Missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail. | With orchestration |

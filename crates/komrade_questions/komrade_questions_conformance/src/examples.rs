@@ -1,9 +1,9 @@
 //! One example or more of everything that a question that is kept can hold.
 
-use komrade_kernel::ItemNumber;
+use komrade_kernel::{ItemNumber, TicketKey};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Choice, Given, How, KeptQuestion, OwnWords, Part, PartGiven,
-    Parts, Pick, Question, QuestionRef, Sent,
+    Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, OwnWords, Part,
+    PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
 };
 
 use crate::{first_moment, later, named};
@@ -19,21 +19,29 @@ fn whole(character: char) -> Question {
         "Which colour?\n\nIt is on every page.",
         Some("Colour"),
         colours,
-        Some(Advice::Recommends { answer: 1 }),
+        Some(Advice::recommends(1, Some("It is seen from afar."))),
         Pick::One,
     );
+    let colour = colour.with_background("The old one is grey.\n\nNobody chose it.");
     let pages = vec![
         Choice::new("The start", None),
         Choice::new("The rest", None),
     ];
     let pages = Part::new("On which pages?", None, pages, None, Pick::Several);
     let pages = pages.with_more_in_its_dialog();
-    let name_it = Part::new("What is it called?", None, Vec::new(), None, Pick::One);
+    let name_it = Part::new(
+        "What is it called?",
+        None,
+        Vec::new(),
+        Advice::nothing("It is about taste."),
+        Pick::One,
+    );
     Question {
         id: named(character),
         asker: Asker {
             session: "a1b2c3d4".into(),
             start: AgentStart::new("0c7e55aa"),
+            standing: Standing::StandsStill,
             process: Some(4711),
             helper: Some("a7".to_owned()),
             prompt: Some("7c41e0b2".to_owned()),
@@ -42,6 +50,11 @@ fn whole(character: char) -> Question {
         address: Some("claude@kp/0.19/api".parse().expect("an address")),
         refs: refs(),
         asked: Asked::Choice(Parts::new(vec![colour, pages, name_it]).expect("a question")),
+        facts: Facts::new(
+            Some("the release of 0.19"),
+            Some("I take red."),
+            Some(Undoing::Final),
+        ),
         asked_at: first_moment(),
     }
 }
@@ -49,12 +62,14 @@ fn whole(character: char) -> Question {
 /// One of each kind. It does not compile while there is a kind without one.
 fn refs() -> Vec<QuestionRef> {
     let _has_an_example = |it: &QuestionRef| match it {
-        QuestionRef::PullRequest { .. } => (),
+        QuestionRef::PullRequest { .. } | QuestionRef::Ticket { .. } => (),
     };
-    vec![QuestionRef::PullRequest {
+    let ticket = TicketKey::new("SHOP-41").expect("a key");
+    let pull_request = QuestionRef::PullRequest {
         repository: "github.com/acme/widgets".parse().expect("a repository"),
         number: ItemNumber::new(13).expect("a number"),
-    }]
+    };
+    vec![QuestionRef::Ticket { key: ticket }, pull_request]
 }
 
 /// A question of a free session, with nothing that may be left out.
@@ -66,6 +81,7 @@ pub(crate) fn bare(character: char) -> Question {
         asker: Asker {
             session: "b2c3d4e5".into(),
             start: AgentStart::new("one"),
+            standing: Standing::StandsStill,
             process: None,
             helper: None,
             prompt: None,
@@ -74,6 +90,7 @@ pub(crate) fn bare(character: char) -> Question {
         address: None,
         refs: Vec::new(),
         asked: Asked::Choice(Parts::new(vec![part]).expect("a question")),
+        facts: Facts::default(),
         asked_at: first_moment(),
     }
 }
@@ -145,11 +162,23 @@ pub fn examples() -> Vec<KeptQuestion> {
     };
     let answered = KeptQuestion::new(question, Some(sent), None);
     let asked = KeptQuestion::new(bare('i'), None, None);
+    let of_one_that_works_on = bare('j');
+    let of_one_that_works_on = Question {
+        asker: Asker {
+            standing: Standing::WorksOn,
+            ..of_one_that_works_on.asker
+        },
+        facts: Facts::new(None, None, Some(Undoing::CanBeUndone)),
+        ..of_one_that_works_on
+    };
+    let of_one_that_works_on = KeptQuestion::new(of_one_that_works_on, None, None);
     let ways = ways(&bare('b'));
     assert_eq!(ways.len(), 7, "each has an ID");
     let over = ('b'..='h')
         .zip(ways)
         .map(|(it, (how, sent))| KeptQuestion::new(bare(it), sent, Some((how, later(5)))));
-    let all = std::iter::once(answered).chain(over).chain([asked]);
+    let all = std::iter::once(answered)
+        .chain(over)
+        .chain([asked, of_one_that_works_on]);
     all.map(|it| it.expect("a question to keep")).collect()
 }
