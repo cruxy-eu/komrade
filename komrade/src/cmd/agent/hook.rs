@@ -444,7 +444,7 @@ mod tests {
                 printed.contains("The address of this session is login@kp/main."),
                 "{printed}"
             );
-            assert!(printed.contains("--to tom "), "{printed}");
+            assert!(printed.contains("`komrade ask "), "{printed}");
         }
         assert_eq!(begins("startup", Place::Free).await, None);
     }
