@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Attention, Timestamp};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
 
@@ -19,6 +19,8 @@ pub enum Shown {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MailView {
+    /// What I am called, once the daemon said it.
+    pub me: Option<Address>,
     /// Missing while no mail is in sight.
     pub list: Option<ListView>,
     /// The selected safehouse of that list.
@@ -49,7 +51,7 @@ pub struct FilterView {
     pub is_on: bool,
 }
 
-/// Whether the daemon has older safehouses that are not listed.
+/// Whether a list says that the daemon has older safehouses, which only one with a row for each that is known does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Older {
     None,
@@ -89,15 +91,32 @@ pub struct RowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenView {
     pub id: SafehouseId,
+    /// Another number each time that a safehouse is opened anew, also the same one. Missing until it is opened.
+    pub opened: Option<u64>,
     /// In the words of whoever opened it, who is said with it.
     pub subject: MailText,
     pub opened_by: Opener,
     pub with: Vec<Address>,
     /// The oldest first. It is the same value for as long as none came.
     pub messages: Arc<Vec<KeptMessage>>,
+    /// Where they are scrolled to as they come in sight. Missing until all of them are there, and the same from then on.
+    pub opens_at: Option<OpensAt>,
+    /// Where they went on to since: the place of the first of those that came while I was at the end. That one is at the
+    /// top, or the last one at the bottom when they fit. It is another place each time that they do.
+    pub goes_on_at: Option<usize>,
     /// Those of them that wait for me, the oldest first.
     pub waits: Vec<MessageId>,
     pub contact: Contact,
+    /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.
+    pub window: Attention,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpensAt {
+    /// The first one that I did not read is at the top: the one at this place among the messages.
+    Unread(usize),
+    /// I read every one, and the last is in sight.
+    End,
 }
 
 /// How the messages of a safehouse stand. Each safehouse has its own, whatever becomes of the stream of my mailbox.

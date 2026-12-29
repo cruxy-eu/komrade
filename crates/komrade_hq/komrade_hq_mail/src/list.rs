@@ -132,6 +132,10 @@ impl Selected {
         &self.row.safehouse
     }
 
+    pub(crate) fn unread(&self) -> usize {
+        self.row.left.unread
+    }
+
     /// How many messages in it I read by looking at them: none before I chose it.
     pub(crate) fn unread_that_i_look_at(&self) -> usize {
         match self.chosen {
@@ -370,7 +374,10 @@ impl List {
             empty: rows.is_empty().then(|| self.empty(listed)),
             rows,
             unreadable: listed.unreadable.to_vec(),
-            older: listed.older,
+            older: match self.filter {
+                Filter::All if self.drawn().next().is_some() => listed.older,
+                Filter::All | Filter::Unread | Filter::WaitsForMe => Older::None,
+            },
             trouble,
         }
     }

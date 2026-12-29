@@ -5,13 +5,15 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{
-    API, DOCS, Mail, ended, id, in_safehouse, listed, mine, newest, of_workspace, opened,
+    API, At, DOCS, Mail, ended, id, in_safehouse, listed, mine, newest, of_workspace, opened,
     safehouse, waiting, workspace,
 };
-use komrade_hq_mail::{Contact, MailCommand, MailEvent, MailInput, NoAnswer, Shown};
+use komrade_hq_mail::{
+    Contact, MailCommand, MailEvent, MailInput, NoAnswer, OpensAt, Shown, fixtures,
+};
 use komrade_hq_shell::Attention;
 use komrade_walkie_talkie_api::{
-    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Since,
+    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Scope, Since,
 };
 
 /// Two unread safehouses, of which the newer one is selected by itself.
@@ -186,7 +188,7 @@ fn a_safehouse_whose_messages_are_there_is_not_read_when_i_only_pass_it() {
 }
 
 #[test]
-fn what_i_chose_is_read_up_to_the_last_message_that_is_shown() {
+fn what_i_chose_is_read_up_to_the_last_message_that_is_there() {
     let mut mail = open();
 
     assert_eq!(mail.does(choose(3)), [marks(&mail, 5)]);
@@ -201,6 +203,205 @@ fn what_i_chose_is_read_up_to_the_last_message_that_is_shown() {
         &[waiting(3)],
     ));
     assert_eq!(mail.does(MailCommand::OpenSelected), []);
+}
+
+#[test]
+fn what_was_not_on_the_screen_is_not_read() {
+    let mut mail = two();
+    mail.has_room_for(1, &[]);
+    mail.said(in_safehouse(3), opened(Some(5)));
+    mail.takes(answers(&mail, 0, &[3, 5], 5));
+    assert_eq!(mail.does(choose(3)), [marks(&mail, 3)]);
+    mail.takes(marked(&mail, Ok(())));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 1)], &[]));
+
+    assert_eq!(mail.does(MailCommand::OpenSelected), []);
+    assert_eq!(mail.scrolls_to(At::Top(1)), [marks(&mail, 5)]);
+}
+
+/// Its unread message is the third of four.
+#[test]
+fn a_safehouse_opens_at_the_first_message_that_i_did_not_read_and_stays_there() {
+    let now = fixtures::as_of();
+    let mut mail = Mail::with(mine(&[], &[]));
+    mail.takes(MailInput::Mine(fixtures::mine_at(now)));
+    mail.shows(Shown::Place);
+    let id = mail.open().id.clone();
+    let scope = Scope::Safehouse { id: id.clone() };
+    mail.said(scope, opened(Some(821)));
+    assert_eq!(mail.open().opens_at, None, "nothing came");
+
+    mail.takes(MailInput::Messages {
+        question: mail.last_asked(),
+        safehouse: id.clone(),
+        answer: Ok(fixtures::messages_at(&id, now).unwrap()),
+    });
+
+    assert_eq!(mail.open().opens_at, Some(OpensAt::Unread(2)));
+
+    let newer = ListedMessages {
+        messages: vec![KeptMessage {
+            position: 830,
+            message: None,
+        }],
+        after: 821,
+        ..fixtures::messages_at(&id, now).unwrap()
+    };
+    let scope = Scope::Safehouse { id: id.clone() };
+    mail.said(scope, newest(830));
+    mail.takes(MailInput::Messages {
+        question: mail.last_asked(),
+        safehouse: id,
+        answer: Ok(newer),
+    });
+    assert_eq!(mail.open().messages.len(), 5);
+    assert_eq!(mail.open().opens_at, Some(OpensAt::Unread(2)), "it stays");
+}
+
+#[test]
+fn a_safehouse_opens_at_its_first_message_that_may_be_unread_and_at_its_end_when_i_read_them_all() {
+    let opens_at = open().open().opens_at;
+    assert_eq!(opens_at, Some(OpensAt::Unread(0)), "none can be read");
+
+    // `Unread`, which the place starts with, does not list it.
+    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)], &[]));
+    mail.shows(Shown::Place);
+    mail.does(choose(3));
+    mail.said(in_safehouse(3), opened(Some(5)));
+    mail.takes(answers(&mail, 0, &[3, 5], 5));
+    assert_eq!(mail.open().opens_at, Some(OpensAt::End));
+}
+
+/// The safehouse at 3, which I read to its end at 5, on a screen for two messages.
+fn read_to_its_end() -> Mail {
+    let mut mail = open();
+    assert_eq!(mail.does(choose(3)), [marks(&mail, 5)]);
+    mail.takes(marked(&mail, Ok(())));
+    mail.has_room_for(2, &[]);
+    mail.scrolls_to(At::End);
+    mail
+}
+
+/// The mailbox says that so many messages of the safehouse at 3 are unread.
+fn unread(mail: &mut Mail, unread: usize) {
+    mail.mine_is(mine(&[safehouse(3, DOCS, unread)], &[]));
+}
+
+#[test]
+fn what_came_while_i_was_elsewhere_starts_at_the_first_new_one_and_is_read_as_i_scroll() {
+    let mut mail = read_to_its_end();
+    mail.takes(MailInput::InSight(None));
+    unread(&mut mail, 5);
+
+    assert_eq!(mail.shows(Shown::Place), []);
+    mail.said(in_safehouse(3), opened(Some(12)));
+    let came = mail.takes(answers(&mail, 5, &[8, 9, 10, 11, 12], 12));
+
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    assert_eq!(came, [marks(&mail, 9)], "two of them are on the screen");
+    mail.takes(marked(&mail, Ok(())));
+    unread(&mut mail, 3);
+    assert_eq!(mail.scrolls_to(At::Top(5)), [marks(&mail, 12)]);
+}
+
+#[test]
+fn several_that_come_as_the_stream_opens_again_start_at_the_first_of_them() {
+    let mut mail = read_to_its_end();
+    mail.said(in_safehouse(3), ended());
+    unread(&mut mail, 3);
+
+    mail.said(in_safehouse(3), opened(Some(10)));
+    let came = mail.takes(answers(&mail, 5, &[8, 9, 10], 10));
+
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    assert_eq!(came, [marks(&mail, 9)]);
+}
+
+/// The safehouse at 3, which I read to 5, and which was not drawn since its messages came.
+fn opened_at_its_end_and_not_drawn() -> Mail {
+    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)], &[]));
+    mail.shows(Shown::Place);
+    mail.does(choose(3));
+    mail.has_room_for(2, &[]);
+    mail.takes_alone(MailInput::Window(Attention::Behind));
+    let scope = in_safehouse(3);
+    let said = opened(Some(5));
+    mail.takes_alone(MailInput::Scope { scope, said });
+    mail.takes_alone(answers(&mail, 0, &[3, 5], 5));
+    assert_eq!(mail.open().opens_at, Some(OpensAt::End));
+    mail
+}
+
+#[test]
+fn what_came_before_an_end_was_drawn_starts_at_the_first_new_one() {
+    let mut mail = opened_at_its_end_and_not_drawn();
+    let scope = in_safehouse(3);
+    let said = newest(12);
+    mail.takes_alone(MailInput::Scope { scope, said });
+    mail.takes_alone(answers(&mail, 5, &[8, 9, 10, 11, 12], 12));
+
+    mail.takes(MailInput::Window(Attention::InFront));
+
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    let marks_two = mail.mine_is(mine(&[safehouse(3, DOCS, 5)], &[]));
+    assert_eq!(
+        marks_two,
+        [marks(&mail, 9)],
+        "two of them are on the screen"
+    );
+}
+
+#[test]
+fn a_safehouse_that_is_opened_again_has_another_number() {
+    let mut mail = open();
+    let before = mail.open().opened;
+    assert!(before.is_some());
+    let search = |words: &str| MailCommand::Search {
+        query: words.to_owned(),
+    };
+    mail.does(search("nothing has these words"));
+    assert_eq!(mail.state.view().open, None);
+    mail.does(search(""));
+    mail.does(choose(3));
+    assert_ne!(mail.open().opened, before);
+}
+
+#[test]
+fn a_message_that_is_taller_than_the_screen_is_read_once_its_end_was_there() {
+    let mut mail = read_to_its_end();
+    mail.has_room_for(2, &[8]);
+    unread(&mut mail, 1);
+
+    mail.said(in_safehouse(3), newest(8));
+    let came = mail.takes(answers(&mail, 5, &[8], 8));
+
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    assert_eq!(came, [], "its end is below");
+    assert_eq!(mail.scrolls_to(At::End), [marks(&mail, 8)]);
+}
+
+#[test]
+fn messages_go_on_to_each_new_one_only_while_i_am_at_their_end() {
+    let mut mail = read_to_its_end();
+    mail.said(in_safehouse(3), newest(8));
+    mail.takes(answers(&mail, 5, &[8], 8));
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    mail.said(in_safehouse(3), newest(9));
+    mail.takes(answers(&mail, 8, &[9], 9));
+    assert_eq!(mail.open().goes_on_at, Some(3));
+
+    mail.scrolls_to(At::Top(0));
+    mail.said(in_safehouse(3), newest(10));
+    mail.takes(answers(&mail, 9, &[10], 10));
+    assert_eq!(mail.open().goes_on_at, Some(3), "I scrolled up");
+}
+
+#[test]
+fn g_w_goes_to_the_workspace_of_whoever_opened_the_safehouse() {
+    let mut mail = open();
+    let asked = mail.does(MailCommand::GoToWorkspace);
+    let workspace = "gmq/docs".parse().unwrap();
+    assert_eq!(asked, [MailEvent::WorkspaceAsked(workspace)]);
 }
 
 #[test]
@@ -226,6 +427,24 @@ fn nothing_is_read_in_a_window_that_i_do_not_look_at_or_that_shows_something_els
     assert_eq!(mail.takes(MailInput::Window(Attention::InFront)), []);
     assert_eq!(mail.state.view().open, None);
     assert_eq!(mail.shows(Shown::Place), [marks(&mail, 5)]);
+}
+
+#[test]
+fn what_came_behind_another_window_is_read_once_it_was_on_the_screen_in_front() {
+    let mut mail = open();
+    assert_eq!(mail.does(choose(3)), [marks(&mail, 5)]);
+    mail.takes(marked(&mail, Ok(())));
+
+    mail.takes(MailInput::Window(Attention::Behind));
+    mail.said(in_safehouse(3), newest(8));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 2)], &[]));
+    assert_eq!(mail.takes(answers(&mail, 5, &[7, 8], 8)), []);
+    assert_eq!(mail.open().window, Attention::Behind);
+
+    mail.has_room_for(1, &[]);
+    let marks_the_first = mail.takes(MailInput::Window(Attention::InFront));
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    assert_eq!(marks_the_first, [marks(&mail, 7)]);
 }
 
 #[test]

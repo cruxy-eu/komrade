@@ -37,8 +37,8 @@ fn a_window_that_opens_follows_each_of_its_streams_and_heard_nothing_yet() {
     ];
     assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
-    assert_eq!(shell.heard_at(&Stream::Inbox), None);
-    assert_eq!(shell.front(), Screen::Review);
+    assert_eq!(shell.live_at(&Stream::Inbox), None);
+    assert_eq!(shell.front(), Screen::Workspace);
     assert_eq!(shell.focus(), Focus::Commands);
 }
 
@@ -62,7 +62,7 @@ fn the_stream_of_the_sessions_stands_by_itself_and_is_followed_again_when_it_end
 
     shell.handle(ShellInput::Heard(Stream::Sessions), noon());
     assert_eq!(shell.connection(&Stream::Sessions), Connection::Live);
-    assert_eq!(shell.heard_at(&Stream::Inbox), Some(morning()));
+    assert_eq!(shell.live_at(&Stream::Inbox), Some(morning()));
 
     let ended = shell.handle(ShellInput::Ended(Stream::Sessions), noon());
     assert_eq!(ended, [ShellEffect::Follow(Stream::Sessions)]);
@@ -112,16 +112,16 @@ fn the_streams_of_the_fleet_and_of_my_mailbox_are_followed_again_when_they_end()
 fn a_message_makes_its_stream_live_as_of_the_moment_it_came() {
     let mut shell = live();
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Live);
-    assert_eq!(shell.heard_at(&Stream::Inbox), Some(morning()));
+    assert_eq!(shell.live_at(&Stream::Inbox), Some(morning()));
 
     let effects = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
 
     assert_eq!(effects, []);
-    assert_eq!(shell.heard_at(&Stream::Inbox), Some(noon()));
+    assert_eq!(shell.live_at(&Stream::Inbox), Some(noon()));
 }
 
 #[test]
-fn a_stream_that_does_not_open_says_why_and_is_as_old_as_its_last_message() {
+fn a_stream_that_does_not_open_says_why_and_is_as_of_the_moment_it_ended() {
     let mut shell = live();
 
     let ended = shell.handle(ShellInput::Ended(Stream::Inbox), noon());
@@ -143,9 +143,10 @@ fn a_stream_that_does_not_open_says_why_and_is_as_old_as_its_last_message() {
         stream: Stream::Inbox,
         refusal: Refusal::NotServed,
     };
-    shell.handle(not_served, noon());
+    let later = noon() + chrono::TimeDelta::hours(1);
+    shell.handle(not_served, later);
     assert_eq!(shell.connection(&Stream::Inbox), Connection::NotServed);
-    assert_eq!(shell.heard_at(&Stream::Inbox), Some(morning()));
+    assert_eq!(shell.live_at(&Stream::Inbox), Some(noon()));
 }
 
 #[test]
@@ -297,7 +298,7 @@ fn a_window_follows_the_change_it_looks_at_and_another_one_when_it_looks_elsewhe
         Connection::Live
     );
     assert_eq!(
-        shell.heard_at(&Stream::Change(change("one"))),
+        shell.live_at(&Stream::Change(change("one"))),
         Some(morning())
     );
 
@@ -307,7 +308,7 @@ fn a_window_follows_the_change_it_looks_at_and_another_one_when_it_looks_elsewhe
         shell.connection(&Stream::Change(change("two"))),
         Connection::Connecting
     );
-    assert_eq!(shell.heard_at(&Stream::Change(change("two"))), None);
+    assert_eq!(shell.live_at(&Stream::Change(change("two"))), None);
 
     let away = shell.handle(ShellInput::Looked(Vec::new()), noon());
     assert_eq!(away, [ShellEffect::LookAt(Vec::new())]);
@@ -337,7 +338,7 @@ fn each_change_that_a_window_looks_at_stands_by_itself_and_one_that_stays_goes_o
     shell.handle(ShellInput::Looked(with_another), noon());
     assert_eq!(shell.connection(&stream("one")), Connection::Live);
     assert_eq!(shell.handle(ShellInput::Heard(stream("two")), noon()), []);
-    assert_eq!(shell.heard_at(&stream("two")), None, "nobody looks at it");
+    assert_eq!(shell.live_at(&stream("two")), None, "nobody looks at it");
 }
 
 #[test]
@@ -353,11 +354,8 @@ fn the_stream_of_a_change_that_ends_by_itself_is_opened_again_while_the_window_l
         shell.connection(&Stream::Change(change("one"))),
         Connection::Connecting
     );
-    // What it brought stays as old as it is.
-    assert_eq!(
-        shell.heard_at(&Stream::Change(change("one"))),
-        Some(morning())
-    );
+    // What it brought was as the daemon had it until then.
+    assert_eq!(shell.live_at(&Stream::Change(change("one"))), Some(noon()));
 
     shell.handle(ShellInput::Looked(Vec::new()), noon());
     assert_eq!(

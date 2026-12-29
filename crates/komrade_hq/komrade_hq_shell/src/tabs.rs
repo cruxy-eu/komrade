@@ -150,6 +150,29 @@ pub enum TabCommand {
     StartShellBeside,
 }
 
+impl TabCommand {
+    /// Whether it is about the tabs and the panes that are in sight. The others go to a tab, or are about none.
+    pub(crate) fn is_about_what_is_in_sight(&self) -> bool {
+        match self {
+            Self::GoToPlace(_)
+            | Self::Next
+            | Self::Previous
+            | Self::Go(_)
+            | Self::Move(_)
+            | Self::EnterPane(_)
+            | Self::CloseFront
+            | Self::Close(_)
+            | Self::StartShellBeside => true,
+            Self::GoTo(_)
+            | Self::Enter
+            | Self::GoToSession
+            | Self::GoToTheList
+            | Self::OpenInMyTerminal
+            | Self::Start(_) => false,
+        }
+    }
+}
+
 /// What I do with the mouse held down on a tab, or on the line between two panes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DragCommand {
@@ -980,6 +1003,30 @@ impl AllTabs {
             at,
             opened,
         });
+    }
+
+    /// Says what is in sight once nothing covers the main area any more. `by` is who took away what did.
+    pub fn uncovered(&self, by: SelectedBy) -> TabsEvent {
+        let (row, tabs, at) = self.in_sight();
+        TabsEvent::InSight {
+            row,
+            tabs,
+            opened: match by {
+                SelectedBy::Me => at.iter().cloned().collect(),
+                SelectedBy::Itself => Vec::new(),
+            },
+            at,
+        }
+    }
+
+    /// Says that a place covers the main area, so no tab is in sight.
+    pub fn covered(&self) -> TabsEvent {
+        TabsEvent::InSight {
+            row: self.in_sight().0,
+            tabs: Vec::new(),
+            at: None,
+            opened: Vec::new(),
+        }
     }
 
     fn in_sight(&self) -> InSight {

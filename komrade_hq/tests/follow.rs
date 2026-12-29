@@ -21,8 +21,9 @@ use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
+use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_shell::{
-    Connection, Focus, NewSession, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -42,7 +43,9 @@ use komrade_sessions_client::{
     TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
-use komrade_walkie_talkie_client::{Kind, MyMail, MyMailChange, Waiting, WalkieTalkie};
+use komrade_walkie_talkie_client::{
+    Kind, MyMail, MyMailChange, Newest, Scope, Waiting, WalkieTalkie,
+};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
     CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState,
@@ -2328,4 +2331,99 @@ async fn a_question_to_me_is_in_the_inbox_while_my_mailbox_cannot_be_read_and_th
     let server = serve_my_mailbox(&socket, 2, &Publisher::new());
     app.until(|view| messages(view) == Some(2)).await;
     server.stop().await;
+}
+
+/// Takes in `input`, and returns what it asks of the tasks before they do it.
+fn asks(app: &mut App, input: Input) -> Vec<Effect> {
+    let effects = app.hq.handle(input, nine());
+    for effect in &effects {
+        app.effects.run(effect.clone());
+    }
+    effects
+}
+
+/// The first thing that the tasks say of the mail and that `wanted` takes, whatever they say of others.
+async fn said_of_the_mail<T>(app: &mut App, wanted: impl Fn(&MailInput) -> Option<T>) -> T {
+    let waiting = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if let Input::Messages(input) = &arrived.input
+                && let Some(it) = wanted(input)
+            {
+                return it;
+            }
+        }
+    };
+    let said = tokio::time::timeout(PATIENCE, waiting).await;
+    said.expect("the question is answered")
+}
+
+/// Until each is answered, the mail asks nothing more of that safehouse.
+#[tokio::test]
+async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere() {
+    let dir = TempDir::new().unwrap();
+    let mut app = App::open(&dir.path().join("daemon.sock"));
+    let mail = |command| Input::Command(Command::Mail(command));
+    let show = |screen| Input::Command(Command::Shell(ShellCommand::Show(screen)));
+    let is_not_now = |answer: Option<&NoAnswer>| matches!(answer, Some(NoAnswer::NotNow { .. }));
+
+    asks(&mut app, Input::Mail(fixtures::mail_at(nine())));
+    asks(&mut app, show(Screen::WalkieTalkie));
+    let open = app.hq.view().mail.open.as_ref().expect("one is open");
+    let safehouse = open.id.clone();
+    let messages = komrade_hq_mail::fixtures::messages_at(&safehouse, nine()).unwrap();
+    let state = Newest {
+        position: messages.newest,
+    };
+    let opened = Input::Messages(MailInput::Scope {
+        scope: Scope::Safehouse {
+            id: safehouse.clone(),
+        },
+        said: ScopeSaid::Message(StreamMessage::Snapshot(Snapshot {
+            run: RunId::from_random_bits(FIRST_RUN),
+            revision: Revision::new(1),
+            state,
+        })),
+    });
+    let asked = asks(&mut app, opened);
+    let asked = asked.iter().find_map(|effect| match effect {
+        Effect::AskMessages { question, .. } => Some(*question),
+        _ => None,
+    });
+    let asked = asked.expect("the messages are asked for");
+    asks(&mut app, show(Screen::Workspace));
+    let answer = said_of_the_mail(&mut app, |input| match input {
+        MailInput::Messages {
+            question, answer, ..
+        } if *question == asked => Some(answer.clone()),
+        _ => None,
+    });
+    assert!(is_not_now(answer.await.as_ref().err()));
+
+    let up_to = messages.newest;
+    asks(&mut app, show(Screen::WalkieTalkie));
+    // They came after all.
+    asks(
+        &mut app,
+        Input::Messages(MailInput::Messages {
+            question: asked,
+            safehouse: safehouse.clone(),
+            answer: Ok(messages),
+        }),
+    );
+    asks(&mut app, mail(MailCommand::OpenSelected));
+    let read = asks(&mut app, mail(MailCommand::InView { safehouse, up_to }));
+    let marked = read.iter().find_map(|effect| match effect {
+        Effect::MarkMail { question, .. } => Some(*question),
+        _ => None,
+    });
+    let marked = marked.expect("it is marked as read");
+    asks(&mut app, show(Screen::Workspace));
+    let answer = said_of_the_mail(&mut app, |input| match input {
+        MailInput::Marked {
+            question, answer, ..
+        } if *question == marked => Some(answer.clone()),
+        _ => None,
+    });
+    assert!(is_not_now(answer.await.as_ref().err()));
 }

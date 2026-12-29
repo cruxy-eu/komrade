@@ -198,6 +198,24 @@ fn is_at_a_heading(inbox: &InboxState) -> bool {
     headings.any(|heading| heading.selected)
 }
 
+impl InboxState {
+    /// The command that `key` runs while the keys are in a place that is in front of the tabs, at `focus`. The list is
+    /// next to it, so those work that are about none of its lines.
+    pub fn command_in_a_place(&self, key: &str, focus: Focus) -> Option<InboxCommand> {
+        let command = self.command_for(key, focus)?;
+        let is_about_no_line = matches!(
+            command,
+            InboxCommand::ToggleInbox
+                | InboxCommand::StartWork
+                | InboxCommand::StartWorkBesideTheOpen
+                | InboxCommand::OpenNotAdoptedHere
+                | InboxCommand::NextWorkspace
+                | InboxCommand::PreviousWorkspace
+        );
+        is_about_no_line.then_some(command)
+    }
+}
+
 /// The command that `key` runs in the inbox as `view` shows it, while the keys are at `focus`. Escape runs none when
 /// there is no search to end, so something else may want it.
 pub(crate) fn command_in(view: &InboxView, key: &str, focus: Focus) -> Option<InboxCommand> {

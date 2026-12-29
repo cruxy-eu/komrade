@@ -25,15 +25,21 @@ use crate::words;
 /// A moment. Review writes its moments as the same type.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
-/// A screen of the app: what fills the window.
-///
-/// There is one today, so nothing goes anywhere yet. Where I was before, and where back and forward lead, is kept
-/// here once a second screen exists.
+/// A screen of the app: what fills the main area, next to the list.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Screen {
-    /// The inbox, and what the selected row changes.
+    /// The tabs of the selected workspace.
     #[default]
-    Review,
+    Workspace,
+    /// The place that has my mail. It covers the tabs, which are as I left them once it is gone.
+    WalkieTalkie,
+}
+
+impl Screen {
+    /// Whether it is about no workspace, and covers the tabs.
+    pub fn is_a_place(self) -> bool {
+        self != Self::Workspace
+    }
 }
 
 /// A live stream of the daemon that the app follows.
@@ -155,6 +161,8 @@ pub enum ShellCommand {
     Tabs(TabCommand),
     /// Drag a tab, or the line between two panes.
     Drag(DragCommand),
+    /// Bring a screen to the front, with the keys in it. A workspace has them where they were before the place.
+    Show(Screen),
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
     /// Open the palette on this page, or close it when it is open on it.
@@ -210,6 +218,26 @@ pub enum Refreshing {
     Asking,
 }
 
+impl ShellCommand {
+    /// Whether it is about a tab or a pane that is in sight, so that it does nothing while a place covers them.
+    fn is_about_what_the_tabs_show(&self) -> bool {
+        match self {
+            Self::Tabs(command) => command.is_about_what_is_in_sight(),
+            Self::Open(page) => *page == Page::NEW_TAB,
+            Self::OpenNewTabIn(_) | Self::OpenSessionMenu { .. } | Self::AskToEnd => true,
+            // No key drags, and the menu of a session has keys of its own.
+            Self::Drag(_)
+            | Self::Menu(_)
+            | Self::Show(_)
+            | Self::Refresh
+            | Self::ToggleKeys
+            | Self::ToggleList
+            | Self::ToggleFactories
+            | Self::Toast { .. } => false,
+        }
+    }
+}
+
 /// Every named command that no feature runs.
 /// `R` alone is the seen mark, so a refresh is `⌘R`, which a text field has no use for.
 pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
@@ -223,6 +251,14 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_keys("⌘K", &["cmd-k"])
     .in_fields_too(),
+    Named::new(
+        "Walkie Talkie",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::Show(Screen::WalkieTalkie),
+        |shell: &Shell| shell.front != Screen::WalkieTalkie,
+    )
+    .with_symbol(Symbol::WalkieTalkie),
     Named::new(
         "Refresh",
         Group::Workspace,
@@ -238,7 +274,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Workspace,
         Kind::Often,
         ShellCommand::Open(Page::NEW_TAB),
-        |shell: &Shell| shell.tabs().is_of_a_workspace(),
+        |shell: &Shell| shell.shows_tabs() && shell.tabs().is_of_a_workspace(),
     )
     .with_symbol(Symbol::New)
     .with_keys("⌘T", &["cmd-t"])
@@ -275,7 +311,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Tabs,
         Kind::Moves,
         ShellCommand::Tabs(TabCommand::Next),
-        |shell: &Shell| shell.tabs.has_several(),
+        |shell: &Shell| shell.shows_tabs() && shell.tabs.has_several(),
     )
     .with_keys("⇧⌘]", &["cmd-}", "cmd-shift-]"])
     .in_fields_too()
@@ -285,7 +321,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Tabs,
         Kind::Moves,
         ShellCommand::Tabs(TabCommand::Previous),
-        |shell: &Shell| shell.tabs.has_several(),
+        |shell: &Shell| shell.shows_tabs() && shell.tabs.has_several(),
     )
     .with_keys("⇧⌘[", &["cmd-{", "cmd-shift-["])
     .in_fields_too()
@@ -295,7 +331,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Tabs,
         Kind::Acts,
         ShellCommand::Tabs(TabCommand::CloseFront),
-        |shell: &Shell| shell.tabs.front().is_some(),
+        |shell: &Shell| shell.shows_tabs() && shell.tabs.front().is_some(),
     )
     .with_keys("⌘W", &["cmd-w"])
     .in_fields_too(),
@@ -304,7 +340,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Tabs,
         Kind::Acts,
         ShellCommand::Tabs(TabCommand::StartShellBeside),
-        |shell: &Shell| shell.tabs().can_start_a_session,
+        |shell: &Shell| shell.shows_tabs() && shell.tabs().can_start_a_session,
     )
     .with_symbol(Symbol::Pane)
     .with_keys("⌘D", &["cmd-d"])
@@ -315,63 +351,63 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Way::Left,
         "⇧⌘←",
         &["cmd-shift-left"],
-        |shell| shell.tabs.can_move(Way::Left),
+        |shell| shell.shows_tabs() && shell.tabs.can_move(Way::Left),
     ),
     moves(
         "Split: move the tab right",
         Way::Right,
         "⇧⌘→",
         &["cmd-shift-right"],
-        |shell| shell.tabs.can_move(Way::Right),
+        |shell| shell.shows_tabs() && shell.tabs.can_move(Way::Right),
     ),
     moves(
         "Split: move the tab up",
         Way::Up,
         "⇧⌘↑",
         &["cmd-shift-up"],
-        |shell| shell.tabs.can_move(Way::Up),
+        |shell| shell.shows_tabs() && shell.tabs.can_move(Way::Up),
     ),
     moves(
         "Split: move the tab down",
         Way::Down,
         "⇧⌘↓",
         &["cmd-shift-down"],
-        |shell| shell.tabs.can_move(Way::Down),
+        |shell| shell.shows_tabs() && shell.tabs.can_move(Way::Down),
     ),
     goes(
         "Go to the pane on the left",
         Way::Left,
         "⌥⌘←",
         &["alt-cmd-left"],
-        |shell| shell.tabs.can_go(Way::Left),
+        |shell| shell.shows_tabs() && shell.tabs.can_go(Way::Left),
     ),
     goes(
         "Go to the pane on the right",
         Way::Right,
         "⌥⌘→",
         &["alt-cmd-right"],
-        |shell| shell.tabs.can_go(Way::Right),
+        |shell| shell.shows_tabs() && shell.tabs.can_go(Way::Right),
     ),
     goes(
         "Go to the pane above",
         Way::Up,
         "⌥⌘↑",
         &["alt-cmd-up"],
-        |shell| shell.tabs.can_go(Way::Up),
+        |shell| shell.shows_tabs() && shell.tabs.can_go(Way::Up),
     ),
     goes(
         "Go to the pane below",
         Way::Down,
         "⌥⌘↓",
         &["alt-cmd-down"],
-        |shell| shell.tabs.can_go(Way::Down),
+        |shell| shell.shows_tabs() && shell.tabs.can_go(Way::Down),
     ),
     Named::new(
         "End the session…",
         Group::Tabs,
         Kind::Acts,
         ShellCommand::AskToEnd,
-        |shell: &Shell| matches!(shell.tabs.front(), Some(Tab::Session(_))),
+        |shell: &Shell| shell.shows_tabs() && matches!(shell.tabs.front(), Some(Tab::Session(_))),
     )
     .with_symbol(Symbol::Stop),
     Named::new(
@@ -582,19 +618,35 @@ pub enum ShellEffect {
     Copy { text: String },
     /// Tell the features whose views the tabs show.
     Tell(TabsEvent),
+    /// Another screen came to the front.
+    CameToTheFront(Screen),
 }
 
-/// How one stream stands, and when it last said something.
+/// How one stream stands, and when it was last known to be live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Followed {
     connection: Connection,
-    heard_at: Option<Timestamp>,
+    live_at: Option<Timestamp>,
+}
+
+impl Followed {
+    /// It ended at `now`. Until then it was live, also while it had nothing to say.
+    fn ended(&mut self, now: Timestamp) {
+        if self.connection == Connection::Live {
+            self.live_at = Some(now);
+        }
+        self.connection = Connection::Connecting;
+    }
 }
 
 /// The state of one window that no feature owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shell {
     front: Screen,
+    /// Where the keys were before the place that is in front.
+    before_the_place: Area,
+    /// The screens that the place in front is over, the last one right under it. Empty while there is no place in front.
+    came_from: Vec<Screen>,
     focus: Focus,
     /// What is open over the window.
     over: Over,
@@ -632,7 +684,7 @@ struct FirstKey {
 /// A stream that is being opened, and brought nothing yet.
 const OPENING: Followed = Followed {
     connection: Connection::Connecting,
-    heard_at: None,
+    live_at: None,
 };
 
 impl Default for Shell {
@@ -646,6 +698,8 @@ impl Shell {
     pub fn new() -> Self {
         Self {
             front: Screen::default(),
+            before_the_place: Area::List,
+            came_from: Vec::new(),
             focus: Focus::Commands,
             over: Over::Nothing,
             beneath: Focus::Commands,
@@ -682,7 +736,21 @@ impl Shell {
 
     /// Takes in one input at the moment `now`, and returns what the app has to do.
     pub fn handle(&mut self, input: ShellInput, now: Timestamp) -> Vec<ShellEffect> {
-        let effects = self.take(input, now);
+        let by = match &input {
+            ShellInput::Command(ShellCommand::Tabs(_)) => SelectedBy::Me,
+            _ => SelectedBy::Itself,
+        };
+        let front = self.front;
+        let mut effects = self.take(input, now);
+        if self.front != front {
+            self.says_what_is_in_front(by, &mut effects);
+        } else if self.front.is_a_place() {
+            for effect in &mut effects {
+                if let ShellEffect::Tell(event @ TabsEvent::InSight { .. }) = effect {
+                    *event = self.tabs.covered();
+                }
+            }
+        }
         self.loading = self.tabs.is_loading().then(|| {
             let since = self.loading.map_or(now, |(since, _)| since);
             let says = match now >= since + LOADS_QUIETLY_FOR {
@@ -715,9 +783,32 @@ impl Shell {
                     .into_iter()
                     .collect()
             }
+            ShellInput::Command(ShellCommand::Show(screen)) => self.show(screen),
             ShellInput::Command(ShellCommand::Tabs(command)) => {
                 if command == TabCommand::GoToTheList {
                     self.list = Panel::Shown;
+                }
+                if self.front.is_a_place() {
+                    match command {
+                        TabCommand::GoToPlace(_)
+                        | TabCommand::Next
+                        | TabCommand::Previous
+                        | TabCommand::Go(_)
+                        | TabCommand::Move(_)
+                        | TabCommand::EnterPane(_)
+                        | TabCommand::CloseFront
+                        | TabCommand::Close(_)
+                        | TabCommand::StartShellBeside => return Vec::new(),
+                        TabCommand::GoToTheList => {
+                            self.put_the_keys(Focus::Commands);
+                            return Vec::new();
+                        }
+                        TabCommand::GoTo(_)
+                        | TabCommand::GoToSession
+                        | TabCommand::Enter
+                        | TabCommand::Start(_) => self.uncovers_the_tabs(),
+                        TabCommand::OpenInMyTerminal => {}
+                    }
                 }
                 if command == TabCommand::StartShellBeside && self.tabs.lacks_room_beside() {
                     let says = words::NO_ROOM_FOR_A_PANE.to_owned();
@@ -738,7 +829,7 @@ impl Shell {
             ShellInput::Layouts(message) => {
                 self.layouts = Followed {
                     connection: Connection::Live,
-                    heard_at: Some(now),
+                    live_at: Some(now),
                 };
                 match &message {
                     StreamMessage::Snapshot(said) | StreamMessage::Resync(said) => {
@@ -780,6 +871,7 @@ impl Shell {
             }
             ShellInput::WentToTheList => {
                 self.tabs.stay_here();
+                self.uncovers_the_tabs();
                 self.tell((Vec::new(), KeysGo::ToTheList))
             }
             ShellInput::StartAnswered { start, answer } => {
@@ -863,13 +955,20 @@ impl Shell {
             }
             ShellInput::Command(ShellCommand::AskToEnd) => {
                 self.tabs.stay_here();
-                if let Some(session) = self.session_in_front() {
+                let session = self.session_in_front();
+                if let Some(session) = session.filter(|_| self.shows_tabs()) {
                     let menu = SessionMenu::asking(session, MenuAt::Button);
                     self.open(Over::SessionMenu(menu));
                 }
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::Menu(command)) => self.in_the_menu(command),
+            // It drops from a button of the tabs.
+            ShellInput::Command(ShellCommand::Open(page))
+                if page == Page::NEW_TAB && !self.shows_tabs() =>
+            {
+                Vec::new()
+            }
             ShellInput::Command(ShellCommand::Open(page)) => {
                 match &self.over {
                     Over::Palette(palette) if *palette.page() == page => self.close(),
@@ -914,6 +1013,13 @@ impl Shell {
                 if self.list == Panel::Hidden && self.focus == Focus::Text {
                     self.focus = Focus::Commands;
                 }
+                // A place has keys of its own, and nothing else is in sight then.
+                if self.list == Panel::Hidden
+                    && self.front.is_a_place()
+                    && self.area() == Area::List
+                {
+                    self.put_the_keys(Focus::Tab);
+                }
                 Vec::new()
             }
             ShellInput::WindowOpened => vec![
@@ -944,7 +1050,7 @@ impl Shell {
             ShellInput::Heard(stream) => {
                 if let Some(followed) = self.followed_mut(&stream) {
                     followed.connection = Connection::Live;
-                    followed.heard_at = Some(now);
+                    followed.live_at = Some(now);
                 }
                 Vec::new()
             }
@@ -967,23 +1073,23 @@ impl Shell {
             }
             ShellInput::Ended(Stream::Inbox) => {
                 self.refresh_shown_until = None;
-                self.inbox.connection = Connection::Connecting;
+                self.inbox.ended(now);
                 vec![ShellEffect::Follow(Stream::Inbox)]
             }
             ShellInput::Ended(Stream::Sessions) => {
-                self.sessions.connection = Connection::Connecting;
+                self.sessions.ended(now);
                 vec![ShellEffect::Follow(Stream::Sessions)]
             }
             ShellInput::Ended(Stream::Fleet) => {
-                self.fleet.connection = Connection::Connecting;
+                self.fleet.ended(now);
                 vec![ShellEffect::Follow(Stream::Fleet)]
             }
             ShellInput::Ended(Stream::Layouts) => {
-                self.layouts.connection = Connection::Connecting;
+                self.layouts.ended(now);
                 vec![ShellEffect::Follow(Stream::Layouts)]
             }
             ShellInput::Ended(Stream::Mail) => {
-                self.mail.connection = Connection::Connecting;
+                self.mail.ended(now);
                 vec![ShellEffect::Follow(Stream::Mail)]
             }
             ShellInput::Ended(stream @ Stream::Change(_)) => {
@@ -992,7 +1098,7 @@ impl Shell {
                 let Some(followed) = self.followed_mut(&stream) else {
                     return Vec::new();
                 };
-                followed.connection = Connection::Connecting;
+                followed.ended(now);
                 vec![ShellEffect::LookAt(self.changes_looked_at())]
             }
             ShellInput::Focused(focus) => {
@@ -1022,7 +1128,7 @@ impl Shell {
                 }
                 // Following the other head is following another stream, which starts with a snapshot.
                 self.counting = counting;
-                self.inbox.connection = Connection::Connecting;
+                self.inbox.ended(now);
                 let mut effects = vec![ShellEffect::Follow(Stream::Inbox)];
                 if !self.looking.is_empty() {
                     for (_, followed) in &mut self.looking {
@@ -1047,16 +1153,81 @@ impl Shell {
         }
     }
 
+    fn shows_tabs(&self) -> bool {
+        !self.front.is_a_place()
+    }
+
+    fn uncovers_the_tabs(&mut self) {
+        self.front = Screen::Workspace;
+        self.came_from.clear();
+    }
+
+    fn show(&mut self, screen: Screen) -> Vec<ShellEffect> {
+        let before = self.area();
+        if screen == self.front {
+            if screen.is_a_place() && before == Area::List {
+                self.put_the_keys(Focus::Tab);
+                return vec![ShellEffect::Tell(TabsEvent::KeysTaken)];
+            }
+            return Vec::new();
+        }
+        let from = std::mem::replace(&mut self.front, screen);
+        if screen.is_a_place() {
+            // A session that I started before does not take the keys from the place.
+            self.tabs.stay_here();
+            match self.came_from.iter().position(|it| *it == screen) {
+                Some(at) => self.came_from.truncate(at),
+                None => self.came_from.push(from),
+            }
+            if !from.is_a_place() {
+                self.before_the_place = before;
+            }
+            self.put_the_keys(Focus::Tab);
+        } else {
+            self.came_from.clear();
+            self.put_the_keys(match self.before_the_place {
+                Area::List => Focus::Commands,
+                Area::Main => self.focus_of_the_tab(),
+            });
+        }
+        let is_taken = before == Area::List && self.area() == Area::Main;
+        let taken = is_taken.then_some(ShellEffect::Tell(TabsEvent::KeysTaken));
+        taken.into_iter().collect()
+    }
+
+    /// Says which screen is in front, and which tabs are in sight with it, before anything else that `effects` say.
+    fn says_what_is_in_front(&self, by: SelectedBy, effects: &mut Vec<ShellEffect>) {
+        effects.retain(|it| !matches!(it, ShellEffect::Tell(TabsEvent::InSight { .. })));
+        let in_sight = match self.front.is_a_place() {
+            true => self.tabs.covered(),
+            false => self.tabs.uncovered(by),
+        };
+        let first = [
+            ShellEffect::CameToTheFront(self.front),
+            ShellEffect::Tell(in_sight),
+        ];
+        effects.splice(0..0, first);
+    }
+
+    fn focus_of_the_tab(&self) -> Focus {
+        match self.tabs.front() {
+            Some(Tab::Session(_)) => Focus::Session,
+            Some(Tab::Changes) | None => Focus::Tab,
+        }
+    }
+
     /// Moves the keys as the tabs say, and hands on what they tell the features.
     fn tell(&mut self, (events, keys): (Vec<TabsEvent>, KeysGo)) -> Vec<ShellEffect> {
         let before = self.area();
         let mut events = events;
+        // Tabs that come and go behind a place leave the keys where they are.
+        let keys = match self.shows_tabs() {
+            true => keys,
+            false => KeysGo::Nowhere,
+        };
         match (keys, before) {
             (KeysGo::ToTheTab, _) => {
-                self.put_the_keys(match self.tabs.front() {
-                    Some(Tab::Session(_)) => Focus::Session,
-                    Some(Tab::Changes) | None => Focus::Tab,
-                });
+                self.put_the_keys(self.focus_of_the_tab());
                 if before == Area::List {
                     events.push(TabsEvent::KeysTaken);
                 }
@@ -1282,6 +1453,14 @@ impl Shell {
         })
     }
 
+    /// What `key` does with the place in front when nothing else wants it: `escape` goes back to where I came from,
+    /// while the keys are in the window.
+    pub fn left_by(&self, key: &str) -> Option<ShellCommand> {
+        let is_a_command = matches!(self.focus, Focus::Commands | Focus::Tab);
+        let under = *self.came_from.last()?;
+        (key == "escape" && is_a_command).then_some(ShellCommand::Show(under))
+    }
+
     /// The command that `key` runs that no feature has: in the list of every key and in the one of the factories, the
     /// ones that close it, and those of [`COMMANDS`] elsewhere.
     pub fn command_for(&self, key: &str) -> Option<ShellCommand> {
@@ -1291,7 +1470,10 @@ impl Shell {
             Some(ShellCommand::Tabs(place))
         };
         match &self.over {
-            Over::Nothing => named(self.focus).or_else(place),
+            Over::Nothing => {
+                let command = named(self.focus).or_else(place);
+                command.filter(|it| self.shows_tabs() || !it.is_about_what_the_tabs_show())
+            }
             // The "+" closes by its own key, and the whole palette takes its place by that of the palette.
             Over::Palette(palette) if *palette.page() == Page::NEW_TAB => {
                 named(Focus::Commands).filter(|command| matches!(command, ShellCommand::Open(_)))
@@ -1315,7 +1497,7 @@ impl Shell {
         self.counting
     }
 
-    /// The screen that fills the window.
+    /// The screen that fills the main area.
     pub fn front(&self) -> Screen {
         self.front
     }
@@ -1336,7 +1518,7 @@ impl Shell {
             | Over::Dialog => self.beneath,
         };
         match focus {
-            Focus::Tab | Focus::Session => Area::Main,
+            Focus::Tab | Focus::Session | Focus::TextInPlace => Area::Main,
             Focus::Commands | Focus::Text | Focus::Menu => Area::List,
         }
     }
@@ -1371,9 +1553,10 @@ impl Shell {
             .map_or(Connection::Connecting, |followed| followed.connection)
     }
 
-    /// When `stream` last said something. While it is not live, what it brought is as of this moment.
-    pub fn heard_at(&self, stream: &Stream) -> Option<Timestamp> {
-        self.followed(stream)?.heard_at
+    /// When `stream` was last known to be live: as it ended, or as it last said something while it is open. What it brought
+    /// is as of this moment.
+    pub fn live_at(&self, stream: &Stream) -> Option<Timestamp> {
+        self.followed(stream)?.live_at
     }
 
     /// The changes that the window looks at.

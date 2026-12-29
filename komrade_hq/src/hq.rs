@@ -5,7 +5,7 @@
 //! says happened to the inputs of the others, in [`route`].
 //! It decides nothing else: what a feature does with an input is the feature's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use std::time::Duration;
@@ -19,14 +19,17 @@ use komrade_hq_inbox::{
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WaitingMail,
     WorkspaceEnd,
 };
-use komrade_hq_mail::{MailEvent, MailInput, MailMessage, MailState};
+use komrade_hq_mail::{
+    Filter as MailFilter, MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView,
+    QuestionId, Shown as MailShown,
+};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
-    PaletteView, Panel, Refreshing, Refusal, Room, RowId, SelectedBy, SessionMenuView, SessionName,
-    SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast, StartAnswer, Stream,
-    TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to,
-    command_for, is_a_first_key, key_lines, offered, repeats,
+    PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy, SessionMenuView,
+    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast,
+    StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp,
+    UnreadCounts, bound_to, command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -36,8 +39,9 @@ use komrade_hq_terminal::{
     AttachId, KeysAt, Palette, Size, SizeWeight, TerminalCommand, TerminalConfig, TerminalEvent,
     TerminalInput, TerminalState, TerminalsView, WhenDown,
 };
-use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{Repository, SafehouseId, SessionId, WorkspaceAddress};
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
+use komrade_walkie_talkie_client::{ListMessages, Mark, Scope};
 use komrade_workspaces_client::{
     BranchesToStartFrom, Consent, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
 };
@@ -84,6 +88,8 @@ pub enum Input {
     MailRefused(Refusal),
     /// The stream of my mailbox ended after it was open.
     MailEnded,
+    /// What the streams of the messages say, and the answers to what the mail asked and told.
+    Messages(MailInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
     Layouts(LayoutMessage),
     /// That stream did not open. The tasks try again, and say so each time.
@@ -200,6 +206,8 @@ pub enum Command {
     Change(ChangeCommand),
     /// Something I did in the terminal that I am at.
     Terminal(TerminalCommand),
+    /// Something I did in the mail.
+    Mail(MailCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
     /// Something I did with the switch of factories.
@@ -250,6 +258,19 @@ pub enum Effect {
     /// Open the stream of my mailbox, in the place of the one that is followed, and try until it opens. Each try that
     /// fails comes back as [`Input::MailRefused`], and each message as [`Input::Mail`].
     FollowMail,
+    /// Follow the messages of each of these scopes, and of no other. The stream of one that is followed already stays open,
+    /// and one that ends is opened again. What each says comes back as [`MailInput::Scope`].
+    FollowMessages { scopes: BTreeSet<Scope> },
+    /// Ask for messages of `safehouse`. The answer comes back as [`MailInput::Messages`], always: one that did not come is
+    /// answered as not now.
+    AskMessages {
+        question: QuestionId,
+        safehouse: SafehouseId,
+        list: ListMessages,
+    },
+    /// Mark what I read. The answer comes back as [`MailInput::Marked`], always, as that of
+    /// [`AskMessages`](Self::AskMessages) does.
+    MarkMail { question: QuestionId, mark: Mark },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
     /// [`Input::Layouts`].
@@ -383,6 +404,8 @@ pub enum Event {
     Start(StartEvent),
     Factories(FactoriesEvent),
     Mail(MailEvent),
+    /// This screen came to the front.
+    Screen(Screen),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -483,6 +506,19 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
+        Event::Inbox(InboxEvent::MailAsked) => vec![
+            Routed::Shell(ShellInput::Command(ShellCommand::Show(
+                Screen::WalkieTalkie,
+            ))),
+            // What I searched for before may leave out what the card says.
+            Routed::Mail(MailInput::Command(MailCommand::CloseSearch)),
+            Routed::Mail(MailInput::Command(MailCommand::Show {
+                filter: MailFilter::WaitsForMe,
+            })),
+        ],
+        Event::Inbox(InboxEvent::WentToTheWorkspace) => {
+            vec![Routed::Shell(ShellInput::WentToTheList)]
+        }
         Event::Inbox(InboxEvent::SessionChosen(session)) => {
             vec![in_the_tabs(TabCommand::GoTo(Tab::Session(session)))]
         }
@@ -581,7 +617,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Factories(FactoriesInput::WentOutside { project })]
         }
         Event::Factories(FactoriesEvent::ListWithin(within)) => {
-            vec![Routed::Inbox(InboxInput::ListWithin(within))]
+            vec![
+                Routed::Inbox(InboxInput::ListWithin(within.clone())),
+                Routed::Mail(MailInput::ListWithin(within)),
+            ]
         }
         Event::Factories(FactoriesEvent::TellsOf(projects)) => {
             vec![Routed::Inbox(InboxInput::SwitchTellsOf(projects))]
@@ -597,15 +636,39 @@ pub fn route(event: Event) -> Vec<Routed> {
             });
             vec![Routed::Inbox(InboxInput::MailWaits(waits.collect()))]
         }
-        // They come of mail that is in sight, and no window shows any yet.
-        Event::Mail(
-            MailEvent::Follow(_)
-            | MailEvent::ListAsked { .. }
-            | MailEvent::MessagesAsked { .. }
-            | MailEvent::MarkAsked { .. }
-            | MailEvent::SearchEntered
-            | MailEvent::SearchLeft,
-        ) => Vec::new(),
+        Event::Mail(MailEvent::Follow(scopes)) => {
+            vec![Routed::Task(Effect::FollowMessages { scopes })]
+        }
+        Event::Mail(MailEvent::MessagesAsked {
+            question,
+            safehouse,
+            list,
+        }) => vec![Routed::Task(Effect::AskMessages {
+            question,
+            safehouse,
+            list,
+        })],
+        Event::Mail(MailEvent::MarkAsked { question, mark }) => {
+            vec![Routed::Task(Effect::MarkMail { question, mark })]
+        }
+        Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
+            vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
+        }
+        Event::Mail(MailEvent::SearchEntered) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
+        }
+        Event::Mail(MailEvent::SearchLeft) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        // It comes of the tab of a workspace, and no window has that yet.
+        Event::Mail(MailEvent::ListAsked { .. }) => Vec::new(),
+        Event::Screen(screen) => {
+            let shown = match screen {
+                Screen::Workspace => None,
+                Screen::WalkieTalkie => Some(MailShown::Place),
+            };
+            vec![Routed::Mail(MailInput::InSight(shown))]
+        }
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
         Event::Start(StartEvent::PlacesAsked { question, after }) => {
@@ -659,9 +722,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         })],
         // The list has its card, and that its session, when review says so, which may be later.
         Event::Start(StartEvent::WorkspaceChosen { workspace, session }) => {
+            let shown = Routed::Shell(ShellInput::Command(ShellCommand::Show(Screen::Workspace)));
             let made = Routed::Inbox(InboxInput::WorkspaceMade { workspace });
             let session = session.map(|it| Routed::Shell(ShellInput::SessionComes(it)));
-            [made].into_iter().chain(session).collect()
+            [shown, made].into_iter().chain(session).collect()
         }
         Event::Start(StartEvent::PreferencesChanged) => vec![Routed::Keep],
         Event::Start(StartEvent::Say(toast)) => vec![Routed::Shell(ShellInput::Say(toast))],
@@ -696,16 +760,23 @@ fn in_the_tabs(command: TabCommand) -> Routed {
 pub struct View<'a> {
     /// How the stream of review stands.
     pub connection: Connection,
-    /// When review last said something. While the stream is not live, the inbox is as of this moment.
+    /// When the stream of review was last known to be live, which the inbox is as of.
     pub as_of: Option<Timestamp>,
-    /// How the stream of the sessions stands, and when it last said something.
+    /// How the stream of the sessions stands, and when it was last known to be live.
     pub sessions_connection: Connection,
     pub sessions_as_of: Option<Timestamp>,
     /// Where the keys go.
     pub focus: Focus,
     /// The part of the window that they are in, or come back to when what is open over it closes.
     pub keys_in: Area,
+    /// What fills the main area.
+    pub front: Screen,
     pub inbox: &'a InboxView,
+    /// The mail in sight.
+    pub mail: &'a MailView,
+    /// How the stream of my mailbox stands, and when it was last known to be live.
+    pub mail_connection: Connection,
+    pub mail_as_of: Option<Timestamp>,
     /// The tabs of the main area.
     pub tabs: TabsView<'a>,
     /// The terminal of each session in sight.
@@ -862,10 +933,12 @@ impl Hq {
                 Routed::Shell(ShellInput::WindowActivated),
                 Routed::Change(ChangeInput::Window(Attention::InFront)),
                 Routed::Terminal(TerminalInput::Window(Attention::InFront)),
+                Routed::Mail(MailInput::Window(Attention::InFront)),
             ],
             Input::WindowLeft => vec![
                 Routed::Change(ChangeInput::Window(Attention::Behind)),
                 Routed::Terminal(TerminalInput::Window(Attention::Behind)),
+                Routed::Mail(MailInput::Window(Attention::Behind)),
             ],
             Input::Command(Command::Shell(command)) => {
                 vec![Routed::Shell(ShellInput::Command(command))]
@@ -877,6 +950,10 @@ impl Hq {
                 let command = Routed::Inbox(InboxInput::Command(command));
                 to_the_list.into_iter().chain([command]).collect()
             }
+            Input::Command(Command::Mail(command)) => {
+                vec![Routed::Mail(MailInput::Command(command))]
+            }
+            Input::Messages(input) => vec![Routed::Mail(input)],
             Input::Command(Command::Terminal(command)) => {
                 vec![Routed::Terminal(TerminalInput::Command(command))]
             }
@@ -1067,7 +1144,10 @@ impl Hq {
                 let woke = terminals.map(|_| Routed::Terminal(TerminalInput::Woke));
                 let settles = self.inbox.wakes_at().is_some_and(|at| now >= at);
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
-                [shell].into_iter().chain(woke).chain(settled).collect()
+                let mail = self.mail.wakes_at().is_some_and(|at| now >= at);
+                let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
+                let others = woke.into_iter().chain(settled).chain(mail);
+                [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
             Input::CodeResized { columns } => {
@@ -1108,12 +1188,18 @@ impl Hq {
         let of_the_switch = self.factories.offers().into_iter();
         let of_the_inbox = self.inbox.commands().into_iter();
         let of_the_shell = offered(komrade_hq_shell::COMMANDS, &self.shell).into_iter();
+        // A place covers the tabs, and these are about what one of them shows.
+        let is_covered = self.shell.front().is_a_place();
         let of_the_change = self.change.commands().into_iter();
+        let of_the_change = of_the_change.filter(|_| !is_covered);
         let of_the_terminal = offered(komrade_hq_terminal::COMMANDS, &self.terminal).into_iter();
+        let of_the_terminal = of_the_terminal.filter(|_| !is_covered);
+        let of_the_mail = self.mail.commands().into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
             .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_mail.map(|offer| offer.map(Command::Mail)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .chain(of_the_terminal.map(|offer| offer.map(Command::Terminal)))
             .collect();
@@ -1180,6 +1266,10 @@ impl Hq {
                     Some(match effect {
                         ShellEffect::Tell(event) => {
                             events.push(Event::Tabs(event));
+                            return None;
+                        }
+                        ShellEffect::CameToTheFront(screen) => {
+                            events.push(Event::Screen(screen));
                             return None;
                         }
                         ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
@@ -1284,7 +1374,9 @@ impl Hq {
     fn keys_moved(&mut self) -> Option<Routed> {
         let keys = match self.shell.focus() {
             Focus::Session => KeysAt::Terminal,
-            Focus::Commands | Focus::Tab | Focus::Text | Focus::Menu => KeysAt::Elsewhere,
+            Focus::Commands | Focus::Tab | Focus::Text | Focus::TextInPlace | Focus::Menu => {
+                KeysAt::Elsewhere
+            }
         };
         let moved = self.told_keys.replace(keys) != Some(keys);
         moved.then_some(Routed::Terminal(TerminalInput::Keys(keys)))
@@ -1294,12 +1386,16 @@ impl Hq {
     pub fn view(&self) -> View<'_> {
         View {
             connection: self.shell.connection(&Stream::Inbox),
-            as_of: self.shell.heard_at(&Stream::Inbox),
+            as_of: self.shell.live_at(&Stream::Inbox),
             sessions_connection: self.shell.connection(&Stream::Sessions),
-            sessions_as_of: self.shell.heard_at(&Stream::Sessions),
+            sessions_as_of: self.shell.live_at(&Stream::Sessions),
             focus: self.shell.focus(),
             keys_in: self.shell.area(),
+            front: self.shell.front(),
             inbox: self.inbox.view(),
+            mail: self.mail.view(),
+            mail_connection: self.shell.connection(&Stream::Mail),
+            mail_as_of: self.shell.live_at(&Stream::Mail),
             tabs: self.shell.tabs(),
             terminals: self.terminal.view(),
             change: self.change.view(),
@@ -1350,14 +1446,45 @@ impl Hq {
         self.shell
             .command_for(key)
             .map(Command::Shell)
-            .or_else(|| self.inbox.command_for(key, focus).map(Command::Inbox))
+            .or_else(|| match self.is_in_the_place() {
+                true => self.in_the_place(key, focus),
+                false => self.inbox.command_for(key, focus).map(Command::Inbox),
+            })
             .or_else(|| self.in_the_tab(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
+            .or_else(|| self.shell.left_by(key).map(Command::Shell))
+    }
+
+    /// Whether the keys are in the place that is in front, and not in the list next to it.
+    fn is_in_the_place(&self) -> bool {
+        self.shell.front().is_a_place() && self.shell.area() == Area::Main
+    }
+
+    /// The command that `key` runs in the place in front. Of the list there are those that it has in a place.
+    fn in_the_place(&self, key: &str, focus: Focus) -> Option<Command> {
+        let of_the_place = match self.shell.front() {
+            Screen::Workspace => None,
+            Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
+        };
+        let of_the_list = || self.inbox.command_in_a_place(key, focus);
+        of_the_place.or_else(|| of_the_list().map(Command::Inbox))
+    }
+
+    /// Whether `key` is the first of two that run a command of the place in front.
+    fn is_a_first_key_in_the_place(&self, key: &str, focus: Focus) -> bool {
+        self.is_in_the_place()
+            && match self.shell.front() {
+                Screen::Workspace => false,
+                Screen::WalkieTalkie => is_a_first_key(komrade_hq_mail::COMMANDS, key, focus),
+            }
     }
 
     /// The command that `key` runs of what is in sight. The terminal and the code have the same keys for what both can do,
     /// which are the terminal's while I am at one.
     fn in_the_tab(&self, key: &str, focus: Focus) -> Option<Command> {
+        if self.shell.front().is_a_place() {
+            return None;
+        }
         let of_the_terminal = match self.shell.tab() {
             Some(Tab::Session(_)) => command_for(komrade_hq_terminal::COMMANDS, key, focus),
             Some(Tab::Changes) | None => None,
@@ -1401,6 +1528,7 @@ impl Hq {
         let focus = self.shell.focus();
         let waits = is_a_first_key(komrade_hq_shell::COMMANDS, key, focus)
             || is_a_first_key(komrade_hq_inbox::COMMANDS, key, focus)
+            || self.is_a_first_key_in_the_place(key, focus)
             || self.change.is_in_front() && is_a_first_key(komrade_hq_change::COMMANDS, key, focus);
         if waits {
             self.shell.wait_after(key, now);
@@ -1415,9 +1543,6 @@ impl Hq {
     }
 
     /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
-    ///
-    /// The mail is not asked: it waits for nothing while none is in sight, and no window shows any yet. The first one
-    /// that does asks `MailState::wakes_at` here, and hands the mail `MailInput::TimePassed`.
     pub fn wakes_at(&self) -> Option<Timestamp> {
         let wakes = [
             self.shell.wakes_at(),
@@ -1425,6 +1550,7 @@ impl Hq {
             self.fronts.wakes_at(),
             self.terminal_wakes_at,
             self.inbox.wakes_at(),
+            self.mail.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
     }
@@ -1474,6 +1600,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Shell(command) => repeats(komrade_hq_shell::COMMANDS, command),
         Command::Inbox(InboxCommand::InTheQuestion(command)) => command.repeats(),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
+        Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
@@ -1489,6 +1616,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain([TABS_BY_PLACE])
         .chain(PANES_BY_ARROW)
         .chain(key_lines(komrade_hq_change::COMMANDS))
+        .chain(key_lines(komrade_hq_mail::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
     for line in key_lines(komrade_hq_terminal::COMMANDS) {
@@ -1509,7 +1637,9 @@ pub mod fixtures {
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
-    use komrade_hq_shell::ChangeRef;
+    use komrade_hq_mail::fixtures::messages_at;
+    use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
+    use komrade_hq_shell::{ChangeRef, Timestamp};
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;
     use komrade_hq_terminal::fixtures::Fixture;
@@ -1520,6 +1650,7 @@ pub mod fixtures {
 
     use komrade_kernel::SessionId;
     use komrade_review_client::{Attachment, ReadFileError};
+    use komrade_walkie_talkie_client::{Newest, Scope};
     use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
     use super::{Effect, Failure, FleetMessage, Input, MailMessage};
@@ -1729,7 +1860,7 @@ pub mod fixtures {
 
     impl MadeUp {
         /// What comes of `effect`, in this order.
-        pub fn answers(&mut self, effect: Effect) -> Vec<Input> {
+        pub fn answers(&mut self, effect: Effect, now: Timestamp) -> Vec<Input> {
             let says = |attach, said| Input::Terminal(TerminalInput::Stream { attach, said });
             match effect {
                 Effect::Attach {
@@ -1777,11 +1908,26 @@ pub mod fixtures {
                     });
                     said.collect()
                 }
-                effect => self.answer(effect).into_iter().collect(),
+                Effect::FollowMessages { scopes } => {
+                    let said = scopes.into_iter().filter_map(|scope| {
+                        let Scope::Safehouse { id } = &scope else {
+                            return None;
+                        };
+                        let position = messages_at(id, now)?.newest;
+                        let said = ScopeSaid::Message(StreamMessage::Snapshot(Snapshot {
+                            run: RunId::from_random_bits(0),
+                            revision: Revision::new(1),
+                            state: Newest { position },
+                        }));
+                        Some(Input::Messages(MailInput::Scope { scope, said }))
+                    });
+                    said.collect()
+                }
+                effect => self.answer(effect, now).into_iter().collect(),
             }
         }
 
-        fn answer(&mut self, effect: Effect) -> Option<Input> {
+        fn answer(&mut self, effect: Effect, now: Timestamp) -> Option<Input> {
             use komrade_hq_start::fixtures;
             match effect {
                 Effect::AdoptWorktree { row, .. } => {
@@ -1823,6 +1969,26 @@ pub mod fixtures {
                         read,
                     })
                 }
+                Effect::AskMessages {
+                    question,
+                    safehouse,
+                    ..
+                } => {
+                    let answer = messages_at(&safehouse, now);
+                    let answer = answer.ok_or_else(|| NoAnswer::Refused {
+                        reason: "these are fixtures: no daemon is followed".to_owned(),
+                    });
+                    Some(Input::Messages(MailInput::Messages {
+                        question,
+                        safehouse,
+                        answer,
+                    }))
+                }
+                Effect::MarkMail { question, mark } => Some(Input::Messages(MailInput::Marked {
+                    question,
+                    safehouse: mark.safehouse,
+                    answer: Ok(()),
+                })),
                 Effect::ReadItemText { question, read } => {
                     let answer = self.creating.item_text(&read)?;
                     Some(Input::ItemText { question, answer })

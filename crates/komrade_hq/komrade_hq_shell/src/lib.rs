@@ -20,7 +20,7 @@
 //! | [`SessionMenu`], [`MenuCommand`], [`SessionMenuView`] | The menu of the session in front, which asks before it ends it, what I do in it, and how it is drawn. |
 //! | [`NewSession`], [`SessionStart`], [`StartAnswer`] | What a session that I start from its workspace runs, such a session until it is answered, and what came of it. |
 //! | [`Area`] | The part of the window that the keys are in. |
-//! | [`Screen`] | A screen of the app. There is one. |
+//! | [`Screen`] | A screen of the app: a workspace, or a place that is about none. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
 //! | [`Within`] | Which projects a list is about, by the switch of factories. |

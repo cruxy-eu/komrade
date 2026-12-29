@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq::factories::FactoriesCommand;
+use komrade_hq::factories::{FactoriesCommand, FactoriesEvent};
 use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
 use komrade_hq::recent::RecentlyOpened;
@@ -12,13 +12,15 @@ use komrade_hq_change::{
     Subject, TreeRow,
 };
 use komrade_hq_inbox::{
-    AdditionOutcome, DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow, Sign,
+    AdditionOutcome, DisplayOptions, Filter, InboxCommand, InboxEvent, InboxInput, SelectedRow,
+    Sign,
 };
+use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
+    Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
     PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
-    RowId, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand, TabsEvent,
-    Timestamp, ToastCommand, UnreadCounts, WorkspaceLayout, Zoom,
+    RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand, TabsEvent,
+    Timestamp, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -290,7 +292,7 @@ fn the_files_of_the_worktrees_are_followed_while_they_are_listed() {
 
     let followed = worktree.clone();
     let worktrees = vec![worktree];
-    let said = fixtures::MadeUp::default().answers(Effect::FollowFiles { worktrees });
+    let said = fixtures::MadeUp::default().answers(Effect::FollowFiles { worktrees }, morning());
     for said in said {
         hq.handle(said, morning());
     }
@@ -459,11 +461,7 @@ fn a_stream_that_does_not_open_says_why_and_keeps_what_the_window_held() {
     let view = hq.view();
     assert_eq!(view.connection, Connection::NoDaemon);
     assert_eq!(view.inbox.all, rows);
-    assert_eq!(
-        view.as_of,
-        Some(morning()),
-        "it is as old as the last message"
-    );
+    assert_eq!(view.as_of, Some(noon()), "it was live until then");
 }
 
 #[test]
@@ -1207,10 +1205,12 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
         }
     }
     let of_the_terminal = komrade_hq_terminal::COMMANDS.iter().map(|it| it.name);
+    let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.name);
     let names: Vec<&str> = commands
         .iter()
         .map(|it| it.0)
         .chain(of_the_terminal)
+        .chain(of_the_mail)
         .collect();
     for (at, name) in names.iter().enumerate() {
         assert!(!names[at + 1..].contains(name), "two are called `{name}`");
@@ -1258,10 +1258,11 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..10],
+        commands[..11],
         [
             "Filter: Inbox",
             "New workspace",
+            "Walkie Talkie",
             "Refresh",
             "New session",
             "Go to its session",
@@ -1431,7 +1432,10 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     assert_eq!(hq.view().keys, None);
     press(&mut hq, "?");
     let keys = hq.view().keys.expect("the list of every key");
-    let with_a_key = every_command().iter().filter(|it| !it.1.is_empty()).count();
+    let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.keys);
+    let commands = every_command().into_iter().map(|it| it.1);
+    let with_a_key = commands.chain(of_the_mail);
+    let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
     assert_eq!(keys.len(), with_a_key + 2 - 2 * 3);
@@ -2035,7 +2039,7 @@ fn answered(hq: &mut Hq, effects: Vec<Effect>, made_up: &fixtures::MadeUp) -> Ve
     let mut left = Vec::new();
     let mut effects = effects;
     while let Some(effect) = effects.pop() {
-        match made_up.answers(effect.clone()).pop() {
+        match made_up.answers(effect.clone(), morning()).pop() {
             Some(input) => effects.extend(hq.handle(input, morning())),
             None => left.push(effect),
         }
@@ -2375,4 +2379,214 @@ fn the_size_of_the_text_of_the_terminals_is_kept_with_every_setting() {
     started.handle(Input::Command(tree), noon());
     assert_eq!(started.settings().terminal_zoom, zoom);
     assert_eq!(started.settings().change.zoom, Zoom::ACTUAL);
+}
+
+/// The fixtures with my mail and the place that has it in front.
+fn at_my_mail() -> Hq {
+    let mut hq = over_the_fixtures();
+    let made_up = &mut fixtures::MadeUp::default();
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    does(&mut hq, sessions, made_up);
+    does(&mut hq, Input::Mail(fixtures::mail_at(morning())), made_up);
+    let place = ShellCommand::Show(Screen::WalkieTalkie);
+    does(&mut hq, Input::Command(Command::Shell(place)), made_up);
+    hq
+}
+
+/// Takes in `input`, and what comes of each effect of it.
+fn does(hq: &mut Hq, input: Input, made_up: &mut fixtures::MadeUp) {
+    for effect in hq.handle(input, morning()) {
+        for answer in made_up.answers(effect, morning()) {
+            does(hq, answer, made_up);
+        }
+    }
+}
+
+fn in_the_mail(hq: &mut Hq, command: MailCommand) -> Vec<Effect> {
+    hq.handle(Input::Command(Command::Mail(command)), morning())
+}
+
+/// Has the last message of the open safehouse on the screen.
+fn sees_the_last_message(hq: &mut Hq) -> Vec<Effect> {
+    let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
+    let seen = MailCommand::InView {
+        safehouse: open.id.clone(),
+        up_to: open.messages.last().map(|it| it.position),
+    };
+    in_the_mail(hq, seen)
+}
+
+fn marks(effects: &[Effect]) -> usize {
+    let marks = effects.iter();
+    marks
+        .filter(|it| matches!(it, Effect::MarkMail { .. }))
+        .count()
+}
+
+#[test]
+fn the_place_of_my_mail_covers_the_tabs_and_has_the_keys_until_i_leave_it() {
+    let mut hq = at_my_mail();
+    let view = hq.view();
+    assert_eq!(view.front, Screen::WalkieTalkie);
+    assert_eq!(view.keys_in, Area::Main);
+    let open = view.mail.open.as_ref().expect("the first one is open");
+    assert_eq!(open.messages.len(), 4);
+    assert_eq!(open.opens_at, Some(OpensAt::Unread(2)));
+
+    let next = Command::Mail(MailCommand::Next);
+    assert_eq!(hq.command_for("j"), Some(next));
+    assert_eq!(hq.command_for("alt-f"), None, "it is about the files");
+    assert_eq!(hq.command_for("cmd-1"), None, "it is about a tab");
+    let start = Command::Inbox(InboxCommand::StartWork);
+    assert_eq!(hq.command_for("n"), Some(start));
+
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().front, Screen::Workspace);
+    assert_eq!(hq.view().mail.list, None);
+    assert_eq!(hq.view().keys_in, Area::List, "they were there");
+}
+
+#[test]
+fn a_workspace_that_i_select_covers_the_place_also_when_it_was_selected() {
+    let mut hq = at_my_mail();
+    let row = open(&hq);
+
+    for command in [InboxCommand::SelectRow { row }, InboxCommand::NextRow] {
+        let place = ShellCommand::Show(Screen::WalkieTalkie);
+        hq.handle(Input::Command(Command::Shell(place)), morning());
+        let to_the_list = ShellCommand::Tabs(TabCommand::GoToTheList);
+        hq.handle(Input::Command(Command::Shell(to_the_list)), morning());
+        assert_eq!(hq.view().front, Screen::WalkieTalkie);
+
+        hq.handle(Input::Command(Command::Inbox(command)), morning());
+        assert_eq!(hq.view().front, Screen::Workspace);
+        assert_eq!(hq.view().keys_in, Area::List);
+    }
+}
+
+#[test]
+fn the_search_of_the_mail_has_the_keys_and_escape_ends_it_before_the_place() {
+    let mut hq = at_my_mail();
+    press(&mut hq, "/");
+    assert_eq!(hq.view().focus, Focus::TextInPlace);
+    assert_eq!(hq.command_for("j"), None, "it is a letter");
+
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().focus, Focus::Tab);
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+}
+
+#[test]
+fn g_and_w_go_to_the_workspace_of_the_open_safehouse() {
+    let mut hq = at_my_mail();
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let Pressed::Runs(command) = hq.key("w", morning()) else {
+        panic!("G and W run a command");
+    };
+    hq.handle(Input::Command(command), morning());
+
+    let view = hq.view();
+    assert_eq!(view.front, Screen::Workspace);
+    let mut tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+    let selected = tiles.find(|it| it.selected).expect("a tile is selected");
+    assert_eq!(selected.title, "spike");
+}
+
+#[test]
+fn the_card_over_the_inbox_opens_the_place_on_what_waits_for_me() {
+    let mut hq = over_the_fixtures();
+    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+
+    let open = Command::Inbox(InboxCommand::OpenMail);
+    hq.handle(Input::Command(open), morning());
+
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+    let list = hq.view().mail.list.as_ref().expect("a list");
+    let on = list.filters.iter().find(|it| it.is_on);
+    assert_eq!(
+        on.map(|it| it.filter),
+        Some(komrade_hq_mail::Filter::WaitsForMe)
+    );
+    assert_eq!(list.rows.len(), 1);
+}
+
+#[test]
+fn the_card_over_the_inbox_ends_a_search_of_before() {
+    let mut hq = at_my_mail();
+    press(&mut hq, "/");
+    let query = "no such words".to_owned();
+    in_the_mail(&mut hq, MailCommand::Search { query });
+    in_the_mail(&mut hq, MailCommand::KeepSearch);
+    hq.handle(
+        Input::Command(Command::Shell(ShellCommand::Show(Screen::Workspace))),
+        morning(),
+    );
+
+    let open = Command::Inbox(InboxCommand::OpenMail);
+    hq.handle(Input::Command(open), morning());
+
+    let list = hq.view().mail.list.as_ref().expect("a list");
+    assert_eq!(list.search, None);
+    assert_eq!((list.empty, list.rows.len()), (None, 1));
+    assert_eq!(hq.view().focus, Focus::Tab);
+}
+
+#[test]
+fn a_message_is_read_once_i_chose_it_and_it_was_on_the_screen_of_a_window_in_front() {
+    let mut hq = at_my_mail();
+    assert_eq!(marks(&in_the_mail(&mut hq, MailCommand::OpenSelected)), 0);
+
+    hq.handle(Input::WindowLeft, morning());
+    assert_eq!(marks(&sees_the_last_message(&mut hq)), 0, "behind another");
+
+    assert_eq!(marks(&hq.handle(Input::WindowActivated, noon())), 0);
+    assert_eq!(marks(&sees_the_last_message(&mut hq)), 1);
+}
+
+#[test]
+fn my_mail_that_may_be_old_says_how_its_stream_stands() {
+    let mut hq = at_my_mail();
+    assert_eq!(hq.view().mail_connection, Connection::Live);
+
+    hq.handle(Input::MailEnded, noon());
+    let later = noon() + chrono::TimeDelta::hours(1);
+    hq.handle(Input::MailRefused(Refusal::Unreachable), later);
+
+    let view = hq.view();
+    assert_eq!(view.mail_connection, Connection::NoDaemon);
+    assert_eq!(view.mail_as_of, Some(noon()), "it was live until then");
+    assert!(!view.mail.list.as_ref().unwrap().rows.is_empty());
+}
+
+#[test]
+fn the_mail_and_the_inbox_hear_which_factory_i_chose() {
+    let within = Within::Projects(["gadgets".parse().unwrap()].into());
+    let chosen = Event::Factories(FactoriesEvent::ListWithin(within.clone()));
+
+    let heard = route(chosen);
+
+    assert!(heard.contains(&Routed::Mail(MailInput::ListWithin(within.clone()))));
+    assert!(heard.contains(&Routed::Inbox(InboxInput::ListWithin(within))));
+}
+
+/// The dot of the switch says it, so the card over the inbox does not say it once more.
+#[test]
+fn a_question_in_a_factory_that_is_not_listed_is_on_the_switch_alone() {
+    let mut hq = over_the_fixtures();
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    hq.handle(sessions, morning());
+    hq.handle(Input::Fleet(fixtures::fleet()), morning());
+    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+
+    // The card is there under this filter alone.
+    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
+        filter: Filter::Inbox,
+    });
+    hq.handle(Input::Command(only_what_needs_me), morning());
+
+    choose_factory(&mut hq, Some("acme"));
+
+    assert!(!groups(&hq).contains(&"project:platform"));
+    assert_eq!(hq.view().inbox.mail, None);
+    assert!(hq.view().switch.expect("two factories").another_needs_me);
 }

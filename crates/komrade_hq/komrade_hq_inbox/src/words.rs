@@ -54,15 +54,15 @@ pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
     }
 }
 
-/// Why no tile has a line of a session, or nothing while the stream of the sessions is live. `heard_at` is when it last
-/// said something.
+/// Why no tile has a line of a session, or nothing while the stream of the sessions is live. `live_at` is when it was
+/// last known to be.
 pub fn sessions_missing(
     connection: Connection,
-    heard_at: Option<Timestamp>,
+    live_at: Option<Timestamp>,
     now: Timestamp,
     zone: FixedOffset,
 ) -> Option<String> {
-    let why = match (connection, heard_at) {
+    let why = match (connection, live_at) {
         (Connection::Live, _) => return None,
         (Connection::NotServed | Connection::NotKnown, _) => {
             "this daemon does not serve them".to_owned()
@@ -97,6 +97,16 @@ pub fn stands(agent: Option<Agent>, state: TerminalState) -> Option<&'static str
         TerminalState::Gone | TerminalState::Unreachable => Some(terminal(state)),
         TerminalState::Live => does,
         TerminalState::Down | TerminalState::Unknown => does.or(Some(terminal(state))),
+    }
+}
+
+/// What a line says of a session of which a message waits for me: also that nobody can go on with the answer there, so
+/// that I know it before I write one.
+pub fn waits(state: TerminalState) -> &'static str {
+    match state {
+        TerminalState::Gone => "waits for you, directory gone",
+        TerminalState::Unreachable => "waits for you, out of reach",
+        TerminalState::Live | TerminalState::Down | TerminalState::Unknown => sign(Sign::Waits),
     }
 }
 
@@ -723,7 +733,7 @@ mod tests {
     fn the_sessions_say_why_they_are_missing_and_nothing_while_they_are_live() {
         let now = at("2026-01-02T12:00:00Z");
         let nine = Some(at("2026-01-02T09:00:00Z"));
-        let line = |connection, heard_at| sessions_missing(connection, heard_at, now, utc());
+        let line = |connection, live_at| sessions_missing(connection, live_at, now, utc());
 
         assert_eq!(line(Connection::Live, nine), None);
         assert_eq!(

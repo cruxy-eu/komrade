@@ -98,6 +98,11 @@ mod mac {
         #[arg(long, requires = "screenshot")]
         factories: bool,
 
+        /// Open the Walkie Talkie on `unread`, `waits` or `all` of its safehouses before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FILTER", requires = "screenshot", value_parser = mail_filter)]
+        mail: Option<komrade_hq_mail::Filter>,
+
         /// Open the menu of the first session before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot", requires = "fixtures")]
@@ -149,6 +154,19 @@ mod mac {
             "inbox" => Ok(komrade_hq_inbox::Filter::Inbox),
             "all" => Ok(komrade_hq_inbox::Filter::All),
             _ => Err(format!("`{written}` is no view, as `inbox` and `all` are")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn mail_filter(written: &str) -> Result<komrade_hq_mail::Filter, String> {
+        use komrade_hq_mail::Filter;
+        match written {
+            "unread" => Ok(Filter::Unread),
+            "waits" => Ok(Filter::WaitsForMe),
+            "all" => Ok(Filter::All),
+            _ => Err(format!(
+                "`{written}` is no filter, as `unread`, `waits` and `all` are"
+            )),
         }
     }
 
@@ -335,6 +353,12 @@ mod mac {
                     at: komrade_hq_shell::MenuAt::Button,
                 })
             });
+            let mail = args.mail.into_iter().flat_map(|filter| {
+                [
+                    Command::Shell(ShellCommand::Show(komrade_hq_shell::Screen::WalkieTalkie)),
+                    Command::Mail(komrade_hq_mail::MailCommand::Show { filter }),
+                ]
+            });
             let collapsed = args
                 .collapse
                 .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
@@ -345,6 +369,7 @@ mod mac {
                 .chain(options)
                 .chain(factories)
                 .chain(session_menu)
+                .chain(mail)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [

@@ -22,6 +22,9 @@ const BACKUP: &str = "claude@platform/backup-resume";
 /// The ID that the fixtures of the inbox give the session at [`FAIL_FETCH`].
 const FAIL_FETCH_ID: &str = "e5f6a7b8";
 
+/// The question to me.
+const ASKS: &str = "How do we number the records?";
+
 /// What the question to me gives to choose from.
 const TWO_WAYS: [&str; 2] = [
     "A counter for each partition",
@@ -36,9 +39,10 @@ const DAY: i64 = 24 * HOUR;
 enum LeftForMe {
     Nothing,
     Unread,
-    /// The question that is this many messages from the end.
+    /// The question that is this many messages from the end, which asks this.
     Answer {
         from_the_end: usize,
+        asks: &'static str,
     },
 }
 
@@ -80,7 +84,10 @@ const fn said(
 const TALKS: &[Talk] = &[
     Talk {
         subject: "Offsets: numbering records across partitions",
-        left: LeftForMe::Answer { from_the_end: 1 },
+        left: LeftForMe::Answer {
+            from_the_end: 1,
+            asks: ASKS,
+        },
         messages: &[
             said(
                 813,
@@ -283,10 +290,12 @@ impl Talk {
         SafehouseId::opened_by(&message_id(self.messages[0].number))
     }
 
-    fn question(&self) -> Option<&Said> {
+    /// The question to me, and what it asks.
+    fn question(&self) -> Option<(&Said, &'static str)> {
         match self.left {
-            LeftForMe::Answer { from_the_end } => {
-                self.messages.get(self.messages.len() - 1 - from_the_end)
+            LeftForMe::Answer { from_the_end, asks } => {
+                let said = self.messages.get(self.messages.len() - 1 - from_the_end)?;
+                Some((said, asks))
             }
             LeftForMe::Nothing | LeftForMe::Unread => None,
         }
@@ -300,7 +309,8 @@ impl Talk {
             .iter()
             .take_while(|it| it.number < said.number);
         let answered = before.last().filter(|_| said.kind == Kind::Answer);
-        let is_asked_of_me = self.question().is_some_and(|it| it.number == said.number);
+        let asked = self.question().filter(|(it, _)| it.number == said.number);
+        let asks = asked.map(|(_, asks)| asks);
         Message {
             id: message_id(said.number),
             safehouse: self.id(),
@@ -310,9 +320,9 @@ impl Talk {
             from,
             to,
             in_reply_to: answered.map(|it| message_id(it.number)),
-            subject: is_first.then(|| MailText::new(self.subject)),
+            subject: asks.or(is_first.then_some(self.subject)).map(MailText::new),
             body: MailText::new(said.body),
-            options: if is_asked_of_me {
+            options: if asks.is_some() {
                 TWO_WAYS.map(MailText::new).to_vec()
             } else {
                 Vec::new()
@@ -336,7 +346,7 @@ impl Talk {
             with: with.into_iter().collect(),
             messages: self.messages.len(),
             unread: usize::from(self.left != LeftForMe::Nothing),
-            open_question: self.question().map(|it| message_id(it.number)),
+            open_question: self.question().map(|(it, _)| message_id(it.number)),
             last_at: last.sent_at(now),
             last: Some(LastMessage::Read {
                 kind: last.kind,
@@ -348,14 +358,14 @@ impl Talk {
     }
 
     fn waiting(&self, now: Timestamp) -> Option<Waiting> {
-        let question = self.question()?;
+        let (question, asks) = self.question()?;
         Some(Waiting {
             message: message_id(question.number),
             safehouse: self.id(),
             kind: question.kind,
             from: address(question.from),
             session: Some(FAIL_FETCH_ID.into()),
-            subject: Some(MailText::new(self.subject)),
+            subject: Some(MailText::new(asks)),
             sent_at: question.sent_at(now),
         })
     }

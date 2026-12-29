@@ -18,9 +18,10 @@ use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
+use komrade_hq_mail::ui::MailPane;
 use komrade_hq_shell::{
-    DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, ShellCommand, ShownToast, Tab,
-    TabCommand, ToastCommand, ToastTone,
+    Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
+    ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -210,6 +211,7 @@ pub struct HqWindow {
     /// What is answered while there is nobody to ask.
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
+    mail: MailPane,
     change: ChangePane,
     terminal: TerminalPane,
     palette: PalettePane,
@@ -252,6 +254,7 @@ impl HqWindow {
             _ => KeptIn::Nowhere,
         };
         let inbox = InboxPane::new(window, cx);
+        let mail = MailPane::new(window, cx);
         let palette = PalettePane::new(window, cx);
         let start = StartPane::new(window, cx);
         let this = cx.weak_entity();
@@ -262,6 +265,7 @@ impl HqWindow {
         };
         let mut subscriptions = vec![
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
+            cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 let input = match window.is_window_active() {
@@ -324,6 +328,7 @@ impl HqWindow {
                 _ => fixtures::MadeUp::default(),
             },
             inbox,
+            mail,
             change: ChangePane::new(),
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
@@ -537,7 +542,7 @@ impl HqWindow {
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
                     None => {
-                        for answer in self.made_up.answers(effect) {
+                        for answer in self.made_up.answers(effect, at) {
                             self.take_in(answer, at, cx);
                         }
                     }
@@ -565,8 +570,13 @@ impl HqWindow {
     ) {
         let now = Utc::now();
         let before = self.inbox.before_a_command(self.hq.view().inbox);
+        let open = |hq: &Hq| hq.view().mail.open.as_ref().map(|it| it.id.clone());
+        let was_open = open(&self.hq);
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
+        if open(&self.hq) != was_open {
+            self.mail.show_the_selected(self.hq.view().mail);
+        }
         self.run_effects(effects, now, cx);
         cx.notify();
         // The code is as wide as the window is, less the list and the file tree when they are shown, in its font at
@@ -581,6 +591,7 @@ impl HqWindow {
     fn show(&self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
+        self.mail.show(view.mail, window, cx);
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
@@ -606,6 +617,9 @@ impl HqWindow {
             Focus::Text if !self.inbox.has_the_keys(window, cx) => {
                 self.inbox.take_the_keys(window, cx);
             }
+            Focus::TextInPlace if !self.mail.has_the_keys(window, cx) => {
+                self.mail.take_the_keys(window, cx);
+            }
             Focus::Menu if view.palette.is_some() => {
                 if !self.palette.has_the_keys(window, cx) {
                     self.palette.take_the_keys(window, cx);
@@ -617,7 +631,12 @@ impl HqWindow {
             Focus::Menu | Focus::Commands | Focus::Tab if !self.focus.is_focused(window) => {
                 window.focus(&self.focus, cx);
             }
-            Focus::Text | Focus::Menu | Focus::Commands | Focus::Tab | Focus::Session => {}
+            Focus::Text
+            | Focus::TextInPlace
+            | Focus::Menu
+            | Focus::Commands
+            | Focus::Tab
+            | Focus::Session => {}
         }
     }
 
@@ -755,6 +774,24 @@ impl HqWindow {
         }
     }
 
+    /// The search field of the mail changed, or the keys came to it or left it.
+    fn mail_search_changed(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.mail.command_of(event, view.mail, view.focus, cx);
+        if let Some(command) = command {
+            self.command(Command::Mail(command), window, cx);
+        }
+    }
+
     /// The search field of the palette changed.
     fn palette_changed(
         &mut self,
@@ -872,6 +909,7 @@ impl Render for HqWindow {
         let theme = Theme::of(cx).clone();
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
+        let run_in_the_mail = Self::run(Command::Mail, cx);
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
         let run_in_the_switch = Self::run(Command::Factories, cx);
@@ -1003,8 +1041,37 @@ impl Render for HqWindow {
                         .child(shown_in(pane)),
                 )
         };
-        let panes: Vec<_> = view.tabs.panes.iter().map(&mut pane).collect();
-        let lines = view.tabs.lines.iter();
+        // A place covers the tabs.
+        let place = match view.front {
+            Screen::Workspace => None,
+            Screen::WalkieTalkie => {
+                let before =
+                    is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell));
+                let around = komrade_hq_mail::ui::Around {
+                    connection: view.mail_connection,
+                    as_of: view.mail_as_of,
+                    focus: view.focus,
+                    now: around.now,
+                    zone: around.zone,
+                };
+                let run = &run_in_the_mail;
+                let place = self.mail.place(before, view.mail, around, &theme, run);
+                let run = Rc::clone(&run_in_the_shell);
+                let is_elsewhere = view.keys_in == Area::List;
+                let take_the_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    run(ShellCommand::Show(Screen::WalkieTalkie), window, cx);
+                };
+                let place = div()
+                    .size_full()
+                    .when(is_elsewhere, |it| it.capture_any_mouse_down(take_the_keys))
+                    .child(place);
+                Some(place)
+            }
+        };
+        let tabs = place.is_none().then_some(&view.tabs);
+        let panes = tabs.into_iter().flat_map(|it| &it.panes);
+        let panes: Vec<_> = panes.map(&mut pane).collect();
+        let lines = tabs.into_iter().flat_map(|it| &it.lines);
         let lines = lines.map(|line| parts::line(line, &self.hand, &theme, &run_in_the_shell));
         let asking = self.hq.asking(around.now).map(SharedString::from);
         let told = || {
@@ -1061,7 +1128,8 @@ impl Render for HqWindow {
                             &theme,
                             &run_in_the_inbox,
                         );
-                        let has_the_keys = matches!(view.focus, Focus::Session | Focus::Tab);
+                        let has_the_keys =
+                            matches!(view.focus, Focus::Session | Focus::Tab | Focus::TextInPlace);
                         div()
                             .flex()
                             .flex_none()
@@ -1077,9 +1145,10 @@ impl Render for HqWindow {
                             .flex_1()
                             .min_w_0()
                             .children(panes)
-                            .children(lines),
+                            .children(lines)
+                            .children(place),
                     )
-                    .children(matches!(view.files, FileTree::Shown).then(|| {
+                    .children((tabs.is_some() && view.files == FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
                         self.change.files(view.side, sides.files, &theme, run)
                     })),

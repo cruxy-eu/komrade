@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_shell::Timestamp;
-use komrade_kernel::SafehouseId;
+use komrade_kernel::{Address, SafehouseId};
 use komrade_walkie_talkie_api::{
-    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, NewestChange, Scope, Since,
+    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, Message, MessagesOf, NewestChange,
+    Scope, Since,
 };
 use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 
 use crate::state::{ASKS_AGAIN_AFTER, MailEvent, NoAnswer, ScopeSaid};
-use crate::view::Contact;
+use crate::view::{Contact, OpensAt};
 
 /// How many messages are asked for at once.
 const AT_ONCE: usize = 100;
@@ -38,6 +39,12 @@ pub(crate) struct Reading {
     /// Where the newest message is, as far as anybody said.
     newest: Option<u64>,
     asks_again_at: Option<Timestamp>,
+    /// The position of the last message whose end was on the screen.
+    seen: u64,
+    /// The position of the last message, while I am at its end.
+    at_the_end: Option<u64>,
+    opens_at: Option<OpensAt>,
+    goes_on_at: Option<usize>,
     marked: Marked,
 }
 
@@ -73,12 +80,79 @@ impl Reading {
             asked: None,
             newest: None,
             asks_again_at: None,
+            seen: 0,
+            at_the_end: None,
+            opens_at: None,
+            goes_on_at: None,
             marked: Marked::default(),
         }
     }
 
+    /// Which of the safehouses that were opened in this window it is.
+    pub(crate) fn opened(&self) -> u64 {
+        self.last_question.opened
+    }
+
     pub(crate) fn messages(&self) -> &Arc<Vec<KeptMessage>> {
         &self.messages
+    }
+
+    pub(crate) fn opens_at(&self) -> Option<OpensAt> {
+        self.opens_at
+    }
+
+    pub(crate) fn goes_on_at(&self) -> Option<usize> {
+        self.goes_on_at
+    }
+
+    /// Goes on to the first message that came since I was at the end. What does not fit under it is for me to scroll to.
+    pub(crate) fn goes_on(&mut self) {
+        let Some(end) = self.at_the_end else {
+            return;
+        };
+        if self.last().is_some_and(|last| last > end) {
+            self.at_the_end = None;
+            self.goes_on_at = self.messages.iter().position(|it| it.position > end);
+        }
+    }
+
+    fn last(&self) -> Option<u64> {
+        self.messages.last().map(|it| it.position)
+    }
+
+    /// Has it open at the first of the `unread` messages to `me`, once all of them are there. When some of those cannot be
+    /// found, one that cannot be read may be to me too.
+    pub(crate) fn opens(&mut self, unread: usize, me: &Address) {
+        let is_there = self.listening.is_some() && self.asked.is_none();
+        if self.opens_at.is_some() || !is_there {
+            return;
+        }
+        let messages = self.messages.iter().map(|it| it.message.as_ref());
+        let to_me = |message: &Message| message.to == *me;
+        let places = |is_one: &dyn Fn(Option<&Message>) -> bool| -> Vec<usize> {
+            let messages = messages.clone().enumerate();
+            let ones = messages.filter(|(_, message)| is_one(*message));
+            ones.map(|(at, _)| at).collect()
+        };
+        let of_mine = places(&|it| it.is_some_and(to_me));
+        let first = match of_mine.len().checked_sub(unread) {
+            Some(read) => of_mine.get(read).copied(),
+            None => places(&|it| it.is_none_or(to_me)).first().copied(),
+        };
+        self.opens_at = Some(match first {
+            Some(at) => OpensAt::Unread(at),
+            None => {
+                // More may come before it is drawn.
+                self.at_the_end = self.last();
+                OpensAt::End
+            }
+        });
+    }
+
+    /// The messages up to the one at `up_to` were on the screen, and the end of none after it is there now.
+    pub(crate) fn was_on_the_screen(&mut self, up_to: Option<u64>) {
+        self.seen = self.seen.max(up_to.unwrap_or_default());
+        self.at_the_end = up_to.filter(|it| Some(*it) == self.last());
     }
 
     pub(crate) fn contact(&self) -> &Contact {
@@ -170,26 +244,27 @@ impl Reading {
         }
     }
 
-    /// Has my mailbox know that I read what is shown, when `unread` of it is not known to be read. What still comes is
+    /// Has my mailbox know that I read what was on the screen, when `unread` of it is not known to be read. What still comes is
     /// waited for.
     pub(crate) fn marks(&mut self, unread: usize) -> Option<MailEvent> {
-        let shown = self.messages.last()?.position;
+        let mut positions = self.messages.iter().rev().map(|it| it.position);
+        let seen = positions.find(|it| *it <= self.seen)?;
         let is_waited_for = self.asked.is_some()
             || self.marked.telling.is_some()
             || self.marked.tells_again_at.is_some();
-        if unread == 0 || is_waited_for || shown <= self.marked.up_to {
+        if unread == 0 || is_waited_for || seen <= self.marked.up_to {
             return None;
         }
         let question = self.next_question();
         self.marked.telling = Some(Telling {
             question,
-            up_to: shown,
+            up_to: seen,
         });
         Some(MailEvent::MarkAsked {
             question,
             mark: Mark {
                 safehouse: self.safehouse.clone(),
-                up_to: shown,
+                up_to: seen,
                 r#as: MarkAs::Read,
             },
         })
