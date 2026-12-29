@@ -1450,6 +1450,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **`⌫`, `C` and `⏎` are about the row that I saw.**
   When it goes just then, or an agent resolves it, the first of them does nothing.
 - **My words are never lost with their row**: when it goes while I write them, or can no longer change, the field closes and a toast has "Copy my words".
+  I may go on typing for a moment, so no letter is a command then, until I press an arrow or `esc`, or click.
 - *Assumed*: **going to the code closes the list.**
   When the diff does not have that code, the whole file opens.
 - *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.
@@ -1467,6 +1468,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   Its button "Show it" goes to that change and opens the list at the stamp, where `⌫` takes it off.
   The list never opens by itself, as I may be typing somewhere else by then.
 - **When it is not known whether they went, the toast says that**, and that `⇧T` goes on with it.
+  It goes once another window found out.
   It names the branch when that is not the only change I see.
 - *Assumed*: **a file in the tree says how many of its stamps were not sent.**
 - **Sending is [not undone](#undo-and-redo).**
