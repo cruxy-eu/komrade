@@ -17,6 +17,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 |---|---|
 | **ID** | `q-4k2m9x7a`, random, and chosen by whoever asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same name. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
+| **Dialog** | The [ID](#the-dialog-that-ended) that its agent CLI gives the dialog. It may be not known. |
 | **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
 | **Answered where** | Here, or in its terminal alone. |
 
@@ -72,20 +73,26 @@ These are all the steps:
 
 ### The dialog that ended
 
-An agent CLI says at its hook what a dialog ended with, and not which question it was.
-It is the question that
+**A question is known by the ID of its dialog, and never by its text.**
+An agent may ask the same words twice, one after the other or both at once, and neither touches the other.
 
-1. the same speaker asked: the same session, start, process and helper,
-2. in the same turn: the same prompt,
-3. with the same parts,
-4. before the dialog ended, by the order of both moments,
-5. and that is not over yet.
+An agent CLI gives each dialog an ID, which it names when the dialog begins and when it ends.
+Where the question comes from, it names none.
+So the agent says first that a dialog began, with its ID, and then asks.
+The question gets the dialog
 
-- The same words may be asked twice in a row.
-  An end that comes late has an earlier moment than the second question, so it does not end that one.
-- When several fit, as when two alike are asked at once, it is the one that I answered with just that.
-- When there is none such, none is closed.
-  Each stays on the list as one that asks in its terminal, until its agent went on.
+1. that the same speaker began: the same session, start, process and helper, in the same turn,
+2. that is the last one before the question, by the order of both moments,
+3. that has no question yet, and did not end,
+4. and that asks the same.
+
+The text is looked at there alone, and it only ever keeps a question from getting a dialog.
+
+- A dialog that ends ends the question with its ID.
+  Told twice, it ends the same one twice, which does nothing.
+- **When the dialog of a question is not known, no dialog ends it**, and when no question has the ID that ended, none is ended.
+  Such a question stays until its agent went on.
+- Whoever asks is told the ID, and names it when it asks again: a daemon that restarted knows of no dialog that began.
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.
 
@@ -104,6 +111,7 @@ The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 |---|---|---|
 | `ask` | A session | Puts a question on the list. |
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
+| `dialog-began` | A session | Says that its agent is about to ask in a dialog, with the ID of that. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers. It is refused for a session. |
 

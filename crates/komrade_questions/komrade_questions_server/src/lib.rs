@@ -20,8 +20,8 @@ use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
-    StillAsks, Waited, Watched,
+    Asker, Askers, DialogId, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent,
+    Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -107,12 +107,12 @@ impl QuestionsServer {
         (Self { shared, run }, QuestionsEvents { events })
     }
 
-    /// Puts a question on the list for the host itself, as one that is made up.
+    /// Puts a question on the list for the host itself, as one that is made up. Returns the dialog that asks it.
     ///
     /// # Errors
     ///
     /// As [`ask`](api::Ask) is refused.
-    pub fn take(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
+    pub fn take(&self, ask: komrade_questions::Ask) -> Result<Option<DialogId>, api::AskError> {
         match self.shared.tell(Input::Ask(Box::new(ask))) {
             Some(Replied::Asked(asked)) => asked.map_err(wire::ask_error),
             _ => Err(api::AskError::Unknown),
@@ -144,20 +144,28 @@ impl QuestionsServer {
         session: SessionId,
         address: Option<SessionAddress>,
         ask: api::Ask,
-    ) -> Result<(), api::AskError> {
+    ) -> Result<api::AskTaken, api::AskError> {
         let ask = wire::ask(session, address, ask);
-        self.take(ask.map_err(|reason| api::AskError::NotValid { reason })?)
+        let dialog = self.take(ask.map_err(|reason| api::AskError::NotValid { reason })?)?;
+        Ok(api::AskTaken {
+            dialog: dialog.map(|it| it.as_str().to_owned()),
+        })
     }
 
-    fn dialog_ended(
+    fn dialog_began(
         &self,
         session: SessionId,
-        ended: api::DialogEnded,
-    ) -> Result<(), api::DialogEndedError> {
-        let ended = wire::dialog_ended(session, ended);
-        let ended = ended.map_err(|reason| api::DialogEndedError::NotValid { reason })?;
-        self.shared.tell(Input::DialogEnded(Box::new(ended)));
+        began: api::DialogBegan,
+    ) -> Result<(), api::DialogError> {
+        let began = wire::dialog_began(session, began);
+        let began = began.map_err(|reason| api::DialogError::NotValid { reason })?;
+        self.shared.tell(Input::DialogBegan(Box::new(began)));
         Ok(())
+    }
+
+    fn dialog_ended(&self, session: SessionId, ended: api::DialogEnded) {
+        let ended = wire::dialog_ended(session, ended);
+        self.shared.tell(Input::DialogEnded(Box::new(ended)));
     }
 
     fn answer(&self, answer: api::Answer) -> Result<api::OpenQuestion, api::AnswerError> {
@@ -277,11 +285,18 @@ impl FeatureServer for QuestionsServer {
             (QuestionsOperation::WaitForAnswer(_), Actor::Me) => {
                 Reply::of::<api::WaitForAnswer>(Err(api::WaitForAnswerError::NoSession))
             }
+            (QuestionsOperation::DialogBegan(began), Actor::Session { id, .. }) => {
+                Reply::of::<api::DialogBegan>(self.dialog_began(id, began))
+            }
+            (QuestionsOperation::DialogBegan(_), Actor::Me) => {
+                Reply::of::<api::DialogBegan>(Err(api::DialogError::NoSession))
+            }
             (QuestionsOperation::DialogEnded(ended), Actor::Session { id, .. }) => {
-                Reply::of::<api::DialogEnded>(self.dialog_ended(id, ended))
+                self.dialog_ended(id, ended);
+                Reply::of::<api::DialogEnded>(Ok(()))
             }
             (QuestionsOperation::DialogEnded(_), Actor::Me) => {
-                Reply::of::<api::DialogEnded>(Err(api::DialogEndedError::NoSession))
+                Reply::of::<api::DialogEnded>(Err(api::DialogError::NoSession))
             }
             (QuestionsOperation::Answer(answer), Actor::Me) => {
                 Reply::of::<api::Answer>(self.answer(answer))

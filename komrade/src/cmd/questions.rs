@@ -485,6 +485,7 @@ mod tests {
             asker: asker(1),
             address: Some("claude@kp/api".parse().unwrap()),
             asked: core::Asked::Choice(asked()),
+            dialog: Some(core::DialogId::new("toolu_a")),
             answered: core::AnsweredWhere::Here,
         };
         questions.take(ask).unwrap();
@@ -572,11 +573,11 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
 
         let takes = async {
             let mine = daemon.questions();
-            let sent = loop {
+            let given = loop {
                 let list = mine.list().await.unwrap();
                 let first = list.questions.first();
-                if let Some((question, sent)) = first.and_then(|it| Some((it, it.sent.as_ref()?))) {
-                    break (question.question.asked.clone(), sent.given.clone());
+                if let Some(sent) = first.and_then(|it| it.sent.as_ref()) {
+                    break sent.given.clone();
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             };
@@ -584,9 +585,6 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             while mine.list().await.unwrap().over(&id()).is_none() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            let (Asked::Choice { parts }, given) = sent else {
-                panic!("it asks to choose")
-            };
             let ended = DialogEnded {
                 speaker: Speaker {
                     run: "one".to_owned(),
@@ -595,7 +593,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     prompt: None,
                     order: 2,
                 },
-                parts,
+                dialog: "toolu_a".to_owned(),
                 ended: EndedWith::Answer { given },
             };
             let token = Token::new("a1b2c3d4.5f0c").unwrap();

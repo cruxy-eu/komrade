@@ -90,6 +90,7 @@ fn ask(
         },
         address: address.map(|it| it.parse().expect("an address")),
         asked: Asked::Choice(Parts::new(parts).expect("a question")),
+        dialog: None,
         answered,
     }
 }

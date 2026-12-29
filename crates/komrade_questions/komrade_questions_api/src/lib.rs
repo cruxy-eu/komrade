@@ -4,7 +4,7 @@
 //! |---|---|
 //! | [`Questions`] | The feature, as the types that travel for it. |
 //! | [`OpenQuestions`], [`QuestionsChange`] | The live state, which is the whole list, and what one part of it is now. I alone may follow it. |
-//! | [`Ask`], [`WaitForAnswer`], [`DialogEnded`] | What a session asks for. |
+//! | [`Ask`], [`WaitForAnswer`], [`DialogBegan`], [`DialogEnded`] | What a session asks for. |
 //! | [`Answer`] | What I ask for. |
 //! | [`Question`], [`Part`], [`PartGiven`] | What is asked, and an answer: numbers, own words or both, for each part. |
 //!
@@ -17,7 +17,7 @@ mod question;
 
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn};
 pub use operation::{
-    Answer, AnswerError, Ask, AskError, DialogEnded, DialogEndedError, EndedWith,
+    Answer, AnswerError, Ask, AskError, AskTaken, DialogBegan, DialogEnded, DialogError, EndedWith,
     QuestionsOperation, Speaker, WaitForAnswer, WaitForAnswerError, Waited,
 };
 pub use question::{

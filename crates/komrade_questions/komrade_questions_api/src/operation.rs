@@ -10,6 +10,7 @@ use crate::{AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions}
 pub enum QuestionsOperation {
     Ask(Ask),
     WaitForAnswer(WaitForAnswer),
+    DialogBegan(DialogBegan),
     DialogEnded(DialogEnded),
     Answer(Answer),
 }
@@ -18,6 +19,7 @@ impl AnyOperation for QuestionsOperation {
     const NAMES: &'static [&'static str] = &[
         Ask::NAME,
         WaitForAnswer::NAME,
+        DialogBegan::NAME,
         DialogEnded::NAME,
         Answer::NAME,
     ];
@@ -54,14 +56,25 @@ pub struct Ask {
     /// With the moment at which it asked, which is the same each time that it asks again.
     pub speaker: Speaker,
     pub asked: Asked,
+    /// The dialog that asks it, as [`AskTaken`] said the first time. It is for a daemon that started since then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<String>,
     pub answered: AnsweredWhere,
 }
 
 impl Operation for Ask {
     type Feature = Questions;
     const NAME: &'static str = "ask";
-    type Answer = ();
+    type Answer = AskTaken;
     type Error = AskError;
+}
+
+/// `{ "dialog": "toolu_01TYB6hJ" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskTaken {
+    /// The dialog that asks it, by [`DialogBegan`]. Missing when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -125,16 +138,35 @@ pub enum WaitForAnswerError {
     Unknown,
 }
 
-/// `dialog-ended`: says what a dialog of an agent ended with. Which question that was, the daemon finds.
+/// `dialog-began`: says that an agent is about to ask me something in a dialog, with the ID that its agent CLI gives that.
 ///
-/// `{ "operation": "dialog-ended", "speaker": { … }, "parts": [ … ],
+/// `{ "operation": "dialog-began", "speaker": { … }, "dialog": "toolu_01TYB6hJ", "parts": [ … ] }`
+///
+/// It is said before the [question](Ask) of it is asked, which comes from where an agent CLI does not name the ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogBegan {
+    /// With the moment at which it began.
+    pub speaker: Speaker,
+    pub dialog: String,
+    /// What it asks, as [`Ask`] has it.
+    pub parts: Vec<Part>,
+}
+
+impl Operation for DialogBegan {
+    type Feature = Questions;
+    const NAME: &'static str = "dialog-began";
+    type Answer = ();
+    type Error = DialogError;
+}
+
+/// `dialog-ended`: says what a dialog of an agent ended with. It ends the question of that dialog and no other.
+///
+/// `{ "operation": "dialog-ended", "speaker": { … }, "dialog": "toolu_01TYB6hJ",
 /// "ended": { "with": "answer", "given": [{ "answers": [1] }] } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogEnded {
-    /// With the moment at which it ended.
     pub speaker: Speaker,
-    /// What it asked, as [`Ask`] had it.
-    pub parts: Vec<Part>,
+    pub dialog: String,
     pub ended: EndedWith,
 }
 
@@ -156,13 +188,13 @@ impl Operation for DialogEnded {
     type Feature = Questions;
     const NAME: &'static str = "dialog-ended";
     type Answer = ();
-    type Error = DialogEndedError;
+    type Error = DialogError;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
-pub enum DialogEndedError {
-    #[error("only a session says how its dialog ended")]
+pub enum DialogError {
+    #[error("only a session says what its dialog does")]
     NoSession,
     #[error("that is no question: {reason}")]
     NotValid { reason: String },

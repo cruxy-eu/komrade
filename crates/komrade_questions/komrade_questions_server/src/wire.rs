@@ -129,6 +129,7 @@ pub(crate) fn ask(
         asker: asker(session, ask.speaker),
         address,
         asked: core::Asked::Choice(parts),
+        dialog: ask.dialog.map(core::DialogId::new),
         answered: match ask.answered {
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,
             api::AnsweredWhere::InItsTerminal => core::AnsweredWhere::InItsTerminal,
@@ -136,25 +137,30 @@ pub(crate) fn ask(
     })
 }
 
-pub(crate) fn dialog_ended(
+pub(crate) fn dialog_began(
     session: SessionId,
-    ended: api::DialogEnded,
-) -> Result<core::DialogEnded, String> {
-    let asked = core_parts(&ended.parts)?;
-    let given_to = |given: &[api::PartGiven]| core::Given::to(&asked, core_given(given).ok()?).ok();
-    let ended_with = match &ended.ended {
-        // One that cannot be read was given all the same.
-        api::EndedWith::Answer { given } => {
-            given_to(given).map_or(core::EndedWith::NotKnown, core::EndedWith::Given)
-        }
-        api::EndedWith::Nothing => core::EndedWith::Nothing,
-        api::EndedWith::NotKnown => core::EndedWith::NotKnown,
-    };
-    Ok(core::DialogEnded {
-        ended: ended_with,
-        asker: asker(session, ended.speaker),
-        asked,
+    began: api::DialogBegan,
+) -> Result<core::DialogBegan, String> {
+    Ok(core::DialogBegan {
+        asker: asker(session, began.speaker),
+        dialog: core::DialogId::new(began.dialog),
+        asked: core_parts(&began.parts)?,
     })
+}
+
+pub(crate) fn dialog_ended(session: SessionId, ended: api::DialogEnded) -> core::DialogEnded {
+    core::DialogEnded {
+        asker: asker(session, ended.speaker),
+        dialog: core::DialogId::new(ended.dialog),
+        ended: match ended.ended {
+            // One that cannot be read was given all the same.
+            api::EndedWith::Answer { given } => {
+                core_given(&given).map_or(core::EndedWith::NotKnown, core::EndedWith::Given)
+            }
+            api::EndedWith::Nothing => core::EndedWith::Nothing,
+            api::EndedWith::NotKnown => core::EndedWith::NotKnown,
+        },
+    }
 }
 
 /// An answer for each part, or which part has one that is none, and why.
