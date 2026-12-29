@@ -476,6 +476,12 @@ These are about stamps, and what Tom did not decide of them is [assumed](#what-i
 | With something selected a stamp is on the selection, and otherwise on the line I click. | Tom: "stamping a line is just when you click a line. if you selected something then you annotate a selection". | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | The ring is one thin band with icons and keys, and the word is there only for the chosen one. The right button opens it, and `Z` does not. | Tom chose it from three looks. | [The ring](domains/hq.md#the-ring) |
 
+These are about [the questions](domains/questions.md).
+
+| Decision | Reason | Spec |
+|---|---|---|
+| A question is kept as soon as it is asked, and for good with what was answered once it is over. A permission never is. | Tom: questions are not to be lost, decisions stay, and whether an agent may run a command is none. | [What is kept](domains/questions.md#what-is-kept) |
+
 ### By Tom, on 2026-12-28
 
 | Decision | Reason | Spec |

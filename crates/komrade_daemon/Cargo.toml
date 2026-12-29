@@ -88,6 +88,7 @@ komrade_control_client.workspace = true
 komrade_journal_client.workspace = true
 # Sessions as tmux sessions in memory, for opening one.
 komrade_pty = { workspace = true, features = ["test-support"] }
+komrade_questions = { workspace = true, features = ["memory"] }
 komrade_review_client.workspace = true
 komrade_review_memory.workspace = true
 # The client of the sessions, for what is listed next to the workspaces.

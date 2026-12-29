@@ -1,14 +1,16 @@
-//! What the seeded sessions of `komrade-dev` ask me: one with every part of a question, and one that asks in its terminal.
+//! What the seeded sessions of `komrade-dev` ask me: one with every part of a question, and one that asks in its terminal,
+//! and what is in the decision log: a question for each way in which one ends.
 //!
 //! No agent runs, so nobody takes an answer: a question that was answered stays on the list as that.
 
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{TimeDelta, Utc};
 use komrade_kernel::QuestionId;
 use komrade_questions::{
-    Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Part, Parts, Pick,
-    QuestionsConfig,
+    Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Given, How, KeptQuestion,
+    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionStore, QuestionStoreError,
+    QuestionsConfig, Sent,
 };
 
 /// Nobody is behind the seeds, so none is ever silent.
@@ -94,4 +96,119 @@ fn ask(
         asked_at: Utc::now(),
         answered,
     }
+}
+
+/// How a question of the log ended, with the answer to its one part.
+enum Decided {
+    FromHere(PartGiven),
+    InItsTerminal(Option<PartGiven>),
+    WentOn,
+    NotKnown,
+}
+
+/// Keeps in `store` what was decided over the last days.
+pub async fn seed_log(store: &impl QuestionStore) -> Result<(), QuestionStoreError> {
+    let yes_or_no = |text: &str| {
+        let choices = vec![Choice::new("Yes", None), Choice::new("No", None)];
+        Part::new(text, None, choices, None, Pick::One)
+    };
+    let own_words = Part::new(
+        "What is the page called?",
+        None,
+        Vec::new(),
+        None,
+        Pick::One,
+    );
+    let words = PartGiven {
+        words: Some(OwnWords::new("Settings, and nothing after it.").expect("words")),
+        ..PartGiven::default()
+    };
+    let no = PartGiven {
+        answers: [2].into(),
+        ..PartGiven::default()
+    };
+    let auth = ("c3d4e5f6", Some("claude@widgets/auth"));
+    let free = ("e5f6a7b8", None);
+    let removed = yes_or_no("Shall the old form go?");
+    let moved = yes_or_no("May the reports change their address?");
+    let waits = yes_or_no("Is it fine to wait for the other change?");
+    let started = yes_or_no("Shall the tests run once more?");
+    let log = [
+        decided(
+            "q-1a2b3c4de5f6g7h8i9j0k1l2m3n4o5p6",
+            auth,
+            own_words,
+            1,
+            Decided::FromHere(words),
+        ),
+        decided(
+            "q-2b3c4d5ee5f6g7h8i9j0k1l2m3n4o5p6",
+            auth,
+            removed,
+            3,
+            Decided::InItsTerminal(Some(no)),
+        ),
+        decided(
+            "q-3c4d5e6fe5f6g7h8i9j0k1l2m3n4o5p6",
+            free,
+            moved,
+            26,
+            Decided::InItsTerminal(None),
+        ),
+        decided(
+            "q-4d5e6f7ge5f6g7h8i9j0k1l2m3n4o5p6",
+            auth,
+            waits,
+            50,
+            Decided::WentOn,
+        ),
+        decided(
+            "q-5e6f7g8he5f6g7h8i9j0k1l2m3n4o5p6",
+            free,
+            started,
+            51,
+            Decided::NotKnown,
+        ),
+    ];
+    for question in &log {
+        store.save(question).await?;
+    }
+    Ok(())
+}
+
+fn decided(
+    id: &str,
+    asker: (&str, Option<&str>),
+    part: Part,
+    hours_ago: i64,
+    decided: Decided,
+) -> KeptQuestion {
+    let Ask {
+        id,
+        asker,
+        address,
+        asked,
+        ..
+    } = ask(id, asker, vec![part], AnsweredWhere::Here);
+    let Asked::Choice(parts) = &asked;
+    let to_it = |given| Given::to(parts, vec![given]).expect("an answer to it");
+    let at = Utc::now() - TimeDelta::hours(hours_ago);
+    let (sent, how) = match decided {
+        Decided::FromHere(given) => (Some(to_it(given)), How::Answered),
+        Decided::InItsTerminal(given) => {
+            let given = given.map(to_it);
+            (None, How::InItsTerminal { given })
+        }
+        Decided::WentOn => (None, How::WentOn),
+        Decided::NotKnown => (None, How::NotKnown),
+    };
+    let question = Question {
+        id,
+        asker,
+        address,
+        asked,
+        asked_at: at - TimeDelta::minutes(4),
+    };
+    let sent = sent.map(|given| Sent { given, at });
+    KeptQuestion::new(question, sent, Some((how, at))).expect("a question that ended")
 }

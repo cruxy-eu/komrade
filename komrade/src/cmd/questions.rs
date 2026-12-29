@@ -348,9 +348,10 @@ fn counted(count: usize, what: &str) -> String {
 fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
     let mut lines = Vec::new();
     if list.questions.is_empty() && list.in_terminals.is_empty() {
-        lines.push(match list.terminals {
-            Terminals::Known => "No agent waits for you.".to_owned(),
-            Terminals::NotKnown => "No agent is known to wait for you.".to_owned(),
+        let is_known = list.terminals == Terminals::Known && list.unreadable.is_empty();
+        lines.push(match is_known {
+            true => "No agent waits for you.".to_owned(),
+            false => "No agent is known to wait for you.".to_owned(),
         });
     }
     for question in &list.questions {
@@ -363,6 +364,10 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
              part.",
             first.question.id.short()
         ));
+    }
+    if !list.unreadable.is_empty() {
+        let questions = counted(list.unreadable.len(), "question");
+        lines.push(format!("{questions} cannot be read by this komrade."));
     }
     if !list.in_terminals.is_empty() {
         lines.push("These ask in their terminals:".to_owned());
@@ -578,7 +583,7 @@ mod tests {
     }
 
     /// A daemon with nothing but one question.
-    fn daemon_at(socket: &Path) -> Daemon {
+    async fn daemon_at(socket: &Path) -> Daemon {
         let config = core::QuestionsConfig {
             look_while_open: Duration::from_millis(20),
             look_every: Duration::from_millis(20),
@@ -586,7 +591,10 @@ mod tests {
         };
         let went_on = Arc::<AtomicBool>::default();
         let run = RunId::from_random_bits(7);
-        let (questions, _) = QuestionsServer::start(WentOn(Arc::clone(&went_on)), config, run);
+        let store = core::MemoryQuestionStore::new();
+        let askers = WentOn(Arc::clone(&went_on));
+        let started = QuestionsServer::start(askers, store, config, run).await;
+        let (questions, _) = started.unwrap();
         let ask = core::Ask {
             id: id(),
             asker: asker(1),
@@ -619,7 +627,7 @@ mod tests {
     async fn a_question_is_printed_with_what_its_agent_wrote_behind_a_mark() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let _daemon = daemon_at(&socket);
+        let _daemon = daemon_at(&socket).await;
         let daemon = ControlPlane::at(at(&socket)).unwrap();
 
         let printed = text(&daemon).await;
@@ -644,7 +652,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
     async fn an_answer_that_no_agent_takes_is_said_to_be_there_and_not_taken() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let _daemon = daemon_at(&socket);
+        let _daemon = daemon_at(&socket).await;
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let answers = |answers: &[&str]| {
             let answers = typed(answers);
@@ -681,7 +689,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
     async fn an_answer_that_its_agent_took_is_no_late_one_when_it_is_heard_first_that_it_went_on() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let daemon_of_it = daemon_at(&socket);
+        let daemon_of_it = daemon_at(&socket).await;
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let answers = typed(&["2", "Kit"]);
         let within = Duration::from_secs(20);
@@ -728,7 +736,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
     async fn an_answer_whose_agent_went_on_is_not_said_to_be_missing() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let of_it = daemon_at(&socket);
+        let of_it = daemon_at(&socket).await;
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let answers = typed(&["2", "Kit"]);
         let within = Duration::from_millis(1);
@@ -748,7 +756,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
     async fn a_question_is_meant_by_a_beginning_of_its_id_that_no_other_open_one_has() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let _daemon = daemon_at(&socket);
+        let _daemon = daemon_at(&socket).await;
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let mut list = daemon.questions().list().await.unwrap();
         for typed in [SHORT, "4k2m9x7a", "q-4k", id().as_str()] {
@@ -849,5 +857,15 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let not_known = nobody(Terminals::NotKnown);
         assert!(!not_known.contains("No agent waits"), "{not_known}");
         assert!(not_known.contains("more of them may ask"), "{not_known}");
+
+        let unreadable = OpenQuestions {
+            unreadable: vec![id()],
+            terminals: Terminals::Known,
+            ..OpenQuestions::default()
+        };
+        let printed = list_text(&unreadable, at);
+        let line = "\n1 question cannot be read by this komrade.\n";
+        assert!(printed.contains(line), "{printed}");
+        assert!(!printed.contains("No agent waits"), "{printed}");
     }
 }

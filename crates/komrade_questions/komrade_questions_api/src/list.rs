@@ -1,21 +1,27 @@
 use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{Asker, OpenQuestion, Over, Timestamp};
+use crate::{Asker, Keeping, OpenQuestion, Over, Timestamp};
 
 /// The live state: the whole list, as the daemon made it. Whoever shows it adds nothing.
 ///
-/// `{ "questions": [ … ], "in_terminals": [ … ], "terminals": "known", "over": [ … ] }`
+/// `{ "questions": [ … ], "in_terminals": [ … ], "terminals": "known", "over": [ … ], "keeping": { "is": "kept" } }`
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenQuestions {
     /// Those that are not over, the first that was asked first.
     pub questions: Vec<OpenQuestion>,
+    /// Those that are kept as open and that the daemon cannot read, as when a later komrade kept them. Missing when there is
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<QuestionId>,
     /// Who stands still in a terminal, and has no question among them.
     pub in_terminals: Vec<InTerminal>,
     #[serde(default)]
     pub terminals: Terminals,
     /// How the last ones ended, for whoever was away, the first that did first.
     pub over: Vec<Over>,
+    /// Whether what is asked and answered now, and how a question ends, is kept.
+    pub keeping: Keeping,
 }
 
 /// Whether it is known of every agent if it stands still.
@@ -66,6 +72,8 @@ pub enum QuestionsChange {
         #[serde(default)]
         terminals: Terminals,
     },
+    /// `{ "change": "keeping-changed", "keeping": { "is": "not-kept", "reason": "the disk is full" } }`
+    KeepingChanged { keeping: Keeping },
     #[serde(other)]
     Unknown,
 }
@@ -78,6 +86,8 @@ impl OpenQuestions {
         match change {
             QuestionsChange::QuestionChanged { question } => {
                 let id = &question.question.id;
+                // It is asked again, so it can be read now.
+                self.unreadable.retain(|it| it != id);
                 match self.questions.iter_mut().find(|it| it.question.id == *id) {
                     Some(known) => *known = *question,
                     None => {
@@ -106,6 +116,7 @@ impl OpenQuestions {
                 self.in_terminals = in_terminals;
                 self.terminals = terminals;
             }
+            QuestionsChange::KeepingChanged { keeping } => self.keeping = keeping,
             QuestionsChange::Unknown => {}
         }
     }

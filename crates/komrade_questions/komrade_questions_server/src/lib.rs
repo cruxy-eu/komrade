@@ -2,13 +2,15 @@
 //!
 //! The questions are behind a lock, because nothing that they do waits. What they publish goes out under that lock, so the
 //! revisions of the live stream have the order of the changes. A task asks the sessions whether those who asked still do.
-//! One that hangs holds up that task alone, and closes no question.
+//! One that hangs holds up that task alone, and closes no question. Another task saves, one question at a time, so nothing
+//! waits for the store under the lock: that an answer is kept before its agent is given it, the questions see to.
 //!
 //! # IO
 //!
 //! This crate is part of the IO edge: it asks the system what time it is, and runs tasks on Tokio.
 //! The mapping to the wire is sans-IO code.
 
+mod store;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -22,13 +24,16 @@ use komrade_control_server::{
 };
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
-    StillAsks, Waited, Watched,
+    Asker, Askers, Input, Keeping, KeptQuestion, Now, Output, QuestionStores, Questions,
+    QuestionsConfig, QuestionsEvent, Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
+
+pub use crate::store::LoadQuestionsError;
+use crate::store::Log;
 
 /// How long one request waits for an answer at most. A client asks again, and gives up a request after 30 seconds.
 const WAITS_WITHIN: Duration = Duration::from_secs(20);
@@ -40,6 +45,7 @@ const LOOKS_WITHIN: Duration = Duration::from_secs(5);
 #[derive(Clone)]
 pub struct QuestionsServer {
     shared: Arc<Shared>,
+    log: Log,
     run: RunId,
 }
 
@@ -61,7 +67,8 @@ struct Shared {
     held: Mutex<Held>,
     publisher: Publisher<QuestionsChange>,
     emitted: mpsc::UnboundedSender<QuestionsEvent>,
-    /// Changes when somebody who waits for an answer has to look again.
+    to_keep: mpsc::UnboundedSender<Box<KeptQuestion>>,
+    /// Changes when somebody who waits for an answer or for a save has to look again.
     news: watch::Sender<()>,
     looks: Notify,
     /// How many looks were through.
@@ -88,14 +95,23 @@ struct Held {
 }
 
 impl QuestionsServer {
-    /// Starts with no question, on the runtime that the caller runs on. The snapshots of the live state name `run`, the run
-    /// of the daemon.
-    pub fn start(
+    /// Starts with what is kept in `stores`, on the runtime that the caller runs on. The snapshots of the live state name
+    /// `run`, the run of the daemon.
+    ///
+    /// # Errors
+    ///
+    /// [`LoadQuestionsError`] when what is kept is not there after two seconds: a run without it would ask again what I
+    /// answered, and write over it.
+    pub async fn start<S: QuestionStores + 'static>(
         askers: impl Askers,
+        stores: S,
         config: QuestionsConfig,
         run: RunId,
-    ) -> (Self, QuestionsEvents) {
+    ) -> Result<(Self, QuestionsEvents), LoadQuestionsError> {
+        let stores = Arc::new(stores);
+        let kept = store::load(Arc::clone(&stores), config.over_known).await?;
         let (emitted, events) = mpsc::unbounded_channel();
+        let (to_keep, waiting) = mpsc::unbounded_channel();
         let shared = Arc::new_cyclic(|myself| Shared {
             held: Mutex::new(Held {
                 questions: Questions::new(config),
@@ -105,12 +121,19 @@ impl QuestionsServer {
             }),
             publisher: Publisher::new(),
             emitted,
+            to_keep,
             news: watch::Sender::new(()),
             looks: Notify::new(),
             looked: watch::Sender::new(0),
             started: Instant::now(),
             myself: myself.clone(),
         });
+        shared.tell(Input::Loaded(kept));
+        tokio::spawn(store::keep(
+            Arc::clone(&stores),
+            waiting,
+            Arc::downgrade(&shared),
+        ));
         // Without the task a question that is over would stay, and a follower would not know.
         let closing = shared.publisher.close_on_panic();
         let looking = Arc::clone(&shared);
@@ -118,7 +141,24 @@ impl QuestionsServer {
             let _closing = closing;
             looking.look(askers).await;
         });
-        (Self { shared, run }, QuestionsEvents { events })
+        let questions = Self {
+            shared,
+            log: Log::of(stores),
+            run,
+        };
+        Ok((questions, QuestionsEvents { events }))
+    }
+
+    /// Has what waits saved, for `within` at most.
+    pub async fn stop(&self, within: Duration) {
+        self.shared.tell(Input::Stop);
+        let saved = self.shared.until(|it| !it.is_saving());
+        // What is not saved by then is counted.
+        let _ = tokio::time::timeout(within, saved).await;
+        let lost = self.shared.held().questions.unsaved();
+        if lost > 0 {
+            tracing::warn!(lost, "the last questions are not in the decision log");
+        }
     }
 
     /// Puts a question on the list for the host itself, as one that is made up. It can be answered at once, as if its dialog
@@ -199,16 +239,34 @@ impl QuestionsServer {
         self.shared.tell(Input::DialogEnded(Box::new(ended)));
     }
 
-    fn answer(&self, answer: api::Answer) -> Result<api::OpenQuestion, api::AnswerError> {
+    /// Returns once the answer is kept, or its agent gets it all the same.
+    async fn answer(&self, answer: api::Answer) -> Result<api::OpenQuestion, api::AnswerError> {
         let api::Answer { id, given } = answer;
         let given = match wire::core_given(&given) {
             Ok(given) => given,
             Err(reason) => return Err(api::AnswerError::NotGiven { id, reason }),
         };
-        match self.shared.tell(Input::Answer { id, given }) {
-            Some(Replied::Answered(Ok(question))) => Ok(wire::open_question(&question)),
-            Some(Replied::Answered(Err(error))) => Err(wire::answer_error(error)),
-            _ => Err(api::AnswerError::Unknown),
+        let question = match self.shared.tell(Input::Answer { id, given }) {
+            Some(Replied::Answered(Ok(question))) => question,
+            Some(Replied::Answered(Err(error))) => return Err(wire::answer_error(error)),
+            _ => return Err(api::AnswerError::Unknown),
+        };
+        let id = &question.question.id;
+        self.shared.until(|it| !it.holds_back(id)).await;
+        Ok(wire::open_question(&question))
+    }
+
+    async fn read_log(&self, read: api::ReadLog) -> Result<api::LogPage, api::ReadLogError> {
+        let api::ReadLog { before } = read;
+        let page = self.log.read(before.clone()).await;
+        let page = page.map_err(|error| api::ReadLogError::NotRead {
+            reason: error.reason,
+        })?;
+        let keeping = wire::keeping(self.shared.held().questions.keeping());
+        match (page, before) {
+            (Some(page), _) => Ok(wire::log_page(page, keeping)),
+            (None, Some(id)) => Err(api::ReadLogError::NotInIt { id }),
+            (None, None) => Err(api::ReadLogError::Unknown),
         }
     }
 }
@@ -258,7 +316,25 @@ impl Shared {
                     held.to_look_at.extend(askers);
                     self.looks.notify_one();
                 }
-                Output::WakeIn(pause) => self.wake_in(pause),
+                Output::WakeIn(pause) => self.tell_in(pause, Input::TimePassed),
+                Output::Save(question) => {
+                    // Without the task the save is late, which is said, and holds back no answer.
+                    let _ = self.to_keep.send(question);
+                }
+                Output::WakeKeepingIn(pause) => self.tell_in(pause, Input::KeepingWoke),
+                Output::Keeping(keeping) => {
+                    match &keeping {
+                        Keeping::Kept => tracing::info!("the decision log is kept again"),
+                        Keeping::NotKept { reason } => {
+                            tracing::warn!(%reason, "what agents ask and what I decide now is not kept");
+                        }
+                    }
+                    let keeping = wire::keeping(&keeping);
+                    self.publish(&mut held, QuestionsChange::KeepingChanged { keeping });
+                }
+                Output::LookAgain => {
+                    self.news.send_replace(());
+                }
                 Output::Reply(reply) => replied = Some(reply),
             }
         }
@@ -270,12 +346,24 @@ impl Shared {
         self.publisher.publish(held.revision, change);
     }
 
-    fn wake_in(&self, pause: Duration) {
+    /// Waits until `is_so` of the questions. It is looked at each time that something came of an answer or of a save.
+    async fn until(&self, is_so: impl Fn(&Questions) -> bool) {
+        let mut news = self.news.subscribe();
+        loop {
+            // What comes while it looks has it look again.
+            news.mark_unchanged();
+            if is_so(&self.held().questions) || news.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn tell_in(&self, pause: Duration, input: Input) {
         let myself = self.myself.clone();
         tokio::spawn(async move {
             tokio::time::sleep(pause).await;
             if let Some(shared) = myself.upgrade() {
-                shared.tell(Input::TimePassed);
+                shared.tell(input);
             }
         });
     }
@@ -338,7 +426,8 @@ impl FeatureServer for QuestionsServer {
             QuestionsOperation::Ask(_)
             | QuestionsOperation::DialogOpened(_)
             | QuestionsOperation::DialogEnded(_)
-            | QuestionsOperation::Answer(_) => WhenStopped::Finishes,
+            | QuestionsOperation::Answer(_)
+            | QuestionsOperation::ReadLog(_) => WhenStopped::Finishes,
         }
     }
 
@@ -370,10 +459,17 @@ impl FeatureServer for QuestionsServer {
                 Reply::of::<api::DialogEnded>(Err(api::DialogError::NoSession))
             }
             (QuestionsOperation::Answer(answer), Actor::Me) => {
-                Reply::of::<api::Answer>(self.answer(answer))
+                Reply::of::<api::Answer>(self.answer(answer).await)
             }
             (QuestionsOperation::Answer(_), Actor::Session { .. }) => {
                 Reply::of::<api::Answer>(Err(api::AnswerError::NotYours))
+            }
+            (QuestionsOperation::ReadLog(read), Actor::Me) => {
+                Reply::of::<api::ReadLog>(self.read_log(read).await)
+            }
+            // It has what every agent asked, as the list has.
+            (QuestionsOperation::ReadLog(_), Actor::Session { .. }) => {
+                Reply::of::<api::ReadLog>(Err(api::ReadLogError::NotYours))
             }
         }
     }

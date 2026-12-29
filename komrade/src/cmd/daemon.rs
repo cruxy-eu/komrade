@@ -258,6 +258,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .or_raise(|| CmdError::failed("`workspaces_root` in [daemon] is no directory"))?;
     let workspaces = WorkspacesParts::new(archive.clone(), branch_config);
     let mail = MailParts::new(archive.clone());
+    let questions_in = archive.clone();
     let bus = MemoryBus::default();
     let workspace_rows = checkouts.workspaces();
     let kept_in = dirs.archive_database();
@@ -308,9 +309,16 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         .or_raise(|| CmdError::failed("Failed to mount the workspaces"))?
         .with_walkie_talkie(mail, bus.clone())
         .or_raise(|| CmdError::failed("Failed to mount the mail"))?
-        .with_questions(QuestionsConfig::default(), bus)
-        .or_raise(|| CmdError::failed("Failed to mount the questions"))?;
+        .with_questions(questions_in, QuestionsConfig::default(), bus)
+        .await
+        .or_raise(|| {
+            CmdError::failed(format!(
+                "The daemon does not start without the questions that it keeps, in the table `questions` of `{}`",
+                kept_in.display()
+            ))
+        })?;
     let journal = control.journal().cloned();
+    let questions = control.questions().cloned();
     // Joined once this daemon is the one listening, so a second daemon
     // never takes the first one's place on the relay, and while it already
     // serves, so nothing waits for it.
@@ -333,7 +341,12 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             journal.stop(JOURNAL_WAIT).await;
         }
     };
-    tokio::join!(leaves_the_mesh, keeps_the_journal);
+    let keeps_the_questions = async {
+        if let Some(questions) = questions {
+            questions.stop(QUESTIONS_WAIT).await;
+        }
+    };
+    tokio::join!(leaves_the_mesh, keeps_the_journal, keeps_the_questions);
     served.or_raise(|| CmdError::failed("Server failed"))
 }
 
@@ -427,6 +440,9 @@ const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long the daemon waits for the last entries of the journal to be kept.
 const JOURNAL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long it waits for the last questions to be kept.
+const QUESTIONS_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Resolves when the daemon is told to stop, so it can leave the mesh
 /// before it goes.

@@ -869,10 +869,10 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 1. The list: the core, the wire, the server and the client, with `komrade questions` and `komrade answer`.
 2. The hook that waits: a dialog of Claude Code comes to the list, and my answer goes back to it.
    With it, the daemon looks at who is at the other end of its socket, so that no agent answers itself.
-3. The decision log: every question that I answered is kept for good.
-4. The questions in HQ, and one command to ask with, in the place of `komrade radio ask`.
+3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
+4. The questions in HQ with the decision log, and one command to ask with, in the place of `komrade radio ask`.
 
-*Built today*: 1 and 2, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
+*Built today*: 1 to 3, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
 
 ## Phase C: the journal
 

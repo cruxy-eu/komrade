@@ -323,8 +323,8 @@ mod tests {
     use komrade_fleet_server::{FleetContext, FleetServer};
     use komrade_kernel::MachineName;
     use komrade_questions::{
-        Asker, Askers, AskersError, InTerminal, QuestionsConfig, SeenInTerminals, StandsStillOn,
-        StillAsks,
+        Asker, Askers, AskersError, InTerminal, MemoryQuestionStore, QuestionsConfig,
+        SeenInTerminals, StandsStillOn, StillAsks,
     };
     use komrade_questions_server::QuestionsServer;
 
@@ -430,11 +430,13 @@ mod tests {
         let health = fleet.health.clone();
         let workspaces = MemoryProjectWorkspaces::default();
         let (fleet, _events) = FleetServer::start(fleet, workspaces, RunId::from_random_bits(7));
-        let (questions, _events) = QuestionsServer::start(
+        let started = runtime.block_on(QuestionsServer::start(
             OneWaits,
+            MemoryQuestionStore::new(),
             QuestionsConfig::default(),
             RunId::from_random_bits(7),
-        );
+        ));
+        let (questions, _events) = started.unwrap();
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.prove_with(NoAgentAsks);
         plane.mount(questions).unwrap();

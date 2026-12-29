@@ -4,8 +4,9 @@
 //! IO: whether an agent still asks, and which ones stand still in their terminals, is a contract, [`Askers`], that whoever
 //! hosts it fills and asks.
 //!
-//! No question is lost: what is not known closes none, and neither does a hook that says nothing any more. Where they
-//! are kept is a contract too, [`QuestionStore`], which the feature `memory` fills in memory.
+//! No question is lost: what is not known closes none, and neither does a hook that says nothing any more. What I answered
+//! is kept before its agent is given it, and every question that is over is kept for good. Where, is a contract too,
+//! [`QuestionStore`], which the feature `memory` fills in memory.
 //!
 //! | Type | Is |
 //! |---|---|
@@ -23,6 +24,7 @@
 mod asked;
 mod asker;
 mod given;
+mod keeping;
 mod kept;
 #[cfg(feature = "memory")]
 mod memory;
@@ -33,6 +35,7 @@ pub use asker::{
     AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
 };
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
+pub use keeping::Keeping;
 pub use kept::{
     KeptQuestion, KeptQuestionError, LoadedQuestions, LogPage, LogRow, QuestionStore,
     QuestionStoreError, QuestionStores,

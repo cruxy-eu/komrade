@@ -301,7 +301,8 @@ mod tests {
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
     use komrade_questions::{
-        Asker, Askers, AskersError, QuestionsConfig, SeenInTerminals, StillAsks,
+        Asker, Askers, AskersError, MemoryQuestionStore, QuestionsConfig, SeenInTerminals,
+        StillAsks,
     };
     use komrade_questions_client::{Answer, How, OpenQuestions};
     use komrade_questions_server::QuestionsServer;
@@ -343,10 +344,12 @@ mod tests {
         Token::new("a1b2c3d4.5f0c").unwrap()
     }
 
-    /// A daemon with no question, on a socket that a daemon before it may have left.
-    fn daemon_at(socket: &Path) -> ControlServer {
+    /// A daemon that kept no question, on a socket that a daemon before it may have left.
+    async fn daemon_at(socket: &Path) -> ControlServer {
         let run = RunId::from_random_bits(7);
-        let (questions, _) = QuestionsServer::start(NotKnown, QuestionsConfig::default(), run);
+        let (store, config) = (MemoryQuestionStore::new(), QuestionsConfig::default());
+        let started = QuestionsServer::start(NotKnown, store, config, run).await;
+        let (questions, _) = started.unwrap();
         let mut plane = Served::new(ControlServerConfiguration::default());
         plane.prove_with(OneSession);
         plane.mount(questions).unwrap();
@@ -449,7 +452,7 @@ mod tests {
     async fn my_answer_from_elsewhere_goes_into_the_dialog_and_is_known_when_it_comes_back() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let _daemon = daemon_at(&socket);
+        let _daemon = daemon_at(&socket).await;
         say(&of_session(&socket), &agent(10), &begins(COLOURS)).await;
 
         let waits = waits(COLOURS, &socket).unwrap();
@@ -476,14 +479,14 @@ mod tests {
     async fn a_daemon_that_starts_again_is_asked_the_same_question() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let first = daemon_at(&socket);
+        let first = daemon_at(&socket).await;
         say(&of_session(&socket), &agent(10), &begins(COLOURS)).await;
 
         let waits = waits(COLOURS, &socket).unwrap();
         let restarts = async {
             let before = list_once(&socket, AnsweredWhere::Here).await;
             first.stop().await;
-            let second = daemon_at(&socket);
+            let second = daemon_at(&socket).await;
             let after = list_once(&socket, AnsweredWhere::Here).await;
             assert_eq!(after.questions, before.questions);
             answer_blue(&socket).await;
@@ -498,7 +501,7 @@ mod tests {
     async fn a_dialog_that_ended_while_the_daemon_was_away_is_not_asked_again() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let first = daemon_at(&socket);
+        let first = daemon_at(&socket).await;
         say(&of_session(&socket), &agent(10), &begins(COLOURS)).await;
 
         let waits = waits(COLOURS, &socket).unwrap();
@@ -509,7 +512,7 @@ mod tests {
                 "tool_response": { "answers": { "Which colour?": "Red" } }"#;
             let ended = hook("PostToolUse", COLOURS, ended);
             leave(&files_at(&socket), &agent(20), &ended).await;
-            daemon_at(&socket)
+            daemon_at(&socket).await
         };
         let both = async { tokio::join!(waits.answer(), restarts) };
         let (given, _second) = soon(both).await;
@@ -521,7 +524,7 @@ mod tests {
     async fn a_dialog_whose_question_did_not_arrive_or_whose_daemon_knows_none_is_not_waited_for() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let daemon = daemon_at(&socket);
+        let daemon = daemon_at(&socket).await;
         let waits = waits(COLOURS, &socket).unwrap();
         assert_eq!(soon(waits.answer()).await, None);
         daemon.stop().await;
@@ -536,7 +539,7 @@ mod tests {
     async fn a_dialog_whose_answers_read_the_same_is_on_the_list_and_answered_in_its_terminal() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let _daemon = daemon_at(&socket);
+        let _daemon = daemon_at(&socket).await;
         let alike = ["Red", "Red"];
         assert!(waits(alike, &socket).is_none());
         say(&of_session(&socket), &agent(10), &begins(alike)).await;

@@ -18,11 +18,14 @@ komrade_control_server.workspace = true
 komrade_kernel.workspace = true
 komrade_questions.workspace = true
 komrade_questions_api.workspace = true
+thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
 
 [dev-dependencies]
 # Every test speaks to the questions through their client, as the CLI does.
 komrade_control_client.workspace = true
+komrade_questions = { workspace = true, features = ["memory"] }
 komrade_questions_client.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "test-util", "time"] }

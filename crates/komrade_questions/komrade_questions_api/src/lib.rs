@@ -6,7 +6,8 @@
 //! | [`OpenQuestions`], [`QuestionsChange`] | The live state, which is the whole list, and what one part of it is now. I alone may follow it. |
 //! | [`Waiting`] | How much of the list waits for me. It does not travel. |
 //! | [`Ask`], [`WaitForAnswer`], [`DialogOpened`], [`DialogEnded`] | What a session asks for. |
-//! | [`Answer`] | What I ask for. |
+//! | [`Answer`], [`ReadLog`] | What I ask for. |
+//! | [`LogPage`] | A part of the decision log, which is no part of the live state. |
 //! | [`Question`], [`Part`], [`PartGiven`] | What is asked, and an answer: numbers, own words or both, for each part. |
 //!
 //! A later version says more than this one knows. Each choice that may get another case has an `Unknown`, so the rest is
@@ -14,12 +15,14 @@
 
 mod dialog;
 mod list;
+mod log;
 mod operation;
 mod question;
 mod waiting;
 
 pub use dialog::question_of_dialog;
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
+pub use log::{Keeping, LogPage, ReadLog, ReadLogError, UnreadableQuestion};
 pub use operation::{
     Answer, AnswerError, Ask, AskError, DialogEnded, DialogError, DialogOpened, EndedWith, Opened,
     QuestionsOperation, Speaker, WaitForAnswer, WaitForAnswerError, Waited,

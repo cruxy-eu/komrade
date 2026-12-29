@@ -6869,7 +6869,9 @@ dependencies = [
  "komrade_questions_api",
  "komrade_questions_client",
  "tempfile",
+ "thiserror 2.0.17",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

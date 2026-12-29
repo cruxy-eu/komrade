@@ -7,9 +7,39 @@ use komrade_questions_api as api;
 pub(crate) fn list(questions: &core::Questions, now: core::Now) -> api::OpenQuestions {
     api::OpenQuestions {
         questions: questions.open().map(open_question).collect(),
+        unreadable: questions.unreadable().cloned().collect(),
         in_terminals: in_terminals(&questions.stand_still().all),
         terminals: terminals(questions.stand_still().terminals),
         over: questions.just_over(now).map(over).collect(),
+        keeping: keeping(questions.keeping()),
+    }
+}
+
+pub(crate) fn keeping(keeping: &core::Keeping) -> api::Keeping {
+    match keeping {
+        core::Keeping::Kept => api::Keeping::Kept,
+        core::Keeping::NotKept { reason } => api::Keeping::NotKept {
+            reason: reason.clone(),
+        },
+    }
+}
+
+pub(crate) fn log_page(page: core::LogPage, keeping: api::Keeping) -> api::LogPage {
+    let mut questions = Vec::new();
+    let mut unreadable = Vec::new();
+    for row in page.rows {
+        match row {
+            core::LogRow::Over(it) => questions.push(over(&it)),
+            core::LogRow::Unreadable { id, reason } => {
+                unreadable.push(api::UnreadableQuestion { id, reason });
+            }
+        }
+    }
+    api::LogPage {
+        questions,
+        unreadable,
+        older: page.older,
+        keeping,
     }
 }
 

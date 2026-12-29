@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -7,6 +7,8 @@ use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use crate::asked::{AnsweredWhere, Asked, Parts};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
 use crate::given::{Given, NotGivenError, PartGiven};
+use crate::keeping::{Changed, Keeper, Keeping};
+use crate::kept::{KeptQuestion, LoadedQuestions, QuestionStoreError};
 
 /// The moment at which something happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +90,8 @@ pub struct QuestionsConfig {
     pub told_for: TimeDelta,
     /// How many of those that ended are known, so that one that is asked again late does not come back.
     pub over_known: usize,
+    /// How long an answer waits at most until it is kept. Its agent gets it all the same then.
+    pub kept_within: Duration,
     /// How many questions one session may have open. One more stays in its terminal.
     pub open_in_a_session: usize,
 }
@@ -101,6 +105,7 @@ impl Default for QuestionsConfig {
             stands_still_for: Duration::from_secs(3),
             told_for: TimeDelta::minutes(10),
             over_known: 1_000,
+            kept_within: Duration::from_secs(2),
             open_in_a_session: 20,
         }
     }
@@ -171,6 +176,8 @@ pub enum Watched {
 /// What happens. What somebody asks for has one [`Output::Reply`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
+    /// What the daemon before this one kept, before anything else happens.
+    Loaded(LoadedQuestions),
     Ask(Box<Ask>),
     /// `asker` asked something that is no question here, so it asks in its terminal alone.
     NotTaken {
@@ -200,6 +207,14 @@ pub enum Input {
     AgentsChanged,
     /// What [`Output::WakeIn`] asked for.
     TimePassed,
+    /// The question of the last [`Output::Save`] is kept.
+    Saved,
+    /// It is not known to be kept.
+    SaveFailed(QuestionStoreError),
+    /// What [`Output::WakeKeepingIn`] asked for.
+    KeepingWoke,
+    /// The daemon stops: what waits is saved now, also when that failed a moment ago.
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +230,14 @@ pub enum Output {
     Look(Vec<(QuestionId, Asker)>),
     /// Say that time passed after so long.
     WakeIn(Duration),
+    /// Keep this, in place of what was kept with its ID, and say what came of it. At most one is not answered at a time.
+    Save(Box<KeptQuestion>),
+    /// Say [`Input::KeepingWoke`] after so long.
+    WakeKeepingIn(Duration),
+    /// What is decided is kept from now on, or it is not.
+    Keeping(Keeping),
+    /// Something came of a save, so whoever waits for an answer or for a save looks again.
+    LookAgain,
     Reply(Replied),
 }
 
@@ -295,6 +318,8 @@ pub struct Questions {
     /// Those who asked what was not taken, for as long as they may still ask it in their terminals.
     not_taken: Vec<(QuestionId, Asker)>,
     over: OverOnes,
+    /// Those that are kept as open and cannot be read, until they are asked again.
+    unreadable: BTreeSet<QuestionId>,
     /// All that stand still, whether a question of theirs is on the list or not.
     in_terminals: Vec<Seen>,
     /// What was said last.
@@ -305,6 +330,7 @@ pub struct Questions {
     looked: Duration,
     /// When the next [`Input::TimePassed`] comes, by [`Now::awake`].
     wakes_at: Option<Duration>,
+    keeper: Keeper,
 }
 
 /// Somebody who stands still.
@@ -357,6 +383,7 @@ impl Questions {
             config,
             held: Vec::new(),
             over: OverOnes::default(),
+            unreadable: BTreeSet::new(),
             not_taken: Vec::new(),
             in_terminals: Vec::new(),
             shown: StandStill {
@@ -367,12 +394,18 @@ impl Questions {
             watched: Watched::ByNobody,
             looked: Duration::ZERO,
             wakes_at: None,
+            keeper: Keeper::new(config.kept_within),
         }
     }
 
     /// Every question that is not over.
     pub fn open(&self) -> impl Iterator<Item = &OpenQuestion> {
         self.held.iter().map(|it| &it.open)
+    }
+
+    /// Those that are kept as open, and that nobody can read.
+    pub fn unreadable(&self) -> impl Iterator<Item = &QuestionId> {
+        self.unreadable.iter()
     }
 
     /// Who stands still in a terminal, and has no question on the list.
@@ -388,6 +421,26 @@ impl Questions {
         all.filter(move |it| now.at.signed_duration_since(it.at) < told_for)
     }
 
+    /// Whether what agents ask and what I decide now is kept.
+    pub fn keeping(&self) -> &Keeping {
+        self.keeper.keeping()
+    }
+
+    /// Whether what I answered to `id` is given to nobody yet, because it is about to be kept.
+    pub fn holds_back(&self, id: &QuestionId) -> bool {
+        self.keeper.holds_back(id)
+    }
+
+    /// Whether the last [`Output::Save`] is not answered.
+    pub fn is_saving(&self) -> bool {
+        self.keeper.is_saving()
+    }
+
+    /// How many questions are not kept as they are now: what is lost of them if the daemon ends now.
+    pub fn unsaved(&self) -> usize {
+        self.keeper.unsaved()
+    }
+
     /// What to ask of the [`Askers`](crate::Askers) now, for a list that is as they are.
     pub fn to_look_at(&self) -> Vec<(QuestionId, Asker)> {
         let all = self.open().map(|it| &it.question);
@@ -398,6 +451,7 @@ impl Questions {
     pub fn handle(&mut self, input: Input, now: Now) -> Vec<Output> {
         let mut out = Vec::new();
         match input {
+            Input::Loaded(kept) => self.load(kept, now, &mut out),
             Input::Ask(ask) => {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
@@ -443,7 +497,22 @@ impl Questions {
                 self.wakes_at = self.wakes_at.filter(|it| *it > now.awake);
                 self.pass(now, &mut out);
             }
+            Input::Saved => {
+                let changed = self.keeper.saved();
+                self.came_of_a_save(changed, &mut out);
+            }
+            Input::SaveFailed(error) => {
+                let (changed, pause) = self.keeper.failed(&error, now.awake);
+                out.push(Output::WakeKeepingIn(pause));
+                self.came_of_a_save(changed, &mut out);
+            }
+            Input::KeepingWoke => {
+                let changed = self.keeper.woke(now.awake);
+                self.came_of_a_save(changed, &mut out);
+            }
+            Input::Stop => self.keeper.stops(),
         }
+        self.save_next(now, &mut out);
         self.show_in_terminals(now, &mut out);
         // One that comes later all the same finds nothing to do.
         if let Some(next) = self.next_moment(now)
@@ -534,6 +603,78 @@ impl Questions {
         self.in_terminals = kept.cloned().chain(read).collect();
     }
 
+    /// Those who asked what is not over wait for it still, or are gone.
+    fn load(&mut self, loaded: LoadedQuestions, now: Now, out: &mut Vec<Output>) {
+        let LoadedQuestions {
+            questions,
+            unreadable,
+        } = loaded;
+        self.unreadable.extend(unreadable);
+        let mut over = Vec::new();
+        for kept in questions {
+            match kept {
+                KeptQuestion::Over(it) => over.push(it),
+                KeptQuestion::Open { question, sent } => {
+                    let (dialog, hand_over) = match &sent {
+                        None => (Dialog::NotYet, HandOver::NotYet),
+                        // Its agent may be at work with that, so no other answer takes its place, and no other dialog
+                        // gets it.
+                        Some(_) => (Dialog::Waits { given_to: None }, HandOver::Done),
+                    };
+                    self.held.push(Held {
+                        open: OpenQuestion {
+                            question,
+                            sent,
+                            // Nobody is heard to wait for an answer yet.
+                            answered: AnsweredWhere::InItsTerminal,
+                        },
+                        answered: AnsweredWhere::Here,
+                        dialog,
+                        hand_over,
+                        heard: now.awake,
+                    });
+                }
+            }
+        }
+        self.held.sort_by_key(|it| it.open.question.asked_at);
+        over.sort_by_key(|it| it.at);
+        for over in over {
+            self.over.keep(over, self.config.over_known, |_| false);
+        }
+        self.look(now, out);
+    }
+
+    fn came_of_a_save(&self, changed: Changed, out: &mut Vec<Output>) {
+        if changed == Changed::Keeping {
+            out.push(Output::Keeping(self.keeper.keeping().clone()));
+        }
+        out.push(Output::LookAgain);
+    }
+
+    fn save_next(&mut self, now: Now, out: &mut Vec<Output>) {
+        while let Some(id) = self.keeper.next(now.awake) {
+            if let Some(kept) = self.as_kept(&id) {
+                out.push(Output::Save(Box::new(kept)));
+                out.push(Output::WakeKeepingIn(self.config.kept_within));
+                return;
+            }
+            // There is nothing to keep of it.
+            self.keeper.saved();
+        }
+    }
+
+    /// The question `id` as it is to be kept now.
+    fn as_kept(&self, id: &QuestionId) -> Option<KeptQuestion> {
+        if let Some(over) = self.over.by_id.get(id) {
+            return Some(KeptQuestion::Over(over.clone()));
+        }
+        let open = self.open().find(|it| it.question.id == *id)?;
+        Some(KeptQuestion::Open {
+            question: open.question.clone(),
+            sent: open.sent.clone(),
+        })
+    }
+
     fn ask(&mut self, ask: Ask, now: Now, out: &mut Vec<Output>) -> Result<(), AskError> {
         let Ask {
             id,
@@ -585,6 +726,8 @@ impl Questions {
             // Nobody waits for an answer yet.
             answered: AnsweredWhere::InItsTerminal,
         };
+        self.unreadable.remove(&id);
+        self.keeper.save(&id);
         out.push(Output::Changed(Box::new(open.clone())));
         out.push(Output::Happened(QuestionsEvent::QuestionAsked {
             id: id.clone(),
@@ -626,6 +769,9 @@ impl Questions {
             let Some(sent) = &held.open.sent else {
                 return Waited::Open;
             };
+            if self.keeper.holds_back(id) {
+                return Waited::Open;
+            }
             held.hand_over = HandOver::Done;
             return Waited::Answered(sent.given.clone());
         }
@@ -697,6 +843,7 @@ impl Questions {
             let how = how_it_ended(&over.question, over.sent.as_ref(), ended);
             if how.says() > over.how.says() {
                 over.how = how;
+                self.keeper.save(&over.question.id);
                 out.push(Output::Left(Box::new(over.clone())));
             }
         }
@@ -736,6 +883,9 @@ impl Questions {
             Err(error) => return Err(AnswerError::NotGiven { id, error }),
         };
         open.sent = Some(Sent { given, at: now.at });
+        self.keeper.hold_back(&open.question.id, now.awake);
+        // Another save may run, so the one that follows this answer comes too late to say it.
+        out.push(Output::WakeKeepingIn(self.config.kept_within));
         out.push(Output::Changed(Box::new(open.clone())));
         out.push(Output::Happened(QuestionsEvent::QuestionAnswered {
             id,
@@ -784,7 +934,10 @@ impl Questions {
             at: now.at,
         };
         out.push(Output::Left(Box::new(over.clone())));
-        self.over.keep(over, self.config.over_known);
+        self.keeper.save(id);
+        let keeper = &self.keeper;
+        let is_unsaved = |id: &QuestionId| keeper.is_unsaved(id);
+        self.over.keep(over, self.config.over_known, is_unsaved);
     }
 
     /// Says who stands still when that is not what was said last. One of which a question is on the list is there with
@@ -888,10 +1041,11 @@ fn how_it_ended(question: &Question, sent: Option<&Sent>, ended: EndedWith) -> H
 }
 
 impl OverOnes {
-    fn keep(&mut self, over: Over, most: usize) {
+    /// Holds `most`, and more while one that has to go first is not saved.
+    fn keep(&mut self, over: Over, most: usize, is_unsaved: impl Fn(&QuestionId) -> bool) {
         self.order.push_back(over.question.id.clone());
         self.by_id.insert(over.question.id.clone(), over);
-        while self.order.len() > most {
+        while self.order.len() > most && self.order.front().is_some_and(|it| !is_unsaved(it)) {
             if let Some(first) = self.order.pop_front() {
                 self.by_id.remove(&first);
             }
@@ -1025,8 +1179,8 @@ mod tests {
         ends_with(name, asker(90), answer.map_or(EndedWith::Nothing, given))
     }
 
-    /// The questions once `a` was asked, its dialog waits, and all of `inputs` happened, each at its second, with what the
-    /// last one led to.
+    /// The questions once `a` was asked and saved, its dialog waits, and all of `inputs` happened, each at its second, with
+    /// what the last one led to.
     fn after(inputs: Vec<(u32, Input)>) -> (Questions, Vec<Output>) {
         asked_and([vec![(0, wait())], inputs].concat())
     }
@@ -1035,6 +1189,7 @@ mod tests {
     fn asked_and(inputs: Vec<(u32, Input)>) -> (Questions, Vec<Output>) {
         let mut questions = Questions::new(QuestionsConfig::default());
         let mut out = questions.handle(ask('a'), at(0));
+        questions.handle(Input::Saved, at(0));
         for (second, input) in inputs {
             out = questions.handle(input, at(second));
         }
@@ -1086,7 +1241,12 @@ mod tests {
 
     #[test]
     fn an_answer_that_was_handed_over_counts_and_a_second_is_told_which() {
-        let (mut questions, out) = after(vec![(1, answer(2)), (1, wait()), (2, answer(1))]);
+        let (mut questions, out) = after(vec![
+            (1, answer(2)),
+            (1, Input::Saved),
+            (1, wait()),
+            (2, answer(1)),
+        ]);
         let refused = AnswerError::Answered {
             id: id('a'),
             given: given(2),
@@ -1112,6 +1272,14 @@ mod tests {
         ] {
             let (mut questions, out) = after(before);
             assert!(matches!(replied(&out), Replied::Answered(Ok(_))));
+            // The first was being kept by then, so this one is kept after it, and before it is handed over.
+            let out = questions.handle(Input::Saved, at(61));
+            assert!(
+                matches!(saves(&out), Some(KeptQuestion::Open { sent: Some(sent), .. }) if sent.given == given(1))
+            );
+            let out = questions.handle(wait(), at(61));
+            assert_eq!(replied(&out), &Replied::Waited(Waited::Open));
+            questions.handle(Input::Saved, at(61));
             let out = questions.handle(wait(), at(62));
             assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(1))));
         }
@@ -1123,6 +1291,7 @@ mod tests {
         assert_eq!(replied(&out), &Replied::Waited(Waited::Open));
 
         questions.handle(answer(2), at(2));
+        questions.handle(Input::Saved, at(2));
         let out = questions.handle(wait(), at(3));
         assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
         let another = Input::Wait {
@@ -1424,7 +1593,11 @@ mod tests {
 
     #[test]
     fn an_answer_that_nobody_took_is_kept_until_somebody_does() {
-        let (mut questions, _) = after(vec![(1, answer(2)), (60, Input::TimePassed)]);
+        let (mut questions, _) = after(vec![
+            (1, answer(2)),
+            (1, Input::Saved),
+            (60, Input::TimePassed),
+        ]);
         let kept = (Some(given(2)), AnsweredWhere::InItsTerminal);
         assert_eq!(states(&questions), [(id('a'), kept)], "and it is said");
 
@@ -1450,6 +1623,307 @@ mod tests {
                 assert_eq!(how(&out), Some(&expected));
             }
         }
+    }
+
+    fn saves(out: &[Output]) -> Option<&KeptQuestion> {
+        out.iter().find_map(|it| match it {
+            Output::Save(kept) => Some(&**kept),
+            _ => None,
+        })
+    }
+
+    fn question() -> Question {
+        Question {
+            id: id('a'),
+            asker: asker(10),
+            address: None,
+            asked: Asked::Choice(parts("Which secret?")),
+            asked_at: at(0).at,
+        }
+    }
+
+    fn sent(answer: usize) -> Sent {
+        Sent {
+            given: given(answer),
+            at: at(1).at,
+        }
+    }
+
+    #[test]
+    fn a_question_is_saved_as_soon_as_it_is_asked_and_a_store_that_hangs_holds_up_nothing() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let out = questions.handle(ask('a'), at(0));
+        let kept = KeptQuestion::Open {
+            question: question(),
+            sent: None,
+        };
+        assert_eq!(saves(&out), Some(&kept));
+        assert_eq!(replied(&out), &Replied::Asked(Ok(())));
+
+        // It says nothing from here on.
+        assert_eq!(opened(&mut questions, opens(asker(11))), Some(id('a')));
+        let out = questions.handle(answer(2), at(1));
+        assert!(matches!(replied(&out), Replied::Answered(Ok(_))));
+        questions.handle(Input::KeepingWoke, at(2));
+        let out = questions.handle(wait(), at(2));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
+    }
+
+    fn loads(questions: Vec<KeptQuestion>) -> Input {
+        Input::Loaded(LoadedQuestions {
+            questions,
+            unreadable: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn one_that_nobody_answered_comes_back_after_a_restart_and_is_in_the_log_once_its_agent_is_gone()
+     {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let kept = KeptQuestion::Open {
+            question: question(),
+            sent: None,
+        };
+        let out = questions.handle(loads(vec![kept]), at(3_600));
+        assert!(out.contains(&Output::Look(vec![(id('a'), asker(10))])));
+        let back = questions.open().map(|it| &it.question);
+        assert_eq!(back.collect::<Vec<_>>(), [&question()], "with its age");
+        assert_eq!(states(&questions), [(id('a'), IN_ITS_TERMINAL)]);
+
+        // Its hook may ask it again, which changes nothing, and waits.
+        let out = questions.handle(ask('a'), at(3_601));
+        assert_eq!(
+            (replied(&out), saves(&out)),
+            (&Replied::Asked(Ok(())), None)
+        );
+        let out = questions.handle(wait(), at(3_601));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Open));
+        assert_eq!(states(&questions), [(id('a'), HERE)]);
+
+        let out = questions.handle(looked(StillAsks::Gone), at(3_602));
+        let over = Over {
+            question: question(),
+            sent: None,
+            how: How::AskerGone,
+            at: at(3_602).at,
+        };
+        assert_eq!(saves(&out), Some(&KeptQuestion::Over(over)));
+    }
+
+    #[test]
+    fn an_answer_is_kept_before_its_agent_is_given_it() {
+        let (mut questions, out) = after(vec![(1, answer(2))]);
+        let kept = KeptQuestion::Open {
+            question: question(),
+            sent: Some(sent(2)),
+        };
+        assert_eq!(saves(&out), Some(&kept));
+        assert!(questions.holds_back(&id('a')) && questions.is_saving());
+        let out = questions.handle(wait(), at(1));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Open));
+        let known = (Some(given(2)), AnsweredWhere::Here);
+        assert_eq!(states(&questions), [(id('a'), known)], "I see it at once");
+
+        let out = questions.handle(Input::Saved, at(1));
+
+        assert_eq!(out, [Output::LookAgain]);
+        assert!(!questions.holds_back(&id('a')) && questions.unsaved() == 0);
+        let out = questions.handle(wait(), at(2));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_kept_reaches_its_agent_all_the_same_and_that_is_said() {
+        let full = QuestionStoreError {
+            reason: "the disk is full".to_owned(),
+        };
+        for no_save in [Input::SaveFailed(full), Input::KeepingWoke] {
+            let (mut questions, out) = after(vec![(1, answer(2)), (3, no_save)]);
+            let not_kept = questions.keeping().clone();
+            assert!(matches!(not_kept, Keeping::NotKept { .. }));
+            assert!(out.contains(&Output::Keeping(not_kept)));
+            assert!(out.contains(&Output::LookAgain));
+            let out = questions.handle(wait(), at(3));
+            assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
+            assert_eq!(questions.unsaved(), 1, "and is still to be kept");
+        }
+    }
+
+    #[test]
+    fn every_question_that_is_over_is_kept_with_how_it_ended() {
+        let in_its_terminal = How::InItsTerminal {
+            given: Some(given(1)),
+        };
+        for (before, last, how) in [
+            (Some(answer(2)), ends('a', Some(2)), How::Answered),
+            (None, ends('a', Some(1)), in_its_terminal.clone()),
+            (Some(answer(2)), ends('a', Some(1)), in_its_terminal),
+            (None, ends('a', None), How::WentOn),
+            (None, looked(StillAsks::Gone), How::AskerGone),
+        ] {
+            let sent = before.is_some().then(|| sent(2));
+            let before = before.map(|it| vec![(1, it), (1, Input::Saved)]);
+            let mut inputs = before.unwrap_or_default();
+            inputs.push((5, last));
+            let (_, out) = after(inputs);
+            let over = Over {
+                question: question(),
+                sent,
+                how,
+                at: at(5).at,
+            };
+            assert_eq!(saves(&out), Some(&KeptQuestion::Over(over)));
+        }
+    }
+
+    #[test]
+    fn what_a_dialog_ended_with_is_kept_also_when_it_is_heard_late() {
+        let (mut questions, out) = after(vec![(1, looked(StillAsks::WentOn))]);
+        let how = |out: &[Output]| match saves(out) {
+            Some(KeptQuestion::Over(over)) => over.how.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(how(&out), How::NotKnown);
+
+        // It comes while the first save still runs.
+        let out = questions.handle(ends('a', Some(1)), at(2));
+        assert_eq!(saves(&out), None);
+        let out = questions.handle(Input::Saved, at(2));
+
+        let given = Some(given(1));
+        assert_eq!(how(&out), How::InItsTerminal { given });
+    }
+
+    #[test]
+    fn what_i_answered_in_its_terminal_is_kept_also_when_that_is_heard_after_a_restart() {
+        let ended = |how| Over {
+            question: question(),
+            sent: None,
+            how,
+            at: at(5).at,
+        };
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let kept = vec![KeptQuestion::Over(ended(How::NotKnown))];
+        questions.handle(loads(kept), at(10));
+
+        let out = questions.handle(ends('a', Some(1)), at(11));
+
+        let given = Some(given(1));
+        let expected = KeptQuestion::Over(ended(How::InItsTerminal { given }));
+        assert_eq!(saves(&out), Some(&expected), "at the moment that was known");
+        questions.handle(Input::Saved, at(11));
+        let out = questions.handle(ends_with('a', asker(90), EndedWith::NotKnown), at(12));
+        assert_eq!(out, [Output::Reply(Replied::DialogEnded)]);
+    }
+
+    #[test]
+    fn an_open_question_that_cannot_be_read_is_named_until_it_is_asked_again() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let loaded = LoadedQuestions {
+            questions: Vec::new(),
+            unreadable: vec![id('a'), id('b')],
+        };
+        questions.handle(Input::Loaded(loaded), at(0));
+        assert_eq!(states(&questions), []);
+        let named = |questions: &Questions| questions.unreadable().cloned().collect::<Vec<_>>();
+        assert_eq!(named(&questions), [id('a'), id('b')]);
+
+        questions.handle(ask('a'), at(1));
+
+        assert_eq!(named(&questions), [id('b')]);
+    }
+
+    #[test]
+    fn after_a_restart_the_hook_that_asks_again_is_given_what_i_answered() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let kept = KeptQuestion::Open {
+            question: question(),
+            sent: Some(sent(2)),
+        };
+        let out = questions.handle(loads(vec![kept]), at(0));
+        assert_eq!(saves(&out), None);
+        assert!(out.contains(&Output::Look(vec![(id('a'), asker(10))])));
+        assert!(out.iter().any(|it| matches!(it, Output::WakeIn(_))));
+        let known = (Some(given(2)), AnsweredWhere::InItsTerminal);
+        assert_eq!(states(&questions), [(id('a'), known)]);
+
+        questions.handle(ask('a'), at(1));
+        let out = questions.handle(wait(), at(1));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
+        let known = (Some(given(2)), AnsweredWhere::Here);
+        assert_eq!(states(&questions), [(id('a'), known)]);
+    }
+
+    #[test]
+    fn an_answer_from_before_a_restart_may_be_at_work_so_no_other_takes_its_place_and_no_other_dialog_gets_it()
+     {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let kept = KeptQuestion::Open {
+            question: question(),
+            sent: Some(sent(2)),
+        };
+        questions.handle(loads(vec![kept]), at(0));
+
+        let out = questions.handle(answer(1), at(1));
+
+        let refused = AnswerError::Answered {
+            id: id('a'),
+            given: given(2),
+        };
+        assert_eq!(replied(&out), &Replied::Answered(Err(refused)));
+        assert_eq!(opened(&mut questions, opens(asker(21))), None);
+    }
+
+    #[test]
+    fn a_question_that_ended_before_a_restart_does_not_come_back_nor_is_it_kept_as_another() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let over = Over {
+            question: question(),
+            sent: Some(sent(2)),
+            how: How::Answered,
+            at: at(5).at,
+        };
+        let kept = vec![KeptQuestion::Over(over.clone())];
+        questions.handle(loads(kept), at(10));
+        assert_eq!(questions.just_over(at(10)).collect::<Vec<_>>(), [&over]);
+
+        let out = questions.handle(ask('a'), at(11));
+        assert_eq!(out, [Output::Reply(Replied::Asked(Ok(())))]);
+        let out = questions.handle(wait(), at(11));
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
+        assert_eq!((states(&questions), questions.unsaved()), (vec![], 0));
+    }
+
+    #[test]
+    fn one_that_is_over_is_not_forgotten_until_it_is_kept() {
+        let mut questions = Questions::new(QuestionsConfig {
+            over_known: 1,
+            ..QuestionsConfig::default()
+        });
+        let ended = |questions: &mut Questions, name| {
+            questions.handle(ask(name), at(0));
+            let gone = vec![(id(name), StillAsks::Gone)];
+            let gone = Input::Looked {
+                askers: gone,
+                in_terminals: None,
+            };
+            questions.handle(gone, at(0))
+        };
+        ended(&mut questions, 'a');
+        ended(&mut questions, 'b');
+        // The store still saves that `a` was asked.
+        assert_eq!(questions.just_over(at(1)).count(), 2);
+        let mut saved = Vec::new();
+        for _ in 0..3 {
+            let out = questions.handle(Input::Saved, at(1));
+            saved.extend(saves(&out).map(|it| it.question().id.clone()));
+        }
+        assert_eq!(saved, [id('a'), id('b')]);
+
+        ended(&mut questions, 'c');
+
+        let known: Vec<_> = questions.just_over(at(1)).collect();
+        assert!(matches!(known[..], [over] if over.question.id == id('c')));
     }
 
     fn stands(helper: Option<&str>, on: StandsStillOn, since: DateTime<Utc>) -> InTerminal {
