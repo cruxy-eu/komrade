@@ -155,7 +155,8 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
                 .flex()
                 .flex_row_reverse()
                 .flex_wrap()
-                .justify_end()
+                // The start is the left also in a reversed row.
+                .justify_start()
                 .items_center()
                 .gap(px(16.))
                 .child(hotline)
