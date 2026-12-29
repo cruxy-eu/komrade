@@ -15,8 +15,8 @@ use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenT
 
 use crate::drafting::{Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Wrote, path_of};
 use crate::list::{
-    self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
-    StampsView, Toward,
+    self, Agents, KeysAre, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList,
+    StampedFile, StampsView, Toward,
 };
 use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
@@ -50,8 +50,17 @@ pub(crate) struct Stamping {
     to: BTreeMap<RowId, SessionId>,
     /// The comments whose file could not be read when their change was to be sent.
     hold_up: BTreeMap<ChangeRef, HoldsUp>,
+    /// The changes of which I was told that something may be on its way.
+    not_sure: BTreeMap<ChangeRef, LastSeen>,
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
+}
+
+/// Whether anything of a change was on its way when its stream last said how that stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastSeen {
+    NotOnItsWay,
+    OnItsWay,
 }
 
 /// A comment whose file could not be read, so nothing of its change was sent.
@@ -266,9 +275,13 @@ impl Stamping {
         } = &mut writing.about
         else {
             // What says that they cannot be kept has them to copy. In the row of another one they would be about that.
-            if self.listed.is_none() || !self.is_written_in_a_row() {
-                self.keep_the_words();
+            let can_go_on = self.is_written_in_a_row();
+            match &mut self.listed {
+                Some(_) if can_go_on => return,
+                Some(listed) => listed.cuts_me_off(),
+                None => {}
             }
+            self.keep_the_words();
             return;
         };
         let there = there.filter(|there| match moved_by {
@@ -412,6 +425,7 @@ impl Stamping {
             }
             Ok(_) | Err(_) => {}
         }
+        self.not_sure.remove(&change);
         let left = sends.leaves_behind();
         let ended = matches!(answer, Ok(Wrote::Ended(_)));
         let (next, why) = sends.answered(answer);
@@ -422,10 +436,45 @@ impl Stamping {
         if let Some(next) = next {
             self.drafting.resume(Intent::Send(Box::new(next)));
         }
+        if let Some(
+            CannotSend::MayBeSent { .. }
+            | CannotSend::NotEnded { .. }
+            | CannotSend::NotTaken {
+                why: NotWritten::NotAnswered { .. },
+            },
+        ) = &why
+        {
+            self.not_sure.insert(change.clone(), LastSeen::NotOnItsWay);
+        }
         match why {
             Some(why) => Some(self.cannot_send(&change, seen, &why, behind)),
             None => ended.then(|| ChangeEvent::Unsay(about_sending(&change))),
         }
+    }
+
+    /// Takes back that something may be on its way, once it was and another window said how it ended.
+    pub(crate) fn what_ended_since(&mut self) -> Vec<ChangeEvent> {
+        let mut ended = Vec::new();
+        let heard = &self.heard;
+        self.not_sure.retain(|change, last| {
+            let latest = heard.get(change).map(Heard::latest);
+            let Some(Threads::Ready { threads }) = latest else {
+                return true;
+            };
+            let is_on_its_way = threads
+                .iter()
+                .any(|it| it.thread.stands == Stands::OnItsWay);
+            match (is_on_its_way, *last) {
+                (true, _) => *last = LastSeen::OnItsWay,
+                (false, LastSeen::NotOnItsWay) => {}
+                (false, LastSeen::OnItsWay) => {
+                    ended.push(ChangeEvent::Unsay(about_sending(change)));
+                    return false;
+                }
+            }
+            true
+        });
+        ended
     }
 
     /// Nothing of `change` was sent, or it is not known whether it was. I may be typing somewhere else by now, so a comment
@@ -547,6 +596,7 @@ impl Stamping {
             return;
         };
         self.keep_the_words();
+        self.i_am_in_the_list();
         if self.drafting.sends_last(row) {
             return;
         }
@@ -563,6 +613,19 @@ impl Stamping {
             Some(session) => self.to.insert(row.clone(), session),
             None => self.to.remove(row),
         };
+        self.i_am_in_the_list();
+    }
+
+    /// I clicked something in the list.
+    fn i_am_in_the_list(&mut self) {
+        if let Some(listed) = &mut self.listed {
+            listed.i_am_here();
+        }
+    }
+
+    /// What the keys are meant for in the list, while that is open.
+    pub(crate) fn keys_in_the_list(&self) -> Option<KeysAre> {
+        self.listed.as_ref().map(Listed::keys)
     }
 
     pub(crate) fn is_listed(&self) -> bool {

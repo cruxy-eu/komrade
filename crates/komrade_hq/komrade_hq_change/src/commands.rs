@@ -209,6 +209,15 @@ pub(crate) fn in_the_list(key: &str) -> Option<ChangeCommand> {
     Some(ChangeCommand::InTheList(command))
 }
 
+/// The same while I may go on typing words whose field closed by itself: only a key that is no text does something.
+pub(crate) fn in_the_list_while_i_type(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "down" | "up" | "escape" => in_the_list(key),
+        key if key.starts_with("cmd-") || key.starts_with("ctrl-") => in_the_list(key),
+        _ => Some(ChangeCommand::InTheList(ListCommand::Nothing)),
+    }
+}
+
 /// The command that `key` runs in the field for my own words.
 pub(crate) fn in_the_field(key: &str) -> Option<ChangeCommand> {
     match key {

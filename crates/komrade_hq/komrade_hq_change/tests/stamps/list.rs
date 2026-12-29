@@ -625,6 +625,15 @@ fn my_words_are_there_to_copy_when_their_row_goes_and_the_field_is_in_no_other()
         assert_eq!(asked(&events), Vec::<&Write>::new());
         assert!(events.contains(&ChangeEvent::FieldLeft));
         assert_eq!(list(&desktop).words, None);
+
+        // I go on typing for a moment, and that is no command.
+        for typed in ["u", "u", "c", "space", "shift-t", "backspace", "enter"] {
+            assert_eq!(key(&mut desktop, typed), [], "{typed}");
+        }
+        assert!(desktop.change.stamps().list.is_some());
+        key(&mut desktop, "down");
+        let events = key(&mut desktop, "u");
+        assert_eq!(asked(&events).len(), 1, "an arrow says that I saw it");
     }
 }
 
@@ -754,4 +763,25 @@ fn without_a_workspace_i_am_told_so_when_nothing_is_on_its_way_after_all() {
     let events = answer(&mut desktop, refused(DraftError::NothingToSend));
     let toast = said(&events).expect("I am told why");
     assert!(toast.reason.starts_with("No workspace"), "{toast:?}");
+}
+
+#[test]
+fn what_may_have_been_sent_is_not_said_any_more_once_another_window_ended_it() {
+    let stands = |stands| thread(1, StampKind::Bad, new(lines(5, 1)), stands);
+    let mut desktop = with(&[stands(Stands::NotSent)]);
+    desktop.run(ChangeCommand::Send);
+    answer(&mut desktop, taken(&[1], "first", Since::Now));
+    let not_known = Mailed::NotKnown {
+        reason: "The daemon gave no answer.".to_owned(),
+    };
+    let events = answer(&mut desktop, Ok(Wrote::Mailed(not_known)));
+    let about = said(&events).expect("I am told").about.clone();
+    let gone = ChangeEvent::Unsay(about);
+
+    let still = message(GREETING, &[stands(Stands::OnItsWay)]);
+    let events = desktop.change.handle(content(still));
+    assert!(!events.contains(&gone));
+    let ended = message(GREETING, &[stands(Stands::Sent { message: None })]);
+    let events = desktop.change.handle(content(ended));
+    assert!(events.contains(&gone));
 }

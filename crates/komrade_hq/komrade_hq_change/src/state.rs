@@ -19,7 +19,7 @@ use crate::all_files::{AllFiles, At, Place};
 use crate::commands::{self, COMMANDS, STAMPS};
 use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
-use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
+use crate::list::{Agents, KeysAre, ListAt, ListCommand, StampsView, Toward};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
@@ -711,6 +711,7 @@ impl ChangeState {
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));
+        events.extend(self.stamping.what_ended_since());
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {
@@ -1033,8 +1034,14 @@ impl ChangeState {
     /// the letters are theirs, or one in the field for my words.
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
-            Focus::Tab if self.stamping.is_listed() && self.is_in_front() => {
-                commands::in_the_list(key)
+            Focus::Tab
+                if self.is_in_front()
+                    && let Some(keys) = self.stamping.keys_in_the_list() =>
+            {
+                match keys {
+                    KeysAre::ForTheList => commands::in_the_list(key),
+                    KeysAre::MyWords => commands::in_the_list_while_i_type(key),
+                }
             }
             Focus::Tab if self.has_the_letters() => commands::of_the_stamps(key),
             Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
