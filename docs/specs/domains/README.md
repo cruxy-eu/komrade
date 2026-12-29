@@ -13,7 +13,7 @@ Each document in this directory describes one district from the [town plan](../t
 | [The journal](journal.md) | Entry, Actor, Kind, Fact, Traffic |
 | [Changes, stacks and the inbox](changes.md) | Change, Head, Pull request, Summary, Draft, Stack, Position, Inbox, Row, Item, Read state, Last activity, Group, Old, Forge adapter, Feed, Delivery, Review's clone |
 | [Reviewing](reviewing.md) | Mark, Read mark, Seen mark, Viewed mark, Content, Diff, New, Review, Verdict, Thread, Anchor, Suggestion, Outdated, Review log, Kept diff, Archive, Store |
-| [HQ](hq.md) | Sidebar, Heading, Card, Tab, Pane, Place, Selection, Panel, Focus mode, Command palette, Keymap, Undo history, Setting, Display options |
+| [HQ](hq.md) | Sidebar, Heading, Card, Tab, Pane, Place, Hotline, Briefing, Selection, Panel, Focus mode, Command palette, Keymap, Undo history, Setting, Display options |
 
 The last three documents describe what is built, and the others describe the target.
 Each document ends with the aggregates of its district: the root, its identifier, its entities and value objects, its invariants and the store that keeps it.
@@ -37,6 +37,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Attachment** | Something a row of the inbox is about: a session, a worktree, a branch, a pull request, the position of a branch in its stack. |
 | **Board** | The tasks of one factory, over all of its projects, in columns: backlog, ready, working, review, done, failed. |
 | **Brief** | What an agent is started with, or a worker is handed: the task, its rules, and who to report to. |
+| **Briefing** | The screen of HQ on which one question that waits for me fills the window, for what needs a closer look. |
 | **Card** | How HQ draws a workspace in its list: its name, its pull requests and its sessions, one line each. |
 | **Change** | The work on one branch of one repository. Review knows it while a worktree of a workspace has its branch, or a forge has an open pull request of it. A pull request, a diff, a mark and a review hang off it. A workspace has one for each branch of its stack, in each repository. |
 | **Command palette** | The search field over commands, workspaces, sessions and pull requests, opened with `⌘K`. |
@@ -63,6 +64,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Heading** | A project, or a folder of one, as one path over its cards in HQ's list, with a "+" that starts a workspace there: `platform/0.19`. |
 | **Home** | Of a client: the daemon of the machine it runs on, which it talks to alone. Of a Komrade: the machine and the directory it lives in, with its memory. |
 | **Hook** | What an agent CLI runs at a moment of its own: a tool starts, its turn ends. komrade installs its hooks for the sessions it starts. They report the status and carry the mail. |
+| **Hotline** | The screen of HQ that lists what waits for my answer, for quick decisions on the row. |
 | **HQ** | The desktop app, `komrade_hq`. |
 | **Hub** | The machine a factory's state lives on, that of its projects included, and the one writer of that state. There is one for each factory. |
 | **Inbox** | Review's live state, which HQ's sidebar lists: project, workspace, its stack, its sessions. It maps the rows that workspaces and sessions state and the changes that review knows to items. On the screen of HQ, `Inbox` is a filter on that list: what needs me. |

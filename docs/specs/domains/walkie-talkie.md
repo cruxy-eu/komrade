@@ -164,7 +164,7 @@ Each received message is read or unread, for its recipient alone.
 
 - **A message is unread until its recipient read it.**
   An agent read it once it [went on](#when-a-message-handed-over-counts-as-read) after it was handed the message, or when it checked its mail.
-  For me, [choosing the safehouse in HQ](hq.md#reading-a-safehouse), or `komrade radio check`, is.
+  For me, [choosing the safehouse in HQ](hq.md#reading-a-safehouse), [answering there](hq.md#one-state) or `komrade radio check` is.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
 - **A safehouse is unread for an address while a message to it in there is unread.**
@@ -199,10 +199,69 @@ A question is open until it has an answer.
 - **An escalation waits until I read it**, also when whoever sent it ended: it wants me to act, and not to answer.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
-  Answering from HQ sends an `answer` from `tom`, as any reply is sent.
+  I answer them on [the Hotline and in the Briefing](hq.md#the-hotline-and-the-briefing), or in their safehouse, and HQ sends an `answer` from `tom`, as any reply is sent.
 - **A question can be answered by someone it was not sent to.**
   A coordinator that cannot answer sends a question of its own to me, and passes my answer on.
   It does not forward the asker's question.
+
+### What a question can say
+
+A question to me is answered quickly when it says all that I need, and most of that is for its asker to say.
+The [Hotline and the Briefing](hq.md#the-hotline-and-the-briefing) show it, and an agent that is asked is helped by the same.
+
+Today a question has a subject, a body and the answers to choose from.
+What follows is needed next to those, and none of it is built: it comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), which gives each its field.
+All of it is optional, but for what makes a question to me [go back](#a-question-that-goes-back).
+
+| A question can say | Because |
+|---|---|
+| What each answer leads to. | A choice between names decides nothing. This is what makes a question one that I answer on its row. |
+| Which answer it recommends, and why. | It is the one key I press most, and the reason lets me trust it or not. |
+| That it recommends nothing, and why. | An honest question is told from a careless one, and no answer is taken by the quick key. |
+| What it is about: the files at a commit, and the lines. | The code is shown where I decide, and the commit says which code, also when the agent commits again. |
+| That the code has to be looked at first. | Most questions are about code, and few need it. komrade cannot tell which. |
+| Whether what I decide can be turned round. | What is final is never taken by the quick key. |
+| What else waits for the answer, such as a pull request or another session. | It says what a delay costs. |
+| *Open*: [a time](../open-questions.md#an-agent-that-goes-on-by-itself), and what the asker does then. | The asker need not stand still for something small. |
+
+And after it was asked, its asker can say:
+
+| The asker can say | Because |
+|---|---|
+| That it takes the question back, or went on, and with what. That it went on is refused for a question that it called final. | Today such a question waits until its session ends, and I decide something that is settled. |
+| That a question takes the place of an earlier one. | One that was asked again and better leaves the first open today. |
+
+- **That it stands still is not said.**
+  komrade sees it in the [status](sessions.md#status) of its session, and what an agent claims of itself is not needed.
+- **What a question says is what its asker says.**
+  That something can be turned round is no proof, so an answer gives no [permission](#what-an-agent-is-told-about-mail) that it would not give otherwise.
+- **My mailbox has each question that waits whole.**
+  Its live state has the subject alone today, and the Hotline would ask once for each of its rows.
+- **I can ask back and leave the question open.**
+  Any reply of mine to a question is its answer today, so what I ask back has to be a question of mine in the same safehouse.
+- **My second answer says which one it takes the place of.**
+  It is delivered and wakes the asker as it is, by the rule for a [later answer](#a-question-and-its-answer), and the asker has to know that it does not come next to the first.
+- **My reply to an escalation has to wake whoever sent it.**
+  Today it is a note, which wakes nobody, so "it is done, go on" would reach no agent that sleeps.
+- **The skill for asking teaches it**: one question, in one sentence, with answers to choose from, what each leads to, and which one the agent would take.
+
+#### A question that goes back
+
+A question to me that is hard to answer goes back to its asker once, before I see it.
+
+- **It goes back when it has answers to choose from, and does not say what they lead to, or neither recommends one nor says why not.**
+  One with nothing to choose from lacks nothing.
+  komrade sees whether that was said, and judges nothing of what the question means.
+- **It is refused as it is sent**, with what is missing, as a [limit](#limits) is.
+  Nothing was kept, and the asker asks again in the same turn.
+- **An agent that cannot say what the answers lead to sends it again with the reason why.**
+  Then it reaches me, and I see the reason with the question.
+  So the daemon remembers nothing of a question that went back.
+- **Only a question of an agent to me goes back**, and never an escalation.
+- **Several questions in one cannot be counted**, so the skill for asking says to ask one.
+  How long a question may be is a limit already.
+- **It is for my time.**
+  The Hotline is as quick as its questions are clear.
 
 ## Delivery
 
@@ -570,7 +629,7 @@ Handing mail over to an agent that works is built in the state machine and in th
 | The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
-| `ask` | Whole. |
+| `ask` | Whole, with a subject, a body and the answers to choose from. The rest of [what a question can say](#what-a-question-can-say) is not there. |
 | `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
 | `messages`, and its stream | Whole, as `komrade radio listen`. No window shows it yet. |
 | `mark` | As read. As unread again is not there. No window asks for it yet. |
@@ -589,8 +648,13 @@ Decided:
 - Mail is kept first, then delivered, and never lost.
 - Nothing is typed into my own shell, and mail to a session with no agent waits until one starts there.
 - I am an address, and what waits for me shows in HQ.
+- What waits for my answer is on the Hotline and in the Briefing, and a question says what those need.
+- A question to me that is hard to answer goes back to its asker once.
 
 Open:
 
+- [What is assumed of the Hotline and the Briefing](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing).
+- [Whether an answer becomes a rule](../open-questions.md#answers-as-rules).
+- [Whether an agent goes on by itself](../open-questions.md#an-agent-that-goes-on-by-itself) at a time that it named.
 - Proposed: the agent's own send-message tool is caught by a hook, which hands the message to the Walkie Talkie: [the agent's own send-message tool](../open-questions.md#the-agents-own-send-message-tool).
 - Proposed: daemons speak the control plane to each other over the mesh, which carries mail between machines: [the control plane over the mesh](../open-questions.md#the-control-plane-over-the-mesh).

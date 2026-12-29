@@ -439,7 +439,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   It keeps the key alone: 32 random bytes, made once, in [its archive](../domains/reviewing.md#the-archive).
   A key that cannot be read is never replaced: the daemon then gives no tokens and takes none, and its log says why.
 - **The token of a session that ended is refused**: the session must have a record, and no later session gets its ID.
-- **`komrade agent` asks for the token**, with [`take-session-token`](control-plane.md#the-operations-of-sessions), and starts the agent with it.
+- **`komrade agent` asks for the token**, with [`take-session-token`](control-plane.md#sessions), and starts the agent with it.
   An agent that got none starts all the same, and says so: a command in it asks for the token by `KOMRADE_SESSION`.
 - **A proof that does not hold never becomes me.**
   The daemon refuses the request, whatever it asks.

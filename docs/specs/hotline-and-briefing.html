@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>komrade HQ: the Hotline and the Briefing</title><style>:root{--bg:#0e0e10;--panel:#131315;--panel-2:#17171a;--raised:#1c1c20;--hover:#1a1a1e;--select:#24252b;--line:#212226;--line-2:#2c2d33;--text:#e6e6e9;--text-2:#b4b5bb;--muted:#85878f;--faint:#5d5f67;--accent:#6e79d6;--accent-2:#929bea;--accent-soft:rgba(110,121,214,.16);--green:#4cb782;--red:#eb5757;--orange:#f2994a;--blue:#82aaff;--mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}html{background:#060607;scroll-padding-top:12px}body{margin:0;color:var(--text);font:14px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input{font:inherit;color:var(--text);background:none;border:0;outline:0;min-width:0;padding:0}input::placeholder{color:var(--faint)}
+svg.i{width:16px;height:16px;flex:none;display:block}.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.mono,code,kbd{font-family:var(--mono);font-size:12px}
+/* the page */
+.page{max-width:1240px;margin:0 auto;padding:44px 20px 100px}.page h1{font-size:26px;line-height:1.25;font-weight:600;margin:0 0 14px;letter-spacing:-.01em}.page>section>h2,.page>h2{font-size:18px;font-weight:600;margin:64px 0 12px}.page .lead{max-width:760px;font-size:15.5px;color:var(--text-2)}.lead b{color:var(--text)}.lead p{margin:0 0 10px}.lead button{color:var(--accent-2)}.lead button:hover{text-decoration:underline}
+.sub{color:var(--muted);max-width:760px;margin:0 0 16px}code{color:var(--text);background:var(--raised);padding:1px 5px;border-radius:4px}
+#stage{margin-top:34px}#designs{display:flex;gap:4px;flex-wrap:wrap}#designs button{padding:8px 13px;border-radius:8px;color:var(--muted)}#designs button:hover{color:var(--text)}#designs button.on{background:var(--select);color:var(--text)}#designs b{font-weight:500;color:var(--faint);margin-right:7px}#designs small{font-size:12px;color:var(--green);margin-left:7px}
+.about{display:flex;gap:24px;align-items:flex-start;padding:10px 4px 14px;min-height:66px}.about p{margin:0;max-width:720px;color:var(--text-2);flex:1}#do{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}#do button{padding:4px 10px;border-radius:7px;background:var(--raised);color:var(--text-2);font-size:12.5px;white-space:nowrap}#do button:hover{background:var(--select);color:var(--text)}
+#win{outline:0;border-radius:11px;box-shadow:0 0 0 1px var(--line-2);height:740px;overflow:hidden;background:var(--bg);font-size:13px;line-height:1.45}#win:focus-within,#win:focus{box-shadow:0 0 0 1.5px var(--accent)}
+.under{display:flex;gap:14px;padding:10px 4px 0;color:var(--muted);font-size:12.5px;flex-wrap:wrap;align-items:center}.under kbd{color:var(--text-2);background:var(--raised);border-radius:4px;padding:1px 6px;margin-right:6px}#keys{flex:1;display:flex;flex-wrap:wrap;gap:5px 14px}#live{margin-left:auto;white-space:nowrap}.kd{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--faint);margin-right:7px}.kd.on{background:var(--accent)}
+#reads{margin-top:14px;border-radius:10px;background:var(--panel);padding:12px 16px;min-height:142px}#reads b{font-weight:500}#reads span{color:var(--muted);margin-left:10px}#reads pre{margin:9px 0 0;font:12.5px/20px var(--mono);color:var(--text-2);overflow-x:auto;white-space:pre}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th{font-weight:500;color:var(--muted);text-align:left;padding:7px 14px 7px 0;border-bottom:1px solid var(--line-2)}td{padding:9px 16px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text-2)}td:first-child{color:var(--text);min-width:128px}.wide{overflow-x:auto}td em{font-style:normal;color:var(--green)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px}.two h3,.rules h3{font-size:14px;font-weight:600;margin:0 0 6px}.two ul{margin:0;padding-left:18px;color:var(--text-2)}.two li{margin:3px 0}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:24px 36px;margin-top:26px}.rules p{margin:0;color:var(--text-2)}
+.names{display:flex;gap:8px;flex-wrap:wrap}.names button{border-radius:9px;background:var(--panel);padding:10px 14px;max-width:280px;box-shadow:inset 0 0 0 1px var(--line-2)}.names button.on{box-shadow:inset 0 0 0 1.5px var(--accent)}.names small{display:block;color:var(--muted);font-size:12.5px}
+.ask{counter-reset:n;display:grid;gap:10px;padding:0;margin:0;list-style:none}.ask li{counter-increment:n;background:var(--panel);border-radius:10px;padding:13px 16px 13px 50px;position:relative}.ask li::before{content:counter(n);position:absolute;left:16px;top:13px;width:22px;height:22px;border-radius:6px;background:var(--select);display:grid;place-items:center;font-size:12px;color:var(--text-2)}.ask b{font-weight:500;display:block}.ask p{margin:3px 0 0;color:var(--text-2)}.ask p i{font-style:normal;color:var(--green)}
+p kbd,td kbd{color:var(--text);background:var(--raised);border-radius:4px;padding:1px 6px}
+/* the window */
+.app{position:relative;height:100%;display:flex;background:var(--bg)}.mut{color:var(--muted)}.sm{font-size:12px}.works{color:var(--orange)}.waits{color:var(--blue)}.blocked{color:var(--red)}
+.top{height:46px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px}.top b{font-weight:600}.rt{margin-left:auto}.lights{display:flex;gap:8px;margin-right:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#34353b}
+.side{width:290px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}.side .top svg{width:12px;height:12px}.find{margin:4px 8px 0;height:34px;border-radius:8px;background:var(--raised);display:flex;align-items:center;gap:9px;padding:0 11px;color:var(--faint)}.lens{display:flex;gap:14px;padding:12px 16px 6px;color:var(--muted);white-space:nowrap}.lens .on,.lens button:hover{color:var(--text)}.lens .on{font-weight:500}.lens b{font-weight:400;color:var(--accent-2);margin-left:3px}.scroll{overflow:hidden auto;flex:1;padding:0 8px 16px;scrollbar-width:none}
+.hd{display:flex;align-items:center;gap:8px;height:26px;margin:8px 2px 3px}.mk{width:18px;height:18px;border-radius:5px;background:var(--select);display:grid;place-items:center;font-size:10.5px;font-weight:600;color:var(--text-2)}.bo{font-weight:600}.tiles{display:flex;flex-direction:column;gap:6px}.tile{border:1px solid var(--line-2);border-radius:8px;background:var(--panel-2);padding:7px 10px;display:flex;flex-direction:column;gap:3px;min-width:0}.tile:hover{background:#1f2024}.l{display:flex;align-items:center;gap:7px;height:19px;font-size:12px;color:var(--muted);min-width:0;white-space:nowrap}.l1{font-size:13px}.name{color:var(--text-2);font-weight:500}.slot{width:14px;flex:none}.slot svg{width:14px;height:14px}.sname{color:var(--text-2)}.says{margin-left:auto}
+.sg{width:14px;flex:none;display:grid;place-items:center}.ring{width:11px;height:11px;border-radius:50%;border:2px solid var(--orange);border-right-color:transparent;animation:turn 1.4s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.ring{animation:none}}.wait{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--blue);display:grid;place-items:center}.wait::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--blue)}.bdot{width:9px;height:9px;border-radius:50%;background:var(--red);box-shadow:0 0 0 3px rgba(235,87,87,.14)}.rnd{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--faint)}
+.place{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}.room{flex:1;overflow:hidden auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.lnk{color:var(--accent-2);display:inline-flex;align-items:center;gap:6px}.lnk:hover{text-decoration:underline}.lnk svg{width:13px;height:13px}
+.segs{display:flex;gap:4px;padding:0 16px 2px}.segs button{flex:1;height:16px;display:flex;align-items:center}.segs i{height:4px;border-radius:2px;width:100%;background:#33343b}.segs .op i{background:#4a4c57}.segs .at i{background:var(--accent)}.segs .ok i{background:#2f6b4f}.segs .lat i,.segs .ask i{background:repeating-linear-gradient(90deg,#4a4c57 0 5px,transparent 5px 9px)}.segs .dec i{background:#2a2b31}.segs .dec.at i{background:var(--accent)}
+.desk{display:grid;grid-template-columns:minmax(0,680px) 250px;gap:44px;justify-content:center;padding:34px 28px 84px}
+.who{display:flex;align-items:center;gap:9px;margin-bottom:12px;white-space:nowrap;min-width:0}.who .far{margin-left:auto}.who .mono{color:var(--text-2)}
+article h2,.pb h2{font-size:20px;line-height:1.35;font-weight:600;margin:0 0 10px;letter-spacing:-.005em;text-wrap:pretty}article p,.pb p,.bopen p,.bmore p{margin:0 0 12px;color:var(--text-2)}article p{font-size:14px}.note{color:var(--accent-2)!important}.ex{background:var(--panel);border-radius:8px;padding:9px 13px}.ex small{display:block;color:var(--muted);font-size:12px}
+.flags{display:flex;align-items:center;gap:8px;color:var(--orange);margin-bottom:12px}.flags svg{width:14px;height:14px}.asks small{color:var(--muted)}.asks ol{margin:4px 0 12px;padding-left:20px;color:var(--text)}.asks li{margin:3px 0}.long{white-space:pre-line;color:var(--muted);max-height:62px;overflow:hidden;-webkit-mask:linear-gradient(#000 30%,transparent)}.long.all{max-height:none;-webkit-mask:none;color:var(--text-2)}.long+.lnk{margin:4px 0 14px}
+.codebox{margin:0 0 14px}.fh{display:flex;align-items:center;gap:7px;color:var(--text-2);padding:2px 0 7px}.fh svg{width:12px;height:12px;color:var(--faint)}.code{overflow-x:auto;background:#0a0a0c;border-radius:8px;padding:8px 0;box-shadow:inset 0 0 0 1px var(--line);scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}.code.cmd{margin-bottom:14px;padding:10px 0}.hunks{min-width:max-content;font:12px/20px var(--mono)}.ln{display:flex}.ln .g{width:38px;flex:none;text-align:right;color:var(--faint)}.ln .s{width:24px;flex:none;text-align:center;color:var(--faint)}.ln .c{white-space:pre;color:var(--text-2);padding-right:24px}.plus{background:rgba(76,183,130,.09)}.plus .s{color:var(--green)}.minus{background:rgba(235,87,87,.09)}.minus .s{color:var(--red)}.hunk .c{color:var(--faint)}.code i{font-style:normal}.kw{color:#c792ea}.ty{color:var(--blue)}.cm{color:#6b7280}
+.opts{display:flex;flex-direction:column;gap:7px;margin:2px 0 12px}.opt{display:flex;gap:12px;padding:10px 13px;border-radius:9px;background:var(--panel-2);box-shadow:inset 0 0 0 1px var(--line-2);width:100%}.opt:hover{background:var(--select)}.opt.rec{box-shadow:inset 0 0 0 1.5px var(--accent);background:#1a1b26}.opt.rec:hover{background:#20222f}.no{width:20px;height:20px;border-radius:5px;background:var(--select);display:grid;place-items:center;font:12px var(--mono);color:var(--text-2);flex:none}.opt .tx{min-width:0}.opt b{font-weight:500}.opt em{font-style:normal;font-size:12px;color:var(--accent-2);margin-left:9px}.opt small{display:block;color:var(--muted);font-size:12.5px}.opt .why{color:var(--text-2)}
+.others{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px;align-items:center}.btn{height:30px;border-radius:7px;background:var(--raised);padding:0 12px;color:var(--text-2)}.btn:hover{background:var(--select);color:var(--text)}.btn.hot{background:var(--accent);color:#fff}
+.own{display:flex;align-items:center;gap:9px;height:38px;border-radius:9px;background:var(--raised);padding:0 12px}.own.on{box-shadow:0 0 0 1.5px var(--accent)}.own input{flex:1}.nay{color:var(--red);white-space:nowrap}.snd{color:var(--accent-2)}
+.facts{margin:0;font-size:12.5px;padding-top:2px}.facts dt{color:var(--faint);margin-bottom:2px}.facts dd{margin:0 0 17px;color:var(--text-2)}.facts .lnk{display:flex;margin:3px 0}
+.say1{position:absolute;z-index:50;bottom:16px;left:50%;transform:translateX(-50%);background:#2a2b33;padding:8px 14px;border-radius:9px;color:var(--text-2);box-shadow:0 0 0 1px var(--line-2),0 8px 24px rgba(0,0,0,.5);display:flex;gap:10px;align-items:center;max-width:calc(100% - 40px);white-space:nowrap}.say1 b{font-weight:500;color:var(--text)}.say1 button{color:var(--accent-2);flex:none}.say1 button:hover{text-decoration:underline}
+.quietly{display:flex;flex-direction:column;align-items:center;padding:44px 28px 84px;text-align:center}.quietly>svg{width:34px;height:34px;color:var(--faint);margin-bottom:14px}.quietly h2{font-size:20px;font-weight:600;margin:0 0 4px}.quietly p{margin:0 0 4px}.after{margin-top:32px;width:min(660px,100%);text-align:left}.after>small{color:var(--faint);padding:0 10px}
+.ar{display:flex;align-items:center;gap:14px;padding:8px 10px;border-radius:8px;white-space:nowrap}.ar:hover{background:var(--hover)}.ar>div{flex:1}.ar b{font-weight:500;display:block}.ar small{display:block;color:var(--accent-2);font-size:12.5px}.ar.old b{color:var(--text-2)}.lnk.kept{color:var(--green)}.ord{margin:0 10px 6px;padding:7px 11px;background:var(--panel);border-radius:7px;color:var(--text-2);font-size:12.5px;white-space:normal}
+.over{position:absolute;inset:0;z-index:40;background:rgba(5,5,7,.5);display:flex;justify-content:center;align-items:flex-start}.pop{background:#1a1a1e;border-radius:11px;box-shadow:0 0 0 1px var(--line-2),0 18px 50px rgba(0,0,0,.6);overflow:hidden}.sheet2{width:720px;max-width:92%;margin-top:70px;padding:8px}.sheet2 .list{max-height:460px;overflow:auto}.q{display:flex;align-items:center;gap:9px;height:40px;padding:0 10px;color:var(--faint)}.q input{flex:1}.caphead{display:flex;align-items:center;gap:9px;padding:7px 10px;color:var(--text-2)}.sheet2 .tty{background:var(--bg);border-radius:8px;margin:4px;flex:none}.sheet2 p{padding:4px 12px 6px;margin:0;font-size:12.5px}.ib{margin-left:auto;width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--muted)}.ib:hover{background:var(--select);color:var(--text)}
+.tty{flex:1;margin:0;padding:20px 24px;font:13px/20px var(--mono);white-space:pre;overflow:auto;color:var(--text-2);min-height:0}.cursor{display:inline-block;width:8px;height:15px;vertical-align:-2px;box-shadow:inset 0 0 0 1px var(--muted)}#win:focus-within .cursor.full{background:var(--text)}.tabs{border-bottom:1px solid var(--line)}.tab{display:flex;align-items:center;gap:8px;height:30px;padding:0 11px;border-radius:7px;color:var(--muted)}.tab.on{background:var(--select);color:var(--text)}.tab svg{width:14px;height:14px}
+.pick .own,.pick .btn:not(.hot),.bc .own,.bc .btn:not(.hot){background:#25262c}.pick .btn:not(.hot):hover{background:#2f3038}.pick{width:640px;max-width:94%;margin-top:28px;max-height:690px;display:flex;flex-direction:column}.ph{display:flex;align-items:center;gap:10px;padding:10px 12px 0 20px}.pb{overflow:hidden auto;padding:12px 20px 18px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}.pb h2{font-size:17px}.onefact{color:var(--muted);font-size:12.5px;padding-top:11px}.pb .quietly{padding:34px 10px}
+/* the Briefing */
+.code:not(.cmd) .g,.code:not(.cmd) .s{position:sticky;left:0;background:#0a0a0c}.code:not(.cmd) .s{left:38px}.code .plus .g,.code .plus .s{background:#101915!important}.code .minus .g,.code .minus .s{background:#1e1113!important}
+#cases{display:flex;gap:4px;flex-wrap:wrap}#cases button{padding:7px 12px;border-radius:8px;color:var(--muted)}#cases button:hover{color:var(--text)}#cases button.on{background:var(--select);color:var(--text)}.about{min-height:72px}.about kbd,.lead kbd,.ask kbd,.over1 kbd{color:var(--text);background:var(--raised);border-radius:4px;padding:1px 6px}
+.page .lead{margin-bottom:0}#stage{margin-top:26px}
+.far{margin-left:auto}.bk svg{transform:rotate(180deg)}.top .bk{color:var(--muted)}.top .bk:hover{color:var(--text);text-decoration:none}.news{color:var(--blue)}
+.lens{align-items:center}.lens .far svg{width:15px;height:15px}.lens .mark{color:var(--text);box-shadow:0 0 0 1.5px var(--orange),0 0 0 6px rgba(242,153,74,.13);border-radius:5px;padding:0 6px}
+.tile{cursor:pointer}.tile.sel{background:var(--select)}.tile.sel.keys{border-color:var(--accent)}.done{color:var(--green)}.l[data-a=ask]:hover .says span{text-decoration:underline}
+.tabs{position:relative}.tabs>svg{color:var(--muted);width:15px}.tabs.inn::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:var(--accent)}
+.tree{width:210px;flex:none;border-left:1px solid var(--line);color:var(--text-2)}.tr{display:flex;align-items:center;gap:8px;height:28px}.tr svg{width:14px;height:14px;color:var(--muted)}
+.back{color:var(--accent-2)!important}.over1{background:var(--panel);border-radius:9px;padding:11px 15px 12px;margin:0 0 16px;box-shadow:inset 3px 0 0 var(--accent)}.over1 b{font-weight:500}.over1 p{margin:2px 0 0!important}.over1 .btn{margin-top:10px}.dim{opacity:.45}.opts.off .opt{cursor:default}.opts.off .opt:hover{background:var(--panel-2)}
+.norec{color:var(--text)!important}.pm{font:11.5px var(--mono)}.pm i{font-style:normal}.pm .p{color:var(--green)}.pm .m{color:var(--red)}.fh{gap:10px}.fh2 .pm{margin-left:10px}.code.part{max-height:216px;overflow:auto}.ln.here .g{box-shadow:inset 3px 0 0 var(--accent)}.ln.here .g{color:var(--text)}
+.large{flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 16px 16px;gap:10px}.lh{display:flex;gap:16px;align-items:center}.lh b{font-weight:600;font-size:14px}.code.all{flex:1;min-height:0;overflow:auto;padding:0}.files{min-width:max-content}.file{padding-bottom:14px}.fh2{position:sticky;top:0;z-index:2;background:var(--panel-2);height:30px;line-height:30px}.fh2>span{position:sticky;left:12px;display:inline-block}.slim{display:flex;gap:8px;flex:none}.slim .opt{padding:8px 12px;align-items:center;min-width:0;flex:1}
+.quietly .btn{margin-top:14px}.btn.hot:hover{background:#7f89e0}.after .g2{display:block;margin-top:18px}.ar.at{background:var(--select)}.en{display:flex;width:100%;gap:11px;align-items:center;height:36px;padding:0 10px;border-radius:7px}.en.at,.en:hover{background:var(--select)}.en svg{color:var(--muted)}.en kbd{margin-left:auto;color:var(--muted)}
+.ba{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.ba small{display:block;color:var(--muted);margin-bottom:8px;font-size:13px}.crop{height:268px;overflow:hidden;border-radius:11px;box-shadow:0 0 0 1px var(--line-2);font-size:13px;line-height:1.45;pointer-events:none}.crop .app{height:700px}.ba+.wide{margin-top:14px}.ba+.wide td,.ba+.wide th{padding-top:7px;padding-bottom:7px}
+.tag{font-size:12px;font-weight:500;color:var(--orange);background:rgba(242,153,74,.12);border-radius:5px;padding:2px 8px;margin-left:10px;vertical-align:2px}.go1{padding:8px 14px;border-radius:8px;background:var(--accent);color:#fff;font-weight:500}.go1:hover{background:#7f89e0}.plain{max-width:760px;color:var(--text-2);margin:0 0 12px}ul.plain{padding-left:18px}ul.plain li{margin:4px 0}ul.plain b{color:var(--text);font-weight:500}
+@media(max-width:1100px){.desk{grid-template-columns:minmax(0,1fr);gap:18px}.facts{display:grid;grid-template-columns:130px 1fr}.about{flex-direction:column}.tree{display:none}.ba{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){.side{display:none}}
+
+/* the Hotline */
+#cases{display:grid;gap:2px}#cases div{display:flex;gap:2px;align-items:center;flex-wrap:wrap}#cases b{width:78px;font-weight:500;color:var(--text)}#cases button{padding:5px 10px}
+.oth{color:var(--muted)}.oth:hover{color:var(--text)}.top .bk{margin-right:8px}
+.hot1{padding:0 14px 30px}.hh{padding:14px 12px 6px;font-weight:600;font-size:12.5px;color:var(--text-2)}.hh .mut{font-weight:400;margin-left:3px}.hn{margin:6px 12px 0}
+.hr{border-radius:10px;padding:10px 12px 10px;margin-bottom:4px;box-shadow:inset 0 0 0 1px transparent}.hr:hover{background:var(--panel)}.hr.at{background:var(--panel);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.h1{display:flex;gap:18px;align-items:baseline}.qq{font-weight:600;font-size:13.5px;flex:1;text-wrap:pretty}.st{white-space:nowrap;display:flex;gap:10px;font-size:12.5px}.st .lnk{font-size:12.5px}
+.h2{display:flex;align-items:center;gap:9px;height:28px;font-size:12px;white-space:nowrap}.h2 .mono{color:var(--muted);font-size:11.5px}.h2 .acts{margin-left:auto;display:flex;gap:14px;visibility:hidden}.hr.at .acts,.hr:hover .acts{visibility:visible}.acts .lnk{color:var(--text-2)}.acts .lnk:hover{color:var(--text)}.own.in{height:26px;flex:1;border-radius:6px;padding:0 9px;font-size:13px}.mine{color:var(--green);display:flex;gap:6px;align-items:center;font-size:12.5px}.mine svg{width:13px;height:13px}
+.bd{margin:0 0 5px;color:var(--text-2);padding-left:23px}.ex1{color:var(--accent-2)}
+.os{padding-left:15px;display:grid;gap:1px}.o1{display:flex;gap:9px;padding:3px 8px;border-radius:7px;width:100%;color:var(--text)}.o1:not([disabled]):hover{background:var(--select)}.o1 b{font-weight:500}.o1 .no{width:18px;height:18px;font-size:11px;margin-top:1px}.o1.rec .no{background:var(--accent);color:#fff}.bc1{color:var(--accent-2)}.o1.mine1 .no{background:#234d3a;color:#9fe0bf}.nor{padding:3px 8px;color:var(--text-2)}
+.off .qq,.off .nor,.off .o1:not(.mine1),.off .bd,.off .cl{opacity:.42}.off .o1{cursor:default}
+.cl{display:flex;align-items:center;gap:12px;padding-left:23px;height:32px;white-space:nowrap}.why1{display:flex;gap:7px;align-items:center;color:var(--orange);flex:none}.why1 svg{width:13px;height:13px}.cl .btn{margin-left:auto;height:26px;padding:0 11px;font-size:12.5px;flex:none}.cmd1{color:var(--text-2)}
+.foot{display:flex;gap:14px;align-items:center;margin:18px 0 0;padding:14px 16px;border-radius:10px;background:var(--panel)}.foot svg{width:26px;height:26px;color:var(--muted)}.foot p{margin:0}.foot .btn{margin-left:auto}
+.page a{color:#8f94f0;text-decoration:none}.page a:hover{text-decoration:underline}
+</style></head><body><svg width="0" height="0" style="position:absolute"><defs><symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-x" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol><symbol id="i-run" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2.2"/><circle cx="8" cy="8" r="2" fill="currentColor"/></symbol><symbol id="i-stack" viewBox="0 0 16 16"><path d="m8 2 6 3-6 3-6-3z M2 8l6 3 6-3 M2 11l6 3 6-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol><symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol><symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-close" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z M9 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol><symbol id="i-term" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="m4.5 6.3 2 1.7-2 1.7M8 10h3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="12.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 5.2v5.6M11.5 6.7c0 3-7 2.5-7 4.1" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol><symbol id="i-pr" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4 5.3v5.4M12 10.7V6.5a2 2 0 0 0-2-2H7.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9 2.8 7.3 4.5 9 6.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-chevd" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.8c.5 3.8 2.4 5.7 6.2 6.2-3.8.5-5.7 2.4-6.2 6.2C7.5 10.4 5.6 8.5 1.8 8 5.600 7.500 7.500 5.600 8 1.800z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-hex" viewBox="0 0 16 16"><path d="M8 1.900 13.300 5v6L8 14.100 2.700 11V5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.800" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.800 4.200c0-.6.4-1 1-1h3.300l1.500 1.700h5.600c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H2.800c-.6 0-1-.4-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-left" viewBox="0 0 16 16"><rect x="1.800" y="2.800" width="12.400" height="10.400" rx="2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 2.800v10.400" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-rightb" viewBox="0 0 16 16"><rect x="1.800" y="2.800" width="12.400" height="10.400" rx="2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 2.800v10.400" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-mac" viewBox="0 0 16 16"><rect x="1.800" y="2.500" width="12.400" height="8.500" rx="1.500" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.500 13.600h5M8 11v2.600" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.200" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.500" fill="currentColor"/></symbol><symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.200" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 5v3.600M8 11v.1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.500" cy="8" r="1.100" fill="currentColor"/><circle cx="8" cy="8" r="1.100" fill="currentColor"/><circle cx="12.500" cy="8" r="1.100" fill="currentColor"/></symbol><symbol id="i-nochk" viewBox="0 0 16 16"><path d="M4.500 8h7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-text" viewBox="0 0 16 16"><path d="M3 4h10M8 4v8.500" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-tick" viewBox="0 0 16 16"><path d="m3.500 8.300 3 3 6-6.600" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.700V8l2.200 1.500" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="i-radio" viewBox="0 0 24 24"><rect x="7.500" y="9" width="9" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.400"/><path d="M14 9V2.500M10 13h4M10 16h4" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"/></symbol></defs></svg>
+
+<div class="page">
+<h1>The Hotline and the Briefing</h1>
+<div class="lead">
+<p>The two screens of komrade HQ on which I answer what waits for me. <b>The Hotline</b> is the list, for quick decisions on the row. <b>The Briefing</b> is one question that fills the window. They show the same questions, take the same keys, and share one state. <kbd>B</kbd> goes from one to the other and stays at the same question.</p>
+<p>What they do is in <a href="domains/hq.md">domains/hq.md</a>, which holds where this page differs. The window works: pick a case, or press <kbd>G</kbd> <kbd>H</kbd> and answer them all. Every name in it is made up.</p>
+</div>
+
+<section id="stage">
+<div id="cases"></div>
+<div class="about"><p id="tell"></p><div id="do"><button data-d="new">A new question comes</button><button data-d="ends">Its agent ends</button><button data-d="on">Its agent goes on</button><button data-d="hour">An hour goes by</button></div></div>
+<div id="win" tabindex="0" role="application" aria-label="komrade HQ"></div>
+<div class="under"><div id="keys"></div><div id="live"></div></div>
+<div id="reads"><b>What the agent reads</b><span></span><pre></pre></div>
+</section>
+
+<h2>What is decided where</h2>
+<p class="plain">A row shows what you need to decide without opening it: the question, what each answer leads to, which one is recommended and why, who stands still and what waits for it. When that is not enough, the row says so, takes no answer, and leads to the Briefing:</p>
+<div class="wide"><table><tr><th>The question</th><th>On the Hotline</th><th>In the Briefing</th></tr>
+<tr><td>Has clear answers, and can be turned round</td><td><em>Decided on the row</em></td><td>Also possible: <kbd>B</kbd></td></tr>
+<tr><td>Recommends nothing, and says why</td><td><em>Decided on the row</em>, by its number. <kbd>↵</kbd> takes nothing</td><td>The same</td></tr>
+<tr><td>The agent says: look at the code first</td><td>The size of the change. <kbd>↵</kbd> opens it</td><td>The lines it is about, and all of the code</td></tr>
+<tr><td>Cannot be turned round, such as a release</td><td>What is recommended. <kbd>↵</kbd> opens it</td><td>Only its number takes it, never <kbd>↵</kbd></td></tr>
+<tr><td>Nothing to choose from</td><td>What is wrong with it. <kbd>P</kbd> asks again, shorter</td><td>The whole text, and your own words</td></tr>
+<tr><td>A command to allow</td><td>The command. <kbd>↵</kbd> opens it</td><td><kbd>T</kbd> goes to its terminal</td></tr></table></div>
+<p class="plain" style="margin-top:12px">When a row opens the Briefing, the answer keys rest for one second. So a quick run of <kbd>↵</kbd> down the list never answers a question that you have not read.</p>
+
+</div>
+<script>/* The questions. Every name is made up. */
+const ME = 'dev';
+const HOLD = 8; // seconds until an answer leaves
+/* A long change: three files */
+const LONG=(()=>{ const cols=['id','shop','number','placed_at','paid_at','sent_at','cancelled_at','currency','total','tax','discount','note','street','house','postcode','city','country','email','phone','source'];
+  const schema=['@@ -1,30 +1,74 @@',' //! The tables of the store.',' ',' use crate::sql::{Column, Index, Kind, Table};',' ','-/// The orders of the one shop.','-pub const ORDERS: Table = Table {','-    name: "orders",','-    columns: &[',...cols.slice(1,14).map(c=>`-        Column::new("${c}", Kind::Text),`),'-    ],','-};','+/// The orders of every shop.','+pub const ORDERS: Table = Table {','+    name: "orders",','+    // Each query names the shop. A query that does not is refused by `Query::check`, because it would read the orders of every shop at once.','+    key: &["shop", "id"],','+    columns: &[',...cols.map((c,x)=>`+        Column::new("${c}", Kind::${/_at$/.test(c)?'Moment':/total|tax|discount/.test(c)?'Money':x<3?'Number':'Text'}),`),'+    ],','+    indexes: &[','+        Index::on(&["shop", "placed_at"]),','+        Index::on(&["shop", "number"]),','+    ],','+};',' ',' /// The rows of an order.',' pub const LINES: Table = Table {','     name: "order_lines",',...['order','article','amount','price'].flatMap(c=>[`+    // ${c}: as in the order`,`     ${c}: Column::of("${c}"),`]),' };'];
+  const orders=['@@ -10,18 +10,44 @@ impl Orders {',...['placed','paid','sent','cancelled'].flatMap(w=>[` `,`     /// The orders that were ${w} in a time.`,`-    pub fn ${w}(&self, time: Range) -> Result<Vec<Order>, StoreError> {`,`-        self.query("select * from orders where ${w}_at between ?1 and ?2", time)`,`+    pub fn ${w}(&self, shop: ShopId, time: Range) -> Result<Vec<Order>, StoreError> {`,`+        self.query("select id, shop, number, placed_at, paid_at, sent_at, cancelled_at, currency, total from orders where shop = ?1 and ${w}_at between ?2 and ?3 order by ${w}_at, number", (shop, time))`,`     }`])];
+  const tests=['@@ -0,0 +1,45 @@',...['placed','paid','sent','cancelled','found_by_number'].flatMap(w=>[`+#[test]`,`+fn no_order_of_another_shop_is_${w}() {`,`+    let store = store_with(&[shop(1), shop(2)]);`,`+    store.add(order(1).of(shop(1)));`,`+    store.add(order(2).of(shop(2)));`,`+    assert_eq!(store.orders().${w}(shop(1).id, always()).len(), 1);`,`+}`,`+`])];
+  const counted=l=>{ const n=k=>l.slice(1).filter(x=>k.includes(x[0])).length; l[0]=l[0].replace(/-(\d+),\d+ \+(\d+),\d+/,(_,a,b)=>`-${a},${n(' -')} +${b},${n(' +')}`); return l.join('\n'); };
+  return [['gadgets_store/src/schema.rs',counted(schema)],['gadgets_store/src/orders.rs',counted(orders)],['gadgets_store/tests/shops.rs',counted(tests)]]; })();
+const ITEMS = [
+ {id:'backup', n:841, kind:'question', from:'claude@platform/backup-resume', ws:'backup-resume', ref:'w#1694', at:'14:56', still:14,
+  also:['claude@platform/restore-check waits for it too','w#1694 cannot be merged'],
+  q:'Where does a backup go on after a restart: at the last committed offset, or at the last one seen?',
+  body:'What was seen need not be written yet. The failing check of w#1694 is about this.',
+  opts:[{t:'The last committed offset', c:'No record is lost. Up to 500 may be written twice, and a restore drops the doubles.'},
+        {t:'The last one seen', c:'Nothing is written twice. Records that were seen and not written are lost.'}],
+  rec:0, why:'losing a record is worse than writing it twice', turn:'Yes, one line, until the next release.',
+  expl:'Say 800 is committed, 850 is written and 900 is seen. Going on at 800 writes 801 to 850 twice. Going on at 900 loses 851 to 900.',
+  order:'When in doubt, write a record twice rather than lose it.',
+  code:['widgets/src/backup.rs',`@@ -38,7 +38,8 @@ impl Backup {
+     /// Where a backup goes on after a restart.
+     fn resume_from(offsets: &Offsets) -> Offset {
+-        offsets.last_seen()
++        // What was seen need not be written: a crash between the two would lose the records in between, and no error would say so.
++        offsets.last_committed()
+     }
+ }`],
+  tail:['> Fix the backup that skips records after a restart.','','• Read backup.rs, offsets.rs and the failing test','• The test expects 1,000 records and finds 950','','I asked dev which offset is right, and stopped here.']},
+
+ {id:'release', n:829, kind:'gate', from:'yuri', komrade:true, ws:null, ref:'gizmos', at:'14:05', still:65,
+  also:['2 tasks on the board wait: “Release 0.8.2” and “Write to the users”'],
+  q:'Release gizmos 0.8.2?', body:'The three changes are merged: g#402, g#405 and g#409. All 412 tests passed on main.',
+  opts:[{t:'Release it', c:'It is tagged and published. “Write to the users” starts.'},{t:'Not yet', c:'Both tasks wait. “2, because …” says what is missing.', no:true}],
+  rec:0, why:'every check passed, and two users wait for the fix', oneway:true, turn:'No. What is published stays published.',
+  expl:'0.8.2 has one fix that users asked for, g#405: a fetch no longer stops after an empty batch. The other two are documentation.',
+  order:'A release with only fixes and green checks needs no question.',
+  code:['docs/0.8.2.md',`@@ -0,0 +1,5 @@
++# 0.8.2
++
++A fetch no longer stops after an empty batch.
++The guide says where a fetch starts.
++The guide says how to upgrade.`],
+  tail:['yuri, Komrade of the factory acme','','• g#409 merged at 14:03','• Opened the gate “Release gizmos 0.8.2?”','','Waiting for the gate. Works on nothing else.']},
+
+ {id:'rows', n:835, kind:'question', from:'claude@gadgets/store', ws:'store', ref:'#108', at:'14:32', still:38, also:['#108 cannot be merged'],
+  q:'One table for the orders of all shops, or one table for each shop?', body:'The change is written for one table. Turning it round after a release means moving every order.',
+  opts:[{t:'One table for all', c:'Every query names the shop. One migration at a time.'},{t:'One table for each shop', c:'A shop leaves by dropping its table. 240 tables, and 240 migrations each time.'}],
+  rec:0, why:'the largest shop has 40,000 orders, and one table holds that easily', turn:'Yes, until it is released.', expl:'With one table, a query that forgets the shop reads the orders of others. The tests look for that. With a table for each, it cannot happen, and each change of the table runs 240 times.',
+  order:null, about:[8,9], needs:true, files:LONG, code:null, tail:['> Keep the orders of the shops.','','• Wrote schema.rs, orders.rs and 9 tests','• Stopped before the migration','','I asked dev: one table, or one for each shop?']},
+
+ {id:'export', n:839, kind:'question', from:'claude@widgets/export', ws:'export', ref:'export', at:'14:48', still:22, also:[],
+  q:'Does the export hold deleted rows too?', body:'', norec:'I cannot tell who reads the export.',
+  opts:[{t:'Yes, marked as deleted', c:'Whoever imports it sees what was deleted.'},{t:'No', c:'The file is smaller. An importer never hears of a deleted row.'}],
+  rec:null, turn:'Yes.', order:null, code:null,
+  again:{rec:1, norec:null, why:'the only importer that I found is our own, and it leaves deleted rows out', body:'I looked for who reads it, as you asked: only our own importer does.'},
+  tail:['> Write the export of the rows.','','• Wrote export.rs','• Found no rule for deleted rows','','I asked dev, and stopped here.']},
+
+ {id:'search', n:842, kind:'question', from:'claude@gadgets/search', ws:'search', ref:'search', at:'14:52', still:18, also:[],
+  q:'So I looked at the index and there are a few things that I am not sure about',
+  long:`I went through the code of the search and through the way the index is built today, and there are several things that could go in more than one direction. The index is built from whole words, which is fast, but people who type a part of a word will not find anything, and I saw two issues that may or may not be about that. Should the search find parts of a word as well, or only whole words?
+
+It would make the index larger, I measured about three times. On the other hand the index is also built again at every start, which takes a while with many entries, and one could build it in the background instead, or keep it on disk, which has its own problems when the format changes. Do you want it at the start or in the background?
+
+Then there are the old entries. They are never taken out, so the index only grows. One could drop them after a while, but then the search would not find them any more, and somebody may count on that. How long should old entries stay?
+
+I can also do all of this step by step if that is better, or leave some of it for later. Let me know what you think.`,
+  opts:[], rec:null, turn:'Not said.', code:null,
+  order:'Decide things inside the search yourself, and say in the report what you chose.',
+  again:{n:851, q:'Does the search find parts of a word, or whole words only?', long:null,
+    body:'The other two I settled myself: the index is built in the background, and old entries stay a week.',
+    opts:[{t:'Parts of a word too', c:'“stream” finds “upstream”. The index grows from 13 to 40 MB.'},{t:'Whole words only', c:'Small and fast. “stream” does not find “upstream”.'}],
+    rec:0, why:'two issues ask for it, and 40 MB is little here', turn:'Yes. The index is built anew.',
+    code:['gadgets_search/src/index.rs',`@@ -12,5 +12,6 @@ impl Index {
+     fn add(&mut self, entry: &Entry) {
+-        for word in entry.words() {
++        for word in entry.words().flat_map(parts_of_three_letters_or_more) {
+             self.words.entry(word).or_default().push(entry.id);
+         }`]},
+  tail:['> Make the search better.','','• Read index.rs, query.rs and 14 issues','• Measured the index: 13 MB, 40 MB with parts of words','','I wrote to dev, and stopped here.']},
+
+ {id:'push', n:null, kind:'permission', from:'claude@platform/0.19/links', ws:'links', ref:'g#415', at:'15:01', still:9, also:[],
+  q:'May it run this command?', body:'It says: “Push the rebased branch”. In ~/work/platform/0.19/links.',
+  cmd:'git push --force-with-lease origin docs/links',
+  opts:[{t:'Allow it once', c:'docs/links at the remote is replaced: 2 commits there, 3 commits here.'},{t:'Allow it from now on, in this worktree', c:'Adds a rule for this very command. It does not ask again.'}],
+  rec:null, oneway:true, turn:'No. A command that ran has run.', expl:'docs/links was rebased on main, so a plain push is refused. Nobody else works on this branch.', code:null, order:null,
+  tail:['• Rebased docs/links on main','','  Bash(git push --force-with-lease origin docs/links)','  Do you want to proceed?','  > 1. Yes','    2. Yes, and do not ask again','    3. No']},
+
+ {id:'stream', n:844, kind:'question', from:'claude@gadgets/live-stream', ws:'live-stream', ref:'#104', at:'15:02', still:null, also:[],
+  q:'How many changes does the stream keep for a client that is slow?', body:'A client that is further behind gets everything anew.',
+  opts:[{t:'100', c:'Little memory. A slow client often starts anew.'},{t:'1,000', c:'About 2 MB for each client.'},{t:'10,000', c:'About 20 MB for each client. It hardly ever starts anew.'}],
+  rec:1, why:'a client was never more than 400 behind', dflt:{at:'16:00', i:1}, turn:'Yes, one number.',
+  expl:'The stream sends each change once. For a client that reads slowly it keeps the ones that were not read yet. This is how many.',
+  order:'Limits: take the smallest that never showed up in a test.',
+  code:['gadgets_api/src/revision.rs',`@@ -9,6 +9,8 @@
++/// How many changes a follower may be behind before it gets a snapshot. In the tests of last week no client was more than 400 behind.
++const KEPT_FOR_EACH_FOLLOWER: usize = 1_000;
++
+ impl Publisher {
+     pub fn publish(&mut self, change: Change) -> Revision {`],
+  tail:['> Give every change of the stream a revision.','','• Changed gadgets_api/src/revision.rs','• Asked dev for the size. Going on with 1,000 at 16:00.','• Writing the tests of the stream …']},
+
+ {id:'counter', n:846, kind:'choice', chosen:0, from:'claude@platform/0.19/fail-fetch', ws:'fail-fetch', ref:'g#412', at:'14:20', still:null, also:[],
+  q:'Failures are counted for each partition, and not for each topic.', body:'',
+  opts:[{t:'Leave it so', c:'One bad partition stops, and the others go on.'},{t:'Count for each topic', c:'About 40 lines and one test change. One bad partition then stops the topic.'}],
+  rec:0, why:'one bad partition should not stop a topic', turn:'Yes, about 40 lines.',
+  expl:'A fetch that fails often enough is stopped. The question was whether a partition or the whole topic is counted.', order:null,
+  code:['gizmos/src/armed.rs',`@@ -1,3 +1,5 @@
+ pub struct Armed {
+     partitions: HashMap<Partition, u64>,
++    /// How often each one failed.
++    failed: HashMap<Partition, u32>,
+ }`],
+  tail:['• Added the armed failures to fetch()','• Counted them for each partition, and told dev','• Ran the tests of gizmos: 112 passed']},
+];
+const LATE = {id:'port', n:860, kind:'question', from:'claude@gadgets/metrics', ws:'metrics', ref:'metrics', at:'15:10', still:0, also:[],
+  q:'Which port do the metrics use?', body:'', opts:[{t:'9100', c:'The usual one. Taken on the build machine.'},{t:'9464', c:'Free on every machine.'}],
+  rec:1, why:'nothing else uses it', turn:'Yes.', expl:'The numbers of the server are read from it, by your own tools alone.', order:null, code:null,
+  tail:['• Added the metrics','• Asked dev for the port']};
+
+/* The state of the Hotline and the Briefing, and what an answer says. It draws nothing. */
+const NAMES={hot:'Hotline',brief:'Briefing'}, START=910; // 15:10
+/* Why a question is not answered on the list. Nothing: it can be */
+function closer(d,i){ if(i.kind==='choice') return ''; if(i.kind==='permission') return 'A command to allow, in its terminal'; if(!i.opts.length) return d.flags(i).join(' · '); if(i.oneway) return 'Cannot be turned round'; if(i.needs) return 'Look at the code first'; return ''; }
+const clock=m=>`${Math.floor(m/60)}:${String(m%60).padStart(2,'0')}`;
+class Desk {
+  constructor(){ this.anywhere=false; this.reset(); }
+  reset(){
+    this.items=ITEMS.map(i=>({...i})); this.s={}; this.order=[]; this.items.forEach(i=>{this.s[i.id]={status:'open'}; this.order.push(i.id)});
+    this.cur=this.order[0]; this.min=START; this.undoable=[]; this.draft={}; this.typing=false; this.say=null; this.panel=null; this.read=[]; this.big=false; this.wide={}; this.find=''; this.pick=0; this.nextNumber=861; this.guard=0; this.keysUsed=0;
+    this.view='work'; this.keys='list'; this.at='counter'; this.home='counter'; this.homeKeys='list'; this.visit=false; this.list=false; this.left=null; this.note=''; this.news=null; this.changing=null; this.over=false; this.tty={}; this.g=false; this.via='work'; this.shown=[]; this.group={}; this.sort();
+  }
+  get now(){ return clock(this.min); }
+  get words(){ return this.draft[this.cur]?.words||''; } set words(w){ if(this.cur) this.draft[this.cur]={...this.draft[this.cur],words:w}; }
+  get mode(){ return this.draft[this.cur]?.mode||'own'; }
+  sort(){ // when I come in: what can be decided on the list, then what needs a closer look, then what went on without me
+    const g=id=>{ const i=this.it(id); return i.kind==='choice'?'went':closer(this,i)?'closer':'quick'; }, open=this.open(); this.group={}; open.forEach(id=>this.group[id]=g(id));
+    const weigh=id=>({quick:0,closer:2,went:4})[this.group[id]]+(this.bucket(id)==='goes'?1:0); const sorted=open.map((id,x)=>[id,x]).sort((a,b)=>weigh(a[0])-weigh(b[0])||a[1]-b[1]).map(x=>x[0]);
+    this.order=this.order.filter(id=>!open.includes(id)).concat(sorted); this.shown=[...sorted]; }
+  it(id){ // the question as it is now
+    const i=this.items.find(x=>x.id===id), s=this.s[id]; if(!i) return null;
+    let r={...i}; if(s.again&&i.again) r={...r,...i.again,wasAgain:true}; if(s.expl) r.answered=i.expl; if(s.passed!=null) r={...r,kind:'choice',chosen:s.passed,passed:s.passedAt}; return r;
+  }
+  bucket(id){ const i=this.it(id); return i.kind==='choice'?'decided':i.dflt?'goes':'still'; }
+  open(){ return this.order.filter(id=>this.s[id].status==='open'&&this.changing?.id!==id); }
+  waits(){ return this.open().filter(id=>this.bucket(id)!=='decided'); }
+  gone(){ return this.order.filter(id=>this.s[id].status==='gone'); }
+  flags(i){ const f=[]; const text=[i.q,i.body,i.long].filter(Boolean).join(' '); const asks=(text.match(/\?/g)||[]).length, words=text.split(/\s+/).length;
+    if(i.kind!=='question') return f; if(asks>1) f.push(asks+' questions in one'); if(!i.opts.length) f.push('nothing to choose from'); if(i.rec==null&&!i.norec) f.push('no recommendation'); if(words>80) f.push(words+' words'); return f; }
+  can(i,k){ if(i.kind==='permission') return k==='later'; if(k==='you') return i.kind==='question'; if(k==='later') return i.kind!=='choice'; if(k==='rec') return i.kind==='choice'||(i.rec!=null&&!i.oneway); return true; }
+  // An answer. a: {k:'opt'|'no'|'own'|'you'|'explain'|'later', i, words}
+  answer(id,a){
+    const i=this.it(id), s=this.s[id], ch=this.changing?.id===id?this.changing:null; if(!i||s.status!=='open'||!this.can(i,a.k)) return false;
+    if(ch&&a.k===ch.prev.ans.k&&a.i===ch.prev.ans.i&&(a.words||'')===(ch.prev.ans.words||'')){ this.keep(); this.tell({text:'That is what you said. Nothing is sent.'}); return true; }
+    this.undoable.push({id,prev:ch?ch.prev:{...s},order:[...this.order],back:ch?{cur:ch.cur}:null,draft:this.draft[id]}); delete this.draft[id]; this.typing=false;
+    this.s[id]={...s,status:a.k==='later'?'later':'held',ans:a,left:HOLD,number:a.k==='later'?null:this.nextNumber++,time:this.now,due:this.min+60};
+    if(a.k!=='later') this.read=[id]; this.note=''; this.tell({id,k:a.k});
+    if(ch){ this.changing=null; this.cur=ch.cur; if(this.cur&&this.s[this.cur].status!=='open') this.next(); } else this.next();
+    return true;
+  }
+  inTerminal(id){ this.s[id]={status:'sent',ans:{k:'term'},time:this.now,number:this.nextNumber}; this.read=[id]; if(this.cur===id) this.next(); }
+  tell(x){ this.say={...x,until:Date.now()+HOLD*1000}; }
+  undo(id){ // the last answer, or the one that I name
+    const u=id?this.undoable.find(x=>x.id===id):this.undoable[this.undoable.length-1]; if(!u){ this.tell({text:'Nothing to take back.'}); return null; }
+    if(this.s[u.id].status==='sent'||this.s[u.id].status==='asked'){ this.tell({text:'That answer has left. “Change” sends another one after it.',act:'answers'}); return null; }
+    this.undoable=this.undoable.filter(x=>x!==u); this.s[u.id]=u.prev; if(u.draft) this.draft[u.id]=u.draft; if(!u.back){ this.settle(); this.cur=u.id; } this.read=this.read.filter(r=>r!==u.id); this.panel=null;
+    this.tell({text:u.back?'Taken back. Your first answer stands.':'Taken back. The agent read nothing.'}); return u.id;
+  }
+  change(id){ // an answer that left is asked again, next to where I was
+    const s=this.s[id]; if(s.status!=='sent'||this.fixed(this.it(id))) return false; this.settle();
+    this.changing={id,prev:{...s},cur:this.cur}; this.s[id]={...s,status:'open',before:s.number,was:s.ans,ans:null}; this.cur=id; this.panel=null; this.note=''; this.say=null; return true;
+  }
+  keep(){ const c=this.changing; if(!c) return; this.s[c.id]=c.prev; this.cur=c.cur; this.changing=null; delete this.draft[c.id]; this.typing=false; if(this.cur&&this.s[this.cur].status!=='open'&&this.s[this.cur].status!=='gone') this.next(); }
+  settle(){ if(this.changing) this.keep(); this.typing=false; }
+  fixed(i){ const a=this.s[i.id].ans; return i.kind==='permission'||(i.kind==='gate'&&a?.k==='opt'&&!i.opts[a.i]?.no); }
+  next(){ const open=this.open(); this.big=false; if(!open.length){this.cur=null;return} if(open.includes(this.cur)) return; const at=this.order.indexOf(this.cur); this.cur=this.order.slice(at+1).find(o=>open.includes(o))||open[0]; }
+  move(by){ this.settle(); this.note=''; const open=this.open(); if(!open.length){ if(this.cur) this.cur=null; return; } const x=open.indexOf(this.cur); if(x<0) return this.next(); this.cur=open[Math.max(0,Math.min(open.length-1,x+by))]; }
+  enter(view,id){ // to one of the two: where I left it, or at the question that I name
+    this.keys='list'; this.big=false; const was=this.view; if(was===view){ if(id) this.go(id); return; }
+    if(was!=='work'){ this.settle(); this.via=view==='brief'?'hot':this.via; this.view=view; if(id) this.cur=id; if(view==='hot'&&this.cur&&!this.shown.includes(this.cur)) this.shown.push(this.cur); this.panel=null; this.note=''; return; }
+    if(!this.visit){ this.home=this.at; } this.visit=false; this.view=view; this.via='work'; this.over=false; this.panel=null; this.sort(); if(!this.left&&!id) this.cur=this.order.find(x=>this.open().includes(x))||null;
+    const l=this.left; this.note=''; if(id&&this.s[id].status==='open') this.cur=id; else if(!this.cur||this.s[this.cur].status!=='open'&&this.s[this.cur].status!=='gone') this.next();
+    if(l){ const fresh=this.open().filter(x=>!l.open.includes(x)).length, gone=l.open.filter(x=>this.s[x].status==='gone').length, went=l.open.filter(x=>this.s[x].passed!=null&&!l.went.includes(x)).length;
+      const what=[fresh?`${fresh} new`:'',gone?`${gone} gone`:'',went?`${went} went on without you`:''].filter(Boolean); if(this.min!==l.min||what.length) this.note=`You left here at ${clock(l.min)}. ${what.length?'Since then: '+what.join(', ')+'.':'Nothing came since.'}`; }
+    this.news=null;
+  }
+  leave(to){ if(!to&&this.view==='brief'&&this.via==='hot') return this.enter('hot'); this.settle(); this.left={min:this.min,open:this.open(),went:this.open().filter(x=>this.s[x].passed!=null)}; this.back=this.view; this.view='work'; this.big=false; this.panel=null; this.note=''; if(to){ this.at=to; this.visit=true; this.keys='session'; } else { this.at=this.home; this.keys=this.homeKeys; this.visit=false; } }
+  go(id){ if(!['open','gone'].includes(this.s[id].status)) return false; if(this.changing?.id===id) return true; this.settle(); this.note=''; this.cur=id; return true; }
+  second(){ let big=false;
+    for(const id of this.order){ const s=this.s[id];
+      if(s.status==='held'){ s.left--; if(s.left<=0){ big=true; this.s[id]=s.ans.k==='explain'?{...s,status:'asked',back:4}:{...s,status:'sent'}; } }
+      else if(s.status==='asked'){ s.back--; if(s.back<=0){ big=true; const i=this.items.find(x=>x.id===id); this.s[id]={status:'open',again:!!i.again,expl:!i.again}; this.new('came back'); } } }
+    if(this.say&&Date.now()>this.say.until){ this.say=null; big=true; } if(this.news&&Date.now()>this.news.until){ this.news=null; big=true; }
+    return big; }
+  new(w){ this.news={n:(this.news?.n||0)+1,w,until:Date.now()+12000}; }
+  pass(min){ this.min+=min;
+    for(const id of [...this.order]){ const s=this.s[id], i=this.items.find(x=>x.id===id);
+      if(s.status==='open'&&this.changing?.id!==id&&i.dflt&&s.passed==null&&this.min>=960){ this.s[id]={...s,passed:i.dflt.i,passedAt:i.dflt.at}; }
+      if(s.status==='later'&&this.min>=s.due){ this.s[id]={...s,status:'open',ans:null}; this.undoable=this.undoable.filter(u=>u.id!==id); this.new('came back'); } } }
+  arrives(){ if(this.s.port) return false; this.items.push({...LATE,at:this.now}); this.s.port={status:'open'}; this.order.push('port'); this.shown.push('port'); this.group.port='new'; this.new('new'); return true; }
+  ends(id){ const i=id&&this.it(id), s=id&&this.s[id]; if(!i||s.status!=='open'||this.changing) return false; this.s[id]={status:'gone',time:this.now,how:'ended'}; this.typing=false; this.big=false; this.guard=Date.now()+700; return true; }
+  goesOn(id){ const i=id&&this.it(id), s=id&&this.s[id]; if(!i||s.status!=='open'||i.kind==='choice'||this.changing) return false; this.typing=false; this.big=false; this.guard=Date.now()+700;
+    if(i.kind==='permission') this.s[id]={status:'gone',time:this.now,how:'terminal'}; else if(i.kind==='gate') this.s[id]={status:'gone',time:this.now,how:'gate'}; else if(!i.opts.length) this.s[id]={status:'gone',time:this.now,how:'settled'};
+    else { this.s[id]={...s,passed:i.rec??1,passedAt:this.now}; } return true; }
+  silence(){ for(const id of this.order) if(this.s[id].status==='open'){ const i=this.it(id); this.s[id]={status:'sent',ans:i.kind==='permission'?{k:'term'}:i.kind==='choice'||i.rec!=null?{k:'opt',i:i.rec??0}:i.opts.length?{k:'opt',i:1}:{k:'you'},number:this.nextNumber++,time:'15:0'+(this.nextNumber%10)}; } this.cur=null; this.undoable=[]; this.say=null; }
+}
+const lower=t=>/^[A-Z][a-z]/.test(t)?t[0].toLowerCase()+t.slice(1):t;
+/* An answer in a few words, for me */
+function short(i,a){ if(!a) return ''; const w=a.words; return {opt:()=>i.opts[a.i].t+(w?', '+w:''),no:()=>'No'+(w?': '+w:', none of these'),you:()=>'You decide',own:()=>w,explain:()=>askBack(i).label,later:()=>'Later',term:()=>'Answered in its terminal'}[a.k](); }
+/* Asking back: what is missing says which words go out */
+function askBack(i){
+  if(i.kind==='question'&&!i.opts.length) return {label:'Ask again, shorter',text:'I did not answer this. Ask again, in this way:\none question in one sentence, 2 or 3 answers to choose from, what each one leads to, and which one you recommend.\nSettle yourself what you can turn round later, and say what you chose.'};
+  if(i.kind==='question'&&i.rec==null) return {label:'What do you recommend?',text:'Which one do you recommend, and why?\nFind out first what you do not know yet. Your question stays open.'};
+  return {label:'Explain',text:'Explain this in two sentences, with an example, for somebody who has not read the code.\nYour question stays open.'}; }
+/* What the agent reads, in the form of `komrade radio check` */
+function reads(d,id){
+  const s=d.s[id], a=s.ans, i=d.it(id); if(!a) return ''; if(a.k==='term') return 'Nothing. You answered the prompt in its terminal.'; const words=a.words?'\n'+a.words:'';
+  let body; if(a.k==='opt'){ const o=i.opts[a.i]; body=i.kind==='choice'?(a.i===i.chosen&&!s.before?null:`Turn it round: ${lower(o.t)}.`):`${a.i+1}. ${o.t}`; if(body&&i.kind==='question'&&a.i===i.rec) body+='\nAs you recommend.'; if(body) body+=words; }
+  else if(a.k==='no') body=(i.kind==='choice'?'Turn it round.':'No, none of these.')+words; else if(a.k==='own') body=a.words; else if(a.k==='you') body='You decide. Do not ask me this again.\nSay in your report what you chose.'; else body=askBack(i).text;
+  if(body==null) return 'Nothing. It stays as it is, and the agent is not disturbed.';
+  if(s.before) body=`This takes the place of my answer msg-7f3a9c-${s.before}.\n`+body;
+  return `msg-7f3a9c-${s.number}  ${a.k==='explain'?'question':`answer to msg-7f3a9c-${i.n} of ${i.from}`}  from ${ME} (the user)  to ${i.from}  2026-12-29 ${s.time}\nsafehouse sh-7f3a9c-${ITEMS.find(x=>x.id===id)?.n||i.n}\n`+body.split('\n').map(l=>'> '+l).join('\n'); }
+
+/* What the window draws */
+const $=(s,r=document)=>r.querySelector(s), esc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`, plural=(n,a,b)=>`${n} ${n===1?a:b}`;
+const ago=m=>m==null?'':m<1?'now':m<60?m+'m':Math.floor(m/60)+'h'+(m%60?' '+m%60+'m':'');
+const since=(d,i)=>i.still==null?'':ago(i.still+(i.id==='port'?0:d.min-START));
+const wsName=(d,id)=>d.items.find(x=>x.id===id)?.ws||'yuri';
+const btn=(a,label,tip,cls='')=>`<button class="btn ${cls}" data-a="${a}" title="${tip}">${label}</button>`;
+function sign(d,i){ if(!['open','later'].includes(d.s[i.id].status)) return '<span class="sg"><span class="rnd"></span></span>'; const b=d.bucket(i.id); if(b==='decided') return '<span class="sg"><span class="rnd"></span></span>'; if(b==='goes') return '<span class="sg"><span class="ring"></span></span>'; return i.kind==='permission'?'<span class="sg"><span class="bdot"></span></span>':'<span class="sg"><span class="wait"></span></span>'; }
+function standing(d,i){ if(d.s[i.id].status==='gone') return `<span class="mut">${d.s[i.id].how==='ended'?'ended':'gone'} at ${d.s[i.id].time}</span>`; if(d.changing?.id===i.id) return '<span class="mut">you answered this</span>'; const b=d.bucket(i.id); if(b==='decided') return `<span class="mut">${i.passed?'went on by itself at '+i.passed:'decided without you, '+i.at}</span>`; if(b==='goes') return `<span class="works">goes on at ${i.dflt.at}</span>`; return `<span class="${i.kind==='permission'?'blocked':'waits'}">stands still</span> <span class="mut">${since(d,i)}</span>`; }
+const KIND={permission:'asks for a permission',gate:'gate on the board',choice:'decided something',question:'asks'};
+const who=(d,i)=>`<div class="who">${sign(d,i)}<span class="mono cut">${esc(i.from)}</span><span class="mut">${KIND[i.kind]}</span><span class="far">${standing(d,i)}</span></div>`;
+function paint(t){ const c=t.match(/^(.*?)(\/\/.*)$/); const f=x=>esc(x).replace(/\b(fn|pub|let|mut|self|impl|struct|const|for|in|use)\b/g,'<i class="kw">$1</i>').replace(/\b(Offsets?|HashMap|Partition|Change|Revision|Entry|Publisher|Armed|Index|Table|Column|Kind|Range|Result|Order|StoreError|ShopId|u32|u64|usize)\b/g,'<i class="ty">$1</i>'); return c?f(c[1])+`<i class="cm">${esc(c[2])}</i>`:f(t); }
+function rows(patch,about){ let a=0,b=0; return patch.split('\n').map(l=>{ if(l.startsWith('@@')){const m=l.match(/-(\d+).*\+(\d+)/);a=+m[1];b=+m[2];return `<div class="ln hunk"><span class="g"></span><span class="s"></span><span class="c">${esc(l)}</span></div>`} const k=l[0]||' '; const n=k==='-'?a++:k==='+'?b++:(a++,b++); const on=about&&k!=='-'&&n>=about[0]&&n<=about[1]; return `<div class="ln ${k==='+'?'plus':k==='-'?'minus':''} ${on?'here':''}"><span class="g">${n}</span><span class="s">${k.trim()}</span><span class="c">${paint(l.slice(1))}</span></div>`}).join(''); }
+const files=i=>i.files||(i.code?[i.code]:[]);
+const count=p=>{const l=p.split('\n').slice(1);return [l.filter(x=>x[0]==='+').length,l.filter(x=>x[0]==='-').length]};
+const pm=([a,b])=>`<span class="pm"><i class="p">+${a}</i>${b?` <i class="m">−${b}</i>`:''}</span>`;
+function code(d,i){ if(i.cmd) return `<div class="code cmd" data-sc="${i.id}"><div class="hunks"><div class="ln"><span class="s">$</span><span class="c">${esc(i.cmd)}</span></div></div></div>`;
+  const f=files(i); if(!f.length) return ''; const rest=f.slice(1); const all=f.map(x=>count(x[1])).reduce((s,x)=>[s[0]+x[0],s[1]+x[1]],[0,0]);
+  return `<div class="codebox"><div class="fh"><span class="mono">${esc(f[0][0])}</span>${pm(count(f[0][1]))}<button class="lnk far" data-a="big" title="Space">${rest.length?`All ${f.length} files ${pm(all)}`:'Larger'}</button></div><div class="code part" data-sc="${i.id}" ${i.about?'data-about':''}><div class="hunks">${rows(f[0][1],i.about)}</div></div></div>`; }
+function opts(d,i){ const off=d.s[i.id].status==='gone'; const was=d.changing?.id===i.id?d.changing.prev.ans:null; return `<div class="opts ${off?'off':''}">${i.opts.map((o,x)=>{ const did=i.kind==='choice'?x===i.chosen:false, mine=was?.k==='opt'&&was.i===x, rec=!off&&(i.kind==='choice'?did:x===i.rec); const tag=mine?'your answer':did?(i.passed?'what it went on with':'what it did'):rec?'recommended':''; return `<button class="opt ${rec&&!was||mine?'rec':''}" data-a="opt" data-i="${x}" title="${x+1}" ${off?'disabled':''}><span class="no">${x+1}</span><span class="tx"><b>${esc(o.t)}</b>${tag?`<em>${tag}</em>`:''}${o.c?`<small>${esc(o.c)}</small>`:''}${rec&&i.why?`<small class="why">Because ${esc(i.why)}.</small>`:''}</span></button>`}).join('')}</div>`; }
+function others(d,i){ if(d.changing?.id===i.id) return `<div class="others">${btn('keepit','Leave it as it was','esc')}${btn('no','None of these','0')}</div>${field(d,i)}`; return `<div class="others">
+  ${i.kind==='question'?btn('you','You decide','The agent chooses, and says in its report what: D'):''}
+  ${btn('explain',askBack(i).label,'Sends a question back. This one stays open: P',!i.opts.length?'hot':'')}
+  ${i.kind==='choice'?'':btn('later','Later','It comes back in an hour. The agent is told nothing: L')}
+  ${i.opts.length&&i.kind!=='gate'?btn('no',i.kind==='choice'?'Turn it round':'None of these','Say why in a few words, or press ↵ without any: 0'):''}
+  </div>${field(d,i)}`; }
+function field(d,i){ const no=d.mode==='no'; return `<div class="own ${d.typing?'on':''}">${no?`<span class="nay">${i.kind==='choice'?'Turn it round:':'No:'}</span>`:''}<input data-f="words" value="${esc(d.words)}" placeholder="${no?'Why not? ↵ sends it without a word':i.opts.length?'In your own words, or “1, but …”':'In your own words'}" autocomplete="off" spellcheck="false">${d.words||no?`<button class="snd" data-a="send" title="Send: ↵">${ic('tick')}</button>`:''}</div>`; }
+function longText(d,i){ if(!i.long) return ''; const asks=i.long.match(/[^.?!\n]*\?/g)||[]; const all=d.wide[i.id]; return `<div class="asks"><small>What it asks:</small><ol>${asks.map(a=>`<li>${esc(a.trim())}</li>`).join('')}</ol></div><div class="long ${all?'all':''}">${esc(i.long)}</div><button class="lnk" data-a="wide" data-id="${i.id}" title="Space">${all?'Less':'The whole text'}</button>`; }
+const GONE={ended:i=>['Its session ended.','Nobody would read an answer, so none is asked of you any more. The question stays in the Walkie Talkie.'],terminal:()=>['The prompt was answered in its terminal.','Nothing is left to do here.'],gate:()=>['yuri took the gate back.','“The upgrade fails with an empty file. I open the gate again when that is mended.”'],settled:()=>['It took the question back.','“I found the answers in the issues, and say in the report what I chose.”']};
+function full(d,i){ const s=d.s[i.id], ch=d.changing?.id===i.id;
+  const f=d.flags(i); const top=`${d.note?`<p class="back">${esc(d.note)}</p>`:''}${who(d,i)}`;
+  if(s.status==='gone'){ const [a,b]=GONE[s.how](i); return `${top}<div class="over1"><b>${a}</b><p>${b}</p>${btn('on',d.open().length?'Next question':'Done','↵','hot')}</div><div class="dim"><h2>${esc(i.q)}</h2>${i.body?`<p>${esc(i.body)}</p>`:''}${i.opts.length&&i.kind!=='permission'?opts(d,i):''}</div>`; }
+  const pass=i.passed&&d.s[i.id].passed!=null?`<div class="over1"><b>It went on without you at ${i.passed}, with “${esc(i.opts[i.chosen].t)}”.</b><p>${i.passed==='16:00'?'It had said so in its question.':'It found out what it had to know.'} <kbd>↵</kbd> leaves it so. Another answer turns it round.</p></div>`:'';
+  return `${top}${pass}<h2>${esc(i.q)}</h2>${f.length?`<div class="flags">${ic('alert')}<span>${f.join(' · ')}</span></div>`:''}${ch?`<div class="over1"><b>At ${s.time} you said “${esc(short(i,d.changing.prev.ans))}”.</b><p>The agent works with it since then. What you say now is sent after it, and takes its place.</p></div>`:''}${i.wasAgain?`<p class="ex"><small>${i.id==='export'?'It looked, and says now':'Asked again, shorter'}</small>${esc(i.body)}</p>`:i.body?`<p>${esc(i.body)}</p>`:''}${i.answered?`<p class="ex"><small>Explained</small>${esc(i.answered)}</p>`:''}${longText(d,i)}${code(d,i)}${i.norec?`<p class="norec">It recommends nothing: “${esc(i.norec)}”</p>`:''}${i.kind==='permission'?`<div class="others">${btn('term','Answer in its terminal','T','hot')}${btn('later','Later','L')}</div>`:opts(d,i)+others(d,i)}`; }
+function facts(d,i){ const b=d.bucket(i.id); const row=(h,v)=>`<dt>${h}</dt><dd>${v}</dd>`; const gone=d.s[i.id].status==='gone'; return `<dl class="facts">
+  ${gone||d.changing?'':b==='still'?row('Stands still',`${esc(i.from.split('@')[0])}, since ${i.at}${i.also.map(a=>`<br>${esc(a)}`).join('')}`):b==='goes'?row('Stands still','Nothing. It works on.'):''}
+  ${gone||d.changing?'':row('If you say nothing',b==='goes'?`At ${i.dflt.at} it goes on with “${esc(i.opts[i.dflt.i].t)}”.`:b==='decided'?'It stays as it is.':'Nothing happens.')}
+  ${gone?'':row('Can be turned round',esc(i.turn))}
+  ${row('More',`<button class="lnk" data-a="term" title="T">${ic(i.komrade?'hex':'term')}${i.komrade?'What yuri last did':gone&&d.s[i.id].how==='ended'?'Its workspace':'Its session'}</button>${files(i).length?`<button class="lnk" data-a="changes" title="⇧⌘D">${ic('pr')}Changes · ${esc(i.ref)}</button>`:''}${i.n?`<button class="lnk" data-a="house">${ic('text')}The safehouse</button>`:''}`)}
+ </dl>`; }
+/* the code, as large as the window: the answers stay in sight */
+function large(d,i){ return `<div class="large"><div class="lh"><b class="cut">${esc(i.q)}</b><button class="lnk far" data-a="big" title="Space">Smaller</button></div><div class="code all" data-sc="big${i.id}" ${i.about?'data-about':''}><div class="files">${files(i).map((f,x)=>`<div class="file"><div class="fh2"><span><span class="mono">${esc(f[0])}</span>${pm(count(f[1]))}</span></div><div class="hunks">${rows(f[1],x?null:i.about)}</div></div>`).join('')}</div></div><div class="slim">${i.opts.map((o,x)=>`<button class="opt ${(i.kind==='choice'?x===i.chosen:x===i.rec)?'rec':''}" data-a="opt" data-i="${x}" title="${x+1}"><span class="no">${x+1}</span><b class="cut">${esc(o.t)}</b></button>`).join('')}</div></div>`; }
+/* the bar at the bottom: what goes out, and how to take it back */
+function bar(d){ const x=d.say; if(!x) return ''; if(x.text) return `<div class="say1">${esc(x.text)}${x.act?' <button data-a="answers">Answers</button>':''}</div>`; if(d.view==='hot'||d.view==='brief'&&!d.cur&&!d.panel) return ''; const i=d.it(x.id), s=d.s[x.id]; if(!s.ans||s.status==='open') return '';
+  if(s.status==='later') return `<div class="say1"><b>Later</b><span class="mut">It comes back at ${clock(s.due)}. The agent is told nothing.</span><button data-a="undo" title="⌘Z">Undo</button></div>`;
+  const quiet=reads(d,x.id).startsWith('Nothing.');
+  return `<div class="say1"><b class="cut">${esc(short(i,s.ans))}</b><span class="mut cut">${quiet?'nothing is sent':s.status==='held'?`goes to ${esc(i.from)} in <span data-left="${x.id}">${s.left}</span> s`:`went to ${esc(i.from)}`}</span>${s.status==='held'?'<button data-a="undo" title="⌘Z">Undo</button>':''}</div>`; }
+const said1=(d,find='')=>d.order.filter(id=>d.s[id].ans&&['held','sent','asked','later'].includes(d.s[id].status)).filter(id=>{const i=d.it(id);return find.toLowerCase().split(/\s+/).every(w=>(i.q+' '+i.from+' '+short(i,d.s[id].ans)).toLowerCase().includes(w))});
+const OLD=[['Does a backup hold the settings too?','Yes, without the passwords','claude@platform/backup-settings','yesterday'],['Which month does the report begin with?','You decide','claude@widgets/report','Friday']];
+function answers(d,inline){ const find=inline?'':d.find, list=said1(d,find); const old=inline?[]:OLD.filter(r=>find.toLowerCase().split(/\s+/).every(w=>r.join(' ').toLowerCase().includes(w)));
+  return `<div class="ans">${list.map((id,x)=>{const i=d.it(id),s=d.s[id],st=s.status; return `<div class="ar ${!inline&&x===d.pick?'at':''}"><div class="cut"><b class="cut">${esc(i.q)}</b><small class="cut">${esc(short(i,s.ans))}<span class="mut"> · ${esc(i.from)} · ${st==='held'?'leaves in a moment':st==='asked'?'waits for the agent':st==='later'?'comes back at '+clock(s.due):s.time}${s.before?' · took the place of the first':''}</span></small></div>${st==='held'?`<button class="lnk" data-a="undo" data-id="${id}">Undo</button>`:st==='later'?`<button class="lnk" data-a="now" data-id="${id}">Now</button>`:st==='sent'?(d.fixed(i)?'<span class="mut sm">cannot be changed</span>':`<button class="lnk" data-a="change" data-id="${id}">Change</button>`):''}</div>`}).join('')}${old.map(r=>`<div class="ar old"><div class="cut"><b class="cut">${r[0]}</b><small class="cut">${r[1]}<span class="mut"> · ${r[2]} · ${r[3]}</span></small></div></div>`).join('')}${!list.length&&!old.length?'<p class="mut" style="padding:8px 10px">Nothing with these words.</p>':''}</div>`; }
+function end(d){ const st=x=>d.order.filter(id=>d.s[id].status===x), later=st('later'), asked=d.order.filter(id=>d.s[id].status==='asked'||(d.s[id].status==='held'&&d.s[id].ans.k==='explain')).length, n=d.open().length, gone=d.gone();
+  const home=esc(wsName(d,d.home)); return `<div class="quietly">${ic('radio')}<h2>${n?`${plural(n,'question','questions')} came meanwhile`:'Radio silence'}</h2>${n?`<p>${btn('on','Show '+(n===1?'it':'them'),'↵','hot')}</p>`:`<p>Nothing waits for you, Komrade.</p><p class="mut">${asked?`${asked===1?'One agent looks into its question':asked+' agents look into their questions'} again. `:''}${later.length?`${later.length} later, at ${clock(d.s[later[0]].due)}. `:''}</p><p>${d.over?btn('shut','Back to the session','↵','hot'):btn('leave','Back to '+(d.view==='brief'&&d.via==='hot'?NAMES.hot:home),'↵, or esc','hot')}</p>`}${said1(d).length||gone.length?`<div class="after">${said1(d).length?`<small>What you said</small>${answers(d,true)}`:''}${gone.length?`<small class="g2">Gone without an answer</small>${gone.map(id=>`<div class="ar old"><div class="cut"><b class="cut">${esc(d.it(id).q)}</b><small class="cut mut">${GONE[d.s[id].how](d.it(id))[0]} ${d.s[id].time}</small></div></div>`).join('')}`:''}</div>`:''}</div>`; }
+/* the two words at the top of both screens */
+function head(d){ const to=d.view==='brief'&&d.via==='hot'?NAMES.hot:wsName(d,d.home), l=d.view==='hot'||d.list; const t=(v,k)=>d.view===v?`<b>${NAMES[v]}</b>`:`<button class="oth" data-a="${v}" title="${k}">${NAMES[v]}</button>`; return `<div class="top">${l?'':'<span class="lights"><i></i><i></i><i></i></span>'}<button class="lnk bk" data-a="leave" title="esc">${ic('chev')}${esc(to)}</button>${t('hot','B, or G H')}${t('brief','B, or G B')}<span class="mut">${summary(d)}</span>${d.news&&d.cur?`<span class="news">${d.news.n} ${d.news.w}${d.news.w==='new'?', at the end':''}</span>`:''}<span class="rt"><button class="lnk" data-a="answers" title="A">Answers</button></span></div>`; }
+/* the Hotline */
+const HEADS={quick:'Decide here',closer:'Need a closer look',went:'Went on without you',new:'Just came'};
+function row(d,id){ const i=d.it(id), s=d.s[id], at=id===d.cur, open=s.status==='open', ch=d.changing?.id===id, why=closer(d,i), a=s.ans, f=files(i);
+  const right=ch?'<span class="mut">you answered this</span>':open?standing(d,i):s.status==='gone'?`<span class="mut">${GONE[s.how](i)[0].replace(/\.$/,'')}</span>`:s.status==='held'?`${reads(d,id).startsWith('Nothing.')?'<span class="mut">nothing is sent</span>':`<span class="mut">goes in <span data-left="${id}">${s.left}</span> s</span>`}<button class="lnk" data-a="undo" data-id="${id}" title="⌘Z">Undo</button>`:s.status==='asked'?'<span class="mut">looks into it again</span>':s.status==='later'?`<span class="mut">comes back at ${clock(s.due)}</span><button class="lnk" data-a="now" data-id="${id}">Now</button>`:`<span class="mut">${s.time}</span>${d.fixed(i)?'':`<button class="lnk" data-a="change" data-id="${id}">Change</button>`}`;
+  const words=at&&(d.typing||d.words)||(open&&d.draft[id]?.words); const act=(a1,l,k)=>`<button class="lnk" data-a="${a1}" data-id="${id}" title="${k}">${l}</button>`;
+  const acts=ch?act('keepit','Leave it as it was','esc'):`${!why&&i.kind==='question'?act('you','You decide','D'):''}${i.kind==='permission'?'':act('explain',askBack(i).label,'P')}${i.kind==='choice'?'':act('later','Later','L')}${why?'':act('no',i.kind==='choice'?'Turn it round':'None of these','0')}${why?'':act('brief','Briefing','B')}`;
+  const mode=d.draft[id]?.mode==='no'; const line=open&&words?(at&&!why?`<span class="own in ${d.typing?'on':''}">${mode?'<span class="nay">No:</span>':''}<input data-f="words" value="${esc(d.words)}" placeholder="${mode?'Why not? ↵ sends it without a word':'In your own words, or “1, but …”'}" autocomplete="off" spellcheck="false"></span>`:`<span class="mine cut">You wrote: ${esc(d.draft[id].words)}</span>`):
+   a&&(a.k!=='opt'||a.words||why)?`<span class="mine cut">${ic('tick')}${esc(short(i,a))}</span>`:`<span class="mono cut">${esc(i.from)}</span>${open&&i.also[0]?`<span class="mut cut">${esc(i.also[0])}</span>`:''}${open?`<span class="acts">${acts}</span>`:''}`;
+  const list=why?`<div class="cl"><span class="why1">${ic(i.kind==='permission'?'term':i.needs?'pr':'alert')}${esc(why)}</span>${i.needs?pm(f.map(x=>count(x[1])).reduce((s,x)=>[s[0]+x[0],s[1]+x[1]],[0,0])):''}${i.cmd?`<span class="mono cut cmd1">${esc(i.cmd)}</span>`:i.rec!=null?`<span class="mut cut">recommends “${esc(i.opts[i.rec].t)}”</span>`:''}${open?`<button class="btn" data-a="brief" data-id="${id}" title="↵, or B">Briefing</button>`:''}</div>`:
+   `<div class="os">${i.opts.map((o,x)=>{ const did=i.kind==='choice'&&x===i.chosen, mine=a?a.k==='opt'&&a.i===x:ch&&d.changing.prev.ans.i===x, rec=i.kind==='choice'?did:x===i.rec; const cls=mine?'mine1':open&&rec&&!ch?'rec':''; return `<button class="o1 ${cls}" data-a="opt" data-id="${id}" data-i="${x}" title="${x+1}" ${open?'':'disabled'}><span class="no">${x+1}</span><span><b>${esc(o.t)}</b> <span class="mut">${esc(o.c||'')}</span>${rec&&i.why?` <span class="bc1">${i.kind==='choice'?'Its choice':'Recommended'}, because ${esc(i.why)}.</span>`:''}</span></button>`; }).join('')}${i.norec?`<div class="nor">It recommends nothing: “${esc(i.norec)}”</div>`:''}</div>`;
+  return `<div class="hr ${at?'at':''} ${open?'':'off'}" data-a="row" data-id="${id}"><div class="h1"><span class="qq">${esc(i.q)}</span><span class="st">${right}</span></div><div class="h2">${sign(d,i)}${line}</div>${i.body&&i.kind!=='permission'?`<p class="bd">${esc(i.body)}</p>`:''}${i.answered?`<p class="bd ex1">${esc(i.answered)}</p>`:''}${list}</div>`; }
+function hotline(d){ for(const id of d.open()) if(!d.shown.includes(id)){ d.shown.push(id); d.group[id]='new'; d.order=d.order.filter(o=>o!==id).concat(id); }
+  const ids=d.order.filter(id=>d.shown.includes(id)), n=d.open().length; let g='';
+  const body=!ids.length?end(d):`${d.note?`<p class="back hn">${esc(d.note)}</p>`:''}${ids.map(id=>{ const h=d.group[id]!==g?`<div class="hh">${HEADS[g=d.group[id]]||'Answered'} <span class="mut">${ids.filter(x=>d.group[x]===g).length}</span></div>`:''; return h+row(d,id); }).join('')}${d.cur?'':`<div class="foot">${ic('radio')}<div><b>${n?plural(n,'question','questions')+' came meanwhile':'Radio silence'}</b><p class="mut">${n?'It is in the list above.':'Nothing waits for you, Komrade.'}</p></div>${n?btn('on','Show '+(n===1?'it':'them'),'↵','hot'):btn('leave','Back to '+esc(wsName(d,d.home)),'↵, or esc','hot')}</div>`}`;
+  return `${side(d,{at:true})}<main class="place">${head(d)}<div class="room hot1" data-sc="hot">${body}</div></main>`; }
+function segs(d){ return `<div class="segs">${d.order.map(id=>{const s=d.s[id]; const c=s.status==='gone'?'gon':s.status==='open'?(d.changing?.id===id?'ok':d.bucket(id)==='decided'?'dec':'op'):s.status==='later'?'lat':s.status==='asked'||s.ans?.k==='explain'?'ask':'ok'; return `<button class="${c} ${id===d.cur?'at':''}" data-a="go" data-id="${id}" title="${esc(d.it(id).q)}"><i></i></button>`}).join('')}</div>`; }
+function summary(d){ const w=d.waits(), st=w.filter(x=>d.bucket(x)==='still').length, g=w.length-st, de=d.open().length-w.length; return [st?`${st} stand${st===1?'s':''} still`:'',g?`${g} goes on at 16:00`:'',de?`${de} went on without you`:''].filter(Boolean).join(' · ')||'Nothing waits'; }
+function briefing(d){ const i=d.cur&&d.it(d.cur), big=i&&d.big&&files(i).length&&d.s[d.cur].status==='open'; return `${d.list?side(d,{at:true}):''}<main class="place">${head(d)}${segs(d)}${big?large(d,i):`<div class="room" data-sc="room">${i?`<div class="desk"><article class="q1">${full(d,i)}</article>${facts(d,i)}</div>`:end(d)}</div>`}</main>`; }
+/* the list of HQ at the left */
+const PR={backup:'fix(backup): resume from the last committed',push:'docs: link to the guide of backups',stream:'feat(api): operations, errors and a live',counter:'feat(fetch): fail a fetch after N records',rows:'feat(store): the orders of every shop'};
+function side(d,o={}){ const n=d.waits().length;
+  const state=id=>{ const s=d.s[id]; if(s.status==='gone') return s.how==='ended'?['<span class="mut">ended</span>','rnd']:['<span class="works">works</span>','ring']; if((s.status==='open'&&d.changing?.id!==id)||s.status==='later'){ const b=d.bucket(id); if(b==='still') return d.it(id).kind==='permission'?['<span class="blocked">blocked</span>','bdot']:['<span class="waits">waits for you</span>','wait']; if(id==='counter') return ['<span class="done">done</span>','rnd']; } return ['<span class="works">works</span>','ring']; };
+  const card=id=>{ const i=d.items.find(x=>x.id===id); if(!i) return ''; const [t,g]=state(id); const asks=d.s[id].status==='open'&&d.bucket(id)!=='decided'; return `<div class="tile ${d.view==='work'&&d.at===id?'sel'+(d.keys==='list'?' keys':''):''}" data-a="tile" data-id="${id}"><span class="l l1"><span class="sg"><span class="${g}"></span></span><span class="name cut">${i.ws}</span></span>${PR[id]?`<span class="l"><span class="slot">${ic('pr')}</span><span class="cut">${i.ref} ${PR[id]}</span></span>`:''}<span class="l" ${asks?`data-a="ask" data-id="${id}" title="Its question"`:''}><span class="slot">${ic('term')}</span><span class="sname">claude</span><span class="says">${t}</span></span></div>`; };
+  const groups=[['P','platform','',['backup']],[null,'platform/','0.19',['counter','push']],['G','gadgets','',['stream','rows','search','port']],['W','widgets','',['export']]];
+  return `<aside class="side"><div class="top"><span class="lights"><i></i><i></i><i></i></span><b>All factories</b>${ic('chevd')}</div><div class="find">${ic('search')}<span class="cut">Search</span></div><div class="lens"><button class="${o.at?'':'on'}" data-a="lens" data-t="Workspaces">Workspaces</button><button data-a="lens" data-t="Inbox">Inbox <b>${n+1}</b></button>${o.before?'':`<button class="${o.at?'on':''} ${o.mark?'mark':''}" data-a="hot" title="G H">${NAMES.hot}${n?` <b>${n}</b>`:''}</button>`}<span class="far">${ic('plus')}</span></div><div class="scroll" data-sc="side">${groups.map(g=>{const c=g[3].map(card).join('');return c?`<div class="hd">${g[0]?`<span class="mk">${g[0]}</span>`:''}<span><span class="${g[2]?'mut':'bo'}">${g[1]}</span>${g[2]?`<span class="bo">${g[2]}</span>`:''}</span></div><div class="tiles">${c}</div>`:''}).join('')}</div></aside>`; }
+function session(d){ const i=d.items.find(x=>x.id===d.at), ended=d.s[d.at].status==='gone'&&d.s[d.at].how==='ended', done=d.s[d.at].ans?.k==='term'; const tail=i.tail.slice(0,done?1:99).join('\n'); return esc(tail+(ended?'\n\n(the session ended at '+d.s[d.at].time+')':done?'\n• Pushed docs/links\n':'')); }
+function work(d,o={}){ const i=d.items.find(x=>x.id===d.at), inn=d.keys==='session'&&!d.over; return `${side(d,o)}<main class="place"><div class="top tabs ${inn?'inn':''}"><span class="tab on">${ic(i.komrade?'hex':'spark')}${i.komrade?'yuri':'claude'}</span>${ic('plus')}</div><pre class="tty" data-a="tty" data-sc="tty">${session(d)}\n\n${i.kind==='permission'&&d.s[d.at].status==='open'?'':'&gt; '}${esc(d.tty[d.at]||'')}<span class="cursor ${inn?'full':''}"></span></pre></main>${o.nofiles?'':`<aside class="tree"><div class="top"><b>Files</b><span class="mut">Changed</span></div>${[['folder',0,'gizmos'],['folder',1,'src'],['file',2,'armed.rs'],['file',2,'fetch.rs'],['file',2,'lib.rs'],['file',1,'Cargo.toml'],['file',0,'README.md']].map(([k,n,t])=>`<div class="tr" style="padding-left:${18+n*16}px">${ic(k)}${t}</div>`).join('')}</aside>`}`; }
+function overlay(d){ if(!d.over) return ''; const i=d.cur&&d.it(d.cur); return `<div class="over" data-a="shut"><div class="pop pick" data-stop><div class="ph"><b>${NAMES.hot}</b><span class="mut">${i&&d.open().includes(d.cur)?`${d.open().indexOf(d.cur)+1} of ${d.open().length}`:''}</span><button class="ib" data-a="shut" title="esc">${ic('close')}</button></div><div class="pb" data-sc="pb">${i?full(d,i):end(d)}</div></div></div>`; }
+/* the palette */
+function entries(d){ const n=d.waits().length; const all=[['Hotline','G H',n?`${n} wait`:'nothing waits','radio',()=>d.enter('hot')],['Briefing','G B','the same, one by one','radio',()=>d.enter('brief')],['Inbox','G I','','run',()=>d.tell({text:'In HQ this shows Inbox.'})],...d.items.filter(i=>i.ws).map(i=>[i.ws,'',i.from.split('@')[1],'branch',()=>{ d.via='work'; if(d.view!=='work') d.leave(); d.at=i.id; d.visit=false; d.keys='session'; }])]; const w=d.find.toLowerCase().split(/\s+/); return all.filter(e=>w.every(x=>(e[0]+' '+e[2]).toLowerCase().includes(x))); }
+function panel(d){ if(!d.panel) return ''; const box=(ph,list)=>`<div class="over" data-a="close"><div class="pop sheet2" data-stop><div class="q">${ic('search')}<input data-f="find" value="${esc(d.find)}" placeholder="${ph}" autocomplete="off" spellcheck="false"></div><div class="list" data-sc="list">${list}</div></div></div>`;
+  if(d.panel==='answers') return box('Search what you answered',answers(d)); return box('Search everything',entries(d).map((e,x)=>`<button class="en ${x===d.pick?'at':''}" data-a="entry" data-i="${x}">${ic(e[3])}<span>${esc(e[0])}</span><span class="mut cut">${esc(e[2])}</span>${e[1]?`<kbd>${e[1]}</kbd>`:''}</button>`).join('')||'<p class="mut">Nothing with these words.</p>'); }
+
+/* The stage */
+const D=new Desk(); const win=$('#win'), out=$('#reads'); let SC={}, LAST='';
+const KEYS={
+ list:[['G H','the Hotline'],['G B','the Briefing'],['⌘K','the palette, also from a session'],['T','into the session'],['J K','next, previous workspace']],
+ session:[['type','into the session'],['⌘L','back to the list, then G H'],['⌘K','the palette'],['⌘Z','undo an answer that did not leave yet']],
+ prompt:[['1 2 3','answer the prompt'],['⌘L','back to the list, then G H'],['⌘K','the palette']],
+ hot:[['↵','what is recommended'],['1 2 3','that answer'],['J K','next, previous'],['0','none of these'],['D','you decide'],['P','explain, or ask back'],['M','my own words'],['L','later'],['B','this one in the Briefing'],['T','its session'],['A','answers'],['⌘Z','undo'],['esc','back to where you were']],
+ closer:[['↵','open it in the Briefing'],['P','explain, or ask again'],['L','later'],['J K','next, previous'],['T','its session'],['esc','back to where you were']],
+ brief:[['↵','what is recommended'],['1 2 3','that answer'],['0','none of these'],['D','you decide'],['P','explain, or ask back'],['M','my own words'],['L','later'],['J K','next, previous'],['Space','the code, larger'],['T','its session'],['B','the Hotline, at this one'],['A','answers'],['⌘Z','undo'],['\\','the list of workspaces'],['esc','back to where you were']],
+ big:[['↑ ↓ ← →','move the code'],['↵ 1 2 3','answer, as before'],['Space','smaller, or esc']],
+ choice:[['↵','leave it so'],['1 2 3','that answer instead'],['0','turn it round, and say how'],['P','explain'],['M','my own words'],['J K','next, previous'],['T','its session'],['esc','back to where you were']],
+ permission:[['T','to its terminal, and answer there'],['L','later'],['J K','next, previous'],['esc','back to where you were']],
+ changing:[['1 2 3','another answer'],['M','my own words'],['esc','leave it as it was']],
+ gone:[['↵','next question'],['T','its workspace'],['esc','back to where you were']],
+ end:[['↵','back to where you were, or the question that came'],['A','answers'],['⌘Z','undo']],
+ typing:[['↵','send it'],['1, but …','takes answer 1, with your words'],['esc','leave the field: the words stay']],
+ panel:[['type','to search'],['↑ ↓','choose'],['↵','go there, or change the answer'],['esc','close']]};
+const situation=()=>D.panel?'panel':D.typing?'typing':D.view==='work'&&!D.over?(D.keys==='list'?'list':D.at==='push'&&D.s.push.status==='open'?'prompt':'session'):!D.cur?'end':D.changing?'changing':D.s[D.cur].status==='gone'?'gone':D.over?'over':D.view==='hot'?(closer(D,D.it(D.cur))?'closer':D.it(D.cur).kind==='choice'?'choice':'hot'):D.it(D.cur).kind==='permission'?'permission':D.big&&files(D.it(D.cur)).length?'big':D.it(D.cur).kind==='choice'?'choice':'brief';
+function draw(){
+  const f=win.querySelector('input:focus'), sel=f?[f.dataset.f,f.selectionStart,f.selectionEnd]:null, had=win.contains(document.activeElement);
+  win.querySelectorAll('[data-sc]').forEach(e=>SC[e.dataset.key]=[e.scrollLeft,e.scrollTop]);
+  const big=D.big&&D.cur; win.innerHTML=`<div class="app">${({brief:briefing,hot:hotline,work})[D.view](D)}${overlay(D)}${panel(D)}${bar(D)}</div>`;
+  win.querySelectorAll('[data-sc]').forEach(e=>{ const k=['room','pb'].includes(e.dataset.sc)?e.dataset.sc+D.cur+D.s[D.cur]?.status:e.dataset.sc; e.dataset.key=k; const s=SC[k]; if(s){ e.scrollLeft=s[0]; e.scrollTop=s[1]; } else if('about' in e.dataset){ const l=e.querySelector('.here'); if(l) e.scrollTop+=l.getBoundingClientRect().top-e.getBoundingClientRect().top-64; } });
+  const want=D.panel?'find':D.typing?'words':null;
+  if(had){ const el=want&&win.querySelector(`[data-f=${want}]`); if(el){ el.focus({preventScroll:true}); if(sel&&sel[0]===want) el.setSelectionRange(sel[1],sel[2]); else el.setSelectionRange(el.value.length,el.value.length); } else win.focus({preventScroll:true}); }
+  win.querySelector('.sheet2 .at')?.scrollIntoView({block:'nearest'});
+  if(D.view==='hot'&&(LAST!==D.cur+D.view||D.typing)){ const p=win.querySelector('.hot1'), e=win.querySelector('.hr.at')||win.querySelector('.foot'); if(p&&e){ const a=e.getBoundingClientRect(), b=p.getBoundingClientRect(); if(a.top<b.top+36) p.scrollTop+=a.top-b.top-36; else if(a.bottom>b.bottom-10) p.scrollTop+=a.bottom-b.bottom+10; } } LAST=D.cur+D.view;
+  $('#keys').innerHTML=KEYS[situation()].map(([k,t])=>k==='↵'&&D.words&&['brief','hot','over','choice'].includes(situation())?[k,'go on with your words']:k==='↵'&&D.cur&&D.it(D.cur).rec==null&&['brief','hot'].includes(situation())?[k,'nothing: none is recommended']:[k,t]).map(([k,t])=>`<span><kbd>${esc(k)}</kbd>${t}</span>`).join(''); said();
+}
+function said(){ const id=D.read.find(id=>D.s[id].ans), k=out.querySelector('pre'), h=out.querySelector('span');
+  if(!id){ h.textContent='Answer something, and it is here word for word.'; k.textContent=''; return; }
+  const t=reads(D,id), s=D.s[id]; h.textContent=t.startsWith('Nothing.')?'':s.status==='held'?`Not sent yet: it leaves in ${s.left} s.`:'Sent.'; if(k.textContent!==t) k.textContent=t; }
+/* what the keys, the mouse and the palette run */
+function give(a){ if(Date.now()<D.guard||!D.cur) return; const i=D.it(D.cur); if(D.s[D.cur].status!=='open') return; if(D.view==='hot'&&closer(D,i)&&!['explain','later'].includes(a.k)){ D.tell({text:closer(D,i)+'. ↵ opens it in the Briefing.'}); return draw(); } if(!D.can(i,a.k)){ D.tell({text:i.kind==='permission'?'This prompt is answered in its terminal: T.':'This one cannot be left to the agent.'}); return draw(); } if(D.answer(D.cur,a)&&D.over) D.over=false; draw(); }
+function enter(){ if(Date.now()<D.guard) return; if(!D.cur){ if(D.open().length) D.next(); else if(D.over) D.over=false; else D.leave(); return draw(); } if(D.s[D.cur].status==='gone'){ D.next(); return draw(); }
+  const i=D.it(D.cur); if(D.view==='hot'&&closer(D,i)) return brief(D.cur); if(i.kind==='permission'){ D.tell({text:'↵ allows nothing. T goes to its terminal.'}); return draw(); } if(D.words) return write(D.mode); if(D.changing){ D.tell({text:'Press the number of the answer that you want now, or esc.'}); return draw(); }
+  if(!D.can(i,'rec')){ D.tell({text:i.oneway?'This cannot be turned round, so ↵ does not take it. Press 1.':i.opts.length?'It recommends nothing, so ↵ takes nothing. Press a number, or P.':'There is nothing to choose from. P asks again.'}); return draw(); } give({k:'opt',i:i.kind==='choice'?i.chosen:i.rec}); }
+function brief(id){ const from=D.view; D.homeKeys=from==='work'?D.keys:D.homeKeys; D.enter('brief',id); if(from==='hot') D.guard=Date.now()+1000; draw(); }
+function hot(){ if(D.view==='work') D.homeKeys=D.keys; D.enter('hot'); D.guard=0; draw(); }
+function write(mode){ if(!D.cur||D.s[D.cur].status!=='open') return; if(D.view==='hot'&&closer(D,D.it(D.cur))){ D.tell({text:closer(D,D.it(D.cur))+'. ↵ opens it in the Briefing.'}); return draw(); } if(D.it(D.cur).kind==='permission'){ D.tell({text:'This prompt is answered in its terminal: T.'}); return draw(); } D.big=false; D.typing=true; D.draft[D.cur]={words:D.words,mode}; draw(); const el=win.querySelector('[data-f=words]'); el&&(el.focus({preventScroll:true}),el.scrollIntoView({block:'nearest'})); }
+function sendWords(){ const i=D.it(D.cur), w=D.words.trim(), m=w.match(/^([1-8])(?:[\s,.:]+(.*))?$/); if(D.mode==='no') return give({k:'no',words:w}); if(!w) return; if(m&&i.opts[m[1]-1]) return give({k:'opt',i:m[1]-1,words:(m[2]||'').trim()}); give({k:'own',words:w}); }
+function term(){ const id=D.cur; if(D.over){ D.over=false; D.at=id; D.keys='session'; } else D.leave(id); draw(); }
+function leave(){ if(D.view!=='work') D.leave(); else D.over=false; draw(); }
+function esc1(){ if(D.panel){D.panel=null;D.find=''} else if(D.typing){ D.typing=false; if(!D.words) delete D.draft[D.cur]; } else if(D.big) D.big=false; else if(D.changing) D.keep(); else return leave(); draw(); }
+function open1(p){ D.panel=p; D.find=''; D.pick=0; draw(); win.querySelector('[data-f=find]')?.focus(); }
+function change(id){ if(D.view==='work'&&!D.over||D.view==='hot'&&(!D.shown.includes(id)||closer(D,D.it(id)))) D.enter('brief'); if(D.change(id)) D.find=''; draw(); }
+function chosen(){ if(D.panel==='palette'){ const e=entries(D)[D.pick]; if(!e) return; D.panel=null; D.over=false; D.find=''; e[4](); return draw(); } const id=said1(D,D.find)[D.pick], s=id&&D.s[id]; if(!s) return; if(s.status==='sent') return change(id); if(s.status==='held'){ D.undo(id); if(D.view==='work') D.panel=null; return draw(); } if(s.status==='later') now(id); }
+function now(id){ D.settle(); if(D.view==='work') D.enter('brief'); if(!D.shown.includes(id)){ D.shown.push(id); } D.s[id]={...D.s[id],status:'open',ans:null}; D.undoable=D.undoable.filter(u=>u.id!==id); D.cur=id; D.panel=null; D.say=null; draw(); }
+function tile(by){ const t=[...win.querySelectorAll('.tile')].map(x=>x.dataset.id), x=t.indexOf(D.at); D.at=t[Math.max(0,Math.min(t.length-1,x+by))]; D.visit=false; draw(); }
+/* the keys */
+win.addEventListener('keydown',e=>{
+  const k=e.key, cmd=e.metaKey||e.ctrlKey, f=e.target.dataset?.f, K=k.length===1?k.toLowerCase():k; if(['Meta','Shift','Alt','Control','Tab'].includes(k)) return;
+  const stop=()=>{e.preventDefault();e.stopPropagation()}; D.keysUsed++;
+  if(cmd){ if(K==='z'){ if(f&&(f==='words'?D.words:D.find)) return; stop(); D.undo(); return draw(); } if(K==='k'){ stop(); if(D.panel==='palette'){D.panel=null;return draw()} return open1('palette'); }
+    if(K==='l'&&D.view==='work'){ stop(); D.over=false; D.keys='list'; return draw(); }
+    return; }
+  if(k==='Escape'&&(D.view!=='work'||D.over||D.panel)){ stop(); return e.repeat?null:esc1(); }
+  if(D.panel){ if(k==='ArrowDown'||k==='ArrowUp'){ stop(); const n=D.panel==='palette'?entries(D).length:said1(D,D.find).length; D.pick=Math.max(0,Math.min(n-1,D.pick+(k==='ArrowDown'?1:-1))); return draw(); } if(k==='Enter'){ stop(); if(!e.repeat) chosen(); } return; }
+  if(f==='words'){ if(k==='Enter'){ stop(); if(!e.repeat) sendWords(); } return; }
+  if(D.view==='work'&&!D.over){ const at=D.at, i=D.it(at);
+    if(D.keys==='session'){ if(i.kind==='permission'&&D.s[at].status==='open'){ stop(); if(/^[123]$/.test(k)&&!e.repeat){ D.inTerminal(at); draw(); } return; } if(k.length===1){ stop(); D.tty[at]=(D.tty[at]||'')+k; draw(); } else if(k==='Backspace'){ stop(); D.tty[at]=(D.tty[at]||'').slice(0,-1); draw(); } else if(k==='Enter') stop(); return; }
+    if(K==='g'){ stop(); D.g=Date.now(); return; } if((K==='b'||K==='h')&&D.g&&Date.now()-D.g<1500){ stop(); D.g=0; return K==='h'?hot():brief(); } D.g=0;
+    if(K==='t'||k==='Enter'){ stop(); if(!e.repeat) D.keys='session'; return draw(); } if(K==='j'||k==='ArrowDown'){stop();return tile(1)} if(K==='k'||k==='ArrowUp'){stop();return tile(-1)} if(k===' ') stop(); return; }
+  /* the Briefing, and the card over a session */
+  if(D.big&&D.view==='brief'&&k.startsWith('Arrow')){ stop(); const c=win.querySelector('.code.all'); if(c) k==='ArrowDown'?c.scrollTop+=60:k==='ArrowUp'?c.scrollTop-=60:k==='ArrowRight'?c.scrollLeft+=80:c.scrollLeft-=80; return; }
+  if(K==='j'||k==='ArrowDown'){stop();D.move(1);return draw()} if(K==='k'||k==='ArrowUp'){stop();D.move(-1);return draw()}
+  if(e.repeat){ stop(); return; }
+  if(K==='g'&&!D.over){ stop(); D.g=Date.now(); return; } if((K==='b'||K==='h')&&!D.over){ stop(); const g=D.g&&Date.now()-D.g<1500, v=K==='h'?'hot':'brief'; D.g=0; if(g&&D.view===v) return leave(); if(K==='h'&&!g) return; if(D.view==='hot') return brief(D.cur); return hot(); } D.g=0;
+  if(K==='a'){stop();return open1('answers')} if(k==='\\'&&D.view==='brief'){stop();D.list=!D.list;return draw()} if(k==='Enter'){stop();return enter()}
+  const i=D.cur&&D.it(D.cur); if(!i) return; if(K==='t'){stop();return term()} if(D.s[D.cur].status!=='open') return;
+  if(k==='0'){stop();return write('no')} if(/^[1-8]$/.test(k)&&(i.opts[k-1]||i.kind==='permission')){stop();return give({k:i.kind==='permission'?'opt':'opt',i:k-1})}
+  if(D.changing&&'dpl'.includes(K)){stop();return}
+  if(K==='d'){stop();return give({k:'you'})} if(K==='p'){stop();return give({k:'explain'})} if(K==='l'&&i.kind!=='choice'){stop();return give({k:'later'})} if(K==='m'){stop();return write('own')}
+  if(k===' '){stop(); if(i.long) D.wide[i.id]=!D.wide[i.id]; else if(files(i).length&&D.view==='brief') D.big=!D.big; draw()}
+});
+win.addEventListener('input',e=>{ const f=e.target.dataset.f; if(f==='find'){ D.find=e.target.value; D.pick=0; } else if(f==='words'){ D.draft[D.cur]={mode:D.mode,words:e.target.value}; D.typing=true; } draw(); });
+win.addEventListener('focusin',e=>{ if(e.target.dataset?.f==='words'&&!D.typing){ D.typing=true; win.querySelector('.own')?.classList.add('on'); } });
+/* the mouse */
+win.addEventListener('mousedown',e=>{ if(e.target.closest('input,.code,pre')) return; e.preventDefault(); win.focus({preventScroll:true}); });
+win.addEventListener('click',e=>{ const b=e.target.closest('[data-a]'); if(!b||!win.contains(b)||b.disabled) return; const a=b.dataset.a, id=b.dataset.id; if((a==='close'||a==='shut')&&b.classList.contains('over')&&e.target!==b) return;
+  if(id&&D.view==='hot'&&['opt','you','explain','later','no'].includes(a)&&id!==D.cur){ if(D.s[id].status!=='open') return; D.go(id); }
+  ({opt:()=>give({k:'opt',i:+b.dataset.i}), hot, brief:()=>brief(id||D.cur), row:()=>{ if(D.s[id].status==='open'&&id!==D.cur){ D.go(id); draw(); } }, you:()=>give({k:'you'}), explain:()=>give({k:'explain'}), later:()=>give({k:'later'}), no:()=>write('no'), send:sendWords, on:enter, term, leave, shut:()=>{D.settle();D.over=false;draw()}, keepit:()=>{D.keep();draw()},
+   big:()=>{ if(D.over) D.tell({text:'In HQ this opens Changes, at this file.'}); else D.big=!D.big; draw(); }, wide:()=>{D.wide[id]=!D.wide[id];draw()}, undo:()=>{D.undo(id);draw()}, now:()=>now(id), change:()=>change(id), answers:()=>open1('answers'), close:()=>{D.panel=null;D.find='';draw()}, entry:()=>{D.pick=+b.dataset.i;chosen()},
+   go:()=>{ if(D.go(id)) draw(); else open1('answers'); }, ask:()=>brief(id),
+   tile:()=>{ D.via='work'; if(D.view!=='work') D.leave(); D.over=false; D.at=id; D.visit=false; D.keys='list'; draw(); }, tty:()=>{ if(D.keys!=='session'){ D.keys='session'; draw(); } win.focus({preventScroll:true}); },
+   lens:()=>{ D.via='work'; if(D.view!=='work'&&b.dataset.t==='Workspaces') D.leave(); else D.tell({text:`In HQ this shows ${b.dataset.t}.`}); draw(); }, changes:()=>{D.tell({text:'In HQ this opens Changes, at this file.'});draw()}, house:()=>{D.tell({text:'In HQ this opens the thread in the Walkie Talkie.'});draw()}})[a]?.(); });
+setInterval(()=>{ if(D.second()) draw(); else { win.querySelectorAll('[data-left]').forEach(e=>{const s=D.s[e.dataset.left]; if(s) e.textContent=Math.max(1,s.left)}); said(); } },1000);
+/* outside the window: each case, and what can happen at any time */
+const answer=(...l)=>l.forEach(([id,a])=>{ D.answer(id,a); D.s[id].left=0; D.s[id].status='sent'; }); const at=id=>{ D.enter('brief',id); D.say=null; }, on=id=>{ D.enter('hot',id); if(id) D.cur=id; D.say=null; };
+const half={mode:'own',words:'1, but keep the numbers of each shop '};
+const CASES={
+ Hotline:[
+ ['In and out','You are in <code>fail-fetch</code>. Press <kbd>G</kbd> <kbd>H</kbd>, or click <b>Hotline</b>. <kbd>esc</kbd> brings you back.',()=>{}],
+ ['Decide on the row','<kbd>↵</kbd> takes what is recommended, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> another answer. The row stays where it is, with Undo, and the next one is selected.',()=>on()],
+ ['A closer look','These are not decided on the list, and the row says why. <kbd>↵</kbd> opens this one in the Briefing. <kbd>B</kbd> brings you back to its row.',()=>on('rows')],
+ ['One state','You answered one in the Briefing. It is answered here too, and Undo works in both.',()=>{ at('export'); D.answer('export',{k:'opt',i:1}); D.enter('hot'); D.shown=[...D.order]; }],
+ ['A new one comes','It joins at the end, and no row moves. The next time you come in, it stands in its group.',()=>{ on('stream'); D.arrives(); }],
+ ['An agent ended','Its row stays until you leave, with its answers off. <kbd>↵</kbd> goes on.',()=>{ on('backup'); D.ends('backup'); D.guard=0; }],
+ ['Change an answer','It had left. Press another number, and it is sent after the first. <kbd>esc</kbd> leaves it as it was.',()=>{ on('backup'); answer(['backup',{k:'opt',i:0}]); D.min+=12; D.say=null; D.change('backup'); }],
+ ['The end','<kbd>↵</kbd> goes back to your work. Press “A new question comes”: it waits behind <kbd>↵</kbd>.',()=>{ on(); const s=[...D.shown]; D.silence(); D.shown=s; }]],
+ Briefing:[
+ ['In and out','<kbd>G</kbd> <kbd>B</kbd> from the workspaces, <kbd>B</kbd> from the Hotline. The list of workspaces steps aside. <kbd>esc</kbd> goes back to where you came from.',()=>at()],
+ ['A long diff','You see the lines the question is about. <kbd>Space</kbd> gives the code the whole window, and the arrows move it. The answers stay in sight.',()=>at('rows')],
+ ['No recommendation','It says why. <kbd>↵</kbd> takes nothing here. <kbd>P</kbd> asks what it recommends, and it comes back a few seconds later.',()=>at('export')],
+ ['A new one comes','It joins at the end, and nothing moves under your keys. The top line says so for a moment.',()=>{ at('rows'); D.arrives(); }],
+ ['Its agent ended','The question stays until you go on, so your key never lands on the next one. Its answers are off.',()=>{ at('rows'); D.ends('rows'); D.guard=0; }],
+ ['Its agent went on','It found the answer itself. The answers keep their numbers: <kbd>↵</kbd> leaves it so, another one turns it round.',()=>{ at('rows'); D.goesOn('rows'); D.guard=0; }],
+ ['Called away','You had typed half an answer, and left. 24 minutes went by, one question came, one agent ended. Press <kbd>G</kbd> <kbd>B</kbd>, or <kbd>G</kbd> <kbd>H</kbd>.',()=>{ at('backup'); answer(['backup',{k:'opt',i:0}],['release',{k:'opt',i:1}]); D.cur='rows'; D.draft.rows={...half}; D.leave(); D.arrives(); D.ends('export'); D.guard=0; D.pass(24); D.news=null; }],
+ ['Change an answer','It had left. The new one is sent after it, and says that it takes its place. <kbd>esc</kbd> leaves it as it was, and you are where you were.',()=>{ at('backup'); answer(['backup',{k:'opt',i:0}],['release',{k:'opt',i:1}]); D.cur='rows'; D.pass(12); D.say=null; D.change('backup'); }],
+ ['The end','What you said, each with Undo or Change. <kbd>↵</kbd> goes back to your work.',()=>{ at(); D.silence(); }]]};
+$('#cases').innerHTML=Object.entries(CASES).map(([n,l])=>`<div><b>${n}</b>${l.map((c,x)=>`<button data-n="${n}" data-x="${x}">${c[0]}</button>`).join('')}</div>`).join('');
+function show(n,x,focus=true){ D.reset(); SC={}; LAST=''; win.innerHTML=''; CASES[n][x][2](); D.read=[]; $('#tell').innerHTML=CASES[n][x][1]; document.querySelectorAll('#cases button').forEach(b=>b.classList.toggle('on',b.dataset.n===n&&+b.dataset.x===x)); if(focus) win.focus({preventScroll:true}); draw(); }
+$('#cases').addEventListener('click',e=>{const b=e.target.closest('button'); if(b) show(b.dataset.n,+b.dataset.x)});
+const no=t=>{ D.tell({text:t}); };
+$('#do').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; const here=D.view!=='work'?D.cur:null;
+  ({new:()=>D.arrives()||no('It is here already.'),ends:()=>D.ends(here)||no('First open a question that waits.'),on:()=>D.goesOn(here)||no('First open a question that waits.'),hour:()=>D.pass(60)})[b.dataset.d](); win.focus({preventScroll:true}); draw();});
+const live=()=>{ $('#live').innerHTML=win.contains(document.activeElement)?'<span class="kd on"></span>The window has your keys':'<span class="kd"></span>Click the window to give it your keys'; };
+win.addEventListener('focusin',live); win.addEventListener('focusout',()=>setTimeout(live,0));
+show('Hotline',0,false); live();
+</script></body></html>

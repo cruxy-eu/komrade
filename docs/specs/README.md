@@ -24,6 +24,7 @@ The conventions for code are in [`AGENTS.md`](../../AGENTS.md).
 | [`open-questions.md`](open-questions.md) | What is still open, each with a recommendation, and what was settled. |
 | [`architecture/diagram.html`](architecture/diagram.html) | The target on one page: the model, where state lives, the components, six interactions, the crates and the build order. Open it in a browser. |
 | [`hq-main-screen.html`](hq-main-screen.html) | The design of HQ's main screen, to click through. Open it in a browser. |
+| [`hotline-and-briefing.html`](hotline-and-briefing.html) | The design of the two screens on which I answer what waits for me, to click through. Open it in a browser. |
 
 ## The idea in one paragraph
 
