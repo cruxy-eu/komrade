@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use chrono::TimeDelta;
 use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, Delivery, Extent, FeedError, FeedNews, ForgeHost, ForgeItem, FoundTitles, ItemText,
-    MergedBranch, MergedPullRequest, MergesFound, PullRequestFeed, PullRequestId,
-    PullRequestSummary, TitleWords, Unmerged,
+    AskOutcome, AskedBecause, ChangeId, Delivery, Extent, FeedError, FeedNews, ForgeAsked,
+    ForgeHost, ForgeItem, ForgeQuestion, FoundTitles, ItemText, MergedBranch, MergedPullRequest,
+    MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, TitleWords, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -22,6 +23,7 @@ use crate::queue::Queue;
 /// and when the list changes while it works, as a forge that tells.
 /// After each delivery it says what was [merged](Self::merge) from the branches that review looks for merges of.
 /// A [silent](Self::silent) feed delivers nothing, as a forge that never answers.
+/// It says each question that was answered, or refused to the one who waits, which took no time and has no known cost.
 ///
 /// A clone is the same feed, so a test keeps one while review uses another.
 #[derive(Clone)]
@@ -121,7 +123,7 @@ impl MemoryFeed {
         let mut forge = self.forge();
         forge.pull_requests = pull_requests.into_iter().collect();
         if forge.working {
-            self.deliver(&forge);
+            self.deliver(&forge, None);
         }
     }
 
@@ -207,14 +209,19 @@ impl MemoryFeed {
         self.forge().rounds
     }
 
-    fn asked(&self, forge: &mut Forge) {
+    fn asked(&self, forge: &mut Forge, because: AskedBecause) {
         forge.rounds += 1;
-        self.deliver(forge);
+        self.deliver(forge, Some(because));
     }
 
-    fn deliver(&self, forge: &Forge) {
+    /// Delivers the whole list, and what was merged. `because` is why the forge was asked, and `None` when it tells by
+    /// itself.
+    fn deliver(&self, forge: &Forge, because: Option<AskedBecause>) {
         if forge.silent {
             return;
+        }
+        if let Some(because) = because {
+            self.say_question(ForgeQuestion::PullRequests, because, ANSWERED);
         }
         self.shared
             .delivered
@@ -222,12 +229,23 @@ impl MemoryFeed {
                 host: self.shared.host.clone(),
                 pull_requests: forge.pull_requests.clone(),
             })));
-        self.say_what_was_merged(forge, &forge.looked_for);
+        self.say_what_was_merged(forge, &forge.looked_for, because);
     }
 
-    fn say_what_was_merged(&self, forge: &Forge, branches: &BTreeSet<ChangeId>) {
+    fn say_what_was_merged(
+        &self,
+        forge: &Forge,
+        branches: &BTreeSet<ChangeId>,
+        because: Option<AskedBecause>,
+    ) {
         if forge.silent || branches.is_empty() {
             return;
+        }
+        if let Some(because) = because {
+            let question = ForgeQuestion::Merges {
+                branches: branches.len(),
+            };
+            self.say_question(question, because, ANSWERED);
         }
         let branches = branches
             .iter()
@@ -239,6 +257,27 @@ impl MemoryFeed {
         })));
     }
 
+    fn say_question(&self, question: ForgeQuestion, because: AskedBecause, outcome: AskOutcome) {
+        self.shared.delivered.push(Ok(FeedNews::Asked(ForgeAsked {
+            host: self.shared.host.clone(),
+            question,
+            because,
+            took: TimeDelta::zero(),
+            outcome,
+        })));
+    }
+
+    /// Whether the forge answers `question` for the one who waits, which it says either way.
+    fn answers_to(&self, forge: &Forge, question: ForgeQuestion) -> exn::Result<(), FeedError> {
+        let (outcome, answers) = if forge.silent {
+            (AskOutcome::Unreachable, Err(Exn::new(is_silent())))
+        } else {
+            (ANSWERED, Ok(()))
+        };
+        self.say_question(question, AskedBecause::SomebodyWaits, outcome);
+        answers
+    }
+
     fn forge(&self) -> MutexGuard<'_, Forge> {
         self.shared
             .forge
@@ -246,6 +285,9 @@ impl MemoryFeed {
             .unwrap_or_else(PoisonError::into_inner)
     }
 }
+
+/// A forge in memory names no cost.
+const ANSWERED: AskOutcome = AskOutcome::Answered { points: None };
 
 fn is_silent() -> FeedError {
     FeedError::Unreachable {
@@ -257,7 +299,7 @@ impl PullRequestFeed for MemoryFeed {
     async fn work(&self) {
         let mut forge = self.forge();
         if !std::mem::replace(&mut forge.working, true) {
-            self.asked(&mut forge);
+            self.asked(&mut forge, AskedBecause::BeganToWork);
         }
     }
 
@@ -271,7 +313,7 @@ impl PullRequestFeed for MemoryFeed {
         let joined = !looked_at.is_subset(&forge.looked_at);
         forge.looked_at = looked_at;
         if joined {
-            self.asked(&mut forge);
+            self.asked(&mut forge, AskedBecause::PullRequestOpened);
         }
     }
 
@@ -281,7 +323,7 @@ impl PullRequestFeed for MemoryFeed {
         let joined = branches.difference(&forge.looked_for).cloned().collect();
         forge.looked_for = branches;
         if forge.working {
-            self.say_what_was_merged(&forge, &joined);
+            self.say_what_was_merged(&forge, &joined, Some(AskedBecause::BranchesJoined));
         }
     }
 
@@ -292,9 +334,10 @@ impl PullRequestFeed for MemoryFeed {
         self.forge().asked_after.extend(branches.iter().cloned());
         self.answers().await;
         let forge = self.forge();
-        if forge.silent {
-            return Err(Exn::new(is_silent()));
-        }
+        let question = ForgeQuestion::Merges {
+            branches: branches.len(),
+        };
+        self.answers_to(&forge, question)?;
         Ok(branches
             .iter()
             .map(|change| forge.merged_from(change))
@@ -309,9 +352,11 @@ impl PullRequestFeed for MemoryFeed {
         self.forge().looked_up.push(number);
         self.answers().await;
         let forge = self.forge();
-        if forge.silent {
-            return Err(Exn::new(is_silent()));
-        }
+        let question = ForgeQuestion::Number {
+            number,
+            repositories: repositories.len(),
+        };
+        self.answers_to(&forge, question)?;
         let in_each = repositories.into_iter().map(|repository| {
             let mut items = forge.items.iter();
             let item = items.find(|it| it.number == number && it.repository == repository);
@@ -329,9 +374,10 @@ impl PullRequestFeed for MemoryFeed {
         self.forge().searched.push(words.clone());
         self.answers().await;
         let forge = self.forge();
-        if forge.silent {
-            return Err(Exn::new(is_silent()));
-        }
+        let question = ForgeQuestion::Titles {
+            repositories: repositories.len(),
+        };
+        self.answers_to(&forge, question)?;
         let is_meant =
             |it: &&ForgeItem| repositories.contains(&it.repository) && words.are_in(&it.title);
         Ok(FoundTitles {
@@ -347,14 +393,16 @@ impl PullRequestFeed for MemoryFeed {
     ) -> exn::Result<Option<ItemText>, FeedError> {
         self.answers().await;
         let forge = self.forge();
-        if forge.silent {
-            return Err(Exn::new(is_silent()));
-        }
+        let question = ForgeQuestion::Text {
+            number,
+            repository: repository.clone(),
+        };
+        self.answers_to(&forge, question)?;
         Ok(forge.texts.get(&(repository, number)).cloned())
     }
 
     async fn ask_now(&self) {
-        self.asked(&mut self.forge());
+        self.asked(&mut self.forge(), AskedBecause::ToldToAsk);
     }
 
     async fn next(&self) -> exn::Result<FeedNews, FeedError> {
@@ -405,6 +453,65 @@ mod tests {
         })
     }
 
+    /// What the feed brings next, after the questions that it says it was asked.
+    async fn brought(feed: &MemoryFeed) -> Result<FeedNews, FeedError> {
+        loop {
+            match feed.next().await {
+                Ok(FeedNews::Asked(_)) => {}
+                Ok(news) => return Ok(news),
+                Err(error) => return Err((*error).clone()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_feed_says_what_it_was_asked_before_what_it_brings_and_nothing_of_what_it_tells_by_itself()
+     {
+        let feed = MemoryFeed::new(host(), []);
+        let change = ChangeId {
+            repository: WIDGETS.parse().unwrap(),
+            branch: BranchName::new("feature/1").unwrap(),
+        };
+        let asked = |question, because| {
+            FeedNews::Asked(ForgeAsked {
+                host: host(),
+                question,
+                because,
+                took: TimeDelta::zero(),
+                outcome: ANSWERED,
+            })
+        };
+        let of_one_branch = || ForgeQuestion::Merges { branches: 1 };
+
+        feed.work().await;
+        feed.look_for_merges(vec![change.clone()]).await;
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            said.push(feed.next().await.unwrap());
+        }
+        assert_eq!(
+            said[0],
+            asked(ForgeQuestion::PullRequests, AskedBecause::BeganToWork)
+        );
+        assert_eq!(said[1], delivery(Vec::new()));
+        assert_eq!(
+            said[2],
+            asked(of_one_branch(), AskedBecause::BranchesJoined)
+        );
+        assert!(matches!(said[3], FeedNews::Merges(_)), "{said:?}");
+
+        feed.set([pull_request(1)]);
+        let told = [feed.next().await.unwrap(), feed.next().await.unwrap()];
+        assert_eq!(told[0], delivery(vec![pull_request(1)]));
+        assert!(matches!(told[1], FeedNews::Merges(_)), "{told:?}");
+
+        feed.merged_from(vec![change]).await.unwrap();
+        assert_eq!(
+            feed.next().await.unwrap(),
+            asked(of_one_branch(), AskedBecause::SomebodyWaits)
+        );
+    }
+
     #[tokio::test]
     async fn a_resting_feed_delivers_its_forge_once_it_works_and_each_new_list_after() {
         let feed = MemoryFeed::new(host(), [pull_request(1)]);
@@ -414,22 +521,31 @@ mod tests {
         feed.work().await;
         feed.set([pull_request(3)]);
 
-        assert_eq!(feed.next().await.unwrap(), delivery(vec![pull_request(2)]));
-        assert_eq!(feed.next().await.unwrap(), delivery(vec![pull_request(3)]));
+        assert_eq!(
+            brought(&feed).await.unwrap(),
+            delivery(vec![pull_request(2)])
+        );
+        assert_eq!(
+            brought(&feed).await.unwrap(),
+            delivery(vec![pull_request(3)])
+        );
     }
 
     #[tokio::test]
     async fn a_feed_that_rests_delivers_only_when_it_is_asked_now() {
         let feed = MemoryFeed::new(host(), []);
         feed.work().await;
-        feed.next().await.unwrap();
+        brought(&feed).await.unwrap();
 
         feed.rest().await;
         feed.set([pull_request(1)]);
         feed.set([pull_request(2)]);
         feed.ask_now().await;
 
-        assert_eq!(feed.next().await.unwrap(), delivery(vec![pull_request(2)]));
+        assert_eq!(
+            brought(&feed).await.unwrap(),
+            delivery(vec![pull_request(2)])
+        );
     }
 
     #[tokio::test]
@@ -447,11 +563,11 @@ mod tests {
         let whole = delivery(vec![pull_request(1), pull_request(2)]);
         // One delivery for each pull request that joined, and the last one for being asked.
         for _ in 0..3 {
-            assert_eq!(feed.next().await.unwrap(), whole);
+            assert_eq!(brought(&feed).await.unwrap(), whole);
         }
         assert_eq!(feed.looked_at(), [second]);
         feed.fail(FeedError::NotSignedIn);
-        assert_eq!(*feed.next().await.unwrap_err(), FeedError::NotSignedIn);
+        assert_eq!(brought(&feed).await.unwrap_err(), FeedError::NotSignedIn);
     }
 
     #[tokio::test]
@@ -463,6 +579,6 @@ mod tests {
 
         feed.fail(unreachable.clone());
 
-        assert_eq!(*feed.next().await.unwrap_err(), unreachable);
+        assert_eq!(brought(&feed).await.unwrap_err(), unreachable);
     }
 }

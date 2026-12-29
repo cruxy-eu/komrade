@@ -6,10 +6,10 @@ mod common;
 use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::Repository;
 use komrade_review::{
-    Answer, BranchName, BranchesStated, ChangeHead, Checks, CommitId, FeedError, ForgeHost, Input,
-    KnownPullRequests, KnownSince, Looked, Output, PullRequestNews, PullRequestNumber,
-    PullRequestSummary, RefreshError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    SourceStatus, StatedBranch,
+    Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, Checks, CommitId,
+    FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input, KnownPullRequests, KnownSince, Looked,
+    Output, Points, PullRequestNews, PullRequestNumber, PullRequestSummary, RefreshError, Request,
+    RequestId, Review, ReviewConfig, ReviewEvent, SourceStatus, StatedBranch,
 };
 
 /// The events among what review returned, in their order.
@@ -819,4 +819,35 @@ fn a_head_that_a_change_has_for_the_first_time_moved_from_none() {
 
     assert_eq!(moved_from(HEAD, 2), None);
     assert_eq!(moved_from(NEXT_HEAD, 3), CommitId::new(HEAD).ok());
+}
+
+#[test]
+fn a_question_to_a_forge_is_handed_on_as_it_was_said_and_nothing_follows_from_it() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let deliver = || {
+        let one = scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH);
+        Input::Delivered(scene.delivery(vec![one]))
+    };
+    review.handle(Input::FollowersChanged { followers: 1 }, scene.at(0));
+    review.handle(deliver(), scene.at(0));
+    let asked = ForgeAsked {
+        host: Scene::host(),
+        question: ForgeQuestion::PullRequests,
+        because: AskedBecause::ToldToAsk,
+        took: chrono::TimeDelta::milliseconds(412),
+        outcome: AskOutcome::Answered {
+            points: Some(Points {
+                cost: 1,
+                remaining: 4943,
+                limit: 5000,
+                resets_at: scene.at(60),
+            }),
+        },
+    };
+
+    let outputs = review.handle(Input::ForgeAsked(asked.clone()), scene.at(1));
+
+    assert_eq!(outputs, [Output::Emit(ReviewEvent::ForgeAsked(asked))]);
 }

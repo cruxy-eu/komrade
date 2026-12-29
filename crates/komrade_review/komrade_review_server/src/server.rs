@@ -1315,7 +1315,7 @@ async fn follow_rows<C: ReviewContext>(
     }
 }
 
-/// Hands review every delivery of the forge of `host`, and every failure, until review is gone.
+/// Hands review every delivery of the forge of `host`, every failure, and what it was asked, until review is gone.
 async fn follow_forge<C: ReviewContext>(
     context: Arc<C>,
     host: ForgeHost,
@@ -1329,6 +1329,7 @@ async fn follow_forge<C: ReviewContext>(
         let input = match forge.source.next().await {
             Ok(FeedNews::PullRequests(delivery)) => Input::Delivered(delivery),
             Ok(FeedNews::Merges(found)) => Input::MergesFound(found),
+            Ok(FeedNews::Asked(asked)) => Input::ForgeAsked(asked),
             Err(error) => {
                 tracing::warn!(%host, error = ?error, "a forge could not be asked");
                 Input::FeedFailed {

@@ -115,6 +115,8 @@ impl InboxProjection {
             | ReviewEvent::UnmergedChanged { .. } => {
                 self.stale = true;
             }
+            // The inbox says how current a forge is, and not what it was asked.
+            ReviewEvent::ForgeAsked(_) => {}
         }
     }
 

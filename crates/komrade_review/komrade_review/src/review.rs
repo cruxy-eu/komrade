@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use komrade_kernel::{ItemNumber, Repository};
 
+use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::changes::{Known, KnownChanges};
 use crate::checkout::{BranchesStated, Looked, StatedBranches};
@@ -105,6 +106,8 @@ pub enum Input {
     Delivered(Delivery),
     /// A feed brought what was merged from branches that review looks for merges of.
     MergesFound(MergesFound),
+    /// A feed asked its forge something. Review holds nothing of it, and hands it on.
+    ForgeAsked(ForgeAsked),
     /// The feed of the forge of `host` could not ask it.
     FeedFailed { host: ForgeHost, error: FeedError },
     /// For how many the feeds work now: those who follow the live stream of review, and the edge itself while it keeps
@@ -612,6 +615,9 @@ impl Review {
                 };
                 let answer = Answer::ItemTextRead(read);
                 outputs.push(Output::Answer { id, answer });
+            }
+            Input::ForgeAsked(asked) => {
+                return vec![Output::Emit(ReviewEvent::ForgeAsked(asked))];
             }
             Input::FeedFailed { host, error } => {
                 self.told_by(&host, &mut outputs, |known| known.failed(error, now));

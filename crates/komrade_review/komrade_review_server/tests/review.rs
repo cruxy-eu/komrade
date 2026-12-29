@@ -11,10 +11,11 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
-    AskForge, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
-    Extent, FeedError, FetchSource, FileAtHead, ForgeHost, ForgeItem, ForgeSwitch, IssueState,
-    ItemKind, KnownSince, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest,
-    PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timestamp, TitleWords,
+    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId,
+    CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeHost,
+    ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind, KnownSince, Looked, LookedUp,
+    MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent,
+    SourceId, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -552,6 +553,18 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                 changed_at: Some(at(0)),
             }],
         }]
+    );
+    let asked = served.events.next().await;
+    assert!(
+        matches!(
+            &asked,
+            Some(ReviewEvent::ForgeAsked(ForgeAsked {
+                question: ForgeQuestion::PullRequests,
+                because: AskedBecause::BeganToWork,
+                ..
+            }))
+        ),
+        "the question comes before what it brought: {asked:?}"
     );
     assert_eq!(
         served.events.next().await,

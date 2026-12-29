@@ -477,6 +477,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::BaseChanged { .. }
             | ReviewEvent::ChangeLeft { .. }
             | ReviewEvent::ForgeStatusChanged { .. }
+            | ReviewEvent::ForgeAsked(_)
             | ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. },
