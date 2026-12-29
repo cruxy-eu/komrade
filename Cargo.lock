@@ -6615,6 +6615,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_hq_questions"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui-pre",
+ "komrade_control_api",
+ "komrade_hq_shell",
+ "komrade_hq_theme",
+ "komrade_kernel",
+ "komrade_sessions_api",
+]
+
+[[package]]
 name = "komrade_hq_replies"
 version = "0.1.0"
 dependencies = [

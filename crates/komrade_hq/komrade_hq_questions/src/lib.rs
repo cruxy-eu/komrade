@@ -1,0 +1,36 @@
+//! What agents ask me, as a feature of komrade HQ: the questions that are open, those that are decided, and the one that
+//! I am at.
+//!
+//! `docs/specs/domains/hq.md` describes it, as Questions and the Briefing. [`QuestionsState`] is handed what is open and
+//! what is decided, in types of its own, and puts it in its order. The view is the module `ui`, behind the feature `ui`.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`QuestionsState`] | The state: [`QuestionsState::handle`] takes a [`QuestionsInput`] and returns [`QuestionsEvent`]s. |
+//! | [`QuestionsView`], [`RowView`], [`RowIs`] | What the screen shows, as plain values in their order. |
+//! | [`Filter`], [`Kept`] | Whether it shows what is open or what is decided, and whether anybody keeps the second. |
+//! | [`Shown`], [`QuestionsCommand`], [`COMMANDS`] | Where the screen is, what I do there, and its names and keys. |
+//! | [`OpenQuestion`], [`DecidedQuestion`] | A question with how it stands, or with how it ended. |
+//! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
+//! | [`words`] | What the screen says, in words. |
+//! | [`fixtures`] | Questions to show without a daemon. |
+
+mod commands;
+pub mod fixtures;
+mod open;
+mod question;
+mod state;
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub mod ui;
+pub mod words;
+
+pub use commands::COMMANDS;
+pub use question::{
+    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, Given, How, ItemId,
+    Kind, OpenQuestion, Part, Pick, Question, QuestionId, QuestionText, Reference, Sent, Standing,
+    TicketName, Undoing,
+};
+pub use state::{
+    Filter, Kept, NotKnown, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
+    QuestionsView, RowIs, RowView, SessionsMessage, Shown,
+};
