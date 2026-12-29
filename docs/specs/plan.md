@@ -1236,8 +1236,8 @@ Delivers:
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
-What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
-Not there: an anchor, a draft, a line that is marked, and the right button on the code.
+What is there to build on: the patches and the anchors of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
+Not there: a draft, a line that is marked, and the right button on the code.
 
 It is built as these pull requests, in this order, and each leaves komrade working.
 What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
@@ -1245,6 +1245,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one in the file at another head, or at its base for old lines.
    The patch only says which side is which.
    Plain functions over text.
+   This is built.
 2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, `restore-comment`, and the text for the agent.
    It asks `Clones` for the files that have threads, at each new head and its base, and decides nothing about a file until it is read.
    A stamp that the mail refused and whose place got another one goes, and its words go to that one when it has none.
