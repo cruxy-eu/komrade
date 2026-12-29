@@ -169,7 +169,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | A place has one stamp at most that was not sent, and my words stay when another one takes its place. | [Stamps](domains/reviewing.md#stamps) |
 | One word on Rename is the name I want. | [Stamps](domains/reviewing.md#stamps) |
 | Delete reads Put back when every line it is on was taken out. On old and new lines at once it is about those that are there now. | [Stamps](domains/reviewing.md#stamps) |
-| Delete resolves itself once nothing stands in its place, Put back once its lines are back, and Keep with what it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
+| Delete resolves itself once nothing stands in its place, Put back once its lines are back, and Keep with what it was sent with. Every other stamp waits for its agent, or for me. | [Stamps](domains/reviewing.md#stamps) |
 | A stamp on a name goes along to the new name. When its place is not clear, it is outdated and goes to no other word. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
 | `⇧T` sends what was not sent in the whole workspace, as one question to it for each change, and code is shown short in it. | [Sending stamps](domains/reviewing.md#sending-stamps) |
 | Keep by itself is not sent. | [Sending stamps](domains/reviewing.md#sending-stamps) |
@@ -183,33 +183,13 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
-
-#### How an agent answers a stamp
-
-Tom decided that stamps are answered one by one, and not how.
-One message holds many stamps, and each wants an answer of its own under its code.
-Reading that out of one text goes wrong as soon as an agent words it another way.
-
-**Recommendation: a command for agents that answers one stamp by its number**: done, not done and why, or a text.
-It is the operation `reply` with a result, asked by the session that got the stamps.
-The question of the Walkie Talkie closes once every comment that asks for something has its answer, by the event [`CommentsAnswered`](architecture/events.md#the-events-of-review).
-Until this is answered an agent answers by number in one text, which closes the question, and the stamps stay Sent.
-
-It makes agents write into the [review log](domains/reviewing.md#review-log), which is one root that is saved whole.
-One answer for each stamp is few enough for that.
-A thread becomes a root of its own when agents start to talk in them.
+| "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply, which closes the question. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
+| An agent resolves with `komrade stamp resolve`, by the number of the stamp in its review log, and only what was sent, on a change of its own workspace. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
 
 #### A key for the ring
 
 The right button opens [the ring](domains/hq.md#the-ring) for now, and Tom thinks about a key for it.
 Until then a line without a selection needs the mouse.
-
-#### Which language I speak
-
-The dictation of macOS hears one language at a time, and has Dutch and English.
-
-**Recommendation: a setting, with English until I choose another.**
-A switch in the box where my words appear comes when I speak both on one day.
 
 #### What is assumed of projects
 
@@ -487,7 +467,9 @@ These are about stamps, and what Tom did not decide of them is [assumed](#what-i
 
 | Decision | Reason | Spec |
 |---|---|---|
-| A stamp is a comment of my draft. Stamps are gathered, sent together with `⇧T`, and answered one by one. | Tom, when he was told so: "perfect". | [Stamps](domains/reviewing.md#stamps) |
+| A stamp is a comment of my draft. Stamps are gathered, and sent together with `⇧T`. | Tom, when he was told so: "perfect". | [Stamps](domains/reviewing.md#stamps) |
+| An agent does what a stamp asks and marks it resolved. No stamp has an answer of its own. | Tom: "they just need to fix it and I will see the code updated". | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
+| Dictation hears English. | Tom speaks English to agents. | [Voice](domains/hq.md#voice) |
 | `D` is Delete, `M` Move, `B` Bad, `T` Test, `U` Undo and `V` Voice. | Tom named them: a key says what it does. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | Test asks whether this is tested, and for tests when they are needed. Prove it stays next to it. | Tom: "Is this tested? Write tests for it if needed", and "prove it is nice too". | [Stamps](domains/reviewing.md#stamps) |
 | With something selected a stamp is on the selection, and otherwise on the line I click. | Tom: "stamping a line is just when you click a line. if you selected something then you annotate a selection". | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |

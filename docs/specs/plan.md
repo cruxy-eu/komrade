@@ -1224,12 +1224,10 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    Redo of a new stamp sends `restore-comment`, so it keeps its number.
 6. **The list and `⇧T`**: the button with the number, the list, sending, resolving, and the number in the tree.
    From here on stamps can be used, on a line and on selected code.
-   The agent [answers by number in one text](domains/reviewing.md#answers-to-stamps), and a stamp stays Sent until it is resolved.
+   Until 8 the text asks for no command: the agent does the stamps and replies once, and I resolve them.
    What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
-8. **An answer for each stamp**: `reply` with a result, `CommentsAnswered` with its route, what the skill says of it, and the answer under the code.
-   The log gains who wrote a comment and its result, with a migration.
-   It waits for Tom's answer to [how an agent answers a stamp](open-questions.md#how-an-agent-answers-a-stamp).
+8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
 9. **Replies and suggestions** in threads.
 10. **`KeptDiff`** and its store.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.

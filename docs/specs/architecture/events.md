@@ -20,7 +20,7 @@ An event is a fact that a feature states: something that happened in it.
 | `walkie-talkie` | `MessageSent`, with its sender, its recipient, its type and its safehouse, and never its text. `MessageArrived`, in a mailbox that this daemon keeps. `MessageHandedOver`, once its recipient read it. |
 | `orchestration` | `TaskReady`. `DispatchEnded`, with its outcome. `GateOpened`. `GateResolved`. |
 | `komrades` | `KomradeWoke`, with what woke it. `KomradeSlept`. |
-| `review` | `ChangeAppeared`. `ChangeMoved`, with which head moved and its commit. `PullRequestChanged`. `ChangeLeft`. `ChangeRead`. Later `ChangeReviewed`, with its [verdict](#verdicts), and `CommentsAnswered`. [The events of review](#the-events-of-review) lists them all. |
+| `review` | `ChangeAppeared`. `ChangeMoved`, with which head moved and its commit. `PullRequestChanged`. `ChangeLeft`. `ChangeRead`. Later `ChangeReviewed`, with its [verdict](#verdicts). [The events of review](#the-events-of-review) lists them all. |
 
 - **A feature's events are a closed set.**
   The sans-IO crate of the feature holds them as one enum: `ReviewEvent` in `komrade_review`, `WorkspacesEvent` in `komrade_workspaces`, `SessionsEvent` in `komrade_session`.
@@ -105,7 +105,6 @@ What I decided:
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
 | `ChangeReviewed` | The change, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The inbox shows my last verdict on the item. Over the bus, once it exists: `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
-| `CommentsAnswered` | The change, the message they were sent in, and when. | An agent answered every comment of that message that asks for something. | The last of those answers came. It waits for [how an agent answers](../open-questions.md#how-an-agent-answers-a-stamp). | Over the bus: `walkie-talkie` closes the question that the message was. |
 
 - **A head that moves past my read mark has no event of its own.**
   It is `ChangeMoved`.
@@ -115,7 +114,7 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  All of them are built but the events of the seen mark and the viewed mark, which come with step 18, and `ChangeReviewed` and `CommentsAnswered`, which come with step 23.
+  All of them are built but the events of the seen mark and the viewed mark, which come with step 18, and `ChangeReviewed`, which comes with step 23.
 
 ### What was there before the start
 
@@ -283,7 +282,6 @@ Every other event goes to the journal, or to nobody.
 | `ConversationKept` | `sessions` | `walkie-talkie` | The session may be the main one of its workspace now, so who reads the mail of the workspace is looked up again. When it is lost, that happens with the next change of the addresses. Built. |
 | `SessionsPlaced` | `sessions` | `walkie-talkie` | The same, for sessions that came into another workspace, or into their first one. The tree of the workspaces is stated before the sessions are in it, so that alone is too early. Built. |
 | `ChangeReviewed` | `review` | `orchestration` | A [verdict](#verdicts) completes the task of the change, or dispatches it again. |
-| `CommentsAnswered` | `review` | `walkie-talkie` | The question that I sent with my [stamps](../domains/reviewing.md#answers-to-stamps) is closed. When it is lost, the question stays open until its agent answers it in the mail. |
 | `SessionStatusChanged`, `SessionEnded` | `sessions` | `orchestration` | A worker whose turn ended while its dispatch is open is [supervised](../domains/orchestration.md#supervision). |
 | `TaskReady` | `orchestration` | `komrades` | The Komrade that works the board of the factory wakes with the task, when it has that trigger. |
 | `MessageArrived` | `walkie-talkie` | `komrades` | A Komrade wakes with its mail. |
