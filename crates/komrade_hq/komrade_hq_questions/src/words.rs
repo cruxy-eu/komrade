@@ -28,7 +28,7 @@ pub const NOT_KEPT_WHY: &str = "The daemon does not write it down.";
 /// What an agent wants that is not logged in any more.
 pub const LOGIN: &str = "Its agent has to be logged in again";
 /// What an agent wants that began no turn for its mail.
-pub const NOT_WOKEN: &str = "Its agent has mail and could not be woken";
+pub const NOT_WOKEN: &str = "Could not be woken for its mail";
 pub const NOT_WOKEN_HELP: &str = "Write anything to it, and it has its mail.";
 pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
     "Nothing waits on the list, and nobody knows of every agent whether it waits.";
@@ -104,6 +104,15 @@ pub fn reference(reference: &Reference) -> String {
     match reference {
         Reference::PullRequest(pull_request) => format!("#{}", pull_request.number),
         Reference::Ticket(ticket) => ticket.as_str().to_owned(),
+    }
+}
+
+/// What the name of who asks goes on with. Something that I have to do is no question.
+pub fn asks_or_asked(row: &RowView) -> Option<&'static str> {
+    match (&row.question.asked, &row.is) {
+        (Asked::Alarm { .. }, _) => None,
+        (_, RowIs::Decided(_)) => Some("asked"),
+        (_, RowIs::Open { .. } | RowIs::Left) => Some("asks"),
     }
 }
 

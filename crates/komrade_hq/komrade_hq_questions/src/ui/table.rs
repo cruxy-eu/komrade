@@ -7,7 +7,7 @@ use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::list;
-use super::question::{dot, ring};
+use super::question::{dot, ring, stands_still_in};
 use super::{Around, DIMMED, LIGHTS, Leave, Run, row};
 use crate::answers::{AnswerIs, MyAnswer};
 use crate::lines::{Line, lines};
@@ -308,12 +308,7 @@ fn waits(row: &RowView, is_at: bool, theme: &Theme) -> Div {
 }
 
 fn who(row: &RowView, view: &QuestionsView, theme: &Theme) -> Div {
-    let still = match row.question.kind() {
-        Kind::Alarm => theme.orange,
-        Kind::Question | Kind::Final | Kind::Plan | Kind::Permission | Kind::SomethingElse => {
-            theme.blue
-        }
-    };
+    let still = stands_still_in(row.question.kind(), theme);
     let mark = match &row.is {
         RowIs::Open { standing, .. } => match standing {
             Standing::StandsStill { .. } => Some(ring(still).child(dot(still))),

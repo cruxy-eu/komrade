@@ -137,7 +137,8 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
         RowIs::Open { standing, .. } => words::standing(*standing, around.now),
         RowIs::Left | RowIs::Decided(_) => None,
     };
-    let ring = ring(theme.blue).child(dot(theme.blue));
+    let colour = stands_still_in(row.question.kind(), theme);
+    let ring = ring(colour).child(dot(colour));
     div()
         .flex()
         .items_center()
@@ -159,19 +160,26 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
                 .iter()
                 .map(|it| reference(it, theme)),
         )
-        .child(match row.is {
-            RowIs::Decided(_) => "asked",
-            RowIs::Open { .. } | RowIs::Left => "asks",
-        })
+        .children(words::asks_or_asked(row))
         .child(div().flex_1())
         .children(standing.map(|(does, so_long)| {
             div()
                 .flex_none()
                 .flex()
                 .gap(px(4.))
-                .child(div().text_color(theme.blue).child(does))
+                .child(div().text_color(colour).child(does))
                 .child(so_long)
         }))
+}
+
+/// The colour of one that stands still.
+pub(super) fn stands_still_in(kind: Kind, theme: &Theme) -> Hsla {
+    match kind {
+        Kind::Alarm => theme.orange,
+        Kind::Question | Kind::Final | Kind::Plan | Kind::Permission | Kind::SomethingElse => {
+            theme.blue
+        }
+    }
 }
 
 /// What stands before who asks: with a dot in it, that one stands still.
