@@ -36,7 +36,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Open, here** | I can answer it from the list. |
 | **Open, in its terminal** | It asks in its terminal alone: nobody would take an answer from here now. |
 | **Answered** | I answered from here, and its agent does not have it yet. |
-| **Over** | It ended, with how: answered from here, in its terminal, its agent went on, or its agent is gone. |
+| **Over** | It ended, with how: answered from here, in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
 
 What I answered and where the question can be answered are two facts, and the list says both.
 So one that I answered and whose asker is silent says my answer, and that it asks in its terminal.
@@ -49,10 +49,10 @@ These are all the steps:
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
 | I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that | Refused, with how it ended |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
-| Its [dialog ended](#the-dialog-of-a-question) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | One whose agent went on is told with what |
-| Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | One whose agent went on is told so |
-| Its dialog ended with none | Over: went on | Over: went on | Over: went on | |
-| Its agent went on | Over: went on | Over: went on | Over: went on | |
+| Its [dialog ended](#the-dialog-of-a-question) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | Said with what, where that was not known |
+| Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | Said so, where not even that was known |
+| Its dialog ended with none | Over: went on without an answer | The same | The same | Said so, where that was not known |
+| Its agent went on, and its dialog said nothing | Over: whether I answered is not known | The same | The same | |
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |
 | It is not known what its agent does | Stays | Stays | Stays | |
 
@@ -69,6 +69,11 @@ These are all the steps:
   The hook that says that its turn is over may start late, so one within two seconds after a question proves nothing either.
 - **No answer is no decision.**
   After `Esc`, or once the time that an agent CLI gives a dialog is over, its agent went on without me, and that is what the list says.
+- **That I did not answer is said only when the dialog says so.**
+  I may answer in the terminal while the daemon is away, or too slow to hear it.
+  When it is only seen that an agent went on, the list says that it is not known whether I answered.
+- **An end that says more replaces one that says less, and never the other way round**, also after the daemon started again.
+  That its agent went on, or is gone, says least, then that I answered, and what its dialog ended with is all there is to say.
 - One that is over never comes back.
   The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.

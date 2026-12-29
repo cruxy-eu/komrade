@@ -109,6 +109,7 @@ fn how(how: &core::How) -> api::How {
             given: ended.as_ref().map(given),
         },
         core::How::WentOn => api::How::WentOn,
+        core::How::NotKnown => api::How::NotKnown,
         core::How::AskerGone => api::How::AskerGone,
     }
 }

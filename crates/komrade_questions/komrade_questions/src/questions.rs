@@ -63,8 +63,10 @@ pub enum How {
     /// Its agent says that its dialog ended with this, or with an answer that is not known. That is what an agent says,
     /// and proves no decision of mine.
     InItsTerminal { given: Option<Given> },
-    /// Its agent went on, as after `Esc`, and no answer of mine to it is known.
+    /// Its agent says that its dialog ended without an answer, as after `Esc`.
     WentOn,
+    /// Its agent went on, and nobody said what its dialog ended with, so I may have answered in its terminal.
+    NotKnown,
     /// Its agent runs no more.
     AskerGone,
 }
@@ -690,12 +692,13 @@ impl Questions {
             self.end(&id, how, now, out);
             return;
         }
-        // That its agent went on was heard first, and this says with what.
         let over = self.over.by_id.get_mut(&id);
-        let went_on = over.filter(|it| it.how == How::WentOn && is_it(&it.question));
-        if let Some(over) = went_on.filter(|_| ended != EndedWith::Nothing) {
-            over.how = how_it_ended(&over.question, over.sent.as_ref(), ended);
-            out.push(Output::Left(Box::new(over.clone())));
+        if let Some(over) = over.filter(|it| is_it(&it.question)) {
+            let how = how_it_ended(&over.question, over.sent.as_ref(), ended);
+            if how.says() > over.how.says() {
+                over.how = how;
+                out.push(Output::Left(Box::new(over.clone())));
+            }
         }
     }
 
@@ -745,7 +748,7 @@ impl Questions {
         let how = match asker {
             StillAsks::Asks | StillAsks::NotKnown => return,
             // What an answer from here came to is not known either: the agent may have taken another one.
-            StillAsks::WentOn => How::WentOn,
+            StillAsks::WentOn => How::NotKnown,
             StillAsks::Gone => How::AskerGone,
         };
         self.not_taken.retain(|(it, _)| it != id);
@@ -839,6 +842,26 @@ impl Held {
         if self.open.answered != answered {
             self.open.answered = answered;
             out.push(Output::Changed(Box::new(self.open.clone())));
+        }
+    }
+}
+
+/// How much is said of an end. A question ends once, so what says more of it is right, whichever is heard first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Says {
+    ThatItIsOver,
+    ThatItWasAnswered,
+    WhatItsDialogEndedWith,
+}
+
+impl How {
+    fn says(&self) -> Says {
+        match self {
+            Self::NotKnown | Self::AskerGone => Says::ThatItIsOver,
+            Self::InItsTerminal { given: None } => Says::ThatItWasAnswered,
+            Self::Answered | Self::InItsTerminal { given: Some(_) } | Self::WentOn => {
+                Says::WhatItsDialogEndedWith
+            }
         }
     }
 }
@@ -1288,7 +1311,7 @@ mod tests {
     #[test]
     fn a_question_whose_agent_went_on_or_is_gone_is_over_and_does_not_come_back() {
         for (asker, expected) in [
-            (StillAsks::WentOn, How::WentOn),
+            (StillAsks::WentOn, How::NotKnown),
             (StillAsks::Gone, How::AskerGone),
         ] {
             for before in [vec![], vec![(1, answer(2))]] {
@@ -1317,11 +1340,36 @@ mod tests {
     }
 
     #[test]
+    fn an_end_that_says_more_replaces_one_that_says_less_and_never_the_other_way_round() {
+        let ends = |ended| ends_with('a', asker(90), ended);
+        let with = |answer| ends(EndedWith::Given(vec![vec![number(answer)]]));
+        let in_its_terminal = |given| How::InItsTerminal { given };
+        // Each with how much it says.
+        let all = [
+            (0, looked(StillAsks::WentOn), How::NotKnown),
+            (0, looked(StillAsks::Gone), How::AskerGone),
+            (1, ends(EndedWith::NotKnown), in_its_terminal(None)),
+            (2, with(1), in_its_terminal(Some(given(1)))),
+            (2, with(2), How::Answered),
+            (2, ends(EndedWith::Nothing), How::WentOn),
+        ];
+        for (says, first, expected) in &all {
+            for (says_later, later, replaces) in &all {
+                let (mut questions, out) = after(vec![(1, answer(2)), (2, first.clone())]);
+                assert_eq!(how(&out), Some(expected));
+                let out = questions.handle(later.clone(), at(3));
+                let replaces = (says_later > says).then_some(replaces);
+                assert_eq!(how(&out), replaces, "after {expected:?}");
+            }
+        }
+    }
+
+    #[test]
     fn what_i_sent_is_known_of_a_question_that_is_over_whatever_its_agent_went_on_with() {
         for (last, expected) in [
             (ends('a', Some(2)), How::Answered),
             (ends('a', None), How::WentOn),
-            (looked(StillAsks::WentOn), How::WentOn),
+            (looked(StillAsks::WentOn), How::NotKnown),
         ] {
             let (_, out) = after(vec![(1, answer(2)), (2, last)]);
             let over = out.iter().find_map(|it| match it {

@@ -112,8 +112,7 @@ async fn answered(
     match left(&mut stream, id, Instant::now() + within).await {
         Some(over) => match over.how {
             How::Answered => Ok((format!("{sent}\nThe agent has your answer."), Heard::Done)),
-            // What its dialog ended with may have got lost.
-            How::WentOn => bail!(CmdError::failed(format!(
+            How::NotKnown => bail!(CmdError::failed(format!(
                 "{sent}\nIts agent went on, and whether it took that is not known."
             ))),
             how => bail!(CmdError::failed(format!(
@@ -198,7 +197,7 @@ async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instan
             _ => None,
         };
         known = over.or(known);
-        if known.as_ref().is_some_and(|it| it.how != How::WentOn) {
+        if known.as_ref().is_some_and(|it| it.how != How::NotKnown) {
             break;
         }
     }
@@ -291,8 +290,12 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
 /// How a question ended, with what I answered when its agent does not say that it took that.
 fn over_text(over: &Over) -> String {
     match (&over.how, &over.sent) {
-        (How::WentOn, Some(sent)) => format!(
+        (How::NotKnown, Some(sent)) => format!(
             "you answered {}, and whether its agent took that is not known",
+            in_numbers(&sent.given)
+        ),
+        (How::WentOn, Some(sent)) => format!(
+            "you answered {}, and its agent went on without it",
             in_numbers(&sent.given)
         ),
         (how, _) => ended(how),
@@ -313,6 +316,9 @@ fn ended(how: &How) -> String {
             "it was answered in its terminal, and with what is not known".to_owned()
         }
         How::WentOn => "its agent went on without an answer".to_owned(),
+        How::NotKnown => {
+            "its agent went on, and whether you answered in its terminal is not known".to_owned()
+        }
         How::AskerGone => "its agent runs no more".to_owned(),
         How::Unknown => "it is over, in a way that this komrade does not know".to_owned(),
     }

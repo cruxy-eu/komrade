@@ -374,6 +374,9 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     );
     let not_known = How::InItsTerminal { given: None };
     is_written_as(&not_known, &json!({ "is": "in-its-terminal" }));
+    is_written_as(&How::WentOn, &json!({ "is": "went-on" }));
+    is_written_as(&How::NotKnown, &json!({ "is": "not-known" }));
+    is_written_as(&How::AskerGone, &json!({ "is": "asker-gone" }));
     list.apply(left(ended.clone()));
     assert_eq!(list.questions, []);
     assert_eq!(list.over(&id()).map(|it| &it.how), Some(&ended));

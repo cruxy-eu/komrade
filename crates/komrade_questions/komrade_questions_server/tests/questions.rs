@@ -341,7 +341,7 @@ async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_kn
             break over;
         }
     };
-    assert_eq!(over.how, How::WentOn);
+    assert_eq!(over.how, How::NotKnown);
     let waited = agent.wait_for_answer(id()).await.unwrap();
     assert_eq!(waited, Ok(Waited::Over));
 }
