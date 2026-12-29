@@ -54,6 +54,11 @@ pub enum AnswersInput {
     Heard(Known),
     /// Nobody says which questions wait, until it is heard again.
     Away,
+    /// What came of an [`AnswersEvent::LooksUp`].
+    LookedUp {
+        question: QuestionId,
+        said: LookedUp,
+    },
     /// What came of an [`AnswersEvent::Answer`].
     Came {
         question: QuestionId,
@@ -72,6 +77,16 @@ pub struct Known {
     pub answered: BTreeMap<QuestionId, Vec<PartGiven>>,
     /// Those that are over, with what they were answered when that is known.
     pub over: BTreeMap<QuestionId, Option<Vec<PartGiven>>>,
+}
+
+/// Whether the decision log has a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LookedUp {
+    /// It does, so the question is over.
+    IsInIt,
+    IsNotInIt,
+    /// Nobody could say it.
+    NotSaid,
 }
 
 /// What came of sending an answer.
@@ -161,6 +176,10 @@ pub enum AnswersEvent {
     Answer {
         question: QuestionId,
         given: Vec<PartGiven>,
+    },
+    /// Ask whether the decision log has this question. What comes of it is taken in as [`AnswersInput::LookedUp`].
+    LooksUp {
+        question: QuestionId,
     },
     /// It left, and was not taken. I can answer again.
     NotSent {
@@ -255,6 +274,9 @@ pub struct Answers {
     daemon: Daemon,
     /// Until when one that left has just left.
     just_left_until: Option<Timestamp>,
+    /// Those of which the decision log was asked since the daemon is heard, and what it said of the ones that nobody could
+    /// say.
+    looked_up: BTreeMap<QuestionId, Option<LookedUp>>,
     /// Those that I answered, the last one at the end. Nothing older than one that left is among them.
     order: Vec<QuestionId>,
     /// When what is said of one that is held changes, or it leaves.
@@ -298,12 +320,18 @@ impl Answers {
                 self.asks_again(&known.waits);
                 self.known = known;
                 self.daemon = Daemon::Live { heard_at: now };
+                self.looked_up
+                    .retain(|_, said| *said != Some(LookedUp::NotSaid));
                 self.again_at.values_mut().for_each(|it| *it = now);
                 self.hears_of_mine()
             }
             AnswersInput::Away => {
                 self.daemon = Daemon::Away;
+                self.looked_up.clear();
                 Vec::new()
+            }
+            AnswersInput::LookedUp { question, said } => {
+                self.was_looked_up(question, said).into_iter().collect()
             }
             AnswersInput::Came { question, outcome } => {
                 self.came(question, outcome, now).into_iter().collect()
@@ -399,6 +427,20 @@ impl Answers {
             }
         }
         events
+    }
+
+    /// The daemon tells for a while what is over. When it was away for longer, its decision log alone says it.
+    fn was_looked_up(&mut self, question: QuestionId, said: LookedUp) -> Option<AnswersEvent> {
+        let is_held = |it: &MyAnswer| matches!(it.is, AnswerIs::Held(_));
+        self.all.get(&question).filter(|it| is_held(it))?;
+        match said {
+            LookedUp::IsInIt if !self.known.waits.contains(&question) => self.drops(question, None),
+            LookedUp::IsInIt | LookedUp::IsNotInIt => None,
+            LookedUp::NotSaid => {
+                self.looked_up.insert(question, Some(said));
+                None
+            }
+        }
     }
 
     /// Whether one that may be sent can go out again. It would take the place of a newer answer otherwise.
@@ -592,7 +634,14 @@ impl Answers {
             match is_heard {
                 None => Holds::NotHeard,
                 // It may be a daemon that started again, and does not have it yet.
-                Some(_) if !self.known.waits.contains(&question) => Holds::NotKnown,
+                Some(_) if !self.known.waits.contains(&question) => {
+                    self.becomes(&question, AnswerIs::Held(Holds::NotKnown));
+                    if self.looked_up.contains_key(&question) {
+                        return None;
+                    }
+                    self.looked_up.insert(question.clone(), None);
+                    return Some(AnswersEvent::LooksUp { question });
+                }
                 // When it is later still, the machine slept.
                 Some(heard_at) if now <= leaves_at + LATE || heard_at >= leaves_at => {
                     return self.leaves(question, now);
@@ -686,6 +735,12 @@ mod tests {
             ..Known::default()
         };
         without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+    }
+
+    /// What the decision log says of the question `a`.
+    fn looked_up(answers: &mut Answers, said: LookedUp, now: i64) -> Vec<AnswersEvent> {
+        let question = id("a");
+        without_changes(answers.handle(AnswersInput::LookedUp { question, said }, at(now)))
     }
 
     /// The daemon says that `name` is over, and with what it was answered.
@@ -846,7 +901,9 @@ mod tests {
         let mut answers = answers();
         gives(&mut answers, "a", 0);
         assert_eq!(waits(&mut answers, &[], 3), [], "it has none yet");
-        assert_eq!(passes(&mut answers, 8), []);
+        let looks_up = AnswersEvent::LooksUp { question: id("a") };
+        assert_eq!(passes(&mut answers, 8), [looks_up]);
+        assert_eq!(looked_up(&mut answers, LookedUp::IsNotInIt, 9), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotKnown)));
         assert_eq!(waits(&mut answers, &["a"], 12), [sends("a")]);
 
@@ -854,6 +911,30 @@ mod tests {
         assert_eq!(comes(&mut answers, "a", AnswerOutcome::NotThere, 13), []);
         assert_eq!(passes(&mut answers, 14), [], "nothing says that it is back");
         assert_eq!(waits(&mut answers, &["a"], 15), [sends("a")]);
+    }
+
+    #[test]
+    fn an_answer_whose_question_ended_long_ago_is_dropped_once_the_decision_log_has_it() {
+        let looks_up = || AnswersEvent::LooksUp { question: id("a") };
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        answers.handle(AnswersInput::Away, at(1));
+        assert_eq!(passes(&mut answers, 900), []);
+        assert_eq!(waits(&mut answers, &["b"], 901), [looks_up()]);
+        assert_eq!(waits(&mut answers, &["b"], 902), [], "it is asked once");
+
+        // Nobody could say it, so it is asked again with the next word of the daemon, and not before.
+        assert_eq!(looked_up(&mut answers, LookedUp::NotSaid, 903), []);
+        assert_eq!(passes(&mut answers, 904), []);
+        assert_eq!(waits(&mut answers, &["b"], 905), [looks_up()]);
+
+        let events = looked_up(&mut answers, LookedUp::IsInIt, 906);
+        assert!(matches!(
+            events[..],
+            [AnswersEvent::Dropped { counts: None, .. }]
+        ));
+        assert_eq!(is(&answers, "a"), Some(AnswerIs::Dropped));
+        assert_eq!(looked_up(&mut answers, LookedUp::IsInIt, 907), []);
     }
 
     #[test]

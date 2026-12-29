@@ -303,6 +303,31 @@ fn an_answer_from_elsewhere_that_is_another_one_than_mine_is_told_with_what_coun
 }
 
 #[test]
+fn an_answer_that_never_left_is_told_when_its_question_ended_while_hq_was_cut_off_for_long() {
+    let mut questions = with(all(vec![asked("a", 0)]));
+    let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
+    questions.handle(give, at(2));
+    questions.handle(QuestionsInput::Shown(Shown::Away), at(3));
+    questions.handle(QuestionsInput::Away, at(3));
+    questions.handle(QuestionsInput::TimePassed, at(10));
+
+    // The daemon does not tell any more what ended then.
+    let events = questions.handle(QuestionsInput::Said(snapshot(all(Vec::new()))), at(900));
+    let read = api::ReadLog {
+        before: Some(fixtures::id_of("a")),
+    };
+    assert!(events.contains(&QuestionsEvent::LogAsked(read.clone())));
+    let said = komrade_hq_questions::LogSaid::Page(api::LogPage::default());
+    let events = questions.handle(QuestionsInput::LogRead { read, said }, at(901));
+    let told = events.iter().find_map(|it| match it {
+        QuestionsEvent::NotAnswered { reason, .. } => Some(reason),
+        _ => None,
+    });
+    let reason = told.expect("it is told");
+    assert!(reason.contains("Blue"), "{reason}");
+}
+
+#[test]
 fn the_number_is_the_one_of_the_daemon_less_what_i_answered_here() {
     let state = all(vec![
         asked("a", 0),

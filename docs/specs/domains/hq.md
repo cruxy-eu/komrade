@@ -957,6 +957,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   A [toast](#toasts) says which one that is, when it is known.
 - **A question is over only when the daemon says so.**
   One that is missing from its list, as after it started again, keeps my answer until it is there again.
+  The daemon tells for ten minutes what ended, so of one that is missing HQ also asks the [decision log](questions.md#the-decision-log).
+  When that has it, my answer was never sent, and a [toast](#toasts) says so with what I said.
 
 ### Taking an answer back
 

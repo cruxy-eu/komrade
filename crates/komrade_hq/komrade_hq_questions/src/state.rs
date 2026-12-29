@@ -13,7 +13,7 @@ use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
 use crate::answers::{
     AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, Known,
-    MyAnswer, MyAnswers,
+    LookedUp, MyAnswer, MyAnswers,
 };
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
@@ -384,6 +384,8 @@ pub struct QuestionsState {
     did: Vec<Did>,
     answers: Answers,
     mine: MyAnswers,
+    /// The questions that I answered and that did not get it yet, which nobody may tell of any more.
+    answered: BTreeMap<QuestionId, Question>,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
     field: Field,
@@ -458,6 +460,15 @@ impl QuestionsState {
             }
             QuestionsInput::Decided(decided) => self.log.is(decided),
             QuestionsInput::LogRead { read, said } => {
+                // Those before a question are refused when it is not in the log itself.
+                if let Some(question) = read.before.clone() {
+                    let said = match &said {
+                        LogSaid::Page(_) => LookedUp::IsInIt,
+                        LogSaid::NotInIt => LookedUp::IsNotInIt,
+                        LogSaid::NotServed | LogSaid::NotRead { .. } => LookedUp::NotSaid,
+                    };
+                    events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
+                }
                 let next = self.log.said(&read, said);
                 events.extend(next.map(QuestionsEvent::LogAsked));
             }
@@ -585,10 +596,11 @@ impl QuestionsState {
         let mut rows = self.open.rows().iter();
         let is_it = |it: &ItemId| matches!(it, ItemId::Question(it) if it == id);
         let row = rows.find(|it| is_it(&it.question.id));
-        row.map(|it| it.question.clone()).or_else(|| {
+        let known = row.map(|it| it.question.clone()).or_else(|| {
             let over = self.followed.as_ref()?.over(id)?;
             Some(Question::from(&over.question))
-        })
+        });
+        known.or_else(|| self.answered.get(id).cloned())
     }
 
     fn follow(&mut self, message: QuestionsMessage) {
@@ -647,12 +659,17 @@ impl QuestionsState {
                     answer.is_some_and(|it| it.is == AnswerIs::Sent)
                 };
                 self.writing.retain(|id, _| !is_sent(id));
+                self.answered
+                    .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
                 None
             }
             AnswersEvent::Answer { question, given } => {
                 Some(QuestionsEvent::Answer { question, given })
             }
+            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LogAsked(ReadLog {
+                before: Some(question),
+            })),
             AnswersEvent::NotSent { question, reason } => {
                 self.can_be_written_again(&question);
                 Some(QuestionsEvent::NotAnswered { question, reason })
@@ -724,6 +741,7 @@ impl QuestionsState {
         self.writing.insert(id.clone(), writing);
         let given = given?;
         self.did.push(Did::Answer(id.clone()));
+        self.answered.insert(id.clone(), question);
         self.open.go_to_the_next_open();
         Some(Wants::Answer(AnswerCommand::Give {
             question: id,
