@@ -7,8 +7,8 @@ use komrade_sessions_client::{
     Caller, EndSession, EndSessionError, EndSessionWithWorktree, Session, WorkToLose,
 };
 
-use crate::cmd::CmdError;
 use crate::cmd::stop::ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// What to do when the worktree holds work that would be lost.

@@ -26,11 +26,11 @@ use komrade_store_sqlite::{SqliteStore, StoreError};
 use komrade_workspaces_git::GitCheckouts;
 use tokio::sync::mpsc;
 
-use crate::cmd::CmdError;
 use crate::cmd::daemon::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::daemon::mail::MailParts;
 use crate::cmd::daemon::workspaces::WorkspacesParts;
 use crate::cmd::journal::journal_config;
+use crate::error::CmdError;
 use crate::global::{GlobalArgs, current_repo};
 use crate::runtime::{Archive, Machine, SessionRecords};
 use crate::service::UserServices;

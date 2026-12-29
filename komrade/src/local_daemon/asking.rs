@@ -11,7 +11,7 @@ use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{SessionId, Token};
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// As whom a command asks, by the environment that it runs in.

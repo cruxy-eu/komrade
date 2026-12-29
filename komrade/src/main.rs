@@ -9,6 +9,7 @@
 
 mod caller;
 mod cmd;
+mod error;
 mod fmt;
 mod global;
 mod live;
@@ -24,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use cmd::CmdError;
+use error::CmdError;
 
 #[derive(Parser)]
 #[command(name = "komrade")]

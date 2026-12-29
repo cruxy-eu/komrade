@@ -9,7 +9,7 @@ use komrade_workspaces_client::{
     Worktree,
 };
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 
 /// What is in each project of `tree`, and in each of its folders.
 fn contents_of(tree: &Tree) -> Vec<&Contents> {

@@ -10,8 +10,8 @@ use komrade_workspaces_client::{
     RemoveWorkspace, SessionThere, ToGiveUp, WorkspaceAddress,
 };
 
-use crate::cmd::CmdError;
 use crate::cmd::stop::ask::{Begun, Held, NOT_ANSWERED, ask_in_popup};
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 use crate::prompt::Agree;
 

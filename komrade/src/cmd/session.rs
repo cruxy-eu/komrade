@@ -18,8 +18,8 @@ use komrade_sessions_client::{
 };
 
 use crate::caller::Caller;
-use crate::cmd::CmdError;
 use crate::cmd::session::named::{Named, address, here, named};
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 

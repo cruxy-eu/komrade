@@ -15,8 +15,8 @@ use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
 use komrade_review_server::{ReviewContext, Titled};
 use serde::Deserialize;
 
-use crate::cmd::CmdError;
 use crate::cmd::config::user_config_text;
+use crate::error::CmdError;
 use crate::runtime::Archive;
 
 /// What the inbox calls the worktrees and sessions of this machine, and the name that source has in it.

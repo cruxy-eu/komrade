@@ -18,7 +18,7 @@ use komrade_sessions_client::{SessionList, SessionsClient, Token};
 use komrade_walkie_talkie_client::WalkieTalkieClient;
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 
 /// The socket of the daemon that a command speaks to: `socket`, or the default one.
 pub fn daemon_socket(socket: Option<PathBuf>) -> Result<PathBuf, CmdError> {

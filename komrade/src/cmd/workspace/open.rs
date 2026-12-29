@@ -6,10 +6,10 @@ use komrade_session::Seat;
 use komrade_sessions_client::{AgentToStart, Place, Session, SessionName, TerminalState};
 use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 
-use crate::cmd::CmdError;
 use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::session::open::show;
 use crate::cmd::workspace::{WorkspaceArg, named_in};
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// Arguments for `komrade workspace open`.

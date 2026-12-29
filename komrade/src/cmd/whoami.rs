@@ -7,7 +7,7 @@ use komrade_machine::prelude::*;
 use komrade_sessions_client::Actor;
 use serde::Serialize;
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::fmt::output::OutputFormat;
 use crate::local_daemon::asking::{Asks, as_who_asks};
 use crate::local_daemon::{ControlPlane, SocketArgs};

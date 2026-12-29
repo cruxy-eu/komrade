@@ -35,8 +35,8 @@ use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
 use crate::caller::Caller;
-use crate::cmd::CmdError;
 use crate::cmd::agent::report::{Reports, cli_as_told};
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
 pub use hook::hook;

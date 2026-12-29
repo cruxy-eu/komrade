@@ -6,9 +6,9 @@ use komrade_fleet_client::Directory;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session};
 
-use crate::cmd::CmdError;
 use crate::cmd::project::project_around;
 use crate::cmd::workspace;
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// How many sessions a refusal lists.

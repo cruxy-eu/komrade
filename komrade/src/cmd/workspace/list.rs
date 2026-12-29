@@ -8,8 +8,8 @@ use komrade_workspaces_client::{
     Contents, ProjectStatus, ProjectTree, Tree, UnfinishedWork, Workspace, Worktree, WorktreeKind,
 };
 
-use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
+use crate::error::CmdError;
 use crate::fmt::session::agent_word;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 

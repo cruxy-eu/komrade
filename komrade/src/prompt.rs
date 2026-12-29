@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal, Write};
 
 use komrade_machine::prelude::*;
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 
 /// Asks a question, and says whether the answer was yes.
 pub type Agree<'a> = &'a dyn Fn(&str) -> bool;

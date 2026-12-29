@@ -13,8 +13,8 @@ use komrade_fleet_client::{
 };
 use komrade_machine::prelude::*;
 
-use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// Arguments every `komrade project` command takes.

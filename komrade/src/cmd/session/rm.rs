@@ -1,7 +1,7 @@
 use crate::caller::Caller;
-use crate::cmd::CmdError;
 use crate::cmd::session::end_with_worktree::{Outcome, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::{dir_name, find, short_id};
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt;
 use clap::Args;

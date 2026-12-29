@@ -23,8 +23,8 @@ use komrade_sessions_client::{
 };
 
 use crate::caller::name_of;
-use crate::cmd::CmdError;
 use crate::cmd::session::open::attach;
+use crate::error::CmdError;
 use crate::global::GlobalArgs;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use recent::RecentlyOpened;

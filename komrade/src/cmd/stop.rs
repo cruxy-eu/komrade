@@ -1,10 +1,10 @@
 pub(super) mod ask;
 
 use crate::caller::Caller;
-use crate::cmd::CmdError;
 use crate::cmd::session::end_with_worktree::{self, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::short_id;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;

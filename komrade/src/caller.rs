@@ -8,7 +8,7 @@ use komrade_session::{Seat, TerminalName};
 use komrade_sessions_client as sessions;
 use komrade_workspaces_client as workspaces;
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::shell::quoted;
 
 /// What `seat` is called, for a command that has the daemon show something there. `None` when it has no name: the

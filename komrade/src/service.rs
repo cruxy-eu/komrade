@@ -7,7 +7,7 @@ use std::process::Command;
 use komrade_daemon::ServiceManager;
 use komrade_machine::prelude::*;
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::runtime::WHERE_TERMINALS_ARE;
 
 /// The services of the current user.
