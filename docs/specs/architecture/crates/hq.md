@@ -91,10 +91,7 @@ flowchart BT
   `komrade_hq_shell` holds what belongs to none of them: which screen is in front, where the keys are, and how each stream stands.
   It also holds the words that every feature writes its keys in, so a feature holds its own table of commands, and the root asks each in turn what a key runs where the keys are.
   The palette is there too, over offers that it does not know the makers of: the root joins them, and runs the command that the palette hands back.
-- **State that two features change, and that neither may own, is a crate of its own.**
-  There is none now: what I send to a message was one, until the mail alone showed messages.
-  The root holds it, a feature tells it what I do as an event, and the root hands every feature what is in it.
-  It has no view, no commands and no place, so it is no feature, and it is no way for two features to talk.
+- **State that two features change, and that neither may own, is a crate of its own, which the root holds and hands to both**: there is none now.
 - **The look is shared, and it is no feature.**
   `komrade_hq_theme` holds the tokens, the icons and the small elements of the mockup, so no view names another to look the same.
 
