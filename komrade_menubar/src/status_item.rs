@@ -14,8 +14,8 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
 
-use crate::daemon::{Command, DaemonProbe, DaemonStatus};
-use crate::waiting;
+use komrade_menubar::daemon::{Command, DaemonProbe, DaemonStatus};
+use komrade_menubar::waiting;
 
 /// The command picked from the menu and not yet sent to the daemon.
 type Picked = Rc<Cell<Option<Command>>>;

@@ -2,21 +2,15 @@
 //! komrade daemon is active, idle or not running and how much agents ask me,
 //! with a menu to start and stop the daemon's polling.
 
-// Only the AppKit part uses all of it, and the rest is tested on every platform.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
-
-mod daemon;
 #[cfg(target_os = "macos")]
 mod status_item;
-mod waiting;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
 use komrade_dirs::KomradeDirs;
-
-use daemon::DaemonProbe;
+use komrade_menubar::daemon::DaemonProbe;
 
 #[derive(Parser)]
 #[command(name = "komrade-menubar")]
