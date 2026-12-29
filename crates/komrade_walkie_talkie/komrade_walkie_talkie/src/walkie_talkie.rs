@@ -4,6 +4,7 @@ mod checking;
 mod delivering;
 mod hearing;
 mod listing;
+mod marking;
 mod my_mail;
 mod sending;
 
@@ -21,8 +22,8 @@ use crate::events::{Moved, WalkieTalkieEvent};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::requests::{
-    Actor, Answer, CheckError, CheckedMail, HearError, ListError, MyMailError, ReadError,
-    Reference, Request, SendError, Sent,
+    Actor, Answer, CheckError, CheckedMail, HearError, ListError, MarkError, MyMailError,
+    ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
@@ -33,6 +34,7 @@ pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
 use listing::{Left, Listing, begin_read, list, listed, read};
+use marking::{Marking, begin_mark, mark, marked};
 use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, as_message, begin_send, refused, reply_in, send_new,
@@ -322,6 +324,11 @@ enum Stage {
         not_known: Option<String>,
     },
     ToHear(Hearing),
+    ToMark(Marking),
+    KeepMarked {
+        me: Address,
+        read: Vec<MessageId>,
+    },
     ToMine {
         addresses: AddressBook,
     },
@@ -489,6 +496,7 @@ impl WalkieTalkie {
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
+            Request::Mark(mark) => begin_mark(&actor, &addresses, mark),
             Request::Mine => begin_mine(addresses),
         }
     }
@@ -582,6 +590,7 @@ impl WalkieTalkie {
             (Stage::ToHear(hearing), Loaded::Page(page)) => {
                 Step::done(Answer::Heard(self.heard(hearing, page)))
             }
+            (Stage::ToMark(marking), Loaded::Mailbox(mailbox)) => mark(marking, mailbox),
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
                 mine_that_wait(addresses, mailbox)
             }
@@ -670,6 +679,7 @@ impl WalkieTalkie {
                 },
                 Ok(()),
             ) => self.kept_delivered(&delivering, delivery, read, leaves, now),
+            (Stage::KeepMarked { me, read }, Ok(())) => marked(&me, read, now),
             // What the agent read is not given again, and is tried to be kept with its next delivery.
             (Stage::KeepDelivered { delivery, .. }, Err(_)) => {
                 Step::done(Answer::Delivered(Ok(delivery)))
@@ -741,6 +751,10 @@ impl Stage {
             }
             Self::ToRead { .. } => Answer::Read(Err(ReadError::NotRead { reason })),
             Self::ToHear(_) => Answer::Heard(Err(HearError::NotRead { reason })),
+            Self::ToMark(_) | Self::KeepMarked { .. } => Answer::Marked(Err(match error {
+                MailStoreError::Unreadable { .. } => MarkError::NotRead { reason },
+                MailStoreError::Unavailable { .. } => MarkError::NotMarked { reason },
+            })),
             Self::ToMine { .. }
             | Self::MineThatWait { .. }
             | Self::MineToDo { .. }

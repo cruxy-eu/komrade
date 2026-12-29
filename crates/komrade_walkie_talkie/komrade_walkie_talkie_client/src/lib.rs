@@ -16,11 +16,12 @@ use komrade_control_client::{
 pub use komrade_walkie_talkie_api::{
     Address, Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, ListError,
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailReference,
-    MailReferenceError, MailText, Message, MessageId, MessageReference, MessageReferenceError,
-    Messages, MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked,
-    Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Scope, Send,
-    SendError, SendKind, Sent, SessionAddress, SessionId, Since, Then, Timestamp, WaitForMail,
-    Waited, Waiting, WaitsForMain, WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    MailReferenceError, MailText, Mark, MarkAs, MarkError, Message, MessageId, MessageReference,
+    MessageReferenceError, Messages, MessagesError, MessagesOf, MyMail, MyMailChange, Newest,
+    NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply,
+    SafehouseId, Scope, Send, SendError, SendKind, Sent, SessionAddress, SessionId, Since, Then,
+    Timestamp, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie, WorkspaceAddress,
+    WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
@@ -114,6 +115,15 @@ impl WalkieTalkieClient {
         list: &ListMessages,
     ) -> Result<Result<ListedMessages, MessagesError>, Unsent> {
         self.carry_out(list).await
+    }
+
+    /// Marks what I was shown of a safehouse as read. It can be asked again whatever came of it. It is refused to a session.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn mark(&self, mark: &Mark) -> Result<Result<(), MarkError>, Unsent> {
+        self.carry_out(mark).await
     }
 
     /// Follows where the newest message of `scope` is. It is refused to a session.

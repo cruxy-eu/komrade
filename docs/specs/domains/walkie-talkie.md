@@ -167,6 +167,11 @@ Each received message is read or unread, for its recipient alone.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
 - **A safehouse is unread for an address while a message to it in there is unread.**
+- **HQ marks what it showed me**, up to the last message that was on the screen.
+  One that came a moment later stays unread.
+  A damaged message that it showed as damaged is read too.
+- **That is my own mailbox alone.**
+  Mail to a workspace stays unread for its main session, also when I read it.
 - **I can mark a message or a safehouse unread again.**
 
 ### A question and its answer
@@ -302,6 +307,7 @@ The one skill that komrade ships teaches every agent its mail, and the [worker's
 ## Requests that can be sent twice
 
 Every operation that changes mail carries a request ID, which the sender chooses.
+`mark` alone has none: marking the same twice is the same as once.
 
 - **The same request again gives the same answer, and does nothing else.**
   A `send` that is sent twice, because the first answer was lost, keeps one message and answers both with its ID.
@@ -350,7 +356,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |
-| `mark` | Marks a message or a safehouse read or unread. | Me. |
+| `mark` | Marks a safehouse read in my own mailbox, up to the position of a message, or unread. | Me. |
 
 ### Waiting for mail
 
@@ -434,6 +440,7 @@ A message may be damaged where it is kept, or written in a way that this komrade
 
 - **It is named, and never left out in silence.**
   A `check` names the first ten and counts the others that it came to, and each stays unread.
+  Only [`mark`](#read-and-unread) has one be read.
 - **It holds up none of the messages after it.**
 - **Nothing is sent that would go by it**: a message into its safehouse, or a reply there, is refused.
 - **Only who has a message in its safehouse hears of it.**
@@ -557,7 +564,7 @@ Handing mail over to an agent that works is built in the state machine and in th
 | `ask` | Whole. |
 | `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
 | `messages`, and its stream | Whole, as `komrade radio listen`. No window shows it yet. |
-| `mark` | Not there. |
+| `mark` | As read. As unread again is not there. No window asks for it yet. |
 | The skill | Whole for what is built of mail. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |

@@ -13,10 +13,10 @@ use komrade_walkie_talkie::{
     HearError, HearMail, HeardMail, Input, KnownMail, KnownProject, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
     LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
-    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says,
-    SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Then, Ticket,
-    ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    MarkError, MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only,
+    Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
+    RequestId, Says, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery,
+    Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -376,6 +376,13 @@ impl Mail {
     pub async fn hear(&mut self, actor: Actor, hear: HearMail) -> Result<HeardMail, HearError> {
         match self.ask(actor, Request::Hear(hear)).await {
             Answer::Heard(heard) => heard,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn mark(&mut self, actor: Actor, mark: MarkRead) -> Result<(), MarkError> {
+        match self.ask(actor, Request::Mark(mark)).await {
+            Answer::Marked(marked) => marked,
             other => panic!("another answer: {other:?}"),
         }
     }

@@ -19,10 +19,10 @@ use komrade_walkie_talkie::{
     WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Ask, Check, Field, ListError, ListMessages, ListSafehouses, MailText,
-    MessageReference, MessagesError, MessagesOf, MyMailChange, NewestChange, Reaches, Read,
-    ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then, WaitForMail, Waited,
-    WalkieTalkieClient, Writer,
+    self as wire, Ask, Check, Field, ListError, ListMessages, ListSafehouses, MailText, Mark,
+    MarkAs, MarkError, MessageReference, MessagesError, MessagesOf, MyMailChange, NewestChange,
+    Reaches, Read, ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then, WaitForMail,
+    Waited, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{
     SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
@@ -512,6 +512,26 @@ async fn i_follow_my_mailbox_and_no_session_does() {
     served.mail.addresses_changed();
     let after = until(|mine| mine.waits.is_empty()).await;
     assert_eq!(after.unread, 1);
+}
+
+#[tokio::test]
+async fn what_i_mark_is_read_in_my_mailbox_and_no_session_marks() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let note = message("1", "tom", SendKind::Note);
+    let sent = soon(api.send(&note)).await.unwrap().unwrap();
+    let mark = Mark {
+        safehouse: sent.safehouse,
+        up_to: 1,
+        r#as: MarkAs::Read,
+    };
+
+    let refused = soon(api.mark(&mark)).await.unwrap();
+    assert_eq!(refused, Err(MarkError::NotYours));
+    assert_eq!(soon(me.my_mail()).await.unwrap().unread, 1);
+
+    assert_eq!(soon(me.mark(&mark)).await.unwrap(), Ok(()));
+    assert_eq!(soon(me.my_mail()).await.unwrap().unread, 0);
 }
 
 /// What an agent wrote is never said as mine, whoever reads it and whenever they joined.
