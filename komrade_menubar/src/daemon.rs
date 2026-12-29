@@ -321,9 +321,9 @@ mod tests {
         MemoryProjectWorkspaces, ProjectDir,
     };
     use komrade_fleet_server::{FleetContext, FleetServer};
-    use komrade_kernel::MachineName;
+    use komrade_kernel::{MachineName, SessionAddress};
     use komrade_questions::{
-        Asker, Askers, AskersError, InTerminal, MemoryQuestionStore, QuestionsConfig,
+        Asker, Askers, AskersError, InTerminal, MemoryQuestionStore, QuestionRef, QuestionsConfig,
         SeenInTerminals, StandsStillOn, StillAsks,
     };
     use komrade_questions_server::QuestionsServer;
@@ -379,6 +379,10 @@ mod tests {
     impl Askers for OneWaits {
         async fn still_asks(&self, _: &Asker) -> StillAsks {
             StillAsks::NotKnown
+        }
+
+        async fn refs(&self, _: Option<&SessionAddress>) -> Vec<QuestionRef> {
+            Vec::new()
         }
 
         async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {

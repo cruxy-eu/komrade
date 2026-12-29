@@ -8,10 +8,10 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId};
 use komrade_questions::{
     Advice, AgentStart, Asked, Asker, Choice, Given, How, KeptQuestion, Line, Over, OwnWords, Part,
-    PartGiven, Parts, Pick, Question, Sent,
+    PartGiven, Parts, Pick, Question, QuestionRef, Sent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +41,8 @@ struct Document {
     asker: KeptAsker,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     address: Option<SessionAddress>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    refs: Vec<KeptRef>,
     asked: KeptAsked,
     asked_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +64,15 @@ struct KeptAsker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
     order: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum KeptRef {
+    PullRequest {
+        repository: Repository,
+        number: ItemNumber,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -138,6 +149,23 @@ enum KeptHow {
     AskerGone,
 }
 
+fn kept_ref(of: &QuestionRef) -> KeptRef {
+    match of {
+        QuestionRef::PullRequest { repository, number } => KeptRef::PullRequest {
+            repository: repository.clone(),
+            number: *number,
+        },
+    }
+}
+
+fn question_ref(kept: KeptRef) -> QuestionRef {
+    match kept {
+        KeptRef::PullRequest { repository, number } => {
+            QuestionRef::PullRequest { repository, number }
+        }
+    }
+}
+
 /// The row of `question`. The same question has the same row.
 pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestionError> {
     let (sent, ended) = match question {
@@ -148,12 +176,14 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
         id,
         asker,
         address,
+        refs,
         asked,
         asked_at,
     } = question.question();
     let document = Document {
         asker: asker_of(asker),
         address: address.clone(),
+        refs: refs.iter().map(kept_ref).collect(),
         asked: match asked {
             Asked::Choice(parts) => KeptAsked::Choice {
                 parts: parts.iter().map(part_of).collect(),
@@ -213,6 +243,7 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         },
         address: document.address,
         asked: Asked::Choice(parts),
+        refs: document.refs.into_iter().map(question_ref).collect(),
         asked_at: document.asked_at,
     };
     KeptQuestion::new(question, sent.transpose()?, ended).map_err(not_a_question)

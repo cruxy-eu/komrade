@@ -88,6 +88,15 @@ pub(crate) fn over(over: &core::Over) -> api::Over {
     }
 }
 
+fn question_ref(of: &core::QuestionRef) -> api::QuestionRef {
+    match of {
+        core::QuestionRef::PullRequest { repository, number } => api::QuestionRef::PullRequest {
+            repository: repository.clone(),
+            number: *number,
+        },
+    }
+}
+
 fn question(question: &core::Question) -> api::Question {
     let core::Asked::Choice(parts) = &question.asked;
     api::Question {
@@ -97,6 +106,7 @@ fn question(question: &core::Question) -> api::Question {
             address: question.address.clone(),
             helper: question.asker.helper.clone(),
         },
+        refs: question.refs.iter().map(question_ref).collect(),
         asked: api::Asked::Choice {
             parts: parts.iter().map(part).collect(),
         },

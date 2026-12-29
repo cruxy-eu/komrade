@@ -5,7 +5,9 @@ use std::fmt::Display;
 use chrono::TimeZone;
 use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
-use komrade_questions_client::{Asked, How, LogPage, Over, QuestionId, ReadLog, ReadLogError};
+use komrade_questions_client::{
+    Asked, How, LogPage, Over, QuestionId, QuestionRef, ReadLog, ReadLogError,
+};
 
 use super::{ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who};
 use crate::error::CmdError;
@@ -46,6 +48,7 @@ where
             at.format("%H:%M"),
             who(&over.question.asker)
         ));
+        lines.extend(refers_to(&over.question.refs));
         question_lines(over, &mut lines);
         lines.push(String::new());
     }
@@ -63,6 +66,18 @@ where
     }
     lines.extend(not_kept(&page.keeping));
     lines.join("\n").trim_end().to_owned()
+}
+
+/// What a question is about. A kind that this komrade does not know is not said.
+fn refers_to(refs: &[QuestionRef]) -> Option<String> {
+    let named = refs.iter().filter_map(|it| match it {
+        QuestionRef::PullRequest { repository, number } => {
+            Some(format!("pull request {repository}#{number}"))
+        }
+        QuestionRef::Unknown => None,
+    });
+    let named: Vec<_> = named.collect();
+    (!named.is_empty()).then(|| format!("  About {}", named.join(", ")))
 }
 
 fn question_lines(over: &Over, lines: &mut Vec<String>) {
@@ -117,6 +132,7 @@ fn question_lines(over: &Over, lines: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
+    use komrade_kernel::ItemNumber;
     use komrade_questions_client::{
         Asker, Choice, Keeping, Part, PartGiven, Pick, Question, QuestionText, Sent,
         UnreadableQuestion,
@@ -161,6 +177,7 @@ mod tests {
                     address: Some("claude@kp/api".parse().unwrap()),
                     helper: None,
                 },
+                refs: vec![],
                 asked: Asked::Choice {
                     parts: vec![part(false)],
                 },
@@ -182,6 +199,13 @@ mod tests {
         cut.question.asked = Asked::Choice {
             parts: vec![part(true)],
         };
+        cut.question.refs = vec![
+            QuestionRef::Unknown,
+            QuestionRef::PullRequest {
+                repository: "github.com/acme/widgets".parse().unwrap(),
+                number: ItemNumber::new(13).unwrap(),
+            },
+        ];
         let page = LogPage {
             questions: vec![
                 over('a', "2026-12-29T13:58:02Z", mine.clone(), How::Answered),
@@ -217,6 +241,7 @@ q-bbbbbbbb  08:00  claude@kp/api
 
 2026-12-28
 q-cccccccc  09:30  claude@kp/api
+  About pull request github.com/acme/widgets#13
   > Which secret?
   > q-9z9z9z9z  12:00  me
   Its dialog showed more, which is not kept.

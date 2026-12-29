@@ -1707,6 +1707,13 @@ pub(crate) mod tests {
             komrade_questions::StillAsks::NotKnown
         }
 
+        async fn refs(
+            &self,
+            _: Option<&komrade_kernel::SessionAddress>,
+        ) -> Vec<komrade_questions::QuestionRef> {
+            Vec::new()
+        }
+
         async fn in_terminals(
             &self,
         ) -> Result<komrade_questions::SeenInTerminals, komrade_questions::AskersError> {

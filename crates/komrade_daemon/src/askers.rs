@@ -3,13 +3,15 @@
 
 use std::sync::Arc;
 
+use komrade_kernel::SessionAddress;
 use komrade_questions::{
-    Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
+    Asker, Askers, AskersError, InTerminal, QuestionRef, SeenInTerminals, StandsStillOn, StillAsks,
 };
 use komrade_sessions_api::BlockedOn;
 use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
 
 use crate::control::Mounted;
+use crate::question_refs;
 
 /// Those who ask on this daemon.
 pub(crate) struct AskersHere {
@@ -33,6 +35,13 @@ impl Askers for AskersHere {
             WaitsSince::WentOn => StillAsks::WentOn,
             WaitsSince::Gone => StillAsks::Gone,
             WaitsSince::NotKnown => StillAsks::NotKnown,
+        }
+    }
+
+    async fn refs(&self, address: Option<&SessionAddress>) -> Vec<QuestionRef> {
+        match address {
+            Some(address) => question_refs::of(address, &self.mounted).await,
+            None => Vec::new(),
         }
     }
 

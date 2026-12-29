@@ -6,11 +6,11 @@
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
-use komrade_kernel::QuestionId;
+use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions::{
     Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Given, How, KeptQuestion,
-    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionStore, QuestionStoreError,
-    QuestionsConfig, Sent,
+    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, QuestionStore,
+    QuestionStoreError, QuestionsConfig, Sent,
 };
 
 /// Nobody is behind the seeds, so none is ever silent.
@@ -202,10 +202,15 @@ fn decided(
         Decided::WentOn => (None, How::WentOn),
         Decided::NotKnown => (None, How::NotKnown),
     };
+    let pull_request = address.as_ref().map(|_| QuestionRef::PullRequest {
+        repository: "github.com/acme/widgets".parse().expect("a repository"),
+        number: ItemNumber::new(11).expect("a number"),
+    });
     let question = Question {
         id,
         asker,
         address,
+        refs: pull_request.into_iter().collect(),
         asked,
         asked_at: at - TimeDelta::minutes(4),
     };

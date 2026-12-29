@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
@@ -37,8 +37,25 @@ impl fmt::Debug for QuestionText {
 pub struct Question {
     pub id: QuestionId,
     pub asker: Asker,
+    /// What it is about, as that was when it was asked. Missing when nothing is known of that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<QuestionRef>,
     pub asked: Asked,
     pub asked_at: Timestamp,
+}
+
+/// Something that a question refers to:
+/// `{ "kind": "pull-request", "repository": "github.com/acme/widgets", "number": 13 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum QuestionRef {
+    PullRequest {
+        repository: Repository,
+        number: ItemNumber,
+    },
+    /// A kind that this client does not know. It shows nothing for it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

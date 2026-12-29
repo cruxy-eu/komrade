@@ -30,7 +30,9 @@ mod kept;
 mod memory;
 mod questions;
 
-pub use asked::{Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick};
+pub use asked::{
+    Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick, QuestionRef,
+};
 pub use asker::{
     AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
 };

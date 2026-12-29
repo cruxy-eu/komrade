@@ -481,6 +481,7 @@ These are about [the questions](domains/questions.md).
 | Decision | Reason | Spec |
 |---|---|---|
 | A question is kept as soon as it is asked, and for good with what was answered once it is over. A permission never is. | Tom: questions are not to be lost, decisions stay, and whether an agent may run a command is none. | [What is kept](domains/questions.md#what-is-kept) |
+| A question may refer to pull requests and to a ticket, all of them optional, and its project is that of its workspace. The daemon fills in the pull requests, and an agent names the ticket. | Tom approved optional refs. | [What it refers to](domains/questions.md#what-it-refers-to) |
 
 ### By Tom, on 2026-12-28
 

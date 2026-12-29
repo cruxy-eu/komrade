@@ -560,6 +560,7 @@ mod tests {
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
+    use komrade_kernel::SessionAddress;
     use komrade_questions as core;
     use komrade_questions_client::{DialogEnded, EndedWith, Speaker, Waited};
     use komrade_questions_server::QuestionsServer;
@@ -577,6 +578,10 @@ mod tests {
                 true => core::StillAsks::WentOn,
                 false => core::StillAsks::NotKnown,
             }
+        }
+
+        async fn refs(&self, _: Option<&SessionAddress>) -> Vec<core::QuestionRef> {
+            Vec::new()
         }
 
         async fn in_terminals(

@@ -14,6 +14,7 @@ mod store;
 mod wire;
 
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -24,8 +25,8 @@ use komrade_control_server::{
 };
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Input, Keeping, KeptQuestion, Now, Output, QuestionStores, Questions,
-    QuestionsConfig, QuestionsEvent, Replied, StillAsks, Waited, Watched,
+    Asker, Askers, Input, Keeping, KeptQuestion, Now, Output, QuestionRef, QuestionStores,
+    Questions, QuestionsConfig, QuestionsEvent, Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -68,6 +69,7 @@ struct Shared {
     publisher: Publisher<QuestionsChange>,
     emitted: mpsc::UnboundedSender<QuestionsEvent>,
     to_keep: mpsc::UnboundedSender<Box<KeptQuestion>>,
+    refs: Refs,
     /// Changes when somebody who waits for an answer or for a save has to look again.
     news: watch::Sender<()>,
     looks: Notify,
@@ -108,7 +110,7 @@ impl QuestionsServer {
         config: QuestionsConfig,
         run: RunId,
     ) -> Result<(Self, QuestionsEvents), LoadQuestionsError> {
-        let stores = Arc::new(stores);
+        let (askers, stores) = (Arc::new(askers), Arc::new(stores));
         let kept = store::load(Arc::clone(&stores), config.over_known).await?;
         let (emitted, events) = mpsc::unbounded_channel();
         let (to_keep, waiting) = mpsc::unbounded_channel();
@@ -122,6 +124,7 @@ impl QuestionsServer {
             publisher: Publisher::new(),
             emitted,
             to_keep,
+            refs: Refs::of(Arc::clone(&askers)),
             news: watch::Sender::new(()),
             looks: Notify::new(),
             looked: watch::Sender::new(0),
@@ -139,7 +142,7 @@ impl QuestionsServer {
         let looking = Arc::clone(&shared);
         tokio::spawn(async move {
             let _closing = closing;
-            looking.look(askers).await;
+            looking.look(&*askers).await;
         });
         let questions = Self {
             shared,
@@ -271,6 +274,24 @@ impl QuestionsServer {
     }
 }
 
+type Referred = Pin<Box<dyn Future<Output = Vec<QuestionRef>> + Send>>;
+
+/// What the questions of a session refer to, of [`Askers`].
+struct Refs {
+    of_a_session: Box<dyn Fn(Option<SessionAddress>) -> Referred + Send + Sync>,
+}
+
+impl Refs {
+    fn of(askers: Arc<impl Askers>) -> Self {
+        Self {
+            of_a_session: Box::new(move |address| {
+                let askers = Arc::clone(&askers);
+                Box::pin(async move { askers.refs(address.as_ref()).await })
+            }),
+        }
+    }
+}
+
 impl Shared {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
@@ -311,6 +332,16 @@ impl Shared {
                 Output::Happened(event) => {
                     // A host that takes none hears of none.
                     let _ = self.emitted.send(event);
+                }
+                Output::FindRefs { id, address } => {
+                    let refs = (self.refs.of_a_session)(address);
+                    let shared = Weak::clone(&self.myself);
+                    tokio::spawn(async move {
+                        let refs = refs.await;
+                        if let Some(shared) = shared.upgrade() {
+                            shared.tell(Input::RefersTo { id, refs });
+                        }
+                    });
                 }
                 Output::Look(askers) => {
                     held.to_look_at.extend(askers);
@@ -369,7 +400,7 @@ impl Shared {
     }
 
     /// Asks what is wanted of those who ask, for as long as the daemon runs. What is wanted meanwhile is asked next, once.
-    async fn look(&self, askers: impl Askers) {
+    async fn look(&self, askers: &impl Askers) {
         loop {
             self.looks.notified().await;
             let to_look_at = {

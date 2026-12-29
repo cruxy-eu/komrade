@@ -19,6 +19,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
 | **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
+| **Refs** | What it is about besides its workspace, all of it optional: pull requests, and *next* a ticket. |
 | **Answered where** | Here, or in its terminal alone. |
 
 - **A dialog is taken as it comes.**
@@ -28,6 +29,20 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
   Whoever asked makes labels of the numbers.
 - What an agent wrote is cleaned before it is kept, and is only ever shown.
 - No log, no event and no `Debug` says what was asked or answered.
+
+### What it refers to
+
+- **Its project is that of its workspace**, which the address of its asker names, so it is no ref.
+- **The daemon fills in the pull requests** at the moment that the question is asked, and nobody types them: the one of each branch that is checked out in the workspace, as review shows it, merged and closed ones too.
+- **Nothing hangs on a ref.**
+  A question with none is asked, answered and kept like any other.
+  It is on the list at once, and what it refers to follows a moment later, without a look at a forge.
+  A free session has no workspace, so its questions refer to nothing.
+- **They are values, as they were then.**
+  The same question that is asked again keeps its first ones, and they are still there when the workspace is gone.
+- *Next*: an agent that asks with a command of komrade names its ticket, by the key that its tracker uses, as `SHOP-41` or `#12`.
+  Nothing in komrade links a workspace to one, so a question of a dialog has none.
+- A client shows nothing for a kind that it does not know.
 
 ## The states
 
@@ -191,7 +206,7 @@ It has every question that is over, the one that ended last first, whoever decid
 | Its agent went on, and its dialog said nothing | Just that, and that it is not known whether I answered in its terminal. |
 | Its agent is gone, and its dialog said nothing | Just that. |
 
-- Each has the question with all its answers and what each leads to, what was answered, when, who asked, and the address of that session, which names the workspace.
+- Each has the question with all its answers and what each leads to, what was answered, when, who asked, the address of that session, which names the workspace, and [what it refers to](#what-it-refers-to).
   Whoever shows a row needs nothing else for it.
 - Of one that ended in another way than with my answer, what I had answered from here is in it too.
   When its dialog said nothing, it says that it is not known whether its agent took that.
@@ -206,6 +221,6 @@ It has every question that is over, the one that ended last first, whoever decid
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what I answered, and how it ended. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
+| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, and how it ended. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
 
 `QuestionStore` keeps it, in the table `questions` of the archive.

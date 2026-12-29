@@ -1,11 +1,11 @@
 //! The JSON of the questions on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
-use komrade_kernel::QuestionId;
+use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogOpened, EndedWith, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
-    Opened, Over, Part, PartGiven, Pick, Question, QuestionText, QuestionsChange,
+    Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange,
     QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals, Timestamp,
     UnreadableQuestion, WaitForAnswer, Waited,
 };
@@ -118,6 +118,7 @@ fn question() -> Question {
             address: Some("claude@kp/api".parse().expect("an address")),
             helper: None,
         },
+        refs: vec![],
         asked: Asked::Choice {
             parts: vec![part()],
         },
@@ -431,6 +432,24 @@ fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
     let not_in_it = ReadLogError::NotInIt { id: id() };
     is_written_as(&not_in_it, &json!({ "error": "not-in-it", "id": ID }));
     is_written_as(&ReadLogError::NotYours, &json!({ "error": "not-yours" }));
+}
+
+#[test]
+fn a_question_says_what_it_refers_to_and_a_kind_that_is_not_known_costs_nothing() {
+    let asked = Question {
+        refs: vec![QuestionRef::PullRequest {
+            repository: "github.com/acme/widgets".parse().expect("a repository"),
+            number: ItemNumber::new(13).expect("a number"),
+        }],
+        ..question()
+    };
+    let refs = json!([
+        { "kind": "pull-request", "repository": "github.com/acme/widgets", "number": 13 },
+    ]);
+    is_written_as(&asked, &with(&json!({ "refs": refs })));
+    let later = with(&json!({ "refs": [{ "kind": "milestone", "name": "0.19" }] }));
+    let read: Question = serde_json::from_value(later).expect("read");
+    assert_eq!(read.refs, [QuestionRef::Unknown]);
 }
 
 #[test]

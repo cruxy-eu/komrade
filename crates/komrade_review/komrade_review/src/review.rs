@@ -454,6 +454,17 @@ impl<'a> Changes<'a> {
         self.review.known.get(&host)?.merged_from(change)
     }
 
+    /// The pull request of `change` as its row shows it: the open one that concerns me, and else what
+    /// [`MergedBranch::current`] says, merged or not. `None` when none is known.
+    pub fn pull_request(self, change: &ChangeId) -> Option<PullRequestNumber> {
+        let concerns_me = self.review.changes.pull_request(change).map(|it| it.number);
+        concerns_me.or_else(|| {
+            let of_branch = self.merged(change)?;
+            let merged = of_branch.current().map(|it| it.number);
+            merged.or_else(|| of_branch.unmerged.as_ref().map(|it| it.number))
+        })
+    }
+
     /// The pull request of `change` that was merged with its head at exactly `commit`: the commit that is checked out
     /// now, which can be a later one than a source of checkouts last stated. `None` when no such merge is known.
     pub fn merged_at(self, change: &ChangeId, commit: &CommitId) -> Option<&'a MergedPullRequest> {

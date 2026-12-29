@@ -175,6 +175,7 @@ mod tests {
                 order: 1,
             },
             address: None,
+            refs: Vec::new(),
             asked: Asked::Choice(parts()),
             asked_at: DateTime::UNIX_EPOCH,
         }

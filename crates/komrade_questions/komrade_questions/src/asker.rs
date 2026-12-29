@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{SessionAddress, SessionId};
 
+use crate::asked::QuestionRef;
+
 /// One start of an agent, by an ID that no other start has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentStart(String);
@@ -99,6 +101,13 @@ pub trait Askers: Send + Sync + 'static {
     /// By what that speaker did since the [`order`](Asker::order) of `asker`, and never by what it does now: it may ask
     /// something else by then.
     fn still_asks(&self, asker: &Asker) -> impl Future<Output = StillAsks> + Send;
+
+    /// What a question of the session at `address` refers to, as far as that is known now, without a look at a forge or at
+    /// another machine.
+    fn refs(
+        &self,
+        address: Option<&SessionAddress>,
+    ) -> impl Future<Output = Vec<QuestionRef>> + Send;
 
     /// Every agent, and every helper of one, that waits for me now.
     fn in_terminals(&self) -> impl Future<Output = Result<SeenInTerminals, AskersError>> + Send;

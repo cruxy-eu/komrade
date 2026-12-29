@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 
-use crate::asked::{AnsweredWhere, Asked, Parts};
+use crate::asked::{AnsweredWhere, Asked, Parts, QuestionRef};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
 use crate::given::{Given, NotGivenError, PartGiven};
 use crate::keeping::{Changed, Keeper, Keeping};
@@ -26,6 +26,8 @@ pub struct Question {
     pub asker: Asker,
     /// What its session was called then. A free one has no address.
     pub address: Option<SessionAddress>,
+    /// What it is about, as that was then. There may be nothing.
+    pub refs: Vec<QuestionRef>,
     pub asked: Asked,
     pub asked_at: DateTime<Utc>,
 }
@@ -184,6 +186,11 @@ pub enum Input {
         id: QuestionId,
         asker: Asker,
     },
+    /// What [`Output::FindRefs`] asked for.
+    RefersTo {
+        id: QuestionId,
+        refs: Vec<QuestionRef>,
+    },
     /// `session` waits for the answer to a question of its own.
     Wait {
         session: SessionId,
@@ -226,6 +233,12 @@ pub enum Output {
     /// This is who stands still now.
     StandStill(StandStill),
     Happened(QuestionsEvent),
+    /// Ask the [`Askers`](crate::Askers) what this new question refers to, which was asked at `address`. It is on the list
+    /// without that already: a hook looks for it there a moment later.
+    FindRefs {
+        id: QuestionId,
+        address: Option<SessionAddress>,
+    },
     /// Ask whether each of these still asks, and who stands still.
     Look(Vec<(QuestionId, Asker)>),
     /// Say that time passed after so long.
@@ -456,6 +469,7 @@ impl Questions {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
             }
+            Input::RefersTo { id, refs } => self.refers_to(&id, refs, &mut out),
             Input::NotTaken { id, asker } => self.not_taken(id, asker, now, &mut out),
             Input::Wait { session, id } => {
                 let waited = self.wait(&session, &id, now, &mut out);
@@ -675,6 +689,30 @@ impl Questions {
         })
     }
 
+    /// The first refs count: those of the moment at which it was asked.
+    fn refers_to(&mut self, id: &QuestionId, refs: Vec<QuestionRef>, out: &mut Vec<Output>) {
+        if refs.is_empty() {
+            return;
+        }
+        let held = self.held.iter_mut().find(|it| it.open.question.id == *id);
+        if let Some(Held { open, .. }) = held {
+            if !open.question.refs.is_empty() {
+                return;
+            }
+            open.question.refs = refs;
+            out.push(Output::Changed(Box::new(open.clone())));
+        } else if let Some(over) = self.over.by_id.get_mut(id) {
+            if !over.question.refs.is_empty() {
+                return;
+            }
+            over.question.refs = refs;
+            out.push(Output::Left(Box::new(over.clone())));
+        } else {
+            return;
+        }
+        self.keeper.save(id);
+    }
+
     fn ask(&mut self, ask: Ask, now: Now, out: &mut Vec<Output>) -> Result<(), AskError> {
         let Ask {
             id,
@@ -715,7 +753,8 @@ impl Questions {
         let question = Question {
             id: id.clone(),
             asker: asker.clone(),
-            address,
+            address: address.clone(),
+            refs: Vec::new(),
             asked,
             // A clock that was set back since then makes none that is still to come.
             asked_at: asked_at.min(now.at),
@@ -733,6 +772,10 @@ impl Questions {
             id: id.clone(),
             session: asker.session.clone(),
         }));
+        out.push(Output::FindRefs {
+            id: id.clone(),
+            address,
+        });
         // One that a hook asks again after the daemon was away may be over by now.
         out.push(Output::Look(vec![(id, asker)]));
         let asked_at = open.question.asked_at;
@@ -1056,6 +1099,8 @@ impl OverOnes {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use komrade_kernel::ItemNumber;
 
     use super::*;
     use crate::asked::{Choice, Part, Pick};
@@ -1637,6 +1682,7 @@ mod tests {
             id: id('a'),
             asker: asker(10),
             address: None,
+            refs: Vec::new(),
             asked: Asked::Choice(parts("Which secret?")),
             asked_at: at(0).at,
         }
@@ -1852,6 +1898,60 @@ mod tests {
         assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
         let known = (Some(given(2)), AnsweredWhere::Here);
         assert_eq!(states(&questions), [(id('a'), known)]);
+    }
+
+    fn pull_request(number: u64) -> Vec<QuestionRef> {
+        vec![QuestionRef::PullRequest {
+            repository: "github.com/acme/widgets".parse().unwrap(),
+            number: ItemNumber::new(number).unwrap(),
+        }]
+    }
+
+    fn refers(name: char, refs: Vec<QuestionRef>) -> Input {
+        Input::RefersTo { id: id(name), refs }
+    }
+
+    #[test]
+    fn a_question_is_there_at_once_and_what_it_refers_to_follows_and_stays() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let find = Output::FindRefs {
+            id: id('a'),
+            address: None,
+        };
+        let refs = |questions: &Questions| questions.open().next().unwrap().question.refs.clone();
+        assert!(questions.handle(ask('a'), at(0)).contains(&find));
+        assert_eq!(refs(&questions), []);
+        assert_eq!(questions.handle(refers('a', Vec::new()), at(0)), []);
+        questions.handle(Input::Saved, at(0));
+
+        let out = questions.handle(refers('a', pull_request(13)), at(0));
+
+        let open = questions.open().next().unwrap().clone();
+        assert_eq!(open.question.refs, pull_request(13));
+        assert!(out.contains(&Output::Changed(Box::new(open))));
+        let kept = saves(&out).map(|it| it.question().refs.clone());
+        assert_eq!(kept, Some(pull_request(13)));
+        // It is asked again, and is what it was.
+        assert!(!questions.handle(ask('a'), at(1)).contains(&find));
+        questions.handle(refers('a', pull_request(14)), at(1));
+        assert_eq!(refs(&questions), pull_request(13));
+        assert_eq!(questions.handle(refers('b', pull_request(13)), at(1)), []);
+    }
+
+    #[test]
+    fn what_a_question_refers_to_is_kept_also_when_it_is_known_after_the_answer_or_the_end() {
+        let ended = || looked(StillAsks::Gone);
+        for (before, is_over) in [(vec![(1, answer(2))], false), (vec![(1, ended())], true)] {
+            let (mut questions, _) = after(before);
+            questions.handle(Input::Saved, at(1));
+
+            let out = questions.handle(refers('a', pull_request(13)), at(1));
+
+            let kept = saves(&out).expect("it is another one than what is kept");
+            assert_eq!(kept.question().refs, pull_request(13));
+            assert_eq!(matches!(kept, KeptQuestion::Over(_)), is_over);
+            assert!(!questions.holds_back(&id('a')));
+        }
     }
 
     #[test]

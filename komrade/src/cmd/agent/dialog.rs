@@ -300,9 +300,10 @@ mod tests {
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
+    use komrade_kernel::SessionAddress;
     use komrade_questions::{
-        Asker, Askers, AskersError, MemoryQuestionStore, QuestionsConfig, SeenInTerminals,
-        StillAsks,
+        Asker, Askers, AskersError, MemoryQuestionStore, QuestionRef, QuestionsConfig,
+        SeenInTerminals, StillAsks,
     };
     use komrade_questions_client::{Answer, How, OpenQuestions};
     use komrade_questions_server::QuestionsServer;
@@ -318,6 +319,10 @@ mod tests {
     impl Askers for NotKnown {
         async fn still_asks(&self, _: &Asker) -> StillAsks {
             StillAsks::NotKnown
+        }
+
+        async fn refs(&self, _: Option<&SessionAddress>) -> Vec<QuestionRef> {
+            Vec::new()
         }
 
         async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {

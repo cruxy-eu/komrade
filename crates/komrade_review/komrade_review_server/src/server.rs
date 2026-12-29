@@ -16,8 +16,8 @@ use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
     FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
     KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent, ReviewStores, SinceMark,
-    SourceId, TitleWords, TitlesKnown,
+    PullRequestNumber, ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
+    ReviewStores, SinceMark, SourceId, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -82,6 +82,8 @@ enum Message {
     InboxSnapshot(ChangeHead, oneshot::Sender<Snapshot<Inbox>>),
     /// Every branch that review knows a merged pull request of.
     Merges(oneshot::Sender<Vec<MergedBranch>>),
+    /// The pull request of a change, as review knows it by now.
+    PullRequest(ChangeId, oneshot::Sender<Option<PullRequestNumber>>),
     /// What a head has at a path. It is read in the clones, and review is not asked: a commit never changes.
     ReadFile(Repository, CommitId, String, oneshot::Sender<Reply>),
     /// Whether a change was merged at a commit.
@@ -256,6 +258,14 @@ impl ReviewServer {
         let (answer, answered) = oneshot::channel();
         self.send(Message::Merges(answer));
         answered.await.ok()
+    }
+
+    /// The pull request of `change` as its row shows it, open or not. No forge is asked: `None` when review knows none, and
+    /// when it is gone.
+    pub async fn pull_request(&self, change: ChangeId) -> Option<PullRequestNumber> {
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::PullRequest(change, answer));
+        answered.await.ok().flatten()
     }
 
     /// For how long a forge is waited for when someone asks whether a commit was merged, how the pull requests of some
@@ -621,6 +631,10 @@ impl<C: ReviewContext> Task<C> {
                 Message::Merges(answer) => {
                     // Whoever asked and went away takes no answer.
                     let _ = answer.send(self.review.changes().merges().cloned().collect());
+                    continue;
+                }
+                Message::PullRequest(change, answer) => {
+                    let _ = answer.send(self.review.changes().pull_request(&change));
                     continue;
                 }
                 Message::MergedAt(change, commit, answer) => {

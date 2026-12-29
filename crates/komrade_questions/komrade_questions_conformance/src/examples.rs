@@ -1,8 +1,9 @@
 //! One example or more of everything that a question that is kept can hold.
 
+use komrade_kernel::ItemNumber;
 use komrade_questions::{
     Advice, AgentStart, Asked, Asker, Choice, Given, How, KeptQuestion, OwnWords, Part, PartGiven,
-    Parts, Pick, Question, Sent,
+    Parts, Pick, Question, QuestionRef, Sent,
 };
 
 use crate::{first_moment, later, named};
@@ -39,9 +40,21 @@ fn whole(character: char) -> Question {
             order: 814,
         },
         address: Some("claude@kp/0.19/api".parse().expect("an address")),
+        refs: refs(),
         asked: Asked::Choice(Parts::new(vec![colour, pages, name_it]).expect("a question")),
         asked_at: first_moment(),
     }
+}
+
+/// One of each kind. It does not compile while there is a kind without one.
+fn refs() -> Vec<QuestionRef> {
+    let _has_an_example = |it: &QuestionRef| match it {
+        QuestionRef::PullRequest { .. } => (),
+    };
+    vec![QuestionRef::PullRequest {
+        repository: "github.com/acme/widgets".parse().expect("a repository"),
+        number: ItemNumber::new(13).expect("a number"),
+    }]
 }
 
 /// A question of a free session, with nothing that may be left out.
@@ -59,6 +72,7 @@ pub(crate) fn bare(character: char) -> Question {
             order: 1,
         },
         address: None,
+        refs: Vec::new(),
         asked: Asked::Choice(Parts::new(vec![part]).expect("a question")),
         asked_at: first_moment(),
     }

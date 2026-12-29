@@ -9,10 +9,11 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
 };
-use komrade_kernel::QuestionId;
+use komrade_kernel::{ItemNumber, QuestionId, SessionAddress};
 use komrade_questions::{
     AgentStart, Asker, Askers, AskersError, InTerminal, KeptQuestion, MemoryQuestionStore, Parts,
-    QuestionStore, QuestionsConfig, QuestionsEvent, SeenInTerminals, StandsStillOn, StillAsks,
+    QuestionRef, QuestionStore, QuestionsConfig, QuestionsEvent, SeenInTerminals, StandsStillOn,
+    StillAsks,
 };
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
@@ -92,6 +93,14 @@ struct Said(Arc<Mutex<(StillAsks, Vec<InTerminal>)>>);
 impl Askers for Said {
     async fn still_asks(&self, _: &Asker) -> StillAsks {
         self.0.lock().expect("not poisoned").0
+    }
+
+    async fn refs(&self, address: Option<&SessionAddress>) -> Vec<QuestionRef> {
+        let pull_request = QuestionRef::PullRequest {
+            repository: "github.com/acme/widgets".parse().unwrap(),
+            number: ItemNumber::new(13).unwrap(),
+        };
+        address.map(|_| pull_request).into_iter().collect()
     }
 
     async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
@@ -271,6 +280,12 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     let asker = &list.questions[0].question.asker;
     let address = asker.address.as_ref().map(ToString::to_string);
     assert_eq!(address.as_deref(), Some("claude@kp/api"));
+    let pull_request = komrade_questions_client::QuestionRef::PullRequest {
+        repository: "github.com/acme/widgets".parse().unwrap(),
+        number: ItemNumber::new(13).unwrap(),
+    };
+    let refers = |it: &OpenQuestions| it.questions[0].question.refs == [pull_request.clone()];
+    served.list_once(refers).await;
 
     let waits = tokio::spawn(async move { agent.wait_for_answer(id()).await });
     let answered = served.me().answer(answer(2)).await.unwrap().unwrap();
@@ -451,6 +466,10 @@ impl Askers for NotKnown {
         StillAsks::NotKnown
     }
 
+    async fn refs(&self, _: Option<&SessionAddress>) -> Vec<QuestionRef> {
+        Vec::new()
+    }
+
     async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
         Err(AskersError {
             reason: "the disk is away".to_owned(),
@@ -602,6 +621,7 @@ fn over(second: u8) -> KeptQuestion {
             order: 1,
         },
         address: None,
+        refs: Vec::new(),
         asked: komrade_questions::Asked::Choice(Parts::new(vec![part]).expect("a question")),
         asked_at: at.into(),
     };
