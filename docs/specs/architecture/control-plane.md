@@ -475,11 +475,12 @@ For reviews, in the second milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. | The thread it started. | The change is not known. The lines are not in the diff at that state. |
-| `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment of a finished review does not change. | The comment as it was before. | The comment is not known, or its review is finished. |
+| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, on a file, or on the change as a whole. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. | The thread it started, and the stamp that it took the place of, when there was one. | The change is not known. The lines or the columns are not in the diff at that state. It has no stamp and no text. |
+| `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that was sent, or that is of a finished review, does not change. | The comment as it was before. | The comment is not known, it was sent, or its review is finished. |
 | `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. | The thread. | The thread is not known. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
-| `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on and its suggestion. | The text. | The change or the review is not known. |
+| `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. Asked for what [was not sent yet](../domains/reviewing.md#sending-stamps), it keeps the request to send that with. | The text, and for what was not sent also its request. | The change or the review is not known. Nothing is there to send. |
+| `mark-comments-sent` | Says that the comments of a request were sent, and in which message of the [Walkie Talkie](../domains/walkie-talkie.md). | The comments that are sent now. | The change or the request is not known. |
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation but `read-item-text` and `read-file` names a change by its repository and its branch.
@@ -493,6 +494,16 @@ An open pull request of a branch comes before any other, whoever opened it, and 
 Each question has five seconds.
 One that has no answer by then is an answer for its own branches, and no error: the client says so, and I choose.
 What a forge says is kept, so the inbox shows it too.
+
+`add-comment` names a stamp as `delete`, `move`, `bad`, `overdone`, `rename`, `test`, `why`, `prove-it` or `keep`.
+Review adds the sentence, so a client sends none.
+The columns of a part of a line are counted in characters from 1.
+
+Sending what was not sent is three steps of the client: `review-as-text`, `send` of the Walkie Talkie with the request it was handed, and `mark-comments-sent`.
+Until that last one, `review-as-text` hands out the same request with the same text, so a client that quit in between sends the same message again and not a second one.
+What I added since goes in a next message.
+When I change or delete a comment of that request, the request ends and the next one is another.
+`mark-comments-sent` leaves out a comment that I changed since, and asked twice it answers the same.
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 

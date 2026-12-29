@@ -1190,9 +1190,9 @@ Delivers:
 - `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, also one on a part of a line, or finds it outdated.
 - The aggregate [`ReviewLog`](domains/reviewing.md#review-log) of a change, and its contract `ReviewStore`, a store of the archive filled by `komrade_archive_sqlite`: reviews are kept from the first comment.
 - The aggregate [`KeptDiff`](domains/reviewing.md#kept-diff) and its contract `DiffStore`: the diff a review was made on is kept in the archive, so a review outlives review's clones.
-- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`.
+- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review`, `review-as-text` and `mark-comments-sent`.
   `add-comment` takes a stamp with or without a text, and a part of a line or a file as its place.
-  One more operation says which comments were sent, and in which message.
+  `mark-comments-sent` says which comments were sent, and in which message.
 - Undo and redo for what I do in a draft.
   Finishing a review is not undone.
 - In the app: [the stamps](domains/hq.md#stamps) with their letters, the ring, the list, `⇧T` and voice.

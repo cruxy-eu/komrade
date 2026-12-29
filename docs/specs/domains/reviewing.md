@@ -358,7 +358,8 @@ Answer each stamp by its number: done, not done and why, or what it asks.
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps the [request](walkie-talkie.md#requests-that-can-be-sent-twice) of the message before it goes.**
   The app asks review for the text, sends it, and then tells review that it went.
-  When the app quits in between, the stamps still count as not sent, and the same request sent again makes no second message.
+  When the app quits in between, the stamps still count as not sent, and the same request with the same text is sent again, which makes no second message.
+  The operations are in [the control plane](../architecture/control-plane.md#the-operations-of-review).
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.
 - **How an agent answers one stamp** is [open](../open-questions.md#how-an-agent-answers-a-stamp).
