@@ -581,7 +581,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Factories(FactoriesInput::WentOutside { project })]
         }
         Event::Factories(FactoriesEvent::ListWithin(within)) => {
-            vec![Routed::Inbox(InboxInput::ListWithin(within))]
+            vec![
+                Routed::Inbox(InboxInput::ListWithin(within.clone())),
+                Routed::Mail(MailInput::ListWithin(within)),
+            ]
         }
         Event::Factories(FactoriesEvent::TellsOf(projects)) => {
             vec![Routed::Inbox(InboxInput::SwitchTellsOf(projects))]
@@ -862,10 +865,12 @@ impl Hq {
                 Routed::Shell(ShellInput::WindowActivated),
                 Routed::Change(ChangeInput::Window(Attention::InFront)),
                 Routed::Terminal(TerminalInput::Window(Attention::InFront)),
+                Routed::Mail(MailInput::Window(Attention::InFront)),
             ],
             Input::WindowLeft => vec![
                 Routed::Change(ChangeInput::Window(Attention::Behind)),
                 Routed::Terminal(TerminalInput::Window(Attention::Behind)),
+                Routed::Mail(MailInput::Window(Attention::Behind)),
             ],
             Input::Command(Command::Shell(command)) => {
                 vec![Routed::Shell(ShellInput::Command(command))]
