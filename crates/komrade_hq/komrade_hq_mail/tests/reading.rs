@@ -263,8 +263,10 @@ fn a_safehouse_opens_at_its_first_message_that_may_be_unread_and_at_its_end_when
     let opens_at = open().open().opens_at;
     assert_eq!(opens_at, Some(OpensAt::Unread(0)), "none can be read");
 
+    // `Unread`, which the place starts with, does not list it.
     let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)], &[]));
     mail.shows(Shown::Place);
+    mail.does(choose(3));
     mail.said(in_safehouse(3), opened(Some(5)));
     mail.takes(answers(&mail, 0, &[3, 5], 5));
     assert_eq!(mail.open().opens_at, Some(OpensAt::End));
