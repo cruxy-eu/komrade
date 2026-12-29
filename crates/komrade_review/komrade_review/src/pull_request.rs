@@ -92,6 +92,13 @@ pub struct Checks {
     pub running: u32,
 }
 
+impl Checks {
+    /// Whether they say how they end: one failed, or there are some and none runs any more.
+    pub(crate) fn have_ended(self) -> bool {
+        self.failed > 0 || (self.running == 0 && self.passed > 0)
+    }
+}
+
 /// What a feed brings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeedNews {

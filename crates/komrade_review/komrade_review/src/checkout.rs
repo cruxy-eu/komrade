@@ -1,6 +1,7 @@
 //! What a source of checkouts states: the branches that its checkouts have, and the commit each is at.
 
 use crate::change::ChangeId;
+use crate::event::KnownSince;
 use crate::pull_request::FetchSource;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -25,10 +26,21 @@ pub struct LocalHead {
     pub source: FetchSource,
 }
 
+/// How far a source of checkouts is with looking for them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Looked {
+    /// Not everywhere: it did not look yet in this run, or looks in a new place. So a checkout that was there all along
+    /// may still come, and one that is missing may be there.
+    #[default]
+    NotEverywhere,
+    Everywhere,
+}
+
 /// Every branch that the checkouts of one source have, as they were at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchesStated {
     pub as_of: Timestamp,
+    pub looked: Looked,
     pub branches: Vec<StatedBranch>,
 }
 
@@ -36,6 +48,7 @@ pub struct BranchesStated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatedBranches {
     as_of: Option<Timestamp>,
+    looked: Looked,
     branches: Vec<StatedBranch>,
 }
 
@@ -49,7 +62,22 @@ impl StatedBranches {
             return;
         }
         self.as_of = Some(stated.as_of);
+        self.looked = stated.looked;
         self.branches = stated.branches;
+    }
+
+    /// Whether what is held is all that there is.
+    pub(crate) fn looked(&self) -> Looked {
+        self.looked
+    }
+
+    /// Since when a change is known that comes with `next`. It is news only when the source had looked everywhere
+    /// before, and has since: what it finds as it goes on looking was there.
+    pub(crate) fn news_since(&self, next: &BranchesStated) -> KnownSince {
+        match (self.looked, next.looked) {
+            (Looked::Everywhere, Looked::Everywhere) => KnownSince::ThisRun,
+            _ => KnownSince::BeforeTheStart,
+        }
     }
 
     /// Every branch, in the order its source stated them.

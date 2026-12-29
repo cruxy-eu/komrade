@@ -368,20 +368,21 @@ impl Opened {
 /// What the sessions say happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionsEvent {
+    /// It started, with the address it has then. One in no workspace has none, and may get one later, which
+    /// [`SessionsPlaced`](Self::SessionsPlaced) says.
     SessionStarted {
         session: Session,
+        address: Option<SessionAddress>,
     },
+    /// It is forgotten, and this is the address it had. Whoever hears it cannot work that out: its record is gone.
     SessionEnded {
         session: Session,
+        address: Option<SessionAddress>,
     },
     /// Another conversation of its agent is kept with it, so it may be the main session of its workspace now.
-    ConversationKept {
-        id: SessionId,
-    },
+    ConversationKept { id: SessionId },
     /// These are in another place now, and so have another address. It is not kept yet of each of them.
-    SessionsPlaced {
-        ids: Vec<SessionId>,
-    },
+    SessionsPlaced { ids: Vec<SessionId> },
 }
 
 /// How the terminal of a session stands.
@@ -683,9 +684,7 @@ enum About {
         opened: OpenedShell,
     },
     EndShells,
-    Start {
-        session: Session,
-    },
+    Start(Addressed),
     Rename {
         session: Session,
         /// The name that its terminal had.
@@ -696,22 +695,20 @@ enum About {
         id: SessionId,
         reason: String,
     },
-    End {
-        session: Session,
-    },
+    End(Addressed),
     /// The terminal `name` did not end, and its session, which was forgotten, is kept again.
     EndUndone {
-        session: Session,
+        ended: Addressed,
         name: TerminalName,
         reason: String,
     },
     /// The sessions forgotten so far.
     Forget {
-        forgotten: Vec<Session>,
+        forgotten: Vec<Addressed>,
     },
     /// The sessions of a workspace that ended so far.
     EndAll {
-        ended: Vec<Session>,
+        ended: Vec<Addressed>,
     },
     KeepPlaces {
         moved: Vec<SessionId>,
@@ -726,6 +723,13 @@ enum About {
     },
 }
 
+/// A session with the address it has as its request is planned: once its record is gone, another one may have its name.
+#[derive(Debug, Clone)]
+struct Addressed {
+    session: Session,
+    address: Option<SessionAddress>,
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Save(Session),
@@ -734,7 +738,7 @@ enum Step {
         session: Session,
         renamed: Option<SessionName>,
     },
-    Remove(Session),
+    Remove(Addressed),
     Start(StartTerminal),
     Show(TerminalName, Show),
     Rename {
@@ -1390,7 +1394,14 @@ impl Sessions {
         if let Some(how) = start.show {
             steps.push(Step::Show(name, how));
         }
-        Plan::steps(Pending::of(About::Start { session }, steps))
+        Plan::steps(Pending::of(About::Start(self.addressed(&session)), steps))
+    }
+
+    fn addressed(&self, session: &Session) -> Addressed {
+        Addressed {
+            session: session.clone(),
+            address: self.address_of(session),
+        }
     }
 
     fn end(&self, id: &SessionId, caller: &Caller) -> Plan {
@@ -1400,19 +1411,15 @@ impl Sessions {
             })));
         };
         let name = session.terminal();
-        let mut steps = vec![Step::Remove(session.clone())];
+        let ending = self.addressed(session);
+        let mut steps = vec![Step::Remove(ending.clone())];
         // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
         // cleaned up. When it does not end, its record is kept again: nothing else says whose what runs on there is.
         if self.live.may_have(&name) {
             steps.extend(self.lobby_for(session, caller));
             steps.push(Step::End(name));
         }
-        Plan::steps(Pending::of(
-            About::End {
-                session: session.clone(),
-            },
-            steps,
-        ))
+        Plan::steps(Pending::of(About::End(ending), steps))
     }
 
     /// Sends the clients of the terminal of `leaving` to the lobby, when `caller` is in it.
@@ -1470,7 +1477,7 @@ impl Sessions {
             if self.live.may_have(&name) {
                 steps.push(Step::End(name));
             }
-            steps.push(Step::Remove(session.clone()));
+            steps.push(Step::Remove(self.addressed(session)));
         }
         Plan::steps(Pending::of(
             About::Forget {
@@ -1536,7 +1543,7 @@ impl Sessions {
                 steps.extend(self.lobby_for(session, caller));
                 steps.push(Step::End(name));
             }
-            steps.push(Step::Remove(session.clone()));
+            steps.push(Step::Remove(self.addressed(session)));
         }
         Plan::steps(Pending::of(About::EndAll { ended: Vec::new() }, steps))
     }
@@ -1658,14 +1665,14 @@ impl Sessions {
             Ok(()) => {
                 self.apply(&step);
                 if let (
-                    Step::Remove(session),
+                    Step::Remove(removed),
                     Some(Pending {
                         about: About::Forget { forgotten: gone } | About::EndAll { ended: gone },
                         ..
                     }),
                 ) = (&step, self.pending.get_mut(&ticket))
                 {
-                    gone.push(session.clone());
+                    gone.push(removed.clone());
                 }
                 self.advance(ticket)
             }
@@ -1698,7 +1705,7 @@ impl Sessions {
                 self.records
                     .sort_by_key(|session| std::cmp::Reverse(session.created_at));
             }
-            Step::Remove(session) => self.records.retain(|kept| kept.id != session.id),
+            Step::Remove(it) => self.records.retain(|kept| kept.id != it.session.id),
             Step::Start(start) => {
                 if let LiveTerminals::Listed(live) = &mut self.live {
                     live.insert(
@@ -1784,10 +1791,10 @@ impl Pending {
                 };
                 Undo::Steps
             }
-            (About::End { session }, Step::End(name)) => {
-                self.steps = VecDeque::from([Step::Save(session.clone())]);
+            (About::End(ended), Step::End(name)) => {
+                self.steps = VecDeque::from([Step::Save(ended.session.clone())]);
                 self.about = About::EndUndone {
-                    session: session.clone(),
+                    ended: ended.clone(),
                     name: name.clone(),
                     reason,
                 };
@@ -1811,9 +1818,9 @@ impl Step {
                 place: session.place.clone(),
                 renamed: renamed.clone(),
             },
-            Step::Remove(session) => Output::Remove {
+            Step::Remove(removed) => Output::Remove {
                 ticket,
-                id: session.id.clone(),
+                id: removed.session.id.clone(),
             },
             Step::Start(start) => Output::Start {
                 ticket,
@@ -1858,9 +1865,10 @@ impl About {
             About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
             About::OpenShell { opened } => vec![answer(Answer::ShellOpened(Ok(opened)))],
             About::EndShells => vec![answer(Answer::ShellsEnded(Ok(())))],
-            About::Start { session } => vec![
+            About::Start(Addressed { session, address }) => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
+                    address,
                 }),
                 answer(Answer::Started(Ok(session))),
             ],
@@ -1871,12 +1879,7 @@ impl About {
                     reason,
                 })))]
             }
-            About::End { session } => vec![
-                Output::Event(SessionsEvent::SessionEnded {
-                    session: session.clone(),
-                }),
-                answer(Answer::Ended(Ok(session))),
-            ],
+            About::End(ended) => vec![ended.ended(), answer(Answer::Ended(Ok(ended.session)))],
             About::EndUndone { name, reason, .. } => {
                 vec![answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
                     name,
@@ -1885,11 +1888,13 @@ impl About {
             }
             About::Forget { forgotten } => {
                 let mut outputs = ended(&forgotten);
+                let forgotten = forgotten.into_iter().map(|it| it.session).collect();
                 outputs.push(answer(Answer::Forgotten(Ok(forgotten))));
                 outputs
             }
             About::EndAll { ended: gone } => {
                 let mut outputs = ended(&gone);
+                let gone = gone.into_iter().map(|it| it.session).collect();
                 outputs.push(answer(Answer::EndedAll(Ok(gone))));
                 outputs
             }
@@ -1965,18 +1970,18 @@ impl About {
                     },
                 )))]
             }
-            (About::Start { .. }, Step::Save(_)) => {
+            (About::Start(_), Step::Save(_)) => {
                 vec![answer(Answer::Started(Err(StartSessionError::NotSaved {
                     reason,
                 })))]
             }
-            (About::Start { .. }, Step::Show(name, _)) => {
+            (About::Start(_), Step::Show(name, _)) => {
                 vec![answer(Answer::Started(Err(StartSessionError::NotShown {
                     name: name.clone(),
                     reason,
                 })))]
             }
-            (About::Start { session }, _) => {
+            (About::Start(Addressed { session, .. }), _) => {
                 vec![answer(Answer::Started(Err(
                     StartSessionError::NotStarted {
                         name: session.terminal(),
@@ -2005,7 +2010,7 @@ impl About {
                     reason,
                 })))]
             }
-            (About::End { session }, _) => {
+            (About::End(Addressed { session, .. }), _) => {
                 vec![answer(Answer::Ended(Err(EndSessionError::NotForgotten {
                     id: session.id,
                     reason,
@@ -2013,13 +2018,13 @@ impl About {
             }
             (
                 About::EndUndone {
-                    session,
+                    ended,
                     name,
                     reason: left,
                 },
                 _,
             ) => vec![
-                Output::Event(SessionsEvent::SessionEnded { session }),
+                ended.ended(),
                 answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
                     name,
                     reason: left,
@@ -2027,7 +2032,7 @@ impl About {
                 }))),
             ],
             (About::Forget { forgotten: gone }, step) => {
-                let forgotten = gone.iter().map(|session| session.id.clone()).collect();
+                let forgotten = gone.iter().map(|it| it.session.id.clone()).collect();
                 let error = match step {
                     Step::End(name) => ForgetSessionsError::TerminalLeft {
                         name: name.clone(),
@@ -2081,23 +2086,25 @@ impl About {
 }
 
 /// That each of `sessions` ended.
-fn ended(sessions: &[Session]) -> Vec<Output> {
-    sessions
-        .iter()
-        .map(|session| {
-            Output::Event(SessionsEvent::SessionEnded {
-                session: session.clone(),
-            })
+fn ended(sessions: &[Addressed]) -> Vec<Output> {
+    sessions.iter().map(Addressed::ended).collect()
+}
+
+impl Addressed {
+    fn ended(&self) -> Output {
+        Output::Event(SessionsEvent::SessionEnded {
+            session: self.session.clone(),
+            address: self.address.clone(),
         })
-        .collect()
+    }
 }
 
 impl Step {
     fn session_id(&self) -> Option<SessionId> {
         match self {
-            Step::Save(session) | Step::SavePlace { session, .. } | Step::Remove(session) => {
-                Some(session.id.clone())
-            }
+            Step::Save(session)
+            | Step::SavePlace { session, .. }
+            | Step::Remove(Addressed { session, .. }) => Some(session.id.clone()),
             _ => None,
         }
     }

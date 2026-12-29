@@ -12,11 +12,11 @@ use komrade_workspaces::{
     Answer, AskForge, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent,
     End, FirstSession, FoundBareClone, FoundCheckouts, FoundTitles, FoundWorktree, HubProject,
     IfOneFails, IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
-    MakeCloneError, MakeWorktreeError, Output, Placement, Proposal, Proposals, ProposeWorkspace,
-    Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError, TakeBackError,
-    Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
-    WorktreeToRemove, WorktreesNotMade,
+    MakeCloneError, MakeWorktreeError, Output, Placed, Placement, Proposal, Proposals,
+    ProposeWorkspace, Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError,
+    TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
+    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -326,6 +326,7 @@ fn a_workspace_is_named_kept_and_then_made() {
         [
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
                 workspace: making_it,
+                how: Placed::Started,
             }),
             Output::MakeWorktrees {
                 id: ID,

@@ -13,8 +13,8 @@ use komrade_kernel::{
 
 use super::adding::not_made;
 use super::{
-    Kept, NotReady, Output, Project, ProjectUnavailable, Request, RequestId, Step, Workspaces,
-    WorkspacesEvent, not_started, owner_of,
+    Kept, NotReady, Output, Placed, Project, ProjectUnavailable, Request, RequestId, Step,
+    Workspaces, WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
     AtPath, BranchStart, FetchBranchError, IfOneFails, MakeCloneError, MakeWorktreeError,
@@ -507,7 +507,10 @@ impl Workspaces {
         self.keep(&making.workspace);
         let workspace = making.workspace.clone();
         vec![
-            Output::Emit(WorkspacesEvent::WorkspacePlaced { workspace }),
+            Output::Emit(WorkspacesEvent::WorkspacePlaced {
+                workspace,
+                how: Placed::Started,
+            }),
             self.make(id, making),
         ]
     }

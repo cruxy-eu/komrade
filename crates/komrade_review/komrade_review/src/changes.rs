@@ -27,7 +27,10 @@ pub struct StackPlace {
 pub(crate) struct Known {
     /// The branch it is compared with: the base of its pull request, and what a checkout says of it otherwise.
     pub(crate) base: Option<BranchName>,
+    /// The one that is the change's.
     pub(crate) pull_request: Option<PullRequestSummary>,
+    /// The other open ones from its branch, into other bases, by number. Only the events speak of them.
+    pub(crate) others: Vec<PullRequestSummary>,
     /// The commit that a checkout has its branch at, when a source said so.
     pub(crate) local: Option<LocalHead>,
 }
@@ -43,6 +46,13 @@ pub(crate) struct Known {
 pub(crate) struct KnownChanges {
     known: BTreeMap<ChangeId, Known>,
     parents: BTreeMap<ChangeId, ChangeId>,
+}
+
+impl Known {
+    /// Every open pull request from its branch.
+    pub(crate) fn open(&self) -> impl Iterator<Item = &PullRequestSummary> {
+        self.pull_request.iter().chain(&self.others)
+    }
 }
 
 impl KnownChanges {
@@ -66,11 +76,13 @@ impl KnownChanges {
                 repository: pull_request.repository.clone(),
                 branch: pull_request.head.clone(),
             };
-            known.entry(change).or_insert_with(|| Known {
-                base: Some(pull_request.base.clone()),
-                pull_request: Some(pull_request.clone()),
-                local: None,
-            });
+            let branch = known.entry(change).or_default();
+            if branch.pull_request.is_some() {
+                branch.others.push(pull_request.clone());
+            } else {
+                branch.base = Some(pull_request.base.clone());
+                branch.pull_request = Some(pull_request.clone());
+            }
         }
         for StatedBranch { change, base, head } in stated {
             let branch = known.entry(change.clone()).or_default();

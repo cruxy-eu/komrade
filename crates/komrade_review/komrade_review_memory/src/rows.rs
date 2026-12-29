@@ -72,6 +72,7 @@ impl RowSource for MemoryRows {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
+    use komrade_review::Looked;
     use komrade_review_inbox::{RowId, StatedRow};
 
     use super::*;
@@ -79,6 +80,7 @@ mod tests {
     fn stated(title: &str) -> RowsStated {
         RowsStated {
             as_of: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
+            looked: Looked::Everywhere,
             groups: Vec::new(),
             rows: vec![StatedRow::new(RowId::new("note:1"), title)],
         }

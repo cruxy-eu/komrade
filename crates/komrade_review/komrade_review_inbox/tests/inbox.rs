@@ -11,8 +11,9 @@ use common::{DEFAULT_BRANCH, Desk, HEAD, Outline, Scene};
 use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
     BranchName, CommitId, Concern, Delivery, FeedError, FetchSource, ForgeHost, ForgeStack, Input,
-    LocalHead, MergedBranch, MergedPullRequest, MergesFound, PullRequestNumber, PullRequestSummary,
-    Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus, Unmerged, UnmergedState,
+    KnownSince, LocalHead, MergedBranch, MergedPullRequest, MergesFound, PullRequestNumber,
+    PullRequestSummary, Review, ReviewConfig, ReviewEvent, SourceId, SourceStatus, Unmerged,
+    UnmergedState,
 };
 use komrade_review_inbox::{
     Adoption, Attachment, CheckoutAt, GroupId, Inbox, InboxProjection, RowId, RowsStated,
@@ -1171,6 +1172,7 @@ fn the_inbox_is_another_one_only_when_what_it_heard_changes_what_it_shows() {
 
     inbox.heard(&ReviewEvent::ChangeAppeared {
         change: scene.change(&widgets, "feature/elsewhere"),
+        known: KnownSince::ThisRun,
     });
     assert_eq!(
         inbox.settle(review.changes()).inbox,

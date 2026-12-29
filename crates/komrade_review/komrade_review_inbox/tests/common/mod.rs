@@ -7,7 +7,7 @@ use chrono::{SecondsFormat, TimeDelta, TimeZone};
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{
     BranchName, ChangeHead, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource, ForgeHost,
-    Input, Output, PullRequestNumber, PullRequestSummary, ReadState, Review, ReviewConfig,
+    Input, Looked, Output, PullRequestNumber, PullRequestSummary, ReadState, Review, ReviewConfig,
     ReviewEvent, SourceId, SourceStatus, Timestamp,
 };
 use komrade_review_inbox::{
@@ -89,6 +89,7 @@ impl Scene {
     pub fn rows(&self, minutes: i64, rows: Vec<StatedRow>) -> RowsStated {
         RowsStated {
             as_of: self.at(minutes),
+            looked: Looked::Everywhere,
             groups: Vec::new(),
             rows,
         }

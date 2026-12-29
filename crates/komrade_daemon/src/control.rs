@@ -508,7 +508,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
         // When it is lost, the layout of its panes names a session that is not there, which no window shows,
         // and my mailbox says that it waits for my answer until it is worked out again.
         FeatureEvent::Sessions(event) => match *event {
-            SessionsEvent::SessionEnded { session } => {
+            SessionsEvent::SessionEnded { session, .. } => {
                 if let Some(workspaces) = mounted.workspaces.get() {
                     workspaces.session_ended(session.id.clone());
                 }
@@ -691,8 +691,8 @@ pub(crate) mod tests {
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
     use komrade_review::{
-        BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, PullRequestNumber,
-        PullRequestSummary, ReviewStores, SourceId, Timestamp,
+        BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, KnownSince, Looked,
+        PullRequestNumber, PullRequestSummary, ReviewStores, SourceId, Timestamp,
     };
     use komrade_review_client::{self as wire, ChangeName, ReviewClient};
     use komrade_review_inbox::{Attachment, RowId, RowsStated, StatedRow};
@@ -757,6 +757,7 @@ pub(crate) mod tests {
             };
             let rows = MemoryRows::new(RowsStated {
                 as_of: nine(),
+                looked: Looked::Everywhere,
                 groups: Vec::new(),
                 rows: vec![worktree],
             });
@@ -914,7 +915,10 @@ pub(crate) mod tests {
         assert_eq!(inbox.groups[0].rows[0].id, ROW);
         assert_eq!(
             heard.next().await.unwrap(),
-            FeatureEvent::Review(ReviewEvent::ChangeAppeared { change: change() })
+            FeatureEvent::Review(ReviewEvent::ChangeAppeared {
+                change: change(),
+                known: KnownSince::BeforeTheStart,
+            })
         );
 
         let name = ChangeName {

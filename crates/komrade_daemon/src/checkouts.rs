@@ -12,17 +12,18 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
 use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_machine::Client;
-use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
+use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Looked, Timestamp};
 use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
 use komrade_session::{Place, Session};
 use komrade_tmux::TmuxSession;
-use komrade_workspaces::{Contents, FoundWorktree, Tree};
+use komrade_workspaces::{Contents, FoundWorktree, Tree, TreeSearch};
 use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
@@ -90,6 +91,8 @@ pub(crate) enum Attention {
 #[derive(Clone)]
 pub struct WorkspaceRows {
     tree: watch::Sender<Arc<Tree>>,
+    /// How many trees were told of which not everything was searched.
+    unsearched: Arc<AtomicU64>,
     sessions: watch::Sender<()>,
     searches: watch::Receiver<()>,
     attention: watch::Receiver<Attention>,
@@ -97,6 +100,10 @@ pub struct WorkspaceRows {
 
 impl WorkspaceRows {
     pub(crate) fn state(&self, tree: Tree) {
+        // Counted before it is told: whoever reads the count and then the tree never misses one that it was told of.
+        if tree.search == TreeSearch::First {
+            self.unsearched.fetch_add(1, Ordering::SeqCst);
+        }
         self.tree.send_replace(Arc::new(tree));
     }
 
@@ -124,6 +131,7 @@ impl WorkspaceRows {
         let (_, attention) = watch::channel(Attention::Nobody);
         let rows = Self {
             tree,
+            unsearched: Arc::default(),
             sessions,
             searches,
             attention,
@@ -146,8 +154,14 @@ struct Watch {
     due: Option<Woken>,
     /// What the last read found. None before the first one, and after one that was broken off.
     on_disk: Option<OnDisk>,
-    /// The rows that were stated last.
-    stated: Vec<StatedRow>,
+    /// What was stated last, or is as soon as `whole` is.
+    stated: Option<RowsStated>,
+    /// How many trees were told, by the last read, of which not everything was searched.
+    unsearched: u64,
+    /// The same, by the last read that was stated.
+    unsearched_stated: u64,
+    /// What is stated next, whatever happens: the set before it said the same rows, and that not everything was searched.
+    whole: Option<RowsStated>,
 }
 
 /// Why nothing was read.
@@ -217,7 +231,11 @@ impl Checkout {
 
 impl CheckoutReporter {
     pub(crate) fn new(read_sessions: ReadSessions) -> Self {
-        let (tree, tree_stated) = watch::channel(Arc::default());
+        // Nothing was searched until it is told of a tree.
+        let (tree, tree_stated) = watch::channel(Arc::new(Tree {
+            search: TreeSearch::First,
+            ..Tree::default()
+        }));
         let (sessions, sessions_changed) = watch::channel(());
         let (searches, searches_due) = watch::channel(());
         let (asked, asks) = watch::channel(());
@@ -226,6 +244,7 @@ impl CheckoutReporter {
             sessions: read_sessions,
             rows: WorkspaceRows {
                 tree,
+                unsearched: Arc::default(),
                 sessions,
                 searches: searches_due,
                 attention: looks.clone(),
@@ -242,7 +261,10 @@ impl CheckoutReporter {
                 heads: None,
                 due: Some(Woken::Told),
                 on_disk: None,
-                stated: Vec::new(),
+                stated: None,
+                unsearched: 0,
+                unsearched_stated: 0,
+                whole: None,
             }),
         }
     }
@@ -284,6 +306,7 @@ impl CheckoutReporter {
             return Ok(rows);
         }
 
+        let unsearched = self.rows.unsearched.load(Ordering::SeqCst);
         let tree = Arc::clone(&watch.tree.borrow_and_update());
         watch.sessions.borrow_and_update();
         let attention = *watch.attention.borrow_and_update();
@@ -310,6 +333,7 @@ impl CheckoutReporter {
         watch.heads = heads;
         let (rows, on_disk, may_miss) = rows.map_err(|reason| ReadError::Sessions { reason })?;
         watch.on_disk = Some(on_disk);
+        watch.unsearched = unsearched;
         if may_miss {
             self.searches.send_replace(());
         }
@@ -338,19 +362,31 @@ impl RowSource for CheckoutReporter {
 
     async fn next(&self) -> RowsStated {
         loop {
+            if let Some(whole) = self.watch.lock().await.whole.take() {
+                return whole;
+            }
             let woken = self.watch.lock().await.due().await;
             let read = || async { self.read(&mut *self.watch.lock().await, &woken).await };
             let read = read.retry(TRY_AGAIN).notify(|error, after| {
                 tracing::warn!(%error, ?after, "the rows for review are read again");
             });
             // It gives up on no failure. If it did, what was due still is.
-            let Ok(stated) = read.await else {
+            let Ok(mut stated) = read.await else {
                 continue;
             };
             let mut watch = self.watch.lock().await;
             watch.due = None;
-            if woken == Woken::Told || stated.rows != watch.stated {
-                watch.stated.clone_from(&stated.rows);
+            // A new place was searched before anybody read that it was to be. What was found there is no news, and only a
+            // set that says that not everything was searched tells.
+            let was_passed_over =
+                watch.unsearched > watch.unsearched_stated && stated.looked == Looked::Everywhere;
+            watch.unsearched_stated = watch.unsearched;
+            if woken == Woken::Told || was_passed_over || watch.is_news(&stated) {
+                watch.stated = Some(stated.clone());
+                if was_passed_over {
+                    watch.whole = Some(stated.clone());
+                    stated.looked = Looked::NotEverywhere;
+                }
                 return stated;
             }
         }
@@ -358,6 +394,13 @@ impl RowSource for CheckoutReporter {
 }
 
 impl Watch {
+    /// Whether `now` says something else than what was stated last, whatever their moments.
+    fn is_news(&self, now: &RowsStated) -> bool {
+        self.stated.as_ref().is_none_or(|last| {
+            (&last.looked, &last.groups, &last.rows) != (&now.looked, &now.groups, &now.rows)
+        })
+    }
+
     /// Why a set is to be read, once one is. It stays due until it was read, also when whoever waits for it goes away.
     async fn due(&mut self) -> Woken {
         let woken = match self.due.take() {
@@ -488,6 +531,10 @@ impl OnDisk {
         let projects = self.tree.projects.iter();
         RowsStated {
             as_of,
+            looked: match self.tree.search {
+                TreeSearch::First => Looked::NotEverywhere,
+                TreeSearch::Again | TreeSearch::Done => Looked::Everywhere,
+            },
             groups: projects.map(|it| group_of(&it.name)).collect(),
             rows: self.rows(sessions, tmux),
         }
@@ -926,6 +973,76 @@ mod tests {
         let stated = soon(&reporter).await;
         assert_eq!(stated.groups, [group_of(&"acme".parse().unwrap())]);
         assert_eq!(stated.rows, []);
+    }
+
+    #[tokio::test]
+    async fn the_rows_say_that_not_everything_was_looked_at_until_the_projects_were_searched() {
+        let reporter = reporter();
+        let searched = |search| Tree {
+            search,
+            ..found_at(&[])
+        };
+
+        let mut looked = vec![soon(&reporter).await.looked];
+        for search in [TreeSearch::First, TreeSearch::Done, TreeSearch::Again] {
+            reporter.workspaces().state(searched(search));
+            looked.push(soon(&reporter).await.looked);
+        }
+
+        assert_eq!(
+            looked,
+            [
+                // Before it was told of any project.
+                Looked::NotEverywhere,
+                Looked::NotEverywhere,
+                Looked::Everywhere,
+                Looked::Everywhere,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_that_is_over_before_anybody_read_that_it_began_is_said_to_have_been_one() {
+        let reporter = reporter();
+        reporter.workspaces().state(Tree::default());
+        soon(&reporter).await;
+
+        // I declare a project, and its search is quick.
+        reporter.workspaces().state(Tree {
+            search: TreeSearch::First,
+            ..Tree::default()
+        });
+        reporter.workspaces().state(found_at(&[]));
+        let (during, after) = (soon(&reporter).await, soon(&reporter).await);
+
+        let acme = [group_of(&"acme".parse().unwrap())];
+        assert_eq!(
+            (&during.groups[..], during.looked),
+            (&acme[..], Looked::NotEverywhere)
+        );
+        assert_eq!(
+            (&after.groups[..], after.looked),
+            (&acme[..], Looked::Everywhere)
+        );
+        let nothing_else = tokio::time::timeout(Duration::from_millis(200), reporter.next());
+        assert!(nothing_else.await.is_err(), "it is said once");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_that_finds_the_same_rows_says_that_the_search_is_over() {
+        let reporter = reporter();
+        let before = soon(&reporter).await;
+
+        reporter.workspaces().state(Tree::default());
+        // The refresh comes first, and takes in the tree that was told.
+        reporter.watch.lock().await.due = Some(Woken::Asked);
+        let refreshed = soon(&reporter).await;
+
+        assert_eq!(before.rows, refreshed.rows);
+        assert_eq!(
+            (before.looked, refreshed.looked),
+            (Looked::NotEverywhere, Looked::Everywhere)
+        );
     }
 
     #[test]

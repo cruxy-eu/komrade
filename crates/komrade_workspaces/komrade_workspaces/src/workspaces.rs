@@ -1061,11 +1061,20 @@ pub enum Output {
     Answer { id: RequestId, answer: Answer },
 }
 
+/// How a workspace came to its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placed {
+    /// It was started: its worktrees are made next.
+    Started,
+    /// A worktree that was there was adopted as it.
+    Adopted,
+}
+
 /// What happened to a workspace, and what is known of all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspacesEvent {
     /// A workspace has its name and its machine, for good.
-    WorkspacePlaced { workspace: Workspace },
+    WorkspacePlaced { workspace: Workspace, how: Placed },
     /// Its worktrees were not made after all. Nothing of it is left, and its name is free again.
     WorkspaceWithdrawn { workspace: Workspace },
     /// Its worktrees were made, and it is at `directory` on its machine: its first session can start.
@@ -1410,6 +1419,7 @@ impl Workspaces {
                 self.keep(&workspace);
                 let placed = Output::Emit(WorkspacesEvent::WorkspacePlaced {
                     workspace: workspace.clone(),
+                    how: Placed::Adopted,
                 });
                 let Some(directory) = self.listed(&workspace).directory else {
                     // Its project lost its directory since it was asked.

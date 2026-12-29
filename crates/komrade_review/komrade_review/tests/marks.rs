@@ -496,6 +496,7 @@ fn a_checkout_that_moves_its_branch_says_that_the_local_head_moved_when_it_was_c
         [ReviewEvent::ChangeMoved {
             change: stage.one.clone(),
             head: ChangeHead::Local,
+            from: Some(commit(HEAD)),
             commit: commit(LOCAL_HEAD),
             at: stage.scene.at(5),
         }]

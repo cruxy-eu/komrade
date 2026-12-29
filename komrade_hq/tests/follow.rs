@@ -29,7 +29,8 @@ use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{ItemNumber, ItemReference, Repository};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
-    FetchSource, FileAtHead, ForgeHost, PullRequestNumber, PullRequestSummary, SourceId, Timestamp,
+    FetchSource, FileAtHead, ForgeHost, Looked, PullRequestNumber, PullRequestSummary, SourceId,
+    Timestamp,
 };
 use komrade_review_client::SourceStatus;
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -134,6 +135,7 @@ fn row_on_the_branch(title: &str) -> StatedRow {
 fn stated(rows: Vec<StatedRow>) -> RowsStated {
     RowsStated {
         as_of: nine(),
+        looked: Looked::Everywhere,
         groups: Vec::new(),
         rows,
     }

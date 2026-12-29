@@ -13,8 +13,8 @@ use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
     AskForge, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern,
     Extent, FeedError, FetchSource, FileAtHead, ForgeHost, ForgeItem, ForgeSwitch, IssueState,
-    ItemKind, LookedUp, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber,
-    PullRequestSummary, ReviewEvent, SourceId, Timestamp, TitleWords,
+    ItemKind, KnownSince, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest,
+    PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -209,6 +209,7 @@ fn worktree() -> StatedRow {
 fn stated(minutes: i64, rows: Vec<StatedRow>) -> RowsStated {
     RowsStated {
         as_of: at(minutes),
+        looked: Looked::Everywhere,
         groups: Vec::new(),
         rows,
     }
@@ -558,7 +559,8 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
             change: ChangeId {
                 repository: widgets(),
                 branch: BranchName::new(BRANCH).unwrap(),
-            }
+            },
+            known: KnownSince::BeforeTheStart,
         }),
         "its forge made the change known, with no checkout"
     );
@@ -1058,7 +1060,8 @@ async fn review_tells_that_a_change_appeared() {
             change: ChangeId {
                 repository: widgets(),
                 branch: BranchName::new(BRANCH).unwrap(),
-            }
+            },
+            known: KnownSince::BeforeTheStart,
         })
     );
     served.server.stop().await;
