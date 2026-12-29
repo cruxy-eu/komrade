@@ -12,7 +12,7 @@ use komrade_walkie_talkie_api::{
 };
 
 use crate::list::{Filter, List, Listed, Toward};
-use crate::reading::{QuestionId, Reading};
+use crate::reading::{Knows, QuestionId, Reading};
 use crate::view::{Contact, MailView, Older, OpenView, Shown};
 
 /// How many safehouses of a workspace are listed.
@@ -548,7 +548,14 @@ impl MailState {
             && let Some(reading) = self.readings.get_mut(&id)
             && let Some(mine) = &self.mine
         {
-            reading.opens(unread, &mine.me);
+            let its_own = mine.safehouses.iter().find(|it| it.id == id);
+            // My mailbox leaves out some that I read.
+            let of_any = || mine.safehouses.iter().map(|it| it.last_at).max();
+            reading.opens(&Knows {
+                me: &mine.me,
+                unread,
+                up_to: its_own.map(|it| it.last_at).or_else(of_any),
+            });
         }
     }
 

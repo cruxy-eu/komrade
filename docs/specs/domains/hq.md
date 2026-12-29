@@ -668,6 +668,7 @@ The place is built, and the tab is not yet.
 
 The selected safehouse of a list is open next to it, with all of its messages.
 It opens at the first one that I did not read, and at its end when I read them all.
+One that my mailbox does not know yet is one that I did not read.
 
 - **A safehouse is read once I chose it**: with a click, with `⏎`, or because the selection rested where a key brought it.
   The first one of a list is selected by itself, and is shown and not read.
@@ -687,6 +688,7 @@ It opens at the first one that I did not read, and at its end when I read them a
 - **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
 - **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
   When the daemon is back with an archive of before, the safehouse is read from its start.
+  One that the daemon does not serve is asked for again when my mailbox is back, because another daemon may serve it.
 
 ## The Hotline and the Briefing
 

@@ -64,6 +64,15 @@ struct Telling {
     up_to: u64,
 }
 
+/// What my mailbox knows of a safehouse.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Knows<'a> {
+    pub(crate) me: &'a Address,
+    pub(crate) unread: usize,
+    /// When the last message was sent that it knows, if it knows any.
+    pub(crate) up_to: Option<Timestamp>,
+}
+
 impl Reading {
     /// The safehouse that is the one at `opened` of those that were opened in this window.
     pub(crate) fn new(safehouse: SafehouseId, opened: u64) -> Self {
@@ -120,25 +129,34 @@ impl Reading {
         self.messages.last().map(|it| it.position)
     }
 
-    /// Has it open at the first of the `unread` messages to `me`, once all of them are there. When some of those cannot be
-    /// found, one that cannot be read may be to me too.
-    pub(crate) fn opens(&mut self, unread: usize, me: &Address) {
+    /// Has it open at the first message to me that I did not read, as my mailbox `knows` them, once all messages are there.
+    /// When some of those cannot be found, one that cannot be read may be to me too. The mailbox may be behind the
+    /// messages: one to me that it does not know yet is unread.
+    pub(crate) fn opens(&mut self, knows: &Knows<'_>) {
         let is_there = self.listening.is_some() && self.asked.is_none();
         if self.opens_at.is_some() || !is_there {
             return;
         }
-        let messages = self.messages.iter().map(|it| it.message.as_ref());
-        let to_me = |message: &Message| message.to == *me;
-        let places = |is_one: &dyn Fn(Option<&Message>) -> bool| -> Vec<usize> {
-            let messages = messages.clone().enumerate();
-            let ones = messages.filter(|(_, message)| is_one(*message));
-            ones.map(|(at, _)| at).collect()
+        let messages = || {
+            self.messages
+                .iter()
+                .map(|it| it.message.as_ref())
+                .enumerate()
         };
-        let of_mine = places(&|it| it.is_some_and(to_me));
-        let first = match of_mine.len().checked_sub(unread) {
+        let to_me = |message: &Message| message.to == *knows.me;
+        let is_later = |message: &Message| knows.up_to.is_none_or(|it| message.sent_at > it);
+        let later = messages().find(|(_, it)| it.is_some_and(|it| to_me(it) && is_later(it)));
+        let later = later.map(|(at, _)| at);
+        let known = || messages().take(later.unwrap_or(usize::MAX));
+        let of_mine = known().filter(|(_, it)| it.is_some_and(to_me));
+        let of_mine: Vec<_> = of_mine.map(|(at, _)| at).collect();
+        let first = match of_mine.len().checked_sub(knows.unread) {
             Some(read) => of_mine.get(read).copied(),
-            None => places(&|it| it.is_none_or(to_me)).first().copied(),
+            None => known()
+                .find(|(_, it)| it.is_none_or(to_me))
+                .map(|(at, _)| at),
         };
+        let first = first.or(later);
         self.opens_at = Some(match first {
             Some(at) => OpensAt::Unread(at),
             None => {
