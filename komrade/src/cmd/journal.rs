@@ -196,12 +196,12 @@ fn said(notice: &Notice) -> String {
         ),
         Notice::NotKept { reason } => format!("{now}  What happens now is not kept: {reason}."),
         Notice::KeptAgain => format!("{now}  What happens is kept again."),
-        Notice::Missing { entries, most } => {
+        Notice::Missing { entries } => {
             let (entries, are) = match entries {
                 1 => ("1 entry".to_owned(), "is"),
                 entries => (format!("{entries} entries"), "are"),
             };
-            format!("{now}  {entries} {are} missing here: the daemon shows the last {most}.")
+            format!("{now}  {entries} {are} missing here: never kept, or let go since.")
         }
     }
 }

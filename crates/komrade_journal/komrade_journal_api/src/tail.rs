@@ -60,6 +60,12 @@ pub enum JournalChange {
     KeepingChanged {
         keeping: Keeping,
     },
+    /// The daemon had to let these go before it showed them, because its archive took too long, or could never keep them.
+    /// It comes before the entry after them.
+    EntriesMissing {
+        from: NonZeroU64,
+        through: NonZeroU64,
+    },
     /// A change of a later version. What it says is not known, and the entries are current without it.
     #[serde(other)]
     Unknown,
@@ -82,7 +88,7 @@ impl Tail {
                 self.entries.drain(..too_many);
             }
             JournalChange::KeepingChanged { keeping } => self.keeping = keeping,
-            JournalChange::Unknown => {}
+            JournalChange::EntriesMissing { .. } | JournalChange::Unknown => {}
         }
     }
 }

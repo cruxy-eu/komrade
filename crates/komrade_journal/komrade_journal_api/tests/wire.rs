@@ -665,6 +665,11 @@ fn the_state_and_its_change() {
         },
         &json!({ "change": "entry-added", "entry": json }),
     );
+    let [from, through] = [3, 17].map(|number| NonZeroU64::new(number).expect("a number"));
+    is_written_as(
+        &JournalChange::EntriesMissing { from, through },
+        &json!({ "change": "entries-missing", "from": 3, "through": 17 }),
+    );
 }
 
 #[test]

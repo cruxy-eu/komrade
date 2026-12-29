@@ -18,17 +18,26 @@ mod wire;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use backon::{ExponentialBuilder, Retryable};
 use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
 use komrade_journal::{
-    Entry, Happened, Input, Journal, JournalConfig, JournalStore, JournalStores, Keep, Keeping,
-    KeptEntry, KeptJournal, Output, Timestamp,
+    Entry, Happened, Input, Journal, JournalConfig, JournalStore, JournalStoreError, JournalStores,
+    Keep, Keeping, KeptEntry, KeptJournal, Output, Timestamp,
 };
 use komrade_journal_api::{JournalChange, JournalOperation, Tail};
 use komrade_kernel::JournalId;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
+
+/// When a journal that is not available as the daemon starts is loaded again. The daemon waits for it: without its last
+/// number nothing of the whole run is kept.
+const LOAD_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
+    .with_min_delay(Duration::from_millis(50))
+    .with_max_delay(Duration::from_millis(500))
+    .without_max_times();
+const LOAD_WITHIN: Duration = Duration::from_secs(2);
 
 /// The journal of a daemon. A clone is the same journal.
 #[derive(Clone)]
@@ -48,8 +57,11 @@ struct Held {
     /// That of the last change that was published.
     revision: Revision,
     /// Whoever waits until the journal has stopped.
-    stopping: Vec<oneshot::Sender<()>>,
+    stopping: Vec<oneshot::Sender<Lost>>,
 }
+
+/// How many entries are not kept, and never will be.
+type Lost = u64;
 
 /// What the journal wants of the task. It never wants a second thing before it heard of the first, but for a
 /// [`Job::WakeIn`], which a stop overtakes.
@@ -70,7 +82,7 @@ impl JournalServer {
     /// The journal that is kept in `stores`, or a new one with the ID `fresh`. Its first entry says that the daemon
     /// started. The snapshots of its live state name `run`, the run of the daemon.
     ///
-    /// When what is kept cannot be read, this is a journal of this run alone, with the ID `fresh`: it says so in its live
+    /// A store that is not available is tried again for two seconds. When what is kept cannot be read, this is a journal of this run alone, with the ID `fresh`: it says so in its live
     /// state, and leaves what is kept as it is.
     pub async fn start<S: JournalStores + 'static>(
         stores: S,
@@ -78,7 +90,16 @@ impl JournalServer {
         fresh: JournalId,
         run: RunId,
     ) -> Self {
-        let journal = match stores.journal().load(config.tail.get()).await {
+        let until = Instant::now() + LOAD_WITHIN;
+        let loaded = (|| stores.journal().load(config.tail.get()))
+            .retry(LOAD_AGAIN.with_total_delay(Some(LOAD_WITHIN)))
+            // A store can take its time to say no, which the delays do not count.
+            .when(|error| {
+                matches!(error, JournalStoreError::Unavailable { .. }) && Instant::now() < until
+            })
+            .notify(|error, wait| tracing::debug!(%error, ?wait, "the journal is loaded again"))
+            .await;
+        let journal = match loaded {
             Ok(Some(kept)) => {
                 warn_of_unreadable(&kept);
                 Journal::after(config, kept)
@@ -120,10 +141,21 @@ impl JournalServer {
         let (stopped, waits) = oneshot::channel();
         self.shared.held().stopping.push(stopped);
         self.shared.tell(Input::Stop);
-        if tokio::time::timeout(within, waits).await.is_err() {
-            tracing::warn!(
-                "the last entries of the journal may not be kept: the archive took too long"
-            );
+        match tokio::time::timeout(within, waits).await {
+            Ok(Ok(0) | Err(_)) => {}
+            Ok(Ok(lost)) => {
+                tracing::warn!(
+                    lost,
+                    "the last entries of the journal are lost: they could not be saved"
+                );
+            }
+            Err(_) => {
+                let waiting = self.shared.held().journal.unsaved();
+                tracing::warn!(
+                    waiting,
+                    "the last entries of the journal may be lost: the archive took too long"
+                );
+            }
         }
     }
 }
@@ -151,6 +183,12 @@ impl Shared {
                     self.publish(&mut held, JournalChange::EntryAdded { entry });
                     continue;
                 }
+                Output::Missing { from, through } => {
+                    tracing::warn!(%from, %through, "entries of the journal were never shown");
+                    let (from, through) = (from.get(), through.get());
+                    self.publish(&mut held, JournalChange::EntriesMissing { from, through });
+                    continue;
+                }
                 Output::Keeping(keeping) => {
                     match &keeping {
                         Keeping::Kept => tracing::info!("the journal is kept again"),
@@ -162,9 +200,9 @@ impl Shared {
                     self.publish(&mut held, JournalChange::KeepingChanged { keeping });
                     continue;
                 }
-                Output::Stopped => {
+                Output::Stopped { lost } => {
                     for stopped in held.stopping.drain(..) {
-                        let _ = stopped.send(());
+                        let _ = stopped.send(lost);
                     }
                     continue;
                 }
@@ -217,7 +255,12 @@ async fn work<S: JournalStores>(
             Job::Save { journal, entries } => {
                 match stores.journal().append(&journal, &entries).await {
                     Ok(()) => Input::Saved,
-                    Err(error) => Input::SaveFailed(error),
+                    Err(error) => {
+                        if let JournalStoreError::NotWritable { .. } = error {
+                            tracing::error!(%error, "an entry of the journal is left out");
+                        }
+                        Input::SaveFailed(error)
+                    }
                 }
             }
             Job::Cut { journal, keep, now } => {

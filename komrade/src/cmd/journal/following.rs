@@ -50,10 +50,9 @@ pub enum Notice {
         reason: String,
     },
     KeptAgain,
-    /// So many entries were let go of before they were read, by a daemon that holds `most`.
+    /// So many entries were let go of before they were read.
     Missing {
         entries: u64,
-        most: usize,
     },
 }
 
@@ -72,6 +71,9 @@ impl Following {
                 JournalChange::EntryAdded { entry } => self.new_ones([*entry]),
                 JournalChange::KeepingChanged { keeping } => {
                     self.is_kept(keeping).into_iter().collect()
+                }
+                JournalChange::EntriesMissing { through, .. } => {
+                    self.missing_through(through.get()).into_iter().collect()
                 }
                 JournalChange::Unknown => vec![],
             },
@@ -97,17 +99,23 @@ impl Following {
                     self.last = from - 1;
                     lines.push(Line::Say(Notice::GivenAgain { from }));
                 }
-                let oldest = tail.entries.front().map(|entry| entry.number.get());
-                let entries = oldest.map_or(0, |oldest| oldest.saturating_sub(self.last + 1));
-                if entries > 0 {
-                    let most = tail.most;
-                    lines.push(Line::Say(Notice::Missing { entries, most }));
+                if let Some(oldest) = tail.entries.front() {
+                    lines.extend(self.missing_through(oldest.number.get() - 1));
                 }
             }
         }
         lines.extend(self.new_ones(tail.entries));
         lines.extend(self.is_kept(tail.keeping));
         lines
+    }
+
+    /// That nothing up to the entry `through` comes any more, when some of it was not printed.
+    fn missing_through(&mut self, through: u64) -> Option<Line> {
+        let entries = through
+            .checked_sub(self.last)
+            .filter(|entries| *entries > 0)?;
+        self.last = through;
+        Some(Line::Say(Notice::Missing { entries }))
     }
 
     /// What to say of whether the journal is kept, when that is news.
@@ -224,13 +232,23 @@ mod tests {
         assert_eq!(back, printed([2, 3]));
 
         assert_eq!(following.lost(reason()), [lost]);
-        let missing = Line::Say(Notice::Missing {
-            entries: 4,
-            most: MOST,
-        });
+        let missing = Line::Say(Notice::Missing { entries: 4 });
         let back = following.heard(StreamMessage::Snapshot(now(1, 8..=10)));
         assert_eq!(back[0], missing);
         assert_eq!(back[1..], printed([8, 9, 10]));
+
+        let let_go = |from: u64, through: u64| {
+            StreamMessage::Change(Change {
+                revision: Revision::INITIAL,
+                change: JournalChange::EntriesMissing {
+                    from: from.try_into().unwrap(),
+                    through: through.try_into().unwrap(),
+                },
+            })
+        };
+        let missing = Line::Say(Notice::Missing { entries: 2 });
+        assert_eq!(following.heard(let_go(11, 12)), [missing]);
+        assert_eq!(following.heard(let_go(11, 12)), [], "it is said once");
     }
 
     /// The tail of the run `run`, which began with the entry `started`.

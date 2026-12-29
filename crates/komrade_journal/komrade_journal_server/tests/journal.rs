@@ -63,8 +63,6 @@ struct Served {
 impl Served {
     /// It has its first entry, which says that it started.
     async fn start(tail: usize, backlog: usize) -> Self {
-        let dir = TempDir::new().expect("a temporary directory");
-        let socket = dir.path().join("daemon.sock");
         let config = JournalConfig {
             tail: TailLimit::new(tail).expect("a limit"),
             ..JournalConfig::default()
@@ -72,6 +70,12 @@ impl Served {
         let journal =
             JournalServer::start(MemoryJournalStore::new(), config, id("7f3a9c"), RUN).await;
         through(&journal, 1).await;
+        Self::of(journal, backlog)
+    }
+
+    fn of(journal: JournalServer, backlog: usize) -> Self {
+        let dir = TempDir::new().expect("a temporary directory");
+        let socket = dir.path().join("daemon.sock");
         let mut plane = ControlPlane::new(ControlServerConfiguration {
             backlog: StreamBacklog::new(backlog).expect("a backlog"),
             ..ControlServerConfiguration::default()
@@ -310,6 +314,8 @@ enum Does {
     Fails,
     Hangs,
     CannotBeRead,
+    /// It can never keep the entry with this number.
+    KeepsAllBut(u64),
 }
 
 /// A store in memory that does what the test says.
@@ -329,7 +335,7 @@ impl Controlled {
     async fn does(&self) -> Result<(), JournalStoreError> {
         let does = *self.does.borrow();
         match does {
-            Does::Works => Ok(()),
+            Does::Works | Does::KeepsAllBut(_) => Ok(()),
             Does::Fails => Err(JournalStoreError::Unavailable {
                 reason: "the disk is full".to_owned(),
             }),
@@ -363,6 +369,14 @@ impl JournalStore for Controlled {
 
     async fn append(&self, journal: &JournalId, entries: &[Made]) -> Result<(), JournalStoreError> {
         self.does().await?;
+        if let Does::KeepsAllBut(number) = *self.does.borrow()
+            && let Some(entry) = entries.iter().find(|it| it.number.get().get() == number)
+        {
+            return Err(JournalStoreError::NotWritable {
+                number: entry.number,
+                reason: "it has no JSON".to_owned(),
+            });
+        }
         self.kept.append(journal, entries).await
     }
 
@@ -452,4 +466,58 @@ async fn a_journal_that_cannot_be_read_is_left_as_it_is_and_this_run_has_one_of_
     assert!(matches!(tail.keeping, Keeping::NotKept { .. }));
     journal.stop(Duration::from_secs(60)).await;
     assert_eq!(store.entries().await, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_archive_that_is_away_for_a_moment_as_the_daemon_starts_loses_no_run() {
+    let (store, says) = Controlled::new(Does::Works);
+    let before = over(&store).await;
+    before.stop(Duration::from_secs(60)).await;
+
+    says.send_replace(Does::Fails);
+    let works_again = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        says.send_replace(Does::Works);
+    };
+    let (journal, ()) = tokio::join!(over(&store), works_again);
+    let tail = through(&journal, 2).await;
+    assert_eq!((tail.started.get(), tail.keeping), (2, Keeping::Kept));
+
+    says.send_replace(Does::Fails);
+    let start = Instant::now();
+    let journal = over(&store).await;
+    assert!(
+        start.elapsed() <= Duration::from_secs(3),
+        "a daemon starts all the same"
+    );
+    let tail = through(&journal, 1).await;
+    assert!(matches!(tail.keeping, Keeping::NotKept { .. }));
+}
+
+#[tokio::test]
+async fn an_entry_that_can_never_be_kept_is_said_to_be_missing_and_the_next_one_is_kept() {
+    let (store, _says) = Controlled::new(Does::KeepsAllBut(2));
+    let journal = over(&store).await;
+    through(&journal, 1).await;
+    let served = Served::of(journal.clone(), 256);
+    let mut stream = served.client().follow().await.expect("a stream");
+    next(&mut stream).await;
+
+    journal.record(missed(1));
+    journal.record(missed(2));
+
+    let tail = through(&journal, 3).await;
+    assert_eq!(tail.keeping, Keeping::Kept);
+    let numbers: Vec<_> = tail.entries.iter().map(|it| it.number.get()).collect();
+    assert_eq!(numbers, [1, 3]);
+    assert_eq!(store.entries().await, 2);
+    let second = NonZeroU64::new(2).expect("a number");
+    let missing = JournalChange::EntriesMissing {
+        from: second,
+        through: second,
+    };
+    let StreamMessage::Change(told) = next(&mut stream).await else {
+        panic!("a change comes first")
+    };
+    assert_eq!(told.change, missing);
 }

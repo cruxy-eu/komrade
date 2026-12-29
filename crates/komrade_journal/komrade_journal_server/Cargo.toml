@@ -12,6 +12,7 @@ description = "The journal in a daemon, and its feature on komrade's control pla
 sans_io_modules = ["wire"]
 
 [dependencies]
+backon = { workspace = true, features = ["tokio-sleep"] }
 chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_control_server.workspace = true

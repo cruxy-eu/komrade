@@ -42,6 +42,18 @@ fn unreadable(reason: impl ToString) -> JournalStoreError {
     }
 }
 
+/// Why the entry `number` has no form to keep. That is no fault of the database, so no later try helps.
+fn not_writable(number: EntryNumber) -> impl Fn(KeptEntryError) -> JournalStoreError {
+    move |error| JournalStoreError::NotWritable {
+        number,
+        reason: match error {
+            KeptEntryError::NotAnEntry { reason } | KeptEntryError::NotWritten { reason, .. } => {
+                reason
+            }
+        },
+    }
+}
+
 /// `number` as the database has it.
 fn column(number: EntryNumber) -> Result<i64, JournalStoreError> {
     i64::try_from(number.get().get()).map_err(failed)
@@ -174,7 +186,7 @@ async fn keep(
         }
     }
     for entry in entries {
-        let row = kept_entry::write(entry).map_err(failed)?;
+        let row = kept_entry::write(entry).map_err(not_writable(entry.number))?;
         let number = column(entry.number)?;
         if newest.is_none_or(|newest| entry.number > newest) {
             let kept = connection.execute(

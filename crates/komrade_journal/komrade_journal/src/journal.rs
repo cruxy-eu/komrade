@@ -93,6 +93,11 @@ pub enum Input {
 pub enum Output {
     /// The entry is in the tail, and whoever follows hears of it.
     Publish(Box<Entry>),
+    /// Nobody was shown these entries, and nobody will be: whoever follows hears of it.
+    Missing {
+        from: EntryNumber,
+        through: EntryNumber,
+    },
     /// The journal is or is not kept from now on, and whoever follows hears of it.
     Keeping(Keeping),
     /// Append these, all or none, to the journal with this [ID](Journal::id).
@@ -103,8 +108,10 @@ pub enum Output {
     },
     /// Say [`Input::TimePassed`] after this time.
     WakeIn(TimeDelta),
-    /// Nothing more is saved of what happened before [`Input::Stop`].
-    Stopped,
+    /// Nothing more is saved of what happened before [`Input::Stop`], of which so many entries are [lost](Journal::unsaved).
+    Stopped {
+        lost: u64,
+    },
 }
 
 /// Whether what happens now is kept.
@@ -263,7 +270,7 @@ impl Journal {
                     Store::Pauses => self.store = Store::Free,
                     Store::Free | Store::Absent => {}
                 }
-                vec![self.save().unwrap_or(Output::Stopped)]
+                vec![self.save().unwrap_or_else(|| self.stopped())]
             }
         }
     }
@@ -318,7 +325,9 @@ impl Journal {
         self.pause = FIRST_PAUSE;
         self.store = Store::Free;
         let mut outputs = self.show_through(through);
-        if self.keeping != Keeping::Kept {
+        let is_shown_and_waits =
+            |it: &Entry| Some(it.number) > self.kept && Some(it.number) <= self.shown;
+        if self.keeping != Keeping::Kept && !self.held.iter().any(is_shown_and_waits) {
             self.keeping = Keeping::Kept;
             outputs.push(Output::Keeping(Keeping::Kept));
         }
@@ -326,18 +335,28 @@ impl Journal {
         // A cut takes its turn between two saves, so entries that never stop coming do not put it off.
         let next = match self.runs {
             Runs::On => self.cut(now).or_else(|| self.save()),
-            Runs::Stopping => self.save().or(Some(Output::Stopped)),
+            Runs::Stopping => self.save().or_else(|| Some(self.stopped())),
         };
         outputs.extend(next);
         outputs
     }
 
-    /// Only a store that is unavailable is tried again, before anything is cut: it says the same of anything else.
+    /// Only a store that is unavailable is tried again, before anything is cut: it says the same of anything else. An
+    /// entry that can never be kept is left out, so that the others are.
     fn save_failed(&mut self, error: &JournalStoreError) -> Vec<Output> {
         if !matches!(self.store, Store::Saves { .. }) {
             return vec![];
         }
         self.store = match error {
+            JournalStoreError::NotWritable { number, .. } => {
+                self.held.retain(|it| it.number != *number);
+                self.store = Store::Free;
+                let next = match self.runs {
+                    Runs::On => self.save(),
+                    Runs::Stopping => self.save().or_else(|| Some(self.stopped())),
+                };
+                return next.into_iter().collect();
+            }
             JournalStoreError::Unavailable { .. } => Store::Pauses,
             JournalStoreError::Unreadable { .. }
             | JournalStoreError::AnotherJournal { .. }
@@ -353,7 +372,7 @@ impl Journal {
             outputs.extend(self.show_through(newest));
         }
         match (self.runs, self.store) {
-            (Runs::Stopping, _) => outputs.push(Output::Stopped),
+            (Runs::Stopping, _) => outputs.push(self.stopped()),
             (Runs::On, Store::Pauses) => outputs.push(Output::WakeIn(self.pause)),
             (Runs::On, _) => {}
         }
@@ -369,22 +388,44 @@ impl Journal {
         self.store = Store::Free;
         let next = match self.runs {
             Runs::On => self.save().or_else(|| self.cut(now)),
-            Runs::Stopping => self.save().or(Some(Output::Stopped)),
+            Runs::Stopping => self.save().or_else(|| Some(self.stopped())),
         };
         next.into_iter().collect()
     }
 
     fn show_through(&mut self, through: EntryNumber) -> Vec<Output> {
         let shown = self.shown;
+        let mut next = shown.map_or(EntryNumber::FIRST, EntryNumber::next);
+        let missing = |from: EntryNumber, before: EntryNumber| {
+            let through = before.previous().filter(|through| *through >= from)?;
+            Some(Output::Missing { from, through })
+        };
+        let mut outputs = Vec::new();
         let shows = |it: &&Entry| Some(it.number) > shown && it.number <= through;
-        let entries = self.held.iter().filter(shows).cloned();
-        let outputs = entries.map(|it| Output::Publish(Box::new(it))).collect();
+        for entry in self.held.iter().filter(shows) {
+            outputs.extend(missing(next, entry.number));
+            outputs.push(Output::Publish(Box::new(entry.clone())));
+            next = entry.number.next();
+        }
+        outputs.extend(missing(next, through.next()));
         self.shown = shown.max(Some(through));
         outputs
     }
 
+    fn stopped(&self) -> Output {
+        let lost = self.unsaved();
+        Output::Stopped { lost }
+    }
+
+    /// How many entries got a number after the last one that is kept: what is lost if the daemon ends now.
+    pub fn unsaved(&self) -> u64 {
+        let kept = self.kept.map_or(0, |kept| kept.get().get());
+        (self.next.get().get() - 1).saturating_sub(kept)
+    }
+
     /// Lets the oldest entries go that are more than the tail holds. One that waits for the store stays for longer, up
-    /// to [`TailLimit::MOST`]: past that it is never kept, and its number is missing.
+    /// to [`TailLimit::MOST`]. Past that it is never kept, unless the save that runs has it; one that nobody was shown is
+    /// [`Output::Missing`] either way.
     fn let_go(&mut self) {
         while self.held.len() > self.config.tail.get() {
             let waits = |it: &Entry| self.store != Store::Absent && Some(it.number) > self.kept;
@@ -427,6 +468,8 @@ impl Journal {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU64;
+
     use chrono::{TimeZone, Utc};
 
     use super::*;
@@ -480,22 +523,25 @@ mod tests {
         Save(Vec<u64>),
         Cut,
         WakeIn(i64),
+        Missing(u64, u64),
         NotKept,
         KeptAgain,
-        Stopped,
+        /// So many entries are lost.
+        Stopped(u64),
     }
-    use Did::{Cut as Cuts, KeptAgain, NotKept, Publish, Save, Stopped, WakeIn};
+    use Did::{Cut as Cuts, KeptAgain, Missing, NotKept, Publish, Save, Stopped, WakeIn};
 
     fn told(journal: &mut Journal, input: Input) -> Vec<Did> {
         let outputs = journal.handle(input, noon()).into_iter();
         let did = outputs.map(|output| match output {
             Output::Publish(entry) => Publish(entry.number.get().get()),
+            Output::Missing { from, through } => Missing(from.get().get(), through.get().get()),
             Output::Keeping(Keeping::Kept) => KeptAgain,
             Output::Keeping(Keeping::NotKept { .. }) => NotKept,
             Output::Save(entries) => Save(numbers(&entries)),
             Output::Cut { .. } => Cuts,
             Output::WakeIn(pause) => WakeIn(pause.num_seconds()),
-            Output::Stopped => Stopped,
+            Output::Stopped { lost } => Stopped(lost),
         });
         did.collect()
     }
@@ -591,7 +637,30 @@ mod tests {
         assert_eq!(refused, [NotKept, Publish(2)]);
         assert_eq!(happens(&mut journal), [Publish(3)]);
         assert_eq!(told(&mut journal, Input::TimePassed), []);
-        assert_eq!(told(&mut journal, Input::Stop), [Stopped]);
+        assert_eq!(told(&mut journal, Input::Stop), [Stopped(2)]);
+    }
+
+    #[test]
+    fn an_entry_that_can_never_be_kept_is_left_out_and_holds_up_no_other() {
+        let mut journal = after_its_first_cut();
+        happens(&mut journal);
+        happens(&mut journal);
+        happens(&mut journal);
+        told(&mut journal, Input::Saved);
+        let not_writable = |number| {
+            let number = EntryNumber::new(NonZeroU64::new(number).unwrap());
+            let reason = "it has no JSON".to_owned();
+            Input::SaveFailed(JournalStoreError::NotWritable { number, reason })
+        };
+
+        assert_eq!(told(&mut journal, not_writable(3)), [Save(vec![4])]);
+        let next = told(&mut journal, Input::Saved);
+        assert_eq!(next, [Missing(3, 3), Publish(4)]);
+        assert_eq!(journal.keeping(), &Keeping::Kept);
+
+        assert_eq!(happens(&mut journal), [Save(vec![5])]);
+        assert_eq!(told(&mut journal, not_writable(5)), []);
+        assert_eq!(told(&mut journal, Input::Stop), [Stopped(1)]);
     }
 
     #[test]
@@ -615,8 +684,12 @@ mod tests {
         told(&mut journal, Input::TimePassed);
         assert_eq!(happens(&mut journal), [Publish(5)]);
         let kept = told(&mut journal, Input::Saved);
-        assert_eq!(kept, [KeptAgain, Save(vec![5])]);
-        assert_eq!(told(&mut journal, Input::Saved), []);
+        assert_eq!(
+            kept,
+            [Save(vec![5])],
+            "the fifth is shown, and not kept yet"
+        );
+        assert_eq!(told(&mut journal, Input::Saved), [KeptAgain]);
         assert_eq!(tail(&journal), [1, 2, 3, 4, 5]);
 
         happens(&mut journal);
@@ -662,9 +735,15 @@ mod tests {
         let [.., Save(saved)] = &next[..] else {
             panic!("it saves what waits: {next:?}")
         };
+        assert_eq!(
+            next[0],
+            Missing(2, 2),
+            "it is kept, and was not shown in time"
+        );
         assert_eq!(saved.len(), TailLimit::MOST);
         assert_eq!(saved.first(), Some(&4), "the third was never kept");
-        told(&mut journal, Input::Saved);
+        let next = told(&mut journal, Input::Saved);
+        assert_eq!(next[..2], [Missing(3, 3), Publish(4)]);
         assert_eq!(journal.tail().count(), 10);
     }
 
@@ -694,7 +773,7 @@ mod tests {
     #[test]
     fn a_journal_that_stops_saves_what_waits_once_more() {
         let mut idle = after_its_first_cut();
-        assert_eq!(told(&mut idle, Input::Stop), [Stopped]);
+        assert_eq!(told(&mut idle, Input::Stop), [Stopped(0)]);
 
         let mut busy = after_its_first_cut();
         happens(&mut busy);
@@ -702,7 +781,7 @@ mod tests {
         assert_eq!(told(&mut busy, Input::Stop), []);
         let next = told(&mut busy, Input::Saved);
         assert_eq!(next, [Publish(2), Save(vec![3])]);
-        assert_eq!(told(&mut busy, Input::Saved), [Publish(3), Stopped]);
+        assert_eq!(told(&mut busy, Input::Saved), [Publish(3), Stopped(0)]);
 
         let mut cuts = new();
         told(&mut cuts, Input::Started);
@@ -716,7 +795,7 @@ mod tests {
         happens(&mut failing);
         fails(&mut failing);
         assert_eq!(told(&mut failing, Input::Stop), [Save(vec![2])]);
-        assert_eq!(fails(&mut failing), [Stopped]);
+        assert_eq!(fails(&mut failing), [Stopped(1)]);
         assert_eq!(told(&mut failing, Input::TimePassed), [Save(vec![2])]);
     }
 
@@ -790,7 +869,7 @@ mod tests {
         assert_eq!(tail(&journal), [3, 4]);
         assert_eq!(journal.held.len(), 2);
         assert_eq!(journal.keeping(), &Keeping::NotKept { reason });
-        assert_eq!(told(&mut journal, Input::Stop), [Stopped]);
+        assert_eq!(told(&mut journal, Input::Stop), [Stopped(4)]);
     }
 
     #[test]

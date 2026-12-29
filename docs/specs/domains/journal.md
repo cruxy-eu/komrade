@@ -163,13 +163,18 @@ flowchart LR
   No save is given up for taking long, because it may still go through.
 - **When a save fails, entries are shown all the same**, and the live state says that they are not kept, and why.
   The save is tried again after a second, then after twice as long each time, up to a minute, also when nothing happens; what waits goes with it.
+  They are said to be kept again once all that was shown is.
   At most 20,000 entries wait: past that the oldest is never kept, and its number is missing.
-- **A daemon that is told to stop saves what waits**, once, for two seconds at most.
+- **An entry that has no form to keep is left out**, and the log names it, so that it holds up no other.
+  What the database refuses is tried again, because nothing tells whether the entry or the database is at fault.
+- **A follower is told of entries that it will not be shown**, because they had to go before the disk was done or have no form to keep: from which number through which one.
+- **A daemon that is told to stop saves what waits**, once, for two seconds at most, and logs how many entries are lost.
 - **The numbers go on when the daemon starts again**, after the last one that is kept.
 - **A number is given twice only when its first entry was not kept.**
   Whoever was shown entries that were not kept saw numbers that the next run gives to others.
   The live state says with which number this run began, so a reader whose last number of an earlier run is that one or a later one knows it, says so and goes on from there.
 - **A journal whose ID or last number cannot be read stops no daemon.**
+  An archive that is not available is tried again for two seconds, before the first number is given.
   What is kept stays as it is, and this run has a journal of its own, under another ID and from 1, of which nothing is kept, and which says so.
 - **One entry that cannot be read is left out, and the log names it.**
   So is one with a field that this komrade does not know: without it, it might say something else.
@@ -287,9 +292,9 @@ An aggregate is a set of things that change together and are kept together, behi
 | | |
 |---|---|
 | **Root** | `Journal` |
-| **Identifier** | The `MachineName` of its daemon. |
+| **Identifier** | Its `JournalId`, which its daemon makes with the first entry. A daemon has one journal. |
 | **Entities** | None. |
-| **Value objects** | The `JournalId`, which tells it from the journal of another daemon and from one that was begun anew; each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
+| **Value objects** | The `JournalId`, which tells the journal from that of another daemon and from one that was begun anew; each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
 | **Store** | `JournalStore`: load the ID and the tail, append entries whole or not at all, read a page after a number, cut the oldest. |
 
 The store is the one that does not load and save its root whole.

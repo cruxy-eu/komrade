@@ -951,6 +951,7 @@ pub(crate) mod tests {
                 StreamMessage::Change(change) => match change.change {
                     JournalChange::EntryAdded { entry } => kinds.push(entry.kind),
                     JournalChange::KeepingChanged { .. } => {}
+                    JournalChange::EntriesMissing { .. } => panic!("nothing is held up here"),
                     JournalChange::Unknown => panic!("this build knows every change"),
                 },
             }
