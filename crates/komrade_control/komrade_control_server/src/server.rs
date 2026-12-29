@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{ConnectInfo, Path, RawQuery, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,9 +19,9 @@ use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::feature::Outcome;
+use crate::feature::{MeIs, Outcome};
 use crate::plane::{Answer, Mounted, MountedKind};
-use crate::proof;
+use crate::proof::{self, AnyProofs, Peer};
 use crate::stream::StreamContext;
 use crate::{ControlPlane, RequestSizeLimit};
 
@@ -41,8 +41,26 @@ const UNMOUNTED_SUBJECT_BYTES: &str = "/api/{feature}/subjects/{kind}/bytes";
 #[derive(Clone)]
 struct Shared {
     mounted: Arc<dyn Mounted>,
+    proofs: Arc<dyn AnyProofs>,
     request_limit: RequestSizeLimit,
     stream: StreamContext,
+}
+
+impl Shared {
+    /// Who asks, as the feature has it.
+    async fn known(
+        &self,
+        actor: Actor,
+        peer: Option<Extension<ConnectInfo<Peer>>>,
+    ) -> Result<Actor, RequestError> {
+        match self.mounted.me_is() {
+            MeIs::WhoeverShowsNoToken => Ok(actor),
+            MeIs::NoAgent => {
+                let peer = peer.map(|Extension(ConnectInfo(peer))| peer);
+                proof::not_run_by_an_agent(self.proofs.as_ref(), actor, peer).await
+            }
+        }
+    }
 }
 
 /// What every request for the stream or the bytes of a subject of one kind reaches.
@@ -107,6 +125,7 @@ impl ControlPlane {
             .fold(unmounted, |router, (name, mounted)| {
                 let shared = Shared {
                     mounted,
+                    proofs: Arc::clone(&proofs),
                     request_limit: configuration.request_limit,
                     stream: context.clone(),
                 };
@@ -194,7 +213,11 @@ impl ControlServer {
         let (router, streams) = plane.into_router();
         let (stopping, mut stopped) = watch::channel(false);
         let serving = tokio::spawn(async move {
-            let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let serve = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<Peer>(),
+            )
+            .with_graceful_shutdown(async move {
                 let _ = stopped.wait_for(|stopping| *stopping).await;
             });
             // The listener fails only when the runtime ends, and the server ends with it.
@@ -241,8 +264,13 @@ impl fmt::Debug for ControlServer {
 async fn operation(
     State(shared): State<Shared>,
     Extension(actor): Extension<Actor>,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     body: Body,
 ) -> Response {
+    let actor = match shared.known(actor, peer).await {
+        Ok(actor) => actor,
+        Err(error) => return refused(&error),
+    };
     let answer = match to_bytes(body, shared.request_limit.bytes()).await {
         Ok(body) => shared.mounted.answer(actor, body).await,
         Err(error) => Answer::Refused(RequestError::Unreadable {
@@ -268,11 +296,16 @@ async fn operation(
 async fn stream(
     State(shared): State<Shared>,
     Extension(actor): Extension<Actor>,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
+    };
+    let actor = match shared.known(actor, peer).await {
+        Ok(actor) => actor,
+        Err(error) => return refused(&error),
     };
     let Shared {
         mounted, stream, ..

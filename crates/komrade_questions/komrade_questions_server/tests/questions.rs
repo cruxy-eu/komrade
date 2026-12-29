@@ -50,6 +50,37 @@ impl Proofs for TwoSessions {
     }
 }
 
+/// The agent of a session runs the test. It has a token, and does not show it.
+struct RunByAnAgent;
+
+impl Proofs for RunByAnAgent {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        TwoSessions.prove(token).await
+    }
+
+    async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+        assert_eq!(process, std::process::id());
+        self.prove(Token::new(API).expect("a token"))
+            .await
+            .map(Some)
+    }
+}
+
+/// It cannot be told whose child anybody is.
+struct RunByNobodyKnown;
+
+impl Proofs for RunByNobodyKnown {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        TwoSessions.prove(token).await
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Err(NotProven {
+            reason: "the processes cannot be listed".to_owned(),
+        })
+    }
+}
+
 /// What the agents do, as a test says.
 #[derive(Clone)]
 struct Said(Arc<Mutex<(StillAsks, Vec<InTerminal>)>>);
@@ -78,20 +109,25 @@ struct Served {
 
 impl Served {
     fn start() -> Self {
-        Self::with(QuestionsConfig {
+        Self::proven_by(TwoSessions)
+    }
+
+    fn proven_by(proofs: impl Proofs) -> Self {
+        let config = QuestionsConfig {
             look_while_open: Duration::from_millis(20),
             look_every: Duration::from_millis(20),
             ..QuestionsConfig::default()
-        })
+        };
+        Self::with(proofs, config)
     }
 
-    fn with(config: QuestionsConfig) -> Self {
+    fn with(proofs: impl Proofs, config: QuestionsConfig) -> Self {
         let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
         let (questions, events) = QuestionsServer::start(said.clone(), config, RUN);
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-        plane.prove_with(TwoSessions);
+        plane.prove_with(proofs);
         plane.mount(questions.clone()).expect("mounted");
         let listener = UnixListener::bind(&socket).expect("bound");
         Self {
@@ -269,6 +305,22 @@ async fn an_agent_neither_answers_nor_sees_what_another_asks() {
 }
 
 #[tokio::test]
+async fn an_agent_that_leaves_its_token_out_is_not_me() {
+    let served = Served::proven_by(RunByAnAgent);
+    let agent = served.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    agent.dialog_opened(opened()).await.unwrap().unwrap();
+    let refused = served.me().answer(answer(1)).await.unwrap();
+    assert_eq!(refused, Err(AnswerError::NotYours));
+    assert!(served.me().list().await.is_err());
+
+    let served = Served::proven_by(RunByNobodyKnown);
+    let agent = served.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    assert!(served.me().answer(answer(1)).await.is_err());
+}
+
+#[tokio::test]
 async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_known() {
     let served = Served::start();
     let agent = served.session(API);
@@ -316,10 +368,13 @@ async fn whoever_asks_once_is_told_who_stands_still_now() {
 
 #[tokio::test]
 async fn a_follower_is_told_who_stands_still_once_the_host_says_that_the_agents_changed() {
-    let served = Served::with(QuestionsConfig {
-        look_every: Duration::from_secs(3_600),
-        ..QuestionsConfig::default()
-    });
+    let served = Served::with(
+        TwoSessions,
+        QuestionsConfig {
+            look_every: Duration::from_secs(3_600),
+            ..QuestionsConfig::default()
+        },
+    );
     let mut stream = served.me().follow().await.unwrap();
     let limit = Duration::from_secs(10);
     let first = tokio::time::timeout(limit, stream.next()).await;

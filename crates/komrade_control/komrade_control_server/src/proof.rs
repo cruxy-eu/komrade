@@ -3,12 +3,17 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
+use axum::extract::connect_info::Connected;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, header};
 use axum::middleware::Next;
 use axum::response::Response;
+use axum::serve::IncomingStream;
 use komrade_control_api::{Actor, RequestError, Token};
 
+use tokio::net::UnixListener;
+
+use crate::plane::Boxed;
 use crate::server::refused;
 
 /// What the control server asks who a token belongs to. The daemon fills it.
@@ -20,6 +25,56 @@ pub trait Proofs: Send + Sync + 'static {
     /// [`NotProven`] when the token proves nothing, or when that cannot be found out. The request then reaches no
     /// feature.
     fn prove(&self, token: Token) -> impl Future<Output = Result<Actor, NotProven>> + Send;
+
+    /// The session whose agent runs `process`, itself or through others. `None` when no agent of this daemon does. It is
+    /// asked for a feature that is [for nobody whom an agent runs](crate::MeIs::NoAgent), of who shows no token.
+    ///
+    /// # Errors
+    ///
+    /// [`NotProven`] when that cannot be found out. The request then reaches no feature.
+    fn who_runs(
+        &self,
+        _process: u32,
+    ) -> impl Future<Output = Result<Option<Actor>, NotProven>> + Send {
+        std::future::ready(Ok(None))
+    }
+}
+
+/// Which process connected, for a server that serves the router of a plane on its own socket:
+/// `router.into_make_service_with_connect_info::<Peer>()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Peer {
+    /// `None` when the system does not say.
+    pub(crate) process: Option<u32>,
+}
+
+impl Connected<IncomingStream<'_, UnixListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, UnixListener>) -> Self {
+        let peer = stream.io().peer_cred().ok();
+        let process = peer.and_then(|it| it.pid());
+        Self {
+            process: process.and_then(|process| process.try_into().ok()),
+        }
+    }
+}
+
+/// Who asks a feature that is for me and for no agent. Whoever shows no token counts as the session whose agent runs them:
+/// an agent can leave its token out, and not whose child it is.
+pub(crate) async fn not_run_by_an_agent(
+    proofs: &dyn AnyProofs,
+    actor: Actor,
+    peer: Option<Peer>,
+) -> Result<Actor, RequestError> {
+    if actor != Actor::Me {
+        return Ok(actor);
+    }
+    let not_proven = |reason: String| RequestError::NotProven { reason };
+    let process = peer.and_then(|it| it.process);
+    let process = process
+        .ok_or_else(|| not_proven("the system does not say which process connected".to_owned()))?;
+    let runs = proofs.who_runs(process).await;
+    let runs = runs.map_err(|NotProven { reason }| not_proven(reason))?;
+    Ok(runs.unwrap_or(Actor::Me))
 }
 
 /// Why a token does not say who asks. `reason` never repeats the token: the one who asks reads it.
@@ -35,6 +90,8 @@ pub(crate) trait AnyProofs: Send + Sync {
         &self,
         token: Token,
     ) -> Pin<Box<dyn Future<Output = Result<Actor, NotProven>> + Send + '_>>;
+
+    fn who_runs(&self, process: u32) -> Boxed<'_, Result<Option<Actor>, NotProven>>;
 }
 
 impl<P: Proofs> AnyProofs for P {
@@ -43,6 +100,10 @@ impl<P: Proofs> AnyProofs for P {
         token: Token,
     ) -> Pin<Box<dyn Future<Output = Result<Actor, NotProven>> + Send + '_>> {
         Box::pin(Proofs::prove(self, token))
+    }
+
+    fn who_runs(&self, process: u32) -> Boxed<'_, Result<Option<Actor>, NotProven>> {
+        Box::pin(Proofs::who_runs(self, process))
     }
 }
 

@@ -396,6 +396,18 @@ pub trait SessionsContext: Send + Sync + 'static {
         }))
     }
 
+    /// The session whose agent runs `process`, itself or through others. `None` when none of its agents does.
+    ///
+    /// # Errors
+    ///
+    /// [`NotProven`] when that cannot be found out.
+    fn who_runs(
+        &self,
+        _process: u32,
+    ) -> impl Future<Output = Result<Option<Actor>, NotProven>> + Send {
+        std::future::ready(Ok(None))
+    }
+
     /// Attaches one follower to the terminal of the session `id`, which looks at it as `view` says. It is not started when
     /// it does not run.
     ///
@@ -721,6 +733,10 @@ impl<C: SessionsContext> Shared<C> {
 impl<C: SessionsContext, T: Ticks> Proofs for SessionsServer<C, T> {
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
         self.shared.context.prove(token).await
+    }
+
+    async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+        self.shared.context.who_runs(process).await
     }
 }
 

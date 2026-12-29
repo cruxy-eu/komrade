@@ -12,7 +12,7 @@ use komrade_control_api::{
 use serde::de::DeserializeOwned;
 
 use crate::byte_stream;
-use crate::feature::{MayFollow, Outcome, Reply};
+use crate::feature::{MayFollow, MeIs, Outcome, Reply};
 use crate::proof::{AnyProofs, NoProofs, Proofs};
 use crate::stream::{self, FeatureStream, StreamContext, SubjectStream};
 use crate::{
@@ -177,6 +177,9 @@ pub(crate) trait Mounted: Send + Sync {
     /// Reads the body of a request of `actor` as an operation of the feature, and carries it out.
     fn answer(&self, actor: Actor, body: Bytes) -> Boxed<'_, Answer>;
 
+    /// Who counts as me for the feature.
+    fn me_is(&self) -> MeIs;
+
     /// Refuses an `actor` whom the live state of the feature is not for.
     fn admit(&self, actor: &Actor) -> Result<(), RequestError>;
 
@@ -261,6 +264,10 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                 reply => Answer::Reply(reply),
             }
         })
+    }
+
+    fn me_is(&self) -> MeIs {
+        self.feature.me_is()
     }
 
     fn admit(&self, actor: &Actor) -> Result<(), RequestError> {

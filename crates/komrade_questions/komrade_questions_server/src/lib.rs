@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
-use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
+use komrade_control_server::{FeatureServer, MayFollow, MeIs, Publisher, Reply, SnapshotResult};
 use komrade_kernel::{QuestionKey, SessionAddress, SessionId};
 use komrade_questions::{
     Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
@@ -323,6 +323,11 @@ impl Shared {
 
 impl FeatureServer for QuestionsServer {
     type Feature = api::Questions;
+
+    /// What I answer goes to an agent, so none may answer itself.
+    fn me_is(&self) -> MeIs {
+        MeIs::NoAgent
+    }
 
     async fn carry_out(&self, actor: Actor, operation: QuestionsOperation) -> Reply {
         match (operation, actor) {

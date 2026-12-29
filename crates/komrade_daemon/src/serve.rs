@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_api_server::ServerOps;
+use komrade_control_server::Peer;
 use tokio::net::{TcpListener, UnixListener};
 use tower_http::trace::TraceLayer;
 
@@ -78,7 +79,10 @@ pub async fn serve_on<S: ServerOps>(
 
     tokio::try_join!(
         axum::serve(listeners.tcp, anyone),
-        axum::serve(listeners.unix, owner)
+        axum::serve(
+            listeners.unix,
+            owner.into_make_service_with_connect_info::<Peer>()
+        )
     )?;
     Ok(())
 }
