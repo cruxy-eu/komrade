@@ -63,7 +63,7 @@ impl WaitsToWake {
     async fn round(&self) -> Result<Round, NotNow> {
         // The daemon may be another one since the last time, so nothing of the connection is kept.
         let daemon = as_who_asks(Some(self.socket.clone()).into(), self.asks.clone()).await;
-        let mail = daemon.map_err(|_| NotNow)?.walkie_talkie();
+        let mail = daemon.map_err(|_| NotNow)?.walkie_talkie_that_waits();
         match mail.wait_to_wake(&self.wait).await {
             Ok(Ok(Wake::Now { address })) => Ok(Round::Wakes(address.to_string())),
             Ok(Ok(Wake::NotYet)) => Ok(Round::AskAgain),

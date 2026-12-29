@@ -160,6 +160,11 @@ impl ControlPlane {
         WalkieTalkieClient::new(self.impatient.clone())
     }
 
+    /// The mail, for whoever waits for some: the daemon answers such a request after 20 seconds when none came.
+    pub fn walkie_talkie_that_waits(&self) -> WalkieTalkieClient {
+        WalkieTalkieClient::new(self.control.clone())
+    }
+
     /// Where the daemon listens.
     pub fn socket(&self) -> &Path {
         &self.socket
