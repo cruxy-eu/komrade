@@ -5,12 +5,12 @@ use std::fmt::Debug;
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_walkie_talkie_api::{
-    Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, ListError, ListMessages,
-    ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText, Mark, MarkAs,
-    MarkError, Message, MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange,
-    NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Scope, Send,
-    SendError, SendKind, Sent, Since, Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain,
-    WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, LastMessage, ListError,
+    ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses, MailText,
+    Mark, MarkAs, MarkError, Message, MessagesError, MessagesOf, MyMail, MyMailChange, Newest,
+    NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Scope,
+    Send, SendError, SendKind, Sent, Since, Then, Timestamp, WaitForMail, Waited, Waiting,
+    WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -82,6 +82,7 @@ fn safehouse(number: u64, messages: usize) -> ListedSafehouse {
         unread: 1,
         open_question: Some("msg-7f3a9c-815".parse().unwrap()),
         last_at: Timestamp::UNIX_EPOCH,
+        last: None,
     }
 }
 
@@ -113,9 +114,18 @@ fn every_operation_is_its_name_and_its_keys() {
         serde_json::to_value(OperationRequest::new(operation)).expect("written")
     }
     let list = ListSafehouses {
-        of: Some("claude@api".to_owned()),
-        near: None,
+        of: Some(MessagesOf::Typed {
+            typed: "claude@api".to_owned(),
+            near: None,
+        }),
         only: BTreeSet::from([Only::Unread, Only::WaitsForMe]),
+        most: 50,
+    };
+    let of_a_workspace = ListSafehouses {
+        of: Some(MessagesOf::Scope(Scope::Workspace {
+            address: "kp/0.19/main".parse().unwrap(),
+        })),
+        only: BTreeSet::new(),
         most: 50,
     };
     let every = [
@@ -183,7 +193,14 @@ fn every_operation_is_its_name_and_its_keys() {
         (
             request(&list),
             json!({
-                "operation": "safehouses", "of": "claude@api", "only": ["unread", "waits-for-me"], "most": 50,
+                "operation": "safehouses", "of": { "typed": "claude@api" }, "only": ["unread", "waits-for-me"],
+                "most": 50,
+            }),
+        ),
+        (
+            request(&of_a_workspace),
+            json!({
+                "operation": "safehouses", "of": { "scope": "workspace", "address": "kp/0.19/main" }, "most": 50,
             }),
         ),
         (
@@ -534,6 +551,32 @@ fn a_list_and_a_safehouse_have_their_form() {
 }
 
 #[test]
+fn the_last_message_is_read_or_said_to_be_damaged() {
+    let last = LastMessage::Read {
+        kind: Kind::Answer,
+        from: "tom".parse().unwrap(),
+        written_by: Writer::User,
+        text: text("Release it"),
+    };
+    let json = json!({
+        "state": "read", "type": "answer", "from": "tom", "written_by": "user", "text": "Release it",
+    });
+    let mut listed = safehouse_json();
+    listed["last"] = json.clone();
+
+    travels(&last, json);
+    travels(&LastMessage::Unreadable, json!({ "state": "unreadable" }));
+    let later: LastMessage = serde_json::from_value(json!({ "state": "sealed" })).expect("read");
+    assert_eq!(later, LastMessage::Unknown);
+    assert!(!format!("{last:?}").contains("Release"));
+    let safehouse = ListedSafehouse {
+        last: Some(last),
+        ..safehouse(813, 2)
+    };
+    travels(&safehouse, listed);
+}
+
+#[test]
 fn every_refusal_is_named_and_holds_what_a_client_needs() {
     let reason = || "the disk is full".to_owned();
     let api = || "claude@kp/0.19/api".parse().unwrap();
@@ -657,6 +700,10 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
         },
         json!({ "error": "not-found", "of": "813" }),
     );
+    travels(
+        &ListError::ScopeNotYours,
+        json!({ "error": "scope-not-yours" }),
+    );
     travels(&MarkError::NotYours, json!({ "error": "not-yours" }));
     travels(
         &MarkError::NotMarked { reason: reason() },
@@ -671,6 +718,7 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         safehouse: "sh-7f3a9c-813".parse().unwrap(),
         kind: Kind::Question,
         from: "claude@kp/0.19/api".parse().unwrap(),
+        session: Some("a1b2c3d4".into()),
         subject: Some(text("Which base?")),
         sent_at: Timestamp::UNIX_EPOCH,
     };
@@ -707,7 +755,8 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
             "me": "tom", "unread": 1,
             "waits": [{
                 "message": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "question",
-                "from": "claude@kp/0.19/api", "subject": "Which base?", "sent_at": "1970-01-01T00:00:00Z",
+                "from": "claude@kp/0.19/api", "session": "a1b2c3d4", "subject": "Which base?",
+                "sent_at": "1970-01-01T00:00:00Z",
             }],
             "safehouses": [safehouse_json()],
         }),

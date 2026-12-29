@@ -11,7 +11,7 @@ use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::scope::Scope;
-use crate::text::{RequestId, Subject};
+use crate::text::{Body, RequestId, Subject};
 
 /// What the IDs of the messages of a daemon are made from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,9 +63,27 @@ pub enum MailOf {
 /// Which safehouses to list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListFilter {
-    pub of: MailOf,
+    pub of: ListOf,
     pub among: Among,
     pub most: usize,
+    pub last: LastOf,
+}
+
+/// Which mail a safehouse has to hold to be listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListOf {
+    Mail(MailOf),
+    /// The mail of others too, so it is for me alone.
+    Scope(Scope),
+}
+
+/// What a list says of the last message in each safehouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastOf {
+    /// Nothing: whoever lists may not see that message, or would read it without its being marked as read.
+    LeftOut,
+    /// Its beginning, as [`Body::beginning`] counts.
+    Beginning { characters: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,14 +105,27 @@ pub struct KeptSafehouse {
     /// Everybody who sent or received a message in it.
     pub with: BTreeSet<Address>,
     pub messages: usize,
-    /// When its newest message was sent.
+    /// When its newest message was sent, or the newest one that can be read when `last` cannot be.
     pub last_at: DateTime<Utc>,
+    /// None when it was [left out](LastOf::LeftOut).
+    pub last: Option<LastMessage>,
+}
+
+/// The last message in a safehouse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LastMessage {
+    Read {
+        summary: Box<MessageSummary>,
+        beginning: Body,
+    },
+    /// It is there, and is nothing that this build reads. What else a list says of its safehouse holds.
+    Unreadable,
 }
 
 /// One place in a list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InList {
-    Safehouse(KeptSafehouse),
+    Safehouse(Box<KeptSafehouse>),
     /// It is there, and what a list says of it is nothing that this build reads.
     Unreadable {
         id: SafehouseId,
@@ -189,7 +220,8 @@ pub trait MailStore: Send + Sync {
         address: &Address,
     ) -> impl Future<Output = Result<BTreeSet<Holder>, MailStoreError>> + Send;
 
-    /// The safehouses that `filter` lets through, the one with the newest message first. It reads no body.
+    /// The safehouses that `filter` lets through, the one with the newest message first. It reads no body but that of the
+    /// last message, when `filter` asks for its beginning. Without that, a damaged last message is an unreadable safehouse.
     fn list(
         &self,
         filter: &ListFilter,

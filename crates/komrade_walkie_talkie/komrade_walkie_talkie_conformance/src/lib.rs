@@ -10,9 +10,10 @@ use std::num::NonZeroU64;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, ListFilter, MailBook,
-    MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage,
-    Options, Read, Reader, RequestId, Scope, ScopePage, Since, Subject, Wants, Writer,
+    Among, Body, Comes, Entry, Handed, Holder, InList, KeptSafehouse, Kind, LastMessage, LastOf,
+    ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message,
+    MessageSummary, NewMessage, Options, Read, Reader, RequestId, Scope, ScopePage, Since, Subject,
+    Wants, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -42,6 +43,8 @@ pub async fn check<T: StoreUnderTest>() {
     a_save_is_kept_whole_or_not_at_all::<T>().await;
     a_list_has_the_newest_message_first::<T>().await;
     a_list_has_what_its_filter_lets_through::<T>().await;
+    a_list_of_a_scope_has_each_safehouse_with_a_message_in_it::<T>().await;
+    a_list_says_how_the_last_message_begins_when_it_is_asked::<T>().await;
     mail_is_its_holders_whatever_they_are_called::<T>().await;
     a_workspace_holds_mail_apart_from_the_one_that_had_its_address::<T>().await;
     a_reply_is_kept_with_both_mailboxes_or_not_at_all::<T>().await;
@@ -157,9 +160,10 @@ fn entry(of: &Message, read: Read, wants: Wants) -> Entry {
 
 fn all_of(of: &str) -> ListFilter {
     ListFilter {
-        of: MailOf::Holders(vec![holder(of)]),
+        of: ListOf::Mail(MailOf::Holders(vec![holder(of)])),
         among: Among::All,
         most: 10,
+        last: LastOf::LeftOut,
     }
 }
 
@@ -432,7 +436,7 @@ async fn a_list_has_the_newest_message_first<T: StoreUnderTest>() {
     let listed = store.list(&all_of(ME)).await.expect("the store lists");
 
     let safehouse = |of: &Message, with: &[&str], messages, last: &Message| {
-        InList::Safehouse(KeptSafehouse {
+        InList::Safehouse(Box::new(KeptSafehouse {
             id: of.safehouse.clone(),
             subject: of.subject.clone().expect("a subject"),
             opened_by: of.by.clone(),
@@ -440,7 +444,8 @@ async fn a_list_has_the_newest_message_first<T: StoreUnderTest>() {
             with: with.iter().map(|it| address(it)).collect(),
             messages,
             last_at: last.sent_at,
-        })
+            last: None,
+        }))
     };
     assert_eq!(
         listed,
@@ -487,6 +492,87 @@ async fn a_list_has_what_its_filter_lets_through<T: StoreUnderTest>() {
     assert_eq!(listed(store, &two).await, ids(&[&third, &second]));
 }
 
+async fn a_list_of_a_scope_has_each_safehouse_with_a_message_in_it<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let between_agents = message(1, API, MAIN, None);
+    let to_me = message(2, API, ME, None);
+    let reply = message(3, ME, MAIN, Some(&to_me));
+    let elsewhere = message(4, "claude@other/kp/0.19/main", ME, None);
+    keep(store, &[&between_agents, &to_me, &reply, &elsewhere]).await;
+
+    let within = |scope: Scope| ListFilter {
+        of: ListOf::Scope(scope),
+        ..all_of(ME)
+    };
+    let workspace = |at: &str| Scope::In(at.parse().expect("a workspace"));
+    let ids = |messages: &[&Message]| -> Vec<SafehouseId> {
+        messages.iter().map(|it| it.safehouse.clone()).collect()
+    };
+    for (scope, expected) in [
+        (workspace("kp/0.19/main"), ids(&[&to_me, &between_agents])),
+        (workspace("kp/0.19/none"), vec![]),
+        (Scope::Of(Writer::Me), ids(&[&elsewhere, &to_me])),
+        (
+            Scope::Called(address(MAIN)),
+            ids(&[&to_me, &between_agents]),
+        ),
+        (Scope::Safehouse(to_me.safehouse.clone()), ids(&[&to_me])),
+        (
+            Scope::Everything,
+            ids(&[&elsewhere, &to_me, &between_agents]),
+        ),
+    ] {
+        assert_eq!(
+            listed(store, &within(scope.clone())).await,
+            expected,
+            "{scope:?}"
+        );
+    }
+}
+
+async fn a_list_says_how_the_last_message_begins_when_it_is_asked<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, ME, None);
+    let last = message(2, ME, API, Some(&first));
+    keep(store, &[&first, &last]).await;
+    let asked = ListFilter {
+        last: LastOf::Beginning { characters: 8 },
+        ..all_of(ME)
+    };
+    let the_only = async |filter: &ListFilter| {
+        let mut listed = store.list(filter).await.expect("the store lists");
+        assert_eq!(listed.len(), 1);
+        listed.remove(0)
+    };
+
+    let InList::Safehouse(readable) = the_only(&asked).await else {
+        panic!("it can be read")
+    };
+    let read = LastMessage::Read {
+        summary: Box::new(MessageSummary::from(&last)),
+        beginning: Body::new("One line").expect("a body"),
+    };
+    assert_eq!(readable.last, Some(read));
+
+    under_test.damage_message(&last.id).await;
+    let InList::Safehouse(damaged) = the_only(&asked).await else {
+        panic!("the safehouse is there with a damaged last message")
+    };
+    assert_eq!(
+        *damaged,
+        KeptSafehouse {
+            last_at: first.sent_at,
+            last: Some(LastMessage::Unreadable),
+            ..*readable
+        }
+    );
+    let left_out = the_only(&all_of(ME)).await;
+    let id = first.safehouse.clone();
+    assert_eq!(left_out, InList::Unreadable { id }, "it is said there too");
+}
+
 async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
@@ -511,7 +597,10 @@ async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
     let ids = |messages: &[&Message]| -> Vec<SafehouseId> {
         messages.iter().map(|it| it.safehouse.clone()).collect()
     };
-    let of = |of: MailOf| ListFilter { of, ..all_of(ME) };
+    let of = |of: MailOf| ListFilter {
+        of: ListOf::Mail(of),
+        ..all_of(ME)
+    };
     let at = |called: &str, now: Option<Holder>| {
         of(MailOf::Address {
             address: address(called),
@@ -576,7 +665,7 @@ async fn a_workspace_holds_mail_apart_from_the_one_that_had_its_address<T: Store
             "it is kept whose it is"
         );
         let filter = ListFilter {
-            of: MailOf::Holders(vec![holder.clone()]),
+            of: ListOf::Mail(MailOf::Holders(vec![holder.clone()])),
             ..all_of(ME)
         };
         let ids = [message.safehouse.clone()];
@@ -588,7 +677,7 @@ async fn a_workspace_holds_mail_apart_from_the_one_that_had_its_address<T: Store
         Ok(BTreeSet::from([before, now.clone()]))
     );
     let both = ListFilter {
-        of: MailOf::Holders(vec![holder(MAIN), now]),
+        of: ListOf::Mail(MailOf::Holders(vec![holder(MAIN), now])),
         ..all_of(ME)
     };
     assert_eq!(

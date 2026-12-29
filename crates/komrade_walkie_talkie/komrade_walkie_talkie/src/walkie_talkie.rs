@@ -33,9 +33,9 @@ use checking::{
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
-use listing::{Left, Listing, begin_read, list, listed, read};
+use listing::{Left, Listing, begin_read, listed, read};
 use marking::{Marking, begin_mark, mark, marked};
-use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
+use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, as_message, begin_send, refused, reply_in, send_new,
     sent_before, writer,
@@ -64,6 +64,8 @@ pub struct MailConfig {
     pub heard: usize,
     /// How long the bodies of those are together, but for the first one.
     pub heard_bytes: usize,
+    /// The characters of the last message in a safehouse that a list of mine has.
+    pub last_characters: usize,
     pub delivery: DeliveryLimits,
 }
 
@@ -82,6 +84,7 @@ impl Default for MailConfig {
             newest_of_mine: 50,
             heard: 100,
             heard_bytes: 1024 * 1024,
+            last_characters: 200,
             delivery: DeliveryLimits::default(),
         }
     }
@@ -561,7 +564,7 @@ impl WalkieTalkie {
             ) => self.handed_over(checking, mailboxes, handing, messages),
             (Stage::ToList(mut listing), Loaded::Mailboxes(mailboxes)) => {
                 match listing.take(mailboxes) {
-                    Ok(mailboxes) => list(listing, &mailboxes),
+                    Ok(mailboxes) => self.list(listing, &mailboxes),
                     Err(error) => Step::done(Answer::Listed(Err(error))),
                 }
             }
@@ -595,7 +598,7 @@ impl WalkieTalkie {
                 mine_that_wait(addresses, mailbox)
             }
             (Stage::MineThatWait { mine }, Loaded::Summaries(summaries)) => {
-                mine_to_do(mine, summaries)
+                self.mine_to_do(mine, summaries)
             }
             (Stage::MineToDo { mine, waits }, Loaded::Safehouses(to_do)) => {
                 self.mine_newest(mine, waits, to_do)

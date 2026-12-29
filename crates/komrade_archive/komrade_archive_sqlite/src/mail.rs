@@ -5,9 +5,9 @@ use std::num::NonZeroU64;
 
 use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Holder, InList, KeptAt, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf,
-    MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage, Reader, RequestId,
-    Safehouse, Scope, ScopePage, Since, Writer,
+    Among, Body, Holder, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf,
+    MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary,
+    NewMessage, Reader, RequestId, Safehouse, Scope, ScopePage, Since, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -339,8 +339,8 @@ impl MailStore for SqliteMailStore {
             if !is_among {
                 continue;
             }
-            listed.push(match kept_safehouse(&connection, &id, &spans).await {
-                Ok(safehouse) => InList::Safehouse(safehouse),
+            listed.push(match kept_safehouse(&connection, &id, &spans, filter.last).await {
+                Ok(safehouse) => InList::Safehouse(Box::new(safehouse)),
                 Err(error @ MailStoreError::Unreadable { .. }) => {
                     tracing::warn!(safehouse = %id, %error, "a safehouse in a list cannot be read");
                     InList::Unreadable { id }
@@ -503,29 +503,22 @@ struct Spans {
 }
 
 /// The safehouses with mail that is `of` somebody, the one with the newest message first.
-async fn safehouses_of(connection: &Connection, of: &MailOf) -> Result<Vec<Spans>, MailStoreError> {
-    let (address, holders) = match of {
-        MailOf::Holders(holders) => (None, holders.iter().collect::<Vec<_>>()),
-        MailOf::Address { address, now } => (Some(address), now.iter().collect()),
+async fn safehouses_of(connection: &Connection, of: &ListOf) -> Result<Vec<Spans>, MailStoreError> {
+    let (among, values) = match of {
+        ListOf::Mail(of) => holding_mail(of),
+        ListOf::Scope(scope) => {
+            let held = Held::by(scope);
+            let among = format!(
+                "SELECT safehouse FROM mail_messages WHERE {}",
+                held.condition
+            );
+            (among, held.values)
+        }
     };
-    let address = address
-        .into_iter()
-        .flat_map(|address| ["sender", "recipient"].map(|column| (column, address.to_string())));
-    let holders = holders.into_iter().flat_map(|holder| {
-        ["writer", "holder"].map(|column| (column, kept_message::write_holder(holder)))
-    });
-    let (mut among, mut values) = (Vec::new(), Vec::new());
-    for (column, value) in address.chain(holders) {
-        values.push(value);
-        among.push(format!(
-            "SELECT safehouse FROM mail_messages WHERE {column} = ?{}",
-            values.len()
-        ));
-    }
     let query = format!(
         "SELECT safehouse, COUNT(*), MIN(position), MAX(position) AS newest FROM mail_messages \
          WHERE safehouse IN ({}) GROUP BY safehouse ORDER BY newest DESC",
-        among.join(" UNION ")
+        among
     );
     let mut rows = connection.query(&query, values).await.map_err(failed)?;
     let mut safehouses = Vec::new();
@@ -544,21 +537,67 @@ async fn safehouses_of(connection: &Connection, of: &MailOf) -> Result<Vec<Spans
     Ok(safehouses)
 }
 
-/// What a list says of a safehouse: from the columns of its messages, and the documents of the first and the last one.
+/// The statement that selects the safehouses with mail that is `of` somebody, with its values.
+fn holding_mail(of: &MailOf) -> (String, Vec<Value>) {
+    let (address, holders) = match of {
+        MailOf::Holders(holders) => (None, holders.iter().collect::<Vec<_>>()),
+        MailOf::Address { address, now } => (Some(address), now.iter().collect()),
+    };
+    let address = address
+        .into_iter()
+        .flat_map(|address| ["sender", "recipient"].map(|column| (column, address.to_string())));
+    let holders = holders.into_iter().flat_map(|holder| {
+        ["writer", "holder"].map(|column| (column, kept_message::write_holder(holder)))
+    });
+    let (mut among, mut values) = (Vec::new(), Vec::new());
+    for (column, value) in address.chain(holders) {
+        values.push(Value::Text(value));
+        among.push(format!(
+            "SELECT safehouse FROM mail_messages WHERE {column} = ?{}",
+            values.len()
+        ));
+    }
+    (among.join(" UNION "), values)
+}
+
+/// What a list says of a safehouse: from the columns of its messages, the documents of the first and the last one, and what
+/// it says of the last one.
 async fn kept_safehouse(
     connection: &Connection,
     id: &SafehouseId,
     spans: &Spans,
+    wanted: LastOf,
 ) -> Result<KeptSafehouse, MailStoreError> {
     let at = async |position: i64| {
         let summary = summary_where(connection, "position", Value::Integer(position)).await?;
         summary.ok_or_else(|| failed("a message is gone from where it was"))
     };
     let first = at(spans.first).await?;
-    let last_at = if spans.last == spans.first {
-        first.sent_at
+    let newest = if spans.last == spans.first {
+        Ok(first.clone())
     } else {
-        at(spans.last).await?.sent_at
+        at(spans.last).await
+    };
+    let (last_at, last) = match (newest, wanted) {
+        (Ok(newest), LastOf::LeftOut) => (newest.sent_at, None),
+        (Ok(newest), LastOf::Beginning { characters }) => {
+            let last_at = newest.sent_at;
+            let last = match body_at(connection, spans.last).await {
+                Ok(body) => LastMessage::Read {
+                    summary: Box::new(newest),
+                    beginning: body.beginning(characters),
+                },
+                Err(error @ MailStoreError::Unreadable { .. }) => damaged_last(id, &error),
+                Err(error) => return Err(error),
+            };
+            (last_at, Some(last))
+        }
+        (Err(error @ MailStoreError::Unreadable { .. }), LastOf::Beginning { .. }) => {
+            let newest = newest_read(connection, id).await?;
+            let last_at = newest.map_or(first.sent_at, |it| it.sent_at);
+            (last_at, Some(damaged_last(id, &error)))
+        }
+        (Err(error), _) => return Err(error),
     };
     let mut with = BTreeSet::new();
     let mut rows = connection
@@ -587,7 +626,45 @@ async fn kept_safehouse(
         with,
         messages: usize::try_from(spans.messages).map_err(failed)?,
         last_at,
+        last,
     })
+}
+
+fn damaged_last(safehouse: &SafehouseId, error: &MailStoreError) -> LastMessage {
+    tracing::warn!(%safehouse, %error, "the last message of a safehouse in a list cannot be read");
+    LastMessage::Unreadable
+}
+
+async fn body_at(connection: &Connection, position: i64) -> Result<Body, MailStoreError> {
+    let query = "SELECT id, body FROM mail_messages WHERE position = ?1";
+    let rows = connection.query(query, [Value::Integer(position)]).await;
+    let row = rows.map_err(failed)?.next().await.map_err(failed)?;
+    let row = row.ok_or_else(|| failed("a message is gone from where it was"))?;
+    let what = the_message(text(&row, 0)?);
+    let Some(body) = text(&row, 1)? else {
+        return Err(unreadable(what, NO_TEXT));
+    };
+    Body::new(&body).map_err(|error| unreadable(what, error))
+}
+
+/// The newest message of the safehouse `id` of which a list can say something.
+async fn newest_read(
+    connection: &Connection,
+    id: &SafehouseId,
+) -> Result<Option<MessageSummary>, MailStoreError> {
+    let query = format!(
+        "SELECT {SUMMARY_COLUMNS} FROM mail_messages WHERE safehouse = ?1 ORDER BY position DESC"
+    );
+    let rows = connection.query(&query, [id.to_string()]).await;
+    let mut rows = rows.map_err(failed)?;
+    while let Some(row) = rows.next().await.map_err(failed)? {
+        let summary = summary_row(texts(&row, 5)?);
+        let summary = summary.and_then(|row| kept_message::read_summary(&row).ok());
+        if summary.is_some() {
+            return Ok(summary);
+        }
+    }
+    Ok(None)
 }
 
 /// The statements of a save, in the transaction that `connection` is.
@@ -819,6 +896,30 @@ mod tests {
             let unharmed = store.message(&second).await;
             assert_eq!(unharmed, Ok(note(2).sent.map(|it| it.message)), "{column}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_last_message_without_a_body_that_can_be_read_hides_no_safehouse() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("it opens");
+        let store = archive.mail();
+        store.save(&note(1)).await.expect("kept");
+        write(store, "UPDATE mail_messages SET body = x'00'").await;
+
+        let listed = store.list(&ListFilter {
+            of: ListOf::Scope(Scope::Everything),
+            among: Among::All,
+            most: 10,
+            last: LastOf::Beginning { characters: 200 },
+        });
+
+        let listed = listed.await.expect("the store lists");
+        let [InList::Safehouse(safehouse)] = listed.as_slice() else {
+            panic!("it is there: {listed:?}")
+        };
+        assert_eq!(safehouse.last, Some(LastMessage::Unreadable));
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ use komrade_kernel::SafehouseId;
 use super::listing::{id_of, left_in, with_left};
 use super::{LoadedSummary, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
-use crate::contracts::{Among, InList, ListFilter, MailOf};
+use crate::contracts::{Among, InList, ListFilter, ListOf, MailOf};
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, MessageSummary, Writer};
 use crate::requests::{Answer, MyMail, MyMailError};
@@ -29,13 +29,45 @@ pub(super) struct MyMailbox {
 impl WalkieTalkie {
     pub(super) fn mine_newest(&self, mine: MyMailbox, waits: Waits, to_do: Vec<InList>) -> Step {
         let filter = ListFilter {
-            of: MailOf::Holders(vec![Holder::Me]),
+            of: ListOf::Mail(MailOf::Holders(vec![Holder::Me])),
+            last: self.last_for(&Writer::Me),
             among: Among::All,
             // Those with something to do may be among the newest.
             most: self.config.newest_of_mine.saturating_add(to_do.len()),
         };
         let stage = Stage::MineNewest { mine, waits, to_do };
         Step::Load(Box::new(stage), Wanted::Safehouses { filter })
+    }
+
+    pub(super) fn mine_to_do(&self, mine: MyMailbox, summaries: Vec<LoadedSummary>) -> Step {
+        let mut waits = Waits {
+            messages: Vec::new(),
+            unreadable: BTreeSet::new(),
+        };
+        for summary in summaries {
+            match summary {
+                LoadedSummary::Read(summary) => waits.messages.push(*summary),
+                LoadedSummary::Unreadable { id } => {
+                    let mut entries = mine.mailbox.entries().iter();
+                    let entry = entries.find(|it| it.message == id);
+                    waits
+                        .unreadable
+                        .extend(entry.map(|it| it.safehouse.clone()));
+                }
+            }
+        }
+        let entries = mine.mailbox.entries().iter();
+        let ids: BTreeSet<_> = entries.map(|it| it.safehouse.clone()).collect();
+        let filter = ListFilter {
+            of: ListOf::Mail(MailOf::Holders(vec![Holder::Me])),
+            last: self.last_for(&Writer::Me),
+            most: ids.len(),
+            among: Among::Only(ids),
+        };
+        Step::Load(
+            Box::new(Stage::MineToDo { mine, waits }),
+            Wanted::Safehouses { filter },
+        )
     }
 }
 
@@ -62,36 +94,6 @@ pub(super) fn mine_that_wait(addresses: AddressBook, mailbox: Mailbox) -> Step {
     )
 }
 
-pub(super) fn mine_to_do(mine: MyMailbox, summaries: Vec<LoadedSummary>) -> Step {
-    let mut waits = Waits {
-        messages: Vec::new(),
-        unreadable: BTreeSet::new(),
-    };
-    for summary in summaries {
-        match summary {
-            LoadedSummary::Read(summary) => waits.messages.push(*summary),
-            LoadedSummary::Unreadable { id } => {
-                let mut entries = mine.mailbox.entries().iter();
-                let entry = entries.find(|it| it.message == id);
-                waits
-                    .unreadable
-                    .extend(entry.map(|it| it.safehouse.clone()));
-            }
-        }
-    }
-    let entries = mine.mailbox.entries().iter();
-    let ids: BTreeSet<_> = entries.map(|it| it.safehouse.clone()).collect();
-    let filter = ListFilter {
-        of: MailOf::Holders(vec![Holder::Me]),
-        most: ids.len(),
-        among: Among::Only(ids),
-    };
-    Step::Load(
-        Box::new(Stage::MineToDo { mine, waits }),
-        Wanted::Safehouses { filter },
-    )
-}
-
 pub(super) fn my_mail(
     mine: MyMailbox,
     waits: Waits,
@@ -111,7 +113,7 @@ pub(super) fn my_mail(
     };
     for place in to_do.into_iter().chain(others.take(most)) {
         match place {
-            InList::Safehouse(safehouse) => mine.safehouses.push(with_left(&left, safehouse)),
+            InList::Safehouse(safehouse) => mine.safehouses.push(with_left(&left, *safehouse)),
             InList::Unreadable { id } => drop(mine.unreadable.insert(id)),
         }
     }

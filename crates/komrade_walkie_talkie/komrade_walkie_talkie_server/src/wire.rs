@@ -47,10 +47,11 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
         WalkieTalkieOperation::Safehouses(list) => Ok(Request::List(mail::ListSafehouses {
             of: match list.of {
                 None => mail::Whose::Own,
-                Some(address) => mail::Whose::Of {
-                    address,
-                    near: list.near,
+                Some(wire::MessagesOf::Typed { typed, near }) => mail::Whose::Of {
+                    address: typed,
+                    near,
                 },
+                Some(wire::MessagesOf::Scope(scope)) => mail::Whose::Within(scope_from(scope)),
             },
             only: list.only.into_iter().map(only).collect(),
             most: list.most,
@@ -313,6 +314,7 @@ fn safehouse_to(listed: mail::ListedSafehouse) -> wire::ListedSafehouse {
         with,
         messages,
         last_at,
+        last,
     } = listed.safehouse;
     wire::ListedSafehouse {
         id,
@@ -326,6 +328,24 @@ fn safehouse_to(listed: mail::ListedSafehouse) -> wire::ListedSafehouse {
         unread: listed.unread,
         open_question: listed.open_question,
         last_at,
+        last: last.map(last_to),
+    }
+}
+
+fn last_to(last: mail::LastMessage) -> wire::LastMessage {
+    let (summary, beginning) = match last {
+        mail::LastMessage::Read { summary, beginning } => (*summary, beginning),
+        mail::LastMessage::Unreadable => return wire::LastMessage::Unreadable,
+    };
+    let text = match summary.subject {
+        Some(subject) if beginning.as_str().is_empty() => subject_to(subject),
+        _ => MailText::new(beginning.as_str()),
+    };
+    wire::LastMessage::Read {
+        kind: kind_to(&summary.kind),
+        from: summary.from,
+        written_by: writer_to(&summary.by),
+        text,
     }
 }
 
@@ -364,6 +384,10 @@ pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
         message: message.id,
         safehouse: message.safehouse,
         from: message.from,
+        session: match message.by {
+            mail::Writer::Me => None,
+            mail::Writer::Session { id } => Some(id),
+        },
         subject: message.subject.map(subject_to),
         sent_at: message.sent_at,
     });
@@ -475,6 +499,7 @@ fn list_error(error: mail::ListError) -> wire::ListError {
             wire::ListError::AddressesNotKnown { reason }
         }
         mail::ListError::NotYours { address } => wire::ListError::NotYours { address },
+        mail::ListError::ScopeNotYours => wire::ListError::ScopeNotYours,
         mail::ListError::NotRead { reason } => wire::ListError::NotRead { reason },
     }
 }

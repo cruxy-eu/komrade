@@ -353,7 +353,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
 | `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
 | `ask` | Sends a question. Its first line is the subject, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
-| `safehouses` | Lists the safehouses of the caller, newest first, with their read state. | Any address, for its own. |
+| `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |
 | `mark` | Marks a safehouse read in my own mailbox, up to the position of a message, or unread. | Me. |
@@ -448,6 +448,14 @@ A message may be damaged where it is kept, or written in a way that this komrade
   To anybody else it is not there, as mail of others never is.
 - **When it was sent with a request that comes again, the answer is that it was sent, and is damaged.**
   The same request would never find out more, so it is not advised.
+
+### The last message
+
+My own lists and my live state say of each safehouse how its last message begins, what it is and who wrote it.
+
+- **A session is told nothing of it.**
+  It may have no part in that message, and what it reads in a list is never marked as read.
+- **A damaged last message is said to be one**, and its safehouse is listed all the same.
 
 ### The live state
 
@@ -555,9 +563,9 @@ Handing mail over to an agent that works is built in the state machine and in th
 |---|---|
 | `send` | A note, a question or an escalation, to a session, to a workspace or to me, in a new safehouse or in one that the sender is in. |
 | `check` | Whole, for a session and for me. |
-| `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. |
+| `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. By a scope, such as a workspace, I list each safehouse with a message in it, and what is unread or open there is what is left for me. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
-| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and never their bodies. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
+| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | A safehouse as a subject | Not there. |
 | Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |

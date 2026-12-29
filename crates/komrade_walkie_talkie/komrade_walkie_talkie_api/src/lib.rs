@@ -36,10 +36,10 @@ pub use messages::{
 };
 pub use mine::{MyMail, MyMailChange, Waiting};
 pub use operation::{
-    Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, ListError, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, Mark, MarkAs, MarkError, Message, NotMarked, Only, Opener,
-    Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent, Then,
-    WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
+    Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, LastMessage, ListError,
+    ListSafehouses, ListedSafehouse, ListedSafehouses, Mark, MarkAs, MarkError, Message, NotMarked,
+    Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent,
+    Then, WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown, Writer,
 };
 pub use text::{
     MailReference, MailReferenceError, MailText, MessageReference, MessageReferenceError,

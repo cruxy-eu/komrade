@@ -5,7 +5,7 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
-use crate::messages::ListMessages;
+use crate::messages::{ListMessages, MessagesOf};
 use crate::{MailReference, MailText, MessageReference, Timestamp, WalkieTalkie};
 
 /// Every operation of the Walkie Talkie, as one value: what a server reads.
@@ -468,15 +468,15 @@ pub enum CheckError {
 
 /// `safehouses`: lists the safehouses of an address, the one with the newest message first. It marks nothing.
 ///
-/// `{ "operation": "safehouses", "of": "claude@kp/0.19/main", "only": ["unread"], "most": 50 }`
+/// `{ "operation": "safehouses", "of": { "typed": "claude@kp/0.19/main" }, "only": ["unread"], "most": 50 }`
+///
+/// `{ "operation": "safehouses", "of": { "scope": "workspace", "address": "kp/0.19/main" }, "most": 50 }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSafehouses {
-    /// The address as it was typed, of whoever asks without it. Another one's is for me alone.
+    /// Those of whoever asks without it. Those of another address are for me alone, and so are those with a message that a
+    /// scope holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub of: Option<String>,
-    /// The workspace that my own short forms start from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub near: Option<WorkspaceAddress>,
+    pub of: Option<MessagesOf>,
     /// Those alone for which all of these hold.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub only: BTreeSet<Only>,
@@ -500,7 +500,7 @@ impl Operation for ListSafehouses {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedSafehouses {
-    /// Whose they are, in full.
+    /// Whose `unread` and `open_question` these are, in full: mine in the safehouses of a scope.
     pub of: Address,
     pub safehouses: Vec<ListedSafehouse>,
     /// Those among them that the daemon cannot read. Missing when there is none.
@@ -527,7 +527,32 @@ pub struct ListedSafehouse {
     /// The oldest question in it that waits for an answer of that address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_question: Option<MessageId>,
+    /// When the newest message was sent, or the newest one that can be read when `last` cannot be.
     pub last_at: Timestamp,
+    /// The newest message. Missing for a session, which may have no part in it: `check` hands it its mail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<LastMessage>,
+}
+
+/// The newest message of a safehouse, as my own list has it.
+///
+/// `{ "state": "read", "type": "answer", "from": "tom", "written_by": "user", "text": "On main." }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum LastMessage {
+    Read {
+        #[serde(rename = "type")]
+        kind: Kind,
+        from: Address,
+        written_by: Writer,
+        /// The beginning of its body, 200 characters at most, or its subject when it has no body.
+        text: MailText,
+    },
+    /// The daemon cannot read it.
+    Unreadable,
+    /// Something that a later version says of it.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -555,6 +580,8 @@ pub enum ListError {
     },
     #[error("the mail of `{address}` is for the user alone")]
     NotYours { address: Address },
+    #[error("listing the mail of a scope is for the user alone")]
+    ScopeNotYours,
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
 }

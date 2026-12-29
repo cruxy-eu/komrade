@@ -15,8 +15,8 @@ use komrade_walkie_talkie::{
     LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
     MarkError, MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only,
     Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
-    RequestId, Says, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery,
-    Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    RequestId, Says, Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject,
+    TakeDelivery, Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -366,6 +366,23 @@ impl Mail {
             }),
             only: only.iter().copied().collect(),
             most: 2,
+        };
+        match self.ask(actor, Request::List(list)).await {
+            Answer::Listed(listed) => listed,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    pub async fn list_within(
+        &mut self,
+        actor: Actor,
+        scope: Scope,
+        only: &[Only],
+    ) -> Result<ListedSafehouses, ListError> {
+        let list = ListSafehouses {
+            of: Whose::Within(scope),
+            only: only.iter().copied().collect(),
+            most: 10,
         };
         match self.ask(actor, Request::List(list)).await {
             Answer::Listed(listed) => listed,
