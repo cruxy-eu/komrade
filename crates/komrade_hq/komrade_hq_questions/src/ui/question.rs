@@ -133,8 +133,10 @@ fn given_of(row: &RowView) -> Option<&[PartGiven]> {
         RowIs::Decided(ended) => match &ended.how {
             How::AnsweredHere { given } => Some(given),
             How::AnsweredInItsTerminal { given } => given.as_deref(),
-            // None of its answers is mine.
-            How::WentOn { .. } => Some(&[]),
+            // None of its answers is mine, or one that its agent may not have.
+            How::WentOn { .. } | How::NotKnown | How::AskerGone | How::Unknown => {
+                Some(ended.sent.as_ref().map_or(&[], |it| it.given.as_slice()))
+            }
         },
     }
 }
@@ -581,13 +583,11 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         ),
         RowIs::Open { .. } => None,
         RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
-        RowIs::Decided(ended) => match &ended.how {
-            How::WentOn { with } => Some(quiet(words::went_on(with.as_ref())).italic()),
-            How::AnsweredInItsTerminal { given: None } => {
-                Some(quiet(words::NOT_KNOWN_WITH_WHAT.to_owned()))
-            }
-            How::AnsweredHere { .. } | How::AnsweredInItsTerminal { given: Some(_) } => None,
-        },
+        RowIs::Decided(ended) => {
+            let is_in_its_terminal = matches!(ended.how, How::AnsweredInItsTerminal { .. });
+            words::without_an_answer(ended)
+                .map(|says| quiet(says).when(!is_in_its_terminal, |it| it.italic()))
+        }
     }
 }
 

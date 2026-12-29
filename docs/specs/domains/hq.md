@@ -823,7 +823,11 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   What I chose is marked, what I wrote is in a box, and the rest is faint.
   One that its agent did not wait for says that it went on, and with what.
   One that I answered in its terminal can say that nobody knows with what.
-- **While nobody keeps what I decide, `Decided` says so.**
+- **`Decided` is read from the [decision log](questions.md#the-decision-log), in parts.**
+  The last one leads to those before it, by a key and by "Show older ones", and what ends while I look is read again.
+  Of one that ended without my answer it says what is known of that, and what I had answered.
+- **What is wrong is said over the list**: that what I decide now is not kept, that the log could not be read, and how many questions cannot be.
+  A daemon that keeps none says so in the place of the question.
 - **A question shows all that its agent said**: what each answer leads to, what is recommended and why, what waits for it, what happens when I say nothing, and whether it can be undone.
   What nobody said has no line.
 - **What it is about stands next to who asks**: its pull request and its ticket, each when it is known.

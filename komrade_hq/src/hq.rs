@@ -48,6 +48,7 @@ use komrade_hq_terminal::{
     TerminalInput, TerminalState, TerminalsView, WhenDown,
 };
 use komrade_kernel::{Repository, SafehouseId, SessionId, WorkspaceAddress};
+use komrade_questions_client::ReadLog;
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
 use komrade_walkie_talkie_client::{ListMessages, MailText, Mark, MessageId, Scope};
 use komrade_workspaces_client::{
@@ -308,6 +309,8 @@ pub enum Effect {
     /// Open the stream of what agents ask me, in the place of the one that is followed, and try until it opens. Each try that
     /// fails comes back as [`Input::QuestionsRefused`], and each message as [`Input::QuestionsSaid`].
     FollowQuestions,
+    /// Read this of the decision log. What comes of it comes back as [`QuestionsInput::LogRead`], always.
+    ReadLog(ReadLog),
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
     /// answer may come again, and has to count once.
     Answer {
@@ -721,6 +724,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::Answer { question, given }) => {
             vec![Routed::Task(Effect::Answer { question, given })]
+        }
+        Event::Questions(QuestionsEvent::LogAsked(read)) => {
+            vec![Routed::Task(Effect::ReadLog(read))]
         }
         Event::Questions(QuestionsEvent::FieldEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]

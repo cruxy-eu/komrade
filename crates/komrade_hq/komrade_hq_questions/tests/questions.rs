@@ -146,7 +146,7 @@ fn what_is_decided_has_a_place_of_its_own_and_i_come_back_to_the_question_that_i
     does(&mut state, QuestionsCommand::Next);
     does(&mut state, QuestionsCommand::ToggleDecided);
     assert_eq!(state.view().filter, Filter::Decided);
-    assert_eq!(state.view().kept, Kept::NotYet);
+    assert_eq!(state.view().kept, Kept::NotSaidYet);
     assert_eq!((rows(&state).len(), state.view().waits), (0, 2));
 
     state.handle(QuestionsInput::Decided(decided()), at(0));

@@ -9,7 +9,8 @@ use komrade_questions_api as api;
 use komrade_questions_api::PartGiven;
 
 use crate::question::{
-    AnsweredWhere, Asked, Asker, Facts, ItemId, OpenQuestion, Part, Question, Reference, Standing,
+    AnsweredWhere, Asked, Asker, DecidedQuestion, Ended, Facts, How, ItemId, OpenQuestion, Part,
+    Question, Reference, Standing,
 };
 use crate::words;
 
@@ -48,6 +49,32 @@ impl From<&api::OpenQuestion> for OpenQuestion {
             answered: open.answered,
             sent: open.sent.clone(),
             waits_for_me: open.waits_for_me(),
+        }
+    }
+}
+
+impl From<&api::Over> for DecidedQuestion {
+    fn from(over: &api::Over) -> Self {
+        let sent = over.sent.clone();
+        let how = match &over.how {
+            api::How::Answered => How::AnsweredHere {
+                given: sent.iter().flat_map(|it| it.given.clone()).collect(),
+            },
+            api::How::InItsTerminal { given } => How::AnsweredInItsTerminal {
+                given: given.clone(),
+            },
+            api::How::WentOn => How::WentOn { with: None },
+            api::How::NotKnown => How::NotKnown,
+            api::How::AskerGone => How::AskerGone,
+            api::How::Unknown => How::Unknown,
+        };
+        Self {
+            question: Question::from(&over.question),
+            ended: Ended {
+                how,
+                sent,
+                at: over.at,
+            },
         }
     }
 }

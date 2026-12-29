@@ -7,7 +7,7 @@ use komrade_control_api::StreamMessage;
 use komrade_hq_shell::{Names, SessionName, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionId, WorkspaceAddress};
-use komrade_questions_api::{self as api, Terminals};
+use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
 use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
@@ -15,8 +15,9 @@ use crate::answers::{
     AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, Known,
     MyAnswer, MyAnswers,
 };
+use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
-use crate::open::{self, OpenRows, Toward};
+use crate::open::{OpenRows, Toward};
 use crate::question::{
     AnsweredWhere, Asked, DecidedQuestion, Ended, ItemId, Kind, OpenQuestion, Question, Sent,
     Standing,
@@ -44,8 +45,13 @@ pub enum QuestionsInput {
     Open(Vec<OpenQuestion>),
     /// The daemon that answers does not serve the questions.
     NotServed,
-    /// These are the ones that are decided, the newest first.
+    /// These are all that are decided, the newest first.
     Decided(Vec<DecidedQuestion>),
+    /// This came of reading the decision log.
+    LogRead {
+        read: ReadLog,
+        said: LogSaid,
+    },
     /// The stream of the sessions brought a message. They say where the one is that asks.
     Sessions(SessionsMessage),
     /// Nobody says what sessions there are.
@@ -100,6 +106,8 @@ pub enum QuestionsCommand {
     ToggleBriefing,
     /// Show what is decided, or what is open again.
     ToggleDecided,
+    /// Read more of what is decided.
+    ShowOlder,
     /// Answer with what I have, or else with what is recommended. When I am at no question, show the first of those that
     /// came, or go back when none did.
     GoOn,
@@ -156,6 +164,8 @@ pub enum QuestionsEvent {
     TooLate {
         question: QuestionId,
     },
+    /// Read this of the decision log.
+    LogAsked(ReadLog),
     FieldEntered,
     FieldLeft,
     /// An answer of mine was not sent: say this.
@@ -188,6 +198,14 @@ pub struct QuestionsView {
     /// Why nobody can say that nothing is open.
     pub not_known: Option<NotKnown>,
     pub kept: Kept,
+    /// Whether more is decided than the rows say.
+    pub has_older: bool,
+    /// Why the decision log could not be read, the last time.
+    pub not_read: Option<String>,
+    /// Why what I decide now is not kept.
+    pub not_kept: Option<String>,
+    /// How many of this list the daemon has and cannot read.
+    pub unreadable: usize,
     pub names: Names,
     /// How the question in the Briefing moves.
     pub motion: Motion,
@@ -211,7 +229,11 @@ impl Default for QuestionsView {
             is_at_later: false,
             terminals: Terminals::Known,
             not_known: Some(NotKnown::NotSaidYet),
-            kept: Kept::NotYet,
+            kept: Kept::NotSaidYet,
+            has_older: false,
+            not_read: None,
+            not_kept: None,
+            unreadable: 0,
             names: Names::default(),
             motion: Motion::Still,
             writing: None,
@@ -240,6 +262,8 @@ pub enum NotKnown {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Kept {
     #[default]
+    NotSaidYet,
+    /// The daemon keeps none.
     NotYet,
     Kept,
 }
@@ -349,10 +373,7 @@ pub struct QuestionsState {
     /// What the daemon says, once its stream is open.
     followed: Option<api::OpenQuestions>,
     open: OpenRows,
-    /// None while nobody keeps them.
-    decided: Option<Vec<RowView>>,
-    /// The one that I am at among those that are decided.
-    at_decided: Option<ItemId>,
+    log: Log,
     sessions: Option<SessionList>,
     shown: Shown,
     briefing_begins: Begins,
@@ -407,6 +428,8 @@ impl QuestionsState {
         let was_in_the_briefing = self.shown == Shown::Briefing;
         let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         let (was_shown, was_field) = (self.shown, self.field);
+        let was_filter = self.filter;
+        let has_ended = matches!(&input, QuestionsInput::Said(message) if ends_something(message));
         // Only what the daemon says changes a question under me.
         let was_asked = match input {
             QuestionsInput::Open(_) | QuestionsInput::Said(_) => Some(self.asks_me()),
@@ -433,14 +456,10 @@ impl QuestionsState {
                 list = Listing::Anew;
                 events.extend(self.tells(AnswersInput::Away, now));
             }
-            QuestionsInput::Decided(decided) => {
-                let rows: Vec<_> = decided.into_iter().map(RowView::from).collect();
-                let at = self.at_decided.as_ref();
-                let is_there = rows.iter().any(|it| at == Some(&it.question.id));
-                if !is_there {
-                    self.at_decided = rows.first().map(|it| it.question.id.clone());
-                }
-                self.decided = Some(rows);
+            QuestionsInput::Decided(decided) => self.log.is(decided),
+            QuestionsInput::LogRead { read, said } => {
+                let next = self.log.said(&read, said);
+                events.extend(next.map(QuestionsEvent::LogAsked));
             }
             QuestionsInput::Sessions(message) => self.take_sessions(message),
             QuestionsInput::SessionsNotServed => self.sessions = None,
@@ -449,8 +468,7 @@ impl QuestionsState {
                     list = Listing::Anew;
                     self.open.leaves();
                     self.filter = Filter::Open;
-                    let decided = self.decided.iter().flatten().next();
-                    self.at_decided = decided.map(|it| it.question.id.clone());
+                    self.log.select_the_first();
                 }
                 self.comes_to(shown);
             }
@@ -482,6 +500,10 @@ impl QuestionsState {
             QuestionsInput::TimePassed => {
                 events.extend(self.tells(AnswersInput::TimePassed, now));
             }
+        }
+        if self.filter == Filter::Decided && (was_filter != self.filter || has_ended) {
+            let last = self.log.read_the_last();
+            events.extend(last.map(QuestionsEvent::LogAsked));
         }
         self.renew(list);
         if self.shown != Shown::Briefing {
@@ -739,16 +761,16 @@ impl QuestionsState {
             Does::Nothing => {}
             Does::Scrolls(by) => return Some(QuestionsEvent::Scrolled(by)),
             Does::Follows(by) => self.moving.follow(by, now),
-            Does::Next => self.go(Toward::Next, now),
-            Does::Previous => self.go(Toward::Previous, now),
+            Does::Next => return self.go(Toward::Next, now),
+            Does::Previous => return self.go(Toward::Previous, now),
         }
         None
     }
 
     fn command(&mut self, command: QuestionsCommand, now: Timestamp) -> Option<Wants> {
         match command {
-            QuestionsCommand::Next => self.go(Toward::Next, now),
-            QuestionsCommand::Previous => self.go(Toward::Previous, now),
+            QuestionsCommand::Next => return self.go(Toward::Next, now).map(Wants::Event),
+            QuestionsCommand::Previous => return self.go(Toward::Previous, now).map(Wants::Event),
             QuestionsCommand::ToggleBriefing => match (self.shown, self.filter) {
                 (Shown::Briefing, _) => return Some(Wants::Event(QuestionsEvent::Done)),
                 (Shown::List, Filter::Open) if self.open.selected().is_some() => {
@@ -759,14 +781,13 @@ impl QuestionsState {
             },
             QuestionsCommand::GoTo(id) => match self.filter {
                 Filter::Open => self.open.select(&id),
-                Filter::Decided => {
-                    let mut decided = self.decided.iter().flatten();
-                    if decided.any(|it| it.question.id == id) {
-                        self.at_decided = Some(id);
-                    }
-                }
+                Filter::Decided => self.log.select(id),
             },
             QuestionsCommand::Show(filter) => self.filter = filter,
+            QuestionsCommand::ShowOlder => {
+                let older = self.log.read_older();
+                return older.map(|it| Wants::Event(QuestionsEvent::LogAsked(it)));
+            }
             QuestionsCommand::ToggleDecided => {
                 self.filter = match self.filter {
                     Filter::Open => Filter::Decided,
@@ -857,7 +878,7 @@ impl QuestionsState {
         None
     }
 
-    fn go(&mut self, toward: Toward, now: Timestamp) {
+    fn go(&mut self, toward: Toward, now: Timestamp) -> Option<QuestionsEvent> {
         if self.shown == Shown::Briefing {
             if !self.open.step(toward) {
                 let toward = match toward {
@@ -866,15 +887,15 @@ impl QuestionsState {
                 };
                 self.moving.give(toward, now);
             }
-            return;
+            return None;
         }
         match self.filter {
             Filter::Open => self.open.go(toward),
             Filter::Decided => {
-                let decided = self.decided.as_deref().unwrap_or_default();
-                open::go(decided, &mut self.at_decided, toward);
+                return self.log.go(toward).map(QuestionsEvent::LogAsked);
             }
         }
+        None
     }
 
     fn goes_to_the_session(&self) -> Option<QuestionsEvent> {
@@ -934,10 +955,7 @@ impl QuestionsState {
                 }
                 (rows, self.open.selected())
             }
-            Filter::Decided => (
-                self.decided.clone().unwrap_or_default(),
-                self.at_decided.as_ref(),
-            ),
+            Filter::Decided => (self.log.rows().to_vec(), self.log.selected()),
         };
         let is_at_later = self.filter == Filter::Open && self.open.is_at_later();
         let is_at_none = self.filter == Filter::Open && selected.is_none() && !is_at_later;
@@ -961,9 +979,19 @@ impl QuestionsState {
                 None => Terminals::Known,
             },
             not_known,
-            kept: match self.decided {
-                Some(_) => Kept::Kept,
-                None => Kept::NotYet,
+            kept: self.log.kept(),
+            has_older: self.log.has_older(),
+            not_read: match self.filter {
+                Filter::Open => None,
+                Filter::Decided => self.log.not_read().map(str::to_owned),
+            },
+            not_kept: match self.followed.as_ref().map(|it| &it.keeping) {
+                Some(Keeping::NotKept { reason }) => Some(reason.clone()),
+                Some(Keeping::Kept | Keeping::Unknown) | None => None,
+            },
+            unreadable: match self.filter {
+                Filter::Open => self.followed.as_ref().map_or(0, |it| it.unreadable.len()),
+                Filter::Decided => self.log.unreadable(),
             },
             names: Names::new(&addresses, None),
             motion: Motion::Still,
@@ -1056,6 +1084,16 @@ impl QuestionsState {
         let waits = self.view.waits;
         let before = std::mem::replace(&mut self.waited, waits);
         (before != waits).then_some(QuestionsEvent::Waits(waits))
+    }
+}
+
+/// Whether that message can say that a question is over, or more of how it ended.
+fn ends_something(message: &QuestionsMessage) -> bool {
+    match message {
+        StreamMessage::Snapshot(_) | StreamMessage::Resync(_) => true,
+        StreamMessage::Change(change) => {
+            matches!(change.change, QuestionsChange::QuestionLeft { .. })
+        }
     }
 }
 

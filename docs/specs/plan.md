@@ -844,10 +844,10 @@ Delivers:
    It is first, because without it a question would say too little to be answered.
    Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
 2. Questions, and the state that both screens share: `komrade_hq_questions`.
-   Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, over fixtures alone, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
+   Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
    An answer is held for its 8 seconds in the same crate, and can be taken back or left for later.
    Not built: the line at the bottom of the window that says what is about to leave, and to change an answer that left.
-   Over a daemon it says that nobody keeps what I decide, until the [decision log](#questions) is there.
+   What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.

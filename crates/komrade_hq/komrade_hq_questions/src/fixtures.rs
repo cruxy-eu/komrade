@@ -274,7 +274,11 @@ pub fn decided_at(now: Timestamp) -> Vec<DecidedQuestion> {
             choice(part(title, answers)),
             at - TimeDelta::minutes(12),
         ),
-        ended: Ended { how, at },
+        ended: Ended {
+            how,
+            sent: None,
+            at,
+        },
     };
     vec![
         past(
