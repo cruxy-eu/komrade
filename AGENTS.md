@@ -16,9 +16,8 @@ cargo clippy -p komrade_session --all-targets
 cargo fmt
 cargo xtask                              # the rules that the compiler cannot see: docs/specs/guidelines/checks.md
 cargo xtask sans-io                      # one of them; `cargo xtask --list` names them all
-just ci                                  # everything that CI runs, but its macOS job
 just hq-checks                           # on macOS: lint and test HQ with its views, which build there alone
-just hq-needed origin/main               # whether CI runs its macOS job for what HEAD changes
+just hq-needed "$(git merge-base origin/main HEAD)"    # whether CI runs its macOS job for what your branch changes
 just hq-screenshot /tmp/hq.png --fixtures --keys j j   # on macOS: draw the window of HQ into an image
 ```
 
@@ -26,15 +25,17 @@ The toolchain is in `rust-toolchain.toml`: Rust 1.100.1, edition 2024.
 
 ## What you must not start
 
-- **`komrade_hq` without both `--screenshot` and `--fixtures`**, and so `just hq`.
+- **`komrade hq`, `just hq`, and `komrade_hq` without both `--screenshot` and `--fixtures`.**
   Without the first it opens a real window on the screen of the user.
   Without the second it is drawn over the real daemon: its keys act on real workspaces and sessions.
 - **`komrade agent` and `komrade hook`**, from a script, a test or a session of yours.
   The first becomes a real agent, and the second reports for the session that its environment names.
-- **`komrade daemon`, `just run` and `just deploy`.**
-  They work on the real sessions and the services of a machine, and a daemon of your build brings the real archive to a version that the installed one refuses.
+- **`komrade daemon`, `just run`, `just install`, `just deploy`, `cargo install` and `komrade menubar install`.**
+  They work on the real sessions, or replace what the user and the agents that run now use.
+  The next daemon then brings the real archive to a version that no older build opens.
   `just dev` is a daemon over made-up parts in memory: next to a real one it needs `--listen`.
-- **A command of your build, to try it out**, unless `KOMRADE_SOCKET` names a daemon that you started: it reaches the one of the user.
+- **Any other command of your build, to try it out**, unless `KOMRADE_SOCKET` names a daemon that you started: it reaches the one of the user.
+  The socket makes none of the commands above safe.
   What a skill of komrade tells you to run, such as `komrade radio`, is not meant here.
 - **`tmux` on the default server**: the sessions of the user live there.
   A test starts a server of its own, as `crates/komrade_tmux/tests/server.rs` does.
@@ -50,7 +51,7 @@ The toolchain is in `rust-toolchain.toml`: Rust 1.100.1, edition 2024.
   What one tells the others is an event, a closed enum in its sans-IO crate, and the composition root routes it: `komrade_daemon` for the daemon, `komrade_hq` for the app.
 - **A client reaches komrade through the control plane alone**, by an operation or a live stream of a feature.
   What travels is a type of the feature's `_api` crate, and never one of its core.
-- **A feature is the same crates each time**: the core, `_api`, `_server`, `_client`, and `_conformance` for its stores.
+- **A feature is the same crates each time**: the core, `_api`, `_server`, `_client`, and `_conformance` for its stores, which review does not have yet.
   Its server is handed its parts as one trait, such as `ReviewContext`, which the daemon, `komrade-dev` and the tests each fill.
 
 | Group, below `crates/` | What it is about |
@@ -82,7 +83,7 @@ An entry of `[projects]` in the user's configuration is no project of the fleet:
 | Add an operation, a stream or a type that travels | [The control plane](docs/specs/architecture/control-plane.md) |
 | Have a feature react to another one | [Events](docs/specs/architecture/events.md) |
 | Write an error type | [Errors](docs/specs/guidelines/errors.md) |
-| Keep something on disk | [The archive context](docs/specs/architecture/crates/archive.md#the-archive-context) |
+| Keep something on disk | [The archive context](docs/specs/architecture/crates/archive.md#the-archive-context), and [the version of the archive](docs/specs/domains/reviewing.md#the-version-of-the-archive) |
 | Change a command of the CLI | [The CLI](docs/specs/cli.md) |
 | Change what an agent is told, or its hooks | [Agents, hooks and status](docs/specs/architecture/agents.md) |
 | Change HQ | [HQ](docs/specs/domains/hq.md) |
@@ -117,7 +118,7 @@ Plain `thiserror` types, as [the guideline](docs/specs/guidelines/errors.md) say
 
 - Unit tests are in `mod tests` at the end of the file, integration tests in the `tests/` of the crate.
 - A core is tested with plain calls, its inputs and the time as values: no runtime, no sleep and no clock.
-- A store passes the check of its feature's `_conformance` crate, the one in memory and the one in SQLite alike.
+- A store passes the check of its feature's `_conformance` crate where it has one, the store in memory and the one in SQLite alike. Review has none yet.
 - Tests fix the JSON of what travels and of what the archive keeps.
 - The name of a test is a sentence that says what holds: `a_crate_with_two_rows_fails`.
 
