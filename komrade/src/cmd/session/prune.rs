@@ -1,5 +1,5 @@
-use crate::cmd::CmdError;
 use crate::cmd::session::named::{dir_name, short_id};
+use crate::error::CmdError;
 use crate::fmt::table::Table;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;

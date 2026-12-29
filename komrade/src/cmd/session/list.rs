@@ -1,9 +1,9 @@
-use crate::cmd::CmdError;
-use crate::cmd::session::named::here;
-use crate::cmd::workspace::list::{Named, named};
+use crate::cmd::workspace::named::{Named, named};
 use crate::cmd::workspace::workspace_at;
+use crate::error::CmdError;
 use crate::fmt::output::OutputFormat;
 use crate::fmt::session::{Checks, Listed, Names};
+use crate::global::here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -84,7 +84,7 @@ async fn sessions_of(
 mod tests {
     use super::*;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, session_in};
     use crate::local_daemon::tests::soon;
 
     #[tokio::test]
@@ -96,7 +96,7 @@ mod tests {
         let of = |workspace: &str| Place::Workspace {
             workspace: workspace.parse().unwrap(),
         };
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             session: session("a1b2c3d4", of("kp/login")),
             others: vec![
                 session("b1b2c3d4", of("kp/main")),
@@ -108,7 +108,7 @@ mod tests {
                 workspace("kp/main"),
                 workspace("kp/empty"),
             ]),
-            ..Scripted::default()
+            ..Answers::default()
         });
         let listed = async |words: &str, here: &str| {
             let sessions = soon(sessions_of(&daemon.plane, words, Path::new(here))).await;

@@ -7,8 +7,8 @@ use komrade_journal::{JournalConfig, Keep, TailLimit};
 use komrade_machine::prelude::*;
 use serde::Deserialize;
 
-use crate::cmd::CmdError;
 use crate::cmd::config::user_config_text;
+use crate::error::CmdError;
 
 #[derive(Default, Deserialize)]
 struct JournalSettings {

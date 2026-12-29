@@ -1,7 +1,7 @@
-use crate::cmd::CmdError;
+use crate::caller::Caller;
 use crate::cmd::session::end_with_worktree::{Outcome, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::{dir_name, find, short_id};
-use crate::here::Here;
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt;
 use clap::Args;
@@ -29,7 +29,7 @@ pub struct RmArgs {
 }
 
 /// Ends a session. The worktree that was made for it goes with it, unless somebody adopted that.
-pub async fn rm(args: RmArgs, seat: &impl Seat) -> Result<(), CmdError> {
+pub async fn rm<S: Seat>(args: RmArgs, seat: &S) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon.clone())?;
     let list = daemon.session_list().await?;
     let session = find(&list.sessions, &args.query.join(" "))?;
@@ -38,16 +38,16 @@ pub async fn rm(args: RmArgs, seat: &impl Seat) -> Result<(), CmdError> {
         println!("Aborted.");
         return Ok(());
     }
-    let here = Here::at(seat).await;
-    let caller = here.map(|here| here.of_sessions()).transpose()?;
+    let caller = Caller::at(seat).await;
+    let caller = caller.map(|it| it.of_sessions()).transpose()?;
     let mut worktree_stays = None;
     if matches!(session.place, Place::Free) && session.branch.is_some() {
-        let when = if args.force {
+        let when: WhenWorkIsLost<'_, S> = if args.force {
             WhenWorkIsLost::LoseIt
         } else {
             WhenWorkIsLost::Refuse
         };
-        match end_with_worktree(&daemon, seat, session, caller, when).await? {
+        match end_with_worktree(&daemon, session, caller, when).await? {
             Outcome::Ended => {}
             Outcome::WorktreeStays { reason } => worktree_stays = Some(reason),
             Outcome::Spared => {

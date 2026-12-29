@@ -6,9 +6,9 @@ use komrade_review_client::{Attachment, Inbox, Row, SourceStatus, UnmergedState}
 use komrade_sessions_client::{Place, Session};
 use komrade_workspaces_client::{Repository, Workspace, WorkspaceRepository};
 
-use crate::cmd::CmdError;
 use crate::cmd::workspace::list::{state, unfinished};
 use crate::cmd::workspace::{WorkspaceArg, named_in};
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// Arguments for `komrade workspace show`.

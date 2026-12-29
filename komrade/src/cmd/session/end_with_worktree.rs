@@ -7,16 +7,16 @@ use komrade_sessions_client::{
     Caller, EndSession, EndSessionError, EndSessionWithWorktree, Session, WorkToLose,
 };
 
-use crate::cmd::CmdError;
 use crate::cmd::stop::ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// What to do when the worktree holds work that would be lost.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WhenWorkIsLost {
+pub enum WhenWorkIsLost<'a, S> {
     Refuse,
-    /// Ask in a popup over this terminal.
+    /// Ask in a popup at `seat`, over this terminal.
     AskInPopup {
+        seat: &'a S,
         over: TerminalName,
     },
     /// Agree to what the daemon just said, without asking.
@@ -35,14 +35,12 @@ pub enum Outcome {
     Spared,
 }
 
-/// Ends `session` and removes the worktree that was made for it, and does as `when` says before work is lost. Whoever is
-/// asked is so at `seat`.
+/// Ends `session` and removes the worktree that was made for it, and does as `when` says before work is lost.
 pub async fn end_with_worktree(
     daemon: &ControlPlane,
-    seat: &impl Seat,
     session: &Session,
     caller: Option<Caller>,
-    when: WhenWorkIsLost,
+    when: WhenWorkIsLost<'_, impl Seat>,
 ) -> Result<Outcome, CmdError> {
     let send = async |lose| {
         let end = EndSessionWithWorktree {
@@ -62,13 +60,13 @@ pub async fn end_with_worktree(
         let holds = held(lose);
         match &when {
             WhenWorkIsLost::LoseIt => {}
-            WhenWorkIsLost::AskInPopup { over } => {
+            WhenWorkIsLost::AskInPopup { seat, over } => {
                 let what = format!("the session `{}`", session.terminal);
                 let held = Held {
                     work: holds.clone(),
                     ..Held::default()
                 };
-                match ask_in_popup(seat, over, &what, &held).await {
+                match ask_in_popup(*seat, over, &what, &held).await {
                     Ok(QuestionAnswer::Yes) => {}
                     Ok(QuestionAnswer::No) => return Ok(Outcome::Spared),
                     Ok(QuestionAnswer::NobodyToAsk) => {
@@ -100,7 +98,9 @@ pub async fn end_with_worktree(
     }
     match ended {
         Ok(_) => Ok(Outcome::Ended),
-        Err(EndSessionError::WorktreeStays { reason, .. }) if when == WhenWorkIsLost::LoseIt => {
+        Err(EndSessionError::WorktreeStays { reason, .. })
+            if matches!(when, WhenWorkIsLost::LoseIt) =>
+        {
             let end = EndSession {
                 id: session.id.clone(),
                 caller,
@@ -176,7 +176,7 @@ mod tests {
     use komrade_sessions_client::{NestedRepository, Place};
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, holding, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[tokio::test]
@@ -188,8 +188,8 @@ mod tests {
         let session = session_in(Place::Free);
 
         let daemon = ControlPlane::at(at(&socket)).unwrap();
-        let seat = MemorySeat::outside();
-        let ending = end_with_worktree(&daemon, &seat, &session, None, WhenWorkIsLost::LoseIt);
+        let when = WhenWorkIsLost::<MemorySeat>::LoseIt;
+        let ending = end_with_worktree(&daemon, &session, None, when);
         let ended = soon(ending).await;
 
         let said = ended.unwrap_err().to_string();
@@ -226,25 +226,16 @@ mod tests {
     const ASKED: &str = "end `a1b2c3d4` and its worktree, losing 0";
     const AGREED: &str = "end `a1b2c3d4` and its worktree, losing 2";
 
-    async fn ended(daemon: &ScriptedDaemon, when: WhenWorkIsLost) -> Result<Outcome, CmdError> {
-        ended_at(&MemorySeat::outside(), daemon, when).await
-    }
-
-    async fn ended_at(
-        seat: &MemorySeat,
-        daemon: &ScriptedDaemon,
-        when: WhenWorkIsLost,
+    async fn ended(
+        daemon: &FakeDaemon,
+        when: WhenWorkIsLost<'_, MemorySeat>,
     ) -> Result<Outcome, CmdError> {
         let session = session_in(Place::Free);
-        soon(end_with_worktree(&daemon.plane, seat, &session, None, when)).await
+        soon(end_with_worktree(&daemon.plane, &session, None, when)).await
     }
 
     #[tokio::test]
     async fn whoever_is_asked_in_a_popup_loses_the_work_only_with_a_yes() {
-        let asks = || WhenWorkIsLost::AskInPopup {
-            over: TerminalName::new("login"),
-        };
-        let seat = |answer| MemorySeat::in_terminal("login").answering(answer);
         for (answer, said) in [
             (QuestionAnswer::Yes, "Ended"),
             (QuestionAnswer::No, "Spared"),
@@ -258,10 +249,15 @@ mod tests {
                  go.",
             ),
         ] {
-            let daemon =
-                ScriptedDaemon::start(session_in(Place::Free), [Err(holding(2)), Ok(())], []);
+            let daemon = FakeDaemon::start(session_in(Place::Free), [Err(holding(2)), Ok(())], []);
 
-            let outcome = match ended_at(&seat(answer), &daemon, asks()).await {
+            let seat = MemorySeat::in_terminal("login").answering(answer);
+            let when = WhenWorkIsLost::AskInPopup {
+                seat: &seat,
+                over: TerminalName::new("login"),
+            };
+
+            let outcome = match ended(&daemon, when).await {
                 Ok(outcome) => format!("{outcome:?}"),
                 Err(error) => error.to_string(),
             };
@@ -281,15 +277,13 @@ mod tests {
             reason: "Failed to execute tmux command: no".to_owned(),
         };
         let seat = MemorySeat::in_terminal("login").refusing(error);
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Err(holding(2))], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [Err(holding(2))], []);
         let when = WhenWorkIsLost::AskInPopup {
+            seat: &seat,
             over: TerminalName::new("login"),
         };
 
-        let said = ended_at(&seat, &daemon, when)
-            .await
-            .unwrap_err()
-            .to_string();
+        let said = ended(&daemon, when).await.unwrap_err().to_string();
 
         let why = "and the question could not be asked (Failed to execute tmux command: no).";
         assert!(said.contains(why), "{said}");
@@ -298,7 +292,7 @@ mod tests {
 
     #[tokio::test]
     async fn work_that_would_be_lost_is_refused_and_nothing_ends() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Err(holding(2))], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [Err(holding(2))], []);
 
         let said = ended(&daemon, WhenWorkIsLost::Refuse).await.unwrap_err();
 
@@ -310,7 +304,7 @@ mod tests {
     #[tokio::test]
     async fn what_was_reported_is_agreed_to_and_the_session_goes_with_its_worktree() {
         let answers = [Err(holding(2)), Ok(())];
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), answers, []);
 
         let outcome = ended(&daemon, WhenWorkIsLost::LoseIt).await;
 
@@ -321,7 +315,7 @@ mod tests {
     #[tokio::test]
     async fn work_that_turns_up_once_i_agreed_ends_nothing() {
         let answers = [Err(holding(2)), Err(holding(7))];
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), answers, []);
 
         let said = ended(&daemon, WhenWorkIsLost::LoseIt).await.unwrap_err();
 
@@ -338,8 +332,8 @@ mod tests {
                 reason: "somebody locked it".to_owned(),
             })
         };
-        let refusing = ScriptedDaemon::start(session_in(Place::Free), [stays()], []);
-        let forced = ScriptedDaemon::start(session_in(Place::Free), [stays()], []);
+        let refusing = FakeDaemon::start(session_in(Place::Free), [stays()], []);
+        let forced = FakeDaemon::start(session_in(Place::Free), [stays()], []);
 
         let refused = ended(&refusing, WhenWorkIsLost::Refuse).await;
         let outcome = ended(&forced, WhenWorkIsLost::LoseIt).await;

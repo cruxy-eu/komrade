@@ -18,10 +18,12 @@ use komrade_workspaces_client::{
     StartWorkspaceError, Tree, Workspace, WorkspaceAddress, WorkspaceName,
 };
 
-use crate::cmd::CmdError;
-use crate::cmd::agent::hook::AgentArgs;
-use crate::cmd::agent::{not_started, start_session};
-use crate::cmd::workspace::list::{Named, directories_of, line, named, workspaces_of};
+use crate::cmd::agent::{AgentArgs, not_started, start_session};
+use crate::cmd::project::project_around;
+use crate::cmd::workspace::list::line;
+use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
+use crate::error::CmdError;
+use crate::global::here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::shell::quoted;
 
@@ -66,9 +68,7 @@ pub struct WorkspaceStartArgs {
 
 /// Start a workspace, with a terminal in it.
 pub async fn workspace_start(args: WorkspaceStartArgs) -> Result<(), CmdError> {
-    let here = std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))?;
+    let here = here()?;
     let daemon = ControlPlane::at(args.daemon.clone())?;
     start_from(&daemon, &here, args).await
 }
@@ -332,15 +332,6 @@ fn around<'a>(here: &Path, fleet: &'a Directory, tree: &Tree) -> Result<Within<'
     Ok(Within { project, folders })
 }
 
-/// The project of `fleet` whose directory `here` is in, with that directory.
-pub fn project_around<'a>(here: &Path, fleet: &'a Directory) -> Option<(&'a Path, &'a Project)> {
-    let projects = fleet.projects.iter();
-    projects
-        .filter_map(|it| Some((it.directory.as_deref()?, it)))
-        .filter(|(directory, _)| here.starts_with(directory))
-        .max_by_key(|(directory, _)| directory.components().count())
-}
-
 fn no_project_at(here: &Path, fleet: &Directory) -> String {
     let here = here.display();
     if fleet.projects.is_empty() {
@@ -588,9 +579,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::cmd::agent::hook::AgentCliArg;
+    use crate::cmd::agent::AgentCliArg;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, Terminals, empty_fleet};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, Terminals, empty_fleet};
     use crate::local_daemon::tests::{at, soon};
 
     const GIZMOS: &str = "github.com/acme/gizmos";
@@ -674,14 +665,14 @@ mod tests {
         terminals: Terminals,
         args: WorkspaceStartArgs,
     ) -> (Vec<Value>, Result<(), CmdError>) {
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             text,
             fleet: fleet(),
             proposed: Ok(proposed),
             started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
             tree: tree_of(vec![workspace("kp/0.19/authz")]),
             terminals,
-            ..Scripted::default()
+            ..Answers::default()
         });
         let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
         let asked = daemon.asked();

@@ -53,17 +53,3 @@ pub use workspace::{
     workspace_list, workspace_open, workspace_rename, workspace_rm, workspace_show,
     workspace_start,
 };
-
-use thiserror::Error;
-
-#[derive(Error, Debug)]
-pub enum CmdError {
-    #[error("{0}")]
-    Failed(String),
-}
-
-impl CmdError {
-    pub fn failed(msg: impl Into<String>) -> Self {
-        CmdError::Failed(msg.into())
-    }
-}

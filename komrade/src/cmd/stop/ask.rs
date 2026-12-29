@@ -109,14 +109,24 @@ pub struct StopAskArgs {
     pub begun: Option<Begun>,
 }
 
+/// Why a question was not asked in a popup.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AskInPopupError {
+    /// The program that asks is komrade itself, and the system does not say where that is.
+    #[error("{reason}")]
+    NoProgram { reason: String },
+    #[error("{error}")]
+    NotAsked { error: SeatError },
+}
+
 /// Asks in a popup over the terminal `over` whether `what` may end, though what is `held` goes with it.
 pub async fn ask_in_popup(
     seat: &impl Seat,
     over: &TerminalName,
     what: &str,
     held: &Held,
-) -> std::result::Result<QuestionAnswer, SeatError> {
-    let komrade = std::env::current_exe().map_err(|error| SeatError::Failed {
+) -> Result<QuestionAnswer, AskInPopupError> {
+    let komrade = std::env::current_exe().map_err(|error| AskInPopupError::NoProgram {
         reason: error.to_string(),
     })?;
     let question = Question {
@@ -124,7 +134,8 @@ pub async fn ask_in_popup(
         program: format!("{} {}", quoted(&komrade), arguments(what, held)),
         rows: rows(held),
     };
-    seat.ask(over, &question).await
+    let answer = seat.ask(over, &question).await;
+    answer.map_err(|error| AskInPopupError::NotAsked { error })
 }
 
 /// The arguments that have komrade ask it, as a shell reads them.

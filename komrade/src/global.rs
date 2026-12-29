@@ -1,7 +1,6 @@
 //! Global CLI arguments shared across all commands.
 
 use clap::Args;
-use komrade_archive_sqlite::SqliteSessionStore;
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_machine::ConfigResolver;
 use komrade_machine::client::{Client, ClientError};
@@ -10,7 +9,8 @@ use komrade_session::SessionsEvent;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
-use crate::runtime::Machine;
+use crate::error::CmdError;
+use crate::runtime::{Machine, SessionRecords};
 
 /// Parse a git config option in the format "key=value".
 pub fn parse_git_config(s: &str) -> std::result::Result<(String, String), String> {
@@ -40,7 +40,7 @@ impl GlobalArgs {
     /// that daemon. It tells `told` what happened to one of them.
     pub fn client_in(
         &self,
-        sessions: SqliteSessionStore,
+        sessions: SessionRecords,
         told: mpsc::UnboundedSender<SessionsEvent>,
         worktree: &Path,
     ) -> Result<Client<Machine>, ClientError> {
@@ -68,4 +68,11 @@ impl GlobalArgs {
 /// The repository komrade runs in: the current directory.
 pub fn current_repo() -> RepoDir {
     RepoDir::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// The directory I am in, as it is on disk.
+pub fn here() -> Result<PathBuf, CmdError> {
+    std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))
 }

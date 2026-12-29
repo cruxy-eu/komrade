@@ -17,7 +17,7 @@ use komrade_machine::prelude;
 use serde::Serialize;
 
 use self::following::{Following, Line, Notice};
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::live::{Lost, Pauses, Stopped, TextOrJson};
 use crate::local_daemon::asking::{Asks, as_who_asks};
 use crate::local_daemon::{ControlPlane, SocketArgs};

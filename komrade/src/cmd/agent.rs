@@ -5,7 +5,7 @@
 //! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
 //! It is no child of the agent and in no terminal, so neither has to wait for it.
 
-pub(super) mod hook;
+mod hook;
 mod report;
 
 use std::convert::Infallible;
@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use komrade_agents::environment::{ADDRESS, RUN, SESSION, TOKEN};
 use komrade_agents::{AgentCli, AgentEvent, ConversationId};
 use komrade_control_client::SendError;
@@ -34,12 +34,57 @@ use komrade_sessions_client::{
 use rustix::io::Errno;
 use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
-use crate::cmd::CmdError;
+use crate::caller::Caller;
 use crate::cmd::agent::report::{Reports, cli_as_told};
-use crate::here::Here;
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
-pub use hook::{AgentCliArg, hook};
+pub use hook::hook;
+
+/// An agent CLI, as a command names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentCliArg {
+    Claude,
+}
+
+impl From<AgentCliArg> for AgentCli {
+    fn from(cli: AgentCliArg) -> Self {
+        match cli {
+            AgentCliArg::Claude => Self::Claude,
+        }
+    }
+}
+
+/// The agent that a session starts with.
+#[derive(Debug, Clone, Default, Args)]
+pub struct AgentArgs {
+    /// Start this agent in the terminal, which stays when the agent exits
+    #[arg(long, value_enum)]
+    pub agent: Option<AgentCliArg>,
+
+    /// The model of the agent, as its CLI names it [default: the one that the agent CLI takes]
+    #[arg(long, requires = "agent")]
+    pub model: Option<ModelName>,
+}
+
+impl AgentArgs {
+    /// The agent that is asked for, which is told `message` first. One that it would not take for a prompt is refused,
+    /// before anything is made for it.
+    pub fn told(self, message: Option<FirstMessage>) -> Result<Option<AgentToStart>, CmdError> {
+        let Some(agent) = self.agent else {
+            return Ok(None);
+        };
+        let cli = agent.into();
+        if let Some(message) = &message {
+            refuse_a_command(cli, message.as_str())?;
+        }
+        Ok(Some(AgentToStart {
+            cli: cli_as_told(cli),
+            model: self.model,
+            message,
+        }))
+    }
+}
 
 /// How often the watcher looks whether the agent is still there.
 const LOOKED_FOR_EVERY: Duration = Duration::from_millis(200);
@@ -513,23 +558,23 @@ async fn session_here(
     daemon: &ControlPlane,
     seat: &impl Seat,
 ) -> Result<(Session, Vec<Session>), CmdError> {
-    let here = Here::at(seat).await.ok_or_raise(|| {
+    let caller = Caller::at(seat).await.ok_or_raise(|| {
         CmdError::failed("You are in no tmux session. Start one with `komrade session start`.")
     })?;
-    session_in(daemon.session_list().await?, here.terminal.as_str())
+    session_in(daemon.session_list().await?, caller.terminal.as_str())
 }
 
 fn session_in(list: SessionList, terminal: &str) -> Result<(Session, Vec<Session>), CmdError> {
     let mut sessions = list.sessions;
-    let here = sessions
+    let at = sessions
         .iter()
         .position(|session| session.terminal == terminal);
-    let here = here.ok_or_raise(|| {
+    let at = at.ok_or_raise(|| {
         CmdError::failed(format!(
             "The tmux session `{terminal}` is no session of komrade. Start one with `komrade session start`."
         ))
     })?;
-    Ok((sessions.remove(here), sessions))
+    Ok((sessions.remove(at), sessions))
 }
 
 /// Holds that the agent of `session` runs. One that just exited is in the way until its watcher said so, and a daemon
@@ -571,7 +616,7 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in as session_of};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, session_in as session_of};
     use crate::local_daemon::tests::soon;
 
     #[test]
@@ -690,7 +735,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_that_nobody_asked_an_agent_for_has_none_to_start() {
-        let daemon = ScriptedDaemon::with(Scripted::default());
+        let daemon = FakeDaemon::with(Answers::default());
         let session = SessionId::from("a1b2c3d4");
         let asked = asked_for(
             &daemon.plane,

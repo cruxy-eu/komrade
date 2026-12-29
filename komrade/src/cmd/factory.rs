@@ -8,9 +8,8 @@ use komrade_fleet_client::{
 };
 use komrade_machine::prelude::*;
 
-use crate::cmd::CmdError;
-use crate::cmd::machine::answer;
 use crate::cmd::project;
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// Arguments for `komrade factory add`.
@@ -144,7 +143,7 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
 pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
     let daemon = ControlPlane::at(args.daemon)?;
-    let factory = answer(&daemon, daemon.fleet().declare_factory(declare).await)?;
+    let factory = daemon.answered(daemon.fleet().declare_factory(declare).await)?;
     println!("Declared {}", line(&factory));
     Ok(())
 }
@@ -153,7 +152,7 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
 pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
     let daemon = ControlPlane::at(args.daemon)?;
-    let factory = answer(&daemon, daemon.fleet().change_factory(change).await)?;
+    let factory = daemon.answered(daemon.fleet().change_factory(change).await)?;
     println!("Changed {}", line(&factory));
     Ok(())
 }
@@ -191,7 +190,7 @@ pub async fn factory_rm(args: FactoryRmArgs) -> Result<(), CmdError> {
         factory: factory_name(&args.factory)?,
     };
     let daemon = ControlPlane::at(args.daemon)?;
-    let factory = answer(&daemon, daemon.fleet().remove_factory(remove).await)?;
+    let factory = daemon.answered(daemon.fleet().remove_factory(remove).await)?;
     println!("Removed {}", factory.name);
     Ok(())
 }

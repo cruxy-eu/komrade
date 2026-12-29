@@ -1,4 +1,4 @@
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::global::{GlobalArgs, current_repo};
 use clap::Args;
 use komrade_dirs::KomradeDirs;

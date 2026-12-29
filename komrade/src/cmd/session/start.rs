@@ -1,14 +1,14 @@
 //! `komrade session start`: in a repository a worktree plus a tmux session, with no issue; elsewhere a tmux session in
 //! the directory I am in. With `--name`, a session of that name in a workspace, and no worktree is made.
 
-use crate::cmd::CmdError;
-use crate::cmd::agent::hook::AgentArgs;
-use crate::cmd::agent::{not_started, start_session};
-use crate::cmd::session::named::{here, short_id};
-use crate::cmd::workspace::list::workspaces_of;
+use crate::caller::name_of;
+use crate::cmd::agent::{AgentArgs, not_started, start_session};
+use crate::cmd::session::named::short_id;
+use crate::cmd::workspace::named::workspaces_of;
 use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
-use crate::here::name_of;
+use crate::error::CmdError;
+use crate::global::here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -207,9 +207,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::cmd::agent::hook::AgentCliArg;
+    use crate::cmd::agent::AgentCliArg;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[tokio::test]
@@ -264,9 +264,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_starts_in_the_workspace_that_is_named_and_no_worktree_is_made() {
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login")]),
-            ..Scripted::default()
+            ..Answers::default()
         });
         let args = |branch: Option<&str>, brief: &str| SessionStartArgs {
             description: vec!["kp/login".to_owned()],
@@ -308,9 +308,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspace_without_a_name_is_refused_but_with_switch_every_text_is_a_description() {
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login")]),
-            ..Scripted::default()
+            ..Answers::default()
         });
         let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
 
@@ -377,9 +377,9 @@ mod tests {
     async fn a_session_with_a_name_starts_in_the_workspace_that_is_named_and_makes_no_worktree() {
         let mut archived = workspace("kp/old");
         archived.archived_at = Some("2026-12-23T09:15:00Z".parse().unwrap());
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login"), workspace("kp/main"), archived]),
-            ..Scripted::default()
+            ..Answers::default()
         });
         let start = async |words: &[&str], here: &str| {
             let words: Vec<String> = words.iter().map(ToString::to_string).collect();

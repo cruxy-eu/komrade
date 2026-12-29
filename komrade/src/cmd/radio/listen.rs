@@ -21,7 +21,7 @@ use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 use serde::Serialize;
 
 use super::{Radio, RadioArgs, line_width, messages, to_read};
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::live::{Lost, Pauses, Stopped, TextOrJson};
 use crate::local_daemon::asking::Asks;
 

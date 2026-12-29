@@ -8,7 +8,7 @@ use komrade_session::{Seat, TerminalName};
 use komrade_sessions_client as sessions;
 use komrade_workspaces_client as workspaces;
 
-use crate::cmd::CmdError;
+use crate::error::CmdError;
 use crate::shell::quoted;
 
 /// What `seat` is called, for a command that has the daemon show something there. `None` when it has no name: the
@@ -23,14 +23,14 @@ pub async fn name_of(seat: &impl Seat) -> Option<sessions::ClientName> {
 
 /// Whoever runs this command in a terminal of this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Here {
+pub struct Caller {
     /// The terminal they are in.
     pub terminal: TerminalName,
     /// The command that runs in the lobby, as a line for the shell, and where.
     lobby: (String, PathBuf),
 }
 
-impl Here {
+impl Caller {
     /// Whoever sits at `seat`, or `None` when that is in no terminal.
     pub async fn at(seat: &impl Seat) -> Option<Self> {
         let terminal = seat.terminal().await;
@@ -86,13 +86,13 @@ mod tests {
     async fn whoever_is_in_a_terminal_can_go_to_the_lobby_and_whoever_is_in_none_is_nobody() {
         let inside = MemorySeat::in_terminal("kp/login/claude");
 
-        let here = Here::at(&inside).await.unwrap();
+        let me = Caller::at(&inside).await.unwrap();
 
-        assert_eq!(here.terminal.as_str(), "kp/login/claude");
-        let caller = here.of_sessions().unwrap();
+        assert_eq!(me.terminal.as_str(), "kp/login/claude");
+        let caller = me.of_sessions().unwrap();
         assert_eq!(caller.terminal.as_str(), "kp/login/claude");
         assert!(caller.lobby.command.ends_with(" lobby"));
-        assert_eq!(Here::at(&MemorySeat::outside()).await, None);
+        assert_eq!(Caller::at(&MemorySeat::outside()).await, None);
     }
 
     #[tokio::test]

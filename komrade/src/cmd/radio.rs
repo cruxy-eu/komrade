@@ -30,10 +30,10 @@ use komrade_walkie_talkie_client::{
 use serde::Serialize;
 use tokio::time::Instant;
 
-use crate::cmd::CmdError;
-use crate::cmd::session::named::here;
-use crate::cmd::workspace::list::{Named, named};
+use crate::cmd::workspace::named::{Named, named};
+use crate::error::CmdError;
 use crate::fmt::table::Table;
+use crate::global::here;
 use crate::live::TextOrJson;
 use crate::local_daemon::asking::{Asks, as_who_asks, not_reached_by_an_agent};
 use crate::local_daemon::{ControlPlane, SocketArgs};
@@ -1392,7 +1392,7 @@ mod tests {
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
-    use crate::local_daemon::fake::{Mail, Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     const MAIN: &str = "login@kp/main";
@@ -1473,16 +1473,16 @@ mod tests {
         }
     }
 
-    fn daemon(mail: Mail) -> ScriptedDaemon {
+    fn daemon(mail: Mail) -> FakeDaemon {
         let workspace = "kp/main".parse().unwrap();
-        ScriptedDaemon::with(Scripted {
+        FakeDaemon::with(Answers {
             session: session_in(Place::Workspace { workspace }),
             mail: Some(mail),
-            ..Scripted::default()
+            ..Answers::default()
         })
     }
 
-    async fn tuned(daemon: &ScriptedDaemon, asks: Asks) -> Radio {
+    async fn tuned(daemon: &FakeDaemon, asks: Asks) -> Radio {
         soon(Radio::tuned(daemon.socket(), asks)).await.unwrap()
     }
 

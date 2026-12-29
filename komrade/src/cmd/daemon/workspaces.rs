@@ -1,21 +1,22 @@
 //! The parts of the workspaces, as `komrade daemon` builds them.
 
-use komrade_archive_sqlite::SqliteArchive;
 use komrade_machine::config::BranchConfig;
 use komrade_workspaces::BranchNaming;
 use komrade_workspaces_git::GitCheckouts;
 use komrade_workspaces_server::WorkspacesContext;
 
+use crate::runtime::Archive;
+
 /// What the workspaces of this daemon are handed: the archive, the worktrees on this machine's disk, and how `[branch]`
 /// names a branch.
 pub struct WorkspacesParts {
-    archive: SqliteArchive,
+    archive: Archive,
     checkouts: GitCheckouts,
     branch_naming: BranchNaming,
 }
 
 impl WorkspacesParts {
-    pub fn new(archive: SqliteArchive, branch: BranchConfig) -> Self {
+    pub fn new(archive: Archive, branch: BranchConfig) -> Self {
         Self {
             archive,
             checkouts: GitCheckouts,
@@ -29,10 +30,10 @@ impl WorkspacesParts {
 
 impl WorkspacesContext for WorkspacesParts {
     /// The archive context of the daemon, of which the workspaces see their own stores.
-    type Stores = SqliteArchive;
+    type Stores = Archive;
     type Checkouts = GitCheckouts;
 
-    fn stores(&self) -> &SqliteArchive {
+    fn stores(&self) -> &Archive {
         &self.archive
     }
 

@@ -6,16 +6,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_fleet_client::{
-    ChangeProject, DeclareProject, Directory, FleetClient, NamedRepository, Project, ProjectName,
-    RemoveProject, Repository, RepositoryCode,
+    ChangeProject, DeclareProject, Directory, NamedRepository, Project, ProjectName, RemoveProject,
+    Repository, RepositoryCode,
 };
 use komrade_machine::prelude::*;
 
-use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
-use crate::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
+use crate::error::CmdError;
+use crate::local_daemon::ControlPlane;
 
 /// Arguments every `komrade project` command takes.
 #[derive(Args)]
@@ -121,23 +120,6 @@ pub struct ProjectRmArgs {
     pub daemon: ProjectArgs,
 }
 
-/// The fleet of the daemon on `socket`, or on the default socket.
-fn fleet(socket: Option<PathBuf>) -> Result<(FleetClient, PathBuf), CmdError> {
-    let socket = daemon_socket(socket)?;
-    let control = ControlClient::new(ControlClientConfiguration::new(socket.clone()))
-        .or_raise(|| CmdError::failed("Failed to create the client of the daemon"))?;
-    Ok((FleetClient::new(control), socket))
-}
-
-/// What a failure to reach the daemon on `socket` is, in words.
-fn unsent(socket: &std::path::Path, error: &SendError) -> CmdError {
-    match error {
-        SendError::Unreachable => no_daemon(socket),
-        SendError::Unanswered { .. } => unanswered(socket),
-        error => CmdError::failed(error.to_string()),
-    }
-}
-
 fn project_name(text: &str) -> Result<ProjectName, CmdError> {
     ProjectName::new(text).or_raise(|| CmdError::failed(format!("`{text}` is no project name")))
 }
@@ -230,6 +212,15 @@ pub(super) fn line(project: &Project) -> String {
         line.push_str(&format!("  codes {}", codes.join(", ")));
     }
     line
+}
+
+/// The project of `fleet` whose directory `here` is in, with that directory.
+pub fn project_around<'a>(here: &Path, fleet: &'a Directory) -> Option<(&'a Path, &'a Project)> {
+    let projects = fleet.projects.iter();
+    projects
+        .filter_map(|it| Some((it.directory.as_deref()?, it)))
+        .filter(|(directory, _)| here.starts_with(directory))
+        .max_by_key(|(directory, _)| directory.components().count())
 }
 
 /// The projects of `directory`, each under its factory. A factory with none is left out.
@@ -332,41 +323,25 @@ fn change(args: &ProjectSetArgs) -> Result<ChangeProject, CmdError> {
 /// Declare a project.
 pub async fn project_add(args: ProjectAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
-    let (fleet, socket) = fleet(args.daemon.socket)?;
-    let declared = fleet
-        .declare_project(declare)
-        .await
-        .map_err(|error| unsent(&socket, &error))?;
-    match declared {
-        Ok(project) => println!("Declared {}  factory {}", line(&project), project.factory),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
-    }
+    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let project = daemon.answered(daemon.fleet().declare_project(declare).await)?;
+    println!("Declared {}  factory {}", line(&project), project.factory);
     Ok(())
 }
 
 /// Change a project's factory, directory, repositories, default set, codes or aliases.
 pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
-    let (fleet, socket) = fleet(args.daemon.socket)?;
-    let changed = fleet
-        .change_project(change)
-        .await
-        .map_err(|error| unsent(&socket, &error))?;
-    match changed {
-        Ok(project) => println!("Changed {}  factory {}", line(&project), project.factory),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
-    }
+    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let project = daemon.answered(daemon.fleet().change_project(change).await)?;
+    println!("Changed {}  factory {}", line(&project), project.factory);
     Ok(())
 }
 
 /// Print the projects of the fleet, under their factories.
 pub async fn project_list(args: ProjectArgs) -> Result<(), CmdError> {
-    let (fleet, socket) = fleet(args.socket)?;
-    let directory = fleet.directory().await.map_err(|error| match error {
-        StreamError::Unreachable => no_daemon(&socket),
-        StreamError::Unanswered => silent(&socket),
-        error => CmdError::failed(error.to_string()),
-    })?;
+    let daemon = ControlPlane::at(args.socket.into())?;
+    let directory = daemon.fleet_directory().await?;
     if directory.projects.is_empty() {
         println!("{}", none_yet(&directory));
         return Ok(());
@@ -382,15 +357,9 @@ pub async fn project_rm(args: ProjectRmArgs) -> Result<(), CmdError> {
     let remove = RemoveProject {
         project: project_name(&args.project)?,
     };
-    let (fleet, socket) = fleet(args.daemon.socket)?;
-    let removed = fleet
-        .remove_project(remove)
-        .await
-        .map_err(|error| unsent(&socket, &error))?;
-    match removed {
-        Ok(project) => println!("Removed {}", project.name),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
-    }
+    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let project = daemon.answered(daemon.fleet().remove_project(remove).await)?;
+    println!("Removed {}", project.name);
     Ok(())
 }
 
@@ -399,6 +368,7 @@ mod tests {
     use komrade_fleet_client::{Factory, Mesh};
 
     use super::*;
+    use crate::local_daemon::tests::{OlderDaemon, soon};
 
     #[test]
     fn a_repository_is_a_remote_or_its_text() {
@@ -612,6 +582,27 @@ mod tests {
         assert_eq!(declared(&["kp", "--factory", "acme"]).factory, acme);
         let moved = change(&parsed(&["kp", "--factory", "acme"]).unwrap()).unwrap();
         assert_eq!(moved.factory, acme);
+    }
+
+    #[tokio::test]
+    async fn an_older_daemon_is_said_to_be_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _server = OlderDaemon::default().listen(&socket);
+        let daemon = || ProjectArgs {
+            socket: Some(socket.clone()),
+        };
+        let remove = ProjectRmArgs {
+            project: "kp".to_owned(),
+            daemon: daemon(),
+        };
+
+        let removed = soon(project_rm(remove)).await.unwrap_err();
+        let listed = soon(project_list(daemon())).await.unwrap_err();
+
+        for said in [removed.to_string(), listed.to_string()] {
+            assert!(said.starts_with("The daemon is older"), "{said}");
+        }
     }
 
     #[tokio::test]

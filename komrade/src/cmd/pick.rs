@@ -22,10 +22,10 @@ use komrade_sessions_client::{
     TerminalName, TerminalOf,
 };
 
-use crate::cmd::CmdError;
+use crate::caller::name_of;
 use crate::cmd::session::open::attach;
+use crate::error::CmdError;
 use crate::global::GlobalArgs;
-use crate::here::name_of;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use recent::RecentlyOpened;
 use screen::Screen;
@@ -278,12 +278,12 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::soon;
 
     /// Carries out `choice` for whoever sits at `seat`, and says what the daemon was asked for it.
     async fn chosen(seat: &MemorySeat, choice: Choice) -> Vec<String> {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let kept = tempfile::tempdir().unwrap();
         let picking = Picking {
             seat,
@@ -324,7 +324,7 @@ mod tests {
 
     #[tokio::test]
     async fn from_outside_i_attach_here_and_the_daemon_only_starts_a_session() {
-        let here = |terminal: &str| {
+        let shown = |terminal: &str| {
             let terminal = komrade_session::TerminalName::new(terminal);
             SeatCall::Show(terminal, Show::Here)
         };
@@ -335,6 +335,6 @@ mod tests {
 
         assert_eq!(started, ["start the terminal of `a1b2c3d4`"]);
         assert!(attached.is_empty(), "{attached:?}");
-        assert_eq!(seat.calls(), [here("login"), here("notes")]);
+        assert_eq!(seat.calls(), [shown("login"), shown("notes")]);
     }
 }

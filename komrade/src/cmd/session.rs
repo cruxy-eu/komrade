@@ -17,9 +17,10 @@ use komrade_sessions_client::{
     EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, TerminalName,
 };
 
-use crate::cmd::CmdError;
-use crate::cmd::session::named::{Named, address, here, named};
-use crate::here::Here;
+use crate::caller::Caller;
+use crate::cmd::session::named::{Named, address, named};
+use crate::error::CmdError;
+use crate::global::here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 
@@ -100,8 +101,8 @@ async fn end(
             session
         }
     };
-    let caller = Here::at(seat).await;
-    let caller = caller.map(|here| here.of_sessions()).transpose()?;
+    let caller = Caller::at(seat).await;
+    let caller = caller.map(|it| it.of_sessions()).transpose()?;
     let ended = daemon
         .sessions()
         .end_session(EndSession {
@@ -218,15 +219,15 @@ mod tests {
 
     use super::*;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, empty_fleet, session_in};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, empty_fleet, session_in};
     use crate::local_daemon::tests::soon;
 
-    fn daemon() -> ScriptedDaemon {
+    fn daemon() -> FakeDaemon {
         let workspace = "kp/login".parse().unwrap();
-        ScriptedDaemon::start(session_in(Place::Workspace { workspace }), [], [])
+        FakeDaemon::start(session_in(Place::Workspace { workspace }), [], [])
     }
 
-    fn of(daemon: &ScriptedDaemon, session: &str) -> SessionArg {
+    fn of(daemon: &FakeDaemon, session: &str) -> SessionArg {
         SessionArg {
             session: session.to_owned(),
             daemon: daemon.socket(),
@@ -247,7 +248,7 @@ mod tests {
 
     /// Two workspaces called `main`, one of them in the project `kp` at `/git/kp`, and the free session `a`. The IDs of
     /// two of the sessions start with an `a`.
-    fn daemon_with_several() -> ScriptedDaemon {
+    fn daemon_with_several() -> FakeDaemon {
         let of = |id: &str, name: &str, place: Place| Session {
             id: id.into(),
             name: name.to_owned(),
@@ -259,7 +260,7 @@ mod tests {
             let workspace = workspace.parse().unwrap();
             of(id, "claude", Place::Workspace { workspace })
         };
-        ScriptedDaemon::with(Scripted {
+        FakeDaemon::with(Answers {
             session: in_workspace("a1b2c3d4", "kp/main"),
             others: vec![
                 in_workspace("b1b2c3d4", "web/main"),
@@ -279,7 +280,7 @@ mod tests {
                 ..empty_fleet()
             },
             tree: tree_of(vec![workspace("kp/main"), workspace("kp/authz")]),
-            ..Scripted::default()
+            ..Answers::default()
         })
     }
 

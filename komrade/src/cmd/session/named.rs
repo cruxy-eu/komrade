@@ -1,14 +1,14 @@
 //! What the session commands share: which session a query means, and how it is named.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use komrade_fleet_client::Directory;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session};
 
-use crate::cmd::CmdError;
+use crate::cmd::project::project_around;
 use crate::cmd::workspace;
-use crate::cmd::workspace::start::project_around;
+use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
 
 /// How many sessions a refusal lists.
@@ -53,13 +53,6 @@ impl Named {
     }
 }
 
-/// The directory I am in, as it is on disk.
-pub fn here() -> Result<PathBuf, CmdError> {
-    std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))
-}
-
 /// The session of `daemon` that `query` means for a command that runs in `here`. In `terminal@.`, the `.` is the
 /// workspace that `here` is in, and of several that `terminal@main` is the short address of, it is the one in the
 /// project of `here`.
@@ -90,8 +83,8 @@ async fn in_workspace_around(
     name: &str,
     here: &Path,
 ) -> Result<String, CmdError> {
-    let (workspace::list::Named::Exactly(workspace) | workspace::list::Named::Loosely(workspace)) =
-        workspace::list::named(&daemon.tree().await?, ".", here)?;
+    let (workspace::named::Named::Exactly(workspace) | workspace::named::Named::Loosely(workspace)) =
+        workspace::named::named(&daemon.tree().await?, ".", here)?;
     Ok(format!("{name}@{workspace}"))
 }
 

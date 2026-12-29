@@ -1,10 +1,10 @@
 pub(super) mod ask;
 
-use crate::cmd::CmdError;
+use crate::caller::Caller;
 use crate::cmd::session::end_with_worktree::{self, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::short_id;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
-use crate::here::Here;
+use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -27,18 +27,18 @@ pub struct StopArgs {
 
 /// Stops the session I am in, with the workspace it is in, or the worktree that was made for it.
 pub async fn stop(args: StopArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let here = Here::at(seat).await.ok_or_raise(|| {
+    let caller = Caller::at(seat).await.ok_or_raise(|| {
         CmdError::failed(
             "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
              `komrade session rm` removes any other.",
         )
     })?;
-    stop_as(&here, seat, &ControlPlane::at(args.daemon)?, args.force).await
+    stop_as(&caller, seat, &ControlPlane::at(args.daemon)?, args.force).await
 }
 
-/// Stops the session that `here` is in.
+/// Stops the session that `caller` is in.
 async fn stop_as(
-    here: &Here,
+    caller: &Caller,
     seat: &impl Seat,
     daemon: &ControlPlane,
     force: bool,
@@ -47,27 +47,28 @@ async fn stop_as(
     let session = list
         .sessions
         .into_iter()
-        .find(|session| session.terminal == here.terminal.as_str())
+        .find(|session| session.terminal == caller.terminal.as_str())
         .ok_or_raise(|| {
             CmdError::failed(format!(
                 "Komrade, the tmux session `{}` is none of komrade's. There is nothing to stop.",
-                here.terminal
+                caller.terminal
             ))
         })?;
 
     if let Place::Workspace { workspace } = &session.place {
         let how = How::Stop {
-            caller: here.of_workspaces(),
+            caller: caller.of_workspaces(),
             session: session.id.clone(),
         };
         let asked = if force {
             HowIAmAsked::NotAtAll
         } else {
             HowIAmAsked::InPopup {
-                over: here.terminal.clone(),
+                seat,
+                over: caller.terminal.clone(),
             }
         };
-        match end_workspace(daemon, seat, workspace, &how, asked).await? {
+        match end_workspace(daemon, workspace, &how, asked).await? {
             Outcome::Ended(ended) => {
                 stopped_as(&session.terminal);
                 if let Some(left) = &ended.left {
@@ -90,11 +91,11 @@ async fn stop_as(
             WhenWorkIsLost::LoseIt
         } else {
             WhenWorkIsLost::AskInPopup {
-                over: here.terminal.clone(),
+                seat,
+                over: caller.terminal.clone(),
             }
         };
-        let caller = Some(here.of_sessions()?);
-        match end_with_worktree(daemon, seat, &session, caller, when).await? {
+        match end_with_worktree(daemon, &session, Some(caller.of_sessions()?), when).await? {
             end_with_worktree::Outcome::Ended => stopped_as(&session.terminal),
             end_with_worktree::Outcome::WorktreeStays { reason } => {
                 stopped_as(&session.terminal);
@@ -109,7 +110,7 @@ async fn stop_as(
         .sessions()
         .end_session(EndSession {
             id: session.id,
-            caller: Some(here.of_sessions()?),
+            caller: Some(caller.of_sessions()?),
         })
         .await
         .map_err(|error| daemon.unsent(&error))?;
@@ -143,7 +144,7 @@ mod tests {
     use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, holding, session_in};
     use crate::local_daemon::tests::soon;
 
     #[test]
@@ -159,14 +160,17 @@ mod tests {
         );
     }
     /// Stopping the session of the daemon, from inside it.
-    async fn stopped(daemon: &ScriptedDaemon) -> Result<(), CmdError> {
-        let (here, seat) = (Here::in_terminal("login"), MemorySeat::in_terminal("login"));
-        soon(stop_as(&here, &seat, &daemon.plane, true)).await
+    async fn stopped(daemon: &FakeDaemon) -> Result<(), CmdError> {
+        let (caller, seat) = (
+            Caller::in_terminal("login"),
+            MemorySeat::in_terminal("login"),
+        );
+        soon(stop_as(&caller, &seat, &daemon.plane, true)).await
     }
 
     #[tokio::test]
     async fn outside_of_a_terminal_there_is_nothing_to_stop_and_the_daemon_is_not_asked() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let args = StopArgs {
             force: false,
             daemon: daemon.socket(),
@@ -185,7 +189,7 @@ mod tests {
     #[tokio::test]
     async fn work_that_would_be_lost_is_asked_about_over_the_terminal_that_stops() {
         let answers = [Err(holding(2))];
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), answers, []);
         let seat = MemorySeat::in_terminal("login").answering(QuestionAnswer::No);
         let args = StopArgs {
             force: false,
@@ -234,7 +238,7 @@ mod tests {
             merged: Vec::new(),
             left: None,
         };
-        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Ok(ended)]);
+        let daemon = FakeDaemon::start(in_a_workspace(), [], [Ok(ended)]);
 
         stopped(&daemon).await.unwrap();
 
@@ -247,7 +251,7 @@ mod tests {
             workspace: "kp/login".parse().unwrap(),
             path: "/git/login".into(),
         };
-        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(is_clone)]);
+        let daemon = FakeDaemon::start(in_a_workspace(), [], [Err(is_clone)]);
 
         stopped(&daemon).await.unwrap();
 
@@ -262,7 +266,7 @@ mod tests {
         let unknown = EndWorkspaceError::UnknownWorkspace {
             workspace: "kp/login".parse().unwrap(),
         };
-        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(unknown)]);
+        let daemon = FakeDaemon::start(in_a_workspace(), [], [Err(unknown)]);
 
         let said = stopped(&daemon).await.unwrap_err().to_string();
 
@@ -272,7 +276,7 @@ mod tests {
 
     #[tokio::test]
     async fn in_a_worktree_that_nobody_adopted_the_session_goes_with_it() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Ok(())], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [Ok(())], []);
 
         stopped(&daemon).await.unwrap();
 

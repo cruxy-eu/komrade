@@ -1,4 +1,4 @@
-//! What komrade runs on, put together: the machine of a daemon, and the seat of a command.
+//! What komrade runs on, put together: the archive and the machine of a daemon, and the seat of a command.
 //!
 //! No command speaks to tmux: it is put together here alone, and another terminal runtime would take its place here.
 
@@ -6,16 +6,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_agents::environment::OF_AN_AGENT;
-use komrade_archive_sqlite::SqliteSessionStore;
+use komrade_archive_sqlite::SqliteArchive;
 use komrade_git::GitoxideBackend;
 use komrade_machine::client::Context;
 use komrade_machine::prelude::*;
-use komrade_session::{Seat, SessionsEvent};
+use komrade_session::{Seat, SessionStores, SessionsEvent};
 use komrade_tmux::{TmuxContext, TmuxEnvironment, TmuxPtyBackend, TmuxSeat};
 use tokio::sync::mpsc;
 
 /// The variables of my shell that say where my terminals are, which a service takes along to find the same ones.
 pub const WHERE_TERMINALS_ARE: [&str; 1] = ["TMUX_TMPDIR"];
+
+/// What a daemon keeps on disk, for each of its parts.
+pub type Archive = SqliteArchive;
+
+/// The records of the sessions in it.
+pub type SessionRecords = <Archive as SessionStores>::SessionStore;
 
 /// The seat of whoever runs this command.
 pub fn seat() -> impl Seat + 'static {
@@ -35,7 +41,7 @@ fn seat_over(terminals: TmuxPtyBackend<TmuxContext>) -> TmuxSeat<TmuxContext> {
 pub struct Machine {
     config: Config,
     git: Option<GitoxideBackend>,
-    sessions: SqliteSessionStore,
+    sessions: SessionRecords,
     terminals: TmuxPtyBackend<TmuxContext>,
     seat: TmuxSeat<TmuxContext>,
     /// Hears what happened to a session.
@@ -47,7 +53,7 @@ impl Machine {
     /// is `told` hears each time that a session started or ended.
     pub fn new(
         config: Config,
-        sessions: SqliteSessionStore,
+        sessions: SessionRecords,
         told: mpsc::UnboundedSender<SessionsEvent>,
         worktree: Option<&Path>,
     ) -> Self {
@@ -65,7 +71,7 @@ impl Machine {
 
 impl Context for Machine {
     type Git = GitoxideBackend;
-    type Sessions = SqliteSessionStore;
+    type Sessions = SessionRecords;
     type Pty = TmuxPtyBackend<TmuxContext>;
     type Seat = TmuxSeat<TmuxContext>;
 
@@ -77,7 +83,7 @@ impl Context for Machine {
         self.git.as_ref().ok_or_else(|| GitUnavailable.into())
     }
 
-    fn sessions(&self) -> &SqliteSessionStore {
+    fn sessions(&self) -> &SessionRecords {
         &self.sessions
     }
 
