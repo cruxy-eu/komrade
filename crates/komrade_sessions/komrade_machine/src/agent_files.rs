@@ -21,8 +21,8 @@ use chrono::{DateTime, Utc};
 use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId};
 use komrade_kernel::SessionId;
 use komrade_session::{
-    AgentReport, AgentRun, AgentStanding, AgentStatus, Conversation, HelperBlocked, HelperStanding,
-    Moment,
+    AgentReport, AgentRun, AgentStanding, AgentStatus, Asked, Conversation, HelperBlocked,
+    HelperStanding, Moment,
 };
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
@@ -322,6 +322,8 @@ struct Written {
     process: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own: Option<WrittenStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<WrittenAsked>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     helpers: BTreeMap<String, WrittenHelper>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,6 +341,13 @@ struct WrittenConversation {
 #[serde(rename_all = "kebab-case")]
 enum WrittenCli {
     Claude,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WrittenAsked {
+    order: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<WrittenStatus>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -383,6 +392,40 @@ struct WrittenBlocked {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     on: Option<WrittenOn>,
     since: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<u64>,
+}
+
+impl From<AgentStatus> for WrittenStatus {
+    fn from(status: AgentStatus) -> Self {
+        Self {
+            state: match status.state {
+                AgentState::Idle => WrittenState::Idle,
+                AgentState::Working => WrittenState::Working,
+                AgentState::Done => WrittenState::Done,
+                AgentState::Blocked { on } => WrittenState::Blocked { on: on.map(on_to) },
+                AgentState::Error => WrittenState::Error,
+            },
+            since: status.since,
+        }
+    }
+}
+
+impl From<WrittenStatus> for AgentStatus {
+    fn from(written: WrittenStatus) -> Self {
+        Self {
+            state: match written.state {
+                WrittenState::Idle => AgentState::Idle,
+                WrittenState::Working => AgentState::Working,
+                WrittenState::Done => AgentState::Done,
+                WrittenState::Blocked { on } => AgentState::Blocked {
+                    on: on.map(on_from),
+                },
+                WrittenState::Error => AgentState::Error,
+            },
+            since: written.since,
+        }
+    }
 }
 
 impl From<&AgentStanding> for Written {
@@ -395,15 +438,10 @@ impl From<&AgentStanding> for Written {
             alone: standing.alone,
             last: standing.last,
             ended: standing.ended,
-            own: standing.own.map(|own| WrittenStatus {
-                state: match own.state {
-                    AgentState::Idle => WrittenState::Idle,
-                    AgentState::Working => WrittenState::Working,
-                    AgentState::Done => WrittenState::Done,
-                    AgentState::Blocked { on } => WrittenState::Blocked { on: on.map(on_to) },
-                    AgentState::Error => WrittenState::Error,
-                },
-                since: own.since,
+            own: standing.own.map(Into::into),
+            asked: standing.asked.map(|asked| WrittenAsked {
+                order: asked.order,
+                before: asked.before.map(Into::into),
             }),
             helpers: standing
                 .helpers
@@ -415,6 +453,7 @@ impl From<&AgentStanding> for Written {
                         blocked: helper.blocked.map(|blocked| WrittenBlocked {
                             on: blocked.on.map(on_to),
                             since: blocked.since,
+                            asked: blocked.asked,
                         }),
                     };
                     (id.clone(), written)
@@ -451,17 +490,10 @@ impl From<Written> for AgentStanding {
             alone: written.alone,
             last: written.last,
             ended: written.ended,
-            own: written.own.map(|own| AgentStatus {
-                state: match own.state {
-                    WrittenState::Idle => AgentState::Idle,
-                    WrittenState::Working => AgentState::Working,
-                    WrittenState::Done => AgentState::Done,
-                    WrittenState::Blocked { on } => AgentState::Blocked {
-                        on: on.map(on_from),
-                    },
-                    WrittenState::Error => AgentState::Error,
-                },
-                since: own.since,
+            own: written.own.map(Into::into),
+            asked: written.asked.map(|asked| Asked {
+                order: asked.order,
+                before: asked.before.map(Into::into),
             }),
             helpers: written
                 .helpers
@@ -473,6 +505,7 @@ impl From<Written> for AgentStanding {
                         blocked: helper.blocked.map(|blocked| HelperBlocked {
                             on: blocked.on.map(on_from),
                             since: blocked.since,
+                            asked: blocked.asked,
                         }),
                     };
                     (id, read)
@@ -581,8 +614,9 @@ mod tests {
             (3, became(on_permission, helper())),
             (4, became(AgentState::Blocked { on: None }, Speaker::Agent)),
             (5, became(AgentState::Working, helper())),
-            (6, became(AgentState::Done, Speaker::Agent)),
-            (7, AgentEvent::Ended),
+            (6, became(on_permission, Speaker::Agent)),
+            (7, became(AgentState::Done, Speaker::Agent)),
+            (8, AgentEvent::Ended),
         ] {
             let report = report(second, event);
             known = AgentStanding::after(known, report.clone());

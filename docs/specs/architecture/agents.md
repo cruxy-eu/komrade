@@ -272,8 +272,8 @@ For Claude Code, the hook events set it so:
 | `UserPromptSubmit` | working | A turn began. |
 | `PreToolUse` of `AskUserQuestion` | blocked, on a question | It waits for my answer in its terminal. |
 | `PermissionRequest` | blocked, on a permission | It cannot go on until a permission is granted. |
-| `Notification`, a permission prompt | blocked, on a permission, when nothing is blocked | For a prompt with no `PermissionRequest`, as that of a sandboxed command for the network. After any other it comes too, some six seconds later, and does not say which subagent asks. |
-| `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked | It waits for what I fill in. |
+| `Notification`, a permission prompt | blocked, on a permission, when nothing is blocked | For a prompt with no `PermissionRequest`, as that of a sandboxed command for the network. After any other it comes too, once the prompt waited some six seconds, and does not say which subagent asks. It changes no status then, and [the journal](../domains/journal.md#kinds) has the permission from then on. |
+| `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked, or when the agent itself asked for a permission whose prompt is not known to wait | It waits for what I fill in. It opens while the tool runs, so that permission was granted. After one of a subagent it changes nothing: it may be the subagent's, and nothing that the agent does would end it. |
 | `PostToolBatch` | working | Every tool that ran next to another is through: a permission was granted or denied, or a question answered. |
 | `PostToolUse`, `PostToolUseFailure` of a subagent | that subagent works | Claude Code does not document that `PostToolBatch` comes for a subagent, and one that I granted something would else count as blocked until it ends. When a subagent runs several tools next to each other, one that ends may so hide another that waits. Of the agent itself they change nothing. |
 | `SubagentStop` | that subagent is done | It waits for nothing any more, and no turn of it runs. |
@@ -289,6 +289,10 @@ For Claude Code, the hook events set it so:
   A turn that runs is working already, and a hook that matches every tool changes what Claude Code does in plan mode.
 - **There is no hook at the end of a session**: the process next to the agent sees it exit.
   What it was doing is gone then, and done and error stay until I look.
+- *Assumed*: **no notification comes after a permission that a hook granted at once.**
+  That is from [the documentation](https://code.claude.com/docs/en/hooks), which has the notification come only after the prompt waited, and nobody has seen it in a terminal yet.
+  If one comes, the journal has an entry for that permission, and nothing else is wrong.
+- **An agent whose tool a hook granted at once counts as blocked until that tool is through**, because no event says that it was granted.
 - **A subagent that waits for me makes the session blocked**, also while the agent itself works or is done, until that subagent goes on or ends.
   One that vanished without a word holds nothing up for long: an interrupt, a conversation that is cleared, the end of a turn with no subagent running, and the exit of the agent clear it.
   A teammate is named in `TeammateIdle` since Claude Code 2.1.290, and may not be then either: one that is not named counts as working until one of these clears it.

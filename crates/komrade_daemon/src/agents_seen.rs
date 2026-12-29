@@ -70,9 +70,9 @@ impl AgentsSeen {
         after: &AgentStanding,
         now: Moment,
     ) {
-        if let Some(change) = after.change_since(before, now) {
-            self.changes().push_back((session.clone(), change));
-        }
+        let changes = after.changes_since(before, now);
+        let of_session = changes.into_iter().map(|it| (session.clone(), it));
+        self.changes().extend(of_session);
     }
 
     /// Takes what happened to the agent of `session`, and says whether it does something else now. It waits for the disk.
@@ -470,6 +470,38 @@ mod tests {
         agents.take(id(), done());
         state(&agents, 6);
         assert_eq!(became(&agents), [Some(AgentState::Done)]);
+    }
+
+    #[test]
+    fn a_permission_that_was_asked_for_before_the_start_is_a_change_once_a_prompt_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let _runs = files.run(&id()).unwrap();
+        let permission = Some(BlockedOn::Permission);
+        let blocked = AgentState::Blocked { on: permission };
+        for (second, event) in [
+            (1, AgentEvent::Started),
+            (2, own(AgentState::Working)),
+            (3, own(blocked)),
+        ] {
+            files.take(&id(), report(second, event)).unwrap();
+        }
+        let agents = AgentsSeen::over(files.clone());
+        assert_eq!(became(&agents), []);
+
+        let waits = || {
+            let on = BlockedOn::Permission;
+            report(9, AgentEvent::Waits { on })
+        };
+        files.take(&id(), waits()).unwrap();
+        // The daemon hears of it from the disk, before it is told.
+        state(&agents, 10);
+        agents.take(id(), waits());
+        assert_eq!(became(&agents), [Some(blocked)]);
+
+        let next = AgentsSeen::over(files);
+        next.take(id(), waits());
+        assert_eq!(became(&next), [], "the daemon before said it");
     }
 
     #[test]
