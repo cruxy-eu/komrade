@@ -10,7 +10,7 @@ use super::{
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::Given;
-use crate::mailbox::Mailbox;
+use crate::mailbox::{Mailbox, Wants};
 use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer, closed_by};
 use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
@@ -20,6 +20,9 @@ use crate::text::{RequestId, printed};
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;
+
+/// What it writes of a question whose answer nobody waits for any more.
+const THAT_IT_IS_CLOSED: usize = 60;
 
 #[derive(Debug)]
 pub(super) struct Checking {
@@ -126,6 +129,22 @@ impl Mailboxes {
         let mut unread: Vec<_> = all.flat_map(|it| it.unread_for(&self.by)).collect();
         unread.sort_by_key(|it| it.position);
         unread.into_iter().map(|it| &it.message).collect()
+    }
+
+    /// The questions among `messages` whose answer nobody waits for any more. One that is open waits in the mailbox that it
+    /// went to, whether it was read or not. Of one to a mailbox that is not here nothing is known.
+    pub(super) fn closed(&self, messages: &[HandedMessage]) -> Vec<MessageId> {
+        let all = || std::iter::once(&self.own).chain(&self.of_workspace);
+        let questions = (messages.iter().map(|it| &it.message))
+            .filter(|it| matches!(it.kind, Kind::Question { .. }));
+        let closed = questions.filter(|question| {
+            let mut went_to = all().filter(|it| *it.holder() == question.holder);
+            went_to.next().is_some_and(|mailbox| {
+                let mut entries = mailbox.entries().iter();
+                !entries.any(|it| it.message == question.id && it.wants == Wants::AnAnswer)
+            })
+        });
+        closed.map(|it| it.id.clone()).collect()
     }
 
     pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {
@@ -301,6 +320,7 @@ impl WalkieTalkie {
         unreadable.truncate(named);
         let checked = CheckedMail {
             address: checking.address.clone(),
+            closed: mailboxes.closed(&messages),
             messages,
             unreadable,
             more_unreadable,
@@ -510,7 +530,7 @@ fn answers_to(
 pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let message = &handed.message;
     let asks = match &message.kind {
-        Kind::Question { asks, .. } => asks.printed(),
+        Kind::Question { asks, .. } => THAT_IT_IS_CLOSED + asks.printed(),
         Kind::Note | Kind::Settled { .. } | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();

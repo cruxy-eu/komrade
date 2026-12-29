@@ -529,6 +529,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     let checked = Checked {
         address: "tom".parse().unwrap(),
         messages: vec![message()],
+        closed: vec!["msg-7f3a9c-815".parse().unwrap()],
         unreadable: vec!["msg-7f3a9c-814".parse().unwrap()],
         more_unreadable: 2,
         left: 3,
@@ -545,6 +546,7 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     };
     let none = Checked {
         messages: vec![],
+        closed: vec![],
         unreadable: vec![],
         more_unreadable: 0,
         left: 0,
@@ -557,8 +559,8 @@ fn a_check_is_the_messages_and_how_many_are_left() {
     travels(
         &checked,
         json!({
-            "address": "tom", "messages": [message_json()], "unreadable": ["msg-7f3a9c-814"],
-            "more_unreadable": 2, "left": 3,
+            "address": "tom", "messages": [message_json()], "closed": ["msg-7f3a9c-815"],
+            "unreadable": ["msg-7f3a9c-814"], "more_unreadable": 2, "left": 3,
             "not_marked": { "reason": "the disk is full" },
             "workspace_not_known": { "reason": "it is torn" },
             "waits_for_main": { "workspace": "kp/docs", "unread": 2 },
@@ -593,6 +595,24 @@ fn an_answer_says_whose_question_it_answers_and_no_subject() {
             "asked_by": "claude@kp/0.19/api", "body": "Yes.", "sent_at": "1970-01-01T00:00:00Z",
         }),
     );
+}
+
+#[test]
+fn a_mark_says_one_thing_whole_or_is_refused() {
+    let refused = [
+        json!({ "safehouse": "sh-7f3a9c-813", "up_to": 815, "messages": ["msg-7f3a9c-819"] }),
+        json!({ "safehouse": "sh-7f3a9c-813", "messages": ["msg-7f3a9c-819"] }),
+        json!({ "up_to": 815, "messages": ["msg-7f3a9c-819"] }),
+        json!({ "safehouse": "sh-7f3a9c-813" }),
+        json!({ "up_to": 815 }),
+        json!({}),
+    ];
+    for mut mark in refused {
+        mark["operation"] = json!("mark");
+        mark["as"] = json!("read");
+        let read = serde_json::from_value::<WalkieTalkieOperation>(mark.clone());
+        assert!(read.is_err(), "{mark}");
+    }
 }
 
 #[test]

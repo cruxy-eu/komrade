@@ -304,6 +304,8 @@ pub struct CheckedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<HandedMessage>,
+    /// The questions among the messages whose answer nobody waits for any more.
+    pub closed: Vec<MessageId>,
     /// The first ones that are there and that this build cannot read. They stay unread.
     pub unreadable: Vec<MessageId>,
     /// How many more of those there were among the mail that this check came to.

@@ -344,7 +344,7 @@ impl<W: Write> Printed<W> {
         }
         match &kept.message {
             Some(message) => {
-                let [message] = &to_read(std::slice::from_ref(message))[..] else {
+                let [message] = &to_read(std::slice::from_ref(message), &[])[..] else {
                     return Ok(());
                 };
                 let text = message_text(message, (self.width)());

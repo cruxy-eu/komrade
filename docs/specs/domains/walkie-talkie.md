@@ -66,7 +66,7 @@ komrade has seven types of message.
 | `note` | Something the recipient should know. | None. | No, unless the recipient is a sleeping Komrade with a trigger on mail. |
 | `question` | Something the sender needs answered before it goes on. | The task and the dispatch it is about, when it is about one. | Yes. |
 | `taken-back` | Its sender needs no answer to their question any more. | None: `in reply to` names the question, and the body is why, when they say it. | No. |
-| `went-on` | Its sender went on without an answer to their question. | The number of the answer that it took, when it is one that the question gives. `in reply to` names the question, and the body is with what. | No. |
+| `went-on` | Its sender went on without an answer to their question. | The number of the answer that it took, when it is one that the question gives, which [my mailbox](#the-live-state) alone says. `in reply to` names the question, and the body is with what. | No. |
 | `answer` | The answer to a question or to an escalation. | None: `in reply to` names what it answers. | Yes. |
 | `done` | A worker finished its dispatch. | The task, the dispatch, the outcome (`succeeded` or `failed`), the files it changed and the path of a report, when it wrote one. | Yes. |
 | `escalation` | Something is wrong, and the recipient must act. | The task and the dispatch, when it is about one, and the stop reason when komrade sent it. | Yes. |
@@ -301,8 +301,12 @@ So whoever asked it can close it while it is open.
 - **My answer to a question that was closed is delivered as any [later answer](#a-question-and-its-answer) is.**
   It says which question it answers, and nothing tells me that the question was closed.
 - **My answer to a question that went on takes it out of what went on without me**, whether I reply to the question or to what says so.
+  Only the reply to the question is an answer, and says which question it answers.
+  The reply to what says so is a note, so whoever wants to turn it round replies to the question.
   What I did not read of it stays unread.
 - **Whoever waits or checks for the answer to a question that was closed is told that none comes.**
+- **A question that was closed before it was read says so when a `check` hands it over**, also when somebody else answered it.
+  Otherwise whoever was asked would answer what nobody waits for.
 
 ## Delivery
 
@@ -483,7 +487,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |
-| `mark` | Marks a safehouse read in my own mailbox, up to the position of a message, or single messages by their IDs, or unread. | Me. |
+| `mark` | Marks a safehouse read in my own mailbox, up to the position of a message, or single messages by their IDs, or unread. A request with some of both is refused. | Me. |
 
 ### Waiting for mail
 

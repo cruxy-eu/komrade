@@ -477,6 +477,10 @@ pub struct Checked {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<Message>,
+    /// The questions among the messages whose answer nobody waits for any more: they were answered, or whoever asked closed
+    /// them. Missing when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<MessageId>,
     /// The first ones that are there and that the daemon cannot read. They stay unread. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unreadable: Vec<MessageId>,
@@ -791,8 +795,9 @@ pub enum ReadError {
 ///
 /// `{ "operation": "mark", "messages": ["msg-7f3a9c-819"], "as": "read" }`
 ///
-/// It needs no ID of the request: the same one again changes nothing.
+/// It says one of the two, whole. It needs no ID of the request: the same one again changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SaidToMark")]
 pub struct Mark {
     #[serde(flatten)]
     pub what: ToMark,
@@ -800,7 +805,7 @@ pub struct Mark {
 }
 
 /// What I was shown.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ToMark {
     Safehouse {
@@ -810,6 +815,36 @@ pub enum ToMark {
     },
     /// These alone, whatever else is unread in their safehouses.
     Messages { messages: Vec<MessageId> },
+}
+
+/// Each part that a [`Mark`] can say, so that one with parts of both forms is told from either.
+#[derive(Deserialize)]
+struct SaidToMark {
+    safehouse: Option<SafehouseId>,
+    up_to: Option<u64>,
+    messages: Option<Vec<MessageId>>,
+    r#as: MarkAs,
+}
+
+/// Why a request says nothing that can be marked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("what is marked is a `safehouse` with `up_to`, or `messages`, and not some of both")]
+pub struct ToMarkError;
+
+impl TryFrom<SaidToMark> for Mark {
+    type Error = ToMarkError;
+
+    fn try_from(said: SaidToMark) -> Result<Self, ToMarkError> {
+        let what = match (said.safehouse, said.up_to, said.messages) {
+            (Some(safehouse), Some(up_to), None) => ToMark::Safehouse { safehouse, up_to },
+            (None, None, Some(messages)) => ToMark::Messages { messages },
+            _ => return Err(ToMarkError),
+        };
+        Ok(Self {
+            what,
+            r#as: said.r#as,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

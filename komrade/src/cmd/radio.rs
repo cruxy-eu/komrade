@@ -22,10 +22,10 @@ use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
     Address, Advice, Ask, Check, CheckError, Checked, Field, ListSafehouses, ListedSafehouse,
-    ListedSafehouses, MailReference, MailText, Message, MessageReference, MessagesOf, Only, Opener,
-    Reaches, Read, Reply, SafehouseId, Send, SendError, SendKind, Sent, TakeBack, Then, Timestamp,
-    Undoing, WaitForMail, Waited, WaitsForMain, WentOn, WorkspaceAddress, WorkspaceNotKnown,
-    Writer,
+    ListedSafehouses, MailReference, MailText, Message, MessageId, MessageReference, MessagesOf,
+    Only, Opener, Reaches, Read, Reply, SafehouseId, Send, SendError, SendKind, Sent, TakeBack,
+    Then, Timestamp, Undoing, WaitForMail, Waited, WaitsForMain, WentOn, WorkspaceAddress,
+    WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -1003,7 +1003,7 @@ pub async fn radio_show(args: RadioShowArgs) -> Result<(), CmdError> {
         .map_err(|refused| CmdError::failed(format!("Nothing is shown: {refused}.")))?;
     print(args.radio.output, &read, || {
         let heading = format!("{} in {}.", messages(read.messages.len()), read.id);
-        mail_text(&heading, &to_read(&read.messages), line_width())
+        mail_text(&heading, &to_read(&read.messages, &[]), line_width())
     })
 }
 
@@ -1211,7 +1211,11 @@ fn checked_text(checked: &Checked, check: &Check, reader: Reader, width: LineWid
                 Some(again) if !has_none => format!("{count} for {address}. {again}."),
                 _ => format!("{count} for {address}."),
             };
-            mail_text(&heading, &to_read(&checked.messages), width)
+            mail_text(
+                &heading,
+                &to_read(&checked.messages, &checked.closed),
+                width,
+            )
         }
     };
     if notes.is_empty() {
@@ -1226,7 +1230,8 @@ fn workspace_not_known(reason: &str) -> String {
     )
 }
 
-fn to_read(messages: &[Message]) -> Vec<MailToRead<'_>> {
+/// Those of `messages` that are `closed` say so. Whoever reads a safehouse sees there what closed a question.
+fn to_read<'a>(messages: &'a [Message], closed: &[MessageId]) -> Vec<MailToRead<'a>> {
     let to_read = messages.iter().map(|message| MailToRead {
         id: message.id.to_string(),
         safehouse: message.safehouse.to_string(),
@@ -1245,6 +1250,7 @@ fn to_read(messages: &[Message]) -> Vec<MailToRead<'_>> {
         subject: message.subject.as_ref().map(MailText::as_str),
         body: message.body.as_str(),
         asks: asks_to_read(message),
+        is_closed: closed.contains(&message.id),
         cut_of: message.cut.map(|cut| cut.of),
     });
     to_read.collect()
@@ -1425,6 +1431,7 @@ mod tests {
         Checked {
             address: MAIN.parse().unwrap(),
             messages,
+            closed: vec![],
             unreadable: vec![],
             more_unreadable: 0,
             left: 0,
