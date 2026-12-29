@@ -228,6 +228,7 @@ impl AgentsSeen {
         match standing.waits_since(&run, asked.process, helper, asked.order) {
             komrade_session::WaitsSince::Waits => WaitsSince::Waits,
             komrade_session::WaitsSince::WentOn => WaitsSince::WentOn,
+            komrade_session::WaitsSince::Interrupted => WaitsSince::Interrupted,
             komrade_session::WaitsSince::Gone => WaitsSince::Gone,
             komrade_session::WaitsSince::NotKnown => WaitsSince::NotKnown,
         }

@@ -311,7 +311,7 @@ For Claude Code, the hook events set it so:
 | `Stop`, while a subagent or a workflow works on in the background | working | What it reports begins the next turn. A teammate and a shell do not count: they may be there for ever. |
 | `StopFailure` | error | The turn ended with an error. |
 | `StopFailure` of a login or a credential | blocked, on a login | `authentication_failed`, `oauth_org_not_allowed` and `cloud_credential_error`. It is so until my next prompt. An account on hold is an error, because logging in does not help. |
-| `Interrupt` | idle | I stopped it, so I know. |
+| `Interrupt` | idle | I stopped it, so I know. What the agent itself asked me and still asks then [ends without an answer](../domains/questions.md#the-states). |
 | `Notification`, idle | unchanged | It says nothing that `Stop` did not. |
 
 - **There is no hook on every `PreToolUse`.**

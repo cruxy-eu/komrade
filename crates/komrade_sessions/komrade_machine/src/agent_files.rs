@@ -23,7 +23,7 @@ use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId};
 use komrade_kernel::SessionId;
 use komrade_session::{
     AgentReport, AgentRun, AgentStanding, AgentStatus, Asked, Conversation, HelperBlocked,
-    HelperStanding, Moment,
+    HelperStanding, Interrupted, Moment,
 };
 use rustix::time::{ClockId, clock_gettime};
 use serde::de::DeserializeOwned;
@@ -401,6 +401,8 @@ struct Written {
     own: Option<WrittenStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<WrittenAsked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interrupted: Option<WrittenInterrupted>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     helpers: BTreeMap<String, WrittenHelper>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -427,6 +429,12 @@ struct WrittenAsked {
     order: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<WrittenStatus>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WrittenInterrupted {
+    order: u64,
+    after: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -556,6 +564,10 @@ impl From<&AgentStanding> for Written {
                 order: asked.order,
                 before: asked.before.map(Into::into),
             }),
+            interrupted: standing.interrupted.map(|it| WrittenInterrupted {
+                order: it.order,
+                after: it.after,
+            }),
             helpers: helpers_to(&standing.helpers),
             in_doubt: helpers_to(&standing.in_doubt),
             conversation: standing
@@ -595,6 +607,10 @@ impl From<Written> for AgentStanding {
             asked: written.asked.map(|asked| Asked {
                 order: asked.order,
                 before: asked.before.map(Into::into),
+            }),
+            interrupted: written.interrupted.map(|it| Interrupted {
+                order: it.order,
+                after: it.after,
             }),
             helpers: helpers_from(written.helpers),
             in_doubt: helpers_from(written.in_doubt),

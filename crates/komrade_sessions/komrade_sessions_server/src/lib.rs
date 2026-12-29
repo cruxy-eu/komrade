@@ -137,6 +137,8 @@ pub enum WaitsSince {
     Waits,
     /// They did something after it that they cannot do while they wait.
     WentOn,
+    /// I interrupted them, and they did nothing between that and what they asked.
+    Interrupted,
     /// Their agent runs no more, or its session ended.
     Gone,
     NotKnown,

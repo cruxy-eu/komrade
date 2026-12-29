@@ -67,7 +67,8 @@ These are all the steps:
 | Its [dialog ended](#the-dialog-of-a-question) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | Said with what, where that was not known |
 | Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | Said so, where not even that was known |
 | Its dialog ended with none | Over: went on without an answer | The same | The same | Said so, where that was not known |
-| Its agent went on, and its dialog said nothing | Over: whether I answered is not known | The same | The same | |
+| I interrupted its agent while its dialog stood | Over: went on without an answer | The same | The same, until its asker was told my answer. Whether its agent took that is not known then | |
+| Its agent went on in another way, and its dialog said nothing | Over: whether I answered is not known | The same | The same | |
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |
 | It is not known what its agent does | Stays | Stays | Stays | |
 
@@ -84,12 +85,16 @@ These are all the steps:
   The hook that says that its turn is over may start late, so one within two seconds after a question proves nothing either.
 - **No answer is no decision.**
   Once the time that an agent CLI gives a dialog is over, the dialog ends with no answer, and the list says that its agent went on without one.
-- **That I did not answer is said only when the dialog says so.**
+  So it is when I leave the dialog with `Esc`.
+- **That I did not answer is said only when that is known**: the dialog says so, or I interrupted its agent while the dialog stood.
+  Claude Code says nothing of a dialog that I leave with `Esc`, only that I interrupted the agent.
+  The dialog stood when the agent itself did nothing between its question and the interrupt.
+  The interrupt of a helper says nothing of a question of its agent.
+- **When it is only seen that an agent went on, the list says that it is not known whether I answered.**
   I may answer in the terminal while the daemon is away, or too slow to hear it.
-  Nor does a dialog that I leave with `Esc` say how it ended: Claude Code reports no more than that I interrupted its agent.
-  When it is only seen that an agent went on, the list says that it is not known whether I answered.
 - **An end that says more replaces one that says less, and never the other way round**, also after the daemon started again.
-  That its agent went on, or is gone, says least, then that I answered, and what its dialog ended with is all there is to say.
+  That its agent went on, or is gone, says least, then that nothing was answered, then that something was, and with what is all there is to say.
+  So an answer in the terminal that is heard after an interrupt counts.
 - One that is over never comes back.
   The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
@@ -130,7 +135,8 @@ A CLI may number its dialogs anew in each start, and they are other questions al
 - **A dialog that asks two things with one text, or gives two answers with one, is answered in its terminal.**
   So is one where I may choose several and an answer has a `, ` in it.
 - **What an agent took is said by its dialog alone.**
-  When its end got lost, the list says that I answered, and that it is not known whether its agent took that, and never that it went on without an answer.
+  When its end got lost, the list says that I answered, and that it is not known whether its agent took that.
+  It says that the agent went on without my answer only when I interrupted it before its asker was told.
 
 ## Who stands still in a terminal
 
@@ -208,14 +214,14 @@ It has every question that is over, the one that ended last first, whoever decid
 | With my answer from here | What I chose or wrote, and when. |
 | In its terminal | "Answered in its terminal", and with what. It never counts as a decision of mine. |
 | In its terminal, and with what cannot be read | Just that: answered, and not known with what. |
-| With no answer, as its dialog says | That its agent went on without one. |
-| Its agent went on, and its dialog said nothing | Just that, and that it is not known whether I answered in its terminal. |
+| With no answer, as its dialog or an interrupt says | That its agent went on without one. |
+| Its agent went on, and neither says how | Just that, and that it is not known whether I answered in its terminal. |
 | Its agent is gone, and its dialog said nothing | Just that. |
 
 - Each has the question with all its answers and what each leads to, what was answered, when, who asked, the address of that session, which names the workspace, and [what it refers to](#what-it-refers-to).
   Whoever shows a row needs nothing else for it.
 - Of one that ended in another way than with my answer, what I had answered from here is in it too.
-  When its dialog said nothing, it says that it is not known whether its agent took that.
+  When nothing says how its dialog ended, the log says that it is not known whether its agent took that.
 - **What is known later is put right**, also when the daemon started again meanwhile: the log then says with what the dialog ended, and still when the question ended.
 - **A question whose dialog showed more than is kept says so there too**, as one with a text that was cut.
 - Order and day are those of the end.

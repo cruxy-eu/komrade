@@ -67,7 +67,8 @@ pub enum How {
     /// Its agent says that its dialog ended with this, or with an answer that is not known. That is what an agent says,
     /// and proves no decision of mine.
     InItsTerminal { given: Option<Given> },
-    /// Its agent says that its dialog ended without an answer, as when the time for it was over.
+    /// Its agent went on without an answer: its dialog ended with none, as when the time for it was over, or I interrupted
+    /// the agent while it stood.
     WentOn,
     /// Its agent went on, and nobody said what its dialog ended with, so I may have answered in its terminal.
     NotKnown,
@@ -947,10 +948,19 @@ impl Questions {
             StillAsks::Asks | StillAsks::NotKnown => return,
             // What an answer from here came to is not known either: the agent may have taken another one.
             StillAsks::WentOn => How::NotKnown,
+            // It may have been in the dialog before I interrupted its agent.
+            StillAsks::Interrupted if self.is_handed_over(id) => How::NotKnown,
+            StillAsks::Interrupted => How::WentOn,
             StillAsks::Gone => How::AskerGone,
         };
         self.not_taken.retain(|(it, _)| it != id);
         self.end(id, how, now, out);
+    }
+
+    /// Whether whoever asked was given an answer from here.
+    fn is_handed_over(&self, id: &QuestionId) -> bool {
+        let mut held = self.held.iter();
+        held.any(|it| it.open.question.id == *id && it.hand_over == HandOver::Done)
     }
 
     /// A hook that says nothing any more ends no question. It may be asleep or cut off, and its dialog still stands.
@@ -1051,18 +1061,19 @@ impl Held {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Says {
     ThatItIsOver,
+    /// An interrupt may hide that its dialog had ended just before.
+    ThatNothingWasAnswered,
     ThatItWasAnswered,
-    WhatItsDialogEndedWith,
+    WithWhatItWasAnswered,
 }
 
 impl How {
     fn says(&self) -> Says {
         match self {
             Self::NotKnown | Self::AskerGone => Says::ThatItIsOver,
+            Self::WentOn => Says::ThatNothingWasAnswered,
             Self::InItsTerminal { given: None } => Says::ThatItWasAnswered,
-            Self::Answered | Self::InItsTerminal { given: Some(_) } | Self::WentOn => {
-                Says::WhatItsDialogEndedWith
-            }
+            Self::Answered | Self::InItsTerminal { given: Some(_) } => Says::WithWhatItWasAnswered,
         }
     }
 }
@@ -1531,6 +1542,7 @@ mod tests {
     fn a_question_whose_agent_went_on_or_is_gone_is_over_and_does_not_come_back() {
         for (asker, expected) in [
             (StillAsks::WentOn, How::NotKnown),
+            (StillAsks::Interrupted, How::WentOn),
             (StillAsks::Gone, How::AskerGone),
         ] {
             for before in [vec![], vec![(1, answer(2))]] {
@@ -1564,16 +1576,20 @@ mod tests {
         let with = |answer| ends(EndedWith::Given(vec![vec![number(answer)]]));
         let in_its_terminal = |given| How::InItsTerminal { given };
         // Each with how much it says.
-        let all = [
+        let looks = [
             (0, looked(StillAsks::WentOn), How::NotKnown),
             (0, looked(StillAsks::Gone), How::AskerGone),
-            (1, ends(EndedWith::NotKnown), in_its_terminal(None)),
-            (2, with(1), in_its_terminal(Some(given(1)))),
-            (2, with(2), How::Answered),
-            (2, ends(EndedWith::Nothing), How::WentOn),
+            (1, looked(StillAsks::Interrupted), How::WentOn),
         ];
-        for (says, first, expected) in &all {
-            for (says_later, later, replaces) in &all {
+        let dialogs = [
+            (1, ends(EndedWith::Nothing), How::WentOn),
+            (2, ends(EndedWith::NotKnown), in_its_terminal(None)),
+            (3, with(1), in_its_terminal(Some(given(1)))),
+            (3, with(2), How::Answered),
+        ];
+        // It is looked at those alone that are open.
+        for (says, first, expected) in looks.iter().chain(&dialogs) {
+            for (says_later, later, replaces) in &dialogs {
                 let (mut questions, out) = after(vec![(1, answer(2)), (2, first.clone())]);
                 assert_eq!(how(&out), Some(expected));
                 let out = questions.handle(later.clone(), at(3));
@@ -1581,6 +1597,19 @@ mod tests {
                 assert_eq!(how(&out), replaces, "after {expected:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_answer_that_its_asker_was_told_may_have_been_taken_before_i_interrupted_its_agent() {
+        let interrupted = || looked(StillAsks::Interrupted);
+        let (_, out) = after(vec![(1, answer(2)), (3, interrupted())]);
+        assert_eq!(how(&out), Some(&How::WentOn), "nobody was told");
+
+        let told = vec![(1, answer(2)), (1, Input::Saved), (2, wait())];
+        let (mut questions, out) = after(told);
+        assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
+        let out = questions.handle(interrupted(), at(3));
+        assert_eq!(how(&out), Some(&How::NotKnown));
     }
 
     #[test]
