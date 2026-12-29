@@ -249,7 +249,6 @@ While a question or [the dialog that starts work](#starting-a-workspace-and-a-se
   The end of a workspace whose question I closed has one, which goes by itself as a warning does.
 
 The shell holds the toasts, and any feature can say one, as an event.
-Today the adoption of a worktree alone does.
 
 ### The inbox list
 
@@ -1016,10 +1015,11 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
   The image has two pixels for each point, as on a Retina display.
 - **It shows the state it is asked for.**
   `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
-  `--large`, with `--fixtures`, makes the change of the first row as large as a pull request gets: 1,000 files and 100,000 changed lines.
-  `--creating unanswered`, `--creating text-unanswered` and `--creating session-not-started`, with `--fixtures`, say what comes of creating a workspace in the dialog.
-  `--factories` opens the list of the factories.
-  Over a daemon, it waits two seconds for the inbox first.
+  Every other option is in `Args` of `komrade_hq/src/main.rs`, with its values: what the fixtures hold, what the terminals show, what is open, and what a daemon would have answered.
+- **Without `--fixtures` it is drawn over my own daemon**, and does there what a window does.
+  It waits two seconds for the inbox first.
+  It attaches to the session in front, which gets the size that it has in the image, and `--keys` acts on my real workspaces and sessions.
+  So a script or an agent always gives `--fixtures`.
 - **The same state draws the same image**, pixel for pixel, so two images that differ show a change.
 
 ## Selection
@@ -1531,7 +1531,7 @@ The palette knows no feature: the app hands it what every feature offers.
 
 What the views share to look alike is no feature either: `komrade_hq_theme` holds every colour of the mockup as a named token, its fonts, its icons and its small elements.
 
-See [the crate layout](../architecture/crates.md#the-app-is-features-and-a-root).
+See [the crate layout](../architecture/crates/hq.md#the-app-is-features-and-a-root).
 
 ## Aggregates
 
@@ -1542,7 +1542,7 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, and later the tabs and the panes of each workspace, the panels that are shown, focus mode, the state of the palette, the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, and later focus mode and the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Three small things outlive the window, and each is a root of its own:

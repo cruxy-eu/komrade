@@ -291,7 +291,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 - **One context defines all the stores.**
   The archive has a context that names every store of every feature: review's five now, and those of the Walkie Talkie, orchestration and the Komrades as they are built.
   A feature reaches its stores through the context, and never names what is behind one.
-  See [the archive context](../architecture/crates.md#the-archive-context).
+  See [the archive context](../architecture/crates/archive.md#the-archive-context).
 - **The composition root picks what is behind them.**
   Today that is SQLite: one database file, `archive.db`, in komrade's data directory, through `komrade_archive_sqlite`.
   It does not build on `komrade-store-sqlite`, the old factory's SQLite for issues and counters, which leaves with that factory.
@@ -350,6 +350,9 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 4 | [How the tabs of each workspace are laid out](workspaces.md#its-tabs-and-panes). |
 | 5 | The key that signs [the tokens of the sessions](../architecture/agents.md#who-asks), made by the daemon as it starts. |
 | 6 | [Mail](walkie-talkie.md#aggregates): each message, the mailbox of each address, and what the IDs of the messages are made from. |
+| 7 | Whose each message and each mailbox is, and not only what they were called. The mail of before did not say it, and the next session with the same name would have read it, so that mail is let go: the copy of version 6 has it. |
+| 8 | Who wrote each message in a mailbox, and when each forgotten clone was placed as a workspace. The mail of version 7 is let go in the same way. |
+| 9 | Who read a question that was read and has no answer yet. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.

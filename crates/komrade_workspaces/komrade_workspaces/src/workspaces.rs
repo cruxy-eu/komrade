@@ -75,7 +75,9 @@ use titles::{TitleSearch, TitlesSaid};
 /// [`Input::Cloned`]), and is then asked for again. That can take minutes, so the other requests do not wait for it.
 ///
 /// Starting one first asks which names are taken, then keeps the workspace, and only then has its worktrees made.
-/// When one is not, the workspace stays as it was kept. That all were made is kept too.
+/// When one is not, what was made is taken back and the record is withdrawn ([`Output::Withdraw`]): the workspace
+/// stays only when something of it could not be taken back, or when the withdrawal could not be kept. One whose making
+/// was cut off, and that is [finished](Request::Finish) later, keeps what was made. That all were made is kept too.
 ///
 /// A repository that joins a workspace goes the same way ([`Request::AddRepository`]), and the worktrees that are there
 /// are not touched: when the new one is not made, the workspace is kept as it was.

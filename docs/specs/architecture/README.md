@@ -19,7 +19,7 @@ Its home reaches the other machines for it.
 | [Events](events.md) | How features tell each other what happened, and how the host wires them. |
 | [Where review gets its data](sources.md) | The generic inbox, pull requests as a stream, what runs while someone looks, and where a diff is read. |
 | [Identity](identity.md) | Every entity per district and what identifies it, and what is definition, kept state and live state. |
-| [Crate layout](crates.md) | Every crate, what it holds, which are sans-IO, and how the IO edge drives them. |
+| [Crate layout](crates.md) | The rules between the crates, and a file for each group with what every crate of it holds and depends on. |
 
 [The diagram](diagram.html) shows the model, where state lives, the components, six interactions, the crates and the build order on one page.
 [The page on changes and items](../changes-and-items.html) shows review and the inbox as two parts, the heads of a change, and every event of review with who listens.

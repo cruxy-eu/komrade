@@ -8,7 +8,7 @@ use komrade_review_inbox::RowSource;
 /// What review reaches outside its daemon through, as one context that a binary writes.
 ///
 /// The binary picks each part: the sessions of its machine, the adapter of each forge, the clones on its disk
-/// and the workspace in its database for `komrade daemon`, and `komrade_review_memory` for `komrade-dev`
+/// and the archive in its database for `komrade daemon`, and `komrade_review_memory` for `komrade-dev`
 /// and the tests.
 pub trait ReviewContext: Send + Sync + 'static {
     /// A source of rows of the inbox: the closed set of the ones that the binary's build knows, which may be one

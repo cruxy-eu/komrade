@@ -1,6 +1,6 @@
 //! The check that sans-IO code stays sans-IO, as `crates.md` says under "Sans-IO code".
 //!
-//! A crate whose row in `crates.md` does not say "This crate does IO" is sans-IO as a whole.
+//! A crate whose row does not say "This crate does IO" is sans-IO as a whole.
 //! The hyphenated crates that the plan removes have no row, and do IO.
 //! A crate that does IO declares the modules it keeps sans-IO in its manifest:
 //!
@@ -835,7 +835,7 @@ pub enum SansIoViolation {
 
 impl fmt::Display for SansIoViolation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tables = crate_layout::PATH;
+        let tables = crate_layout::GROUPS;
         match self {
             Self::DependsOnIoCrate { name, dependency } => write!(
                 f,
@@ -1653,7 +1653,7 @@ mod tests {
         assert_eq!(
             depends.to_string(),
             "`komrade_review` is sans-IO, and depends on `tokio`, a package that is async or does IO; \
-             the row of a crate that does IO says \"This crate does IO\" in docs/specs/architecture/crates.md"
+             the row of a crate that does IO says \"This crate does IO\" in docs/specs/architecture/crates"
         );
         assert_eq!(
             missing.to_string(),

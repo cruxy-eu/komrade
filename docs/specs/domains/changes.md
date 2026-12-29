@@ -656,7 +656,7 @@ A feed is a stream: review follows it, and never asks it for a value.
 GitHub can tell only through webhooks, and komrade uses none.
 So GitHub's adapter asks, when something says that I look, and never by the clock.
 
-It asks through `komrade_github`, with the login that crate has, and with two GraphQL queries: one for the open pull requests that concern me, and one for what was merged.
+It asks through `komrade_github`, with the login that crate has, and with five GraphQL queries: one for the open pull requests that concern me, one for what was merged, and three for someone who waits: what has a number, its text, and which titles have some words.
 
 | Event | It asks |
 |---|---|
@@ -666,6 +666,8 @@ It asks through `komrade_github`, with the login that crate has, and with two Gr
 | I press refresh | Everything above, for what is followed. |
 | A checkout has a branch that it had not before, while the feed works | What was merged from that branch. |
 | Something I do needs to know it, as archiving a workspace does | What was merged from that one branch, at once, also while the feed rests. |
+| I type a number, a link or words to [start a workspace](hq.md#the-smart-input) | What has that number, or which open titles have those words, in the repositories of the project, also while the feed rests. |
+| An agent starts on a pull request or an issue | Its text, also while the feed rests. |
 
 Asking for the pull requests that concern me is one **round**, and a round ends with one delivery of the whole set.
 A round starts with one query, which asks for two lists, and for each pull request on them whole:

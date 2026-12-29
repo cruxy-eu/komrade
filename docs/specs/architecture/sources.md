@@ -268,7 +268,7 @@ It is what "only when I am looking" asks for, and the staleness has a name on th
 The second option fits behind the same contract, and so does a bot that listens to GitHub's webhooks: either can replace this adapter later, and nothing in review changes.
 Nothing is designed for them now.
 
-A question goes to GitHub at these moments, and at no other:
+A question goes to GitHub at these moments, and at the others that [GitHub's feed](../domains/changes.md#githubs-feed) lists:
 
 | Event | The adapter asks |
 |---|---|

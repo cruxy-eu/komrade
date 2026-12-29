@@ -1,4 +1,4 @@
-//! The tables of `crates.md`, as far as the checks read them.
+//! The tables of crates, as far as the checks read them.
 //!
 //! A table is its header row, a row of dashes, and the rows below, up to the first line that is not a row.
 //! A cell names crates by their full names in backticks, and separates them with commas.

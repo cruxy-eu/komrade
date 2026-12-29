@@ -160,6 +160,8 @@ It names the branches, the sessions and the mail of every project, and no agent 
 
 - **No session may follow it**, in a workspace or free, and neither may a Komrade, whose agent is in a session too.
   The daemon refuses such a stream with a `403` before it opens, as it does for [my mailbox](walkie-talkie.md).
+- **Nothing offers it to an agent.**
+  The help of `komrade journal` says that it is for the user alone, and [no skill](../architecture/agents.md#the-skills) names it.
 - **That is a rule, and no wall.**
   An agent that drops its token [counts as me](../architecture/agents.md#who-asks), and may then read it.
   It keeps an agent from reading the journal by the way, and not one that sets out to.

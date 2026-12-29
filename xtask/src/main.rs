@@ -1,4 +1,4 @@
-//! The workspace's own checks: rules of `crates.md` that the compiler and clippy cannot see.
+//! The workspace's own checks: rules of `crates.md` and of the guidelines that the compiler and clippy cannot see.
 //!
 //! `cargo xtask [check ...]` runs the named checks, or every check without a name.
 //! It prints one line per violation, and fails when it finds one.
@@ -52,7 +52,7 @@ enum Check {
     CrateNames,
     /// Sans-IO code is not async, and reaches no runtime, socket, file, process, thread, clock or randomness.
     SansIo,
-    /// Every new crate depends on what its row in `crates.md` lists.
+    /// Every new crate has one row in the files of the groups, and depends on what it lists.
     Dependencies,
     /// One of the rules of `errors.md`.
     Errors(ErrorRule),

@@ -153,7 +153,7 @@ Delivers:
 
 - A release workflow, after the one of `tomverelst/jot`: a tag `v<version>` on `main` starts it.
   A gate checks that the tag is the version of the Cargo workspace, that the commit is on `main`, and that CI passed on it.
-  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` for macOS, [the checks of komrade HQ](architecture/crates.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
+  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` for macOS, [the checks of komrade HQ](guidelines/checks.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
   A manual run is a dry run: it checks the gate without stopping, runs `cargo-deny`, builds and checks komrade HQ, and publishes nothing.
 - `just version` and `just release-gate`, which the workflow runs, and the workflow declared in `xtask` as one that is no check.
 - `v0.1.0`: komrade as it is today, as the first release.
@@ -168,7 +168,7 @@ Delivers:
 
 - `cargo xtask sans-io` reads every crate of the workspace, with the hyphenated crates that are sans-IO as a list: `komrade-kernel` and `kibernetika-apimachinery`.
   [Step A1b](#a1b-crate-names) replaced the list with the rows of the two crates, as `komrade_kernel` and `kibernetika_apimachinery`.
-- The [checks to come](architecture/crates.md#checks-to-come): `test-support`, the error checks, `exhaustive-errors` and `dyn-errors`. Each gets a job of its own in CI, from the list that `cargo xtask --list` prints.
+- The [checks to come](guidelines/checks.md#checks-to-come): `test-support`, the error checks, `exhaustive-errors` and `dyn-errors`. Each gets a job of its own in CI, from the list that `cargo xtask --list` prints.
 - [The error guideline](guidelines/errors.md) holds for new crates. The crates that use `exn` are a list that only shrinks.
 - `komrade-console` and `komrade-tmux-layout` are removed, with `--console`, the `embed-console` feature, the two error variants of layouts and `examples/layout-*`.
 
@@ -181,7 +181,7 @@ Delivers:
 - Every hyphenated crate that the target keeps is renamed with underscores, with its directory: `komrade_kernel`, `komrade_session`, `komrade_machine`, `komrade_git`, `komrade_github`, `komrade_pty`, `komrade_tmux`, `komrade_dirs`, `komrade_logging`, `kibernetika_apimachinery`, `kibernetika_controller_runtime`, and the packages `komrade_dev` and `komrade_menubar`.
   One string then names a crate in `Cargo.toml`, in its directory and in code, so one search finds all three.
 - The binaries keep the names they are installed under.
-- Each renamed crate gets a row in [the crate layout](architecture/crates.md#crates), so the `dependencies` and `sans-io` checks hold it, and every row names it by its new name.
+- Each renamed crate gets a row in [the crate layout](architecture/crates.md#the-groups), so the `dependencies` and `sans-io` checks hold it, and every row names it by its new name.
 - `crate-names` lets `kibernetika_` pass as a second prefix.
 - `komrade_session` and `komrade_machine` are renamed and nothing else: their redesign is [step A4b](#a4b-sessions-the-core).
 - The crates that leave are not renamed: they stay on the list of `crate-names` until their step removes them, and nothing else is on it.

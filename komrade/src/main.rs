@@ -1,3 +1,12 @@
+//! The `komrade` binary: the CLI, and `komrade daemon`, which builds the real parts and hands them to `komrade_daemon`.
+//!
+//! A command calls the client of a feature, and decides nothing of it.
+//! `whoami`, `radio` and `journal` ask as the session that they run in: see `cmd/asking.rs`. The others ask as the user
+//! of the machine, also when an agent runs them.
+//!
+//! No script, no test and no agent runs `komrade agent` or `komrade hook`: the first becomes a real agent, and the
+//! second reports for the session that its environment names, which nothing proves.
+
 mod cmd;
 mod fmt;
 mod log;

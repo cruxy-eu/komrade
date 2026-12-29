@@ -1,7 +1,8 @@
 //! The worktrees of this machine, through `komrade_git`: [`GitCheckouts`] fills the contract `Checkouts` of
 //! `komrade_workspaces`.
 //!
-//! - **It works in the clones of the user**, as the user's own git does, and fetches nothing into them.
+//! - **It works in the clones of the user**, as the user's own git does. It fetches nothing into them but the one
+//!   branch that a workspace is started on, when the clone never had it.
 //! - **It makes a clone that is not there**, with the user's own keys, and never asks for anything.
 //! - **It loses no work unasked**: a worktree with files that are not committed, or commits on no remote, is only
 //!   removed when it is told to lose them. A whole clone goes only when that is asked for by itself, and what is lost

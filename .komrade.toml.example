@@ -42,18 +42,6 @@ default_type = "feat"
 on_conflict = "error"
 
 
-# Tmux Configuration
-#
-# Controls tmux session setup when creating new worktrees.
-#
-[tmux]
-
-# Commands to run in the tmux session after creation.
-# Each command runs in sequence in the main pane.
-#
-on_create = ["nvim ."]
-
-
 # Worktree Configuration
 #
 # Controls where git worktrees are created on disk.

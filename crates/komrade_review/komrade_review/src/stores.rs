@@ -14,7 +14,7 @@ use crate::vocabulary::ForgeHost;
 
 /// The stores that review needs, as one type: one store for each kind of root that review keeps.
 ///
-/// Whatever keeps the workspace of a daemon implements this once, and names the store of each kind.
+/// Whatever keeps the archive of a daemon implements this once, and names the store of each kind.
 /// Review reaches its stores through it, and names none.
 pub trait ReviewStores: Send + Sync {
     /// What keeps what each forge last said.

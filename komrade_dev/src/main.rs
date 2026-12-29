@@ -1,3 +1,9 @@
+//! `komrade-dev`: the daemon over seeded parts in memory, for working on komrade without a worktree, a forge or tmux.
+//!
+//! It touches nothing that komrade keeps, and forgets everything when it stops. A command reaches it with
+//! `KOMRADE_SOCKET`, because its socket is its own, `komrade-dev.sock`.
+//! Its HTTP address is by default the one of the real daemon, so next to one that runs it needs `--listen`.
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -53,7 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let control = control().await?;
 
-    // A separate socket from the real daemon's, so both can run side by side.
+    // A separate socket from the real daemon's. Next to one that runs, `--listen` is needed too.
     let socket = match args.socket {
         Some(socket) => socket,
         None => KomradeDirs::from_env()?.socket("komrade-dev"),

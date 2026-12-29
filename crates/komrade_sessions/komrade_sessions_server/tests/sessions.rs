@@ -59,7 +59,7 @@ fn session_of(id: SessionId) -> OpenTerminal {
     }
 }
 
-/// Sessions in a list, which a test changes behind the back of the server, as the CLI does.
+/// Sessions in a list, which a test changes behind the back of the server, as a hand on tmux does.
 #[derive(Clone, Default)]
 struct Told {
     list: Arc<Mutex<SessionList>>,

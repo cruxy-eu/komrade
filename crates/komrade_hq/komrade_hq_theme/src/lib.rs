@@ -1,7 +1,8 @@
 //! The look that every view of komrade HQ shares.
 //!
-//! A feature of the app draws its own view, and every view is in the look of the mockup
-//! `docs/specs/pr-review-v2.html`. This crate holds that look, so that no feature names another to share it.
+//! A feature of the app draws its own view, in the look of `docs/specs/hq-main-screen.html`, and inside Changes in that
+//! of `docs/specs/pr-review-v2.html`, from which the values of the tokens are. This crate holds that look, so that no
+//! feature names another to share it.
 //!
 //! | Module | Holds |
 //! |---|---|

@@ -414,7 +414,7 @@ ul.plain li b{color:var(--text);font-weight:500}
     <h3>What <code>cargo xtask</code> holds, after gaslightmq</h3>
     <table>
       <tr><th>Check</th><th>Fails when</th><th></th></tr>
-      <tr><td><code>sans-io</code></td><td>A crate that <code>crates.md</code> does not mark as doing IO is async, or names a runtime, a socket, a file, a process, a thread, the clock, the environment or randomness. Every crate is read. The crates that predate the rule are a list that only shrinks.</td><td><span class="tag old">exists, widened</span></td></tr>
+      <tr><td><code>sans-io</code></td><td>A crate whose row does not mark it as doing IO is async, or names a runtime, a socket, a file, a process, a thread, the clock, the environment or randomness. Every crate is read. The crates that predate the rule are a list that only shrinks.</td><td><span class="tag old">exists, widened</span></td></tr>
       <tr><td><code>dependencies</code> · <code>crate-names</code> · <code>workspace-rules</code> · <code>ci-parity</code></td><td>As today.</td><td><span class="tag old">exists</span></td></tr>
       <tr><td><code>test-support</code></td><td>A crate that ships builds with a <code>_conformance</code> crate, or such a crate does not declare itself.</td><td><span class="tag new">new</span></td></tr>
       <tr><td><code>wrapped-errors</code> · <code>error-fields</code> · <code>error-messages</code> · <code>error-conversions</code></td><td>An error wraps another one as its source, has a field without a name, leaves its <code>reason</code> out of its message, or is made from a library's error by a <code>From</code>. These replace <code>exn</code>.</td><td><span class="tag new">new</span></td></tr>

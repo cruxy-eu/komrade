@@ -144,11 +144,6 @@ components = ["api", "ui", "core", "operator", "console"]
 # Default branch type when none specified
 default_type = "feat"
 
-[tmux]
-# Commands to run when a new tmux window is created
-# {worktree_path} is replaced with the actual path
-on_create = ["nvim ."]
-
 [worktree]
 # Default directory for new worktrees (relative to config file location)
 default_target = ".."

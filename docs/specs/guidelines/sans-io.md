@@ -2,7 +2,7 @@
 
 What komrade decides lives in code that does no IO.
 This document says how such code is written, and how the code around it is.
-Which crates are sans-IO is in [the crate layout](../architecture/crates.md#crates), and what a machine checks of it is under [the check](#the-check).
+Which crates are sans-IO is in [the crate layout](../architecture/crates.md#the-groups), and what a machine checks of it is under [the check](#the-check).
 
 ## The rules
 
@@ -192,7 +192,7 @@ Whoever depends on the crate gets it sans-IO, and its tests build with the featu
 | Names `Future` | Except as the return type of a method of a trait. |
 | Names a package that is async or does IO | `tokio`, `axum`, `reqwest`, `gix`, `iroh`, `gpui`, `turso`, `getrandom` and the rest of its list. |
 | Names the standard library's sockets, files, clock, process, threads, environment or randomness | `std::fs`, `std::net`, `SystemTime::now`, `std::env` and the like. |
-| Depends on a crate that does IO | By its row in [the crate layout](../architecture/crates.md#crates). |
+| Depends on a crate that does IO | By its row in [the crate layout](../architecture/crates.md#the-groups). |
 | Lets a feature that does IO be on by default | |
 
 A crate is sans-IO unless its row says "This crate does IO".
@@ -209,4 +209,4 @@ What it cannot see needs a reviewer:
 ## Where the rules come from
 
 They are the rules of gaslightmq, whose pipeline and broker are state machines of this kind.
-Review was komrade's first such core: [review is a state machine](../architecture/crates.md#review-is-a-state-machine) shows one whole.
+Review was komrade's first such core: [review is a state machine](../architecture/crates/review.md#review-is-a-state-machine) shows one whole.
