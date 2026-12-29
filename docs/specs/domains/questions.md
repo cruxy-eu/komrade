@@ -68,6 +68,7 @@ These are all the steps:
   The order of its reports is the one of [the hooks](../architecture/agents.md), so one that comes late counts for the moment at which it was said.
   A helper went on once its turn is over: another tool of it that is through proves nothing.
   Nor does what its agent does: after `Esc` or `/clear` a helper in the background may ask still, so its question stays.
+  The hook that says that its turn is over may start late, so one within two seconds after a question proves nothing either.
 - **No answer is no decision.**
   After `Esc`, or once the time that an agent CLI gives a dialog is over, its agent went on without me, and that is what the list says.
 - One that is over never comes back.
