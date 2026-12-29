@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "A macOS menu bar item showing whether the komrade daemon is active"
+description = "A macOS menu bar item showing whether the komrade daemon is active, and how much agents ask me"
 
 [[bin]]
 name = "komrade-menubar"
@@ -17,6 +17,7 @@ komrade_control_client.workspace = true
 komrade_control_api.workspace = true
 komrade_dirs.workspace = true
 komrade_fleet_client.workspace = true
+komrade_questions_client.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 clap.workspace = true
 thiserror.workspace = true
@@ -35,6 +36,7 @@ objc2-app-kit = { workspace = true, features = [
     "objc2-core-foundation",
     "NSApplication",
     "NSButton",
+    "NSCell",
     "NSControl",
     "NSEvent",
     "NSImage",
@@ -54,5 +56,7 @@ komrade_control_server.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_fleet_server.workspace = true
 komrade_kernel.workspace = true
+komrade_questions.workspace = true
+komrade_questions_server.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

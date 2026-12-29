@@ -276,7 +276,7 @@ For Claude Code, the hook events set it so:
 | `SessionStart`, cleared | idle | It has no turn yet. One after its context was compacted changes nothing: the turn goes on. |
 | `UserPromptSubmit` | working | A turn began. |
 | `PreToolUse` of `AskUserQuestion` | blocked, on a question | It waits for my answer in its terminal. |
-| `PermissionRequest` | blocked, on a permission | It cannot go on until a permission is granted. |
+| `PermissionRequest` | blocked, on a permission | It cannot go on until a permission is granted. One after a permission whose prompt waited is a new one, with a time of its own, though nothing said that the first was granted. |
 | `Notification`, a permission prompt | blocked, on a permission, when nothing is blocked | For a prompt with no `PermissionRequest`, as that of a sandboxed command for the network. After any other it comes too, once the prompt waited some six seconds, and does not say which subagent asks. It changes no status then, and [the journal](../domains/journal.md#kinds) has the permission from then on. |
 | `Notification`, a dialog of an MCP server | blocked, on a question, when nothing is blocked, or when the agent itself asked for a permission whose prompt is not known to wait | It waits for what I fill in. It opens while the tool runs, so that permission was granted. After one of a subagent it changes nothing: it may be the subagent's, and nothing that the agent does would end it. |
 | `PostToolBatch` | working | Every tool that ran next to another is through: a permission was granted or denied, or a question answered. |

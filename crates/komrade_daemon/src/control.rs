@@ -97,7 +97,7 @@ pub(crate) struct Mounted {
     mail: OnceLock<WalkieTalkieServer<AddressesHere>>,
     /// What happened, in which every event that is kept has an entry.
     journal: OnceLock<JournalServer>,
-    questions: OnceLock<QuestionsServer>,
+    pub(crate) questions: OnceLock<QuestionsServer>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.

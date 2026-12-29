@@ -69,6 +69,7 @@ impl Askers for Said {
 
 struct Served {
     said: Said,
+    questions: QuestionsServer,
     events: QuestionsEvents,
     socket: PathBuf,
     _server: ControlServer,
@@ -77,20 +78,25 @@ struct Served {
 
 impl Served {
     fn start() -> Self {
-        let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
-        let config = QuestionsConfig {
+        Self::with(QuestionsConfig {
+            look_while_open: Duration::from_millis(20),
             look_every: Duration::from_millis(20),
             ..QuestionsConfig::default()
-        };
+        })
+    }
+
+    fn with(config: QuestionsConfig) -> Self {
+        let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
         let (questions, events) = QuestionsServer::start(said.clone(), config, RUN);
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.prove_with(TwoSessions);
-        plane.mount(questions).expect("mounted");
+        plane.mount(questions.clone()).expect("mounted");
         let listener = UnixListener::bind(&socket).expect("bound");
         Self {
             said,
+            questions,
             events,
             socket,
             _server: ControlServer::start(plane, listener),
@@ -302,6 +308,37 @@ async fn whoever_asks_once_is_told_who_stands_still_now() {
 
     served.said.0.lock().unwrap().1.clear();
     assert_eq!(served.me().list().await.unwrap().in_terminals, []);
+}
+
+#[tokio::test]
+async fn a_follower_is_told_who_stands_still_once_the_host_says_that_the_agents_changed() {
+    let served = Served::with(QuestionsConfig {
+        look_every: Duration::from_secs(3_600),
+        ..QuestionsConfig::default()
+    });
+    let mut stream = served.me().follow().await.unwrap();
+    let limit = Duration::from_secs(10);
+    let first = tokio::time::timeout(limit, stream.next()).await;
+    let StreamMessage::Snapshot(first) = first.unwrap().unwrap() else {
+        panic!("a stream begins with the whole list");
+    };
+    assert_eq!(first.state.in_terminals, []);
+
+    served.said.0.lock().unwrap().1 = vec![waits_for_a_permission()];
+    served.questions.agents_changed();
+
+    let told = async {
+        loop {
+            if let StreamMessage::Change(change) = stream.next().await.unwrap()
+                && let QuestionsChange::InTerminalsChanged { in_terminals, .. } = change.change
+                && !in_terminals.is_empty()
+            {
+                return in_terminals;
+            }
+        }
+    };
+    let told = tokio::time::timeout(limit, told).await.unwrap();
+    assert_eq!(told[0].asker.session, "b2c3d4e5".into());
 }
 
 /// Nobody can say what the agents do.

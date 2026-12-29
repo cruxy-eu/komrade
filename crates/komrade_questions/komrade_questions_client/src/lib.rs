@@ -13,7 +13,7 @@ pub use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogError, DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened,
     Over, Part, PartGiven, Pick, Question, QuestionText, Questions, QuestionsChange, Sent, Speaker,
-    StandsStillOn, Terminals, Timestamp, WaitForAnswer, WaitForAnswerError, Waited,
+    StandsStillOn, Terminals, Timestamp, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
     question_of_dialog,
 };
 

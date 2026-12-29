@@ -161,7 +161,7 @@ enum Commands {
         #[command(flatten)]
         args: local_daemon::SocketArgs,
     },
-    /// The macOS menu bar item showing whether the daemon is active
+    /// The macOS menu bar item showing whether the daemon is active, and how many agents wait for me
     Menubar {
         #[command(subcommand)]
         command: MenubarCommands,

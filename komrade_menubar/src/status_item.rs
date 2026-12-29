@@ -4,16 +4,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use komrade_questions_client::{Terminals, Waiting};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSEventMask, NSImage, NSMenu, NSMenuItem,
-    NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSApplication, NSApplicationActivationPolicy, NSCellImagePosition, NSEventMask, NSImage,
+    NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSString};
 
-use crate::daemon::{Command, DaemonProbe, DaemonStatus};
+use komrade_menubar::daemon::{Command, DaemonProbe, DaemonStatus};
+use komrade_menubar::waiting;
 
 /// The command picked from the menu and not yet sent to the daemon.
 type Picked = Rc<Cell<Option<Command>>>;
@@ -70,13 +72,16 @@ impl MenuTarget {
     }
 }
 
-/// The menu bar item: an icon for the daemon's state, and a menu naming the
-/// state, offering to start or stop the daemon's polling, and to quit.
+/// The menu bar item: an icon for the daemon's state with the number of what
+/// waits for me, and a menu naming both, offering to start or stop the daemon's
+/// polling, and to quit.
 pub struct StatusItem {
     app: Retained<NSApplication>,
     item: Retained<NSStatusItem>,
     /// The menu's first line, naming the state.
     state_line: Retained<NSMenuItem>,
+    /// The line below it, naming what waits for me. Hidden when nothing does.
+    waiting_line: Retained<NSMenuItem>,
     /// The menu's items for the commands; shown when the daemon offers them.
     commands: Vec<(Command, Retained<NSMenuItem>)>,
     picked: Picked,
@@ -96,6 +101,8 @@ impl StatusItem {
         app.finishLaunching();
 
         let state_line = NSMenuItem::new(mtm);
+        let waiting_line = NSMenuItem::new(mtm);
+        waiting_line.setHidden(true);
         // SAFETY: `terminate:` is an action of `NSApplication`, which the
         // item reaches through the responder chain as it has no target.
         let quit = unsafe {
@@ -129,6 +136,7 @@ impl StatusItem {
 
         let menu = NSMenu::new(mtm);
         menu.addItem(&state_line);
+        menu.addItem(&waiting_line);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         for (_, item) in &commands {
             menu.addItem(item);
@@ -142,6 +150,7 @@ impl StatusItem {
             app,
             item,
             state_line,
+            waiting_line,
             commands,
             picked,
             _target: target,
@@ -150,11 +159,15 @@ impl StatusItem {
     }
 
     /// Show `status` as the icon, its tooltip and the menu's first line,
-    /// and offer the commands that would change it.
-    fn show(&self, status: DaemonStatus) {
+    /// and offer the commands that would change it. Show `waiting` as the number
+    /// next to the icon and the line below that one.
+    fn show(&self, status: DaemonStatus, waiting: Waiting, terminals: Terminals) {
         let state = status.state;
         let description = NSString::from_str(&status.description());
         self.state_line.setTitle(&description);
+        let waits = waiting::description(waiting, terminals);
+        self.waiting_line.setTitle(&NSString::from_str(&waits));
+        self.waiting_line.setHidden(waits.is_empty());
         for (command, item) in &self.commands {
             item.setHidden(!status.offers(*command));
         }
@@ -171,12 +184,14 @@ impl StatusItem {
                 // A template image follows the menu bar's light or dark look.
                 image.setTemplate(true);
                 button.setImage(Some(&image));
-                button.setTitle(&NSString::new());
+                button.setTitle(&NSString::from_str(&waiting::number(waiting)));
+                button.setImagePosition(NSCellImagePosition::ImageLeading);
             }
             // A system without the symbol names the state in words.
             None => {
                 button.setImage(None);
-                button.setTitle(&description);
+                let title = format!("{description} {}", waiting::number(waiting));
+                button.setTitle(&NSString::from_str(title.trim_end()));
             }
         }
     }
@@ -192,10 +207,18 @@ impl StatusItem {
                     Some(command) => probe.send(command),
                     None => probe.status(),
                 };
-                if shown != Some(status) {
-                    println!("{}", status.description());
-                    self.show(status);
-                    shown = Some(status);
+                let waits = match &*probe.questions() {
+                    Some(list) => (list.waiting(), list.terminals),
+                    // The state of the daemon says why.
+                    None => (Waiting::default(), Terminals::Known),
+                };
+                let now = (status, waits);
+                if shown != Some(now) {
+                    if shown.map(|(status, _)| status) != Some(status) {
+                        println!("{}", status.description());
+                    }
+                    self.show(status, waits.0, waits.1);
+                    shown = Some(now);
                 }
                 self.handle_events(Self::LOOK_INTERVAL);
             });

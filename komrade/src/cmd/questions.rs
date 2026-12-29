@@ -507,6 +507,7 @@ mod tests {
     /// A daemon with nothing but one question.
     fn daemon_at(socket: &Path) -> Daemon {
         let config = core::QuestionsConfig {
+            look_while_open: Duration::from_millis(20),
             look_every: Duration::from_millis(20),
             ..core::QuestionsConfig::default()
         };

@@ -8,6 +8,7 @@ use backon::{ConstantBuilder, Retryable};
 use komrade_control_api::StreamMessage;
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_fleet_client::{Activity, FleetClient, Health, PollingChange};
+use komrade_questions_client::{OpenQuestions, QuestionsClient};
 use tokio::sync::watch;
 
 /// What the menu bar item shows about the daemon.
@@ -139,20 +140,22 @@ pub enum ProbeError {
     Client { reason: String },
 }
 
-/// Follows the health of the daemon on a Unix socket, and tells it what the
-/// menu was asked to.
+/// Follows the health of the daemon on a Unix socket and what agents ask me, and
+/// tells the daemon what the menu was asked to.
 ///
-/// Following it does not count as activity, so the probe never keeps the
+/// Following them does not count as activity, so the probe never keeps the
 /// daemon awake. A thread of its own follows it, so what the daemon said last
 /// is there at once, and a daemon that stops is seen as its stream ends.
 pub struct DaemonProbe {
     fleet: FleetClient,
     /// `None` until it is known whether a daemon answers.
     said: watch::Receiver<Option<DaemonStatus>>,
+    /// `None` while no daemon says it.
+    questions: watch::Receiver<Option<OpenQuestions>>,
     runtime: tokio::runtime::Runtime,
 }
 
-/// Why the stream of the health is not followed any more, or never was.
+/// Why a stream is not followed any more, or never was.
 struct NotFollowed;
 
 impl DaemonProbe {
@@ -190,6 +193,7 @@ impl DaemonProbe {
         let control = ControlClient::new(configuration).map_err(|error| ProbeError::Client {
             reason: error.to_string(),
         })?;
+        let questions = Self::follow_questions(&runtime, QuestionsClient::new(control.clone()));
         let fleet = FleetClient::new(control);
         let (say, said) = watch::channel(None);
         let followed = fleet.clone();
@@ -204,8 +208,53 @@ impl DaemonProbe {
         Ok(Self {
             fleet,
             said,
+            questions,
             runtime,
         })
+    }
+
+    fn follow_questions(
+        runtime: &tokio::runtime::Runtime,
+        client: QuestionsClient,
+    ) -> watch::Receiver<Option<OpenQuestions>> {
+        let (say, questions) = watch::channel(None);
+        runtime.spawn(async move {
+            let _: Result<Infallible, NotFollowed> = (|| Self::hear_questions(&client, &say))
+                .retry(Self::LOOK_AGAIN)
+                .notify(|_, _| {
+                    say.send_replace(None);
+                })
+                .await;
+        });
+        questions
+    }
+
+    /// Says the list each time that something of it changed, until its stream ends.
+    async fn hear_questions(
+        client: &QuestionsClient,
+        say: &watch::Sender<Option<OpenQuestions>>,
+    ) -> Result<Infallible, NotFollowed> {
+        let mut stream = client.follow().await.map_err(|_| NotFollowed)?;
+        let first = tokio::time::timeout(Self::TIMEOUT, stream.next()).await;
+        let mut message = first.map_err(|_| NotFollowed)?;
+        loop {
+            match message.map_err(|_| NotFollowed)? {
+                StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
+                    say.send_replace(Some(snapshot.state));
+                }
+                StreamMessage::Change(change) => say.send_modify(|list| {
+                    if let Some(list) = list {
+                        list.apply(change.change);
+                    }
+                }),
+            }
+            message = stream.next().await;
+        }
+    }
+
+    /// What agents ask me now, and `None` when no daemon says it.
+    pub fn questions(&self) -> watch::Ref<'_, Option<OpenQuestions>> {
+        self.questions.borrow()
     }
 
     /// Says each health of the daemon, until its stream ends.
@@ -271,6 +320,11 @@ mod tests {
     };
     use komrade_fleet_server::{FleetContext, FleetServer};
     use komrade_kernel::MachineName;
+    use komrade_questions::{
+        Asker, Askers, AskersError, InTerminal, QuestionsConfig, SeenInTerminals, StandsStillOn,
+        StillAsks,
+    };
+    use komrade_questions_server::QuestionsServer;
 
     use super::*;
 
@@ -317,6 +371,29 @@ mod tests {
         }
     }
 
+    /// Sessions of which one waits for a permission.
+    struct OneWaits;
+
+    impl Askers for OneWaits {
+        async fn still_asks(&self, _: &Asker) -> StillAsks {
+            StillAsks::NotKnown
+        }
+
+        async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
+            let waits = InTerminal {
+                session: "a1b2c3d4".into(),
+                address: None,
+                helper: None,
+                on: StandsStillOn::Permission,
+                since: std::time::SystemTime::UNIX_EPOCH.into(),
+            };
+            Ok(SeenInTerminals {
+                all: vec![waits],
+                ..SeenInTerminals::default()
+            })
+        }
+    }
+
     /// A daemon on a runtime of its own, as the probe blocks the thread it is
     /// asked on. It stops when this is dropped.
     struct Running {
@@ -336,7 +413,13 @@ mod tests {
         let health = fleet.health.clone();
         let workspaces = MemoryProjectWorkspaces::default();
         let (fleet, _events) = FleetServer::start(fleet, workspaces, RunId::from_random_bits(7));
+        let (questions, _events) = QuestionsServer::start(
+            OneWaits,
+            QuestionsConfig::default(),
+            RunId::from_random_bits(7),
+        );
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.mount(questions).unwrap();
         plane.mount_subject(fleet.health()).unwrap();
         plane.mount(fleet).unwrap();
         let listener = tokio::net::UnixListener::bind(socket).unwrap();
@@ -388,6 +471,29 @@ mod tests {
         daemon.runtime.block_on(daemon.health.change_polling(stop));
 
         once(&mut probe, status(DaemonState::Idle, true));
+    }
+
+    #[test]
+    fn who_waits_for_me_is_known_until_the_daemon_is_gone() {
+        let waits =
+            |probe: &DaemonProbe| probe.questions().as_ref().map(|it| it.in_terminals.len());
+        let until = |expected, probe: &DaemonProbe| {
+            let started = Instant::now();
+            while waits(probe) != expected {
+                let waited = started.elapsed();
+                assert!(waited < Duration::from_secs(60), "{:?}", waits(probe));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let daemon = daemon(&socket);
+        let probe = DaemonProbe::new(socket).unwrap();
+        until(Some(1), &probe);
+
+        drop(daemon);
+
+        until(None, &probe);
     }
 
     #[test]

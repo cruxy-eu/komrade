@@ -108,11 +108,21 @@ The dialog of a helper may be on no screen: it can be answered from the list, an
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
-It looks while a question is open or somebody follows, and whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
+It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
+For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question is open or while it is not known of every agent whether it stands still.
+It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**
 The list says whether it is known of every agent if it stands still.
 When a session cannot be read, or no look was through in time, there may be more than it names.
+
+## How I notice
+
+- **The menu bar item has a number next to its icon**, on macOS: how many agents wait for me.
+  It counts what is on the list, with who asks in a terminal, and leaves out what I answered, for as long as its agent can take the answer.
+  A line of its menu says of what they are: "2 questions, 1 permission".
+  At none there is no number and no line, and neither is there while no daemon answers.
+  While it is not known of every agent whether it waits, the line says so.
 
 ## What the feature serves
 

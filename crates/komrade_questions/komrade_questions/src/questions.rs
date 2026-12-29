@@ -74,7 +74,11 @@ pub struct QuestionsConfig {
     /// How long whoever asked may say nothing, until an answer from here would reach nobody. They ask for it several times
     /// in it.
     pub silent_for: Duration,
-    /// How often it is looked what those who ask do.
+    /// How often it is looked what those who ask do, while a question is open, or while it is not known of every agent
+    /// whether it stands still.
+    pub look_while_open: Duration,
+    /// How often it is looked who stands still, while somebody follows the list and no question is open. What an agent
+    /// reports has it looked at [once](Input::AgentsChanged), so this is for what none does, as one that crashed.
     pub look_every: Duration,
     /// How long an agent stands still before it is said that it does: its question may be about to come.
     pub stands_still_for: Duration,
@@ -90,7 +94,8 @@ impl Default for QuestionsConfig {
     fn default() -> Self {
         Self {
             silent_for: Duration::from_secs(45),
-            look_every: Duration::from_secs(2),
+            look_while_open: Duration::from_secs(2),
+            look_every: Duration::from_secs(30),
             stands_still_for: Duration::from_secs(3),
             told_for: TimeDelta::minutes(10),
             over_known: 1_000,
@@ -187,6 +192,8 @@ pub enum Input {
         in_terminals: Option<SeenInTerminals>,
     },
     Watched(Watched),
+    /// An agent began to wait for me, or waits no more.
+    AgentsChanged,
     /// What [`Output::WakeIn`] asked for.
     TimePassed,
 }
@@ -290,7 +297,10 @@ pub struct Questions {
     shown: StandStill,
     terminals: Terminals,
     watched: Watched,
-    wakes: Wakes,
+    /// When it was looked at all last, by [`Now::awake`].
+    looked: Duration,
+    /// When the next [`Input::TimePassed`] comes, by [`Now::awake`].
+    wakes_at: Option<Duration>,
 }
 
 /// Somebody who stands still.
@@ -333,12 +343,6 @@ struct OverOnes {
     order: VecDeque<QuestionId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wakes {
-    Later,
-    Not,
-}
-
 impl Questions {
     pub fn new(config: QuestionsConfig) -> Self {
         Self {
@@ -353,7 +357,8 @@ impl Questions {
             },
             terminals: Terminals::NotKnown,
             watched: Watched::ByNobody,
-            wakes: Wakes::Not,
+            looked: Duration::ZERO,
+            wakes_at: None,
         }
     }
 
@@ -389,7 +394,7 @@ impl Questions {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
             }
-            Input::NotTaken { id, asker } => self.not_taken(id, asker, &mut out),
+            Input::NotTaken { id, asker } => self.not_taken(id, asker, now, &mut out),
             Input::Wait { session, id } => {
                 let waited = self.wait(&session, &id, now, &mut out);
                 out.push(Output::Reply(Replied::Waited(waited)));
@@ -418,27 +423,69 @@ impl Questions {
             Input::Watched(watched) => {
                 self.watched = watched;
                 if watched == Watched::BySomebody {
-                    out.push(Output::Look(self.to_look_at()));
+                    self.look(now, &mut out);
+                }
+            }
+            Input::AgentsChanged => {
+                if self.is_at_work() {
+                    self.look(now, &mut out);
                 }
             }
             Input::TimePassed => {
-                self.wakes = Wakes::Not;
+                self.wakes_at = self.wakes_at.filter(|it| *it > now.awake);
                 self.pass(now, &mut out);
             }
         }
         self.show_in_terminals(now, &mut out);
-        if self.is_at_work() && self.wakes == Wakes::Not {
-            self.wakes = Wakes::Later;
-            out.push(Output::WakeIn(self.config.look_every));
+        // One that comes later all the same finds nothing to do.
+        if let Some(next) = self.next_moment(now)
+            && self.wakes_at.is_none_or(|it| next < it)
+        {
+            self.wakes_at = Some(next);
+            out.push(Output::WakeIn(next.saturating_sub(now.awake)));
         }
         out
+    }
+
+    /// When something is to be done though nothing happens: a look, a hook that was silent for too long, or an agent that
+    /// stood still for long enough to be named.
+    fn next_moment(&self, now: Now) -> Option<Duration> {
+        if !self.is_at_work() {
+            return None;
+        }
+        let here = self.held.iter();
+        let here = here.filter(|it| it.open.answered == AnsweredWhere::Here);
+        let silent = here.filter_map(|it| it.heard.checked_add(self.config.silent_for));
+        let named = self.in_terminals.iter().filter_map(|it| {
+            let left = self
+                .config
+                .stands_still_for
+                .checked_sub(it.stands_for(now))?;
+            (!left.is_zero()).then(|| now.awake.saturating_add(left))
+        });
+        silent.chain(named).chain([self.next_look()]).min()
+    }
+
+    fn next_look(&self) -> Duration {
+        let is_open = !self.held.is_empty() || !self.not_taken.is_empty();
+        let pause = match self.terminals {
+            Terminals::Known if !is_open => self.config.look_every,
+            Terminals::Known | Terminals::NotKnown => self.config.look_while_open,
+        };
+        self.looked.saturating_add(pause)
+    }
+
+    /// Looks what each of those who ask does, and who stands still.
+    fn look(&mut self, now: Now, out: &mut Vec<Output>) {
+        self.looked = now.awake;
+        out.push(Output::Look(self.to_look_at()));
     }
 
     fn is_at_work(&self) -> bool {
         !self.held.is_empty() || !self.not_taken.is_empty() || self.watched == Watched::BySomebody
     }
 
-    fn not_taken(&mut self, id: QuestionId, asker: Asker, out: &mut Vec<Output>) {
+    fn not_taken(&mut self, id: QuestionId, asker: Asker, now: Now, out: &mut Vec<Output>) {
         self.not_taken.retain(|(it, _)| *it != id);
         let is_of_it = |it: &(QuestionId, Asker)| it.1.session == asker.session;
         if self.not_taken.iter().filter(|it| is_of_it(it)).count() >= self.config.open_in_a_session
@@ -447,7 +494,7 @@ impl Questions {
             self.not_taken.remove(first);
         }
         self.not_taken.push((id, asker));
-        out.push(Output::Look(self.to_look_at()));
+        self.look(now, out);
     }
 
     /// Takes who stands still, and keeps those of whom that is not known.
@@ -508,7 +555,7 @@ impl Questions {
             .open()
             .filter(|it| it.question.asker.session == asker.session);
         if of_it.count() >= most {
-            self.not_taken(id, asker, out);
+            self.not_taken(id, asker, now, out);
             return Err(AskError::TooMany { most });
         }
         let question = Question {
@@ -679,7 +726,9 @@ impl Questions {
                 held.open_in_its_terminal(out);
             }
         }
-        out.push(Output::Look(self.to_look_at()));
+        if self.is_at_work() && self.next_look() <= now.awake {
+            self.look(now, out);
+        }
     }
 
     fn end(&mut self, id: &QuestionId, how: How, now: Now, out: &mut Vec<Output>) {
@@ -1397,6 +1446,83 @@ mod tests {
         assert_eq!(wakes(&questions.handle(Input::TimePassed, at(4))), 1);
         questions.handle(watched(Watched::ByNobody), at(5));
         assert_eq!(wakes(&questions.handle(Input::TimePassed, at(6))), 0);
+    }
+
+    /// After how many seconds it wants to be told that time passed.
+    fn wakes_in(out: &[Output]) -> Option<u64> {
+        out.iter().find_map(|it| match it {
+            Output::WakeIn(pause) => Some(pause.as_secs()),
+            _ => None,
+        })
+    }
+
+    fn looks(out: &[Output]) -> bool {
+        out.iter().any(|it| matches!(it, Output::Look(_)))
+    }
+
+    #[test]
+    fn an_agent_that_begins_to_wait_is_looked_at_at_once_and_named_after_three_seconds() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(sees(&[]), at(0));
+        let out = questions.handle(Input::Watched(Watched::BySomebody), at(0));
+        assert_eq!((looks(&out), wakes_in(&out)), (true, Some(30)));
+        let permission = stands(None, StandsStillOn::Permission, at(10).at);
+
+        assert!(looks(&questions.handle(Input::AgentsChanged, at(10))));
+        let out = questions.handle(sees(std::slice::from_ref(&permission)), at(10));
+        assert_eq!(wakes_in(&out), Some(3));
+        assert_eq!(questions.stand_still().all, []);
+
+        let out = questions.handle(Input::TimePassed, at(13));
+        assert_eq!(questions.stand_still().all, [permission]);
+        assert_eq!((looks(&out), wakes_in(&out)), (false, Some(27)));
+        // The one that was asked for first comes as well.
+        let out = questions.handle(Input::TimePassed, at(30));
+        assert_eq!((looks(&out), wakes_in(&out)), (false, None));
+        let out = questions.handle(Input::TimePassed, at(40));
+        assert_eq!((looks(&out), wakes_in(&out)), (true, Some(30)));
+    }
+
+    #[test]
+    fn a_question_that_opens_is_looked_at_more_often_and_its_hook_is_silent_in_time() {
+        let config = QuestionsConfig {
+            silent_for: Duration::from_secs(45),
+            look_while_open: Duration::from_secs(60),
+            look_every: Duration::from_secs(90),
+            ..QuestionsConfig::default()
+        };
+        let mut questions = Questions::new(config);
+        questions.handle(sees(&[]), at(0));
+        let out = questions.handle(Input::Watched(Watched::BySomebody), at(0));
+        assert_eq!(wakes_in(&out), Some(90));
+
+        let out = questions.handle(ask('a'), at(5));
+        assert_eq!(wakes_in(&out), Some(45));
+
+        let out = questions.handle(Input::TimePassed, at(50));
+        assert_eq!(states(&questions), [(id('a'), IN_ITS_TERMINAL)]);
+        assert_eq!((looks(&out), wakes_in(&out)), (false, Some(10)));
+    }
+
+    #[test]
+    fn while_it_is_not_known_of_every_agent_whether_it_waits_the_next_look_comes_soon() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(Input::Watched(Watched::BySomebody), at(0));
+        questions.handle(NOTHING_SEEN, at(0));
+
+        let out = questions.handle(Input::TimePassed, at(2));
+        assert_eq!((looks(&out), wakes_in(&out)), (true, Some(2)));
+        questions.handle(sees(&[]), at(2));
+
+        let out = questions.handle(Input::TimePassed, at(4));
+        assert_eq!((looks(&out), wakes_in(&out)), (false, Some(28)));
+    }
+
+    #[test]
+    fn what_agents_do_is_not_looked_at_while_nobody_needs_it() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+
+        assert_eq!(questions.handle(Input::AgentsChanged, at(10)), []);
     }
 
     #[test]

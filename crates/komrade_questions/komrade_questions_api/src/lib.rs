@@ -4,6 +4,7 @@
 //! |---|---|
 //! | [`Questions`] | The feature, as the types that travel for it. |
 //! | [`OpenQuestions`], [`QuestionsChange`] | The live state, which is the whole list, and what one part of it is now. I alone may follow it. |
+//! | [`Waiting`] | How much of the list waits for me. It does not travel. |
 //! | [`Ask`], [`WaitForAnswer`], [`DialogOpened`], [`DialogEnded`] | What a session asks for. |
 //! | [`Answer`] | What I ask for. |
 //! | [`Question`], [`Part`], [`PartGiven`] | What is asked, and an answer: numbers, own words or both, for each part. |
@@ -15,6 +16,7 @@ mod dialog;
 mod list;
 mod operation;
 mod question;
+mod waiting;
 
 pub use dialog::question_of_dialog;
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
@@ -26,6 +28,7 @@ pub use question::{
     AnsweredWhere, Asked, Asker, Choice, How, OpenQuestion, Over, Part, PartGiven, Pick, Question,
     QuestionText, Sent,
 };
+pub use waiting::Waiting;
 
 use komrade_control_api::Feature;
 

@@ -1,8 +1,7 @@
 //! `komrade-menubar`: an item in the macOS menu bar showing whether the
-//! komrade daemon is active, idle or not running, with a menu to start and
-//! stop its polling.
+//! komrade daemon is active, idle or not running and how much agents ask me,
+//! with a menu to start and stop the daemon's polling.
 
-mod daemon;
 #[cfg(target_os = "macos")]
 mod status_item;
 
@@ -11,8 +10,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use komrade_dirs::KomradeDirs;
-
-use daemon::DaemonProbe;
+use komrade_menubar::daemon::DaemonProbe;
 
 #[derive(Parser)]
 #[command(name = "komrade-menubar")]

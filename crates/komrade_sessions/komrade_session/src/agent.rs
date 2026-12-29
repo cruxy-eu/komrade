@@ -399,7 +399,10 @@ impl AgentStanding {
             return;
         }
         self.heard = moment.order;
-        if self.own.is_none_or(|own| own.state != state) {
+        // Nothing says that I granted a permission whose prompt waited. The next one that it asks for has a prompt of its
+        // own, which I may not have seen.
+        let is_the_next = asks_for_a_permission(state) && self.asked.is_none();
+        if is_the_next || self.own.is_none_or(|own| own.state != state) {
             let before = self.own_waited_for();
             let order = moment.order;
             self.asked = asks_for_a_permission(state).then_some(Asked { order, before });
@@ -891,6 +894,38 @@ mod tests {
         assert_eq!(rest_of(&alone), [blocked(9)]);
         let of_before = [(5, own(PERMISSION)), (4, PROMPT_WAITS)];
         assert_eq!(rest_of(&of_before), []);
+    }
+
+    #[test]
+    fn the_next_permission_waits_since_its_own_prompt_does_and_the_one_before_until_then() {
+        use AgentState::Working;
+        let waits = |events: &[(u32, AgentEvent)]| {
+            let standing = after(events).unwrap();
+            let waiting = standing.waiting().into_iter();
+            let since = waiting.map(|(_, on, since)| (on, since.timestamp()));
+            since.collect::<Vec<_>>()
+        };
+        let events = [
+            (1, AgentEvent::Started),
+            (2, own(Working)),
+            (3, own(PERMISSION)),
+            (9, PROMPT_WAITS),
+            // I granted the first, and its tool is through.
+            (60, own(PERMISSION)),
+            (66, PROMPT_WAITS),
+            (90, own(Working)),
+        ];
+        let permission = Some(BlockedOn::Permission);
+
+        assert_eq!(waits(&events[..4]), [(permission, 3)]);
+        assert_eq!(waits(&events[..5]), [(permission, 3)]);
+        assert_eq!(waits(&events[..6]), [(permission, 60)]);
+        assert_eq!(waits(&events), []);
+        let told = [
+            (Some(Working), Some(PERMISSION), 3),
+            (Some(PERMISSION), Some(PERMISSION), 60),
+        ];
+        assert_eq!(changes(&events), told);
     }
 
     #[test]
