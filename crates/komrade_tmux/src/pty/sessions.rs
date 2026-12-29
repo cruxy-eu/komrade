@@ -52,21 +52,6 @@ impl TmuxSession {
         format!("{}:", self.id)
     }
 
-    /// The session among `sessions` that belongs to the directory `dir`:
-    /// the one that says so, or else one that says nothing and was started
-    /// in it. Of several, the one last used.
-    pub fn of<'a>(sessions: &'a [Self], dir: &Path) -> Option<&'a Self> {
-        let dir = Self::resolved(dir);
-        let last_used = |belongs: &dyn Fn(&Self) -> bool| {
-            sessions
-                .iter()
-                .filter(|session| belongs(session))
-                .max_by_key(|session| session.activity)
-        };
-        last_used(&|session| session.belongs_to.as_deref() == Some(&dir))
-            .or_else(|| last_used(&|session| session.belongs_to.is_none() && session.path == dir))
-    }
-
     /// `dir` without links in it, so one directory is not taken for two.
     fn resolved(dir: &Path) -> PathBuf {
         dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
@@ -335,80 +320,6 @@ mod tests {
                     ],
                 },
             ]
-        );
-    }
-
-    fn session(name: &str, path: &str, belongs_to: Option<&str>, activity: u64) -> TmuxSession {
-        TmuxSession {
-            name: name.to_string(),
-            path: PathBuf::from(path),
-            belongs_to: belongs_to.map(PathBuf::from),
-            activity,
-            ..TmuxSession::default()
-        }
-    }
-
-    fn name_of(sessions: &[TmuxSession], dir: &str) -> Option<String> {
-        TmuxSession::of(sessions, Path::new(dir)).map(|session| session.name.clone())
-    }
-
-    #[test]
-    fn a_session_belongs_to_the_directory_it_says_whatever_it_is_called() {
-        let sessions = [
-            session("main", "/git/komrade/main", Some("/git/komrade/main"), 1),
-            session("main-2", "/git/herdr/main", Some("/git/herdr/main"), 2),
-        ];
-
-        assert_eq!(
-            name_of(&sessions, "/git/komrade/main").as_deref(),
-            Some("main")
-        );
-        assert_eq!(
-            name_of(&sessions, "/git/herdr/main").as_deref(),
-            Some("main-2")
-        );
-        assert_eq!(name_of(&sessions, "/git/kp/main"), None);
-    }
-
-    #[test]
-    fn a_session_that_says_nothing_belongs_to_where_it_was_started() {
-        let sessions = [
-            session("old", "/git/komrade/main", None, 1),
-            session("newer", "/git/komrade/main", None, 2),
-        ];
-
-        assert_eq!(
-            name_of(&sessions, "/git/komrade/main").as_deref(),
-            Some("newer")
-        );
-    }
-
-    #[test]
-    fn a_session_that_says_where_it_belongs_goes_before_one_started_there() {
-        let sessions = [
-            session("by-hand", "/git/komrade/main", None, 9),
-            session("komrade", "/elsewhere", Some("/git/komrade/main"), 1),
-        ];
-
-        assert_eq!(
-            name_of(&sessions, "/git/komrade/main").as_deref(),
-            Some("komrade")
-        );
-    }
-
-    #[test]
-    fn a_session_started_in_a_directory_for_another_is_not_that_directory_s() {
-        let sessions = [session(
-            "moved",
-            "/git/komrade/main",
-            Some("/git/herdr/main"),
-            1,
-        )];
-
-        assert_eq!(name_of(&sessions, "/git/komrade/main"), None);
-        assert_eq!(
-            name_of(&sessions, "/git/herdr/main").as_deref(),
-            Some("moved")
         );
     }
 }

@@ -9,7 +9,7 @@
 //! gitoxide in the git directory of its clone: it reads no working tree. When a branch moved, it reads the clone of that
 //! one alone, and every clone each other time.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,8 +21,7 @@ use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_machine::Client;
 use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Looked, Timestamp};
 use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
-use komrade_session::{Place, Session};
-use komrade_tmux::TmuxSession;
+use komrade_session::{LiveTerminal, Place, Session, TerminalName};
 use komrade_workspaces::{Contents, FoundWorktree, Tree, TreeSearch};
 use thiserror::Error;
 use tokio::sync::{Mutex, watch};
@@ -53,19 +52,22 @@ pub struct CheckoutReporter {
     watch: Mutex<Watch>,
 }
 
-/// Reads the sessions of this machine and what tmux says of its own, or says why it cannot. It blocks.
-pub(crate) type ReadSessions =
-    Arc<dyn Fn() -> Result<(Vec<Session>, Vec<TmuxSession>), String> + Send + Sync>;
+/// The terminals that are alive, by name.
+pub(crate) type AliveTerminals = BTreeMap<TerminalName, LiveTerminal>;
 
-/// The sessions that `client` reads. Without a tmux server no session did anything.
+/// Reads the sessions of this machine and the terminals that are alive, or says why it cannot. It blocks.
+pub(crate) type ReadSessions =
+    Arc<dyn Fn() -> Result<(Vec<Session>, AliveTerminals), String> + Send + Sync>;
+
+/// The sessions that `client` reads. When the terminals could not be listed, no session did anything.
 ///
 /// What it returns runs on a thread that may block, of the runtime that this is called on.
 pub(crate) fn sessions_of(client: Arc<Client<MachineContext>>) -> ReadSessions {
     Arc::new(move || {
         let read = tokio::runtime::Handle::current().block_on(client.sessions_now());
         let sessions = read.map_err(|error| error.to_string())?;
-        let tmux = client.pty().and_then(|backend| backend.sessions().ok());
-        Ok((sessions.records().to_vec(), tmux.unwrap_or_default()))
+        let alive = sessions.alive().cloned().unwrap_or_default();
+        Ok((sessions.records().to_vec(), alive))
     })
 }
 
@@ -294,9 +296,9 @@ impl CheckoutReporter {
         // What else changed meanwhile wakes the rows by itself, so nothing is taken from it here.
         if let Some((mut on_disk, clones)) = moved {
             let read = tokio::task::spawn_blocking(move || {
-                let rows = sessions().map(|(sessions, tmux)| {
+                let rows = sessions().map(|(sessions, alive)| {
                     on_disk.renew(&clones);
-                    on_disk.stated(as_of, &sessions, &tmux)
+                    on_disk.stated(as_of, &sessions, &alive)
                 });
                 (on_disk, rows)
             });
@@ -320,11 +322,11 @@ impl CheckoutReporter {
             Woken::Asked => |_: &Tree| true,
         };
         let read = tokio::task::spawn_blocking(move || {
-            let rows = sessions().map(|(sessions, tmux)| {
+            let rows = sessions().map(|(sessions, alive)| {
                 let tree = with_real_paths(Tree::clone(&tree));
                 let may_miss = may_miss(&tree);
                 let on_disk = OnDisk::read(tree, heads.as_mut());
-                let rows = on_disk.stated(as_of, &sessions, &tmux);
+                let rows = on_disk.stated(as_of, &sessions, &alive);
                 (rows, on_disk, may_miss)
             });
             (heads, rows)
@@ -526,7 +528,7 @@ impl OnDisk {
         &self,
         as_of: chrono::DateTime<chrono::Utc>,
         sessions: &[Session],
-        tmux: &[TmuxSession],
+        alive: &AliveTerminals,
     ) -> RowsStated {
         let projects = self.tree.projects.iter();
         RowsStated {
@@ -536,19 +538,19 @@ impl OnDisk {
                 TreeSearch::Again | TreeSearch::Done => Looked::Everywhere,
             },
             groups: projects.map(|it| group_of(&it.name)).collect(),
-            rows: self.rows(sessions, tmux),
+            rows: self.rows(sessions, alive),
         }
     }
 
     /// The rows of all of it, with `sessions`.
-    fn rows(&self, sessions: &[Session], tmux: &[TmuxSession]) -> Vec<StatedRow> {
+    fn rows(&self, sessions: &[Session], alive: &AliveTerminals) -> Vec<StatedRow> {
         let sessions: Vec<LivingSession> = sessions.iter().filter_map(living).collect();
         let known = Known {
             checkouts: &self.checkouts,
             sessions: &sessions,
             heads: &self.heads,
             repositories: &self.repositories,
-            tmux,
+            alive,
         };
         with_workspaces(outside_rows(&self.tree, &known), &known, &self.tree)
     }
@@ -690,9 +692,23 @@ pub(crate) fn row_id(path: &Path) -> RowId {
     RowId::new(&format!("worktree:{}", path.display()))
 }
 
-/// When something last happened in the tmux session `session`, when tmux says.
-pub(crate) fn active_at(session: &TmuxSession) -> Option<Timestamp> {
-    let seconds = i64::try_from(session.activity)
+/// The terminal among `alive` that is of the directory `path`: the one that says so, or else one that says nothing and
+/// was started in it. Of several, the one last used.
+pub(crate) fn terminal_at<'a>(
+    alive: &'a AliveTerminals,
+    path: &Path,
+) -> Option<(&'a TerminalName, &'a LiveTerminal)> {
+    // Without links in it, so one directory is not taken for two.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    alive
+        .iter()
+        .filter(|(_, terminal)| terminal.directory == path)
+        .max_by_key(|(_, terminal)| (terminal.is_marked, terminal.last_active))
+}
+
+/// When something last happened in `terminal`, when its runtime says.
+pub(crate) fn active_at(terminal: &LiveTerminal) -> Option<Timestamp> {
+    let seconds = i64::try_from(terminal.last_active)
         .ok()
         .filter(|seconds| *seconds > 0)?;
     chrono::DateTime::from_timestamp(seconds, 0)
@@ -798,6 +814,78 @@ mod tests {
         );
     }
 
+    /// Whether a terminal says itself which directory it is of.
+    enum Says {
+        ItIsOf(&'static str),
+        Nothing,
+    }
+
+    /// A terminal that was started in `path`, and was used at `last_active`.
+    fn terminal(path: &str, says: &Says, last_active: u64) -> LiveTerminal {
+        let (directory, is_marked) = match says {
+            Says::ItIsOf(directory) => (*directory, true),
+            Says::Nothing => (path, false),
+        };
+        LiveTerminal {
+            is_marked,
+            last_active,
+            ..LiveTerminal::started_in(directory)
+        }
+    }
+
+    fn alive<const N: usize>(terminals: [(&str, LiveTerminal); N]) -> AliveTerminals {
+        let named = |(name, terminal)| (TerminalName::new(name), terminal);
+        terminals.into_iter().map(named).collect()
+    }
+
+    fn name_at<'a>(alive: &'a AliveTerminals, path: &str) -> Option<&'a str> {
+        terminal_at(alive, Path::new(path)).map(|(name, _)| name.as_str())
+    }
+
+    #[test]
+    fn a_terminal_is_of_the_directory_it_says_whatever_it_is_called() {
+        let (komrade, herdr) = ("/git/komrade/main", "/git/herdr/main");
+        let alive = alive([
+            ("main", terminal(komrade, &Says::ItIsOf(komrade), 1)),
+            ("main-2", terminal(herdr, &Says::ItIsOf(herdr), 2)),
+        ]);
+
+        assert_eq!(name_at(&alive, komrade), Some("main"));
+        assert_eq!(name_at(&alive, herdr), Some("main-2"));
+        assert_eq!(name_at(&alive, "/git/kp/main"), None);
+    }
+
+    #[test]
+    fn a_terminal_that_says_nothing_is_of_where_it_was_started() {
+        let path = "/git/komrade/main";
+        let alive = alive([
+            ("newer", terminal(path, &Says::Nothing, 2)),
+            ("old", terminal(path, &Says::Nothing, 1)),
+        ]);
+
+        assert_eq!(name_at(&alive, path), Some("newer"));
+    }
+
+    #[test]
+    fn a_terminal_that_says_where_it_is_of_goes_before_one_started_there() {
+        let path = "/git/komrade/main";
+        let alive = alive([
+            ("by-hand", terminal(path, &Says::Nothing, 9)),
+            ("komrade", terminal("/elsewhere", &Says::ItIsOf(path), 1)),
+        ]);
+
+        assert_eq!(name_at(&alive, path), Some("komrade"));
+    }
+
+    #[test]
+    fn a_terminal_started_in_a_directory_for_another_is_not_that_directory_s() {
+        let (komrade, herdr) = ("/git/komrade/main", "/git/herdr/main");
+        let alive = alive([("moved", terminal(komrade, &Says::ItIsOf(herdr), 1))]);
+
+        assert_eq!(name_at(&alive, komrade), None);
+        assert_eq!(name_at(&alive, herdr), Some("moved"));
+    }
+
     #[test]
     fn a_session_is_named_as_its_tmux_session_is_and_by_its_worktree_without_one() {
         let worktree = tempfile::tempdir().unwrap();
@@ -824,7 +912,7 @@ mod tests {
 
     /// A reporter on a machine with no session, which knows of no worktree.
     fn reporter() -> CheckoutReporter {
-        reporter_of(Arc::new(|| Ok((Vec::new(), Vec::new()))))
+        reporter_of(Arc::new(|| Ok((Vec::new(), AliveTerminals::new()))))
     }
 
     fn reporter_of(no_sessions: ReadSessions) -> CheckoutReporter {
@@ -1060,7 +1148,7 @@ mod tests {
 
         on_disk.renew(&[one.join(".git")].into());
 
-        let stated = on_disk.stated(chrono::Utc::now(), &[], &[]);
+        let stated = on_disk.stated(chrono::Utc::now(), &[], &AliveTerminals::new());
         assert_eq!(
             heads_in(&stated),
             [on("login", &one), before].concat(),
@@ -1081,7 +1169,7 @@ mod tests {
         Arc::new(move || {
             let failure = failures.lock().unwrap().pop();
             match failure {
-                None => Ok((Vec::new(), Vec::new())),
+                None => Ok((Vec::new(), AliveTerminals::new())),
                 Some(Failure::Refused) => Err("the records are locked".into()),
                 Some(Failure::Panicked) => panic!("a read that panics"),
             }

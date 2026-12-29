@@ -1347,6 +1347,16 @@ impl Sessions {
         ))
     }
 
+    /// The terminals that are alive, by name, whether they are a session's or not. The lobby is one.
+    ///
+    /// `None` when the terminals could not be listed: that says nothing of what runs.
+    pub fn alive(&self) -> Option<&BTreeMap<TerminalName, LiveTerminal>> {
+        match &self.live {
+            LiveTerminals::Listed(live) => Some(live),
+            LiveTerminals::NotListed { .. } => None,
+        }
+    }
+
     /// Why the terminals could not be listed, when they could not.
     fn not_listed(&self) -> Option<String> {
         match &self.live {

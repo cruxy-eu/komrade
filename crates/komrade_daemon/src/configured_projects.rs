@@ -332,7 +332,7 @@ mod tests {
             sessions,
             repositories: &repositories,
             heads: &HashMap::new(),
-            tmux: &[],
+            alive: &crate::checkouts::AliveTerminals::new(),
         };
         let projects = Vec::new();
         outside_rows(
