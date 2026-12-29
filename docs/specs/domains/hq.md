@@ -628,7 +628,7 @@ A place is a screen of its own that is about no workspace.
   A place takes the room of the main area and the files, and the list stays, but for the Briefing, which hides it.
   Selecting a workspace in the list brings it to the front, also with a click on the one that is selected, and `G` `W` goes from a place to the workspace it is about.
   Going into the list with its key alone leaves the place where it is.
-- **`esc` leaves a place**, and so do the keys that go to a session or to Changes.
+- **`esc` leaves a place** for what I came from, which may be another place, and the keys that go to a session or to Changes leave every one.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
 - **The Walkie Talkie is built**, and the others come with what they show.

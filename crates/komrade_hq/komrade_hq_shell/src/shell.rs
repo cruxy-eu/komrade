@@ -627,6 +627,8 @@ pub struct Shell {
     front: Screen,
     /// Where the keys were before the place that is in front.
     before_the_place: Area,
+    /// The screens that the place in front is over, the last one right under it. Empty while there is no place in front.
+    came_from: Vec<Screen>,
     focus: Focus,
     /// What is open over the window.
     over: Over,
@@ -679,6 +681,7 @@ impl Shell {
         Self {
             front: Screen::default(),
             before_the_place: Area::List,
+            came_from: Vec::new(),
             focus: Focus::Commands,
             over: Over::Nothing,
             beneath: Focus::Commands,
@@ -777,7 +780,7 @@ impl Shell {
                         TabCommand::GoTo(_)
                         | TabCommand::GoToSession
                         | TabCommand::Enter
-                        | TabCommand::Start(_) => self.front = Screen::Workspace,
+                        | TabCommand::Start(_) => self.uncovers_the_tabs(),
                         _ => {}
                     }
                 }
@@ -842,7 +845,7 @@ impl Shell {
             }
             ShellInput::WentToTheList => {
                 self.tabs.stay_here();
-                self.front = Screen::Workspace;
+                self.uncovers_the_tabs();
                 self.tell((Vec::new(), KeysGo::ToTheList))
             }
             ShellInput::StartAnswered { start, answer } => {
@@ -1128,6 +1131,11 @@ impl Shell {
         !self.front.is_a_place()
     }
 
+    fn uncovers_the_tabs(&mut self) {
+        self.front = Screen::Workspace;
+        self.came_from.clear();
+    }
+
     fn show(&mut self, screen: Screen) -> Vec<ShellEffect> {
         let before = self.area();
         if screen == self.front {
@@ -1137,13 +1145,20 @@ impl Shell {
             }
             return Vec::new();
         }
-        self.front = screen;
+        let from = std::mem::replace(&mut self.front, screen);
         if screen.is_a_place() {
             // A session that I started before does not take the keys from the place.
             self.tabs.stay_here();
-            self.before_the_place = before;
+            match self.came_from.iter().position(|it| *it == screen) {
+                Some(at) => self.came_from.truncate(at),
+                None => self.came_from.push(from),
+            }
+            if !from.is_a_place() {
+                self.before_the_place = before;
+            }
             self.put_the_keys(Focus::Tab);
         } else {
+            self.came_from.clear();
             self.put_the_keys(match self.before_the_place {
                 Area::List => Focus::Commands,
                 Area::Main => self.focus_of_the_tab(),
@@ -1412,12 +1427,12 @@ impl Shell {
         })
     }
 
-    /// What `key` does with the place in front when nothing else wants it: `escape` leaves it, while the keys are in the
-    /// window.
+    /// What `key` does with the place in front when nothing else wants it: `escape` goes back to where I came from,
+    /// while the keys are in the window.
     pub fn left_by(&self, key: &str) -> Option<ShellCommand> {
         let is_a_command = matches!(self.focus, Focus::Commands | Focus::Tab);
-        let leaves = key == "escape" && is_a_command && self.front.is_a_place();
-        leaves.then_some(ShellCommand::Show(Screen::Workspace))
+        let under = *self.came_from.last()?;
+        (key == "escape" && is_a_command).then_some(ShellCommand::Show(under))
     }
 
     /// The command that `key` runs that no feature has: in the list of every key and in the one of the factories, the
