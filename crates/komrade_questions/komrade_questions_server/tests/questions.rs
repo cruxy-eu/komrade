@@ -48,6 +48,41 @@ impl Proofs for TwoSessions {
             address,
         })
     }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
+    }
+}
+
+/// The agent of a session runs the test. It has a token, and does not show it.
+struct RunByAnAgent;
+
+impl Proofs for RunByAnAgent {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        TwoSessions.prove(token).await
+    }
+
+    async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+        assert_eq!(process, std::process::id());
+        self.prove(Token::new(API).expect("a token"))
+            .await
+            .map(Some)
+    }
+}
+
+/// It cannot be told whose child anybody is.
+struct RunByNobodyKnown;
+
+impl Proofs for RunByNobodyKnown {
+    async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
+        TwoSessions.prove(token).await
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Err(NotProven {
+            reason: "the processes cannot be listed".to_owned(),
+        })
+    }
 }
 
 /// What the agents do, as a test says.
@@ -78,20 +113,25 @@ struct Served {
 
 impl Served {
     fn start() -> Self {
-        Self::with(QuestionsConfig {
+        Self::proven_by(TwoSessions)
+    }
+
+    fn proven_by(proofs: impl Proofs) -> Self {
+        let config = QuestionsConfig {
             look_while_open: Duration::from_millis(20),
             look_every: Duration::from_millis(20),
             ..QuestionsConfig::default()
-        })
+        };
+        Self::with(proofs, config)
     }
 
-    fn with(config: QuestionsConfig) -> Self {
+    fn with(proofs: impl Proofs, config: QuestionsConfig) -> Self {
         let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
         let (questions, events) = QuestionsServer::start(said.clone(), config, RUN);
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
-        plane.prove_with(TwoSessions);
+        plane.prove_with(proofs);
         plane.mount(questions.clone()).expect("mounted");
         let listener = UnixListener::bind(&socket).expect("bound");
         Self {
@@ -122,7 +162,7 @@ impl Served {
 }
 
 fn id() -> QuestionId {
-    "q-4k2m9x7a".parse().expect("an ID")
+    "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8".parse().expect("an ID")
 }
 
 fn parts() -> Vec<Part> {
@@ -204,7 +244,9 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     let ended = DialogEnded {
         id: id(),
         speaker: speaker(20),
-        ended: EndedWith::Answer { given: number(2) },
+        ended: EndedWith::Answer {
+            reads: vec![number(2)],
+        },
     };
     let agent = served.session(API);
     agent.dialog_ended(ended).await.unwrap().unwrap();
@@ -241,7 +283,9 @@ async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known
     let ended = DialogEnded {
         id: id(),
         speaker: speaker(20),
-        ended: EndedWith::Answer { given: vec![long] },
+        ended: EndedWith::Answer {
+            reads: vec![vec![long]],
+        },
     };
     agent.dialog_ended(ended).await.unwrap().unwrap();
     let list = served.me().list().await.unwrap();
@@ -262,6 +306,22 @@ async fn an_agent_neither_answers_nor_sees_what_another_asks() {
     assert_eq!(waited.unwrap(), Ok(Waited::NotKnown));
     // It is still there, for me.
     assert_eq!(served.me().list().await.unwrap().questions.len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_its_token_out_is_not_me() {
+    let served = Served::proven_by(RunByAnAgent);
+    let agent = served.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    agent.dialog_opened(opened()).await.unwrap().unwrap();
+    let refused = served.me().answer(answer(1)).await.unwrap();
+    assert_eq!(refused, Err(AnswerError::NotYours));
+    assert!(served.me().list().await.is_err());
+
+    let served = Served::proven_by(RunByNobodyKnown);
+    let agent = served.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    assert!(served.me().answer(answer(1)).await.is_err());
 }
 
 #[tokio::test]
@@ -312,10 +372,13 @@ async fn whoever_asks_once_is_told_who_stands_still_now() {
 
 #[tokio::test]
 async fn a_follower_is_told_who_stands_still_once_the_host_says_that_the_agents_changed() {
-    let served = Served::with(QuestionsConfig {
-        look_every: Duration::from_secs(3_600),
-        ..QuestionsConfig::default()
-    });
+    let served = Served::with(
+        TwoSessions,
+        QuestionsConfig {
+            look_every: Duration::from_secs(3_600),
+            ..QuestionsConfig::default()
+        },
+    );
     let mut stream = served.me().follow().await.unwrap();
     let limit = Duration::from_secs(10);
     let first = tokio::time::timeout(limit, stream.next()).await;

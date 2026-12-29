@@ -872,7 +872,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 3. The decision log: every question that I answered is kept for good.
 4. The questions in HQ, and one command to ask with, in the place of `komrade radio ask`.
 
-*Built today*: 1, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
+*Built today*: 1 and 2, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
 
 ## Phase C: the journal
 

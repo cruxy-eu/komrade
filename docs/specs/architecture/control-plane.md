@@ -95,6 +95,16 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
 - *Built today*: a feature is handed me or a session, free or not, with every operation, and only `who-am-i` uses it.
   A Komrade and a machine come with [C2](../plan.md#c2-who-asks).
 - *Built today*: a request with no token is mine because only I reach the Unix socket.
+- **A feature may say that nobody whom an agent runs is me.**
+  An agent can leave its token out, and not whose child it is.
+  The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
+  When that cannot be found out, the request is refused.
+  The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
+  **It does not see everything**, so an answer without a token is likely to be mine, and is never proven to be:
+  - An agent that types through tmux, into a shell of mine or into a session that it makes there.
+    The parent of that is the tmux server, and no harm need be meant.
+  - A child that outlives its parent, or that launchd, `at` or cron starts.
+  - An agent that komrade did not start, or whose session is not kept any more.
   The check is the same for every router, so before the control plane is served [over the mesh](#over-the-mesh), the listener has to say who a request without a proof is: there it is the machine at the other end, and never me.
   The actor then also says [by way of which machine](fleet.md#one-protocol-two-transports) it came.
 - **An actor acts as itself.**
@@ -325,6 +335,10 @@ Every frame is a text frame, from the server to the client, and holds one messag
 
 - **The server ends the stream with a close frame.**
   It closes with `1001 Going Away` when the daemon stops, and with `1011 Internal Error` when the feature cannot give a snapshot or does not run any more.
+- **The daemon waits for no operation when it stops**: its connections break as its process ends, and whoever asked asks the next one.
+- **`ControlServer`, which serves the control plane alone and which only tests start, waits for five seconds.**
+  It answers an operation that only waits, as `wait-for-answer` does, with `503` at once, and any other one after those five seconds.
+  The feature says which of its operations only wait.
 - **A feature that stopped running leaves no stream open.**
   Its streams end at once, a stream that opens later ends before its snapshot, and its operations are answered with `503`.
   A feature may still carry out the operations that need nothing of what ended, as `fleet` does with pairing and the polling when its directory cannot be read.
@@ -1057,7 +1071,7 @@ Each has the same parts: a sans-IO core, its `api`, its `server` and its `client
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. `layouts`: [how the tabs are laid out](#the-live-state-of-the-layouts) in every workspace. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree`, `place-tab`, `close-tab`, `share-split` |
 | `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `end-session`, `rename-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | My mailbox: what I did not read, and the questions that wait for me. It is for me alone, and a session that follows it is refused. | `messages`: where the newest message of [a scope](../domains/walkie-talkie.md#listening) is, for me alone. | `send`, `reply`, `check`, `ask`, `wait-for-mail`, `messages`, `mark` |
-| `questions` | `komrade_questions` | Every machine, for the sessions it runs | [The list](../domains/questions.md): what agents ask me, who stands still in a terminal, and how the last questions ended. It is for me alone, and a session that follows it is refused. | None. | `ask`, `wait-for-answer`, `dialog-ended`, `answer` |
+| `questions` | `komrade_questions` | Every machine, for the sessions it runs | [The list](../domains/questions.md): what agents ask me, who stands still in a terminal, and how the last questions ended. It is for me alone, and a session that follows it is refused. | None. | `ask`, `wait-for-answer`, `dialog-opened`, `dialog-ended`, `answer` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
 | `komrades` | `komrade_komrades` | The home of a Komrade | What each Komrade that lives there is doing: asleep, awake and on what, or paused. | None. | `declare`, `change-triggers`, `wake`, `sleep` |
 | `journal` | `komrade_journal` | Every daemon | The tail of its journal. It is [for me alone](../domains/journal.md#who-reads-it), and a session that follows it is refused. | None. | `read`, the entries after one of them, for me alone |

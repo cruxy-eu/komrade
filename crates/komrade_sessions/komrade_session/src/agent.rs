@@ -11,12 +11,17 @@ use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId
 use crate::session::Session;
 use crate::sessions::TerminalState;
 
+/// The end of a turn of a helper is said by hooks that nobody waits for. One may start late, once the helper has a new turn
+/// and asks something in it: up to so many microseconds after that, it proves nothing.
+const MAY_START_LATE: u64 = 2_000_000;
+
 /// When something happened, on one machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moment {
     /// By the clock on the wall, to be shown.
     pub at: DateTime<Utc>,
-    /// By a clock that every process of the machine reads and that nobody sets. It begins anew when the machine does.
+    /// In microseconds, by a clock that every process of the machine reads and that nobody sets. It begins anew when the
+    /// machine does.
     pub order: u64,
 }
 
@@ -289,15 +294,20 @@ impl AgentStanding {
         if process.is_some() && self.process.is_some() && process != self.process {
             return WaitsSince::NotKnown;
         }
-        let went_on = match helper {
-            None => self.went_on,
-            Some(id) => {
-                let known = self.helpers.get(id).or_else(|| self.in_doubt.get(id));
-                known.map_or(0, |it| it.went_on).max(self.rested)
-            }
+        let Some(helper) = helper else {
+            return match self.went_on > order {
+                true => WaitsSince::WentOn,
+                false => WaitsSince::Waits,
+            };
         };
-        match went_on > order {
-            true => WaitsSince::WentOn,
+        let known = self.helpers.get(helper);
+        let known = known.or_else(|| self.in_doubt.get(helper));
+        let ended = known.map_or(0, |it| it.went_on);
+        if self.rested > order || ended > order.saturating_add(MAY_START_LATE) {
+            return WaitsSince::WentOn;
+        }
+        match ended > order {
+            true => WaitsSince::NotKnown,
             false => WaitsSince::Waits,
         }
     }
@@ -590,10 +600,14 @@ mod tests {
         on: Some(BlockedOn::Permission),
     };
 
+    fn order_at(second: u32) -> u64 {
+        u64::from(second) * 1_000_000
+    }
+
     fn moment(second: u32) -> Moment {
         Moment {
             at: DateTime::from_timestamp(second.into(), 0).unwrap(),
-            order: second.into(),
+            order: order_at(second),
         }
     }
 
@@ -658,9 +672,9 @@ mod tests {
     fn who_asked_waits_until_they_say_later_that_they_go_on() {
         use AgentState::{Done, Idle, Working};
         let run = AgentRun::new("one");
-        let since = |events: &[(u32, AgentEvent)], helper, order| {
+        let since = |events: &[(u32, AgentEvent)], helper, second| {
             let standing = after(events).unwrap();
-            standing.waits_since(&run, Some(100), helper, order)
+            standing.waits_since(&run, Some(100), helper, order_at(second))
         };
         let asked = [
             (1, AgentEvent::Started),
@@ -700,6 +714,23 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_turn_of_a_helper_that_may_be_said_late_does_not_end_what_it_asks_next() {
+        use AgentState::Done;
+        let run = AgentRun::new("one");
+        let since = |more: &[(u32, AgentEvent)]| {
+            let asked = [(1, AgentEvent::Started), (3, of_helper(QUESTION))];
+            let standing = after(&[&asked[..], more].concat()).unwrap();
+            standing.waits_since(&run, Some(100), Some("a7"), order_at(3))
+        };
+        assert_eq!(since(&[(4, of_helper(Done))]), WaitsSince::NotKnown);
+        assert_eq!(since(&[(5, of_helper(Done))]), WaitsSince::NotKnown);
+        assert_eq!(since(&[(6, of_helper(Done))]), WaitsSince::WentOn);
+        // The hook that says this is waited for.
+        let at_rest = [(4, of_helper(Done)), (4, alone(Done))];
+        assert_eq!(since(&at_rest), WaitsSince::WentOn);
+    }
+
+    #[test]
     fn each_who_waits_is_told_and_a_permission_once_its_prompt_does() {
         let waiting = |events: &[(u32, AgentEvent)]| {
             let standing = after(events).unwrap();
@@ -730,7 +761,7 @@ mod tests {
         ];
         let waits = |more: &[(u32, AgentEvent)]| {
             let standing = after([&interrupted[..], more].concat().as_slice()).unwrap();
-            let since = standing.waits_since(&run, Some(100), Some("a7"), 3);
+            let since = standing.waits_since(&run, Some(100), Some("a7"), order_at(3));
             (since, standing.waiting().len())
         };
         assert_eq!(status(&interrupted), Some((AgentState::Idle, 4)));

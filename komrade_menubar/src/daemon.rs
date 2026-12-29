@@ -312,8 +312,10 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
-    use komrade_control_api::RunId;
-    use komrade_control_server::{ControlPlane, ControlServer, ControlServerConfiguration};
+    use komrade_control_api::{Actor, RunId, Token};
+    use komrade_control_server::{
+        ControlPlane, ControlServer, ControlServerConfiguration, NotProven, Proofs,
+    };
     use komrade_fleet::{
         DaemonHealth, MemoryDaemonHealth, MemoryFleetStores, MemoryPairing, MemoryProjectDirs,
         MemoryProjectWorkspaces, ProjectDir,
@@ -394,6 +396,21 @@ mod tests {
         }
     }
 
+    /// No agent runs whoever asks.
+    struct NoAgentAsks;
+
+    impl Proofs for NoAgentAsks {
+        async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+            Err(NotProven {
+                reason: "this daemon gives out no tokens".to_owned(),
+            })
+        }
+
+        async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+            Ok(None)
+        }
+    }
+
     /// A daemon on a runtime of its own, as the probe blocks the thread it is
     /// asked on. It stops when this is dropped.
     struct Running {
@@ -419,6 +436,7 @@ mod tests {
             RunId::from_random_bits(7),
         );
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.prove_with(NoAgentAsks);
         plane.mount(questions).unwrap();
         plane.mount_subject(fleet.health()).unwrap();
         plane.mount(fleet).unwrap();

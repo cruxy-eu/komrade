@@ -4,10 +4,12 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use crate::{
-    AgentEvent, AgentState, BlockedOn, ConversationId, HookUse, MailMoment, MailMomentOfTurn,
-    MailOfHook, ModelSize, Patience, PluginFile, Speaker,
+    AgentEvent, AgentState, BlockedOn, ConversationId, Dialog, DialogAnswer, DialogChoice,
+    DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogQuestion, DialogShows, DialogText,
+    HookUse, MailMoment, MailMomentOfTurn, MailOfHook, ModelSize, Patience, PluginFile, Speaker,
 };
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for, and
@@ -81,7 +83,8 @@ pub fn may_be_a_command(brief: &str) -> bool {
 /// The tool with which it asks me a question.
 const ASKS_ME: &str = "AskUserQuestion";
 
-/// What is read of the input of a hook. The rest, my prompt among it, is never held.
+/// What is read of the input of a hook. The rest, my prompt among it, is never held, but for what the agent asks me in
+/// [a dialog](read_dialog).
 #[derive(Deserialize)]
 struct Told {
     hook_event_name: String,
@@ -290,6 +293,118 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         None => Speaker::Agent,
     };
     Some(AgentEvent::Became { state, who })
+}
+
+/// What is read of the input of a hook at the tool with which the agent asks me.
+#[derive(Deserialize)]
+struct ToldOfDialog {
+    hook_event_name: String,
+    prompt_id: Option<String>,
+    agent_id: Option<String>,
+    tool_name: Option<String>,
+    /// It is not there while the dialog waits.
+    tool_use_id: Option<String>,
+    #[serde(default)]
+    tool_input: Map<String, Value>,
+    #[serde(default)]
+    tool_response: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AskedInDialog {
+    question: String,
+    header: Option<String>,
+    #[serde(default)]
+    options: Vec<OptionOfDialog>,
+    #[serde(default)]
+    multi_select: bool,
+}
+
+#[derive(Deserialize)]
+struct OptionOfDialog {
+    label: String,
+    description: Option<String>,
+    /// What the dialog shows next to it.
+    preview: Option<String>,
+}
+
+pub fn read_dialog(input: &str) -> Option<DialogHook> {
+    let told: ToldOfDialog = serde_json::from_str(input).ok()?;
+    if told.tool_name.as_deref() != Some(ASKS_ME) {
+        return None;
+    }
+    let id = told.tool_use_id.filter(|id| !id.is_empty());
+    let dialog = dialog_of(told.tool_input);
+    let does = match told.hook_event_name.as_str() {
+        "PreToolUse" => DialogDoes::Begins {
+            id: id?,
+            dialog: dialog?,
+        },
+        "PermissionRequest" => DialogDoes::Waits { dialog: dialog? },
+        "PostToolUse" => {
+            // An answer that a hook gave is in both.
+            let answers = told.tool_response.get("answers");
+            let with = match (dialog, answers.and_then(Value::as_object)) {
+                (_, Some(answers)) if answers.is_empty() => DialogEnd::Nothing,
+                (Some(dialog), Some(answers)) => dialog.read_answers(answers),
+                (None, _) | (_, None) => DialogEnd::NotKnown,
+            };
+            DialogDoes::Ended { id: id?, with }
+        }
+        // The tool failed, so the agent has no answer from it.
+        "PostToolUseFailure" => DialogDoes::Ended {
+            id: id?,
+            with: DialogEnd::Nothing,
+        },
+        _ => return None,
+    };
+    Some(DialogHook {
+        helper: told.agent_id.filter(|id| !id.is_empty()),
+        prompt: told.prompt_id.filter(|id| !id.is_empty()),
+        does,
+    })
+}
+
+fn dialog_of(input: Map<String, Value>) -> Option<Dialog> {
+    let asked = input.get("questions")?.clone();
+    let asked: Vec<AskedInDialog> = serde_json::from_value(asked).ok()?;
+    let questions = asked.into_iter().map(|asked| DialogQuestion {
+        shows: match asked.options.iter().any(|it| it.preview.is_some()) {
+            true => DialogShows::More,
+            false => DialogShows::AllOfIt,
+        },
+        text: DialogText::new(asked.question),
+        title: asked.header.map(DialogText::new),
+        choices: asked
+            .options
+            .into_iter()
+            .map(|option| DialogChoice {
+                label: DialogText::new(option.label),
+                leads_to: option.description.map(DialogText::new),
+            })
+            .collect(),
+        picks: match asked.multi_select {
+            true => DialogPicks::Several,
+            false => DialogPicks::One,
+        },
+    });
+    Some(Dialog::new(questions.collect(), input))
+}
+
+/// Claude Code 2.1.358 took an answer to a question that nobody asked, and no answers at all, without a word, as if I had
+/// answered nothing. So [`Dialog::answered_with`] looks at them before.
+pub fn dialog_answer(dialog: &Dialog, given: &[DialogAnswer]) -> Option<String> {
+    let answers = dialog.answered_with(given)?;
+    let mut input = dialog.input.clone();
+    input.insert("answers".to_owned(), serde_json::json!(answers));
+    let answer = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": { "behavior": "allow", "updatedInput": input },
+        },
+    });
+    Some(answer.to_string())
 }
 
 #[cfg(test)]
@@ -672,6 +787,13 @@ mod tests {
                 hooks.iter()
             }) {
                 let command = hook["command"].as_str().unwrap();
+                if command == WAITS_FOR_ME {
+                    assert_eq!(event, "PermissionRequest");
+                    // A week. Without one it would be ended after ten minutes, and my answer with it.
+                    assert_eq!(hook["timeout"], 604_800);
+                    assert_ne!(hook["async"], true);
+                    continue;
+                }
                 // What it prints elsewhere is thrown away: Claude Code would show it to me, or to the agent.
                 let speaks = event == BEGINS || MAIL_HOOKS.iter().any(|(name, _)| name == event);
                 let expected = match speaks {
@@ -721,5 +843,158 @@ mod tests {
             arguments(Path::new("/data/agent plugins/claude")),
             ["--plugin-dir=/data/agent plugins/claude"]
         );
+    }
+
+    /// The hook that waits for my answer. It becomes komrade, so its parent is Claude Code itself.
+    const WAITS_FOR_ME: &str =
+        r#"[ -x "$KOMRADE_BIN" ] || exit 0; exec "$KOMRADE_BIN" hook claude --waits 2>/dev/null"#;
+
+    #[test]
+    fn one_hook_waits_for_my_answer_next_to_the_one_that_reports() {
+        let hooks: Value = serde_json::from_str(PLUGIN[1].text).unwrap();
+        let groups = hooks["hooks"]["PermissionRequest"].as_array().unwrap();
+        let hooks = groups.iter().flat_map(|it| it["hooks"].as_array().unwrap());
+        let waits = hooks.filter(|it| it["command"] == WAITS_FOR_ME);
+        assert_eq!(waits.count(), 1);
+    }
+
+    /// As Claude Code 2.1.358 told it, without the paths.
+    fn asked_at_hook(event: &str, rest: &str) -> String {
+        format!(
+            r#"{{ "hook_event_name": "{event}", "prompt_id": "46b08a82", "tool_name": "AskUserQuestion",
+            "tool_input": {{ "questions": [
+                {{ "question": "Which colour?", "header": "Colour", "multiSelect": false, "options": [
+                    {{ "label": "Red", "description": "Choose red" }}, {{ "label": "Blue" }}] }},
+                {{ "question": "Which fruit?", "multiSelect": true, "options": [
+                    {{ "label": "Apple" }}, {{ "label": "Pear" }}] }}] }}{rest} }}"#
+        )
+    }
+
+    fn waits() -> Dialog {
+        match read_dialog(&asked_at_hook("PermissionRequest", ""))
+            .unwrap()
+            .does
+        {
+            DialogDoes::Waits { dialog } => dialog,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn chosen(numbers: &[usize]) -> DialogAnswer {
+        DialogAnswer {
+            numbers: numbers.iter().copied().collect(),
+            words: None,
+        }
+    }
+
+    #[test]
+    fn a_dialog_is_read_as_it_begins_and_as_it_waits() {
+        let begins = asked_at_hook(
+            "PreToolUse",
+            r#", "tool_use_id": "toolu_1", "agent_id": "a7""#,
+        );
+        let begins = read_dialog(&begins).unwrap();
+        assert_eq!(begins.helper.as_deref(), Some("a7"));
+        assert_eq!(begins.prompt.as_deref(), Some("46b08a82"));
+        let DialogDoes::Begins { id, dialog } = begins.does else {
+            panic!("it begins")
+        };
+        assert_eq!(id, "toolu_1");
+        assert_eq!(dialog, waits());
+        let [colour, fruit] = dialog.questions() else {
+            panic!("it asks two")
+        };
+        assert_eq!(colour.text.as_str(), "Which colour?");
+        assert_eq!(colour.picks, DialogPicks::One);
+        assert_eq!(colour.choices[1].label.as_str(), "Blue");
+        assert_eq!(fruit.picks, DialogPicks::Several);
+        assert_eq!(fruit.shows, DialogShows::AllOfIt);
+        let more = r#""label": "Apple", "preview": "a picture""#;
+        let more = asked_at_hook("PermissionRequest", "").replace(r#""label": "Apple""#, more);
+        let DialogDoes::Waits { dialog: more } = read_dialog(&more).unwrap().does else {
+            panic!("it waits")
+        };
+        assert_eq!(more.questions()[1].shows, DialogShows::More);
+        // Nobody could say which one ended.
+        assert_eq!(read_dialog(&asked_at_hook("PreToolUse", "")), None);
+        assert!(!format!("{dialog:?}").contains("colour"), "{dialog:?}");
+    }
+
+    #[test]
+    fn a_dialog_ends_with_what_was_answered_there() {
+        let ended = |rest: &str| {
+            let input = asked_at_hook(
+                "PostToolUse",
+                &format!(r#", "tool_use_id": "toolu_1"{rest}"#),
+            );
+            match read_dialog(&input).unwrap().does {
+                DialogDoes::Ended { with, .. } => with,
+                other => panic!("{other:?}"),
+            }
+        };
+        let answers =
+            |answers: &str| ended(&format!(r#", "tool_response": {{ "answers": {answers} }}"#));
+        let both = answers(r#"{ "Which colour?": "Blue", "Which fruit?": "Apple, Pear" }"#);
+        let DialogEnd::Given(both) = both else {
+            panic!("{both:?}")
+        };
+        let likeliest: Vec<_> = both.iter().map(|it| it[0].clone()).collect();
+        assert_eq!(likeliest, [chosen(&[2]), chosen(&[1, 2])]);
+        // As after the time that I gave it is over.
+        assert_eq!(answers("{}"), DialogEnd::Nothing);
+        for not_known in [
+            r#"{ "Which colour?": "Blue" }"#,
+            r#"{ "What is the time?": "Blue" }"#,
+        ] {
+            assert_eq!(answers(not_known), DialogEnd::NotKnown);
+        }
+        assert_eq!(
+            ended(r#", "tool_response": "it is done""#),
+            DialogEnd::NotKnown
+        );
+        assert_eq!(ended(""), DialogEnd::NotKnown);
+        let failed = asked_at_hook("PostToolUseFailure", r#", "tool_use_id": "toolu_1""#);
+        let with = DialogEnd::Nothing;
+        let id = "toolu_1".to_owned();
+        assert_eq!(
+            read_dialog(&failed).unwrap().does,
+            DialogDoes::Ended { id, with }
+        );
+    }
+
+    #[test]
+    fn an_answer_goes_back_with_all_that_the_agent_asked() {
+        let answer = dialog_answer(&waits(), &[chosen(&[2]), chosen(&[1, 2])]).unwrap();
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        let asked: Value = serde_json::from_str(&asked_at_hook("PermissionRequest", "")).unwrap();
+        let mut input = asked["tool_input"].clone();
+        input["answers"] =
+            serde_json::json!({ "Which colour?": "Blue", "Which fruit?": "Apple, Pear" });
+        let expected = serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": { "behavior": "allow", "updatedInput": input },
+            },
+        });
+        assert_eq!(answer, expected);
+        assert_eq!(dialog_answer(&waits(), &[chosen(&[2])]), None);
+    }
+
+    #[test]
+    fn nothing_but_a_question_to_me_is_a_dialog_that_can_be_answered() {
+        for input in [
+            asked_at_hook("PermissionRequest", "").replace(ASKS_ME, "Bash"),
+            asked_at_hook("PermissionRequest", "").replace(ASKS_ME, "ExitPlanMode"),
+            asked_at_hook("PermissionRequest", "").replace(ASKS_ME, "SomethingNew"),
+            asked_at_hook("PermissionRequest", "").replace("tool_name", "tool"),
+            asked_at_hook("PermissionRequest", "").replace("questions", "question"),
+            r#"{ "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion" }"#
+                .to_owned(),
+            asked_at_hook("Stop", ""),
+            "no JSON".to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(read_dialog(&input), None, "{input}");
+        }
     }
 }

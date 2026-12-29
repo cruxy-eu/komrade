@@ -18,8 +18,10 @@ fn at() -> Timestamp {
     AT.parse().expect("a moment")
 }
 
+const ID: &str = "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8";
+
 fn id() -> QuestionId {
-    "q-4k2m9x7a".parse().expect("an ID")
+    ID.parse().expect("an ID")
 }
 
 fn text(text: &str) -> QuestionText {
@@ -118,7 +120,7 @@ fn question() -> Question {
 
 fn question_as_json() -> Value {
     json!({
-        "id": "q-4k2m9x7a",
+        "id": ID,
         "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" },
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
@@ -147,7 +149,7 @@ fn what_a_session_asks_for() {
     };
     let json = json!({
         "operation": "ask",
-        "id": "q-4k2m9x7a",
+        "id": ID,
         "speaker": speaker_as_json(),
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
@@ -156,7 +158,7 @@ fn what_a_session_asks_for() {
     is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
 
     let wait = WaitForAnswer { id: id() };
-    let json = json!({ "operation": "wait-for-answer", "id": "q-4k2m9x7a" });
+    let json = json!({ "operation": "wait-for-answer", "id": ID });
     is_asked_as(
         &wait,
         &QuestionsOperation::WaitForAnswer(wait.clone()),
@@ -181,13 +183,15 @@ fn what_a_session_asks_for() {
     let ended = DialogEnded {
         id: id(),
         speaker: speaker(),
-        ended: EndedWith::Answer { given: blue() },
+        ended: EndedWith::Answer {
+            reads: vec![blue()],
+        },
     };
     let json = json!({
         "operation": "dialog-ended",
-        "id": "q-4k2m9x7a",
+        "id": ID,
         "speaker": speaker_as_json(),
-        "ended": { "with": "answer", "given": [{ "answers": [2] }] },
+        "ended": { "with": "answer", "reads": [[{ "answers": [2] }]] },
     });
     is_asked_as(
         &ended,
@@ -195,7 +199,7 @@ fn what_a_session_asks_for() {
         &json,
     );
     let question = Some(id());
-    is_written_as(&Opened { question }, &json!({ "question": "q-4k2m9x7a" }));
+    is_written_as(&Opened { question }, &json!({ "question": ID }));
     is_written_as(&Opened { question: None }, &json!({}));
     is_written_as(&EndedWith::Nothing, &json!({ "with": "nothing" }));
     is_written_as(&EndedWith::NotKnown, &json!({ "with": "not-known" }));
@@ -218,7 +222,7 @@ fn an_answer_is_numbers_and_words_for_each_part() {
     };
     let json = json!({
         "operation": "answer",
-        "id": "q-4k2m9x7a",
+        "id": ID,
         "given": [{ "answers": [2] }, { "answers": [1, 3], "words": "but not today" }],
     });
     is_asked_as(&answer, &QuestionsOperation::Answer(answer.clone()), &json);
@@ -258,18 +262,18 @@ fn why_an_answer_is_refused() {
                 id: id.clone(),
                 given: blue(),
             },
-            json!({ "error": "answered", "id": "q-4k2m9x7a", "given": [{ "answers": [2] }] }),
+            json!({ "error": "answered", "id": ID, "given": [{ "answers": [2] }] }),
         ),
         (
             AnswerError::Over {
                 id: id.clone(),
                 how: How::WentOn,
             },
-            json!({ "error": "over", "id": "q-4k2m9x7a", "how": { "is": "went-on" } }),
+            json!({ "error": "over", "id": ID, "how": { "is": "went-on" } }),
         ),
         (
             AnswerError::InItsTerminal { id },
-            json!({ "error": "in-its-terminal", "id": "q-4k2m9x7a" }),
+            json!({ "error": "in-its-terminal", "id": ID }),
         ),
     ] {
         is_written_as(&error, &json);
@@ -390,10 +394,11 @@ fn a_question_that_is_older_than_the_others_has_its_place_before_them() {
         }),
     };
     let mut list = OpenQuestions::default();
-    list.apply(asked("q-4k2m9x7a", "2026-12-29T13:00:00Z"));
-    list.apply(asked("q-8f2k1q9z", "2026-12-29T10:00:00Z"));
-    let first = list.questions.first().map(|it| it.question.id.to_string());
-    assert_eq!(first.as_deref(), Some("q-8f2k1q9z"));
+    list.apply(asked(ID, "2026-12-29T13:00:00Z"));
+    let older = "q-8f2k1q9zc4r7t0w3y6a9d2g5j8m1p4s7";
+    list.apply(asked(older, "2026-12-29T10:00:00Z"));
+    let first = list.questions.first().map(|it| it.question.id.as_str());
+    assert_eq!(first, Some(older));
 }
 
 #[test]

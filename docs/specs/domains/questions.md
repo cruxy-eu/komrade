@@ -4,8 +4,7 @@ A question is something that an agent wants of me.
 One that it asks in a dialog it does not go on without.
 All of them are in one list, which the daemon of their machine makes, and I answer from there without a look for the terminal.
 
-*Built today*: the list, `komrade questions` and `komrade answer`, for the dialog in which Claude Code lets its agent ask.
-The hook that brings such a dialog to the list and its answer back comes [next](../plan.md#questions).
+*Built today*: the list, `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
 What agents ask over the Walkie Talkie, with `komrade radio ask`, is still [a question of the Walkie Talkie](walkie-talkie.md), and is not in this list yet.
 
 **No question is lost.**
@@ -16,7 +15,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 
 | Part | What it is |
 |---|---|
-| **ID** | `q-4k2m9x7a`, chosen by whoever asks: at random, or made of the ID that an agent CLI gives [the dialog](#the-dialog-of-a-question). Asking twice is asking once, and a daemon that restarted gets the same question under the same name. |
+| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
 | **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
@@ -47,7 +46,6 @@ These are all the steps:
 | What happens | Open, here | Open, in its terminal | Answered | Over |
 |---|---|---|---|---|
 | The same is asked again | Stays | Open, here. Answered when I had answered before. | Stays | Stays over |
-| Another is asked with its ID | Refused | Refused | Refused | Refused |
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
 | I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that | Refused, with how it ended |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
@@ -68,6 +66,7 @@ These are all the steps:
   The order of its reports is the one of [the hooks](../architecture/agents.md), so one that comes late counts for the moment at which it was said.
   A helper went on once its turn is over: another tool of it that is through proves nothing.
   Nor does what its agent does: after `Esc` or `/clear` a helper in the background may ask still, so its question stays.
+  The hook that says that its turn is over may start late, so one within two seconds after a question proves nothing either.
 - **No answer is no decision.**
   After `Esc`, or once the time that an agent CLI gives a dialog is over, its agent went on without me, and that is what the list says.
 - One that is over never comes back.
@@ -78,10 +77,11 @@ These are all the steps:
 
 ### The dialog of a question
 
-**A question is known by the ID of its dialog, and never by its text.**
+**A question is known by its dialog, and never by its text.**
 An agent may ask the same words twice, one after the other or both at once, and neither touches the other.
 
-An agent CLI gives each dialog an ID, and the ID of the question is made of that one, so it is the same each time.
+An agent CLI gives each dialog an ID, and the ID of the question is made of the start of the agent and of that ID, so it is the same each time.
+A CLI may number its dialogs anew in each start, and they are other questions all the same.
 
 | When | What the agent says |
 |---|---|
@@ -93,11 +93,19 @@ An agent CLI gives each dialog an ID, and the ID of the question is made of that
   Told twice, it ends the same one twice, which does nothing.
   A question whose end never comes stays until its agent went on, also when its dialog never opened.
 - **The dialog that is open has the last question that the same speaker asked before it**, by the order of both moments: the same session, start, process and helper, in the same turn.
-  When another dialog waits for that one already, when it asks something else, or when it is over, the dialog gets none, and is answered in its terminal.
-  So the text can only say no.
+  When another dialog waits for that one already, when it asks something else, when it is over, or when an earlier one of that speaker has no dialog yet either, the dialog gets none, and is answered in its terminal.
+  So the text can only say no, and no answer goes to a dialog that may be another one.
+- **A question can be answered here once a dialog waits for it**, and is open in its terminal until then.
 - Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started since then.
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.
+- **An answer goes into the dialog as text**: the answers that I chose in their order, and then my own words, with `, ` between them.
+  What the dialog ended with is text too, and may be read in more than one way: my own words may be one of the answers, or begin with one.
+  So the hook says every way to read it, and it was my answer when that is one of them.
+- **A dialog that asks two things with one text, or gives two answers with one, is answered in its terminal.**
+  So is one where I may choose several and an answer has a `, ` in it.
+- **What an agent took is said by its dialog alone.**
+  When its end got lost, the list says that I answered, and that it is not known whether its agent took that, and never that it went on without an answer.
 
 ## Who stands still in a terminal
 
@@ -132,7 +140,7 @@ When a session cannot be read, or no look was through in time, there may be more
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
-| `answer` | Me | Answers. It is refused for a session. |
+| `answer` | Me | Answers. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, and how the last ones ended.
 It is for me alone, and a session that follows it is refused.

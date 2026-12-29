@@ -30,6 +30,7 @@ mod open_files;
 mod ops;
 mod pairing;
 mod polling;
+mod processes;
 mod project_dirs;
 mod repo_codes;
 mod rows;

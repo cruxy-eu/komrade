@@ -17,7 +17,9 @@ use std::time::Duration;
 
 use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
-use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
+use komrade_control_server::{
+    FeatureServer, MayFollow, MeIs, Publisher, Reply, SnapshotResult, WhenStopped,
+};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
     Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
@@ -119,12 +121,20 @@ impl QuestionsServer {
         (Self { shared, run }, QuestionsEvents { events })
     }
 
-    /// Puts a question on the list for the host itself, as one that is made up.
+    /// Puts a question on the list for the host itself, as one that is made up. It can be answered at once, as if its dialog
+    /// waited.
     ///
     /// # Errors
     ///
     /// As [`ask`](api::Ask) is refused.
     pub fn take(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
+        let (session, id) = (ask.asker.session.clone(), ask.id.clone());
+        self.take_as_asked(ask)?;
+        self.shared.tell(Input::Wait { session, id });
+        Ok(())
+    }
+
+    fn take_as_asked(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
         match self.shared.tell(Input::Ask(Box::new(ask))) {
             Some(Replied::Asked(asked)) => asked.map_err(wire::ask_error),
             _ => Err(api::AskError::Unknown),
@@ -168,7 +178,7 @@ impl QuestionsServer {
             self.shared.tell(Input::NotTaken { id, asker });
             api::AskError::NotValid { reason }
         })?;
-        self.take(ask)
+        self.take_as_asked(ask)
     }
 
     fn dialog_opened(
@@ -315,6 +325,22 @@ impl Shared {
 
 impl FeatureServer for QuestionsServer {
     type Feature = api::Questions;
+
+    /// What I answer goes to an agent, so none may answer itself.
+    fn me_is(&self) -> MeIs {
+        MeIs::NoAgent
+    }
+
+    /// Nothing is lost with a request that waits for my answer: the hook asks the next daemon.
+    fn when_stopped(&self, operation: &QuestionsOperation) -> WhenStopped {
+        match operation {
+            QuestionsOperation::WaitForAnswer(_) => WhenStopped::LetsGo,
+            QuestionsOperation::Ask(_)
+            | QuestionsOperation::DialogOpened(_)
+            | QuestionsOperation::DialogEnded(_)
+            | QuestionsOperation::Answer(_) => WhenStopped::Finishes,
+        }
+    }
 
     async fn carry_out(&self, actor: Actor, operation: QuestionsOperation) -> Reply {
         match (operation, actor) {

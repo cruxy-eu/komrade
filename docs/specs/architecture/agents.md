@@ -237,10 +237,11 @@ It waits for `SessionStart` too, for a second at most, because it comes rarely, 
 The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
 
-- **What was said never leaves the hook.**
+- **What was said never leaves the hook, but for what the agent asks me in a dialog**, and what that ended with.
+  [The questions](../domains/questions.md) are there to be read elsewhere, so they go to the daemon with their answers.
   An agent CLI hands its hooks my prompt, what a tool is called with, what it answered and what the agent said.
   `komrade_agents` reads the state that follows from the event, the IDs of the conversation and of the prompt, and that of the subagent that it is about.
-  Only these go to the daemon and to disk, with the session, the start and the process of the agent, and the time, and nothing is logged.
+  Of all else only these go to the daemon and to disk, with the session, the start and the process of the agent, and the time, and nothing is logged.
 - **The hook decides nothing.**
   What a report changes is decided by `komrade_session`, and what to answer in the daemon, by the features the event concerns.
   The hook is the same few lines for every agent CLI and every event.
@@ -258,8 +259,24 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and never counts over something that the daemon heard later.
   It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
 - **A hook answers fast.**
-  Every hook but the waiter answers within a second, and one that hands over mail gives up on the daemon after 200 ms, because the agent waits for it.
+  Every hook but the waiter and the one that waits for my answer answers within a second, and one that hands over mail gives up on the daemon after 200 ms, because the agent waits for it.
   The waiter is the one hook that runs in the background: see [an idle agent](#how-mail-reaches-an-agent).
+- **One hook waits for my answer, next to the dialog.**
+  It is `komrade hook <cli> --waits`, a second hook at `PermissionRequest`, and ends at once for every tool but `AskUserQuestion`.
+  It holds nothing up: the dialog stands in the terminal meanwhile, and is answered by whoever is first.
+  - It gets the ID of its question from the daemon, and asks for the answer in rounds of 20 seconds, however long I take.
+    A daemon that is away is asked again, after five seconds at most, and is told the question again when it does not know it.
+    When the reply with the ID got lost, the same hook gets the same question again.
+    One that knows no questions ends the hook.
+  - It prints `allow` with the input as it came and the answers in it, each as text and by the exact text of its question.
+    Claude Code takes anything else without a word, as if I had answered nothing.
+    So it prints nothing unless each question has an answer that it can have, and the dialog stands.
+  - Only what was read as an `AskUserQuestion` can be answered, so it never grants a permission.
+  - **It ends with its dialog.**
+    Claude Code ends it at an `Esc` and as it exits, and not when I answer in the terminal.
+    So the hook after the dialog first leaves the ID of the question in a file of the session next to its report, and then tells the daemon.
+    The hook that waits looks there in each round, and before it asks its question again: one whose dialog is over, or cannot be known to stand, says nothing more.
+  - A Claude Code that is killed ends none of its hooks, so the hook looks every five seconds whether its parent is still the same: it is run with `exec`, and is a child of Claude Code itself.
 - **Every event is also a fact.**
   `komrade_agents` turns it into a status, and a change of status that matters becomes an entry of the [journal](../domains/journal.md), with the session's address as its actor.
 

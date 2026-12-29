@@ -35,6 +35,7 @@ use crate::agents_seen::{AgentsSeen, NotRead, cli_from, conversation_to, report_
 use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
+use crate::processes;
 
 /// How many followers are attached to a terminal at a time. The others wait for their turn, which is short: tmux answers
 /// in milliseconds. While it hangs, each attach holds a thread of the daemon until it answers, also when nobody waits
@@ -712,6 +713,27 @@ where
             .map_err(|refused| not_proven(refused.to_string()))?;
         let address = kept.and_then(|kept| kept.address);
         Ok(Actor::Session { id, address })
+    }
+
+    async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+        let agents = Arc::clone(&self.agents);
+        let runs = self.carry_out(move |client| async move {
+            let above = processes::with_those_above(process).map_err(|error| error.to_string())?;
+            let kept = client
+                .addresses_kept()
+                .await
+                .map_err(|error| error.reason)?;
+            // What its hooks said says it also of a session whose record cannot be read.
+            let not_read = kept.not_read.into_iter().map(|id| (id, None));
+            let mut all = kept.of.into_iter().chain(not_read);
+            let of_it = all.find(|(id, _)| agents.is_one_of(id, &above, now()));
+            Ok(of_it.map(|(id, address)| Actor::Session { id, address }))
+        });
+        let runs: Result<_, String> = runs.await.and_then(|it| it);
+        runs.map_err(|reason| {
+            tracing::warn!(%reason, "whether an agent runs whoever asks is not known, so they are refused");
+            NotProven { reason }
+        })
     }
 
     async fn rename(

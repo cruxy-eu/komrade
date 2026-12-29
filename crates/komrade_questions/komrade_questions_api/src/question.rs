@@ -31,7 +31,7 @@ impl fmt::Debug for QuestionText {
 
 /// Something that an agent wants of me.
 ///
-/// `{ "id": "q-4k2m9x7a", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" }, "asked": { … },
+/// `{ "id": "q-4k2m9x7a…", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" }, "asked": { … },
 /// "asked_at": "2026-12-29T13:58:02Z" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
@@ -77,7 +77,7 @@ pub struct Part {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommends: Option<usize>,
     pub pick: Pick,
-    /// Whether something of it was too long, and is not all here.
+    /// Whether its dialog shows more than there is here: something was too long, or cannot be said here.
     #[serde(default, skip_serializing_if = "is_not")]
     pub is_cut: bool,
 }

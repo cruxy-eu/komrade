@@ -15,7 +15,7 @@ use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// As whom a command asks, by the environment that it runs in.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asks {
     /// As the session whose token this is.
     WithToken(Token),

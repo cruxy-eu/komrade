@@ -127,6 +127,9 @@ enum Commands {
         /// The agent CLI whose hook it is
         #[arg(value_enum)]
         cli: cmd::AgentCliArg,
+        /// Wait for the user to answer the question of the agent, and print the answer for its hook
+        #[arg(long)]
+        waits: bool,
     },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
@@ -540,7 +543,8 @@ async fn carry_out(cli: Cli) -> ExitCode {
         Commands::Answer { args } => run_waiting(cmd::answer(args).await),
         Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
-        Commands::Hook { cli } => cmd::hook(cli).await,
+        Commands::Hook { cli, waits: false } => cmd::hook(cli).await,
+        Commands::Hook { cli, waits: true } => cmd::hook_that_waits(cli).await,
         Commands::Daemon { args, command } => match command {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),

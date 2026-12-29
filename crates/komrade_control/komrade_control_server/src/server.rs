@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{ConnectInfo, Path, RawQuery, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,9 +19,9 @@ use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::feature::Outcome;
+use crate::feature::{MeIs, Outcome, WhenStopped};
 use crate::plane::{Answer, Mounted, MountedKind};
-use crate::proof;
+use crate::proof::{self, AnyProofs, Peer};
 use crate::stream::StreamContext;
 use crate::{ControlPlane, RequestSizeLimit};
 
@@ -37,12 +37,51 @@ const UNMOUNTED_SUBJECT_STREAM: &str = "/api/{feature}/subjects/{kind}/stream";
 /// The path of the bytes of a subject of a kind that is not mounted with any.
 const UNMOUNTED_SUBJECT_BYTES: &str = "/api/{feature}/subjects/{kind}/bytes";
 
+/// When a server that stops waits no more for the operations that are carried out.
+#[derive(Clone)]
+pub(crate) struct Ending {
+    stopping: watch::Receiver<bool>,
+    out_of_time: watch::Receiver<bool>,
+}
+
+impl Ending {
+    /// Waits until an operation is let go of. Without anybody who could say so it never is.
+    pub(crate) async fn of(self, when_stopped: WhenStopped) {
+        let mut said = match when_stopped {
+            WhenStopped::LetsGo => self.stopping,
+            WhenStopped::Finishes => self.out_of_time,
+        };
+        if said.wait_for(|said| *said).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 /// What every request of one feature reaches.
 #[derive(Clone)]
 struct Shared {
     mounted: Arc<dyn Mounted>,
+    proofs: Arc<dyn AnyProofs>,
     request_limit: RequestSizeLimit,
     stream: StreamContext,
+    ending: Ending,
+}
+
+impl Shared {
+    /// Who asks, as the feature has it.
+    async fn known(
+        &self,
+        actor: Actor,
+        peer: Option<Extension<ConnectInfo<Peer>>>,
+    ) -> Result<Actor, RequestError> {
+        match self.mounted.me_is() {
+            MeIs::WhoeverShowsNoToken => Ok(actor),
+            MeIs::NoAgent => {
+                let peer = peer.map(|Extension(ConnectInfo(peer))| peer);
+                proof::not_run_by_an_agent(self.proofs.as_ref(), actor, peer).await
+            }
+        }
+    }
 }
 
 /// What every request for the stream or the bytes of a subject of one kind reaches.
@@ -77,9 +116,15 @@ impl ControlPlane {
             proofs,
         } = self;
         let (stopping, stopped) = watch::channel(false);
+        let (out_of_time, is_out_of_time) = watch::channel(false);
+        let ending = Ending {
+            stopping: stopped.clone(),
+            out_of_time: is_out_of_time,
+        };
         let open = Arc::new(watch::Sender::new(0));
         let streams = ControlStreams {
             stopping,
+            out_of_time,
             open: open.subscribe(),
         };
         let context = StreamContext {
@@ -107,8 +152,10 @@ impl ControlPlane {
             .fold(unmounted, |router, (name, mounted)| {
                 let shared = Shared {
                     mounted,
+                    proofs: Arc::clone(&proofs),
                     request_limit: configuration.request_limit,
                     stream: context.clone(),
+                    ending: ending.clone(),
                 };
                 let feature = Router::new()
                     .route(&format!("/api/{name}/operations"), post(operation))
@@ -156,12 +203,13 @@ impl ControlPlane {
 /// What ends the live streams of a control plane's router. Letting go of it ends them too.
 pub struct ControlStreams {
     stopping: watch::Sender<bool>,
+    out_of_time: watch::Sender<bool>,
     open: watch::Receiver<usize>,
 }
 
 impl ControlStreams {
     /// Ends every live stream with `1001 Going Away`, ends every one that opens from now on the same way,
-    /// and waits until none is open.
+    /// and waits until none is open. Operations that [only wait](WhenStopped::LetsGo) are let go of.
     pub async fn stop(mut self) {
         self.stopping.send_replace(true);
         let _ = self.open.wait_for(|open| *open == 0).await;
@@ -175,6 +223,9 @@ impl fmt::Debug for ControlStreams {
             .finish_non_exhaustive()
     }
 }
+
+/// How long a connection may take to end after its request was let go of.
+const LETS_GO_WITHIN: Duration = Duration::from_secs(1);
 
 /// A server of the control plane alone, on a Unix socket of its own: for tests, and for a process that serves
 /// nothing else. The daemon merges [`ControlPlane::into_router`] into the router of its socket instead.
@@ -194,7 +245,11 @@ impl ControlServer {
         let (router, streams) = plane.into_router();
         let (stopping, mut stopped) = watch::channel(false);
         let serving = tokio::spawn(async move {
-            let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let serve = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<Peer>(),
+            )
+            .with_graceful_shutdown(async move {
                 let _ = stopped.wait_for(|stopping| *stopping).await;
             });
             // The listener fails only when the runtime ends, and the server ends with it.
@@ -212,7 +267,9 @@ impl ControlServer {
     ///
     /// The server takes no new request, and every follower gets a close frame with `1001 Going Away`.
     /// The requests that are being answered get their answers, for as long as the
-    /// [stop timeout](crate::ControlServerConfiguration::stop_timeout).
+    /// [stop timeout](crate::ControlServerConfiguration::stop_timeout). Those that [only wait](WhenStopped::LetsGo) are
+    /// refused at once, and all others after that time, because each connection is a task of its own, and would go on
+    /// after the one that accepts them ended.
     pub async fn stop(self) {
         let Self {
             stop_timeout,
@@ -220,12 +277,16 @@ impl ControlServer {
             stopping,
             mut serving,
         } = self;
+        let out_of_time = streams.out_of_time.clone();
         let stopped = async {
             streams.stop().await;
             stopping.send_replace(true);
             let _ = (&mut serving).await;
         };
         if tokio::time::timeout(stop_timeout, stopped).await.is_err() {
+            out_of_time.send_replace(true);
+            stopping.send_replace(true);
+            let _ = tokio::time::timeout(LETS_GO_WITHIN, &mut serving).await;
             serving.abort();
         }
     }
@@ -241,10 +302,15 @@ impl fmt::Debug for ControlServer {
 async fn operation(
     State(shared): State<Shared>,
     Extension(actor): Extension<Actor>,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     body: Body,
 ) -> Response {
+    let actor = match shared.known(actor, peer).await {
+        Ok(actor) => actor,
+        Err(error) => return refused(&error),
+    };
     let answer = match to_bytes(body, shared.request_limit.bytes()).await {
-        Ok(body) => shared.mounted.answer(actor, body).await,
+        Ok(body) => shared.mounted.answer(actor, body, shared.ending).await,
         Err(error) => Answer::Refused(RequestError::Unreadable {
             reason: format!(
                 "the body was not read, and the server takes {}: {error}",
@@ -268,11 +334,16 @@ async fn operation(
 async fn stream(
     State(shared): State<Shared>,
     Extension(actor): Extension<Actor>,
+    peer: Option<Extension<ConnectInfo<Peer>>>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
         Err(rejection) => return rejection.into_response(),
+    };
+    let actor = match shared.known(actor, peer).await {
+        Ok(actor) => actor,
+        Err(error) => return refused(&error),
     };
     let Shared {
         mounted, stream, ..

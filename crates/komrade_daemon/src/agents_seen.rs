@@ -205,6 +205,19 @@ impl AgentsSeen {
         standing.is_some_and(|it| it.is_process(run, process))
     }
 
+    /// Whether the agent of `session` runs at `now`, and is one of these processes. It waits for the disk.
+    pub(crate) fn is_one_of(
+        &self,
+        session: &SessionId,
+        processes: &BTreeSet<u32>,
+        now: Moment,
+    ) -> bool {
+        let standing = self.standing(session, now);
+        let running = standing.filter(|it| it.ended.is_none());
+        let process = running.and_then(|it| it.process);
+        process.is_some_and(|process| processes.contains(&process))
+    }
+
     /// Whether whoever asked something then still waits for me, at `now`. It waits for the disk.
     pub(crate) fn waits_since(&self, asked: &AskedAt, now: Moment) -> WaitsSince {
         let Some(standing) = self.standing(&asked.session, now) else {
@@ -752,9 +765,12 @@ mod tests {
 
         assert!(is_agent(&run, 100));
         assert!(!is_agent(&run, 200), "it is one that the agent runs");
+        assert!(agents.is_one_of(&id(), &[1, 100, 300].into(), at(9)));
+        assert!(!agents.is_one_of(&id(), &[1, 300].into(), at(9)));
         assert!(!is_agent(&AgentRun::new("two"), 100));
         agents.take(id(), report(4, AgentEvent::Ended));
         assert!(!is_agent(&run, 100));
+        assert!(!agents.is_one_of(&id(), &[100].into(), at(9)));
     }
 
     #[test]
