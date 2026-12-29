@@ -770,7 +770,6 @@ mod tests {
         std::fs::write(&hooks, "{}").unwrap();
         write_plugin(AgentCli::Claude, &plugin).unwrap();
 
-        assert!(plugin.join("skills/komrade/SKILL.md").is_file());
         for file in AgentCli::Claude.plugin() {
             let written = std::fs::read_to_string(plugin.join(file.path)).unwrap();
             assert_eq!(written, file.text);

@@ -13,7 +13,7 @@ Its home reaches the other machines for it.
 | Document | What it covers |
 |---|---|
 | [The daemon, tmux and the mesh](fleet.md) | The daemon and its roles, sessions in tmux, the terminal in HQ, how a machine reconciles, iroh, trust and pairing, and who talks to whom. |
-| [Agents, hooks and status](agents.md) | How an agent CLI is started, what its hooks report, how its status is known, how mail reaches it and leaves it, and the one skill komrade ships. |
+| [Agents, hooks and status](agents.md) | How an agent CLI is started, what its hooks report, how its status is known, how mail reaches it and leaves it, and the skills komrade ships. |
 | [Addresses](addresses.md) | The four forms of an address, who hands out each name, where a mailbox lives, and how an address is resolved. |
 | [Control plane](control-plane.md) | The API between a daemon and its clients, and between two daemons: operations, live streams, revisions, who asks, and the features. |
 | [Events](events.md) | How features tell each other what happened, and how the host wires them. |

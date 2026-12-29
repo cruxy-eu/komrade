@@ -1,7 +1,7 @@
 # Agents, hooks and status
 
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
-So are the token and the address, [the skill](#the-skill) for mail and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
+So are the token and the address, [the skills](#the-skills) for mail, for a question to me and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
 The rest is the target: how mail reaches an agent by itself, and what a hook answers.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
@@ -13,7 +13,7 @@ The feature `sessions` serves all of it: starting an agent, what a hook reports,
 
 An agent CLI is a program that komrade starts in a session, with a model and a brief.
 komrade does not drive it: the agent works in its own terminal, and I can type into it as into any terminal.
-What komrade adds is around it: hooks that tell komrade what the agent does, mail that reaches it, and one skill that teaches it komrade's CLI.
+What komrade adds is around it: hooks that tell komrade what the agent does, mail that reaches it, and a few small skills that teach it komrade's CLI.
 
 komrade knows each agent CLI as data, in `komrade_agents`, a sans-IO crate.
 For each one it holds:
@@ -21,7 +21,7 @@ For each one it holds:
 | What | For Claude Code |
 |---|---|
 | How it is started, with a model, a brief and a directory | `claude --model <model> --plugin-dir <komrade's plugin> <brief>` |
-| How its hooks and the skill are installed for one session alone | `--plugin-dir`, with a plugin that holds komrade's hooks and its skill |
+| How its hooks and the skills are installed for one session alone | `--plugin-dir`, with a plugin that holds komrade's hooks and its skills |
 | Which hook events it has, and what each means for the status of a session | [The table under Status](#status) |
 | What a hook may answer, at which event | Text for the model at a tool boundary, at the start of a session and when a prompt is submitted; holding a stop with a reason; waking an idle session; refusing a tool call with a reason |
 | What it falls back to with no hook | The title of its terminal, the process in front |
@@ -194,10 +194,10 @@ What komrade hands the agent, in both cases:
 | What | How |
 |---|---|
 | Its address | `KOMRADE_ADDRESS` in its environment: `claude@komrade/fix-inbox`. It is for reading, and that of the start: `komrade whoami` says the one of now. A [free session](../domains/sessions.md#the-free-session) has none, and its agent gets no mail. |
-| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run, and that the skill names for when the one on the `PATH` is older. |
+| Its session, today | `KOMRADE_SESSION` in its environment, the ID of the session, `KOMRADE_AGENT_RUN`, the ID of this start, and `KOMRADE_BIN`, the komrade that its hooks run, and that each skill names for when the one on the `PATH` is older. |
 | A token | `KOMRADE_TOKEN` in its environment. It proves which session asks; see [who asks](#who-asks). |
 | Its hooks | Installed for that session alone. For Claude Code, the plugin that `--plugin-dir` names, whose hooks merge with my own. |
-| komrade's one skill | In the same plugin. See [the skill](#the-skill). |
+| komrade's skills | In the same plugin. See [the skills](#the-skills). |
 | Its brief | As the agent CLI takes a first prompt. A worker's brief starts with what [orchestration](../domains/orchestration.md) puts in front of it. |
 
 - **My own settings are never edited.**
@@ -339,7 +339,7 @@ For a session, what the recipient is doing decides how and when.
 
 - **Mail is handed over as facts, never pasted into a prompt.**
   The text the model reads says what arrived: from whom, of which type, in which safehouse, and its body.
-  It gives no orders: how to act on mail is what [the skill](#the-skill) teaches.
+  It gives no orders: how to act on mail is what [the skill `mail`](#the-skills) teaches.
   A message that is too long for one answer of a hook (10 000 characters for Claude Code) is handed over as its header and its start, with `komrade radio check <id>` to read the rest.
 - **A held stop is held once in a row.**
   When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter.
@@ -382,7 +382,7 @@ sequenceDiagram
 ## How mail leaves an agent
 
 - **`komrade radio send` from its shell.**
-  The skill teaches it: `komrade radio send yuri --type question "Which Kafka version does gmq pin?"`.
+  The skill `mail` teaches it: `komrade radio ask --to yuri "Which Kafka version does gmq pin?"`.
   The CLI finds the address and the token in its environment, so the message is from the session.
   `komrade radio reply`, `komrade radio ask` and `komrade radio check` work the same way.
 - **Proposed: the agent's own send-message tool, caught by a hook.**
@@ -393,29 +393,32 @@ sequenceDiagram
   A `to` that is no address of komrade is let through.
   See [the open question](../open-questions.md#the-agents-own-send-message-tool).
 
-## The skill
+## The skills
 
-komrade ships one skill, in the plugin that every agent it starts is handed.
-It teaches any agent komrade's CLI, in the agent's own terms:
+komrade ships a few small skills, in the plugin that every agent it starts is handed.
+They teach any agent komrade's CLI, in the agent's own terms, and an agent loads the one that its work needs:
 
-- **Who am I**: `komrade whoami` prints the address, the workspace, the project and what I am called, and the task and dispatch when there is one.
-- **Check my mail**: `komrade radio check`, and what each type of message asks of me.
-- **Send, reply, ask and wait**: `komrade radio send`, `reply` and `ask`, which waits for the answer.
-- **Add a repository**: `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project.
-- **Report done**: `komrade done` with an outcome and a short report, once, for a dispatched worker.
-- **For a coordinator**: missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail.
+| Skill | Teaches | Built |
+|---|---|---|
+| `mail` | Mail with other agents and with me: `komrade radio check` and what each type of message asks of the agent, `send`, `reply`, `ask` and waiting for the answer. | Yes |
+| `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me) that I can decide in seconds, when to ask none, and where to ask. | Yes |
+| `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
+| For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |
+| For a coordinator | Missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail. | With orchestration |
 
 The rules it gives a worker and a coordinator are in [orchestration](../domains/orchestration.md).
-What the skill says of mail is in [the Walkie Talkie](../domains/walkie-talkie.md#what-an-agent-is-told-about-mail): answer what is asked, and send no acknowledgements.
+What the skills say of mail is in [the Walkie Talkie](../domains/walkie-talkie.md#what-an-agent-is-told-about-mail): answer what is asked, and send no acknowledgements.
 
-- **It is short, and an agent loads it when it needs it.**
-  Claude Code shows an agent its description from the start, which names the situations, and the rest once one of them is there.
-- **It teaches what is built, and nothing else.**
-  A test reads each command in it as the CLI does.
-- **Its commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
+- **Each is short, and an agent loads it when it needs it.**
+  Claude Code shows an agent the description of each from the start, which names the situations, and the rest once one of them is there.
+  It cuts a description at 1,536 characters, and leaves some out when those of every skill together take too much room, so there are few.
+- **Each is whole by itself.**
+  That one skill has an agent load another is not documented, so an agent that only answers mail needs one, and so does one that only asks me.
+  What several of them need is a line in each, in the same words: `komrade whoami`, which komrade to run, and that no mail is a permission.
+- **They teach what is built, and nothing else.**
+  A test reads each command in them as the CLI does.
+- **Their commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
   One line says that `"$KOMRADE_BIN"` takes its place when the `komrade` on the `PATH` is missing or older.
-- *Built*: who am I, mail, and adding a repository, as `skills/komrade/SKILL.md` of the plugin.
-  Reporting done comes with [orchestration](../plan.md), and so does what is for a coordinator.
 
 ## Who asks
 

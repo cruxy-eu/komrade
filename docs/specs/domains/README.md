@@ -105,7 +105,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Safehouse** | A thread of mail: the messages that belong together, and who takes part. |
 | **Seen mark** | The state of a change's diff when I last looked it through. |
 | **Session** | A tmux session with my shell, in a directory on one machine. Its place is a workspace, the home of a Komrade, or none. It may have an agent in it. With none it is a terminal of my own. `claude@komrade/fix-inbox`. The feature `sessions` owns it. |
-| **Skill** | What an agent reads to learn a way of working. komrade ships one, which teaches its CLI. |
+| **Skill** | What an agent reads to learn a way of working. komrade ships a few, which teach its CLI. |
 | **Snapshot** | The first message of a live stream: the whole state. |
 | **Stack** | A tree of changes, each stacked on the one whose branch is its base. One worktree of a workspace may carry one. |
 | **Status** | What the agent of a session is doing: working, blocked, waiting, done, idle. A session with no agent has none. The feature `sessions` states it. |

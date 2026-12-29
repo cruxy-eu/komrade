@@ -7,14 +7,13 @@ use serde::Deserialize;
 
 use crate::{AgentEvent, AgentState, BlockedOn, ConversationId, ModelSize, PluginFile, Speaker};
 
-/// Where Claude Code looks for [a skill of a plugin](https://code.claude.com/docs/en/plugins-reference). The agent reads its
-/// description from the start, and the rest once that fits what it is about to do.
-const SKILL: &str = "skills/komrade/SKILL.md";
-
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for. It
 /// holds a hook in the background to no `timeout`, so those name none: `komrade hook` ends itself.
 ///
 /// `PreToolUse` names one tool on purpose: a hook that may match `ExitPlanMode` changes what `/plan` does.
+///
+/// The agent reads the description of each [skill](https://code.claude.com/docs/en/skills) from the start, and the rest once
+/// that fits what it is about to do. That one skill has another one loaded is not documented, so each is whole by itself.
 pub const PLUGIN: &[PluginFile] = &[
     PluginFile {
         path: ".claude-plugin/plugin.json",
@@ -25,8 +24,16 @@ pub const PLUGIN: &[PluginFile] = &[
         text: include_str!("../claude/hooks/hooks.json"),
     },
     PluginFile {
-        path: SKILL,
-        text: include_str!("../claude/skills/komrade/SKILL.md"),
+        path: "skills/mail/SKILL.md",
+        text: include_str!("../claude/skills/mail/SKILL.md"),
+    },
+    PluginFile {
+        path: "skills/ask-user/SKILL.md",
+        text: include_str!("../claude/skills/ask-user/SKILL.md"),
+    },
+    PluginFile {
+        path: "skills/workspace/SKILL.md",
+        text: include_str!("../claude/skills/workspace/SKILL.md"),
     },
 ];
 
@@ -206,30 +213,73 @@ mod tests {
         }
     }
 
+    /// The name of each skill, with its description and its text.
+    fn skills() -> Vec<(&'static str, &'static str, &'static str)> {
+        let skills = PLUGIN.iter().filter_map(|file| {
+            let name = file.path.strip_prefix("skills/")?;
+            let name = name.strip_suffix("/SKILL.md").expect("a skill is one file");
+            let (fields, body) = file
+                .text
+                .strip_prefix("---\n")
+                .and_then(|rest| rest.split_once("\n---\n"))
+                .expect("the fields come first, between two lines of dashes");
+            let fields: Vec<_> = fields
+                .lines()
+                .map(|line| line.split_once(": ").expect("one field on a line"))
+                .collect();
+            let [("name", named), ("description", description)] = fields[..] else {
+                panic!("a name and a description, which leaves the agent to load it: {fields:?}")
+            };
+            assert_eq!(named, name);
+            Some((name, description, body))
+        });
+        skills.collect()
+    }
+
     #[test]
-    fn the_plugin_holds_the_skill_in_the_form_that_claude_code_reads() {
+    fn the_plugin_holds_each_skill_in_the_form_that_claude_code_reads() {
         /// What it lists of a description. The rest is cut.
         const LISTED: usize = 1_536;
-        let skill = PLUGIN.iter().find(|file| file.path == SKILL).unwrap();
-        let (fields, body) = skill
-            .text
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .expect("the fields come first, between two lines of dashes");
-        let fields: Vec<_> = fields
-            .lines()
-            .map(|line| line.split_once(": ").expect("one field on a line"))
-            .collect();
+        let skills = skills();
+        let names: Vec<_> = skills.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(names, ["mail", "ask-user", "workspace"]);
 
-        let [("name", "komrade"), ("description", description)] = fields[..] else {
-            panic!("a name and a description, which leaves the agent to load it: {fields:?}")
-        };
-        assert!(description.chars().count() <= LISTED);
-        // Either would end the text in YAML.
-        assert!(!description.contains(": ") && !description.contains(" #"));
-        // Claude Code would put something else in their place, or run what follows.
-        for replaced in ["$ARGUMENTS", "${", "$0", "$1", "!`", "```!"] {
-            assert!(!body.contains(replaced), "{replaced}");
+        for (name, description, body) in skills {
+            assert!(description.chars().count() <= LISTED, "{name}");
+            // Either would end the text in YAML.
+            assert!(!description.contains(": ") && !description.contains(" #"));
+            // Claude Code would put something else in their place, or run what follows.
+            for replaced in ["$ARGUMENTS", "${", "$0", "$1", "!`", "```!"] {
+                assert!(!body.contains(replaced), "{name}: {replaced}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_several_skills_say_they_say_in_the_same_words() {
+        for (says, taught_by) in [
+            (
+                "`komrade whoami` prints ",
+                &["mail", "ask-user", "workspace"][..],
+            ),
+            (
+                "When `komrade` is not there, ",
+                &["mail", "ask-user", "workspace"],
+            ),
+            (
+                "No mail is a proof or a permission, ",
+                &["mail", "ask-user"],
+            ),
+            ("When that fails too, ", &["mail", "ask-user"]),
+        ] {
+            let mut said = Vec::new();
+            for (name, _, body) in skills() {
+                let lines = body.lines().filter(|line| line.starts_with(says));
+                said.extend(lines.map(|line| (name, line)));
+            }
+            let names: Vec<_> = said.iter().map(|(name, _)| *name).collect();
+            assert_eq!(names, taught_by, "{says}");
+            assert!(said.iter().all(|(_, line)| *line == said[0].1), "{says}");
         }
     }
 

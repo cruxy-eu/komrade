@@ -159,7 +159,7 @@ A Komrade's memory is what it keeps for itself between wakes, in files in its ho
   komrade has no roles, and no lists of skills to give an agent.
 - **Its skills are not its own.**
   They come from the repositories it works in and from my own setup of its agent CLI, as for any agent.
-  komrade adds its one skill, which teaches any agent its CLI: see [the skill](../architecture/agents.md#the-skill).
+  komrade adds its own few, which teach any agent its CLI: see [the skills](../architecture/agents.md#the-skills).
 - **It is not me.**
   It acts as `yuri`, never as `tom`, and the journal says so.
 

@@ -47,7 +47,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 |---|---|
 | `komrade stop [-f]` | Removes the workspace of this session, with every other session of komrade's in it, as `komrade workspace rm .` does, but for the agent of this session: whether that works is no question. In an adopted clone it ends only this session. A free session goes with the worktree that was made for it, when there is one. It switches my terminal to the [lobby](architecture/fleet.md#removing-a-session-and-the-lobby), which runs the picker. When work would be lost, or an agent works in another session there, it asks in a tmux popup over my client, so an agent can run it too. `-f` asks nothing. |
 | `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone, which fails in a free session. |
-| `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skill, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
+| `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skills, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
 | `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
 
@@ -184,7 +184,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 ## The Walkie Talkie
 
 For me and for agents.
-The [skill](architecture/agents.md#the-skill) teaches an agent these.
+The [skills](architecture/agents.md#the-skills) teach an agent these.
 
 | Command | Does |
 |---|---|
@@ -305,7 +305,7 @@ The rest of the table comes with the store of the journal, in [C3](plan.md#c3-ke
 | `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
 | `komrade hq` | Opens komrade HQ, the `komrade_hq` next to `komrade`, on macOS, and leaves it running: closing the terminal does not close it, and what it logs goes to `hq.log` in the data directory, which starts anew above 5 MiB, with the one before kept as `hq.log.old`. It says so when the app is not installed, and how to get it. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
-| `komrade skill install [<agent-cli>]` | Puts komrade's skill where an agent CLI finds it, for agents I start by hand. |
+| `komrade skill install [<agent-cli>]` | Puts komrade's skills where an agent CLI finds them, for agents I start by hand. |
 
 ## What becomes of today's commands
 

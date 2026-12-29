@@ -596,14 +596,18 @@ mod tests {
     }
 
     #[test]
-    fn each_command_in_the_skill_is_one_that_komrade_takes() {
+    fn each_command_in_a_skill_is_one_that_komrade_takes() {
         let cli = komrade_agents::AgentCli::Claude;
         let files = cli.plugin().iter();
-        let skills: Vec<_> = files.filter(|it| it.path.ends_with("/SKILL.md")).collect();
-        let [skill] = skills[..] else {
-            panic!("komrade has one skill")
-        };
-        let (lines, spans) = code_in(skill.text);
+        let skills = files.filter(|it| it.path.ends_with("/SKILL.md"));
+        // A command may go on after the end of a line.
+        let skills: Vec<_> = skills.map(|it| it.text.replace("\\\n  ", "")).collect();
+        let (mut lines, mut spans) = (Vec::new(), Vec::new());
+        for skill in &skills {
+            let (more_lines, more_spans) = code_in(skill);
+            lines.extend(more_lines);
+            spans.extend(more_spans);
+        }
         // A permission rule matches the text of a command, so one for `komrade` allows none that starts with a variable.
         assert!(!lines.iter().any(|it| it.contains("KOMRADE_BIN")));
         let commands = lines.into_iter().chain(spans.iter().copied());
@@ -630,7 +634,7 @@ mod tests {
         ] {
             let start = format!("komrade {taught}");
             let is_taught = commands.iter().any(|it| it.starts_with(&start));
-            assert!(is_taught, "`{start}` is not in the skill");
+            assert!(is_taught, "`{start}` is in no skill");
         }
         assert_eq!(
             words_of("komrade radio reply 815 --body 'Two words' <<'EOF'"),
