@@ -292,19 +292,17 @@ pub enum Tone {
 }
 
 impl Stands {
-    /// How `session` stands, of which a message waits for me since `waits_since`, when that says more than its agent does.
-    pub(crate) fn of(session: &Session, waits_since: Option<Timestamp>) -> Self {
-        let is_there = !matches!(
-            session.state,
-            TerminalState::Gone | TerminalState::Unreachable
-        );
-        if is_there && waits_since.is_some() {
-            return Self {
-                says: Some(words::sign(Sign::Waits)),
-                tone: Tone::Sign(Sign::Waits),
-                since: waits_since,
-            };
+    /// How a session stands of which a message waits for me since `since`, whatever became of its terminal.
+    pub(crate) fn waiting(since: Timestamp) -> Self {
+        Self {
+            says: Some(words::sign(Sign::Waits)),
+            tone: Tone::Sign(Sign::Waits),
+            since: Some(since),
         }
+    }
+
+    /// How `session` stands by its agent and its terminal.
+    pub(crate) fn of(session: &Session) -> Self {
         let says = words::stands(session.agent, session.state);
         let speaks = |agent: &Agent| words::agent(agent.status).is_some();
         let does = session.agent.map(|agent| agent.since);

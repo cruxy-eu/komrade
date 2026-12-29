@@ -83,12 +83,12 @@ impl Sessions {
 
     /// How the session `id` stands, when it is known.
     pub(crate) fn stands(&self, id: &SessionId) -> Option<Stands> {
-        let waits_already = matches!(
-            self.sign_of_the_agent(id),
-            Some(Sign::Blocked | Sign::Waits)
-        );
-        let since = self.wait_since.get(id).filter(|_| !waits_already);
-        Some(Stands::of(self.get(id)?, since.copied()))
+        let session = self.get(id)?;
+        let sign = self.sign(id, AgentsAre::Known);
+        // An agent that waits says since when itself.
+        let is_of_its_mail = sign == Some(Sign::Waits) && self.sign_of_the_agent(id) != sign;
+        let since = self.wait_since.get(id).filter(|_| is_of_its_mail);
+        Some(since.map_or_else(|| Stands::of(session), |since| Stands::waiting(*since)))
     }
 
     fn sign_of_the_agent(&self, id: &SessionId) -> Option<Sign> {
