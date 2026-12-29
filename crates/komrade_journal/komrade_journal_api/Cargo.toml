@@ -11,6 +11,7 @@ description = "What the journal says over komrade's control plane, and the words
 chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_kernel.workspace = true
+komrade_text.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

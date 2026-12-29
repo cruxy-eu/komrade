@@ -6664,6 +6664,7 @@ dependencies = [
  "chrono",
  "komrade_control_api",
  "komrade_kernel",
+ "komrade_text",
  "serde",
  "serde_json",
  "thiserror 2.0.17",
