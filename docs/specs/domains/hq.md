@@ -1281,7 +1281,7 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **The word of each stamp is at the end of its line**, with the part it is on and my words.
   In a long line that can be out of sight; the mark is not, and the list has them all.
 - **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
-- **A stamp that was sent is fainter**, and one that is resolved is gone.
+- **A stamp that was sent is fainter**, and one that is resolved is in [the list](#the-list-of-stamps) alone.
 - **A stamp moves along when the code changes**: see [where a thread sits](reviewing.md#where-a-thread-sits).
   One that lost its place is in the list alone, with the old text crossed out.
 - **A stamp on a line that the diff does not have** is seen in the whole file, and its row in the list opens that.
@@ -1290,7 +1290,9 @@ It is one thin band with eight icons and their keys, and the word is there only 
 
 A button in the head of Changes has the number of stamps that were not sent, and opens the list.
 It holds those that were not sent, and those that are on their way or with the agent, each under its change and in the order of the code.
-One that is resolved leaves it.
+*Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it.
+`⌫` or a click on its "Open again" [opens one again](reviewing.md#stamps), and they leave with their review.
+On a pull request the code on my screen changes with the push, so a stamp can be resolved before I see what was done.
 
 - **A row names the stamp, the part it is on, my words and the place.**
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.

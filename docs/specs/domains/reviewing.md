@@ -199,7 +199,7 @@ A review is what I say about a change at one moment: comments on lines, a text, 
   It is written, kept and handed over with no forge and no internet.
 - **Finishing a review sets the [seen mark](#seen-mark).**
 - **A change can have several**, one after the other, as I review it again.
-  Its threads carry over from one to the next until I resolve them.
+  Its threads carry over from one to the next until they are resolved.
 - **My last verdict shows on the row**, with how many commits came after it.
   The inbox hears `ChangeReviewed` for that, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
 - **Only a finished review is an event.**
@@ -266,6 +266,7 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when its agent did not.
   So an agent that ended leaves nothing on the code for good.
+- *Assumed*: **one that I open again was not sent**, so the next `⇧T` takes it along.
 - *Assumed*: **Delete resolves itself** once nothing stands in its place any more: its file is gone, or it has no place any more and the lines around it stand together, with nothing but blank lines between.
   On a part of a line that is when nothing is left between what stood before it and after it.
   When its text was only changed it is [outdated](#where-a-thread-sits), and stays.
@@ -363,8 +364,9 @@ The comments of the draft that have no stamp go along.
 ```
 2 stamps on komrade#104, at 4be1c07.
 Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
-Do what each stamp says, and change nothing else. Commit what you change.
-Mark each one that you did as resolved: `komrade stamp resolve --change komrade#104 <number>`.
+Do what each stamp says, and change nothing else. Skip what is resolved already.
+Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change komrade#104 <number>`.
+When that is refused, go on and say so in your reply.
 Reply once when you are through: what the stamps ask you to say, and which ones you did not do and why. Leave those open.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
@@ -382,7 +384,7 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
     I said: does anyone ever reach this
 ```
 
-- **What was sent does not change, and is not sent twice.**
+- **What was sent does not change, and is not sent twice**, unless I open it again.
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
@@ -412,8 +414,9 @@ I see that in the code, so a stamp has no answer of its own.
   When there is nothing to say, it says that it is through.
 - *Assumed*: **it resolves with a command**, `komrade stamp resolve`, which the message gives whole.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
-- *Assumed*: **a session resolves only what was sent**, on a change of its own workspace.
-  My draft and the threads elsewhere are not its.
+- *Assumed*: **a session resolves only what was sent**, and what is [on its way](#stamps) too.
+  It knows the number, so the message arrived, and that ends its sending.
+- *Assumed*: **the log keeps who resolved a stamp**, and I can [open it again](hq.md#the-list-of-stamps), as when an agent resolved what it did not do.
 
 ### The review store
 
@@ -597,14 +600,14 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, whether a thread is resolved, what is on its way (the request, the text, the address and the comments), and when each was written. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), and when each was written. |
 | **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
 
 - A log has one draft at most.
 - A finished review does not change: its text, its verdict and its comments stay as they were finished.
-  That a comment is sent, and that its thread is resolved, are no part of that.
+  That a comment is sent, and that its thread is resolved and by whom, are no part of that.
 - Every comment belongs to one thread and to one review of this log.
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
@@ -612,7 +615,7 @@ Invariants:
 - A comment has a stamp, a text or both.
 - One place has one stamp at most that was not sent.
 - One request is on its way at most, and it does not change until it ended.
-- A comment that is on its way or was sent does not change.
+- A comment that is on its way or was sent does not change, until its thread is opened again.
 - A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.
   A draft needs none: each anchor holds the text it was written on.
