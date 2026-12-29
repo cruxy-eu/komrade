@@ -5,6 +5,7 @@
 //! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
 //! It is no child of the agent and in no terminal, so neither has to wait for it.
 
+mod dialog;
 mod hook;
 mod mail;
 mod report;
@@ -40,7 +41,7 @@ use crate::cmd::agent::report::{Reports, cli_as_told};
 use crate::error::CmdError;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
-pub use hook::hook;
+pub use hook::{hook, hook_that_waits};
 
 /// An agent CLI, as a command names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

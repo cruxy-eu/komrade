@@ -112,6 +112,10 @@ async fn answered(
     match left(&mut stream, key, Instant::now() + within).await {
         Some(over) => match over.how {
             How::Answered => Ok((format!("{sent}\nThe agent has your answer."), Heard::Done)),
+            // What its dialog ended with may have got lost.
+            How::WentOn => bail!(CmdError::failed(format!(
+                "{sent}\nIts agent went on, and whether it took that is not known."
+            ))),
             how => bail!(CmdError::failed(format!(
                 "Your answer came too late: {}.",
                 ended(&how)
@@ -241,6 +245,17 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
     }
 }
 
+/// How a question ended, with what I answered when its agent does not say that it took that.
+fn over_text(over: &Over) -> String {
+    match (&over.how, &over.sent) {
+        (How::WentOn, Some(sent)) => format!(
+            "you answered {}, and whether its agent took that is not known",
+            in_numbers(&sent.given)
+        ),
+        (how, _) => ended(how),
+    }
+}
+
 /// How a question ended, as the rest of a sentence.
 fn ended(how: &How) -> String {
     match how {
@@ -314,7 +329,7 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
         lines.push("These ended a moment ago:".to_owned());
         lines.extend(list.over.iter().map(|it| {
             let Question { id, asker, .. } = &it.question;
-            format!("  {id}  {}  {}", who(asker), ended(&it.how))
+            format!("  {id}  {}  {}", who(asker), over_text(it))
         }));
     }
     lines.push(NOT_IN_IT.to_owned());
@@ -649,6 +664,28 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
 
         took.unwrap();
         assert_eq!(answered.unwrap().1, Heard::Done);
+    }
+
+    #[tokio::test]
+    async fn an_answer_whose_agent_went_on_is_not_said_to_be_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let of_it = daemon_at(&socket);
+        let daemon = ControlPlane::at(at(&socket)).unwrap();
+        let answers = typed(&["2", "Kit"]);
+        let within = Duration::from_millis(1);
+        answered(&daemon, key().id(), &answers, within)
+            .await
+            .unwrap();
+        of_it.went_on.store(true, Ordering::SeqCst);
+        let printed = loop {
+            let printed = soon(text(&daemon)).await;
+            if printed.contains("These ended a moment ago") {
+                break printed;
+            }
+        };
+        let expected = "you answered 2; own words, and whether its agent took that is not known";
+        assert!(printed.contains(expected), "{printed}");
     }
 
     #[test]

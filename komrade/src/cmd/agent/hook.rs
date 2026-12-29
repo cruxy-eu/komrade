@@ -1,4 +1,5 @@
-//! `komrade hook <cli>`: what every hook of an agent that komrade started runs.
+//! `komrade hook <cli>`: what every hook of an agent that komrade started runs, and `komrade hook <cli> --waits`, which
+//! waits next to a dialog for my answer from elsewhere.
 
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
@@ -6,15 +7,19 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use komrade_agents::environment::{RUN, SESSION};
-use komrade_agents::{AgentCli, AgentEvent, HookUse, Patience, SessionOfAgent, introduction_text};
+use komrade_agents::{
+    AgentCli, AgentEvent, DialogHook, HookUse, Patience, SessionOfAgent, introduction_text,
+};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_session::{AgentReport, AgentRun, Moment};
 use komrade_sessions_client::{Actor, SessionId};
 use komrade_walkie_talkie_client::{AgentProcess, WalkieTalkieClient};
+use rustix::process::getppid;
 use tokio::time::Instant;
 
 use crate::cmd::agent::AgentCliArg;
+use crate::cmd::agent::dialog::{self, AgentOfHook, WaitsForMe};
 use crate::cmd::agent::mail::{Handed, Hook};
 use crate::cmd::agent::report::Reports;
 use crate::local_daemon::asking::{Asks, as_who_asks};
@@ -39,21 +44,89 @@ pub async fn hook(cli: AgentCliArg) -> ExitCode {
     std::process::exit(0)
 }
 
-/// `None` when there is nothing to say.
-async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
-    // It is a copy of the agent, or was moved out of the terminal of the session.
-    if std::env::var_os(cli.background_variable()).is_some() {
-        return None;
+/// How often the hook that waits looks whether its agent still runs. One that is killed ends none of its hooks.
+const LOOKS_AT_ITS_AGENT_EVERY: Duration = Duration::from_secs(5);
+
+/// Waits for my answer to the dialog that it was called for, and prints it. It prints nothing for anything else, so that
+/// nothing is ever allowed but a question that I answered. Claude Code ends it once the dialog is over.
+pub async fn hook_that_waits(cli: AgentCliArg) -> ExitCode {
+    let moment = now();
+    tokio::select! {
+        _ = wait_for_me(cli.into(), moment) => {}
+        () = its_agent_is_gone() => {}
     }
-    let session = SessionId::from(std::env::var(SESSION).ok()?);
-    let run = AgentRun::new(std::env::var(RUN).ok()?);
-    let process = std::env::var(cli.process_variable()).ok();
-    let process: Option<u32> = process.and_then(|process| process.parse().ok());
+    std::process::exit(0)
+}
+
+/// `None` when nothing was answered from here.
+async fn wait_for_me(cli: AgentCli, moment: Moment) -> Option<()> {
+    let of = OfSession::from_env(cli)?;
+    let hook = cli.read_dialog(&told().await?)?;
+    let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
+    let agent = AgentOfHook {
+        run: of.run,
+        process: of.process,
+        moment,
+    };
+    let waits = WaitsForMe::at(hook, &agent, socket, Asks::from_env().ok()?)?;
+    let given = waits.answer().await?;
+    print_out(&cli.dialog_answer(waits.dialog(), &given)?).ok()
+}
+
+/// The hook becomes this process, so its parent is the agent CLI.
+async fn its_agent_is_gone() {
+    let agent = getppid();
+    while getppid() == agent {
+        tokio::time::sleep(LOOKS_AT_ITS_AGENT_EVERY).await;
+    }
+}
+
+/// Which agent of which session a hook runs for.
+struct OfSession {
+    session: SessionId,
+    run: AgentRun,
+    process: Option<u32>,
+}
+
+impl OfSession {
+    /// `None` when it is no agent that komrade started in the terminal of a session.
+    fn from_env(cli: AgentCli) -> Option<Self> {
+        // It is a copy of the agent, or was moved out of the terminal of the session.
+        if std::env::var_os(cli.background_variable()).is_some() {
+            return None;
+        }
+        let process = std::env::var(cli.process_variable()).ok();
+        Some(Self {
+            session: SessionId::from(std::env::var(SESSION).ok()?),
+            run: AgentRun::new(std::env::var(RUN).ok()?),
+            process: process.and_then(|process| process.parse().ok()),
+        })
+    }
+}
+
+/// What the agent CLI says on the input.
+async fn told() -> Option<String> {
     let told = tokio::task::spawn_blocking(|| {
         let mut told = String::new();
         std::io::stdin().read_to_string(&mut told).map(|_| told)
     });
-    let told = told.await.ok()?.ok()?;
+    told.await.ok()?.ok()
+}
+
+fn print_out(answer: &str) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(answer.as_bytes())?;
+    out.flush()
+}
+
+/// `None` when there is nothing to say.
+async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
+    let OfSession {
+        session,
+        run,
+        process,
+    } = OfSession::from_env(cli)?;
+    let told = told().await?;
     let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
     let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket);
     let called = Called {
@@ -66,12 +139,9 @@ async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
         since,
         answered_within: ANSWERED_WITHIN,
     };
-    let print = |answer: &str| {
-        let mut out = std::io::stdout().lock();
-        out.write_all(answer.as_bytes())?;
-        out.flush()
-    };
-    called.answer(&reports, Asks::from_env().ok(), print).await;
+    called
+        .answer(&reports, Asks::from_env().ok(), print_out)
+        .await;
     Some(())
 }
 
@@ -128,6 +198,17 @@ impl Called {
             })
         });
         let event = cli.read_hook(&told);
+        let dialog = cli.read_dialog(&told).map(|hook| {
+            let run = run.clone();
+            (
+                AgentOfHook {
+                    run,
+                    process,
+                    moment,
+                },
+                hook,
+            )
+        });
         let may_hold_the_turn = hook.as_ref().is_some_and(|it| it.at.may_hold_the_turn());
         let report = async |event: Option<AgentEvent>, told_by| {
             if let Some(event) = event {
@@ -150,6 +231,12 @@ impl Called {
                 }
                 (None, Some(asks)) if begins => {
                     introduce(cli, reports.socket.clone(), asks, print).await;
+                    None
+                }
+                (None, Some(asks)) => {
+                    if let Some((agent, hook)) = dialog {
+                        say_of_dialog(&agent, &hook, reports.socket.clone(), asks).await;
+                    }
                     None
                 }
                 _ => None,
@@ -225,6 +312,18 @@ async fn hand_over(
     let radio = daemon.walkie_talkie();
     let handed = hook.hand_over(&radio, print).await?;
     Some((radio, handed))
+}
+
+/// Says what its dialog does, next to the report.
+async fn say_of_dialog(
+    agent: &AgentOfHook,
+    hook: &DialogHook,
+    socket: PathBuf,
+    asks: Asks,
+) -> Option<()> {
+    let daemon = as_who_asks(Some(socket).into(), asks).await.ok()?;
+    dialog::say(&daemon.questions(), agent, hook).await;
+    Some(())
 }
 
 /// Tells the agent what session it is in. One without an address is told nothing: it gets no mail, and cannot ask.
