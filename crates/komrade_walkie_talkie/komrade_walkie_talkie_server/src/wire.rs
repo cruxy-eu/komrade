@@ -391,8 +391,9 @@ pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError
         mail::Delivery::Mail(mail) => wire::Delivery::Mail(handed_mail_to(mail)),
         mail::Delivery::Waits(unread) => wire::Delivery::Waits(wire::Unread {
             address: unread.address,
-            messages: unread.messages,
-            from: unread.from,
+            messages: (unread.messages.into_iter())
+                .map(|mail::UnreadMessage { id, from }| wire::UnreadMessage { id, from })
+                .collect(),
         }),
     });
     Reply::of::<wire::TakeDelivery>(delivered.map_err(|error| match error {

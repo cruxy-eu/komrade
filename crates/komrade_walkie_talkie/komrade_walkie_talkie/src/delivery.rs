@@ -115,9 +115,16 @@ pub struct HandedMail {
 pub struct Unread {
     /// Whose mail it is.
     pub address: Address,
-    pub messages: usize,
-    /// What those who wrote it were called then, each once, in the order of their first message.
-    pub from: Vec<Address>,
+    /// In the order in which they were kept.
+    pub messages: Vec<UnreadMessage>,
+}
+
+/// It has no subject, which is what another agent wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadMessage {
+    pub id: MessageId,
+    /// What whoever wrote it was called then.
+    pub from: Address,
 }
 
 impl Delivery {
@@ -348,7 +355,7 @@ impl Given {
         self.seen.contains(message) || given.any(|it| it.messages.contains(message))
     }
 
-    /// What of `unread` keeps the turn of the agent at `address` from ending, once in a turn. It counts all that waits, and
+    /// What of `unread` keeps the turn of the agent at `address` from ending, once in a turn. It names all that waits, and
     /// is there only while a message is in it that did not do so too often yet: an agent may leave its mail alone.
     ///
     /// No delivery is on its way at the end of a turn, so one that nobody said was printed did not reach the agent.
@@ -365,17 +372,16 @@ impl Given {
         if !is_new || std::mem::replace(&mut self.in_this_turn.was_held, true) {
             return None;
         }
-        let mut from = Vec::new();
-        for &(id, sender) in &waits {
+        for &(id, _) in &waits {
             *self.held_for.entry(id.clone()).or_default() += 1;
-            if !from.contains(sender) {
-                from.push(sender.clone());
-            }
         }
+        let messages = waits.into_iter().map(|(id, from)| UnreadMessage {
+            id: id.clone(),
+            from: from.clone(),
+        });
         Some(Unread {
             address: address.clone(),
-            messages: waits.len(),
-            from,
+            messages: messages.collect(),
         })
     }
 

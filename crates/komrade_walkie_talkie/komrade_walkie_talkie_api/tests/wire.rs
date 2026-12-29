@@ -12,8 +12,8 @@ use komrade_walkie_talkie_api::{
     MessagesOf, Moment, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
     Reaches, Read, ReadError, ReadSafehouse, Reply, Rest, Scope, Send, SendError, SendKind, Sent,
     Since, TakeBack, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Undoing, Unread,
-    WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation, WentOn, WentOnWithoutMe,
-    WorkspaceNotKnown, Writer,
+    UnreadMessage, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation, WentOn,
+    WentOnWithoutMe, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -168,11 +168,14 @@ fn a_delivery_leaves_out_what_there_is_not() {
     travels(
         &Delivery::Waits(Unread {
             address: "claude@kp/0.19/main".parse().unwrap(),
-            messages: 2,
-            from: vec!["claude@kp/0.19/api".parse().unwrap()],
+            messages: vec![UnreadMessage {
+                id: "msg-7f3a9c-813".parse().unwrap(),
+                from: "claude@kp/0.19/api".parse().unwrap(),
+            }],
         }),
         json!({
-            "is": "waits", "address": "claude@kp/0.19/main", "messages": 2, "from": ["claude@kp/0.19/api"],
+            "is": "waits", "address": "claude@kp/0.19/main",
+            "messages": [{ "id": "msg-7f3a9c-813", "from": "claude@kp/0.19/api" }],
         }),
     );
     travels(

@@ -1,8 +1,8 @@
 //! How a hook hands the agent of a session its mail.
 
 use komrade_agents::{
-    AgentCli, HandedOverText, MailHandedOver, MailMoment, MailMomentOfTurn, MailOfHook, RestOfMail,
-    UnreadMail, unread_text,
+    AgentCli, HandedOverText, MailHandedOver, MailMoment, MailMomentOfTurn, MailOfHook,
+    MessageThatWaits, RestOfMail, UnreadMail, unread_text,
 };
 use komrade_walkie_talkie_client::{
     AgentProcess, Delivery, DeliveryPrinted, HandedMail, Moment, Rest, TakeDelivery, Takes, Turn,
@@ -84,15 +84,14 @@ impl Hook {
             return None;
         }
         let (text, handed) = match delivery {
-            Delivery::Waits(Unread {
-                address,
-                messages,
-                from,
-            }) => {
+            Delivery::Waits(Unread { address, messages }) => {
+                let named = messages.iter().map(|it| MessageThatWaits {
+                    id: it.id.to_string(),
+                    from: it.from.to_string(),
+                });
                 let text = unread_text(&UnreadMail {
                     address: address.to_string(),
-                    messages,
-                    from: from.iter().map(ToString::to_string).collect(),
+                    messages: named.collect(),
                 });
                 (text, Handed::Note)
             }
@@ -135,7 +134,9 @@ fn handed_over(delivery: &HandedMail) -> MailHandedOver<'_> {
 pub mod tests {
     use komrade_agents::ConversationId;
     use komrade_sessions_client::{Place, Token};
-    use komrade_walkie_talkie_client::{DeliveryError, Kind, MailText, Message, Timestamp, Writer};
+    use komrade_walkie_talkie_client::{
+        DeliveryError, Kind, MailText, Message, Timestamp, UnreadMessage, Writer,
+    };
 
     use super::*;
     use crate::local_daemon::ControlPlane;
@@ -172,8 +173,10 @@ pub mod tests {
     pub fn one_waits() -> Delivery {
         Delivery::Waits(Unread {
             address: "login@kp/main".parse().unwrap(),
-            messages: 1,
-            from: vec!["claude@kp/api".parse().unwrap()],
+            messages: vec![UnreadMessage {
+                id: "msg-7f3a9c-813".parse().unwrap(),
+                from: "claude@kp/api".parse().unwrap(),
+            }],
         })
     }
 

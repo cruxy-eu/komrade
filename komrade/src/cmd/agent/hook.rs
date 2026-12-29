@@ -276,7 +276,11 @@ mod tests {
     async fn an_agent_with_mail_at_the_end_of_its_turn_is_reported_as_working_and_never_as_done() {
         let (printed, asked) = ends_its_turn(Ok(one_waits()), false).await;
 
-        assert!(printed.unwrap().contains("1 unread message"));
+        assert!(
+            printed
+                .unwrap()
+                .contains("not seen yet: msg-7f3a9c-813 from")
+        );
         let [take, report] = &asked[..] else {
             panic!("{asked:?}");
         };

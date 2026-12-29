@@ -337,7 +337,7 @@ For a session, what the recipient is doing decides how and when.
 | What the session is doing | How the mail is handed over |
 |---|---|
 | Its agent is mid-turn | *Built.* At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
-| Its agent's turn ends | *Built.* The `Stop` hook answers with one line: how many messages wait, from whom, and the command that prints them. The turn goes on, and the agent runs that command. |
+| Its agent's turn ends | *Built.* The `Stop` hook answers with one line: which messages wait, from whom, and the command that prints them. The turn goes on, and the agent runs that command. |
 | Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
@@ -354,9 +354,10 @@ For a session, what the recipient is doing decides how and when.
 - **A hook answers with a text for the agent, and with nothing else.**
   It allows no tool and stops nothing.
   I see nothing of it on my screen, but for the end of a turn: there Claude Code shows it to me as `Stop hook says: …`, whole.
-- **So at the end of a turn the hook says only that mail waits**, in one line: `From komrade: 2 unread messages for claude@kp/main, from claude@kp/api and claude@kp/web.` and the command, `komrade radio check`.
+- **So at the end of a turn the hook says only that mail waits**, in one line: `From komrade: 1 message for claude@kp/main that you have not seen yet: msg-7f3a9c-813 from claude@kp/api.` and the command, `komrade radio check`.
   Claude Code folds what a command prints.
-  Three senders are named at most, and no subject, which is what another agent wrote.
+  Three messages are named at most, each with its sender and without its subject, which is what another agent wrote.
+  They are named because an agent that was told only how many wait took them for a message that it had been handed before.
   The messages count as read when the agent checks its mail, as with every check, so the line itself marks nothing, and an `Esc` after it loses nothing.
 - **A message keeps a turn from ending twice at most in one conversation**, so an agent that leaves its mail alone is not held at every end.
   A line that the hook gave up on, because the daemon answered too late, counts as one of the two.

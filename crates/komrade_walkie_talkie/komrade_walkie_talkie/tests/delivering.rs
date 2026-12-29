@@ -7,7 +7,7 @@ use common::{API, MAIN, Mail, REVIEWER, agent, at, checking, handed, message_id,
 use komrade_walkie_talkie::{
     Actor, Arrived, Body, Delivery, DeliveryError, DeliveryLimits, HandedMail, Holder, Input,
     KnownMail, MailConfig, MailStoreError, Moment, Request, Rest, SendError, SendMessage, Sought,
-    Speaks, TakeDelivery, Takes, Turn, Unread, WalkieTalkieEvent,
+    Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage, WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -42,7 +42,9 @@ async fn held(mail: &mut Mail, prompt: &str, order: u64) -> Option<Unread> {
 
 /// How many messages keep the turn from ending.
 async fn held_for(mail: &mut Mail, prompt: &str, order: u64) -> usize {
-    held(mail, prompt, order).await.map_or(0, |it| it.messages)
+    held(mail, prompt, order)
+        .await
+        .map_or(0, |it| it.messages.len())
 }
 
 /// Takes, and says that it was printed.
@@ -103,10 +105,13 @@ async fn the_end_of_a_turn_says_that_mail_waits_and_leaves_it_unread() {
 
     let held = held(&mut mail, "p", 10).await;
 
+    let unread = |id, from: &str| UnreadMessage {
+        id: message_id(id),
+        from: from.parse().unwrap(),
+    };
     let unread = Unread {
         address: MAIN.parse().unwrap(),
-        messages: 3,
-        from: vec![API.parse().unwrap(), REVIEWER.parse().unwrap()],
+        messages: vec![unread(1, API), unread(2, REVIEWER), unread(3, API)],
     };
     assert_eq!(held, Some(unread));
     let checked = mail.check(agent(MAIN), checking("a")).await.unwrap();

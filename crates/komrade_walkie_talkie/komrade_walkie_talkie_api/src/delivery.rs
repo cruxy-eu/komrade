@@ -69,7 +69,7 @@ impl Operation for TakeDelivery {
 
 /// What an agent is answered that takes its mail.
 ///
-/// `{ "is": "waits", "address": "claude@kp/main", "messages": 2, "from": ["claude@kp/api"] }`
+/// `{ "is": "waits", "address": "claude@kp/main", "messages": [{ "id": "msg-7f3a9c-813", "from": "claude@kp/api" }] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "kebab-case")]
 pub enum Delivery {
@@ -107,9 +107,16 @@ pub struct HandedMail {
 pub struct Unread {
     /// Whose mail it is.
     pub address: Address,
-    pub messages: usize,
-    /// What those who wrote it were called then, each once, in the order of their first message.
-    pub from: Vec<Address>,
+    /// In the order in which they were kept.
+    pub messages: Vec<UnreadMessage>,
+}
+
+/// It has no subject, which is what another agent wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadMessage {
+    pub id: MessageId,
+    /// What whoever wrote it was called then.
+    pub from: Address,
 }
 
 /// What is unread and not in a delivery.

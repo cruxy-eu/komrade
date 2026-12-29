@@ -8,8 +8,8 @@ use crate::mail::{LineWidth, MailToRead, mail_text};
 /// How many messages are named by their IDs alone. A check has them all.
 const MOST_NAMED: usize = 10;
 
-/// How many senders are named as a turn ends, for one line on the screen of the user.
-const MOST_SENDERS: usize = 3;
+/// How many messages are named as a turn ends, for one line on the screen of the user.
+const MOST_WAITING: usize = 3;
 
 /// How many characters of the reason of a failure are said.
 const MOST_OF_A_REASON: usize = 200;
@@ -57,31 +57,36 @@ pub enum HandedOverText {
 pub struct UnreadMail {
     /// Whose mail it is.
     pub address: String,
-    pub messages: usize,
-    /// Each sender once.
-    pub from: Vec<String>,
+    pub messages: Vec<MessageThatWaits>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageThatWaits {
+    pub id: String,
+    pub from: String,
 }
 
 /// What a hook says of `mail` at the end of a turn: one line, because an agent CLI may show it to the user too. The agent
-/// checks its mail itself then. It has no subject, which is what another agent wrote.
+/// checks its mail itself then. It names the messages, because an agent that is told only how many there are takes them
+/// for one that it was handed before. It has no subject, which is what another agent wrote.
 pub fn unread_text(mail: &UnreadMail) -> String {
-    let UnreadMail {
-        address,
-        messages,
-        from,
-    } = mail;
-    let (count, them) = match messages {
-        1 => ("1 unread message".to_owned(), "it"),
-        count => (format!("{count} unread messages"), "them"),
+    let UnreadMail { address, messages } = mail;
+    let count = self::messages(messages.len());
+    let them = match messages.len() {
+        1 => "it",
+        _ => "them",
     };
-    let named = &from[..from.len().min(MOST_SENDERS)];
-    let from = match (named, from.len() - named.len()) {
+    let waits = messages.iter().take(MOST_WAITING);
+    let named: Vec<_> = waits
+        .map(|MessageThatWaits { id, from }| format!("{id} from {from}"))
+        .collect();
+    let named = match (&named[..], messages.len() - named.len()) {
         (_, more @ 1..) => format!("{} and {more} more", named.join(", ")),
         ([first @ .., last], 0) if !first.is_empty() => format!("{} and {last}", first.join(", ")),
         (_, 0) => named.join(", "),
     };
     format!(
-        "From komrade: {count} for {address}, from {from}. `komrade radio check` prints {them}."
+        "From komrade: {count} for {address} that you have not seen yet: {named}. `komrade radio check` prints {them}."
     )
 }
 
@@ -281,28 +286,33 @@ safehouse sh-7f3a9c-813
     }
 
     #[test]
-    fn mail_at_the_end_of_a_turn_is_one_line_with_whom_it_is_from() {
-        let line = |messages, from: &[&str]| {
+    fn mail_at_the_end_of_a_turn_is_one_line_that_names_what_waits() {
+        let line = |messages: &[(&str, &str)]| {
+            let messages = messages.iter().map(|(id, from)| MessageThatWaits {
+                id: format!("msg-7f3a9c-{id}"),
+                from: (*from).to_owned(),
+            });
             unread_text(&UnreadMail {
                 address: "claude@kp/main".to_owned(),
-                messages,
-                from: from.iter().map(ToString::to_string).collect(),
+                messages: messages.collect(),
             })
         };
+        let (api, tom) = ("claude@kp/api", "tom");
 
         assert_eq!(
-            line(1, &["claude@kp/api"]),
-            "From komrade: 1 unread message for claude@kp/main, from claude@kp/api. `komrade radio check` prints it."
+            line(&[("813", api)]),
+            "From komrade: 1 message for claude@kp/main that you have not seen yet: msg-7f3a9c-813 from claude@kp/api. \
+             `komrade radio check` prints it."
         );
         assert_eq!(
-            line(3, &["claude@kp/api", "tom"]),
-            "From komrade: 3 unread messages for claude@kp/main, from claude@kp/api and tom. `komrade radio check` \
-             prints them."
+            line(&[("813", api), ("815", tom)]),
+            "From komrade: 2 messages for claude@kp/main that you have not seen yet: msg-7f3a9c-813 from claude@kp/api \
+             and msg-7f3a9c-815 from tom. `komrade radio check` prints them."
         );
-        assert!(line(9, &["a@b", "b@b", "c@b"]).contains("from a@b, b@b and c@b."));
-        assert!(
-            line(9, &["a@b", "b@b", "c@b", "d@b", "e@b"]).contains("a@b, b@b, c@b and 2 more.")
-        );
+        let three = [("1", api), ("2", tom), ("3", api)];
+        assert!(line(&three).contains("-1 from claude@kp/api, msg-7f3a9c-2 from tom and msg-"));
+        let five = [three.as_slice(), &[("4", api), ("5", api)]].concat();
+        assert!(line(&five).contains("msg-7f3a9c-3 from claude@kp/api and 2 more."));
     }
 
     #[test]
