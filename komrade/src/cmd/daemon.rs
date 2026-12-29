@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Args;
-use komrade_archive_sqlite::{FormerFiles, OpenArchiveError, SqliteArchive, SqliteSessionStore};
+use komrade_archive_sqlite::{FormerFiles, OpenArchiveError};
 use komrade_daemon::{
     AgentDirs, ClientIn, Control, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts,
     Service, ServiceKind, read_former_polling,
@@ -32,7 +32,7 @@ use crate::cmd::daemon::mail::MailParts;
 use crate::cmd::daemon::workspaces::WorkspacesParts;
 use crate::cmd::journal::journal_config;
 use crate::global::{GlobalArgs, current_repo};
-use crate::runtime::Machine;
+use crate::runtime::{Archive, Machine, SessionRecords};
 use crate::service::UserServices;
 use crate::shell::quoted;
 
@@ -347,8 +347,8 @@ async fn open_archive(
     former: &Path,
     backups: &Path,
     left: &LeftFiles,
-) -> Result<SqliteArchive, CmdError> {
-    match SqliteArchive::open_moving(database, former, backups, left).await {
+) -> Result<Archive, CmdError> {
+    match Archive::open_moving(database, former, backups, left).await {
         Err(OpenArchiveError::FormerInUse { former, .. }) => bail!(another_daemon_has(&former)),
         opened => opened.or_raise(|| CmdError::failed("The archive cannot be opened")),
     }
@@ -410,7 +410,7 @@ fn another_daemon_has(database: &Path) -> CmdError {
 /// The client for a repository, with its own configuration over the user's. It tells `told` that a session started in the
 /// worktree it made.
 fn client_in(
-    sessions: SqliteSessionStore,
+    sessions: SessionRecords,
     told: mpsc::UnboundedSender<SessionsEvent>,
 ) -> ClientIn<Machine> {
     Arc::new(move |repository| {

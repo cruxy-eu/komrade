@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use komrade_archive_sqlite::SqliteArchive;
 use komrade_daemon::{CheckoutReporter, Control, FeatureEvent};
 use komrade_events::MemoryBus;
 use komrade_git::GitoxideBackend;
@@ -18,6 +17,7 @@ use serde::Deserialize;
 
 use crate::cmd::CmdError;
 use crate::cmd::config::user_config_text;
+use crate::runtime::Archive;
 
 /// What the inbox calls the worktrees and sessions of this machine, and the name that source has in it.
 const SESSIONS: (&str, &str) = ("sessions", "Sessions");
@@ -33,7 +33,7 @@ struct Sources {
     row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
     clones: GitClones<GitoxideBackend>,
-    archive: SqliteArchive,
+    archive: Archive,
     keep_marks: chrono::TimeDelta,
 }
 
@@ -42,13 +42,13 @@ impl ReviewContext for Sources {
     type Forge = GitHubFeed;
     type Clones = GitClones<GitoxideBackend>;
     /// The archive context of the daemon, of which review sees its own stores.
-    type Stores = SqliteArchive;
+    type Stores = Archive;
 
     fn clones(&self) -> &GitClones<GitoxideBackend> {
         &self.clones
     }
 
-    fn stores(&self) -> &SqliteArchive {
+    fn stores(&self) -> &Archive {
         &self.archive
     }
 
@@ -118,7 +118,7 @@ pub async fn mounted_on(
     control: Control,
     config_file: &Path,
     clones: PathBuf,
-    archive: SqliteArchive,
+    archive: Archive,
     checkouts: CheckoutReporter,
     bus: MemoryBus<FeatureEvent>,
 ) -> Result<Control, CmdError> {

@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use komrade_archive_sqlite::SqliteArchive;
 use komrade_daemon::{MachineProjectDirs, MeshPairing, PollingHealth};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet::{ProjectDir, ProjectDirError};
@@ -11,10 +10,12 @@ use komrade_kernel::{KomradeName, MachineName};
 use komrade_machine::config::DaemonConfig;
 use komrade_machine::worktree::expand_path;
 
+use crate::runtime::Archive;
+
 /// What the fleet of this daemon is handed: the archive, the directories on this machine's disk, its pairing with
 /// others, the health of the daemon, this machine's name, and where new directories of projects go.
 pub struct FleetParts {
-    archive: SqliteArchive,
+    archive: Archive,
     dirs: MachineProjectDirs,
     pairing: MeshPairing,
     health: PollingHealth,
@@ -37,7 +38,7 @@ impl FleetParts {
     ///
     /// [`ProjectDirError`] when `workspaces_root` is no absolute path.
     pub fn new(
-        archive: SqliteArchive,
+        archive: Archive,
         pairing: MeshPairing,
         health: PollingHealth,
         host_name: &str,
@@ -103,9 +104,9 @@ fn workspaces_root(
 
 impl FleetContext for FleetParts {
     /// The archive context of the daemon, of which the fleet sees its own stores.
-    type Stores = SqliteArchive;
+    type Stores = Archive;
 
-    fn stores(&self) -> &SqliteArchive {
+    fn stores(&self) -> &Archive {
         &self.archive
     }
 
