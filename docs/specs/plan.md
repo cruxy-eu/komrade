@@ -791,6 +791,8 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
   Built at a tool boundary, at the end of a turn and with my prompt.
+- An agent is [told at the start](architecture/agents.md#what-an-agent-is-told-at-the-start) what session it is in and what mail is.
+  Built.
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
   Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.

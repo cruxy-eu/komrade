@@ -35,6 +35,7 @@ mod delivery;
 pub mod environment;
 mod first_message;
 mod harmless;
+mod introduction;
 mod mail;
 
 use std::path::Path;
@@ -44,6 +45,7 @@ pub use delivery::{
     HandedOverText, MailHandedOver, MessageThatWaits, RestOfMail, UnreadMail, unread_text,
 };
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
+pub use introduction::{SessionOfAgent, introduction_text};
 pub use mail::{
     AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,
     mail_text, message_text, quoted_cell, what_mail_counts_for,
@@ -272,7 +274,8 @@ impl AgentCli {
     }
 
     /// Whether it goes on only once the hook that was told `input` is done, because such a hook may hand over mail. That
-    /// of a helper of the agent hands over none, and is waited for all the same.
+    /// of a helper of the agent hands over none, and is waited for all the same. One at which a conversation
+    /// [begins](Self::begins_a_conversation) is waited for too, but only there, and so it may take longer.
     pub fn waits_for_the_hook(self, input: &str) -> bool {
         match self {
             Self::Claude => claude::waits_for_the_hook(input),
@@ -283,6 +286,21 @@ impl AgentCli {
     pub fn read_mail_moment(self, input: &str) -> Option<MailMomentOfTurn> {
         match self {
             Self::Claude => claude::read_mail_moment(input),
+        }
+    }
+
+    /// Whether a hook was told in `input` that the agent itself begins a conversation, or goes on with one whose beginning
+    /// it may not have in front of it any more.
+    pub fn begins_a_conversation(self, input: &str) -> bool {
+        match self {
+            Self::Claude => claude::begins_a_conversation(input),
+        }
+    }
+
+    /// What the hook at the beginning of a conversation prints for the agent to read `text` before its first prompt.
+    pub fn beginning_answer(self, text: &str) -> String {
+        match self {
+            Self::Claude => claude::beginning_answer(text),
         }
     }
 

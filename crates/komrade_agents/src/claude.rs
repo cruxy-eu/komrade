@@ -185,6 +185,19 @@ pub fn waits_for_the_hook(input: &str) -> bool {
     })
 }
 
+const BEGINS: &str = "SessionStart";
+
+/// A cleared conversation and a compacted one count too: what was said at the start is gone there. A resumed one is told
+/// again, because its session may have another address since.
+pub fn begins_a_conversation(input: &str) -> bool {
+    let told: Result<Told, _> = serde_json::from_str(input);
+    told.is_ok_and(|told| told.hook_event_name == BEGINS && !told.is_of_a_subagent())
+}
+
+pub fn beginning_answer(text: &str) -> String {
+    said_at(BEGINS, text)
+}
+
 /// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it too
 /// was seen with 2.1.358. Without it a subagent would take the mail of its agent.
 pub fn read_mail_moment(input: &str) -> Option<MailMomentOfTurn> {
@@ -213,10 +226,14 @@ pub fn read_mail_moment(input: &str) -> Option<MailMomentOfTurn> {
 pub fn hook_answer(moment: MailMoment, text: &str) -> Option<String> {
     let mut hooks = MAIL_HOOKS.into_iter();
     let (event, _) = hooks.find(|(_, at)| *at == moment)?;
+    Some(said_at(event, text))
+}
+
+fn said_at(event: &str, text: &str) -> String {
     let answer = serde_json::json!({
         "hookSpecificOutput": { "hookEventName": event, "additionalContext": text },
     });
-    Some(answer.to_string())
+    answer.to_string()
 }
 
 pub fn read_hook(input: &str) -> Option<AgentEvent> {
@@ -636,8 +653,8 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_waits_for_the_hooks_that_hand_over_mail_and_for_the_one_that_it_always_waits_for()
-     {
+    fn claude_code_waits_for_the_hooks_that_say_something_and_for_the_one_that_it_always_waits_for()
+    {
         let hooks: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
         let mut waited_for = BTreeSet::new();
         for (event, groups) in hooks["hooks"].as_object().unwrap() {
@@ -647,7 +664,8 @@ mod tests {
             }) {
                 let command = hook["command"].as_str().unwrap();
                 // What it prints elsewhere is thrown away: Claude Code would show it to me, or to the agent.
-                let expected = match MAIL_HOOKS.iter().any(|(name, _)| name == event) {
+                let speaks = event == BEGINS || MAIL_HOOKS.iter().any(|(name, _)| name == event);
+                let expected = match speaks {
                     true => r#""$KOMRADE_BIN" hook claude 2>/dev/null || true"#,
                     false => r#""$KOMRADE_BIN" hook claude >/dev/null 2>&1 || true"#,
                 };
@@ -660,9 +678,32 @@ mod tests {
             }
         }
         let expected = MAIL_HOOKS.iter().map(|(event, _)| *event);
-        let expected = expected.chain(["Interrupt"]);
+        let expected = expected.chain([BEGINS, "Interrupt"]);
         assert_eq!(waited_for, expected.collect());
         assert_eq!(hooks["hooks"]["PreToolUse"][0]["matcher"], ASKS_ME);
+    }
+
+    #[test]
+    fn a_conversation_begins_for_the_agent_and_never_for_a_subagent() {
+        for source in ["startup", "resume", "clear", "compact", "fork"] {
+            let input = format!(r#"{{ "hook_event_name": "SessionStart", "source": "{source}" }}"#);
+            assert!(begins_a_conversation(&input), "{source}");
+        }
+        for input in [
+            r#"{ "hook_event_name": "SessionStart", "source": "startup", "agent_id": "a1" }"#,
+            r#"{ "hook_event_name": "UserPromptSubmit" }"#,
+            "no JSON",
+        ] {
+            assert!(!begins_a_conversation(input), "{input}");
+        }
+        let groups: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
+        let matcher = &groups["hooks"]["SessionStart"][0]["matcher"];
+        assert_eq!(matcher, "startup|resume|clear|compact|fork");
+        let answer: serde_json::Value = serde_json::from_str(&beginning_answer("Hi")).unwrap();
+        let expected = serde_json::json!({
+            "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": "Hi" },
+        });
+        assert_eq!(answer, expected);
     }
 
     #[test]

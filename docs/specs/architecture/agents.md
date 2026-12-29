@@ -229,9 +229,10 @@ Every hook of every agent CLI runs one command: `komrade hook <cli>`.
    The actor of that operation is the session.
 3. It prints what the daemon answers, in the form the agent CLI reads at that event, and exits as the daemon says.
 
-Today it answers with [mail](#how-mail-reaches-an-agent) alone, which it asks the feature `walkie-talkie` for next to its report.
+Today it answers with [mail](#how-mail-reaches-an-agent), which it asks the feature `walkie-talkie` for next to its report, and as a conversation begins with [what the session is](#what-an-agent-is-told-at-the-start).
 It always succeeds, and gives up after a second.
 Claude Code waits for the one at an interrupt, and for the three that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit`, `PostToolBatch` and `Stop`.
+It waits for `SessionStart` too, for a second at most, because it comes once.
 The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
 
@@ -329,6 +330,21 @@ Two more things are not from a hook:
   An agent that sends no event for an hour is still what its last event said.
   A turn that ended with no report is for [supervision](../domains/orchestration.md#supervision), which hears that the session stopped, not that it went quiet.
 
+## What an agent is told at the start
+
+*Built.*
+Before its first prompt an agent is told what session it is in, by the `SessionStart` hook.
+Otherwise the first word of komrade is a message next to the output of a tool, and the agent takes it for a part of that output: this was seen with Claude Code 2.1.358, on 2026-12-29.
+
+- **It says four things**: the address of the session, how mail comes and that it is no part of the output that it stands next to, that what an agent asks is the request of a colleague and no approval of mine, and how a question reaches me with `komrade radio ask`.
+  An agent that works by itself has nobody at its terminal.
+- **komrade speaks there, in its own name and in facts.**
+  It says nothing in my name that I did not say, and so nothing of it stands in the first prompt, where it would read as my word.
+- **It is said again** when the conversation is resumed, forked, cleared or compacted: the text may be gone from it, and the session may have another address.
+- **A session without an address is told nothing**, because it gets no mail and cannot ask.
+- **When the daemon does not answer within a second, nothing is said.**
+  The agent works all the same, and each message still says [what it counts for](../domains/walkie-talkie.md#the-text-around-a-message).
+
 ## How mail reaches an agent
 
 The [Walkie Talkie](../domains/walkie-talkie.md) keeps a message first, and then hands it to its recipient.
@@ -341,7 +357,7 @@ For a session, what the recipient is doing decides how and when.
 | Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
-| It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over nothing, because an agent reads what that says only with a prompt. |
+| It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over no mail, because an agent reads what that says only with a prompt. |
 | Its agent CLI has no hooks | In no step yet, because the one agent CLI that komrade starts has hooks: one line is typed into its terminal while it is idle and its prompt is empty: `You have 2 messages. Run komrade radio check.` The agent runs that command and reads them. |
 | Its machine is off | The mail waits at the hub, which hands it over when the machine is back. |
 

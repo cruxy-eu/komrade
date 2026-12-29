@@ -6,11 +6,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use komrade_agents::environment::{RUN, SESSION};
-use komrade_agents::{AgentCli, AgentEvent};
+use komrade_agents::{AgentCli, AgentEvent, SessionOfAgent, introduction_text};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_session::{AgentReport, AgentRun, Moment};
-use komrade_sessions_client::SessionId;
+use komrade_sessions_client::{Actor, SessionId};
 use komrade_walkie_talkie_client::{AgentProcess, WalkieTalkieClient};
 use tokio::time::Instant;
 
@@ -28,8 +28,8 @@ const DONE_WITHIN: Duration = Duration::from_secs(1);
 /// saying that the mail was printed, and once more for the report where that [waits for the mail](mail_then_report).
 const ANSWERED_WITHIN: Duration = Duration::from_millis(200);
 
-/// Says what the agent does now, hands it its mail, and always succeeds: a hook never keeps an agent from going on. It
-/// prints nothing but what it says of mail.
+/// Says what the agent does now, tells it of its session, hands it its mail, and always succeeds: a hook never keeps an
+/// agent from going on. It prints nothing but what it says to the agent.
 pub async fn hook(cli: AgentCliArg) -> ExitCode {
     let moment = now();
     let since = Instant::now();
@@ -142,6 +142,10 @@ impl Called {
                 (Some(hook), Some(asks)) => {
                     hand_over(hook, reports.socket.clone(), asks, print).await
                 }
+                (None, Some(asks)) if cli.begins_a_conversation(&told) => {
+                    introduce(cli, reports.socket.clone(), asks, print).await;
+                    None
+                }
                 _ => None,
             }
         };
@@ -217,6 +221,30 @@ async fn hand_over(
     Some((radio, handed))
 }
 
+/// Tells the agent what session it is in. One without an address is told nothing: it gets no mail, and cannot ask.
+async fn introduce(
+    cli: AgentCli,
+    socket: PathBuf,
+    asks: Asks,
+    print: impl FnOnce(&str) -> std::io::Result<()>,
+) -> Option<()> {
+    let daemon = as_who_asks(Some(socket).into(), asks).await.ok()?;
+    let sessions = daemon.sessions();
+    let (actor, fleet) = tokio::join!(sessions.who_am_i(), daemon.fleet_directory());
+    let Actor::Session {
+        address: Some(address),
+        ..
+    } = actor.ok()?.ok()?
+    else {
+        return None;
+    };
+    let text = introduction_text(&SessionOfAgent {
+        address: address.to_string(),
+        user: fleet.ok()?.me.to_string(),
+    });
+    print(&cli.beginning_answer(&text)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -236,10 +264,24 @@ mod tests {
         delivered: std::result::Result<Delivery, DeliveryError>,
         active: bool,
     ) -> (Option<String>, Vec<String>) {
+        let told = format!(
+            r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400",
+                "stop_hook_active": {active}, "background_tasks": [] }}"#
+        );
+        let place = Place::Workspace {
+            workspace: "kp/main".parse().unwrap(),
+        };
+        answers(told, place, delivered).await
+    }
+
+    /// What a whole hook that was `told` this prints and asks the daemon, in a session in `place`.
+    async fn answers(
+        told: String,
+        place: Place,
+        delivered: std::result::Result<Delivery, DeliveryError>,
+    ) -> (Option<String>, Vec<String>) {
         let daemon = FakeDaemon::with(Answers {
-            session: session_in(Place::Workspace {
-                workspace: "kp/main".parse().unwrap(),
-            }),
+            session: session_in(place),
             mail: Some(Mail {
                 delivered,
                 ..Mail::default()
@@ -254,10 +296,7 @@ mod tests {
             session: "a1b2c3d4".into(),
             run: AgentRun::new("one"),
             process: Some(31),
-            told: format!(
-                r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400",
-                    "stop_hook_active": {active}, "background_tasks": [] }}"#
-            ),
+            told,
             moment: now(),
             since: Instant::now(),
             answered_within: Duration::from_secs(20),
@@ -270,6 +309,33 @@ mod tests {
         let asks = Asks::WithToken(Token::new(TOKEN_OF_THE_SESSION).unwrap());
         soon(called.answer(&reports, Some(asks), print)).await;
         (printed, daemon.asked())
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_told_of_its_session_as_its_conversation_begins_and_of_none_without_an_address()
+     {
+        let begins = async |source, place| {
+            let told = format!(
+                r#"{{ "hook_event_name": "SessionStart", "session_id": "7c41e0b2", "source": "{source}" }}"#
+            );
+            answers(told, place, Err(DeliveryError::NotItsAgent))
+                .await
+                .0
+        };
+        for source in ["startup", "resume", "clear", "compact"] {
+            let place = Place::Workspace {
+                workspace: "kp/main".parse().unwrap(),
+            };
+            let printed = begins(source, place).await.unwrap();
+
+            assert!(printed.contains(r#""hookEventName":"SessionStart""#));
+            assert!(
+                printed.contains("The address of this session is login@kp/main."),
+                "{printed}"
+            );
+            assert!(printed.contains("--to tom "), "{printed}");
+        }
+        assert_eq!(begins("startup", Place::Free).await, None);
     }
 
     #[tokio::test]
