@@ -12,10 +12,10 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogError, DialogOpened, EndedWith, How, InTerminal, Keeping, LogPage, OpenQuestion,
-    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
-    Questions, QuestionsChange, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals,
-    Timestamp, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
+    DialogError, DialogOpened, EndedWith, How, InTerminal, Keeping, LeftDialog, LogPage,
+    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
+    QuestionText, Questions, QuestionsChange, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn,
+    Terminals, Timestamp, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
     question_of_dialog,
 };
 

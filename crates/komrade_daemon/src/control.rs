@@ -15,6 +15,7 @@ use komrade_journal::{Happened, JournalConfig, JournalStores};
 use komrade_journal_server::JournalServer;
 use komrade_kernel::{JournalId, MailMark, SessionId};
 use komrade_machine::Context;
+use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::config::ProjectsConfig;
 use komrade_questions::{QuestionStores, QuestionsConfig, QuestionsEvent};
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
@@ -38,6 +39,7 @@ use crate::configured_projects::InConfiguredProjectsAndSessions;
 use crate::event::FeatureEvent;
 use crate::health::PollingHealth;
 use crate::journal::Entries;
+use crate::left_dialogs;
 use crate::mail_addresses::AddressesHere;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
@@ -433,6 +435,18 @@ impl Control {
         self.mounted.questions.get_or_init(|| questions);
         tokio::spawn(put_questions_on_bus(events, bus));
         Ok(self)
+    }
+
+    /// The same control plane, whose questions know what the hooks of agents left in `files` while no daemon heard them.
+    /// It is there before anybody is served.
+    pub async fn with_left_dialogs(self, files: AgentFiles) -> Self {
+        if let Some(questions) = self.mounted.questions.get() {
+            let sessions = self.mounted.served_sessions.get().map(AsRef::as_ref);
+            let taken = left_dialogs::take(questions, sessions, files).await;
+            // The store may take long, or fail.
+            tokio::spawn(taken.leave_once_saved());
+        }
+        self
     }
 
     /// The questions, once they are mounted: whoever stops the daemon has them [save](QuestionsServer::stop) what waits.

@@ -257,7 +257,10 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
 - **A hook leaves what is known in a file, before it tells the daemon.**
   The file is what a daemon reads that did not hear the hook, because it was down or started again since.
   It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and never counts over something that the daemon heard later.
+  What an agent asks me in a dialog lies next to it, and what I answered there, each with its text until the decision log has how the dialog ended.
+  A daemon reads that as it starts, before it serves anybody, so neither a question nor an answer is lost while none runs.
   It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
+  What was asked and answered there stays until a daemon has started that has it in the decision log.
 - **A hook answers fast.**
   Every hook but the waiter and the one that waits for my answer answers within a second, and one that hands over mail gives up on the daemon after 200 ms, because the agent waits for it.
   The waiter is the one hook that runs in the background: see [an idle agent](#how-mail-reaches-an-agent).
@@ -266,6 +269,8 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   It holds nothing up: the dialog stands in the terminal meanwhile, and is answered by whoever is first.
   - It gets the ID of its question from the daemon, and asks for the answer in rounds of 20 seconds, however long I take.
     A daemon that is away is asked again, after five seconds at most, and is told the question again when it does not know it.
+    What was asked before the dialog opened it says once more first, from the file where the hook before the dialog left it: the daemon may have been away then, or too slow.
+    So a question keeps its text also when the daemon was away as its dialog opened.
     When the reply with the ID got lost, the same hook gets the same question again.
     One that knows no questions ends the hook.
   - It prints `allow` with the input as it came and the answers in it, each as text and by the exact text of its question.
@@ -274,8 +279,9 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   - Only what was read as an `AskUserQuestion` can be answered, so it never grants a permission.
   - **It ends with its dialog.**
     Claude Code ends it at an `Esc` and as it exits, and not when I answer in the terminal.
-    So the hook after the dialog first leaves the ID of the question in a file of the session next to its report, and then tells the daemon.
-    The hook that waits looks there in each round, and before it asks its question again: one whose dialog is over, or cannot be known to stand, says nothing more.
+    So the hook after the dialog first leaves what it ended with in that file of the session, and then tells the daemon.
+    The hook that waits looks there in each round, and before it asks its question again: one whose dialog is over, or cannot be known to stand, asks nothing more.
+    While the end is not known to be in the decision log, because the daemon was too slow, this hook tells it once more, with my answer.
   - A Claude Code that is killed ends none of its hooks, so the hook looks every five seconds whether its parent is still the same: it is run with `exec`, and is a child of Claude Code itself.
 - **Every event is also a fact.**
   `komrade_agents` turns it into a status, and a change of status that matters becomes an entry of the [journal](../domains/journal.md), with the session's address as its actor.

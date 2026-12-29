@@ -15,7 +15,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 
 | Part | What it is |
 |---|---|
-| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one, as with a commit in git. |
+| **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
 | **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
@@ -117,7 +117,11 @@ A CLI may number its dialogs anew in each start, and they are other questions al
   When another dialog waits for that one already, when it asks something else, when it is over, or when an earlier one of that speaker has no dialog yet either, the dialog gets none, and is answered in its terminal.
   So the text can only say no, and no answer goes to a dialog that may be another one.
 - **A question can be answered here once a dialog waits for it**, and is open in its terminal until then.
-- Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started again before the question was [kept](#what-is-kept).
+- Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started again before the question was [kept](#what-is-kept), or have been away as the dialog opened.
+- **What was asked and answered while no daemon ran is told to the next one as it starts**, by what the hooks left on disk.
+  It stays there until it is in the [decision log](#the-decision-log), so a daemon that ends before that leaves it to the next one.
+  A question that I left with `Esc` meanwhile is known only until the same agent asks again.
+- A question of more than 8 parts or 20 answers, and the 21st open one of a session, is not taken: it is answered in its terminal, and Claude Code asks none of the first two kinds.
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.
 - **An answer goes into the dialog as text**: the answers that I chose in their order, and then my own words, with `, ` between them.
@@ -190,6 +194,7 @@ A question is told to other features by its ID and its session: that it was aske
   When the archive fails, or takes longer than two seconds, the answer goes to its agent all the same.
 - **That something is not kept is said**: in the live state, by `komrade questions` and `komrade answer`, and in the log of the daemon.
   What was missed is tried again, after a second at first and once a minute at most, and is lost when the daemon stops before that.
+  What was asked in a dialog and what that ended with is not: it is still on disk, where the hooks left it, for the next daemon.
 - **An open one that cannot be read is said in the list**, as "1 question cannot be read by this komrade", until it is asked again.
 - One that is [refused](#the-states) for its size, or because its session has too many open, was never on the list and is not kept.
 - A daemon that cannot load what is kept does not start: it would ask me again what I answered, and write over it.

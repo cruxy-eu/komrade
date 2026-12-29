@@ -449,6 +449,11 @@ impl Questions {
         self.keeper.is_saving()
     }
 
+    /// Whether the question `id` is kept as it is now. One that is not known is.
+    pub fn is_kept(&self, id: &QuestionId) -> bool {
+        !self.keeper.is_unsaved(id)
+    }
+
     /// How many questions are not kept as they are now: what is lost of them if the daemon ends now.
     pub fn unsaved(&self) -> usize {
         self.keeper.unsaved()

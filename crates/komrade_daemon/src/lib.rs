@@ -22,6 +22,7 @@ mod event;
 mod former_polling;
 mod health;
 mod journal;
+mod left_dialogs;
 mod machines;
 mod made_worktrees;
 mod mail_addresses;

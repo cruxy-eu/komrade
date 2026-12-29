@@ -13,8 +13,9 @@ use komrade_agents::{
 use komrade_control_client::SendError;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_questions_client::{
-    AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith, Part, PartGiven, Pick,
-    QuestionId, QuestionText, QuestionsClient, Speaker, Timestamp, Waited, question_of_dialog,
+    AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith, LeftDialog, Part,
+    PartGiven, Pick, QuestionId, QuestionText, QuestionsClient, Speaker, Timestamp, Waited,
+    question_of_dialog,
 };
 use komrade_session::{AgentRun, Moment};
 use komrade_sessions_client::SessionId;
@@ -45,21 +46,106 @@ impl AgentOfHook {
     }
 }
 
-/// Leaves on disk that a dialog ended, before the daemon is told: it may be away, and is told once. The hook that waits for
-/// my answer from elsewhere ends with that.
+/// Leaves on disk what a dialog is about to ask, or what it ended with, before the daemon is told: it may be away, and is
+/// told once. A daemon that starts reads it, and so does the hook that waits for my answer from elsewhere.
 pub async fn leave(files: &AgentFiles, agent: &AgentOfHook, hook: &DialogHook) {
-    let DialogDoes::Ended { id, .. } = &hook.does else {
-        return;
-    };
-    let question = question_of_dialog(agent.run.as_str(), id);
-    let (files, session) = (files.clone(), agent.session.clone());
-    let left = tokio::task::spawn_blocking(move || files.end_dialog(&session, &question));
-    let _ = left.await;
+    let speaker = agent.speaker(hook);
+    match &hook.does {
+        DialogDoes::Begins { id, dialog } => {
+            let id = question_of_dialog(&speaker.run, id);
+            let ask = ask(id, speaker, agent.moment.at, dialog);
+            change(files, &agent.session, move |mut left| {
+                left.retain(|it| match it {
+                    LeftDialog::Open { ask: before } => {
+                        before.id != ask.id && may_still_wait(&before.speaker, &ask.speaker)
+                    }
+                    LeftDialog::Ended { .. } | LeftDialog::Kept { .. } => true,
+                });
+                left.push(LeftDialog::Open { ask });
+                left
+            })
+            .await;
+        }
+        DialogDoes::Ended { id, with } => {
+            let id = question_of_dialog(&speaker.run, id);
+            let ended = ended_with(with);
+            let ended = DialogEnded { id, speaker, ended };
+            change(files, &agent.session, move |left| {
+                let (it, mut left): (Vec<_>, Vec<_>) =
+                    left.into_iter().partition(|it| *it.id() == ended.id);
+                let ask = it.into_iter().find_map(|it| match it {
+                    LeftDialog::Open { ask } => Some(ask),
+                    LeftDialog::Ended { ask, .. } => ask,
+                    LeftDialog::Kept { .. } => None,
+                });
+                left.push(LeftDialog::Ended { ask, ended });
+                left
+            })
+            .await;
+        }
+        DialogDoes::Waits { .. } => {}
+    }
+}
+
+/// What fails is left out: the agent goes on as if komrade were not there.
+async fn change(
+    files: &AgentFiles,
+    session: &SessionId,
+    change: impl FnOnce(Vec<LeftDialog>) -> Vec<LeftDialog> + Send + 'static,
+) {
+    let (files, session) = (files.clone(), session.clone());
+    let changed = tokio::task::spawn_blocking(move || files.change_dialogs(&session, change));
+    let _ = changed.await;
+}
+
+/// Tells the daemon what a dialog ended with, which answers once that is in the decision log. It is on disk until then.
+async fn tell_end(
+    questions: &QuestionsClient,
+    files: &AgentFiles,
+    session: &SessionId,
+    ended: DialogEnded,
+) {
+    let id = ended.id.clone();
+    let left = dialogs(files, session).await.unwrap_or_default();
+    let ask = left.into_iter().find_map(|it| match it {
+        LeftDialog::Ended { ask, ended } if ended.id == id => ask,
+        LeftDialog::Open { .. } | LeftDialog::Ended { .. } | LeftDialog::Kept { .. } => None,
+    });
+    // One that was too slow to hear the question would not know what ended. To any other one it says nothing new.
+    if let Some(ask) = ask {
+        let _ = questions.ask(ask).await;
+    }
+    if let Ok(Ok(())) = questions.dialog_ended(ended).await {
+        let kept = move |it: LeftDialog| if *it.id() == id { it.kept() } else { it };
+        change(files, session, move |left| {
+            left.into_iter().map(kept).collect()
+        })
+        .await;
+    }
+}
+
+/// `None` when they cannot be read.
+async fn dialogs(files: &AgentFiles, session: &SessionId) -> Option<Vec<LeftDialog>> {
+    let (files, session) = (files.clone(), session.clone());
+    let left = tokio::task::spawn_blocking(move || files.dialogs(&session));
+    left.await.ok()?.ok()
+}
+
+/// Whether what `speaker` asked may still wait for me while `now` asks: not that of an agent before this one, and not that
+/// of a turn that is over. The end of a dialog that I left with `Esc` is never said.
+fn may_still_wait(speaker: &Speaker, now: &Speaker) -> bool {
+    let is_the_same = speaker.process == now.process && speaker.helper == now.helper;
+    speaker.run == now.run && (!is_the_same || speaker.prompt == now.prompt)
 }
 
 /// Says that a dialog is about to open, or what one ended with. What fails is left out: the agent goes on as if komrade
-/// were not there, and the list has it as one that asks in its terminal.
-pub async fn say(questions: &QuestionsClient, agent: &AgentOfHook, hook: &DialogHook) {
+/// were not there, and the daemon has it later from what this one [left](leave).
+pub async fn say(
+    questions: &QuestionsClient,
+    files: &AgentFiles,
+    agent: &AgentOfHook,
+    hook: &DialogHook,
+) {
     let speaker = agent.speaker(hook);
     match &hook.does {
         DialogDoes::Begins { id, dialog } => {
@@ -71,9 +157,8 @@ pub async fn say(questions: &QuestionsClient, agent: &AgentOfHook, hook: &Dialog
         DialogDoes::Ended { id, with } => {
             let id = question_of_dialog(&speaker.run, id);
             let ended = ended_with(with);
-            let _ = questions
-                .dialog_ended(DialogEnded { id, speaker, ended })
-                .await;
+            let ended = DialogEnded { id, speaker, ended };
+            tell_end(questions, files, &agent.session, ended).await;
         }
         // Another hook waits with it.
         DialogDoes::Waits { .. } => {}
@@ -91,6 +176,18 @@ pub struct WaitsForMe {
     asks: Asks,
     /// After how long it asks a daemon again that does not answer.
     pauses: ExponentialBuilder,
+    /// [`ROUND_WITHIN`], but for a test.
+    round_within: Duration,
+}
+
+/// Whether a dialog waits, by what [the hook after it](leave) left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stands {
+    Yes,
+    /// It ended, and with what may not be in the decision log.
+    Ended(Box<DialogEnded>),
+    /// The decision log has how it ended, or that cannot be known.
+    NotAnyMore,
 }
 
 /// What one question to the daemon came to.
@@ -135,6 +232,7 @@ impl WaitsForMe {
             socket,
             asks,
             pauses,
+            round_within: ROUND_WITHIN,
         })
     }
 
@@ -148,12 +246,18 @@ impl WaitsForMe {
         let mut question = None;
         let mut pauses = self.pauses.build();
         loop {
-            if let Some(question) = &question
-                && self.is_over(question).await
-            {
-                return None;
+            if let Some(question) = &question {
+                match self.stands(question).await {
+                    Stands::Yes => {}
+                    Stands::Ended(ended) => {
+                        let _ = tokio::time::timeout(self.round_within, self.is_over(*ended)).await;
+                        return None;
+                    }
+                    // A question that nobody asks must not come back.
+                    Stands::NotAnyMore => return None,
+                }
             }
-            let round = tokio::time::timeout(ROUND_WITHIN, self.round(&mut question)).await;
+            let round = tokio::time::timeout(self.round_within, self.round(&mut question)).await;
             match round.unwrap_or(Err(NotNow)) {
                 Ok(Round::Answered(given)) => {
                     return Some(given.into_iter().map(dialog_answer).collect());
@@ -165,13 +269,44 @@ impl WaitsForMe {
         }
     }
 
-    /// Also when it is not known whether its dialog still stands: a question that nobody asks must not come back.
-    async fn is_over(&self, question: &QuestionId) -> bool {
-        let (files, session, question) =
-            (self.files.clone(), self.session.clone(), question.clone());
-        let ended =
-            tokio::task::spawn_blocking(move || files.has_dialog_ended(&session, &question));
-        !matches!(ended.await, Ok(Ok(false)))
+    async fn stands(&self, question: &QuestionId) -> Stands {
+        let Some(left) = dialogs(&self.files, &self.session).await else {
+            return Stands::NotAnyMore;
+        };
+        match left.into_iter().find(|it| it.id() == question) {
+            Some(LeftDialog::Open { .. }) | None => Stands::Yes,
+            Some(LeftDialog::Ended { ended, .. }) => Stands::Ended(Box::new(ended)),
+            Some(LeftDialog::Kept { .. }) => Stands::NotAnyMore,
+        }
+    }
+
+    /// A daemon that was too slow to hear it would take an answer that nobody fetches, and not know mine.
+    async fn is_over(&self, ended: DialogEnded) {
+        let daemon = as_who_asks(Some(self.socket.clone()).into(), self.asks.clone()).await;
+        if let Ok(daemon) = daemon {
+            tell_end(&daemon.questions(), &self.files, &self.session, ended).await;
+        }
+    }
+
+    /// What the speaker of this dialog asked before it opened, as [the hook before it](leave) left it.
+    async fn left(&self) -> Vec<Ask> {
+        let now = &self.speaker;
+        let left = dialogs(&self.files, &self.session)
+            .await
+            .unwrap_or_default()
+            .into_iter();
+        let asked = left.filter_map(|it| match it {
+            LeftDialog::Open { ask } => Some(ask),
+            LeftDialog::Ended { .. } | LeftDialog::Kept { .. } => None,
+        });
+        let is_of_it = |it: &Ask| {
+            let then = Speaker {
+                order: it.speaker.order,
+                ..now.clone()
+            };
+            it.speaker == then && then.order < now.order
+        };
+        asked.filter(is_of_it).collect()
     }
 
     async fn round(&self, question: &mut Option<QuestionId>) -> Result<Round, NotNow> {
@@ -181,6 +316,12 @@ impl WaitsForMe {
         let id = match question {
             Some(id) => id.clone(),
             None => {
+                // The daemon may have been away, or too slow, when they were asked. One that it knows is not asked anew.
+                for ask in self.left().await {
+                    if let Err(error) = questions.ask(ask).await {
+                        return may_be_back(&error);
+                    }
+                }
                 let opened = DialogOpened {
                     speaker: self.speaker.clone(),
                     parts: parts(&self.dialog),
@@ -199,7 +340,7 @@ impl WaitsForMe {
         match questions.wait_for_answer(id.clone()).await {
             Ok(Ok(Waited::Answered { given })) => Ok(Round::Answered(given)),
             Ok(Ok(Waited::Open)) => Ok(Round::Open),
-            Ok(Ok(Waited::NotKnown)) if self.is_over(&id).await => Ok(Round::Ends),
+            Ok(Ok(Waited::NotKnown)) if self.stands(&id).await != Stands::Yes => Ok(Round::Ends),
             Ok(Ok(Waited::NotKnown)) => {
                 let ask = ask(id, self.speaker.clone(), self.asked_at, &self.dialog);
                 match questions.ask(ask).await {
@@ -458,7 +599,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let _daemon = daemon_at(&socket).await;
-        say(&of_session(&socket), &agent(10), &begins(COLOURS)).await;
+        say(
+            &of_session(&socket),
+            &files_at(&socket),
+            &agent(10),
+            &begins(COLOURS),
+        )
+        .await;
 
         let waits = waits(COLOURS, &socket).unwrap();
         let both = async { tokio::join!(waits.answer(), answer_blue(&socket)) };
@@ -474,7 +621,7 @@ mod tests {
         let ended = r#", "tool_use_id": "toolu_1",
             "tool_response": { "answers": { "Which colour?": "Blue" } }"#;
         let ended = hook("PostToolUse", COLOURS, ended);
-        say(&of_session(&socket), &agent(20), &ended).await;
+        say(&of_session(&socket), &files_at(&socket), &agent(20), &ended).await;
         let list = mine(&socket).list().await.unwrap();
         assert_eq!(list.questions, []);
         assert_eq!(list.over[0].how, How::Answered);
@@ -485,7 +632,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let first = daemon_at(&socket).await;
-        say(&of_session(&socket), &agent(10), &begins(COLOURS)).await;
+        say(
+            &of_session(&socket),
+            &files_at(&socket),
+            &agent(10),
+            &begins(COLOURS),
+        )
+        .await;
 
         let waits = waits(COLOURS, &socket).unwrap();
         let restarts = async {
@@ -507,7 +660,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let first = daemon_at(&socket).await;
-        say(&of_session(&socket), &agent(10), &begins(COLOURS)).await;
+        say(
+            &of_session(&socket),
+            &files_at(&socket),
+            &agent(10),
+            &begins(COLOURS),
+        )
+        .await;
 
         let waits = waits(COLOURS, &socket).unwrap();
         let restarts = async {
@@ -523,6 +682,109 @@ mod tests {
         let (given, _second) = soon(both).await;
         assert_eq!(given, None);
         assert_eq!(mine(&socket).list().await.unwrap().questions, []);
+    }
+
+    #[tokio::test]
+    async fn a_question_whose_dialog_opens_while_the_daemon_is_away_is_asked_once_it_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let files = files_at(&socket);
+        leave(&files, &agent(10), &begins(COLOURS)).await;
+
+        let waits = waits(COLOURS, &socket).unwrap();
+        let starts = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let daemon = daemon_at(&socket).await;
+            let list = list_once(&socket, AnsweredWhere::Here).await;
+            let question = &list.questions[0].question;
+            assert_eq!(question.id, question_of_dialog("one", "toolu_1"));
+            assert_eq!(question.asked_at, agent(10).moment.at);
+            answer_blue(&socket).await;
+            daemon
+        };
+        let both = async { tokio::join!(waits.answer(), starts) };
+        let (given, _daemon) = soon(both).await;
+        assert_eq!(given, blue());
+
+        let ended = r#", "tool_use_id": "toolu_1",
+            "tool_response": { "answers": { "Which colour?": "Blue" } }"#;
+        let ended = hook("PostToolUse", COLOURS, ended);
+        leave(&files, &agent(20), &ended).await;
+        let left = || files.dialogs::<LeftDialog>(&agent(20).session).unwrap();
+        assert!(matches!(
+            left()[..],
+            [LeftDialog::Ended { ask: Some(_), .. }]
+        ));
+        say(&of_session(&socket), &files, &agent(20), &ended).await;
+        let id = question_of_dialog("one", "toolu_1");
+        assert_eq!(left(), [LeftDialog::Kept { id }]);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_did_not_hear_that_a_dialog_ended_hears_it_from_the_hook_that_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let _daemon = daemon_at(&socket).await;
+        say(
+            &of_session(&socket),
+            &files_at(&socket),
+            &agent(10),
+            &begins(COLOURS),
+        )
+        .await;
+
+        let waits = WaitsForMe {
+            round_within: Duration::from_millis(300),
+            ..waits(COLOURS, &socket).unwrap()
+        };
+        let ends = async {
+            list_once(&socket, AnsweredWhere::Here).await;
+            let ended = r#", "tool_use_id": "toolu_1",
+                "tool_response": { "answers": { "Which colour?": "Red" } }"#;
+            let ended = hook("PostToolUse", COLOURS, ended);
+            leave(&files_at(&socket), &agent(20), &ended).await;
+        };
+        let both = async { tokio::join!(waits.answer(), ends) };
+        assert_eq!(soon(both).await.0, None);
+        let list = mine(&socket).list().await.unwrap();
+        assert_eq!(list.questions, []);
+        let red = PartGiven {
+            answers: [1].into(),
+            words: None,
+        };
+        let given = Some(vec![red]);
+        assert_eq!(list.over[0].how, How::InItsTerminal { given });
+    }
+
+    #[tokio::test]
+    async fn what_was_left_of_a_turn_or_an_agent_that_is_over_goes_with_the_next_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = files_at(&dir.path().join("daemon.sock"));
+        let begins = |dialog: &str, prompt: &str, helper: Option<&str>| {
+            let rest = format!(r#", "tool_use_id": "{dialog}""#);
+            DialogHook {
+                prompt: Some(prompt.to_owned()),
+                helper: helper.map(str::to_owned),
+                ..hook("PreToolUse", COLOURS, &rest)
+            }
+        };
+        let left = || {
+            let left: Vec<LeftDialog> = files.dialogs(&agent(0).session).unwrap();
+            left.iter().map(|it| it.id().clone()).collect::<Vec<_>>()
+        };
+        leave(&files, &agent(10), &begins("own", "p1", None)).await;
+        leave(&files, &agent(11), &begins("helper", "p1", Some("a7"))).await;
+        assert_eq!(left().len(), 2);
+        leave(&files, &agent(12), &begins("next", "p2", None)).await;
+        let expected = ["helper", "next"].map(|it| question_of_dialog("one", it));
+        assert_eq!(left(), expected);
+
+        let another = AgentOfHook {
+            run: AgentRun::new("two"),
+            ..agent(13)
+        };
+        leave(&files, &another, &begins("next", "p1", None)).await;
+        assert_eq!(left(), [question_of_dialog("two", "next")]);
     }
 
     #[tokio::test]
@@ -547,7 +809,13 @@ mod tests {
         let _daemon = daemon_at(&socket).await;
         let alike = ["Red", "Red"];
         assert!(waits(alike, &socket).is_none());
-        say(&of_session(&socket), &agent(10), &begins(alike)).await;
+        say(
+            &of_session(&socket),
+            &files_at(&socket),
+            &agent(10),
+            &begins(alike),
+        )
+        .await;
         let list = soon(list_once(&socket, AnsweredWhere::InItsTerminal)).await;
         assert_eq!(list.questions.len(), 1);
     }

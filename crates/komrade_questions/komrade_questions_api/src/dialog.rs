@@ -1,4 +1,45 @@
 use komrade_kernel::QuestionId;
+use serde::{Deserialize, Serialize};
+
+use crate::{Ask, DialogEnded};
+
+/// What the hooks of an agent leave on disk of one dialog that asks me something. They tell the daemon as well, and once:
+/// one that was away, too slow, or gone before it saved that, has it from there.
+///
+/// `{ "is": "ended", "ask": { … }, "ended": { … } }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum LeftDialog {
+    /// No end of it is known.
+    Open { ask: Ask },
+    /// It ended, and with what is not known to be in the decision log.
+    Ended {
+        /// Missing when what it asks was not left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<Ask>,
+        ended: DialogEnded,
+    },
+    /// It ended, and the decision log has it. Its hook that waits still has to see that it is over.
+    Kept { id: QuestionId },
+}
+
+impl LeftDialog {
+    pub fn id(&self) -> &QuestionId {
+        match self {
+            Self::Open { ask } => &ask.id,
+            Self::Ended { ended, .. } => &ended.id,
+            Self::Kept { id } => id,
+        }
+    }
+
+    /// What is left of it once the decision log has it.
+    pub fn kept(self) -> Self {
+        match self {
+            Self::Ended { ended, .. } => Self::Kept { id: ended.id },
+            Self::Open { .. } | Self::Kept { .. } => self,
+        }
+    }
+}
 
 /// The question that the dialog `dialog` asks, by the ID that its agent CLI gives it in the start `run` of the agent. An
 /// agent CLI may number its dialogs anew in each start.
@@ -38,6 +79,19 @@ mod tests {
             one,
             question_of_dialog("a-start", "toolu_01F7yW6VqRCE8zpgDwpUYekX")
         );
+    }
+
+    #[test]
+    fn a_dialog_is_left_with_what_it_ended_with_until_that_is_kept() {
+        let id = question_of_dialog("one", "toolu_1");
+        let written = format!(
+            r#"{{"is":"ended","ended":{{"id":"{id}","speaker":{{"run":"one","order":20}},"ended":{{"with":"answer","reads":[[{{"answers":[2]}}]]}}}}}}"#
+        );
+        let left: LeftDialog = serde_json::from_str(&written).unwrap();
+        assert_eq!(left.id(), &id);
+        assert_eq!(serde_json::to_string(&left).unwrap(), written);
+        let kept = serde_json::to_string(&left.kept()).unwrap();
+        assert_eq!(kept, format!(r#"{{"is":"kept","id":"{id}"}}"#));
     }
 
     #[test]

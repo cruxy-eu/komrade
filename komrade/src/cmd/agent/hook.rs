@@ -242,7 +242,7 @@ impl Called {
                 }
                 (None, Some(asks)) => {
                     if let Some((agent, hook)) = dialog {
-                        say_of_dialog(&agent, &hook, reports.socket.clone(), asks).await;
+                        say_of_dialog(&agent, &hook, reports, asks).await;
                     }
                     None
                 }
@@ -325,11 +325,12 @@ async fn hand_over(
 async fn say_of_dialog(
     agent: &AgentOfHook,
     hook: &DialogHook,
-    socket: PathBuf,
+    reports: &Reports,
     asks: Asks,
 ) -> Option<()> {
-    let daemon = as_who_asks(Some(socket).into(), asks).await.ok()?;
-    dialog::say(&daemon.questions(), agent, hook).await;
+    let daemon = as_who_asks(Some(reports.socket.clone()).into(), asks);
+    let daemon = daemon.await.ok()?;
+    dialog::say(&daemon.questions(), &reports.files, agent, hook).await;
     Some(())
 }
 

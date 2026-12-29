@@ -20,7 +20,7 @@ mod operation;
 mod question;
 mod waiting;
 
-pub use dialog::question_of_dialog;
+pub use dialog::{LeftDialog, question_of_dialog};
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
 pub use log::{Keeping, LogPage, ReadLog, ReadLogError, UnreadableQuestion};
 pub use operation::{
