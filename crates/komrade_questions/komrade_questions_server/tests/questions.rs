@@ -17,7 +17,7 @@ use komrade_questions::{
 };
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
-    How, Keeping, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange,
+    Facts, How, Keeping, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange,
     QuestionsClient, ReadLog, ReadLogError, Speaker, Terminals, Waited,
 };
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
@@ -219,8 +219,9 @@ fn parts() -> Vec<Part> {
     vec![Part {
         text: QuestionText::new("Which colour?"),
         title: None,
+        background: None,
         choices: vec![choice("Red"), choice("Blue")],
-        recommends: None,
+        advice: None,
         pick: Pick::One,
         is_cut: false,
     }]
@@ -241,6 +242,7 @@ fn ask() -> Ask {
         id: id(),
         speaker: speaker(10),
         asked: Asked::Choice { parts: parts() },
+        facts: Facts::default(),
         asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
         answered: AnsweredWhere::Here,
     }
@@ -623,6 +625,7 @@ fn over(second: u8) -> KeptQuestion {
         address: None,
         refs: Vec::new(),
         asked: komrade_questions::Asked::Choice(Parts::new(vec![part]).expect("a question")),
+        facts: komrade_questions::Facts::default(),
         asked_at: at.into(),
     };
     let ended = Some((komrade_questions::How::WentOn, at.into()));

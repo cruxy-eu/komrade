@@ -41,6 +41,8 @@ pub struct Question {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<QuestionRef>,
     pub asked: Asked,
+    #[serde(default, skip_serializing_if = "Facts::is_empty")]
+    pub facts: Facts,
     pub asked_at: Timestamp,
 }
 
@@ -54,6 +56,37 @@ pub enum QuestionRef {
         number: ItemNumber,
     },
     /// A kind that this client does not know. It shows nothing for it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What its agent says around a question, as far as it does. A dialog has none of it.
+///
+/// `{ "holds_up": "the release of 0.19", "without_an_answer": "I take `main`.", "undoing": "final" }`
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    /// What else waits for the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds_up: Option<QuestionText>,
+    /// What happens when I say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without_an_answer: Option<QuestionText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoing: Option<Undoing>,
+}
+
+impl Facts {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Whether what I decide can be turned round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Undoing {
+    CanBeUndone,
+    Final,
     #[serde(other)]
     Unknown,
 }
@@ -81,22 +114,41 @@ pub enum Asked {
 }
 
 /// `{ "text": "Which colour?", "title": "Colour", "choices": [{ "answer": "Red", "leads_to": "It stands out." }],
-/// "recommends": 1, "pick": "one" }`
+/// "advice": { "is": "recommends", "answer": 1 }, "pick": "one" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
     pub text: QuestionText,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<QuestionText>,
+    /// What is good to know for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<QuestionText>,
     /// The answers to choose from. Without any, only own words answer it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
-    /// The number of the answer that the agent advises, from 1.
+    /// What the agent would do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recommends: Option<usize>,
+    pub advice: Option<Advice>,
     pub pick: Pick,
     /// Whether its dialog shows more than there is here: something was too long, or cannot be said here.
     #[serde(default, skip_serializing_if = "is_not")]
     pub is_cut: bool,
+}
+
+/// `{ "is": "recommends", "answer": 1, "why": "Nothing needs a port." }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum Advice {
+    Recommends {
+        /// The number of the answer, from 1.
+        answer: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<QuestionText>,
+    },
+    /// It recommends none.
+    Nothing { why: QuestionText },
+    #[serde(other)]
+    Unknown,
 }
 
 fn is_not(it: &bool) -> bool {

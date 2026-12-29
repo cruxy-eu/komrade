@@ -13,8 +13,8 @@ use komrade_agents::{
 use komrade_control_client::SendError;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_questions_client::{
-    AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith, LeftDialog, Part,
-    PartGiven, Pick, QuestionId, QuestionText, QuestionsClient, Speaker, Timestamp, Waited,
+    AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith, Facts, LeftDialog,
+    Part, PartGiven, Pick, QuestionId, QuestionText, QuestionsClient, Speaker, Timestamp, Waited,
     question_of_dialog,
 };
 use komrade_session::{AgentRun, Moment};
@@ -375,6 +375,7 @@ fn ask(id: QuestionId, speaker: Speaker, asked_at: Timestamp, dialog: &Dialog) -
         asked: Asked::Choice {
             parts: parts(dialog),
         },
+        facts: Facts::default(),
         asked_at,
         answered: match dialog.takes() {
             DialogTakes::Answers => AnsweredWhere::Here,
@@ -388,6 +389,7 @@ fn parts(dialog: &Dialog) -> Vec<Part> {
     let parts = dialog.questions().iter().map(|question| Part {
         text: text(&question.text),
         title: question.title.as_ref().map(text),
+        background: None,
         choices: question
             .choices
             .iter()
@@ -396,7 +398,7 @@ fn parts(dialog: &Dialog) -> Vec<Part> {
                 leads_to: choice.leads_to.as_ref().map(text),
             })
             .collect(),
-        recommends: None,
+        advice: None,
         pick: match question.picks {
             DialogPicks::One => Pick::One,
             DialogPicks::Several => Pick::Several,

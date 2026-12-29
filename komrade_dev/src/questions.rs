@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{TimeDelta, Utc};
 use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions::{
-    Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Given, How, KeptQuestion,
+    Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Facts, Given, How, KeptQuestion,
     OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, QuestionStore,
     QuestionStoreError, QuestionsConfig, Sent,
 };
@@ -35,7 +35,7 @@ pub fn seeds() -> Vec<Ask> {
                 Some("Everybody can, and somebody has to reset them."),
             ),
         ],
-        Some(Advice::Recommends { answer: 1 }),
+        Some(Advice::recommends(1, None)),
         Pick::One,
     );
     let pages = Part::new(
@@ -93,6 +93,7 @@ fn ask(
         },
         address: address.map(|it| it.parse().expect("an address")),
         asked: Asked::Choice(Parts::new(parts).expect("a question")),
+        facts: Facts::default(),
         asked_at: Utc::now(),
         answered,
     }
@@ -188,6 +189,7 @@ fn decided(
         asker,
         address,
         asked,
+        facts,
         ..
     } = ask(id, asker, vec![part], AnsweredWhere::Here);
     let Asked::Choice(parts) = &asked;
@@ -212,6 +214,7 @@ fn decided(
         address,
         refs: pull_request.into_iter().collect(),
         asked,
+        facts,
         asked_at: at - TimeDelta::minutes(4),
     };
     let sent = sent.map(|given| Sent { given, at });

@@ -2,8 +2,8 @@
 
 use komrade_kernel::ItemNumber;
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Choice, Given, How, KeptQuestion, OwnWords, Part, PartGiven,
-    Parts, Pick, Question, QuestionRef, Sent,
+    Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, OwnWords, Part,
+    PartGiven, Parts, Pick, Question, QuestionRef, Sent, Undoing,
 };
 
 use crate::{first_moment, later, named};
@@ -19,16 +19,23 @@ fn whole(character: char) -> Question {
         "Which colour?\n\nIt is on every page.",
         Some("Colour"),
         colours,
-        Some(Advice::Recommends { answer: 1 }),
+        Some(Advice::recommends(1, Some("It is seen from afar."))),
         Pick::One,
     );
+    let colour = colour.with_background("The old one is grey.\n\nNobody chose it.");
     let pages = vec![
         Choice::new("The start", None),
         Choice::new("The rest", None),
     ];
     let pages = Part::new("On which pages?", None, pages, None, Pick::Several);
     let pages = pages.with_more_in_its_dialog();
-    let name_it = Part::new("What is it called?", None, Vec::new(), None, Pick::One);
+    let name_it = Part::new(
+        "What is it called?",
+        None,
+        Vec::new(),
+        Advice::nothing("It is about taste."),
+        Pick::One,
+    );
     Question {
         id: named(character),
         asker: Asker {
@@ -42,6 +49,11 @@ fn whole(character: char) -> Question {
         address: Some("claude@kp/0.19/api".parse().expect("an address")),
         refs: refs(),
         asked: Asked::Choice(Parts::new(vec![colour, pages, name_it]).expect("a question")),
+        facts: Facts::new(
+            Some("the release of 0.19"),
+            Some("I take red."),
+            Some(Undoing::Final),
+        ),
         asked_at: first_moment(),
     }
 }
@@ -74,6 +86,7 @@ pub(crate) fn bare(character: char) -> Question {
         address: None,
         refs: Vec::new(),
         asked: Asked::Choice(Parts::new(vec![part]).expect("a question")),
+        facts: Facts::default(),
         asked_at: first_moment(),
     }
 }
@@ -145,11 +158,18 @@ pub fn examples() -> Vec<KeptQuestion> {
     };
     let answered = KeptQuestion::new(question, Some(sent), None);
     let asked = KeptQuestion::new(bare('i'), None, None);
+    let can_be_undone = Question {
+        facts: Facts::new(None, None, Some(Undoing::CanBeUndone)),
+        ..bare('j')
+    };
+    let can_be_undone = KeptQuestion::new(can_be_undone, None, None);
     let ways = ways(&bare('b'));
     assert_eq!(ways.len(), 7, "each has an ID");
     let over = ('b'..='h')
         .zip(ways)
         .map(|(it, (how, sent))| KeptQuestion::new(bare(it), sent, Some((how, later(5)))));
-    let all = std::iter::once(answered).chain(over).chain([asked]);
+    let all = std::iter::once(answered)
+        .chain(over)
+        .chain([asked, can_be_undone]);
     all.map(|it| it.expect("a question to keep")).collect()
 }

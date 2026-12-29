@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 
-use crate::asked::{AnsweredWhere, Asked, Parts, QuestionRef};
+use crate::asked::{AnsweredWhere, Asked, Facts, Parts, QuestionRef};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
 use crate::given::{Given, NotGivenError, PartGiven};
 use crate::keeping::{Changed, Keeper, Keeping};
@@ -29,6 +29,7 @@ pub struct Question {
     /// What it is about, as that was then. There may be nothing.
     pub refs: Vec<QuestionRef>,
     pub asked: Asked,
+    pub facts: Facts,
     pub asked_at: DateTime<Utc>,
 }
 
@@ -121,6 +122,7 @@ pub struct Ask {
     pub asker: Asker,
     pub address: Option<SessionAddress>,
     pub asked: Asked,
+    pub facts: Facts,
     /// When it asked first, which is before now when the daemon started since then.
     pub asked_at: DateTime<Utc>,
     pub answered: AnsweredWhere,
@@ -725,11 +727,14 @@ impl Questions {
             asker,
             address,
             asked,
+            facts,
             asked_at,
             answered,
         } = ask;
         // Whoever asks again may do so from another hook, at another moment.
-        let is_the_same = |known: &Question| known.asker.speaks_as(&asker) && known.asked == asked;
+        let is_the_same = |known: &Question| {
+            known.asker.speaks_as(&asker) && known.asked == asked && known.facts == facts
+        };
         let mut held = self.held.iter_mut();
         let held = held.find(|it| it.open.question.id == id);
         let known = match (&held, self.over.by_id.get(&id)) {
@@ -762,6 +767,7 @@ impl Questions {
             address: address.clone(),
             refs: Vec::new(),
             asked,
+            facts,
             // A clock that was set back since then makes none that is still to come.
             asked_at: asked_at.min(now.at),
         };
@@ -1168,6 +1174,7 @@ mod tests {
             asker,
             address: None,
             asked: Asked::Choice(parts("Which secret?")),
+            facts: Facts::default(),
             asked_at: at(0).at,
             answered: AnsweredWhere::Here,
         }))
@@ -1718,6 +1725,7 @@ mod tests {
             address: None,
             refs: Vec::new(),
             asked: Asked::Choice(parts("Which secret?")),
+            facts: Facts::default(),
             asked_at: at(0).at,
         }
     }

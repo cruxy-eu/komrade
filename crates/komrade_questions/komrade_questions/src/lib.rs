@@ -13,6 +13,7 @@
 //! | [`Question`], [`OpenQuestion`] | What one agent wants of me and by whom, and how far it is. |
 //! | [`Asker`] | The start of an agent in a session, the helper of it that asks, and when it did. |
 //! | [`Parts`], [`Part`] | What is asked, each part with its answers to choose from. |
+//! | [`Facts`] | What its agent says around it: what waits for it, and whether it can be undone. |
 //! | [`Given`], [`PartGiven`] | An answer: numbers, own words or both, for each part. |
 //! | [`Over`], [`How`] | A question that ended, and how. |
 //! | [`KeptQuestion`], [`LogPage`] | A question as it is kept, and a part of the decision log. |
@@ -31,7 +32,8 @@ mod memory;
 mod questions;
 
 pub use asked::{
-    Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick, QuestionRef,
+    Advice, AnsweredWhere, Asked, Choice, Facts, Line, Part, Parts, PartsError, Pick, QuestionRef,
+    Undoing,
 };
 pub use asker::{
     AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,

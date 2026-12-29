@@ -147,7 +147,7 @@ pub trait QuestionStores: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asked::{Asked, Choice, Part, Parts, Pick};
+    use crate::asked::{Asked, Choice, Facts, Part, Parts, Pick};
     use crate::asker::{AgentStart, Asker};
     use crate::given::{Given, PartGiven};
 
@@ -177,6 +177,7 @@ mod tests {
             address: None,
             refs: Vec::new(),
             asked: Asked::Choice(parts()),
+            facts: Facts::default(),
             asked_at: DateTime::UNIX_EPOCH,
         }
     }

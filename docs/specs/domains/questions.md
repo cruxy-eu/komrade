@@ -17,7 +17,8 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 |---|---|
 | **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
-| **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
+| **Parts** | 1 to 8, each with a text, a title, what is good to know for it, the answers to choose from with what each leads to, the one that the agent recommends and why, or that it recommends none and why, and whether I pick one or several. |
+| **Facts** | What waits for the answer, what happens when I say nothing, and whether what I decide can be undone. Each is there when its agent said it, and is its word alone. A dialog says none of them. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
 | **Refs** | What it is about besides its workspace, all of it optional: pull requests, and *next* a ticket. |
 | **Answered where** | Here, or in its terminal alone. |

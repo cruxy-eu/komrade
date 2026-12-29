@@ -3,11 +3,11 @@
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions_api::{
-    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogOpened, EndedWith, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
+    Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
+    DialogOpened, EndedWith, Facts, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
     Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange,
     QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals, Timestamp,
-    UnreadableQuestion, WaitForAnswer, Waited,
+    Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -63,6 +63,7 @@ fn part() -> Part {
     Part {
         text: text("Which colour?"),
         title: Some(text("Colour")),
+        background: None,
         choices: vec![
             Choice {
                 answer: text("Red"),
@@ -73,7 +74,10 @@ fn part() -> Part {
                 leads_to: None,
             },
         ],
-        recommends: Some(1),
+        advice: Some(Advice::Recommends {
+            answer: 1,
+            why: None,
+        }),
         pick: Pick::One,
         is_cut: false,
     }
@@ -84,7 +88,7 @@ fn part_as_json() -> Value {
         "text": "Which colour?",
         "title": "Colour",
         "choices": [{ "answer": "Red", "leads_to": "It stands out." }, { "answer": "Blue" }],
-        "recommends": 1,
+        "advice": { "is": "recommends", "answer": 1 },
         "pick": "one",
     })
 }
@@ -122,6 +126,7 @@ fn question() -> Question {
         asked: Asked::Choice {
             parts: vec![part()],
         },
+        facts: Facts::default(),
         asked_at: at(),
     }
 }
@@ -145,6 +150,41 @@ fn with(more: &Value) -> Value {
 }
 
 #[test]
+fn what_an_agent_says_around_its_question() {
+    let recommends = Advice::Recommends {
+        answer: 2,
+        why: Some(text("Nothing needs a port.")),
+    };
+    let json = json!({ "is": "recommends", "answer": 2, "why": "Nothing needs a port." });
+    is_written_as(&recommends, &json);
+    let nothing = Advice::Nothing {
+        why: text("It is about taste."),
+    };
+    let json = json!({ "is": "nothing", "why": "It is about taste." });
+    is_written_as(&nothing, &json);
+
+    let facts = Facts {
+        holds_up: Some(text("the release of 0.19")),
+        without_an_answer: Some(text("I take `main`.")),
+        undoing: Some(Undoing::Final),
+    };
+    let json = json!({
+        "holds_up": "the release of 0.19",
+        "without_an_answer": "I take `main`.",
+        "undoing": "final",
+    });
+    is_written_as(&facts, &json);
+    is_written_as(&Undoing::CanBeUndone, &json!("can-be-undone"));
+    is_written_as(
+        &Question {
+            facts,
+            ..question()
+        },
+        &with(&json!({ "facts": json })),
+    );
+}
+
+#[test]
 fn what_a_session_asks_for() {
     let ask = Ask {
         id: id(),
@@ -152,6 +192,7 @@ fn what_a_session_asks_for() {
         asked: Asked::Choice {
             parts: vec![part()],
         },
+        facts: Facts::default(),
         asked_at: at(),
         answered: AnsweredWhere::Here,
     };

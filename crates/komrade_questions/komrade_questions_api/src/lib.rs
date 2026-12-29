@@ -28,8 +28,8 @@ pub use operation::{
     QuestionsOperation, Speaker, WaitForAnswer, WaitForAnswerError, Waited,
 };
 pub use question::{
-    AnsweredWhere, Asked, Asker, Choice, How, OpenQuestion, Over, Part, PartGiven, Pick, Question,
-    QuestionRef, QuestionText, Sent,
+    Advice, AnsweredWhere, Asked, Asker, Choice, Facts, How, OpenQuestion, Over, Part, PartGiven,
+    Pick, Question, QuestionRef, QuestionText, Sent, Undoing,
 };
 pub use waiting::Waiting;
 
