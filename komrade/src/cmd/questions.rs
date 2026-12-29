@@ -14,7 +14,7 @@ use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, OpenQuestion, OpenQuestions,
     Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions, QuestionsChange,
-    StandsStillOn, State, Timestamp,
+    StandsStillOn, Timestamp,
 };
 use tokio::time::Instant;
 
@@ -223,11 +223,14 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
 fn ended(how: &How) -> String {
     match how {
         How::Answered => "its agent has your answer".to_owned(),
-        How::InItsTerminal { given } => {
+        How::InItsTerminal { given: Some(given) } => {
             format!(
                 "it was answered in its terminal, with {}",
                 in_numbers(given)
             )
+        }
+        How::InItsTerminal { given: None } => {
+            "it was answered in its terminal, and with what is not known".to_owned()
         }
         How::WentOn => "its agent went on without an answer".to_owned(),
         How::AskerGone => "its agent runs no more".to_owned(),
@@ -305,23 +308,18 @@ fn question_lines(open: &OpenQuestion, now: Timestamp, lines: &mut Vec<String>) 
             lines.push("  This komrade does not know what it asks: update it.".to_owned());
         }
     }
-    match &open.state {
-        State::Open {
-            answered: AnsweredWhere::Here,
-        } => {}
-        State::Open {
-            answered: AnsweredWhere::InItsTerminal,
-        } => lines.push(format!(
+    if let Some(sent) = &open.sent {
+        lines.push(format!(
+            "  You answered {}, and its agent does not have it yet.",
+            in_numbers(&sent.given)
+        ));
+    }
+    match open.answered {
+        AnsweredWhere::Here => {}
+        AnsweredWhere::InItsTerminal => lines.push(format!(
             "  It asks in its terminal alone: {}",
             opened_by(&question.asker)
         )),
-        State::Answered(sent) => lines.push(format!(
-            "  You answered {}, and its agent has not taken it yet.",
-            in_numbers(&sent.given)
-        )),
-        State::Unknown => {
-            lines.push("  This komrade does not know how far it is: update it.".to_owned());
-        }
     }
 }
 
@@ -397,7 +395,7 @@ mod tests {
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
     use komrade_questions as core;
-    use komrade_questions_client::{DialogEnded, Speaker};
+    use komrade_questions_client::{DialogEnded, EndedWith, Speaker};
     use komrade_questions_server::QuestionsServer;
     use tokio::net::UnixListener;
 
@@ -555,7 +553,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         assert_eq!(heard, Heard::NothingInTime);
         assert!(said.contains("not taken it yet"), "{said}");
         let printed = text(&daemon).await;
-        let waits = "You answered 2 and own words; own words, and its agent has not taken it yet.";
+        let waits = "You answered 2 and own words; own words, and its agent does not have it yet.";
         assert!(printed.contains(waits), "{printed}");
 
         let again = answers(&["1", "Kit"]).await.unwrap_err().to_string();
@@ -576,8 +574,9 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             let mine = daemon.questions();
             let sent = loop {
                 let list = mine.list().await.unwrap();
-                if let Some(State::Answered(sent)) = list.questions.first().map(|it| &it.state) {
-                    break (list.questions[0].question.asked.clone(), sent.given.clone());
+                let first = list.questions.first();
+                if let Some((question, sent)) = first.and_then(|it| Some((it, it.sent.as_ref()?))) {
+                    break (question.question.asked.clone(), sent.given.clone());
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             };
@@ -597,7 +596,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     order: 2,
                 },
                 parts,
-                given: Some(given),
+                ended: EndedWith::Answer { given },
             };
             let token = Token::new("a1b2c3d4.5f0c").unwrap();
             let agent = ControlPlane::showing(at(&socket), token).unwrap();

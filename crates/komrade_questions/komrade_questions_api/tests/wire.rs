@@ -3,9 +3,9 @@
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{
-    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded, How,
-    InTerminal, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionText,
-    QuestionsChange, QuestionsOperation, Sent, Speaker, StandsStillOn, State, Timestamp,
+    Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
+    EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question,
+    QuestionText, QuestionsChange, QuestionsOperation, Sent, Speaker, StandsStillOn, Timestamp,
     WaitForAnswer, Waited,
 };
 use serde::Serialize;
@@ -164,19 +164,21 @@ fn what_a_session_asks_for() {
     let ended = DialogEnded {
         speaker: speaker(),
         parts: vec![part()],
-        given: Some(blue()),
+        ended: EndedWith::Answer { given: blue() },
     };
     let json = json!({
         "operation": "dialog-ended",
         "speaker": speaker_as_json(),
         "parts": [part_as_json()],
-        "given": [{ "answers": [2] }],
+        "ended": { "with": "answer", "given": [{ "answers": [2] }] },
     });
     is_asked_as(
         &ended,
         &QuestionsOperation::DialogEnded(ended.clone()),
         &json,
     );
+    is_written_as(&EndedWith::Nothing, &json!({ "with": "nothing" }));
+    is_written_as(&EndedWith::NotKnown, &json!({ "with": "not-known" }));
 }
 
 #[test]
@@ -259,13 +261,13 @@ fn the_live_state_is_the_whole_list() {
         questions: vec![
             OpenQuestion {
                 question: question(),
-                state: State::Open {
-                    answered: AnsweredWhere::InItsTerminal,
-                },
+                sent: None,
+                answered: AnsweredWhere::Here,
             },
             OpenQuestion {
                 question: question(),
-                state: State::Answered(sent.clone()),
+                sent: Some(sent.clone()),
+                answered: AnsweredWhere::InItsTerminal,
             },
         ],
         in_terminals: vec![InTerminal {
@@ -288,8 +290,8 @@ fn the_live_state_is_the_whole_list() {
         &list,
         &json!({
             "questions": [
-                with(&json!({ "state": { "is": "open", "answered": "in-its-terminal" } })),
-                with(&json!({ "state": { "is": "answered", "given": [{ "answers": [2] }], "at": AT } })),
+                with(&json!({ "answered": "here" })),
+                with(&json!({ "sent": sent_as_json, "answered": "in-its-terminal" })),
             ],
             "in_terminals": [{
                 "asker": { "session": "b2c3d4e5", "helper": "a7" },
@@ -306,7 +308,8 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     let changed = |answered| QuestionsChange::QuestionChanged {
         question: Box::new(OpenQuestion {
             question: question(),
-            state: State::Open { answered },
+            sent: None,
+            answered,
         }),
     };
     let left = |how| QuestionsChange::QuestionLeft {
@@ -330,11 +333,15 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     assert_eq!(list.questions.len(), 1);
 
     list.apply(left(How::WentOn));
-    let ended = How::InItsTerminal { given: blue() };
+    let ended = How::InItsTerminal {
+        given: Some(blue()),
+    };
     is_written_as(
         &ended,
         &json!({ "is": "in-its-terminal", "given": [{ "answers": [2] }] }),
     );
+    let not_known = How::InItsTerminal { given: None };
+    is_written_as(&not_known, &json!({ "is": "in-its-terminal" }));
     list.apply(left(ended.clone()));
     assert_eq!(list.questions, []);
     assert_eq!(list.over(&id()).map(|it| &it.how), Some(&ended));
@@ -348,8 +355,6 @@ fn what_a_later_version_says_is_read_all_the_same() {
     assert_eq!(read, QuestionsChange::Unknown);
     let read: Asked = serde_json::from_value(json!({ "kind": "plan", "text": "…" })).unwrap();
     assert_eq!(read, Asked::Unknown);
-    let read: State = serde_json::from_value(json!({ "is": "asleep", "since": AT })).unwrap();
-    assert_eq!(read, State::Unknown);
     let read: How = serde_json::from_value(json!({ "is": "taken-back", "why": "…" })).unwrap();
     assert_eq!(read, How::Unknown);
     let read: StandsStillOn = serde_json::from_value(json!("plan")).unwrap();

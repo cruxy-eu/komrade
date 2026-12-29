@@ -27,6 +27,6 @@ pub use asked::{Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsEr
 pub use asker::{AgentStart, Asker, Askers, AskersError, InTerminal, StandsStillOn, StillAsks};
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use questions::{
-    AnswerError, Ask, AskError, DialogEnded, How, Input, Now, OpenQuestion, Output, Over, Question,
-    Questions, QuestionsConfig, QuestionsEvent, Replied, Sent, State, Waited, Watched,
+    AnswerError, Ask, AskError, DialogEnded, EndedWith, How, Input, Now, OpenQuestion, Output,
+    Over, Question, Questions, QuestionsConfig, QuestionsEvent, Replied, Sent, Waited, Watched,
 };

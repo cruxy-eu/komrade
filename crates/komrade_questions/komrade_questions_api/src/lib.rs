@@ -17,12 +17,12 @@ mod question;
 
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn};
 pub use operation::{
-    Answer, AnswerError, Ask, AskError, DialogEnded, DialogEndedError, QuestionsOperation, Speaker,
-    WaitForAnswer, WaitForAnswerError, Waited,
+    Answer, AnswerError, Ask, AskError, DialogEnded, DialogEndedError, EndedWith,
+    QuestionsOperation, Speaker, WaitForAnswer, WaitForAnswerError, Waited,
 };
 pub use question::{
     AnsweredWhere, Asked, Asker, Choice, How, OpenQuestion, Over, Part, PartGiven, Pick, Question,
-    QuestionText, Sent, State,
+    QuestionText, Sent,
 };
 
 use komrade_control_api::Feature;

@@ -11,9 +11,9 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogEndedError, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick,
-    Question, QuestionText, Questions, QuestionsChange, Sent, Speaker, StandsStillOn, State,
-    Timestamp, WaitForAnswer, WaitForAnswerError, Waited,
+    DialogEndedError, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part,
+    PartGiven, Pick, Question, QuestionText, Questions, QuestionsChange, Sent, Speaker,
+    StandsStillOn, Timestamp, WaitForAnswer, WaitForAnswerError, Waited,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.

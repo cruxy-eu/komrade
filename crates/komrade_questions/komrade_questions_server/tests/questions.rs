@@ -15,8 +15,9 @@ use komrade_questions::{
     StillAsks,
 };
 use komrade_questions_client::{
-    Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, How, OpenQuestions, Part,
-    PartGiven, Pick, QuestionText, QuestionsChange, QuestionsClient, Speaker, State, Waited,
+    Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, EndedWith, How,
+    OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange, QuestionsClient, Speaker,
+    Waited,
 };
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -197,14 +198,14 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
 
     let waits = tokio::spawn(async move { agent.wait_for_answer(id()).await });
     let answered = served.me().answer(answer(2)).await.unwrap().unwrap();
-    assert!(matches!(answered.state, State::Answered(_)));
+    assert_eq!(answered.sent.map(|it| it.given), Some(number(2)));
     let waited = waits.await.unwrap().unwrap().unwrap();
     assert_eq!(waited, Waited::Answered { given: number(2) });
 
     let ended = DialogEnded {
         speaker: speaker(20),
         parts: parts(),
-        given: Some(number(2)),
+        ended: EndedWith::Answer { given: number(2) },
     };
     let agent = served.session(API);
     agent.dialog_ended(ended).await.unwrap().unwrap();
@@ -227,6 +228,26 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     for expected in expected {
         assert_eq!(served.events.next().await, Some(expected));
     }
+}
+
+#[tokio::test]
+async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known() {
+    let served = Served::start();
+    let agent = served.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    let long = PartGiven {
+        answers: [].into(),
+        words: Some(QuestionText::new("a".repeat(8_001))),
+    };
+    let ended = DialogEnded {
+        speaker: speaker(20),
+        parts: parts(),
+        ended: EndedWith::Answer { given: vec![long] },
+    };
+    agent.dialog_ended(ended).await.unwrap().unwrap();
+    let list = served.me().list().await.unwrap();
+    let expected = How::InItsTerminal { given: None };
+    assert_eq!(list.over(&id()).map(|it| &it.how), Some(&expected));
 }
 
 #[tokio::test]

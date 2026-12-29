@@ -32,17 +32,10 @@ pub struct Question {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenQuestion {
     pub question: Question,
-    pub state: State,
-}
-
-/// How far a question is that is not over.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum State {
-    Open {
-        answered: AnsweredWhere,
-    },
-    /// I answered from here, and its agent does not have it yet.
-    Answered(Sent),
+    /// What I answered from here. Its agent does not have it yet.
+    pub sent: Option<Sent>,
+    /// Where an answer would reach its agent now.
+    pub answered: AnsweredWhere,
 }
 
 /// A question that ended, with all that there is to write down of it. Nothing opens it again.
@@ -67,8 +60,9 @@ pub struct Sent {
 pub enum How {
     /// Its agent has the answer from here.
     Answered,
-    /// Its agent says that its dialog ended with this. That is what an agent says, and proves no decision of mine.
-    InItsTerminal { given: Given },
+    /// Its agent says that its dialog ended with this, or with an answer that is not known. That is what an agent says,
+    /// and proves no decision of mine.
+    InItsTerminal { given: Option<Given> },
     /// Its agent went on, as after `Esc`, and no answer of mine to it is known.
     WentOn,
     /// Its agent runs no more.
@@ -121,8 +115,16 @@ pub struct DialogEnded {
     /// With the moment of the end.
     pub asker: Asker,
     pub asked: Parts,
-    /// `None` when nothing was answered, as when the time for it was over, or that cannot be read.
-    pub given: Option<Given>,
+    pub ended: EndedWith,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EndedWith {
+    Given(Given),
+    /// Nothing was answered, as when the time for it was over.
+    Nothing,
+    /// It was answered, and what with cannot be read.
+    NotKnown,
 }
 
 /// Whether somebody looks at the list.
@@ -259,8 +261,6 @@ struct Held {
     open: OpenQuestion,
     /// Where it can be answered while whoever asked is heard.
     answered: AnsweredWhere,
-    /// What I answered from here. It stays while its agent cannot take it, and is there when it can again.
-    sent: Option<Sent>,
     /// When whoever asked was heard last, by [`Now::awake`].
     heard: Duration,
 }
@@ -408,7 +408,8 @@ impl Questions {
         };
         let open = OpenQuestion {
             question,
-            state: State::Open { answered },
+            sent: None,
+            answered,
         };
         out.push(Output::Changed(Box::new(open.clone())));
         out.push(Output::Happened(QuestionsEvent::QuestionAsked {
@@ -420,7 +421,6 @@ impl Questions {
         self.held.push(Held {
             open,
             answered,
-            sent: None,
             heard: now.awake,
         });
         Ok(())
@@ -438,9 +438,9 @@ impl Questions {
         let held = held.find(|it| is_it(&it.open.question));
         if let Some(held) = held {
             held.hear(now, out);
-            return match &held.open.state {
-                State::Open { .. } => Waited::Open,
-                State::Answered(sent) => Waited::Answered(sent.given.clone()),
+            return match &held.open.sent {
+                None => Waited::Open,
+                Some(sent) => Waited::Answered(sent.given.clone()),
             };
         }
         match self.over.by_id.get(id) {
@@ -457,7 +457,7 @@ impl Questions {
         let DialogEnded {
             asker,
             asked,
-            given,
+            ended,
         } = ended;
         let asked = Asked::Choice(asked);
         let is_it = |it: &Question| {
@@ -466,9 +466,9 @@ impl Questions {
         let open = self.held.iter_mut();
         let found = open.filter(|it| is_it(&it.open.question));
         let mut found: Vec<_> = found.collect();
-        let has_this = |it: &Held| {
-            let sent = it.sent.as_ref().map(|it| &it.given);
-            sent.is_some() && sent == given.as_ref()
+        let has_this = |it: &Held| match (&it.open.sent, &ended) {
+            (Some(sent), EndedWith::Given(given)) => sent.given == *given,
+            _ => false,
         };
         if let Some(position) = found.iter().position(|it| has_this(it)) {
             found = vec![found.swap_remove(position)];
@@ -481,7 +481,7 @@ impl Questions {
             return;
         }
         if let Some(held) = found.pop() {
-            let how = how_it_ended(held.sent.as_ref(), given);
+            let how = how_it_ended(held.open.sent.as_ref(), ended);
             let id = held.open.question.id.clone();
             self.end(&id, how, now, out);
             return;
@@ -489,8 +489,8 @@ impl Questions {
         // That its agent went on was heard first, and this says with what.
         let mut over = self.over.by_id.values_mut();
         let went_on = over.find(|it| it.how == How::WentOn && is_it(&it.question));
-        if let Some(over) = went_on.filter(|_| given.is_some()) {
-            over.how = how_it_ended(over.sent.as_ref(), given);
+        if let Some(over) = went_on.filter(|_| ended != EndedWith::Nothing) {
+            over.how = how_it_ended(over.sent.as_ref(), ended);
             out.push(Output::Left(Box::new(over.clone())));
         }
     }
@@ -511,16 +511,12 @@ impl Questions {
                 None => AnswerError::NoSuchQuestion { id },
             });
         };
-        if let Some(sent) = &held.sent {
+        let open = &mut held.open;
+        if let Some(sent) = &open.sent {
             let given = sent.given.clone();
             return Err(AnswerError::Answered { id, given });
         }
-        let open = &mut held.open;
-        if open.state
-            == (State::Open {
-                answered: AnsweredWhere::InItsTerminal,
-            })
-        {
+        if open.answered == AnsweredWhere::InItsTerminal {
             return Err(AnswerError::InItsTerminal { id });
         }
         let Asked::Choice(parts) = &open.question.asked;
@@ -528,9 +524,7 @@ impl Questions {
             Ok(given) => given,
             Err(error) => return Err(AnswerError::NotGiven { id, error }),
         };
-        let sent = Sent { given, at: now.at };
-        held.sent = Some(sent.clone());
-        open.state = State::Answered(sent);
+        open.sent = Some(Sent { given, at: now.at });
         out.push(Output::Changed(Box::new(open.clone())));
         out.push(Output::Happened(QuestionsEvent::QuestionAnswered {
             id,
@@ -564,8 +558,7 @@ impl Questions {
         let Some(position) = position else {
             return;
         };
-        let Held { open, sent, .. } = self.held.remove(position);
-        let question = open.question;
+        let OpenQuestion { question, sent, .. } = self.held.remove(position).open;
         out.push(Output::Happened(QuestionsEvent::QuestionOver {
             id: id.clone(),
             session: question.asker.session.clone(),
@@ -604,30 +597,28 @@ impl Held {
     /// Whoever asked is there, and would take an answer.
     fn hear(&mut self, now: Now, out: &mut Vec<Output>) {
         self.heard = now.awake;
-        let answered = self.answered;
-        let sent = self.sent.clone();
-        self.is_now(sent.map_or(State::Open { answered }, State::Answered), out);
+        self.is_answered(self.answered, out);
     }
 
     /// Nobody would take an answer from here, nor took the one that was given.
     fn open_in_its_terminal(&mut self, out: &mut Vec<Output>) {
-        let answered = AnsweredWhere::InItsTerminal;
-        self.is_now(State::Open { answered }, out);
+        self.is_answered(AnsweredWhere::InItsTerminal, out);
     }
 
-    fn is_now(&mut self, state: State, out: &mut Vec<Output>) {
-        if self.open.state != state {
-            self.open.state = state;
+    fn is_answered(&mut self, answered: AnsweredWhere, out: &mut Vec<Output>) {
+        if self.open.answered != answered {
+            self.open.answered = answered;
             out.push(Output::Changed(Box::new(self.open.clone())));
         }
     }
 }
 
-fn how_it_ended(sent: Option<&Sent>, given: Option<Given>) -> How {
-    match given {
-        None => How::WentOn,
-        Some(given) if sent.is_some_and(|it| it.given == given) => How::Answered,
-        Some(given) => How::InItsTerminal { given },
+fn how_it_ended(sent: Option<&Sent>, ended: EndedWith) -> How {
+    match ended {
+        EndedWith::Nothing => How::WentOn,
+        EndedWith::Given(given) if sent.is_some_and(|it| it.given == given) => How::Answered,
+        EndedWith::Given(given) => How::InItsTerminal { given: Some(given) },
+        EndedWith::NotKnown => How::InItsTerminal { given: None },
     }
 }
 
@@ -739,7 +730,7 @@ mod tests {
         Input::DialogEnded(Box::new(DialogEnded {
             asker,
             asked: parts("Which secret?"),
-            given: answer.map(given),
+            ended: answer.map_or(EndedWith::Nothing, |it| EndedWith::Given(given(it))),
         }))
     }
 
@@ -768,18 +759,16 @@ mod tests {
         })
     }
 
-    fn states(questions: &Questions) -> Vec<(QuestionId, State)> {
+    /// What I answered to each question that is open, and where it can be answered now.
+    fn states(questions: &Questions) -> Vec<(QuestionId, (Option<Given>, AnsweredWhere))> {
         let open = questions.open();
-        open.map(|it| (it.question.id.clone(), it.state.clone()))
+        let sent = |it: &OpenQuestion| it.sent.as_ref().map(|it| it.given.clone());
+        open.map(|it| (it.question.id.clone(), (sent(it), it.answered)))
             .collect()
     }
 
-    const HERE: State = State::Open {
-        answered: AnsweredWhere::Here,
-    };
-    const IN_ITS_TERMINAL: State = State::Open {
-        answered: AnsweredWhere::InItsTerminal,
-    };
+    const HERE: (Option<Given>, AnsweredWhere) = (None, AnsweredWhere::Here);
+    const IN_ITS_TERMINAL: (Option<Given>, AnsweredWhere) = (None, AnsweredWhere::InItsTerminal);
 
     #[test]
     fn the_same_question_twice_is_one() {
@@ -837,7 +826,12 @@ mod tests {
         for before in [vec![], vec![(1, answer(2))]] {
             let (mut questions, _) = after(before);
             let out = questions.handle(ends(asker(20), Some(1)), at(3));
-            assert_eq!(how(&out), Some(&How::InItsTerminal { given: given(1) }));
+            assert_eq!(
+                how(&out),
+                Some(&How::InItsTerminal {
+                    given: Some(given(1))
+                })
+            );
             assert_eq!(states(&questions), []);
             let out = questions.handle(wait(), at(4));
             assert_eq!(replied(&out), &Replied::Waited(Waited::Over));
@@ -917,7 +911,9 @@ mod tests {
     fn what_a_dialog_ended_with_is_told_also_after_its_agent_went_on() {
         let (mut questions, _) = after(vec![(1, looked(StillAsks::WentOn))]);
         let out = questions.handle(ends(asker(20), Some(1)), at(2));
-        let expected = How::InItsTerminal { given: given(1) };
+        let expected = How::InItsTerminal {
+            given: Some(given(1)),
+        };
         assert_eq!(how(&out), Some(&expected));
         let told: Vec<_> = questions.just_over(at(3)).map(|it| &it.how).collect();
         assert_eq!(told, [&expected]);
@@ -985,7 +981,8 @@ mod tests {
     #[test]
     fn an_answer_that_nobody_took_is_kept_until_somebody_does() {
         let (mut questions, _) = after(vec![(1, answer(2)), (60, Input::TimePassed)]);
-        assert_eq!(states(&questions), [(id('a'), IN_ITS_TERMINAL)]);
+        let kept = (Some(given(2)), AnsweredWhere::InItsTerminal);
+        assert_eq!(states(&questions), [(id('a'), kept)], "and it is said");
 
         let refused = AnswerError::Answered {
             id: id('a'),
@@ -996,11 +993,29 @@ mod tests {
 
         let out = questions.handle(wait(), at(62));
         assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));
-        let sent = Sent {
-            given: given(2),
-            at: at(1).at,
+        let taken = (Some(given(2)), AnsweredWhere::Here);
+        assert_eq!(states(&questions), [(id('a'), taken)]);
+    }
+
+    #[test]
+    fn an_answer_in_its_terminal_that_cannot_be_read_is_no_question_without_one() {
+        let ended = || {
+            Input::DialogEnded(Box::new(DialogEnded {
+                asker: asker(20),
+                asked: parts("Which secret?"),
+                ended: EndedWith::NotKnown,
+            }))
         };
-        assert_eq!(states(&questions), [(id('a'), State::Answered(sent))]);
+        let expected = How::InItsTerminal { given: None };
+        for before in [
+            vec![],
+            vec![(1, answer(2))],
+            vec![(1, looked(StillAsks::WentOn))],
+        ] {
+            let (mut questions, _) = after(before);
+            let out = questions.handle(ended(), at(3));
+            assert_eq!(how(&out), Some(&expected));
+        }
     }
 
     #[test]

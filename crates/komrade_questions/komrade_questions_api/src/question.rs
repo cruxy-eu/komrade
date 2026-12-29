@@ -110,25 +110,17 @@ pub struct PartGiven {
     pub words: Option<QuestionText>,
 }
 
-/// A question that is not over. The state stands next to what the question says.
+/// A question that is not over, with these two next to what the question says:
+/// `{ …, "sent": { "given": [{ "answers": [2] }], "at": "2026-12-29T14:02:11Z" }, "answered": "here" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenQuestion {
     #[serde(flatten)]
     pub question: Question,
-    pub state: State,
-}
-
-/// `{ "is": "open", "answered": "here" }`
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "is", rename_all = "kebab-case")]
-pub enum State {
-    Open {
-        answered: AnsweredWhere,
-    },
-    /// I answered from here, and its agent does not have it yet.
-    Answered(Sent),
-    #[serde(other)]
-    Unknown,
+    /// What I answered from here. Its agent does not have it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Sent>,
+    /// Where an answer would reach its agent now.
+    pub answered: AnsweredWhere,
 }
 
 /// Where a question can be answered now.
@@ -165,8 +157,11 @@ pub struct Over {
 pub enum How {
     /// Its agent has the answer from here.
     Answered,
-    /// Its agent says that its dialog ended with this.
-    InItsTerminal { given: Vec<PartGiven> },
+    /// Its agent says that its dialog ended with this. Without `given` it was answered, and with what is not known.
+    InItsTerminal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        given: Option<Vec<PartGiven>>,
+    },
     /// Its agent went on, as after `Esc`, and no answer of mine to it is known.
     WentOn,
     /// Its agent runs no more.

@@ -33,14 +33,10 @@ pub(crate) fn in_terminals(all: &[core::InTerminal]) -> Vec<api::InTerminal> {
 pub(crate) fn open_question(open: &core::OpenQuestion) -> api::OpenQuestion {
     api::OpenQuestion {
         question: question(&open.question),
-        state: match &open.state {
-            core::State::Open { answered } => api::State::Open {
-                answered: match answered {
-                    core::AnsweredWhere::Here => api::AnsweredWhere::Here,
-                    core::AnsweredWhere::InItsTerminal => api::AnsweredWhere::InItsTerminal,
-                },
-            },
-            core::State::Answered(it) => api::State::Answered(sent(it)),
+        sent: open.sent.as_ref().map(sent),
+        answered: match open.answered {
+            core::AnsweredWhere::Here => api::AnsweredWhere::Here,
+            core::AnsweredWhere::InItsTerminal => api::AnsweredWhere::InItsTerminal,
         },
     }
 }
@@ -102,7 +98,7 @@ fn how(how: &core::How) -> api::How {
     match how {
         core::How::Answered => api::How::Answered,
         core::How::InItsTerminal { given: ended } => api::How::InItsTerminal {
-            given: given(ended),
+            given: ended.as_ref().map(given),
         },
         core::How::WentOn => api::How::WentOn,
         core::How::AskerGone => api::How::AskerGone,
@@ -145,10 +141,17 @@ pub(crate) fn dialog_ended(
     ended: api::DialogEnded,
 ) -> Result<core::DialogEnded, String> {
     let asked = core_parts(&ended.parts)?;
-    // The dialog ended all the same with one that cannot be read, so its question must not stay for that.
-    let given = ended.given.and_then(|it| core_given(&it).ok());
+    let given_to = |given: &[api::PartGiven]| core::Given::to(&asked, core_given(given).ok()?).ok();
+    let ended_with = match &ended.ended {
+        // One that cannot be read was given all the same.
+        api::EndedWith::Answer { given } => {
+            given_to(given).map_or(core::EndedWith::NotKnown, core::EndedWith::Given)
+        }
+        api::EndedWith::Nothing => core::EndedWith::Nothing,
+        api::EndedWith::NotKnown => core::EndedWith::NotKnown,
+    };
     Ok(core::DialogEnded {
-        given: given.and_then(|it| core::Given::to(&asked, it).ok()),
+        ended: ended_with,
         asker: asker(session, ended.speaker),
         asked,
     })

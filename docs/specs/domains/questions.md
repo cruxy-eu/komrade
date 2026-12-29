@@ -37,6 +37,9 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Answered** | I answered from here, and its agent does not have it yet. |
 | **Over** | It ended, with how: answered from here, in its terminal, its agent went on, or its agent is gone. |
 
+What I answered and where the question can be answered are two facts, and the list says both.
+So one that I answered and whose asker is silent says my answer, and that it asks in its terminal.
+
 These are all the steps:
 
 | What happens | Open, here | Open, in its terminal | Answered | Over |
@@ -45,8 +48,9 @@ These are all the steps:
 | Another is asked with its ID | Refused | Refused | Refused | Refused |
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
 | I answer | Answered | Refused: go to its terminal | Refused: the first answer counts | Refused, with how it ended |
-| Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the answer is kept | |
+| Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
 | Its [dialog ended](#the-dialog-that-ended) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | One whose agent went on is told with what |
+| Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | One whose agent went on is told so |
 | Its dialog ended with none | Over: went on | Over: went on | Over: went on | |
 | Its agent went on | Over: went on | Over: went on | Over: went on | |
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |

@@ -127,16 +127,29 @@ pub enum WaitForAnswerError {
 
 /// `dialog-ended`: says what a dialog of an agent ended with. Which question that was, the daemon finds.
 ///
-/// `{ "operation": "dialog-ended", "speaker": { … }, "parts": [ … ], "given": [{ "answers": [1] }] }`
+/// `{ "operation": "dialog-ended", "speaker": { … }, "parts": [ … ],
+/// "ended": { "with": "answer", "given": [{ "answers": [1] }] } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogEnded {
     /// With the moment at which it ended.
     pub speaker: Speaker,
     /// What it asked, as [`Ask`] had it.
     pub parts: Vec<Part>,
-    /// Missing when nothing was answered, as when the time for it was over.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub given: Option<Vec<PartGiven>>,
+    pub ended: EndedWith,
+}
+
+/// `{ "with": "answer", "given": [{ "answers": [1] }] }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "kebab-case")]
+pub enum EndedWith {
+    Answer {
+        given: Vec<PartGiven>,
+    },
+    /// Nothing was answered, as when the time for it was over.
+    Nothing,
+    /// It was answered, and whoever says it cannot read what with.
+    #[serde(other)]
+    NotKnown,
 }
 
 impl Operation for DialogEnded {
