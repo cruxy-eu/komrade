@@ -12,7 +12,7 @@ use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
     Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed, TypeError,
 };
-use komrade_session::{QuestionAnswer, Seat as _, SeatError, Show, Sits, TerminalName};
+use komrade_session::{Question, QuestionAnswer, Seat as _, SeatError, Show, Sits, TerminalName};
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
 use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
 use tempfile::TempDir;
@@ -325,7 +325,7 @@ async fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
     });
     let shown = server.seat().show(&main, Show::LastUsed).await;
     assert_eq!(shown, Err(SeatError::NobodyThere));
-    assert_eq!(server.sessions().current_client().unwrap(), None);
+    assert_eq!(server.seat().name().await, Ok(None));
 }
 
 #[tokio::test]
@@ -638,9 +638,15 @@ fn a_question_over_a_client_that_shows_another_popup_has_no_answer() {
     until("the client is there", || {
         !server.clients_of("fix").is_empty()
     });
-    let ask = |command: &str| {
-        let sessions = server.sessions();
-        sessions.ask_in_popup(&PtyName::new("fix"), "ask", command, 12)
+    let ask = |program: &str| {
+        let question = Question {
+            title: "ask".to_owned(),
+            program: program.to_owned(),
+            rows: 10,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let (seat, fix) = (server.seat(), TerminalName::new("fix"));
+        runtime.unwrap().block_on(seat.ask(&fix, &question))
     };
     let (open, asked) = (
         server.dir.path().join("open"),

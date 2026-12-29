@@ -1,6 +1,6 @@
 //! What komrade runs on, put together: the machine of a daemon, and the seat of a command.
 //!
-//! tmux is named here alone, and by no command: another terminal runtime would take its place in this file.
+//! No command speaks to tmux: it is put together here alone, and another terminal runtime would take its place here.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

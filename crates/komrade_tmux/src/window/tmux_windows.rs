@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::client::{Client, Execute, Operations};
 use crate::prelude::*;
 
-use super::context::{Context, TmuxContext};
+use super::context::Context;
 use super::tmux_window::TmuxWindow;
 
 pub struct TmuxWindows<C: Context> {
@@ -17,16 +17,6 @@ impl<C: Context> TmuxWindows<C> {
 
     fn client(&self) -> Client<&C::Backend> {
         Client::with_backend(self.ctx.backend())
-    }
-}
-
-impl TmuxWindows<TmuxContext> {
-    pub fn open(dropped: &'static [&'static str]) -> Result<Self, TmuxError> {
-        if std::env::var("TMUX").is_err() {
-            return Err(TmuxError::NotInsideTmux);
-        }
-        let ctx = Arc::new(TmuxContext::new(dropped));
-        Ok(Self { ctx })
     }
 }
 
@@ -121,7 +111,7 @@ impl<C: Context> Windows for TmuxWindows<C> {
 mod tests {
     use super::*;
     use crate::client::test_helpers::MockBackend;
-    use crate::window::context::MockContext;
+    use crate::window::context::{MockContext, TmuxContext};
 
     fn mock_windows(backend: MockBackend) -> TmuxWindows<MockContext> {
         let ctx = Arc::new(MockContext::new(backend));

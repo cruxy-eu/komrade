@@ -17,7 +17,7 @@ pub trait Seat: Send + Sync {
     fn terminal(&self) -> impl Future<Output = Result<Option<TerminalName>, SeatError>> + Send;
 
     /// What the seat is called that this runs at, for a daemon that is to show something there. `None` when nobody sits
-    /// at one.
+    /// at one, as `MemorySeat` says it: that of tmux names the one that was used last then, and `None` without any.
     fn name(&self) -> impl Future<Output = Result<Option<SeatName>, SeatError>> + Send;
 
     /// Shows `terminal`, where `how` says.

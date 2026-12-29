@@ -10,10 +10,10 @@ mod tty;
 pub use backend::TmuxPtyBackend;
 pub use seat::{TmuxEnvironment, TmuxSeat};
 pub use session::TmuxPty;
-pub use sessions::{TmuxSession, TmuxSessionWindow};
 pub use stream::TmuxStream;
 
 use komrade_pty::PtyName;
+use sessions::TmuxSession;
 
 /// A tmux target for the session called `name` (`=name:`), so `fix` never matches a session called `fix-login`.
 ///

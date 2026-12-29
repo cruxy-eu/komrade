@@ -79,9 +79,6 @@ pub trait Context {
 #[error("Git repository not available")]
 pub struct GitUnavailable;
 #[derive(thiserror::Error, Debug)]
-#[error("sessions not available")]
-pub struct SessionsUnavailable;
-#[derive(thiserror::Error, Debug)]
 #[error("worktrees not available")]
 pub struct WorktreesUnavailable;
 
@@ -93,19 +90,13 @@ pub struct Client<C: Context> {
 }
 
 impl<C: Context> Client<C> {
-    pub fn with_context(context: C) -> Self {
+    /// The client over `context`, which holds what it works with: git, the
+    /// records of the sessions, their terminals, and where I sit.
+    pub fn new(context: C) -> Self {
         Client {
             context,
             places: RwLock::default(),
         }
-    }
-}
-
-impl<C: Context> Client<C> {
-    /// The client over `context`, which holds what it works with: git, the
-    /// records of the sessions, their terminals, and where I sit.
-    pub fn new(context: C) -> Self {
-        Client::with_context(context)
     }
 
     /// Access the underlying context.
