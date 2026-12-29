@@ -1103,7 +1103,7 @@ fn every_way_of_the_ring_does_what_its_letter_does() {
         let (across, down) = way.direction();
         let (x, y) = ((across * 60.) as i32, (down * 60.) as i32);
         assert_eq!(lets_go(&mut hq, x, y), expected, "{letter}");
-        assert_eq!(hq.files().ring, None);
+        assert_eq!(hq.change.stamps().ring, None);
         assert!(hq.files().selection.is_some(), "the mark stays");
     }
 }
@@ -1114,7 +1114,7 @@ fn what_is_in_the_row_does_what_its_letter_does() {
         let mut by_letter = Desktop::in_one_column();
         opens(&mut by_letter, RingOn::Code(unified(3, 7)));
         let expected = by_letter.key(letter);
-        assert_eq!(by_letter.files().ring, None);
+        assert_eq!(by_letter.change.stamps().ring, None);
 
         let mut hq = Desktop::in_one_column();
         opens(&mut hq, RingOn::Code(unified(3, 7)));
@@ -1122,7 +1122,7 @@ fn what_is_in_the_row_does_what_its_letter_does() {
         let at = spot(x, 133);
         let clicked = hq.run(ChangeCommand::Ring(RingInput::Clicked { at }));
         assert_eq!(hq.answered(clicked), expected, "{letter}");
-        assert_eq!(hq.files().ring, None);
+        assert_eq!(hq.change.stamps().ring, None);
     }
 }
 
@@ -1159,9 +1159,9 @@ fn any_other_key_closes_the_ring_and_does_nothing_else() {
     for key in ["escape", "j", "x", "cmd-shift-d", "enter"] {
         let mut hq = Desktop::in_one_column();
         opens(&mut hq, RingOn::Code(unified(3, 7)));
-        assert!(hq.files().ring.is_some());
+        assert!(hq.change.stamps().ring.is_some());
         assert_eq!(hq.key(key), [], "{key}");
-        assert_eq!(hq.files().ring, None);
+        assert_eq!(hq.change.stamps().ring, None);
         assert!(hq.files().selection.is_some(), "the mark stays");
     }
 }
@@ -1171,7 +1171,7 @@ fn the_ring_closes_when_what_it_is_about_ends() {
     let mut hq = Desktop::in_one_column();
     opens(&mut hq, RingOn::Code(unified(3, 7)));
     hq.run(ChangeCommand::ToggleLayout);
-    assert_eq!(hq.files().ring, None);
+    assert_eq!(hq.change.stamps().ring, None);
     assert_eq!(lets_go(&mut hq, 60, 0), [], "and sets nothing any more");
 }
 
@@ -1182,7 +1182,7 @@ fn a_push_closes_the_ring_only_when_it_changes_what_that_is_about() {
         let mut hq = Desktop::in_one_column();
         opens(&mut hq, RingOn::Code(unified(row, 7)));
         hq.arrives(message(&pushed, &[]));
-        assert_eq!(hq.files().ring.is_some(), stays, "{row}");
+        assert_eq!(hq.change.stamps().ring.is_some(), stays, "{row}");
         assert_eq!(hq.files().selection.is_some(), stays, "{row}");
     }
 }
@@ -1204,7 +1204,7 @@ fn the_ring_keeps_the_words_that_i_was_writing() {
     let events = hq.run(ChangeCommand::OpenRing { on, opens });
     hq.answered(events);
     assert_eq!(hq.files().words, None);
-    assert!(hq.files().ring.is_some());
+    assert!(hq.change.stamps().ring.is_some());
     hq.key("b");
     let stamps = hq.stamps();
     let stamps: Vec<_> = stamps
@@ -1212,4 +1212,32 @@ fn the_ring_keeps_the_words_that_i_was_writing() {
         .map(|(_, kind, words)| (*kind, *words))
         .collect();
     assert_eq!(stamps, [(Some(StampKind::Bad), Some("too long"))]);
+}
+
+#[test]
+fn a_ring_on_a_stamp_that_runs_past_the_code_opens_nothing_and_says_why() {
+    let mut hq = Desktop::in_one_column();
+    // Its first line is in the first hunk, and its last one between the two.
+    let long = thread(1, StampKind::Bad, new(lines(5, 10)), Stands::NotSent);
+    hq.arrives(message(GREETING, &[long]));
+    hq.clicks(unified(8, 6));
+    let marked = hq.files().selection;
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    let on = RingOn::Stamp {
+        change: change_of(),
+        number: 1,
+    };
+    let events = hq.run(ChangeCommand::OpenRing { on, opens });
+    assert_eq!(
+        said(&events).expect("a toast").title,
+        "The ring did not open"
+    );
+    assert_eq!(hq.change.stamps().ring, None);
+    assert_eq!(lets_go(&mut hq, -60, 0), [], "the marked line gets nothing");
+    assert_eq!(hq.files().selection, marked);
 }

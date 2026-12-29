@@ -979,7 +979,9 @@ fn numbers(row: usize, on: Side, drawing: &Drawing, run: &Run) -> Div {
         .flex_none()
         .flex();
     let presses = pressed(drawing, run, move |_| at);
-    let opens = ring::opens(drawing, run, move |_| RingOn::Code(at));
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |_| {
+        RingOn::Code(at)
+    });
     let numbers = numbers.on_mouse_down(MouseButton::Right, opens);
     numbers.on_mouse_down(MouseButton::Left, move |event, window, cx| {
         // There is no word to select.
@@ -1082,7 +1084,7 @@ fn text(
         column: of_the_line.column_at(position),
     });
     let of_the_line = laid_out.clone();
-    let opens = ring::opens(drawing, run, move |position| {
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |position| {
         RingOn::Code(CodePoint {
             row,
             side: on,

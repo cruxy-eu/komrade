@@ -15,11 +15,11 @@ use komrade_hq_theme::Theme;
 use komrade_hq_theme::icons::Icon;
 
 use super::Run;
-use super::diff::Drawing;
+use super::diff::Mouse;
 use super::stamps::{asks, colour_of};
 use crate::ring::{
-    BAND, CIRCLE, Choice, DRAWN_AFTER, InRow, Opens, ROW_BELOW, ROW_HEIGHT, Ring, RingInput,
-    WORD_FROM, WORD_HEIGHT, Way, WindowPoint,
+    BAND, Button, CIRCLE, Choice, DRAWN_AFTER, InRow, Opens, ROW_BELOW, ROW_HEIGHT, Ring,
+    RingInput, WORD_FROM, WORD_HEIGHT, Way, WindowPoint,
 };
 use crate::stamps::Asks;
 use crate::state::{ChangeCommand, RingOn};
@@ -45,16 +45,17 @@ const FAINT: f32 = 0.45;
 /// How many straight lines an eighth of a circle is drawn with.
 const LINES: u8 = 12;
 
-/// What a press of the right button on the code does, `on` saying what is at a position in the window: the ring opens, and is
+/// What a press of the right button on the code or on a row of the list does, `on` saying what is at a position in the window: the ring opens, and is
 /// drawn when the button is down for long enough. In a window that is behind another one it does nothing.
 pub(super) fn opens(
-    drawing: &Drawing,
+    mouse: &Rc<Mouse>,
+    theme: &Theme,
     run: &Run,
     on: impl Fn(Point<Pixels>) -> RingOn + 'static,
 ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-    let mouse = Rc::clone(&drawing.mouse);
+    let mouse = Rc::clone(mouse);
     let run = Rc::clone(run);
-    let theme = drawing.theme.clone();
+    let theme = theme.clone();
     move |event, window, cx| {
         cx.stop_propagation();
         // The system says of the left button alone that it brings the window to the front. The window counts as active only
@@ -84,7 +85,7 @@ pub(super) fn opens(
     }
 }
 
-/// What letting go of the right button over the code does. The ring hears it itself once a frame has it, and this is for a
+/// What letting go of the right button over the code or the list does. The ring hears it itself once a frame has it, and this is for a
 /// button that is up before that.
 pub(super) fn let_go(run: &Run) -> impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static {
     let run = Rc::clone(run);
@@ -153,22 +154,24 @@ fn hears_the_mouse(ring: Ring, run: &Run) -> impl IntoElement + use<> {
                 }
                 window.prevent_default();
                 cx.stop_propagation();
-                if !event.first_mouse {
-                    let at = spot(event.position);
-                    told(RingInput::Clicked { at }, window, cx);
-                }
+                // The ring closes when the window leaves the front, so no press on it brings that there.
+                let at = spot(event.position);
+                told(RingInput::Clicked { at }, window, cx);
             });
             let told = tells.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if !phase.capture() {
                     return;
                 }
-                let at = spot(event.position);
-                // Which button is down is not asked: one with Control is another one for the system.
-                if ring.is_held() && event.pressed_button.is_none() {
-                    told(RingInput::Released { at }, window, cx);
-                } else if ring.changes_at(at) {
-                    told(RingInput::Moved { to: at }, window, cx);
+                let to = spot(event.position);
+                // Which one is down is not asked: one with Control is another one for the system.
+                let button = match event.pressed_button {
+                    Some(_) => Button::Down,
+                    None => Button::Up,
+                };
+                let was_let_go = ring.is_held() && button == Button::Up;
+                if was_let_go || ring.changes_at(to) {
+                    told(RingInput::Moved { to, button }, window, cx);
                 }
             });
             let told = tells.clone();
@@ -214,8 +217,11 @@ fn drawn(ring: &Ring, theme: &Theme) -> Div {
             eighth(middle, way, (BAND.0 + EDGE, BAND.1 - EDGE), behind)
         }))
         .children(Way::ALL.map(|it| on_the_band(it, way == Some(it), middle, theme)))
-        .children(circle(at(ring.pressed()), way, theme))
-        .child(row(middle, theme))
+        .children(
+            ring.has_the_circle()
+                .then(|| circle(at(ring.pressed()), way, theme)),
+        )
+        .child(row(pointed_at, middle, theme))
         .children(way.map(|way| word_of_a_way(way, middle, theme)))
         .children(pointed_at.map(|it| word_in_the_row(it, middle, theme)))
 }
@@ -323,26 +329,31 @@ fn key(letter: &'static str, colour: Hsla) -> Div {
 }
 
 /// The circle where I pressed, with a bit of it lit on the side of `way`.
-fn circle(pressed: Point<Pixels>, way: Option<Way>, theme: &Theme) -> [AnyElement; 2] {
+fn circle(pressed: Point<Pixels>, way: Option<Way>, theme: &Theme) -> Div {
     let lit = way.map(|way| {
         let colour = of_a_way(way, theme);
         eighth(pressed, way, (CIRCLE - LIT, CIRCLE), colour)
     });
-    [
-        thin_circle(pressed, CIRCLE, theme.faint).into_any_element(),
-        div().children(lit).into_any_element(),
-    ]
+    let circle = thin_circle(pressed, CIRCLE, theme.faint);
+    div()
+        .absolute()
+        .inset_0()
+        .child(circle.debug_selector(|| "ring-circle".to_owned()))
+        .children(lit)
 }
 
-/// The row of four under the ring.
-fn row(middle: Point<Pixels>, theme: &Theme) -> Div {
+/// The row of four under the ring, with the one that I point at in its colour.
+fn row(pointed_at: Option<InRow>, middle: Point<Pixels>, theme: &Theme) -> Div {
     let in_the_middle = middle + point(px(0.), px(ROW_BELOW));
     let each = InRow::ALL.map(|it| {
         let (letter, _) = words::in_the_row(it);
-        let quiet = match it {
-            InRow::ProveIt | InRow::TakeOff | InRow::MyWords => 1.,
+        let (icon, small) = match (pointed_at == Some(it), it) {
+            (true, it) => (of_the_row(it, theme), of_the_row(it, theme)),
             // It is not built.
-            InRow::Voice => FAINT,
+            (false, InRow::Voice) => (theme.text_2.opacity(FAINT), theme.muted.opacity(FAINT)),
+            (false, InRow::ProveIt | InRow::TakeOff | InRow::MyWords) => {
+                (theme.text_2, theme.muted)
+            }
         };
         div()
             .debug_selector(move || format!("in-the-row:{letter}"))
@@ -351,8 +362,8 @@ fn row(middle: Point<Pixels>, theme: &Theme) -> Div {
             .items_center()
             .justify_center()
             .gap(px(4.))
-            .child(sized(icon_in_the_row(it), theme.text_2.opacity(quiet)))
-            .child(key(letter, theme.muted.opacity(quiet)))
+            .child(sized(icon_in_the_row(it), icon))
+            .child(key(letter, small))
     });
     around(in_the_middle, BAND.1, ROW_HEIGHT / 2.)
         .flex()
@@ -384,12 +395,7 @@ fn word_in_the_row(it: InRow, middle: Point<Pixels>, theme: &Theme) -> Div {
     let before = InRow::ALL.into_iter().take_while(|other| *other != it);
     let each = 2. * BAND.1 / InRow::ALL.len() as f32;
     let across = each * (before.count() as f32 + 0.5) - BAND.1;
-    let colour = match it {
-        InRow::ProveIt => colour_of(Asks::Answer, theme),
-        InRow::MyWords => colour_of(Asks::MyWords, theme),
-        InRow::TakeOff => theme.text,
-        InRow::Voice => theme.muted,
-    };
+    let colour = of_the_row(it, theme);
     placed(middle + point(px(across), px(WORD_FROM)), Ends::Around).child(word(said, colour, theme))
 }
 
@@ -431,6 +437,15 @@ fn word(said: &'static str, colour: Hsla, theme: &Theme) -> Div {
 
 fn of_a_way(way: Way, theme: &Theme) -> Hsla {
     colour_of(asks(Some(way.stamp())), theme)
+}
+
+fn of_the_row(it: InRow, theme: &Theme) -> Hsla {
+    match it {
+        InRow::ProveIt => colour_of(Asks::Answer, theme),
+        InRow::MyWords => colour_of(Asks::MyWords, theme),
+        InRow::TakeOff => theme.text,
+        InRow::Voice => theme.muted,
+    }
 }
 
 fn icon_of(way: Way) -> Icon {

@@ -26,7 +26,7 @@ use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlast
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
-use crate::stamping::{MovedBy, Stamping, There};
+use crate::stamping::{MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
@@ -257,6 +257,15 @@ pub enum ChangeCommand {
     Ring(RingInput),
 }
 
+/// Why no ring opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoRing {
+    /// The code shows the start of the stamp alone, or that is gone by now.
+    NotAllThere,
+    /// A stamp there would not change, or there is no code.
+    NothingToChange,
+}
+
 /// What the right button was pressed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RingOn {
@@ -265,6 +274,11 @@ pub enum RingOn {
     Stamp {
         change: ChangeRef,
         number: u32,
+    },
+    /// The row of `thread` of `change` in the list.
+    Row {
+        change: ChangeRef,
+        thread: u32,
     },
 }
 
@@ -649,6 +663,9 @@ impl ChangeState {
             }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
+                if attention == Attention::Behind {
+                    self.stamping.close_the_ring();
+                }
                 self.come_in_sight();
             }
             ChangeInput::Tab { row, tab, by } => self.tab_is(row, tab, by),
@@ -1260,7 +1277,6 @@ impl ChangeState {
             clicked,
             stamps: Arc::default(),
             words: None,
-            ring: None,
             acted: None,
             row,
         }));
@@ -1762,19 +1778,11 @@ impl ChangeState {
             }
             ChangeCommand::InTheList(command) => return self.run_in_the_list(command),
             ChangeCommand::Speak => return Some(self.stamping.speak()),
-            ChangeCommand::OpenRing { on, opens } => {
-                self.stamping.keep_the_words();
-                match on {
-                    RingOn::Code(at) if self.is_selected(at) => {}
-                    RingOn::Code(at) => {
-                        self.press(at, Press::Place);
-                        self.release();
-                    }
-                    // One that is gone by now has no ring.
-                    RingOn::Stamp { change, number } => self.choose(&change, number)?,
-                }
-                self.stamping.open_ring(opens, self.selected());
-            }
+            ChangeCommand::OpenRing { on, opens } => match self.ring_about(on) {
+                Ok(about) => self.stamping.open_ring(opens, about),
+                Err(NoRing::NotAllThere) => return Some(ChangeEvent::Say(words::no_ring())),
+                Err(NoRing::NothingToChange) => {}
+            },
             ChangeCommand::Ring(input) => {
                 let command = self.stamping.in_the_ring(input)?;
                 return self.run(command);
@@ -1934,6 +1942,29 @@ impl ChangeState {
             ChangeView::Files(files) => files.selection,
             _ => None,
         }
+    }
+
+    /// What the ring is about that I open on `on`: what I selected when I press on that, and else what a click there selects.
+    fn ring_about(&mut self, on: RingOn) -> Result<RingAbout, NoRing> {
+        match on {
+            RingOn::Row { change, thread } => {
+                let row = self.stamping.row_for_a_ring(change, thread);
+                return row.ok_or(NoRing::NothingToChange);
+            }
+            RingOn::Code(at) if self.is_selected(at) => self.stamping.keep_the_words(),
+            RingOn::Code(at) => {
+                self.stamping.keep_the_words();
+                self.press(at, Press::Place);
+                self.release();
+            }
+            RingOn::Stamp { change, number } => {
+                self.stamping.keep_the_words();
+                // What was selected before is not what I pressed on.
+                self.choose(&change, number).ok_or(NoRing::NotAllThere)?;
+            }
+        }
+        let selected = self.selected().map(RingAbout::Code);
+        selected.ok_or(NoRing::NothingToChange)
     }
 
     /// Whether `at` is in code that I selected.

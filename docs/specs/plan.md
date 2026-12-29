@@ -1275,8 +1275,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    It comes after 8: a log with comments that were sent has to say to whom they went, and one without that cannot be read.
    They go to the workspace unless I pick a session: one that is renamed after that may not resolve what went to its old address.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
-   This is built on the code.
-   *Not built*: the ring on a row of the list, which needs 6, and what `V` does, which needs 13.
+   This is built.
+   *Not built*: what `V` does, which needs 13.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
    No command lists what is resolved, so an agent that is told to skip it learns that when it resolves one again.
    *Not built*: the numbers start at 1 again once the log of a change that is gone was removed, so an old message about that branch could resolve a new comment.

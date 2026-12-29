@@ -378,11 +378,15 @@ fn typed(text: &str) -> Words {
     }
 }
 
-fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
-    let stamp = says.stamp.map(|kind| Stamp {
+fn stamp_of(kind: StampKind) -> Stamp {
+    Stamp {
         kind,
         sentence: String::new(),
-    });
+    }
+}
+
+fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
+    let stamp = says.stamp.map(stamp_of);
     Thread {
         id: number,
         comment: Comment {
@@ -479,9 +483,7 @@ impl Desk {
                     .ok_or_else(|| no_comment(number))?;
                 let before = thread.clone();
                 thread.comment.words = change.says.words;
-                if change.says.stamp.is_none() {
-                    thread.comment.stamp = None;
-                }
+                thread.comment.stamp = change.says.stamp.map(stamp_of);
                 Ok(Wrote::Changed(Box::new(Changed {
                     thread: thread.clone(),
                     before: Some(before),

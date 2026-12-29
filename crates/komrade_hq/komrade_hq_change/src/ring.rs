@@ -176,13 +176,20 @@ pub struct Opens {
     pub longest_word: i32,
 }
 
+/// Whether a button of the mouse is down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Down,
+    Up,
+}
+
 /// What happens to the ring while it is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RingInput {
     /// [`DRAWN_AFTER`] passed since the ring `key` opened.
     Drawn { key: u64 },
-    /// The mouse is at `to` now.
-    Moved { to: WindowPoint },
+    /// The mouse is at `to` now, and `button` says whether one of its buttons is down.
+    Moved { to: WindowPoint, button: Button },
     /// I let go of the button at `at`.
     Released { at: WindowPoint },
     /// I pressed a button at `at` while it was left open.
@@ -251,6 +258,13 @@ impl Ring {
         self.middle
     }
 
+    /// Whether the circle where I pressed is drawn: only while it is whole in the hole of the band. Near an edge of the window
+    /// it would lie on that.
+    pub fn has_the_circle(&self) -> bool {
+        let (x, y) = self.pressed().from(self.middle).across_and_down();
+        x.hypot(y) + CIRCLE <= BAND.0
+    }
+
     /// Whether it is drawn.
     pub fn is_drawn(&self) -> bool {
         self.drawn == Drawn::Is
@@ -277,7 +291,11 @@ impl Ring {
                 }
                 Comes::Stays
             }
-            RingInput::Moved { to } => {
+            // Nobody heard that I let go, so nobody knows where: another app came to the front, for example.
+            RingInput::Moved {
+                button: Button::Up, ..
+            } if self.is_held() => Comes::Closes,
+            RingInput::Moved { to, .. } => {
                 self.phase = self.phase_at(to);
                 Comes::Stays
             }
@@ -379,7 +397,11 @@ mod tests {
 
     fn moves(ring: &mut Ring, x: i32, y: i32) -> Option<Choice> {
         let to = away(ring, x, y);
-        assert_eq!(ring.handle(RingInput::Moved { to }), Comes::Stays);
+        let button = match ring.is_held() {
+            true => Button::Down,
+            false => Button::Up,
+        };
+        assert_eq!(ring.handle(RingInput::Moved { to, button }), Comes::Stays);
         ring.chosen()
     }
 
@@ -458,6 +480,15 @@ mod tests {
     }
 
     #[test]
+    fn a_move_with_no_button_down_ends_a_ring_that_was_held_and_chooses_nothing() {
+        let mut ring = pressed_at(PRESSED.x, PRESSED.y);
+        moves(&mut ring, 60, 0);
+        let to = away(&ring, -60, 0);
+        let button = Button::Up;
+        assert_eq!(ring.handle(RingInput::Moved { to, button }), Comes::Closes);
+    }
+
+    #[test]
     fn the_time_of_the_ring_before_it_draws_no_other() {
         let mut ring = pressed_at(PRESSED.x, PRESSED.y);
         ring.handle(RingInput::Drawn { key: 0 });
@@ -521,5 +552,18 @@ mod tests {
             ..pressed_at(10, 10).opened()
         });
         assert_eq!(ring.middle(), WindowPoint::new(100, 106));
+    }
+
+    #[test]
+    fn the_circle_is_there_while_it_is_whole_in_the_hole() {
+        let least = 94 + LONGEST + FREE_AT_THE_EDGE;
+        for (x, is_there) in [
+            (700, true),
+            (least - 31, true),
+            (least - 32, false),
+            (10, false),
+        ] {
+            assert_eq!(pressed_at(x, 400).has_the_circle(), is_there, "{x}");
+        }
     }
 }

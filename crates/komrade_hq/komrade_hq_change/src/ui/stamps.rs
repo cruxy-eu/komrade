@@ -223,7 +223,9 @@ fn chooses(this: Div, part: &'static str, stamp: &StampView, drawing: &Drawing, 
         change: stamp.change.clone(),
         number: stamp.number,
     };
-    let opens = ring::opens(drawing, run, move |_| of_the_stamp.clone());
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |_| {
+        of_the_stamp.clone()
+    });
     let run = Rc::clone(run);
     let (change, number) = (stamp.change.clone(), stamp.number);
     this.debug_selector(move || format!("{part}:{number}"))
