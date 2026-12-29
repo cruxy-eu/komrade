@@ -544,18 +544,8 @@ async fn say_it_runs(files: &AgentFiles, session: &SessionId) -> Result<AgentRun
     })
 }
 
-/// Writes the files of the plugin of `cli` below `directory`, each replaced whole when it is another one, and takes away
-/// those that an earlier komrade left there.
+/// Writes the files of the plugin of `cli` below `directory`, each replaced whole when it is another one.
 fn write_plugin(cli: AgentCli, directory: &Path) -> std::io::Result<()> {
-    for former in cli.former_plugin() {
-        let path = directory.join(former);
-        match std::fs::remove_file(&path) {
-            // Only an empty directory goes.
-            Ok(()) => drop(path.parent().map(std::fs::remove_dir)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
     for file in cli.plugin() {
         let path = directory.join(file.path);
         if std::fs::read_to_string(&path).is_ok_and(|text| text == file.text) {
@@ -778,13 +768,8 @@ mod tests {
         let hooks = plugin.join("hooks/hooks.json");
         write_plugin(AgentCli::Claude, &plugin).unwrap();
         std::fs::write(&hooks, "{}").unwrap();
-        // The skill of an earlier komrade.
-        std::fs::create_dir(plugin.join("skills/komrade")).unwrap();
-        std::fs::write(plugin.join("skills/komrade/SKILL.md"), "mail").unwrap();
         write_plugin(AgentCli::Claude, &plugin).unwrap();
 
-        assert!(!plugin.join("skills/komrade").exists());
-        assert!(plugin.join("skills/mail/SKILL.md").is_file());
         for file in AgentCli::Claude.plugin() {
             let written = std::fs::read_to_string(plugin.join(file.path)).unwrap();
             assert_eq!(written, file.text);

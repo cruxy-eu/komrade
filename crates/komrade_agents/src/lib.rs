@@ -151,13 +151,6 @@ impl AgentCli {
         }
     }
 
-    /// The files that its plugin had in an earlier komrade and has no more, below the same directory.
-    pub const fn former_plugin(self) -> &'static [&'static str] {
-        match self {
-            Self::Claude => claude::FORMER_PLUGIN,
-        }
-    }
-
     /// What makes it load the plugin in the directory `plugin`, for the one session that is started.
     pub fn arguments(self, plugin: &Path) -> Vec<std::ffi::OsString> {
         match self {

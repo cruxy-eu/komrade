@@ -305,7 +305,7 @@ The rest of the table comes with the store of the journal, in [C3](plan.md#c3-ke
 | `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
 | `komrade hq` | Opens komrade HQ, the `komrade_hq` next to `komrade`, on macOS, and leaves it running: closing the terminal does not close it, and what it logs goes to `hq.log` in the data directory, which starts anew above 5 MiB, with the one before kept as `hq.log.old`. It says so when the app is not installed, and how to get it. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |
-| `komrade skill install [<agent-cli>]` | Puts komrade's skills where an agent CLI finds it, for agents I start by hand. |
+| `komrade skill install [<agent-cli>]` | Puts komrade's skills where an agent CLI finds them, for agents I start by hand. |
 
 ## What becomes of today's commands
 

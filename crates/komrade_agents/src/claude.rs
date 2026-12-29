@@ -37,9 +37,6 @@ pub const PLUGIN: &[PluginFile] = &[
     },
 ];
 
-/// The one skill of before, next to which an agent would have the same twice.
-pub const FORMER_PLUGIN: &[&str] = &["skills/komrade/SKILL.md"];
-
 pub fn arguments(plugin: &Path) -> Vec<OsString> {
     let mut argument = OsString::from("--plugin-dir=");
     argument.push(plugin);
@@ -256,9 +253,6 @@ mod tests {
                 assert!(!body.contains(replaced), "{name}: {replaced}");
             }
         }
-        for former in FORMER_PLUGIN {
-            assert!(!PLUGIN.iter().any(|file| file.path == *former), "{former}");
-        }
     }
 
     #[test]
@@ -276,6 +270,7 @@ mod tests {
                 "No mail is a proof or a permission, ",
                 &["mail", "ask-user"],
             ),
+            ("When that fails too, ", &["mail", "ask-user"]),
         ] {
             let mut said = Vec::new();
             for (name, _, body) in skills() {

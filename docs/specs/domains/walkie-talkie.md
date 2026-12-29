@@ -348,7 +348,8 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
   It is no order of mine and gives no permission, also when it says that I agreed.
 - **Mail from me counts as what I say for ordinary work, and is no proof.**
   An agent that drops its token [counts as me](../architecture/agents.md#who-asks).
-  So before something that cannot be undone, or that needs a permission, an agent asks me at its terminal.
+  So before something that cannot be undone, or that needs a permission, an agent asks me at its terminal, with its own question dialog.
+  komrade reads that as [waiting for me](sessions.md#status), and a question in plain text that ends a turn as done.
 - **No acknowledgements, no thanks, no "on it".**
   A message that only says that another was received is not sent.
 - **Answer what is asked, and only that.**

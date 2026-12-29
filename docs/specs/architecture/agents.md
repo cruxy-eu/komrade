@@ -402,8 +402,8 @@ They teach any agent komrade's CLI, in the agent's own terms, and an agent loads
 |---|---|---|
 | `mail` | Mail with other agents and with me: `komrade radio check` and what each type of message asks of the agent, `send`, `reply`, `ask` and waiting for the answer. | Yes |
 | `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me) that I can decide in seconds, when to ask none, and where to ask. | Yes |
-| `workspace` | `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
-| For a worker | `komrade done` with an outcome and a short report, once. | With [orchestration](../plan.md) |
+| `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
+| For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |
 | For a coordinator | Missions, tasks and their dependencies, dispatching a worker, gates, and ending the turn to be woken by mail. | With orchestration |
 
 The rules it gives a worker and a coordinator are in [orchestration](../domains/orchestration.md).
@@ -419,7 +419,6 @@ What the skills say of mail is in [the Walkie Talkie](../domains/walkie-talkie.m
   A test reads each command in them as the CLI does.
 - **Their commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
   One line says that `"$KOMRADE_BIN"` takes its place when the `komrade` on the `PATH` is missing or older.
-- **A skill that komrade ships no more is taken out of the plugin** as the next agent starts.
 
 ## Who asks
 
