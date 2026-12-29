@@ -25,7 +25,10 @@ pub struct MyMail {
     pub unreadable: Vec<SafehouseId>,
 }
 
-/// A message that somebody waits for me to answer, or to act on, with all that it says. It never changes.
+/// A message that somebody waits for me to answer, or to act on, with all that it says.
+///
+/// It never changes, but for its body, which is left out while the older ones take all the room, and is there again
+/// once there is some.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Waiting {
     pub message: MessageId,
@@ -52,7 +55,8 @@ pub struct Waiting {
     pub cut: Option<Cut>,
 }
 
-/// A question to me whose asker went on without my answer. It never changes.
+/// A question to me whose asker went on without my answer. It changes as a [`Waiting`] does, and what waits for me
+/// takes the room first, so a new question can take the body of this one away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WentOnWithoutMe {
     /// The message that says so.

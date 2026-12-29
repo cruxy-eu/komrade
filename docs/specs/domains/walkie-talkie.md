@@ -458,6 +458,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | What waits for the answer | 200 characters | |
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
 | The body of a message that waits, in my live state | 4,000 characters, and how long it is | With every other part at its longest, 100 of them are between 1 and 2 MB, and ten good ones 10 KiB. |
+| All those bodies together | 200,000 characters, counted in the same way | My live state can be sent when many long ones wait. It bounds the bodies alone: the rest of a question is up to about 2,900 characters, with eight answers at their longest, and how many questions wait has no limit. The questions that went on without me come after what waits. The oldest keep theirs, and from the first that does not fit on each is cut to nothing, which `read` has whole. |
 | One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
 - **The first answer to a question or to an escalation passes the limits of the safehouse and of the mailbox.**
@@ -594,10 +595,12 @@ My own lists and my live state say of each safehouse how its last message begins
 
 Its live state is a mailbox, and HQ follows that of `tom` at every hub.
 A message that waits for me is in it with all that it says, and an escalation too.
-It never changes, so it is told once when it comes, and by its ID when it waits no more: `waiting-changed`, `waiting-left`.
+It is told once when it comes, and by its ID when it waits no more: `waiting-changed`, `waiting-left`.
+Only its body can change, because [all of them share one bound](#limits), and then it is told again: without the body when there is no more room for it, and with it once there is.
 What waits is in the order of the IDs, which is the oldest first.
 Next to it are the questions that went on without me, `went_on`: each whole, with what its asker did, until I read that or answer all the same.
 They wait for nothing, so the number of what waits for me does not count them, and they come and go in the same way: `went-on-changed`, `went-on-left`.
+They get the room that what waits leaves, so a new question can take away a body that one of them had.
 A question that takes the place of another says which, `instead_of`.
 For the safehouse that is open, HQ follows the [subject](../architecture/control-plane.md) `messages` with that safehouse as its [scope](#listening), and asks for each message that it misses.
 

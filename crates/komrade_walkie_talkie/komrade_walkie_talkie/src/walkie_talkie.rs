@@ -68,6 +68,9 @@ pub struct MailConfig {
     pub last_characters: usize,
     /// The characters of the body of a message that waits for me that my mail has.
     pub waiting_characters: usize,
+    /// The characters of all those bodies together, as they are read, with those of the questions that went on without me
+    /// after them. They are filled from the oldest on, and once one does not fit, it and every later one is cut to nothing.
+    pub all_waiting_characters: usize,
     pub delivery: DeliveryLimits,
 }
 
@@ -88,6 +91,7 @@ impl Default for MailConfig {
             heard_bytes: 1024 * 1024,
             last_characters: 200,
             waiting_characters: 4_000,
+            all_waiting_characters: 200_000,
             delivery: DeliveryLimits::default(),
         }
     }

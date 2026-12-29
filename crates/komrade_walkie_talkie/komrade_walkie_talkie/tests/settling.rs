@@ -8,7 +8,7 @@ use common::{
     request_id, taking_back, went_on, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, Advice, AskQuestion, Asked, Asks, Choices, Comes, Ended, Kind, KnownWorkspaces,
+    Actor, Advice, AskQuestion, Asked, Asks, Body, Choices, Comes, Ended, Kind, KnownWorkspaces,
     MailConfig, MessageReference, NotClosedError, Question, Reaches, Says, SendError, SendMessage,
     SettleQuestion, Settled, Settles, Stands, Undoing, Why,
 };
@@ -132,6 +132,31 @@ async fn my_answer_to_what_went_on_without_me_takes_it_out_of_that() {
         assert_eq!(mine.went_on, [], "replied to {replied_to}");
         assert_eq!(mine.unread, 2, "I read neither of the two");
     }
+}
+
+#[tokio::test]
+async fn the_body_of_what_went_on_without_me_counts_after_what_waits() {
+    let mut mail = Mail::with(MailConfig {
+        all_waiting_characters: 150,
+        ..MailConfig::default()
+    });
+    let long = |request| SendMessage {
+        body: Body::new(&"a".repeat(100)).unwrap(),
+        ..question(request, "tom")
+    };
+    mail.send(agent(API), long("1")).await.unwrap();
+    mail.settle(agent(API), went_on("2", 1, "release"))
+        .await
+        .unwrap();
+    let alone = mail.mine().await.unwrap();
+    mail.send(agent(API), long("3")).await.unwrap();
+
+    let mine = mail.mine().await.unwrap();
+
+    assert_eq!(alone.went_on[0].question.cut_of, None);
+    assert_eq!(mine.waits[0].cut_of, None);
+    assert_eq!(mine.went_on[0].question.cut_of, Some(100));
+    assert_eq!(mine.went_on[0].said.body.as_str(), "release");
 }
 
 #[tokio::test]

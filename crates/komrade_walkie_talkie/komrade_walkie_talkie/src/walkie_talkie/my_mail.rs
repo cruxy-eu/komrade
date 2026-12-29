@@ -11,6 +11,7 @@ use crate::contracts::{Among, InList, ListFilter, ListOf, MailOf};
 use crate::mailbox::{Mailbox, Wants};
 use crate::message::{Holder, Message, Writer};
 use crate::requests::{Answer, HandedMessage, MyMail, MyMailError, WentOn};
+use crate::text::printed;
 
 /// The messages that wait for me and the questions that went on without me, and the safehouses of those that cannot be
 /// read.
@@ -19,6 +20,32 @@ pub(super) struct Waits {
     pub(super) messages: Vec<HandedMessage>,
     pub(super) went_on: Vec<WentOn>,
     pub(super) unreadable: BTreeSet<SafehouseId>,
+    room: Room,
+}
+
+/// How much there is left for the bodies in my mail.
+#[derive(Debug)]
+struct Room {
+    left: usize,
+    of_one: usize,
+}
+
+impl Room {
+    /// `message` with its body, or without it when that does not fit any more. Nothing after that one fits either, so that
+    /// it is always the oldest that are whole.
+    fn hand(&mut self, message: Message) -> HandedMessage {
+        let handed = HandedMessage::beginning(message.clone(), self.of_one);
+        match self.left.checked_sub(printed(handed.message.body.as_str())) {
+            Some(left) => {
+                self.left = left;
+                handed
+            }
+            None => {
+                self.left = 0;
+                HandedMessage::without_body(message)
+            }
+        }
+    }
 }
 
 /// My mailbox, with the addresses, which say what I am called and who is gone.
@@ -46,16 +73,19 @@ impl WalkieTalkie {
             messages: Vec::new(),
             went_on: Vec::new(),
             unreadable: BTreeSet::new(),
+            room: Room {
+                left: self.config.all_waiting_characters,
+                of_one: self.config.waiting_characters,
+            },
         };
         let mut went_on = Vec::new();
-        let most = self.config.waiting_characters;
         for message in messages {
             match message {
                 LoadedMessage::Read(message) if message.settles().is_some() => {
                     went_on.push(*message);
                 }
                 LoadedMessage::Read(message) => {
-                    let message = HandedMessage::beginning(*message, most);
+                    let message = waits.room.hand(*message);
                     waits.messages.push(message);
                 }
                 LoadedMessage::Unreadable { id } => {
@@ -90,11 +120,10 @@ impl WalkieTalkie {
         went_on: Vec<Message>,
         questions: Vec<LoadedMessage>,
     ) -> Step {
-        let most = self.config.waiting_characters;
         for (said, question) in went_on.into_iter().zip(questions) {
             match question {
                 LoadedMessage::Read(question) => waits.went_on.push(WentOn {
-                    question: HandedMessage::beginning(*question, most),
+                    question: waits.room.hand(*question),
                     said,
                 }),
                 LoadedMessage::Unreadable { .. } => {

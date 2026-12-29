@@ -337,6 +337,11 @@ pub struct HandedMessage {
 }
 
 impl HandedMessage {
+    /// `message` with nothing of its body.
+    pub(crate) fn without_body(message: Message) -> Self {
+        Self::beginning(message, 0)
+    }
+
     /// `message` with as much of its body as takes `most` characters where it is read.
     pub(crate) fn beginning(message: Message, most: usize) -> Self {
         let beginning = message.body.beginning(most);
