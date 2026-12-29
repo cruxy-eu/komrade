@@ -758,9 +758,9 @@ fn in_the_tabs(command: TabCommand) -> Routed {
 pub struct View<'a> {
     /// How the stream of review stands.
     pub connection: Connection,
-    /// When review last said something. While the stream is not live, the inbox is as of this moment.
+    /// When the stream of review was last known to be live, which the inbox is as of.
     pub as_of: Option<Timestamp>,
-    /// How the stream of the sessions stands, and when it last said something.
+    /// How the stream of the sessions stands, and when it was last known to be live.
     pub sessions_connection: Connection,
     pub sessions_as_of: Option<Timestamp>,
     /// Where the keys go.
@@ -772,7 +772,7 @@ pub struct View<'a> {
     pub inbox: &'a InboxView,
     /// The mail in sight.
     pub mail: &'a MailView,
-    /// How the stream of my mailbox stands, and when it last said something.
+    /// How the stream of my mailbox stands, and when it was last known to be live.
     pub mail_connection: Connection,
     pub mail_as_of: Option<Timestamp>,
     /// The tabs of the main area.
@@ -1384,16 +1384,16 @@ impl Hq {
     pub fn view(&self) -> View<'_> {
         View {
             connection: self.shell.connection(&Stream::Inbox),
-            as_of: self.shell.heard_at(&Stream::Inbox),
+            as_of: self.shell.live_at(&Stream::Inbox),
             sessions_connection: self.shell.connection(&Stream::Sessions),
-            sessions_as_of: self.shell.heard_at(&Stream::Sessions),
+            sessions_as_of: self.shell.live_at(&Stream::Sessions),
             focus: self.shell.focus(),
             keys_in: self.shell.area(),
             front: self.shell.front(),
             inbox: self.inbox.view(),
             mail: self.mail.view(),
             mail_connection: self.shell.connection(&Stream::Mail),
-            mail_as_of: self.shell.heard_at(&Stream::Mail),
+            mail_as_of: self.shell.live_at(&Stream::Mail),
             tabs: self.shell.tabs(),
             terminals: self.terminal.view(),
             change: self.change.view(),

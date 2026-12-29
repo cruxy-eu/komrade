@@ -35,9 +35,9 @@ pub type Run = Rc<dyn Fn(InboxCommand, &mut Window, &mut App)>;
 #[derive(Debug, Clone, Copy)]
 pub struct Around<'a> {
     pub connection: Connection,
-    /// When the stream last said something.
+    /// When the stream was last known to be live.
     pub as_of: Option<Timestamp>,
-    /// How the stream of the sessions stands, and when it last said something.
+    /// How the stream of the sessions stands, and when it was last known to be live.
     pub sessions: Connection,
     pub sessions_as_of: Option<Timestamp>,
     /// Where the daemon listens whose review the window follows, or none over fixtures.

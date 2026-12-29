@@ -614,11 +614,21 @@ pub enum ShellEffect {
     CameToTheFront(Screen),
 }
 
-/// How one stream stands, and when it last said something.
+/// How one stream stands, and when it was last known to be live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Followed {
     connection: Connection,
-    heard_at: Option<Timestamp>,
+    live_at: Option<Timestamp>,
+}
+
+impl Followed {
+    /// It ended at `now`. Until then it was live, also while it had nothing to say.
+    fn ended(&mut self, now: Timestamp) {
+        if self.connection == Connection::Live {
+            self.live_at = Some(now);
+        }
+        self.connection = Connection::Connecting;
+    }
 }
 
 /// The state of one window that no feature owns.
@@ -666,7 +676,7 @@ struct FirstKey {
 /// A stream that is being opened, and brought nothing yet.
 const OPENING: Followed = Followed {
     connection: Connection::Connecting,
-    heard_at: None,
+    live_at: None,
 };
 
 impl Default for Shell {
@@ -803,7 +813,7 @@ impl Shell {
             ShellInput::Layouts(message) => {
                 self.layouts = Followed {
                     connection: Connection::Live,
-                    heard_at: Some(now),
+                    live_at: Some(now),
                 };
                 match &message {
                     StreamMessage::Snapshot(said) | StreamMessage::Resync(said) => {
@@ -1024,7 +1034,7 @@ impl Shell {
             ShellInput::Heard(stream) => {
                 if let Some(followed) = self.followed_mut(&stream) {
                     followed.connection = Connection::Live;
-                    followed.heard_at = Some(now);
+                    followed.live_at = Some(now);
                 }
                 Vec::new()
             }
@@ -1047,23 +1057,23 @@ impl Shell {
             }
             ShellInput::Ended(Stream::Inbox) => {
                 self.refresh_shown_until = None;
-                self.inbox.connection = Connection::Connecting;
+                self.inbox.ended(now);
                 vec![ShellEffect::Follow(Stream::Inbox)]
             }
             ShellInput::Ended(Stream::Sessions) => {
-                self.sessions.connection = Connection::Connecting;
+                self.sessions.ended(now);
                 vec![ShellEffect::Follow(Stream::Sessions)]
             }
             ShellInput::Ended(Stream::Fleet) => {
-                self.fleet.connection = Connection::Connecting;
+                self.fleet.ended(now);
                 vec![ShellEffect::Follow(Stream::Fleet)]
             }
             ShellInput::Ended(Stream::Layouts) => {
-                self.layouts.connection = Connection::Connecting;
+                self.layouts.ended(now);
                 vec![ShellEffect::Follow(Stream::Layouts)]
             }
             ShellInput::Ended(Stream::Mail) => {
-                self.mail.connection = Connection::Connecting;
+                self.mail.ended(now);
                 vec![ShellEffect::Follow(Stream::Mail)]
             }
             ShellInput::Ended(stream @ Stream::Change(_)) => {
@@ -1072,7 +1082,7 @@ impl Shell {
                 let Some(followed) = self.followed_mut(&stream) else {
                     return Vec::new();
                 };
-                followed.connection = Connection::Connecting;
+                followed.ended(now);
                 vec![ShellEffect::LookAt(self.changes_looked_at())]
             }
             ShellInput::Focused(focus) => {
@@ -1102,7 +1112,7 @@ impl Shell {
                 }
                 // Following the other head is following another stream, which starts with a snapshot.
                 self.counting = counting;
-                self.inbox.connection = Connection::Connecting;
+                self.inbox.ended(now);
                 let mut effects = vec![ShellEffect::Follow(Stream::Inbox)];
                 if !self.looking.is_empty() {
                     for (_, followed) in &mut self.looking {
@@ -1527,9 +1537,10 @@ impl Shell {
             .map_or(Connection::Connecting, |followed| followed.connection)
     }
 
-    /// When `stream` last said something. While it is not live, what it brought is as of this moment.
-    pub fn heard_at(&self, stream: &Stream) -> Option<Timestamp> {
-        self.followed(stream)?.heard_at
+    /// When `stream` was last known to be live: as it ended, or as it last said something while it is open. What it brought
+    /// is as of this moment.
+    pub fn live_at(&self, stream: &Stream) -> Option<Timestamp> {
+        self.followed(stream)?.live_at
     }
 
     /// The changes that the window looks at.

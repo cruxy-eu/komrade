@@ -35,7 +35,7 @@ const LIST_WIDTH: f32 = 360.;
 /// What the view is told that the mail does not hold.
 #[derive(Debug, Clone, Copy)]
 pub struct Around {
-    /// How the stream of my mailbox stands, and when it last said something.
+    /// How the stream of my mailbox stands, and when it was last known to be live.
     pub connection: Connection,
     pub as_of: Option<Timestamp>,
     pub focus: Focus,

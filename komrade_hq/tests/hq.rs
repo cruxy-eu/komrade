@@ -461,11 +461,7 @@ fn a_stream_that_does_not_open_says_why_and_keeps_what_the_window_held() {
     let view = hq.view();
     assert_eq!(view.connection, Connection::NoDaemon);
     assert_eq!(view.inbox.all, rows);
-    assert_eq!(
-        view.as_of,
-        Some(morning()),
-        "it is as old as the last message"
-    );
+    assert_eq!(view.as_of, Some(noon()), "it was live until then");
 }
 
 #[test]
@@ -2532,11 +2528,12 @@ fn my_mail_that_may_be_old_says_how_its_stream_stands() {
     assert_eq!(hq.view().mail_connection, Connection::Live);
 
     hq.handle(Input::MailEnded, noon());
-    hq.handle(Input::MailRefused(Refusal::Unreachable), noon());
+    let later = noon() + chrono::TimeDelta::hours(1);
+    hq.handle(Input::MailRefused(Refusal::Unreachable), later);
 
     let view = hq.view();
     assert_eq!(view.mail_connection, Connection::NoDaemon);
-    assert_eq!(view.mail_as_of, Some(morning()));
+    assert_eq!(view.mail_as_of, Some(noon()), "it was live until then");
     assert!(!view.mail.list.as_ref().unwrap().rows.is_empty());
 }
 
