@@ -24,6 +24,7 @@ use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
 use crate::error::CmdError;
 use crate::global::here;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::shell::quoted;
 
@@ -69,7 +70,7 @@ pub struct WorkspaceStartArgs {
 /// Start a workspace, with a terminal in it.
 pub async fn workspace_start(args: WorkspaceStartArgs) -> Result<(), CmdError> {
     let here = here()?;
-    let daemon = ControlPlane::at(args.daemon.clone())?;
+    let daemon = as_proven(args.daemon.clone()).await?;
     start_from(&daemon, &here, args).await
 }
 

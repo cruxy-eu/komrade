@@ -14,7 +14,7 @@ use komrade_machine::prelude::*;
 
 use crate::cmd::factory::factory_name;
 use crate::error::CmdError;
-use crate::local_daemon::ControlPlane;
+use crate::local_daemon::asking::as_proven;
 
 /// Arguments every `komrade project` command takes.
 #[derive(Args)]
@@ -323,7 +323,7 @@ fn change(args: &ProjectSetArgs) -> Result<ChangeProject, CmdError> {
 /// Declare a project.
 pub async fn project_add(args: ProjectAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
-    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let daemon = as_proven(args.daemon.socket.into()).await?;
     let project = daemon.answered(daemon.fleet().declare_project(declare).await)?;
     println!("Declared {}  factory {}", line(&project), project.factory);
     Ok(())
@@ -332,7 +332,7 @@ pub async fn project_add(args: ProjectAddArgs) -> Result<(), CmdError> {
 /// Change a project's factory, directory, repositories, default set, codes or aliases.
 pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
-    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let daemon = as_proven(args.daemon.socket.into()).await?;
     let project = daemon.answered(daemon.fleet().change_project(change).await)?;
     println!("Changed {}  factory {}", line(&project), project.factory);
     Ok(())
@@ -340,7 +340,7 @@ pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
 
 /// Print the projects of the fleet, under their factories.
 pub async fn project_list(args: ProjectArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.socket.into())?;
+    let daemon = as_proven(args.socket.into()).await?;
     let directory = daemon.fleet_directory().await?;
     if directory.projects.is_empty() {
         println!("{}", none_yet(&directory));
@@ -357,7 +357,7 @@ pub async fn project_rm(args: ProjectRmArgs) -> Result<(), CmdError> {
     let remove = RemoveProject {
         project: project_name(&args.project)?,
     };
-    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let daemon = as_proven(args.daemon.socket.into()).await?;
     let project = daemon.answered(daemon.fleet().remove_project(remove).await)?;
     println!("Removed {}", project.name);
     Ok(())

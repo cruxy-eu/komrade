@@ -40,8 +40,8 @@ In my own shell neither is set, also in a session, and a command there is mine.
 komrade never hands them on to a [tmux server that it starts](architecture/fleet.md#the-seam).
 The one exception is a server that an agent started itself, by typing `tmux`: its shells have the variables of that agent, and ask as it.
 
-*Built today*: `komrade whoami`, `komrade radio` and `komrade journal` look at them.
-Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
+Every command looks at them, and asks as the session that it runs in.
+One that speaks for whoever runs it, such as `komrade radio`, is refused where no session is proven, and every other one [asks as me](architecture/agents.md#who-asks) there.
 
 | Command | Does |
 |---|---|

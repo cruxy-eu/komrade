@@ -39,6 +39,10 @@ use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// What the session of the daemon proves with who it is. No other token holds.
 pub const TOKEN_OF_THE_SESSION: &str = "a1b2c3d4.5f0c";
+/// A token of which the fake daemon cannot say whether it holds.
+pub const TOKEN_NOT_CHECKED: &str = "a1b2c3d4.60";
+/// A token whose check never ends.
+pub const TOKEN_THAT_HANGS: &str = "a1b2c3d4.61";
 
 /// The session of the daemon, which lives in `place`, in a worktree that was made for it.
 pub fn session_in(place: Place) -> Session {
@@ -154,6 +158,7 @@ struct Exchange {
     with_worktree: Mutex<VecDeque<Result<(), EndSessionError>>>,
     of_workspace: Mutex<VecDeque<Result<Ended, EndWorkspaceError>>>,
     asked: Mutex<Vec<String>>,
+    reported_as: Mutex<Vec<&'static str>>,
 }
 
 impl Exchange {
@@ -179,10 +184,19 @@ struct FakeProofs(Arc<Exchange>);
 
 impl Proofs for FakeProofs {
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
-        if token.reveal() != TOKEN_OF_THE_SESSION {
-            return Err(NotProven {
-                reason: "the fake daemon knows another token".to_owned(),
-            });
+        match token.reveal() {
+            TOKEN_OF_THE_SESSION => {}
+            TOKEN_NOT_CHECKED => {
+                return Err(NotProven::NotKnown {
+                    reason: "the fake daemon cannot read its sessions".to_owned(),
+                });
+            }
+            TOKEN_THAT_HANGS => std::future::pending().await,
+            _ => {
+                return Err(NotProven::DoesNotHold {
+                    reason: "the fake daemon knows another token".to_owned(),
+                });
+            }
         }
         let session = &self.0.answers.session;
         Ok(Actor::Session {
@@ -278,6 +292,10 @@ impl FeatureServer for FakeSessions {
                 )
             }
             SessionsOperation::ReportAgent(report) => {
+                self.0.reported_as.lock().unwrap().push(match actor {
+                    Actor::Me => "me",
+                    Actor::Session { .. } => "session",
+                });
                 self.0.ask(serde_json::to_string(&report).unwrap());
                 Reply::of::<ReportAgent>(Ok(Reported::Changed))
             }
@@ -568,6 +586,7 @@ impl FakeDaemon {
             with_worktree: Mutex::new(with_worktree.into_iter().collect()),
             of_workspace: Mutex::new(of_workspace.into_iter().collect()),
             asked: Mutex::default(),
+            reported_as: Mutex::default(),
         });
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("daemon.sock");
@@ -599,6 +618,11 @@ impl FakeDaemon {
     /// Where it listens, for a command that is run whole.
     pub fn socket(&self) -> SocketArgs {
         at(&self.directory.path().join("daemon.sock"))
+    }
+
+    /// Who reported of an agent, in order.
+    pub fn reported_as(&self) -> Vec<&'static str> {
+        self.exchange.reported_as.lock().unwrap().clone()
     }
 
     /// What it was asked to do, in order.

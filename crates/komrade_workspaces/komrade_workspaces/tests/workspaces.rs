@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress, WorkspaceName};
+use komrade_kernel::{Address, AskedBy, MachineName, ProjectName, WorkspaceAddress, WorkspaceName};
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
     FoundCheckouts, FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout,
@@ -140,6 +140,7 @@ fn search(directory: &str) -> Output {
 fn adopt(id: u64, path: &str, called: Option<&str>) -> Input {
     Input::Asked {
         id: RequestId::new(id),
+        asked_by: AskedBy::Me,
         request: Request::Adopt {
             path: path.into(),
             name: called.map(|called| WorkspaceName::new(called).expect("a name")),
@@ -219,6 +220,7 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
                 workspace: authz.clone(),
                 how: Placed::Adopted,
+                asked_by: AskedBy::Me,
             }),
             Output::Enroll {
                 id,
@@ -260,6 +262,7 @@ fn an_adoption_whose_sessions_were_not_kept_says_so_and_nothing_ends_before_its_
     let ending = RequestId::new(2);
     let waits = hub.hears(Input::Asked {
         id: ending,
+        asked_by: AskedBy::Me,
         request,
     });
     let then = hub.hears(Input::Enrolled {
@@ -283,6 +286,96 @@ fn an_adoption_whose_sessions_were_not_kept_says_so_and_nothing_ends_before_its_
                 worktrees: vec!["/git/kp/feat".into()],
                 within: "/git/kp".into(),
             },
+        ]
+    );
+}
+
+#[test]
+fn what_is_said_of_a_workspace_names_whoever_asked_for_it_also_while_another_one_waits() {
+    let claude = AskedBy::Session {
+        id: "a1b2c3d4".into(),
+        address: Some(Box::new("claude@kp/main".parse().expect("an address"))),
+    };
+    let feat = worktree("/git/kp/feat", "feat");
+    let mut hub = hub(KeptWorkspaces::default(), vec![feat]);
+    let (its, mine) = (RequestId::new(1), RequestId::new(2));
+    let asked = |id, asked_by, request| Input::Asked {
+        id,
+        asked_by,
+        request,
+    };
+    let adopt = Request::Adopt {
+        path: "/git/kp/feat".into(),
+        name: None,
+    };
+    let remove = Request::End {
+        workspace: at("kp/feat"),
+        how: End::Remove,
+        consent: Consent::default(),
+        caller: None,
+    };
+    let said_by = |outputs: Vec<Output>| {
+        let said = outputs.into_iter().filter_map(|output| match output {
+            Output::Emit(WorkspacesEvent::WorkspacePlaced { asked_by, .. }) => {
+                Some(("placed", asked_by))
+            }
+            Output::Vacate { asked_by, .. } => Some(("vacates", asked_by)),
+            Output::Emit(WorkspacesEvent::WorkspaceRemoved { asked_by, .. }) => {
+                Some(("removed", asked_by))
+            }
+            _ => None,
+        });
+        said.collect::<Vec<_>>()
+    };
+
+    let mut said = Vec::new();
+    for input in [
+        asked(its, claude.clone(), adopt),
+        // It waits until the adoption is answered.
+        asked(mine, AskedBy::Me, remove),
+        Input::Saved {
+            id: its,
+            saved: Ok(()),
+        },
+        Input::Enrolled {
+            id: its,
+            enrolled: Ok(()),
+        },
+        Input::WorkRead {
+            id: mine,
+            work: vec![Ok(WorkAt {
+                path: "/git/kp/feat".into(),
+                branch: Some("feat".parse().expect("a branch")),
+                ..work_at_authz(0)
+            })],
+        },
+        Input::Saved {
+            id: mine,
+            saved: Ok(()),
+        },
+        Input::Vacated {
+            id: mine,
+            vacated: Ok(()),
+        },
+        Input::WorktreesRemoved {
+            id: mine,
+            left: None,
+            failed: vec![],
+        },
+        Input::Forgotten {
+            id: mine,
+            forgotten: Ok(()),
+        },
+    ] {
+        said.extend(said_by(hub.hears(input)));
+    }
+
+    assert_eq!(
+        said,
+        [
+            ("placed", claude),
+            ("vacates", AskedBy::Me),
+            ("removed", AskedBy::Me),
         ]
     );
 }
@@ -590,6 +683,7 @@ const END: RequestId = RequestId::new(5);
 fn end(how: End, consent: Consent) -> Input {
     Input::Asked {
         id: END,
+        asked_by: AskedBy::Me,
         request: Request::End {
             workspace: at("kp/0.19/authz"),
             how,
@@ -689,6 +783,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
                 premises: premises_of_authz(),
                 agreed: BTreeSet::new(),
                 caller: None,
+                asked_by: AskedBy::Me,
             }],
             vec![Output::RemoveWorktrees {
                 id: END,
@@ -708,6 +803,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
             vec![
                 Output::Emit(WorkspacesEvent::WorkspaceRemoved {
                     workspace: gone.clone(),
+                    asked_by: AskedBy::Me,
                 }),
                 ended(Ok(gone)),
             ],
@@ -757,6 +853,7 @@ fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
         [
             Output::Emit(WorkspacesEvent::WorkspaceArchived {
                 workspace: archived.clone(),
+                asked_by: AskedBy::Me,
             }),
             ended(Ok(archived.clone())),
         ]
@@ -903,6 +1000,7 @@ fn whoever_vacates_a_workspace_is_told_which_sessions_i_agreed_to_and_where_they
             premises: premises_of_authz(),
             agreed,
             caller: None,
+            asked_by: AskedBy::Me,
         }]
     );
 }
@@ -1029,6 +1127,7 @@ fn a_clone_and_a_workspace_that_is_not_there_are_not_removed() {
     hub.hears(loaded("docs", KeptWorkspaces::default()));
     let nowhere = hub.hears(Input::Asked {
         id: END,
+        asked_by: AskedBy::Me,
         request: Request::End {
             workspace: at("docs/main"),
             how: End::Archive,
@@ -1289,6 +1388,7 @@ fn what_is_left_is_not_known_before_it_was_read_and_while_a_workspace_is_being_m
 fn rename(address: &str, title: &str) -> Input {
     Input::Asked {
         id: RequestId::new(1),
+        asked_by: AskedBy::Me,
         request: Request::Rename {
             workspace: at(address),
             title: title.into(),

@@ -11,7 +11,7 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration, SendErro
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, Output,
 };
-use komrade_kernel::WorkspaceAddress;
+use komrade_kernel::{AskedBy, WorkspaceAddress};
 use komrade_sessions_client::{
     Agent, AgentCli, AgentEvent, AgentState, Caller, ClientName, EndSession, EndSessionError,
     Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
@@ -75,6 +75,8 @@ struct Told {
     fails_to_keep: Arc<Mutex<u32>>,
     /// Whoever ended a session from inside a terminal, last.
     caller: Arc<Mutex<Option<Caller>>>,
+    /// Who asked for the starts and the ends, in order.
+    asked_by: Arc<Mutex<Vec<AskedBy>>>,
     /// Whoever holds it holds up whatever it is told of the workspaces.
     hanging: Arc<tokio::sync::Mutex<()>>,
     /// The terminals that followers are attached to.
@@ -272,11 +274,16 @@ impl SessionsContext for Told {
         }
     }
 
-    async fn start(&self, start: StartSession) -> Result<Session, StartSessionError> {
+    async fn start(
+        &self,
+        asked_by: AskedBy,
+        start: StartSession,
+    ) -> Result<Session, StartSessionError> {
         let name = start.name.ok_or_else(|| StartSessionError::NotStarted {
             reason: "no name".to_owned(),
         })?;
         let session = session(OTHER, name.as_str());
+        self.asked_by.lock().unwrap().push(asked_by);
         self.change(SessionListChange::SessionChanged {
             session: Box::new(session.clone()),
         });
@@ -297,15 +304,16 @@ impl SessionsContext for Told {
         Ok(session)
     }
 
-    async fn end(&self, end: EndSession) -> Result<Session, EndSessionError> {
+    async fn end(&self, asked_by: AskedBy, end: EndSession) -> Result<Session, EndSessionError> {
         let EndSession { id, caller, .. } = end;
         *self.caller.lock().unwrap() = caller;
+        self.asked_by.lock().unwrap().push(asked_by);
         let held = self.find(&id).ok_or(EndSessionError::UnknownSession)?;
         self.change(SessionListChange::SessionRemoved { id });
         Ok(held)
     }
 
-    async fn prune(&self, ids: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
+    async fn prune(&self, _: AskedBy, ids: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
         let mut list = self.list.lock().unwrap();
         let (sessions, left) = list
             .sessions
@@ -423,6 +431,7 @@ impl SessionsContext for Told {
 
     async fn end_all_of(
         &self,
+        asked_by: AskedBy,
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
@@ -430,6 +439,7 @@ impl SessionsContext for Told {
         caller: Option<Caller>,
     ) -> Result<(), EndAllError> {
         *self.caller.lock().unwrap() = caller;
+        self.asked_by.lock().unwrap().push(asked_by);
         let _hanging = self.hanging.lock().await;
         let mut told = format!("end {workspace}, {} places, {going:?}", places.len());
         match while_working {
@@ -946,19 +956,26 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     stream.next().await.unwrap();
     let workspace: WorkspaceAddress = "kp/login".parse().unwrap();
     let directory = Path::new("/git/kp/login");
+    let claude = AskedBy::Session {
+        id: SESSION.into(),
+        address: Some(Box::new("claude@kp/main".parse().unwrap())),
+    };
 
     let place = Place::Workspace {
         workspace: workspace.clone(),
     };
     let places = BTreeMap::from([(directory.to_path_buf(), place.clone())]);
     served.handle.state_places(places);
-    served.handle.start_first(StartSession {
-        directory: directory.to_path_buf(),
-        place: Some(place),
-        name: Some(SessionName::new("terminal").unwrap()),
-        prompt: None,
-        command: None,
-    });
+    served.handle.start_first(
+        claude.clone(),
+        StartSession {
+            directory: directory.to_path_buf(),
+            place: Some(place),
+            name: Some(SessionName::new("terminal").unwrap()),
+            prompt: None,
+            command: None,
+        },
+    );
     let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
     let going = vec![directory.to_path_buf()];
     let caller = Caller {
@@ -971,6 +988,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     let vacated = served
         .handle
         .vacate(
+            AskedBy::Me,
             &workspace,
             places,
             going,
@@ -982,13 +1000,24 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     *told.stays.lock().unwrap() = Some("tmux did not answer".to_owned());
     let left = served
         .handle
-        .vacate(&workspace, BTreeMap::new(), vec![], BTreeSet::new(), None)
+        .vacate(
+            AskedBy::Me,
+            &workspace,
+            BTreeMap::new(),
+            vec![],
+            BTreeSet::new(),
+            None,
+        )
         .await;
     let Ok(StreamMessage::Change(change)) = stream.next().await else {
         panic!("a session that was started is on the list");
     };
 
     assert_eq!(vacated, Ok(()));
+    assert_eq!(
+        *told.asked_by.lock().unwrap(),
+        [claude, AskedBy::Me, AskedBy::Me]
+    );
     assert_eq!(told_of, Some(caller));
     assert_eq!(
         left,
@@ -1021,9 +1050,14 @@ async fn no_session_ends_for_somebody_who_stopped_waiting_and_the_next_one_is_an
         ["kp/late", "kp/queued", "kp/again"].map(|address| address.parse().unwrap());
     let soon = Duration::from_millis(50);
     let vacate = |workspace| {
-        served
-            .handle
-            .vacate(workspace, BTreeMap::new(), vec![], BTreeSet::new(), None)
+        served.handle.vacate(
+            AskedBy::Me,
+            workspace,
+            BTreeMap::new(),
+            vec![],
+            BTreeSet::new(),
+            None,
+        )
     };
 
     let hanging = told.hanging.lock().await;

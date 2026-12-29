@@ -41,7 +41,7 @@ impl Proofs for TwoSessions {
             ),
             FREE => ("b2c3d4e5", None),
             _ => {
-                return Err(NotProven {
+                return Err(NotProven::DoesNotHold {
                     reason: "no such session".to_owned(),
                 });
             }
@@ -82,7 +82,7 @@ impl Proofs for RunByNobodyKnown {
     }
 
     async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
-        Err(NotProven {
+        Err(NotProven::NotKnown {
             reason: "the processes cannot be listed".to_owned(),
         })
     }

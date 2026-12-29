@@ -3,6 +3,7 @@
 mod common;
 
 use komrade_machine::SessionOnMachine;
+use komrade_session::AskedBy;
 
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
@@ -23,7 +24,7 @@ async fn prune_connects_to_pty_for_kill() {
     std::fs::remove_dir_all(&result.session.path).expect("Failed to remove worktree dir");
 
     client
-        .forget_gone(std::slice::from_ref(&result.session.id))
+        .forget_gone(std::slice::from_ref(&result.session.id), AskedBy::Me)
         .await
         .expect("Failed to prune sessions");
 

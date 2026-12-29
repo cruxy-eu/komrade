@@ -13,7 +13,7 @@ use komrade_machine::prelude::*;
 use komrade_net::NetError;
 
 use crate::error::CmdError;
-use crate::local_daemon::ControlPlane;
+use crate::local_daemon::asking::as_proven;
 
 /// Arguments every `komrade machine` command takes.
 #[derive(Args)]
@@ -48,7 +48,7 @@ pub struct MachineRmArgs {
 
 /// Have the daemon hand out a ticket, and print it.
 pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.socket.into())?;
+    let daemon = as_proven(args.socket.into()).await?;
     let invitation = daemon.answered(daemon.fleet().pair_machine().await)?;
 
     eprintln!(
@@ -64,7 +64,7 @@ pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
 
 /// Pair with the machine that printed the ticket.
 pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.machine.socket.into())?;
+    let daemon = as_proven(args.machine.socket.into()).await?;
     let add = AddMachine {
         name: MachineName::new(&args.name)
             .map_err(|_| CmdError::failed(NetError::InvalidName(args.name).to_string()))?,
@@ -83,7 +83,7 @@ pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
 
 /// Print the machines the daemon trusts and whether each answers.
 pub async fn machine_list(args: MachineArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.socket.into())?;
+    let daemon = as_proven(args.socket.into()).await?;
     let machines = daemon
         .fleet()
         .list_machines()
@@ -130,7 +130,7 @@ fn lines(machines: &[ListedMachine]) -> Vec<String> {
 
 /// Stop trusting a machine.
 pub async fn machine_rm(args: MachineRmArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.machine.socket.into())?;
+    let daemon = as_proven(args.machine.socket.into()).await?;
     // No machine has a name that is none.
     let name = MachineName::new(&args.name)
         .map_err(|_| CmdError::failed(NetError::UnknownMachine(args.name).to_string()))?;
@@ -161,6 +161,7 @@ mod tests {
     use tokio::net::UnixListener;
 
     use super::*;
+    use crate::local_daemon::ControlPlane;
     use crate::local_daemon::tests::{OlderDaemon, soon};
 
     /// A daemon in memory, with `pairing`.

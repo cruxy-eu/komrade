@@ -25,7 +25,8 @@ use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, named, repository_named, workspaces_of};
 use crate::error::CmdError;
 use crate::global::here;
-use crate::local_daemon::{ControlPlane, SocketArgs};
+use crate::local_daemon::SocketArgs;
+use crate::local_daemon::asking::as_proven;
 use crate::prompt::{self, Agree};
 
 pub use list::{WorkspaceListArgs, workspace_list};
@@ -146,7 +147,7 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
         })
         .transpose()?;
     let path = worktree_around(&args.path)?;
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let adopted = daemon
         .patient_workspaces()
         .adopt_worktree(AdoptWorktree { path, name })
@@ -161,7 +162,7 @@ pub async fn workspace_adopt(args: WorkspaceAdoptArgs) -> Result<(), CmdError> {
 
 /// Add another repository of its project to a workspace.
 pub async fn workspace_add_repo(args: WorkspaceAddRepoArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let here = here()?;
     let tree = daemon.tree().await?;
     let (Named::Exactly(workspace) | Named::Loosely(workspace)) =
@@ -264,7 +265,7 @@ async fn end(
     how: How,
     asked: HowIAmAsked<'_, impl Seat>,
 ) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(of.daemon)?;
+    let daemon = as_proven(of.daemon).await?;
     let words = of.workspace.join(" ");
     let named = named(&daemon.tree().await?, &words, &here()?)?;
     let workspace = match (named, &asked) {
@@ -316,7 +317,7 @@ pub async fn workspace_rename(args: WorkspaceRenameArgs) -> Result<(), CmdError>
 
 /// Renames the workspace that `args` mean. There is no `agree` where nobody can be asked.
 async fn rename(args: WorkspaceRenameArgs, agree: Option<Agree<'_>>) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.workspace.daemon.clone())?;
+    let daemon = as_proven(args.workspace.daemon.clone()).await?;
     let tree = daemon.tree().await?;
     let workspace = match meant_in(&tree, &args.workspace)? {
         Named::Exactly(address) => workspace_at(&tree, &address)?,
@@ -354,7 +355,7 @@ async fn rename(args: WorkspaceRenameArgs, agree: Option<Agree<'_>>) -> Result<(
 
 /// Drop the record of a workspace that cannot be read.
 pub async fn workspace_forget(args: WorkspaceForgetArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let forgotten = daemon
         .patient_workspaces()
         .forget_workspace(ForgetWorkspace {

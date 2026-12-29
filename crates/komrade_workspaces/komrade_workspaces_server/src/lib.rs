@@ -59,7 +59,8 @@ use komrade_control_server::{
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
 use komrade_kernel::{
-    BranchName, ItemNumber, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
+    AskedBy, BranchName, ItemNumber, MachineName, ProjectName, Repository, SessionId,
+    WorkspaceAddress,
 };
 use komrade_workspaces::{
     Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
@@ -200,7 +201,7 @@ impl WorkspacesEvents {
 
 /// What the task of the workspaces takes, one at a time.
 enum Message {
-    Operation(Box<WorkspacesOperation>, oneshot::Sender<Reply>),
+    Operation(Actor, Box<WorkspacesOperation>, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
     ProjectsStated(Vec<HubProject>),
     ProjectRemoved(ProjectName),
@@ -585,11 +586,11 @@ impl SubjectServer for LayoutsServer {
 impl FeatureServer for WorkspacesServer {
     type Feature = komrade_workspaces_api::Workspaces;
 
-    async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
+    async fn carry_out(&self, actor: Actor, operation: WorkspacesOperation) -> Reply {
         let (answer, answered) = oneshot::channel();
         if self
             .messages
-            .send(Message::Operation(Box::new(operation), answer))
+            .send(Message::Operation(actor, Box::new(operation), answer))
             .is_err()
         {
             return Reply::unavailable();
@@ -708,12 +709,15 @@ where
 
     fn hear(&mut self, message: Message) {
         match message {
-            Message::Operation(operation, reply) => match wire::asked(*operation) {
+            Message::Operation(actor, operation, reply) => match wire::asked(*operation) {
                 Asked::Of(request) => {
                     let id = self.next_id();
                     self.replies.insert(id, reply);
-                    let request = *request;
-                    self.take(Input::Asked { id, request });
+                    self.take(Input::Asked {
+                        id,
+                        asked_by: actor.into(),
+                        request: *request,
+                    });
                 }
                 Asked::Clean { path } => self.clean(path, reply),
                 Asked::LayOut(change) => self.lay_out(LayoutWork::Change(change, reply)),
@@ -992,8 +996,11 @@ where
         while let Some(workspace) = self.cut_off() {
             tracing::info!(%workspace, "what was cut off of the workspace is finished");
             let id = self.next_id();
-            let request = Request::Finish { workspace };
-            self.hand_over(Input::Asked { id, request });
+            self.hand_over(Input::Asked {
+                id,
+                asked_by: AskedBy::Nobody,
+                request: Request::Finish { workspace },
+            });
         }
     }
 
@@ -1114,13 +1121,14 @@ where
             }
             Output::EndOccupants {
                 id,
+                asked_by,
                 directory,
                 named,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let ended = tokio::time::timeout(limit, occupants.end(&directory, &named))
+                    let ended = tokio::time::timeout(limit, occupants.end(&asked_by, &directory, &named))
                         .await
                         .unwrap_or_else(|_| {
                             let reason = format!("what runs there did not end within {limit:?}");
@@ -1227,6 +1235,7 @@ where
             }
             Output::Vacate {
                 id,
+                asked_by,
                 workspace,
                 premises,
                 agreed,
@@ -1235,7 +1244,8 @@ where
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let vacating = occupants.vacate(&workspace, &premises, &agreed, caller.as_ref());
+                    let caller = caller.as_ref();
+                    let vacating = occupants.vacate(&asked_by, &workspace, &premises, &agreed, caller);
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {

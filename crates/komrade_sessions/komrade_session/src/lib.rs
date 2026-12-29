@@ -37,7 +37,7 @@ pub use contracts::{
     TokenKeyStoreError, TypeBytesError,
 };
 pub use komrade_agent_status::{AgentStatusChange, Conversation};
-pub use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
+pub use komrade_kernel::{AskedBy, SessionId, SessionName, WorkspaceAddress};
 pub use lobby::{Bulletin, Lobby, Shift};
 pub use matcher::SessionMatch;
 #[cfg(feature = "memory")]

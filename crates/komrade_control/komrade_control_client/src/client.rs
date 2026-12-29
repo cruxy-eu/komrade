@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 
 use crate::bytes;
-use crate::exchange::{self, JSON, NOT_ALLOWED, NOT_PROVEN, NOT_SERVED, StreamEnd};
+use crate::exchange::{self, JSON, NOT_ALLOWED, NOT_PROVEN, NOT_SERVED, StreamEnd, UNAVAILABLE};
 use crate::{
     ByteReader, ByteWriter, ControlClientConfiguration, ControlClientError, LiveStream, SendError,
     StreamError, SubjectStream, SubjectStreamError,
@@ -236,6 +236,10 @@ fn refused<E: StreamEnd>(error: tungstenite::Error, not_served: E) -> Exn<E> {
         }
         tungstenite::Error::Http(response) if response.status().as_u16() == NOT_ALLOWED => {
             E::not_allowed()
+        }
+        // It may open the next time.
+        tungstenite::Error::Http(response) if response.status().as_u16() == UNAVAILABLE => {
+            E::unanswered()
         }
         tungstenite::Error::Http(_) => E::unreadable(),
         _ => E::unanswered(),

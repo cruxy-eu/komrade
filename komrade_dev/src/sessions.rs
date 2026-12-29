@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use komrade_control_api::{Actor, Token};
 use komrade_control_server::{AttachError, NotProven};
-use komrade_kernel::{SessionAddress, SessionId, WorkspaceAddress};
+use komrade_kernel::{AskedBy, SessionAddress, SessionId, WorkspaceAddress};
 use komrade_session::{TokenKey, proven_by};
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
@@ -166,9 +166,9 @@ impl SessionsContext for DevSessions {
     }
 
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
-        let not_proven = |reason: String| NotProven { reason };
-        let key = self.token_key.as_ref();
-        let key = key.ok_or_else(|| not_proven(NO_KEY.to_owned()))?;
+        let key = self.token_key.as_ref().ok_or_else(|| NotProven::NotKnown {
+            reason: NO_KEY.to_owned(),
+        })?;
         let session = key.session_of(token.reveal()).and_then(|id| self.find(&id));
         let record = session.map(|session| {
             komrade_session::Session::builder()
@@ -178,8 +178,11 @@ impl SessionsContext for DevSessions {
                 .created_at(session.started_at)
                 .build()
         });
-        let id = proven_by(key, token.reveal(), record.as_ref())
-            .map_err(|refused| not_proven(refused.to_string()))?;
+        let id = proven_by(key, token.reveal(), record.as_ref()).map_err(|refused| {
+            NotProven::DoesNotHold {
+                reason: refused.to_string(),
+            }
+        })?;
         Ok(Actor::Session {
             id,
             address: session.and_then(address_of),
@@ -202,7 +205,7 @@ impl SessionsContext for DevSessions {
         })
     }
 
-    async fn start(&self, _: StartSession) -> Result<Session, StartSessionError> {
+    async fn start(&self, _: AskedBy, _: StartSession) -> Result<Session, StartSessionError> {
         Err(StartSessionError::NotStarted {
             reason: RUNS_NOTHING.to_owned(),
         })
@@ -218,7 +221,7 @@ impl SessionsContext for DevSessions {
         }
     }
 
-    async fn end(&self, end: EndSession) -> Result<Session, EndSessionError> {
+    async fn end(&self, _: AskedBy, end: EndSession) -> Result<Session, EndSessionError> {
         if self.holds(&end.id) {
             Err(EndSessionError::NotEnded {
                 reason: RUNS_NOTHING.to_owned(),
@@ -229,7 +232,7 @@ impl SessionsContext for DevSessions {
     }
 
     /// Every seeded session is live, so none is pruned.
-    async fn prune(&self, _: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
+    async fn prune(&self, _: AskedBy, _: Vec<SessionId>) -> Result<Pruned, PruneSessionsError> {
         Ok(Pruned {
             sessions: Vec::new(),
         })
@@ -315,6 +318,7 @@ impl SessionsContext for DevSessions {
 
     async fn end_all_of(
         &self,
+        _: AskedBy,
         workspace: WorkspaceAddress,
         _: BTreeMap<PathBuf, Place>,
         _: Vec<PathBuf>,

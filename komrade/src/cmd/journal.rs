@@ -432,7 +432,7 @@ mod tests {
     impl Proofs for OneSession {
         async fn prove(&self, token: Token) -> Result<Who, NotProven> {
             if token != Token::new(OF_AN_AGENT).unwrap() {
-                return Err(NotProven {
+                return Err(NotProven::DoesNotHold {
                     reason: "its session has ended".to_owned(),
                 });
             }

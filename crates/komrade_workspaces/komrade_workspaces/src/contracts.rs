@@ -7,7 +7,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{BranchName, ProjectName, RemoteUrl, Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{
+    AskedBy, BranchName, ProjectName, RemoteUrl, Repository, SessionId, WorkspaceAddress,
+};
 
 use crate::discovered::{FoundCheckouts, OutsideWorktree};
 use crate::files::{TrackedFilesError, WorktreeIndex};
@@ -362,6 +364,7 @@ pub trait Occupants: Send + Sync {
     /// [`VacateError`] when something may still run there. It says whether anything ended before that.
     fn vacate(
         &self,
+        asked_by: &AskedBy,
         workspace: &WorkspaceAddress,
         premises: &Premises,
         agreed: &BTreeSet<SessionId>,
@@ -399,6 +402,7 @@ pub trait Occupants: Send + Sync {
     /// something may still run there. What ended before that has ended.
     fn end(
         &self,
+        asked_by: &AskedBy,
         directory: &Path,
         named: &BTreeSet<SessionId>,
     ) -> impl Future<Output = Result<(), EndOccupantsError>> + Send;

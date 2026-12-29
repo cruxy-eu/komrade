@@ -472,6 +472,7 @@ impl Workspaces {
         }
         let output = Output::EndOccupants {
             id,
+            asked_by: self.who_asked(id),
             directory: removing.path.clone(),
             named: occupants.iter().map(|it| it.id.clone()).collect(),
         };

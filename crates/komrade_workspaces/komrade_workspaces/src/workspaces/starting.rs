@@ -510,6 +510,7 @@ impl Workspaces {
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
                 workspace,
                 how: Placed::Started,
+                asked_by: self.who_asked(id),
             }),
             self.make(id, making),
         ]

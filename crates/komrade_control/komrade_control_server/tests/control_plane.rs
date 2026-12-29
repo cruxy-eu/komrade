@@ -537,6 +537,7 @@ mod who_asks {
     use super::*;
 
     const HOLDS: &str = "a1b2c3d4.5f0c";
+    const NOT_CHECKED: &str = "a1b2c3d4.60";
 
     /// One session, with one token.
     struct OneSession;
@@ -550,12 +551,15 @@ mod who_asks {
 
     impl Proofs for OneSession {
         async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
-            if token.reveal() == HOLDS {
-                return Ok(session());
+            match token.reveal() {
+                HOLDS => Ok(session()),
+                NOT_CHECKED => Err(NotProven::NotKnown {
+                    reason: "the sessions cannot be read".to_owned(),
+                }),
+                _ => Err(NotProven::DoesNotHold {
+                    reason: "this session ended".to_owned(),
+                }),
             }
-            Err(NotProven {
-                reason: "this session ended".to_owned(),
-            })
         }
     }
 
@@ -641,6 +645,26 @@ mod who_asks {
             );
             assert_eq!(served.asked_by(), []);
         }
+    }
+
+    #[tokio::test]
+    async fn a_token_that_cannot_be_checked_reaches_no_feature_and_is_not_refused_for_good() {
+        let served = Asked::with_proofs();
+        let client = served.client(Some(NOT_CHECKED));
+
+        let sent = client
+            .send(note("first"))
+            .await
+            .expect_err("not carried out");
+        assert!(matches!(*sent, SendError::Unavailable { .. }), "{sent:?}");
+        let no_stream = client.follow::<Notes>().await.map(|_| ());
+        assert_eq!(*no_stream.expect_err("no stream"), StreamError::Unanswered);
+        let no_subject = client.follow_subject::<Note>(&named("first")).await;
+        assert_eq!(
+            *no_subject.map(|_| ()).expect_err("no stream"),
+            SubjectStreamError::Unreachable
+        );
+        assert_eq!(served.asked_by(), []);
     }
 
     #[tokio::test]

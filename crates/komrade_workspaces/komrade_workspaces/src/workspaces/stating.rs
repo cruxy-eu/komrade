@@ -149,6 +149,7 @@ impl Workspaces {
             let Output::Answer { id, answer } = output else {
                 continue;
             };
+            self.asked_by.remove(id);
             let asked = self.asked_about.remove(id);
             let (workspace, reason) = match answer {
                 Answer::Started(Err(error)) => {

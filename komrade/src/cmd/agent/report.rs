@@ -9,8 +9,10 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::dialog_files::DialogFiles;
-use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient};
+use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient, Token};
 use tokio::time::Instant;
+
+use crate::local_daemon::asking::Asks;
 
 /// How long a report may take. Nobody waits longer for a daemon that hangs.
 const REPORTED_WITHIN: Duration = Duration::from_secs(1);
@@ -22,15 +24,18 @@ pub struct Reports {
     pub dialogs: DialogFiles,
     /// The socket of the daemon.
     pub socket: PathBuf,
+    /// Who reports.
+    pub asks: Asks,
 }
 
 impl Reports {
-    /// Those of the daemon that listens on `socket`.
-    pub fn to(dirs: &KomradeDirs, socket: PathBuf) -> Self {
+    /// Those of the daemon that listens on `socket`, from whoever `asks`.
+    pub fn to(dirs: &KomradeDirs, socket: PathBuf, asks: Asks) -> Self {
         Self {
             files: AgentFiles::new(dirs.agent_files()),
             dialogs: DialogFiles::new(dirs.dialogs()),
             socket,
+            asks,
         }
     }
 
@@ -49,6 +54,7 @@ impl Reports {
         report: AgentReport,
         told_by: Instant,
     ) {
+        let told_by = told_by.min(Instant::now() + REPORTED_WITHIN);
         let sent = self.leave_and_tell(session, report, told_by);
         let _ = tokio::time::timeout(REPORTED_WITHIN, sent).await;
     }
@@ -57,15 +63,52 @@ impl Reports {
         let files = self.files.clone();
         let (id, left) = (session.clone(), report.clone());
         let _ = tokio::task::spawn_blocking(move || files.take(&id, left)).await;
-        let configuration = ControlClientConfiguration {
-            request_timeout: REPORTED_WITHIN,
-            ..ControlClientConfiguration::new(self.socket.clone())
-        };
-        if let Ok(control) = ControlClient::new(configuration) {
-            let told = SessionsClient::new(control);
-            let report = as_told(session, report);
-            let _ = tokio::time::timeout_at(told_by, told.report_agent(report)).await;
+        let told = self.tell(as_told(session, report), told_by);
+        let _ = tokio::time::timeout_at(told_by, told).await;
+    }
+
+    /// Without a proof when the one with it does not arrive in half of the time: what an agent does counts all the same,
+    /// and the daemon takes the same report twice as one.
+    ///
+    /// A command goes another way, as [`as_proven`](crate::local_daemon::asking::as_proven) says: it is me only when the
+    /// daemon refuses its proof.
+    async fn tell(&self, report: ReportAgent, told_by: Instant) {
+        let now = Instant::now();
+        let half = now + told_by.saturating_duration_since(now) / 2;
+        let proven = tokio::time::timeout_at(half, self.tell_proven(report.clone())).await;
+        if let Ok(Some(())) = proven {
+            return;
         }
+        if let Some(daemon) = self.daemon(None) {
+            let _ = daemon.report_agent(report).await;
+        }
+    }
+
+    /// `None` when there is no proof, and when the daemon did not take the report with it.
+    async fn tell_proven(&self, report: ReportAgent) -> Option<()> {
+        let daemon = self.daemon(Some(self.token().await?))?;
+        daemon.report_agent(report).await.ok().map(|_| ())
+    }
+
+    async fn token(&self) -> Option<Token> {
+        match &self.asks {
+            Asks::WithToken(token) => Some(token.clone()),
+            Asks::AsSession(session) => {
+                let daemon = self.daemon(None)?;
+                let taken = daemon.take_session_token(session.clone()).await;
+                Some(taken.ok()?.ok()?.token)
+            }
+            Asks::Me => None,
+        }
+    }
+
+    fn daemon(&self, token: Option<Token>) -> Option<SessionsClient> {
+        let control = ControlClient::new(ControlClientConfiguration {
+            request_timeout: REPORTED_WITHIN,
+            token,
+            ..ControlClientConfiguration::new(self.socket.clone())
+        });
+        control.ok().map(SessionsClient::new)
     }
 }
 
@@ -127,7 +170,9 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{FakeDaemon, session_in};
+    use crate::local_daemon::fake::{
+        FakeDaemon, TOKEN_NOT_CHECKED, TOKEN_OF_THE_SESSION, TOKEN_THAT_HANGS, session_in,
+    };
     use crate::local_daemon::tests::soon;
 
     fn works() -> AgentReport {
@@ -165,7 +210,7 @@ mod tests {
         let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let dir = tempfile::tempdir().unwrap();
         let socket = daemon.socket().socket.unwrap();
-        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket, Asks::Me);
         let id = SessionId::from("a1b2c3d4");
 
         soon(reports.send(id.clone(), starts())).await;
@@ -188,7 +233,7 @@ mod tests {
         let socket = dir.path().join("hangs.sock");
         // It connects, and nobody ever answers.
         let _hangs = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket, Asks::Me);
         let id = SessionId::from("a1b2c3d4");
         let start = Instant::now();
         let told_by = start + REPORTED_WITHIN / 5;
@@ -205,9 +250,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_report_shows_who_it_is_from_and_counts_also_when_that_is_not_proven() {
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
+        let dir = tempfile::tempdir().unwrap();
+        let socket = daemon.socket().socket.unwrap();
+        let id = SessionId::from("a1b2c3d4");
+        let token = |token| Asks::WithToken(Token::new(token).unwrap());
+
+        for asks in [
+            token(TOKEN_OF_THE_SESSION),
+            Asks::AsSession(id.clone()),
+            token("a1b2c3d4.of-another-daemon"),
+            token(TOKEN_NOT_CHECKED),
+            token(TOKEN_THAT_HANGS),
+            Asks::Me,
+        ] {
+            let reports = Reports::to(&KomradeDirs::at(dir.path()), socket.clone(), asks);
+            soon(reports.send(id.clone(), starts())).await;
+        }
+
+        let report = daemon.asked().swap_remove(0);
+        assert_eq!(daemon.asked(), vec![report; 6]);
+        let shown = ["session", "session", "me", "me", "me", "me"];
+        assert_eq!(daemon.reported_as(), shown);
+    }
+
+    #[tokio::test]
     async fn a_report_is_left_when_no_daemon_listens() {
         let dir = tempfile::tempdir().unwrap();
-        let reports = Reports::to(&KomradeDirs::at(dir.path()), dir.path().join("none.sock"));
+        let reports = Reports::to(
+            &KomradeDirs::at(dir.path()),
+            dir.path().join("none.sock"),
+            Asks::Me,
+        );
         let id = SessionId::from("a1b2c3d4");
 
         soon(reports.send(id.clone(), starts())).await;

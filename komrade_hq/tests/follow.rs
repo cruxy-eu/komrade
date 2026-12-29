@@ -29,7 +29,7 @@ use komrade_hq_shell::{
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
-use komrade_kernel::{ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
+use komrade_kernel::{AskedBy, ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
 use komrade_questions_api::{LogPage, QuestionsOperation, ReadLog};
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, OpenQuestion, OpenQuestions, PartGiven,
@@ -766,6 +766,7 @@ impl SessionsContext for Opening {
 
     async fn start(
         &self,
+        _: AskedBy,
         start: StartSession,
     ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::StartSessionError> {
         self.session.tell(Did::AskedToStart(start));
@@ -784,6 +785,7 @@ impl SessionsContext for Opening {
     /// The session starts, and its agent never does.
     async fn start_with_agent(
         &self,
+        _: AskedBy,
         start: StartSessionWithAgent,
     ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::StartSessionError> {
         self.session.tell(Did::AskedToStartAgent(start));
@@ -810,6 +812,7 @@ impl SessionsContext for Opening {
 
     async fn end(
         &self,
+        _: AskedBy,
         end: EndSession,
     ) -> Result<komrade_sessions_client::Session, EndSessionError> {
         self.session.tell(Did::AskedToEnd(end.id.clone()));
@@ -825,6 +828,7 @@ impl SessionsContext for Opening {
 
     async fn prune(
         &self,
+        _: AskedBy,
         _: Vec<komrade_kernel::SessionId>,
     ) -> Result<komrade_sessions_client::Pruned, komrade_sessions_client::PruneSessionsError> {
         Ok(komrade_sessions_client::Pruned {
@@ -894,6 +898,7 @@ impl SessionsContext for Opening {
 
     async fn end_all_of(
         &self,
+        _: AskedBy,
         _: komrade_kernel::WorkspaceAddress,
         _: BTreeMap<std::path::PathBuf, komrade_sessions_client::Place>,
         _: Vec<std::path::PathBuf>,

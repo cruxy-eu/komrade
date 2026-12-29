@@ -27,7 +27,8 @@
 //! | Any of them, for a feature or a kind of subject that is not mounted | `501` with a `RequestError::NotServed`, and no upgrade. |
 //!
 //! - **Who asks is checked before anything else.** A request with a token that does not hold is answered with `401` and
-//!   a `RequestError::NotProven`, and reaches no feature. A feature gets the actor with every operation, and says of
+//!   a `RequestError::NotProven`, and one whose token cannot be checked now with `503` and a `RequestError::NotChecked`.
+//!   Neither reaches a feature. A feature gets the actor with every operation, and says of
 //!   each whether its live state is for them.
 //! - **The snapshot comes first.** The server follows the feature's [`Publisher`] before it takes the snapshot,
 //!   so no change falls between the two, and drops every change that the snapshot holds already.

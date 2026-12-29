@@ -40,6 +40,7 @@ use rustix::process::{Pid, getppid, setsid, test_kill_process};
 use crate::caller::Caller;
 use crate::cmd::agent::report::{Reports, cli_as_told};
 use crate::error::CmdError;
+use crate::local_daemon::asking::Asks;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
 pub use hook::{hook, hook_that_waits};
@@ -156,7 +157,7 @@ pub async fn agent_claude(args: AgentClaudeArgs, seat: &impl Seat) -> Result<(),
     let daemon = ControlPlane::at(args.daemon.clone())?;
     let (session, others) = session_here(&daemon, seat).await?;
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
-    let reports = Reports::to(&dirs, socket.clone());
+    let reports = Reports::to(&dirs, socket.clone(), Asks::Me);
     // Whoever asked for it hears what is in the way, so all that can be is looked at first.
     let prepared = prepare(cli, &dirs, &reports.files, &session.id).await;
     let was_asked = args.asked.is_some();
@@ -266,8 +267,18 @@ async fn become_agent(
         conversation: None,
         event: AgentEvent::Started,
     };
+    let asks = match &proof {
+        Some(proof) => Asks::WithToken(proof.token.clone()),
+        None => Asks::Me,
+    };
+    let reports = Reports {
+        asks,
+        ..reports.clone()
+    };
     reports.send(session.clone(), started).await;
-    let watch = Command::new(&komrade)
+    let mut watch = Command::new(&komrade);
+    prove_with(&mut watch, proof.as_ref());
+    let watch = watch
         .args(["agent-watch", cli.name(), "--session", session.as_str()])
         .args([
             "--run",
@@ -277,6 +288,7 @@ async fn become_agent(
         ])
         .arg("--socket")
         .arg(&socket)
+        .env(SESSION, session.as_str())
         .stdin(runs.into_input())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -287,7 +299,7 @@ async fn become_agent(
         return Err(not_watched().into());
     }
     let mut agent = Command::new(cli.program());
-    prove_with(&mut agent, proof);
+    prove_with(&mut agent, proof.as_ref());
     let error = agent
         .args(arguments)
         .env(SESSION, session.as_str())
@@ -318,7 +330,7 @@ async fn proof_of(daemon: &ControlPlane, session: &SessionId) -> Option<SessionT
 
 /// Has `agent` start with `proof`. What this shell may have of another session, as in one that an agent started, is
 /// never handed on.
-fn prove_with(agent: &mut Command, proof: Option<SessionToken>) {
+fn prove_with(agent: &mut Command, proof: Option<&SessionToken>) {
     agent.env_remove(TOKEN).env_remove(ADDRESS);
     if let Some(SessionToken { token, address }) = proof {
         agent.env(TOKEN, token.reveal());
@@ -481,7 +493,8 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
     // It leaves the terminal, so closing that is neither held up by it nor its end.
     let _ = setsid();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
-    let reports = Reports::to(&dirs, daemon_socket(args.daemon.socket)?);
+    let asks = Asks::from_env().unwrap_or(Asks::Me);
+    let reports = Reports::to(&dirs, daemon_socket(args.daemon.socket)?, asks);
     exit_of(args.process).await;
     let ended = AgentReport {
         cli: args.cli.into(),
@@ -758,13 +771,13 @@ mod tests {
 
     #[test]
     fn an_agent_starts_with_the_proof_of_its_own_session_or_with_none() {
-        let set = |proof| {
+        let set = |proof: Option<SessionToken>| {
             let mut agent = Command::new("claude");
             // What the shell of another agent has.
             agent
                 .env(TOKEN, "b1b2c3d4.77")
                 .env(ADDRESS, "claude@kp/other");
-            prove_with(&mut agent, proof);
+            prove_with(&mut agent, proof.as_ref());
             [TOKEN, ADDRESS].map(|name| {
                 let (_, value) = agent.get_envs().find(|(it, _)| *it == name).unwrap();
                 value.map(|value| value.to_str().unwrap().to_owned())

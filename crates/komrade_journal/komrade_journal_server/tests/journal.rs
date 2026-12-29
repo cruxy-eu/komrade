@@ -46,7 +46,7 @@ impl Proofs for TwoSessions {
                 Ok(session("a1b2c3d4", Some(address)))
             }
             FREE => Ok(session("b2c3d4e5", None)),
-            _ => Err(NotProven {
+            _ => Err(NotProven::DoesNotHold {
                 reason: "no such session".to_owned(),
             }),
         }

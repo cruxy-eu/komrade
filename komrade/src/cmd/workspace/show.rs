@@ -9,7 +9,7 @@ use komrade_workspaces_client::{Repository, Workspace, WorkspaceRepository};
 use crate::cmd::workspace::list::{state, unfinished};
 use crate::cmd::workspace::{WorkspaceArg, named_in};
 use crate::error::CmdError;
-use crate::local_daemon::ControlPlane;
+use crate::local_daemon::asking::as_proven;
 
 /// Arguments for `komrade workspace show`.
 #[derive(Args)]
@@ -20,7 +20,7 @@ pub struct WorkspaceShowArgs {
 
 /// Print one workspace.
 pub async fn workspace_show(args: WorkspaceShowArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.workspace.daemon.clone())?;
+    let daemon = as_proven(args.workspace.daemon.clone()).await?;
     let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
     let sessions = daemon.session_list().await?.sessions;
     // The rest is there without review.

@@ -22,8 +22,8 @@ pub trait Proofs: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`NotProven`] when the token proves nothing, or when that cannot be found out. The request then reaches no
-    /// feature.
+    /// [`NotProven`] when the token proves nothing, or when that cannot be found out: it says which. The request then
+    /// reaches no feature.
     fn prove(&self, token: Token) -> impl Future<Output = Result<Actor, NotProven>> + Send;
 
     /// The session whose agent runs `process`, itself or through others. `None` when no agent of this daemon does. It is
@@ -36,7 +36,7 @@ pub trait Proofs: Send + Sync + 'static {
         &self,
         _process: u32,
     ) -> impl Future<Output = Result<Option<Actor>, NotProven>> + Send {
-        std::future::ready(Err(NotProven {
+        std::future::ready(Err(NotProven::NotKnown {
             reason: "this daemon does not know whom an agent runs".to_owned(),
         }))
     }
@@ -75,15 +75,23 @@ pub(crate) async fn not_run_by_an_agent(
     let process = process
         .ok_or_else(|| not_proven("the system does not say which process connected".to_owned()))?;
     let runs = proofs.who_runs(process).await;
-    let runs = runs.map_err(|NotProven { reason }| not_proven(reason))?;
+    // Whoever asks showed no token that they could leave out next, so both are the same refusal.
+    let runs = runs.map_err(|error| match error {
+        NotProven::DoesNotHold { reason } | NotProven::NotKnown { reason } => not_proven(reason),
+    })?;
     Ok(runs.unwrap_or(Actor::Me))
 }
 
 /// Why a token does not say who asks. `reason` never repeats the token: the one who asks reads it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the token proves nothing: {reason}")]
-pub struct NotProven {
-    pub reason: String,
+pub enum NotProven {
+    /// It proves nothing. Who shows it may ask again without it, as a command of the CLI does, and then counts as me.
+    #[error("the token proves nothing: {reason}")]
+    DoesNotHold { reason: String },
+    /// Whether it proves something cannot be found out now. Nobody may take that for a token that does not hold: what a
+    /// session does would be said to be mine.
+    #[error("whether the token proves something is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 /// [`Proofs`] of whichever type.
@@ -114,7 +122,7 @@ pub(crate) struct NoProofs;
 
 impl Proofs for NoProofs {
     async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
-        Err(NotProven {
+        Err(NotProven::DoesNotHold {
             reason: "this daemon gives out no tokens".to_owned(),
         })
     }
@@ -136,7 +144,8 @@ pub(crate) async fn check(
             request.extensions_mut().insert(actor);
             next.run(request).await
         }
-        Err(NotProven { reason }) => refused(&RequestError::NotProven { reason }),
+        Err(NotProven::DoesNotHold { reason }) => refused(&RequestError::NotProven { reason }),
+        Err(NotProven::NotKnown { reason }) => refused(&RequestError::NotChecked { reason }),
     }
 }
 
@@ -146,7 +155,7 @@ fn token_of(headers: &HeaderMap) -> Result<Option<Token>, NotProven> {
     let Some(proof) = proofs.next() else {
         return Ok(None);
     };
-    let not_proven = |reason: &str| NotProven {
+    let not_proven = |reason: &str| NotProven::DoesNotHold {
         reason: reason.to_owned(),
     };
     if proofs.next().is_some() {
