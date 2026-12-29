@@ -4,6 +4,8 @@
 
 mod address;
 mod branch;
+mod commit;
+mod forge_host;
 mod item_reference;
 mod machine;
 mod message;
@@ -15,6 +17,8 @@ mod session;
 
 pub use address::{Address, AddressError, SessionAddress, WorkspaceAddress};
 pub use branch::{BranchName, BranchNameError};
+pub use commit::{CommitId, CommitIdError};
+pub use forge_host::{ForgeHost, ForgeHostError};
 pub use item_reference::{ItemNumber, ItemNumberError, ItemReference, ItemReferenceError};
 pub use machine::{MachineName, MachineNameError};
 pub use message::{
