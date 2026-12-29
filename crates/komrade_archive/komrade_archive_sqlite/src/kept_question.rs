@@ -458,10 +458,13 @@ mod tests {
     use super::*;
 
     /// Every question of [`examples`](komrade_questions_conformance::examples), one on each line, as it is kept.
+    ///
+    /// The form changed once after it came to main, when `standing` and the reason of an advice came: rows from before that
+    /// are not read, since no release wrote any.
     const KEPT: &str = include_str!("kept_question.jsonl");
 
     #[test]
-    fn a_question_is_kept_as_it_always_was() {
+    fn a_question_is_kept_and_read_in_the_form_of_today() {
         let examples = komrade_questions_conformance::examples();
         assert_eq!(examples.len(), KEPT.lines().count());
 
