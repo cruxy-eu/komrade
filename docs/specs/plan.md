@@ -842,13 +842,14 @@ Delivers:
    Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
    An answer is held for its 8 seconds in the same crate, and can be taken back or left for later.
    A line in the bar at the top of the window says what is about to leave, wherever no row says it.
-   Not built: to change an answer that left. The daemon takes [another answer](domains/questions.md#another-answer) already, and HQ does not offer it yet.
+   An answer that left can be [changed](domains/hq.md#taking-an-answer-back), in `Decided`.
    What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
-4. To change an answer that left, with "Change".
+4. To change an answer that left, with "Change": built.
+   Not built: after a restart the daemon has the last 1,000 questions that are over, so a change to an older one that still waits is not told.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:

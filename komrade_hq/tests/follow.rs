@@ -1783,7 +1783,10 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     let view = app.until(|view| view.questions.waits == 1).await;
     assert_eq!(view.inbox.hotline, 1);
 
-    let question = AgentsAsk::question().question.id;
+    let (question, before) = {
+        let question = AgentsAsk::question().question;
+        (question.id, question.asked_at)
+    };
     let given = vec![PartGiven {
         answers: [1].into(),
         words: None,
@@ -1791,6 +1794,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     app.effects.run(Effect::Answer {
         question: question.clone(),
         given: given.clone(),
+        instead_of: Some(before),
     });
     let came = async {
         loop {
@@ -1812,7 +1816,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     assert_eq!(
         answered.recv().await,
         Some(Answer {
-            instead_of: None,
+            instead_of: Some(before),
             id: question,
             given
         })

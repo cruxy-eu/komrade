@@ -2,11 +2,14 @@
 
 use crate::answers::{AnswerIs, Holds, MyAnswer};
 use chrono::{DateTime, FixedOffset};
+use komrade_hq_shell::words::moment;
 use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{self as api, Over, PartGiven};
 
-use crate::question::{Asked, Asker, Ended, How, Part, Question, Reference, Standing, Undoing};
-use crate::state::{Filter, Leaves, NotKnown, RowIs, RowView, Section, address_of};
+use crate::question::{
+    Asked, Asker, Ended, How, Part, Question, Reached, Reference, Standing, Undoing,
+};
+use crate::state::{Another, Filter, Leaves, NotKnown, RowIs, RowView, Section, address_of};
 
 pub const SILENCE: &str = "Radio silence";
 pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
@@ -122,6 +125,9 @@ pub fn because(why: &str) -> String {
 
 /// What is not known of a question that is over, or that nobody answered it.
 pub fn without_an_answer(ended: &Ended) -> Option<String> {
+    if !ended.changes.is_empty() {
+        return None;
+    }
     let says = match (&ended.how, &ended.sent) {
         (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
             return None;
@@ -139,6 +145,47 @@ pub fn without_an_answer(ended: &Ended) -> Option<String> {
         (How::Unknown, _) => "It is over, in a way that this app does not know.",
     };
     Some(says.to_owned())
+}
+
+pub const CHANGE: &str = "Change";
+pub const LEAVE_IT: &str = "Leave it";
+
+/// What stands at the answer that counts still, while I choose another one.
+pub fn is_the_one_before(ended: &Ended) -> &'static str {
+    match ended.is_told_the_last() {
+        true => "its agent has this",
+        false => "your answer before",
+    }
+}
+
+/// What I answered already, while I give another answer.
+pub fn was_told(question: &Question, ended: &Ended) -> String {
+    let says = match ended.is_told_the_last() {
+        true => "Its agent has your answer",
+        false => "Your answer, which its agent may not have",
+    };
+    format!("{says}: {}", said(Some(question), ended.given()))
+}
+
+/// What I answered before the one that counts, and whether its agent has that one.
+pub fn before_that(
+    question: &Question,
+    ended: &Ended,
+    now: Timestamp,
+    zone: FixedOffset,
+) -> Option<String> {
+    let first = ended.first()?;
+    let first = format!(
+        "You answered first: {} ({})",
+        said(Some(question), &first.given),
+        moment(first.at, now, zone)
+    );
+    let reached = match ended.changes.last()?.reached {
+        Reached::ItsSession | Reached::Unknown => "",
+        Reached::NotYet => "\nIts agent was not told yet that you changed it.",
+        Reached::Nobody => "\nIts agent was not told that you changed it: its session is gone.",
+    };
+    Some(first + reached)
 }
 
 /// That what is asked and answered now is lost when the daemon stops.
@@ -275,7 +322,7 @@ pub fn answer_and_when(
         RowIs::Left => (InTheAnswer::Nothing, None),
         RowIs::Decided(ended) => {
             let came = InTheAnswer::CameOfIt(outcome(question, ended));
-            (came, Some(time(ended.at, zone)))
+            (came, Some(answered_at(ended, zone)))
         }
     }
 }
@@ -293,11 +340,14 @@ pub enum Outcome {
 pub fn outcome(question: &Question, ended: &Ended) -> Outcome {
     let not_known = |says: &str| Outcome::NotKnown(says.to_owned());
     let not_answered = |says: &str| Outcome::NotAnswered(says.to_owned());
+    if !ended.changes.is_empty() {
+        return Outcome::Answered(said_in_a_row(question, ended.given()));
+    }
     match (&ended.how, &ended.sent) {
         (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
             let said = said_in_a_row(question, ended.given());
             Outcome::Answered(match said.is_empty() {
-                true => ended_by(&ended.how).to_owned(),
+                true => ended_by(ended).to_owned(),
                 false => said,
             })
         }
@@ -320,9 +370,25 @@ pub fn unreadable(count: usize) -> Option<String> {
     }
 }
 
-/// How it ended, as the name of the moment at which it did.
-pub fn ended_by(how: &How) -> &'static str {
-    match how {
+/// When it was answered, under the day on which it ended: with its own day when that is another one.
+pub fn answered_at(ended: &Ended, zone: FixedOffset) -> String {
+    moment(ended.answered_at(), ended.at, zone)
+}
+
+/// What [`Ended::answered_at`] is called. While another answer is on its way, that is the time of the one before.
+pub fn answered_as(row: &RowView, ended: &Ended) -> &'static str {
+    match (row.another, &row.mine) {
+        (Another::IsWritten, _) | (_, Some(_)) => "Your answer before",
+        (Another::NotOffered | Another::Offered, None) => ended_by(ended),
+    }
+}
+
+/// How it ended, as the name of [`Ended::answered_at`].
+fn ended_by(ended: &Ended) -> &'static str {
+    if !ended.changes.is_empty() {
+        return "You changed your answer";
+    }
+    match ended.how {
         How::Answered => "Answered",
         How::InItsTerminal { .. } => "Answered in its terminal",
         How::WentOn | How::NotKnown => "It went on",
@@ -447,6 +513,12 @@ pub fn dropped(
     }
 }
 
+/// Why another answer was not sent, with what it was. The one before counts still.
+pub fn not_changed(question: Option<&Question>, given: &[PartGiven], reason: &str) -> String {
+    let reason = reason.trim_end_matches('.');
+    format!("{reason}. You said: “{}”", said(question, given))
+}
+
 /// Why a question waits no more, as far as the daemon says it.
 pub fn left(over: Option<&Over>) -> &'static str {
     match over.map(|it| &it.how) {
@@ -517,6 +589,18 @@ pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> St
         AnswerIs::Sent => "You answered.".to_owned(),
         AnswerIs::Dropped => "This was not sent: the question does not wait any more.".to_owned(),
         AnswerIs::Later { until } => format!("It is back at {}.", time(*until, zone)),
+    }
+}
+
+/// The same in so few words that what I said has room next to it.
+pub fn how_mine_stands_in_short(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> String {
+    match mine {
+        AnswerIs::Held(Holds::Until(at)) => format!("{} s", seconds(*at, now)),
+        AnswerIs::Held(Holds::NotHeard | Holds::NotKnown) => "Not sent yet".to_owned(),
+        AnswerIs::MayBeSent { .. } => "It may have been sent".to_owned(),
+        AnswerIs::OnItsWay | AnswerIs::Sent | AnswerIs::Dropped | AnswerIs::Later { .. } => {
+            how_mine_stands(mine, now, zone)
+        }
     }
 }
 
