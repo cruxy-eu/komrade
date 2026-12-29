@@ -47,12 +47,12 @@ pub use lines::{Line, lines, place_of_the_selected};
 pub use log::LogSaid;
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
-    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,
-    OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, Undoing,
+    Advice, AnsweredWhere, Asked, Asker, Change, Choice, DecidedQuestion, Ended, Facts, How,
+    ItemId, Kind, OpenQuestion, Part, Pick, Question, Reached, Reference, Sent, Standing, Undoing,
 };
 pub use said::QuestionsMessage;
 pub use state::{
-    ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, Leaves, Look, NotKnown,
+    ANSWERS_REST_FOR, Another, FINAL_STANDS_FOR, Field, Filter, Kept, Leaves, Look, NotKnown,
     QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs,
     RowView, Section, SessionsMessage, Shown,
 };

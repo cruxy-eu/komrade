@@ -274,6 +274,20 @@ impl Over {
             }
         }
     }
+
+    /// The answer that its agent goes by, as far as anybody knows. `None` also when it went on without the one that I gave.
+    pub fn counts(&self) -> Option<&[PartGiven]> {
+        match &self.how {
+            How::InItsTerminal { given } if self.changes.is_empty() => given.as_deref(),
+            How::WentOn if self.changes.is_empty() => None,
+            How::InItsTerminal { .. }
+            | How::WentOn
+            | How::Answered
+            | How::NotKnown
+            | How::AskerGone
+            | How::Unknown => self.last_answer().map(|it| it.given.as_slice()),
+        }
+    }
 }
 
 /// `{ "is": "in-its-terminal", "given": [{ "answers": [1] }] }`

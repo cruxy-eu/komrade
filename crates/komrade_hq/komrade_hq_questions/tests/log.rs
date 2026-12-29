@@ -130,6 +130,107 @@ fn what_ends_while_i_look_is_read_and_the_older_ones_stay() {
     assert!(has(&state, &["g", "f"]) && state.view().has_older);
 }
 
+/// The same page, on which I answered `a` and then changed that to this.
+fn page_with_a_change(names: &[&str], older: Option<&str>, answer: usize) -> LogSaid {
+    let LogSaid::Page(mut page) = page(names, older) else {
+        panic!("it is one")
+    };
+    for it in &mut page.questions {
+        if it.question.id == fixtures::id_of("a") {
+            *it = changed(answer);
+        }
+    }
+    LogSaid::Page(page)
+}
+
+fn changed(answer: usize) -> api::Over {
+    let sent = |answer: usize| api::Sent {
+        given: vec![api::PartGiven {
+            answers: [answer].into(),
+            words: None,
+        }],
+        at: at(answer as i64),
+    };
+    api::Over {
+        sent: Some(sent(1)),
+        changes: vec![api::Change {
+            sent: sent(answer),
+            reached: api::Reached::ItsSession,
+        }],
+        ..over("a", api::How::Answered)
+    }
+}
+
+/// The number that counts at `a`.
+fn counts(state: &QuestionsState) -> Option<usize> {
+    let mut rows = state.view().rows.iter();
+    let row = rows.find(|it| it.question.id == ItemId::Question(fixtures::id_of("a")))?;
+    let RowIs::Decided(ended) = &row.is else {
+        return None;
+    };
+    ended.given().first()?.answers.first().copied()
+}
+
+#[test]
+fn an_older_answer_that_i_changed_stays_so_when_the_stream_begins_anew() {
+    let mut state = at_decided();
+    are_over(&mut state, vec![]);
+    let first = || page(&["d", "c"], Some("c"));
+    reads(&mut state, ReadLog::default(), first());
+    reads(&mut state, ReadLog::default(), first());
+    does(&mut state, QuestionsCommand::ShowOlder);
+    reads(&mut state, before("c"), page(&["b", "a"], None));
+    let left = StreamMessage::Change(Change {
+        revision: Revision::new(2),
+        change: QuestionsChange::QuestionLeft {
+            over: Box::new(changed(2)),
+        },
+    });
+    let read = asks(&state.handle(QuestionsInput::Said(left), at(0)));
+    assert_eq!(read, Some(ReadLog::default()));
+    assert_eq!(counts(&state), Some(2));
+    reads(&mut state, ReadLog::default(), first());
+
+    // It ended long ago, so the next snapshot has nothing of it.
+    assert_eq!(are_over(&mut state, vec![]), Some(ReadLog::default()));
+    assert_eq!(counts(&state), Some(2));
+    // Another window may have changed one meanwhile, so the older ones are read again, each in its place.
+    let next = reads(&mut state, ReadLog::default(), first());
+    assert_eq!(next, Some(before("c")));
+    assert_eq!(counts(&state), Some(2));
+    let again = page_with_a_change(&["b", "a"], None, 3);
+    assert_eq!(reads(&mut state, before("c"), again), None);
+    assert!(has(&state, &["d", "c", "b", "a"]));
+    assert_eq!(counts(&state), Some(3));
+}
+
+#[test]
+fn what_is_read_again_goes_as_far_as_i_read_and_no_further() {
+    let mut state = at_decided();
+    are_over(&mut state, vec![]);
+    let first = || page(&["f", "e"], Some("e"));
+    reads(&mut state, ReadLog::default(), first());
+    reads(&mut state, ReadLog::default(), first());
+    does(&mut state, QuestionsCommand::ShowOlder);
+    reads(&mut state, before("e"), page(&["d", "c"], Some("c")));
+    does(&mut state, QuestionsCommand::ShowOlder);
+    reads(&mut state, before("c"), page(&["b", "a"], Some("a")));
+
+    are_over(&mut state, vec![]);
+    // One more ended, so each part begins one earlier.
+    let next = reads(&mut state, ReadLog::default(), page(&["g", "f"], Some("f")));
+    assert_eq!(next, Some(before("f")));
+    let next = reads(&mut state, before("f"), page(&["e", "d"], Some("d")));
+    assert_eq!(next, Some(before("d")));
+    let next = reads(&mut state, before("d"), page(&["c", "b"], Some("b")));
+    assert_eq!(next, Some(before("b")));
+    let next = reads(&mut state, before("b"), page(&["a", "0"], Some("0")));
+    assert_eq!(next, None);
+    assert!(has(&state, &["g", "f", "e", "d", "c", "b", "a", "0"]));
+    let older = does(&mut state, QuestionsCommand::ShowOlder);
+    assert_eq!(older, Some(before("0")));
+}
+
 /// The daemon says of all of these that they are over.
 fn are_over(state: &mut QuestionsState, over: Vec<api::Over>) -> Option<ReadLog> {
     let all = StreamMessage::Snapshot(Snapshot {
