@@ -3,10 +3,11 @@
 //! It asks the local daemon, through the feature `workspaces` of its control plane.
 
 pub(super) mod end;
-pub mod list;
+pub(super) mod list;
+pub mod named;
 pub(super) mod open;
 mod show;
-pub(super) mod start;
+mod start;
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +22,8 @@ use komrade_workspaces_client::{
 use crate::cmd::CmdError;
 use crate::cmd::session::named::here;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
-use crate::cmd::workspace::list::{Named, line, named, repository_named, workspaces_of};
+use crate::cmd::workspace::list::line;
+use crate::cmd::workspace::named::{Named, named, repository_named, workspaces_of};
 use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};

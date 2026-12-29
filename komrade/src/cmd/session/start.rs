@@ -2,10 +2,9 @@
 //! the directory I am in. With `--name`, a session of that name in a workspace, and no worktree is made.
 
 use crate::cmd::CmdError;
-use crate::cmd::agent::hook::AgentArgs;
-use crate::cmd::agent::{not_started, start_session};
+use crate::cmd::agent::{AgentArgs, not_started, start_session};
 use crate::cmd::session::named::{here, short_id};
-use crate::cmd::workspace::list::workspaces_of;
+use crate::cmd::workspace::named::workspaces_of;
 use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
 use crate::here::name_of;
@@ -207,7 +206,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::cmd::agent::hook::AgentCliArg;
+    use crate::cmd::agent::AgentCliArg;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
     use crate::local_daemon::fake::{Answers, FakeDaemon, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};

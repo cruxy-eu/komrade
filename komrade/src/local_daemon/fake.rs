@@ -33,7 +33,7 @@ use komrade_workspaces_api::{
 };
 use tokio::net::UnixListener;
 
-use crate::cmd::workspace::list::workspaces_of;
+use crate::cmd::workspace::named::workspaces_of;
 use crate::local_daemon::tests::at;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 

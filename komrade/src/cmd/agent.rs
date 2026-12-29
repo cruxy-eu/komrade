@@ -5,7 +5,7 @@
 //! next to it that the agent does not need: it holds the lock that says that the agent runs, and says when it exited.
 //! It is no child of the agent and in no terminal, so neither has to wait for it.
 
-pub(super) mod hook;
+mod hook;
 mod report;
 
 use std::convert::Infallible;
@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use komrade_agents::environment::{ADDRESS, RUN, SESSION, TOKEN};
 use komrade_agents::{AgentCli, AgentEvent, ConversationId};
 use komrade_control_client::SendError;
@@ -39,7 +39,52 @@ use crate::cmd::agent::report::{Reports, cli_as_told};
 use crate::here::Here;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
-pub use hook::{AgentCliArg, hook};
+pub use hook::hook;
+
+/// An agent CLI, as a command names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentCliArg {
+    Claude,
+}
+
+impl From<AgentCliArg> for AgentCli {
+    fn from(cli: AgentCliArg) -> Self {
+        match cli {
+            AgentCliArg::Claude => Self::Claude,
+        }
+    }
+}
+
+/// The agent that a session starts with.
+#[derive(Debug, Clone, Default, Args)]
+pub struct AgentArgs {
+    /// Start this agent in the terminal, which stays when the agent exits
+    #[arg(long, value_enum)]
+    pub agent: Option<AgentCliArg>,
+
+    /// The model of the agent, as its CLI names it [default: the one that the agent CLI takes]
+    #[arg(long, requires = "agent")]
+    pub model: Option<ModelName>,
+}
+
+impl AgentArgs {
+    /// The agent that is asked for, which is told `message` first. One that it would not take for a prompt is refused,
+    /// before anything is made for it.
+    pub fn told(self, message: Option<FirstMessage>) -> Result<Option<AgentToStart>, CmdError> {
+        let Some(agent) = self.agent else {
+            return Ok(None);
+        };
+        let cli = agent.into();
+        if let Some(message) = &message {
+            refuse_a_command(cli, message.as_str())?;
+        }
+        Ok(Some(AgentToStart {
+            cli: cli_as_told(cli),
+            model: self.model,
+            message,
+        }))
+    }
+}
 
 /// How often the watcher looks whether the agent is still there.
 const LOOKED_FOR_EVERY: Duration = Duration::from_millis(200);

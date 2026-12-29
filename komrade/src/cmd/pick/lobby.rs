@@ -14,7 +14,8 @@ use komrade_workspaces_client::{StreamMessage, Tree, WorkspacesClient};
 use crate::cmd::CmdError;
 use crate::cmd::PickArgs;
 use crate::cmd::pick::pick_in_lobby;
-use crate::cmd::workspace::list::{unfinished, workspaces_of};
+use crate::cmd::workspace::list::unfinished;
+use crate::cmd::workspace::named::workspaces_of;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// The longest that the lobby waits before it tries the daemon again.

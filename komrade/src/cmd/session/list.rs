@@ -1,6 +1,6 @@
 use crate::cmd::CmdError;
 use crate::cmd::session::named::here;
-use crate::cmd::workspace::list::{Named, named};
+use crate::cmd::workspace::named::{Named, named};
 use crate::cmd::workspace::workspace_at;
 use crate::fmt::output::OutputFormat;
 use crate::fmt::session::{Checks, Listed, Names};

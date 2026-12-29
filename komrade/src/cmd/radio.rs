@@ -32,7 +32,7 @@ use tokio::time::Instant;
 
 use crate::cmd::CmdError;
 use crate::cmd::session::named::here;
-use crate::cmd::workspace::list::{Named, named};
+use crate::cmd::workspace::named::{Named, named};
 use crate::fmt::table::Table;
 use crate::live::TextOrJson;
 use crate::local_daemon::asking::{Asks, as_who_asks, not_reached_by_an_agent};

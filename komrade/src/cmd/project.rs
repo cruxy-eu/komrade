@@ -232,6 +232,15 @@ pub(super) fn line(project: &Project) -> String {
     line
 }
 
+/// The project of `fleet` whose directory `here` is in, with that directory.
+pub fn project_around<'a>(here: &Path, fleet: &'a Directory) -> Option<(&'a Path, &'a Project)> {
+    let projects = fleet.projects.iter();
+    projects
+        .filter_map(|it| Some((it.directory.as_deref()?, it)))
+        .filter(|(directory, _)| here.starts_with(directory))
+        .max_by_key(|(directory, _)| directory.components().count())
+}
+
 /// The projects of `directory`, each under its factory. A factory with none is left out.
 fn list(directory: &Directory) -> Vec<String> {
     let mut lines = Vec::new();
