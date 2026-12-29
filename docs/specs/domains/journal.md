@@ -93,10 +93,15 @@ Each kind has its own fields, and the feature that states it is the one that did
 - **Not every status is an entry.**
   A session goes from working to working at every tool call; only a change that someone would look for, such as a session that went blocked or done, is kept.
   So an ordinary turn of an agent is one entry, when it is done, and one more for each time that it waited for me.
-  The status is the one that [a card shows](sessions.md#status), so a helper that waits for me makes one, and one that is done does not.
+  A helper that waits for me makes one of its own, also while the agent itself waits or works, and one that is done makes none.
   What an agent did before the daemon started is no entry, and neither is that I looked at what it finished.
   An agent that exits after it was done or failed stays so until I look, and has no entry for its exit.
-  When a helper asks me something and the agent itself then waits for a permission, before the daemon heard of either, the question has no entry, also when the card comes to it.
+- **A permission is an entry once its prompt waits for me**, with the moment at which the agent asked.
+  A hook or a rule of mine may grant it at once, and then nobody would look for it.
+  Claude Code says that a [prompt waits](../architecture/agents.md#status) after some six seconds, so a permission that I answer within those has no entry either.
+  It does not say whose prompt it is, so each that asked for a permission and has none yet gets an entry: when a hook granted one of them, that is one too many, and none is missed.
+  One whose prompt waits on after the daemon started again is an entry, because I still have to answer it, unless the daemon before had it already.
+  A question and a login are entries at once.
 - **The text of a message is never an entry.**
   `message-sent` says that a message went from whom to whom, of which type, in which safehouse.
   What it said is in [the Walkie Talkie](walkie-talkie.md).

@@ -88,11 +88,42 @@ pub struct HelperStanding {
     pub blocked: Option<HelperBlocked>,
 }
 
+impl HelperStanding {
+    /// That it waits for me, as far as that is known.
+    fn waits(&self) -> Option<AgentStatus> {
+        let blocked = self.blocked.filter(|blocked| blocked.asked.is_none())?;
+        Some(blocked.status())
+    }
+}
+
 /// That a helper cannot go on without me.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelperBlocked {
     pub on: Option<BlockedOn>,
     pub since: DateTime<Utc>,
+    /// The [`order`](Moment::order) of when it asked for a permission, while that may be [granted at once](Asked).
+    pub asked: Option<u64>,
+}
+
+impl HelperBlocked {
+    fn status(self) -> AgentStatus {
+        AgentStatus {
+            state: AgentState::Blocked { on: self.on },
+            since: self.since,
+        }
+    }
+}
+
+/// That an agent asked for a permission, while no prompt is known to wait for me.
+///
+/// A hook of mine or a rule may grant it at once, and nothing says so before the tool is through. An agent CLI says of a
+/// prompt that it waits when it did so for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    /// The [`order`](Moment::order) of when it asked.
+    pub order: u64,
+    /// What the agent did before.
+    pub before: Option<AgentStatus>,
 }
 
 /// All that is known of the agent that was started last in a session.
@@ -107,6 +138,8 @@ pub struct AgentStanding {
     pub process: Option<u32>,
     /// `None` while it did not say.
     pub own: Option<AgentStatus>,
+    /// Only while its own state is that it is blocked on a permission.
+    pub asked: Option<Asked>,
     /// The [`order`](Moment::order) of the last thing that the agent itself said.
     pub heard: u64,
     /// Its helpers, by their ID.
@@ -192,6 +225,7 @@ impl AgentStanding {
             run,
             process: None,
             own: None,
+            asked: None,
             heard: order,
             helpers: BTreeMap::new(),
             alone: order,
@@ -246,6 +280,7 @@ impl AgentStanding {
         self.own = self
             .own
             .filter(|own| matches!(own.state, AgentState::Done | AgentState::Error));
+        self.asked = None;
     }
 
     fn leave_helpers(&mut self, order: u64) {
@@ -260,11 +295,17 @@ impl AgentStanding {
         self.own.get_or_insert(AgentStatus { state, since });
     }
 
-    /// Nothing says who waits, so it counts as the agent, and only when it says something new.
+    /// Nothing says who waits. What was asked for a permission is what waits for one, and anything else counts as the
+    /// agent, and only when it says something new. A question is new also while a permission may have been granted: a
+    /// tool that runs asks it.
     fn wait(&mut self, on: BlockedOn, moment: Moment) {
-        let is_known = self.status().is_some_and(|now| now.is_blocked());
+        if on == BlockedOn::Permission && self.confirm(moment.order) {
+            return;
+        }
+        let is_known = self.waited_for().is_some_and(|now| now.is_blocked());
         if !is_known && moment.order > self.last {
             self.hear(AgentState::Blocked { on: Some(on) }, moment);
+            self.asked = None;
         }
     }
 
@@ -274,6 +315,9 @@ impl AgentStanding {
         }
         self.heard = moment.order;
         if self.own.is_none_or(|own| own.state != state) {
+            let before = self.own_waited_for();
+            let order = moment.order;
+            self.asked = asks_for_a_permission(state).then_some(Asked { order, before });
             self.own = Some(AgentStatus {
                 state,
                 since: moment.at,
@@ -294,6 +338,7 @@ impl AgentStanding {
                 Some(before.unwrap_or(HelperBlocked {
                     on,
                     since: moment.at,
+                    asked: asks_for_a_permission(state).then_some(moment.order),
                 }))
             }
             _ => None,
@@ -310,57 +355,69 @@ impl AgentStanding {
 
     /// What the agent does, or `None` when it did not say or runs no more.
     pub fn status(&self) -> Option<AgentStatus> {
-        if self.own.is_some_and(|own| own.is_blocked()) {
-            return self.own;
-        }
         let blocked = self.helpers.values().filter_map(|helper| helper.blocked);
-        let first = blocked.min_by_key(|blocked| blocked.since);
-        let helper = first.map(|blocked| AgentStatus {
-            state: AgentState::Blocked { on: blocked.on },
-            since: blocked.since,
-        });
-        helper.or(self.own)
+        first_blocked(self.own, blocked.map(HelperBlocked::status))
     }
 
-    /// What someone would look for in what became of the status since `before`, as is known at `now`: that the agent is
-    /// blocked, done, failed or gone. That it works or is idle is not, and neither is that I looked, which is no change
-    /// that this is asked about.
+    /// What someone would look for in what became of the agent since `before`, as is known at `now`, in the order in
+    /// which it happened: that the agent itself is blocked, done, failed or gone, and that a helper of it is blocked,
+    /// each also while the [status](Self::status) says something else. That it works or is idle is not, and neither is
+    /// that I looked, which is no change that this is asked about.
     ///
-    /// The start of another agent ends nothing: its predecessor was gone before.
-    pub fn change_since(&self, before: Option<&Self>, now: Moment) -> Option<AgentStatusChange> {
-        let left = before.and_then(Self::status);
-        let from = left.map(|left| left.state);
-        let is_same_run = before.is_some_and(|before| before.run == self.run);
-        let Some(status) = self.status() else {
-            return (is_same_run && from.is_some()).then_some(AgentStatusChange {
-                from,
-                to: None,
-                at: now.at,
-            });
-        };
-        match status.state {
-            AgentState::Idle | AgentState::Working => return None,
-            AgentState::Blocked { .. } | AgentState::Done | AgentState::Error => {}
+    /// A permission is one once a prompt [waits](Asked) for me. The start of another agent ends nothing: its predecessor
+    /// was gone before.
+    pub fn changes_since(&self, before: Option<&Self>, now: Moment) -> Vec<AgentStatusChange> {
+        let mut from = before.and_then(Self::waited_for).map(|left| left.state);
+        let before = before.filter(|before| before.run == self.run);
+        if self.status().is_none() {
+            let gone = from
+                .filter(|_| before.is_some())
+                .map(|from| AgentStatusChange {
+                    from: Some(from),
+                    to: None,
+                    at: now.at,
+                });
+            return gone.into_iter().collect();
         }
-        // A helper that waited hid what the status was before, and goes on.
-        let is_back = before.is_some_and(|before| before.has(status))
-            && left.is_some_and(|left| status.since < left.since);
-        let is_the_same = is_same_run && (from == Some(status.state) || is_back);
-        (!is_the_same).then_some(AgentStatusChange {
-            from,
+        let is_looked_for = |own: &AgentStatus| match own.state {
+            AgentState::Blocked { .. } | AgentState::Done | AgentState::Error => true,
+            AgentState::Idle | AgentState::Working => false,
+        };
+        let own = self.own_waited_for().filter(is_looked_for);
+        let own = own.filter(|_| own != before.and_then(Self::own_waited_for));
+        let helpers = self.helpers.iter().filter_map(|(id, helper)| {
+            let waits = helper.waits()?;
+            let waited = before.and_then(|before| before.helpers.get(id)?.waits());
+            (waited != Some(waits)).then_some(waits)
+        });
+        let mut became: Vec<AgentStatus> = own.into_iter().chain(helpers).collect();
+        became.sort_by_key(|status| status.since);
+        let changes = became.into_iter().map(|status| AgentStatusChange {
+            from: from.replace(status.state),
             to: Some(status.state),
             at: status.since,
-        })
+        });
+        changes.collect()
     }
 
-    /// Whether the agent itself or a helper of it is in `status`, also while the status of the session is another one.
-    fn has(&self, status: AgentStatus) -> bool {
-        let mut helpers = self.helpers.values().filter_map(|helper| helper.blocked);
-        self.own == Some(status)
-            || helpers.any(|it| {
-                let state = AgentState::Blocked { on: it.on };
-                state == status.state && it.since == status.since
-            })
+    /// The status, where a permission counts only once a prompt waits for me.
+    fn waited_for(&self) -> Option<AgentStatus> {
+        let waits = self.helpers.values().filter_map(HelperStanding::waits);
+        first_blocked(self.own_waited_for(), waits)
+    }
+
+    fn own_waited_for(&self) -> Option<AgentStatus> {
+        self.asked.map_or(self.own, |asked| asked.before)
+    }
+
+    /// Takes that a prompt waits for a permission since before `order`, and says whether any was asked for. Nothing says
+    /// whose it is, so it counts for each that is open.
+    fn confirm(&mut self, order: u64) -> bool {
+        let own = self.asked.take_if(|asked| asked.order < order).is_some();
+        let helpers = self.helpers.values_mut();
+        let blocked = helpers.filter_map(|helper| helper.blocked.as_mut());
+        let confirmed = blocked.filter_map(|blocked| blocked.asked.take_if(|asked| *asked < order));
+        confirmed.count() > 0 || own
     }
 
     /// Whether a turn of the agent itself or of a helper runs, also while its [status](Self::status) says that another
@@ -369,6 +426,22 @@ impl AgentStanding {
         let own = self.own.map(|own| own.state);
         own == Some(AgentState::Working) || self.helpers.values().any(|helper| helper.works)
     }
+}
+
+/// The status of an agent that does `own` itself, and whose helpers are blocked as `helpers` says.
+fn first_blocked(
+    own: Option<AgentStatus>,
+    helpers: impl Iterator<Item = AgentStatus>,
+) -> Option<AgentStatus> {
+    if own.is_some_and(AgentStatus::is_blocked) {
+        return own;
+    }
+    helpers.min_by_key(|blocked| blocked.since).or(own)
+}
+
+fn asks_for_a_permission(state: AgentState) -> bool {
+    let on = Some(BlockedOn::Permission);
+    state == AgentState::Blocked { on }
 }
 
 /// Whether an agent works in a session, itself or a helper of it, also while another of them waits for me.
@@ -492,14 +565,18 @@ mod tests {
         let mut changes = Vec::new();
         for (second, event) in events {
             let after = AgentStanding::after(standing.clone(), report(*second, event.clone()));
-            let change = after
-                .as_ref()
-                .and_then(|after| after.change_since(standing.as_ref(), moment(*second)));
-            changes.extend(change.map(|it| (it.from, it.to, it.at.timestamp())));
+            if let Some(after) = &after {
+                let since = after.changes_since(standing.as_ref(), moment(*second));
+                changes.extend(since.iter().map(|it| (it.from, it.to, it.at.timestamp())));
+            }
             standing = after;
         }
         changes
     }
+
+    const PROMPT_WAITS: AgentEvent = AgentEvent::Waits {
+        on: BlockedOn::Permission,
+    };
 
     const QUESTION: AgentState = AgentState::Blocked {
         on: Some(BlockedOn::Question),
@@ -521,12 +598,7 @@ mod tests {
         let asks = [
             (4, own(PERMISSION)),
             // The notification comes some seconds after what it is about.
-            (
-                5,
-                AgentEvent::Waits {
-                    on: BlockedOn::Permission,
-                },
-            ),
+            (5, PROMPT_WAITS),
             (6, own(Working)),
             // It is told twice: before the tool, and as what needs a permission.
             (7, own(QUESTION)),
@@ -555,7 +627,7 @@ mod tests {
             (4, own(AgentState::Working)),
             (3, own(PERMISSION)),
             (6, own(done)),
-            (5, own(PERMISSION)),
+            (5, own(QUESTION)),
             (6, own(done)),
         ];
         assert_eq!(
@@ -572,31 +644,113 @@ mod tests {
 
         let hid_the_work = [
             (3, of_helper(Working)),
-            (4, of_helper(PERMISSION)),
+            (4, of_helper(QUESTION)),
             (5, of_helper(Working)),
             (6, of_helper(Done)),
         ];
-        let blocked = (Some(Working), Some(PERMISSION), 4);
+        let blocked = (Some(Working), Some(QUESTION), 4);
         assert_eq!(rest_of(&hid_the_work), [blocked]);
 
         let was_done_before = [
             (3, own(Done)),
-            (4, of_helper(PERMISSION)),
+            (4, of_helper(QUESTION)),
             (5, of_helper(Working)),
         ];
         let expected = [
             (Some(Working), Some(Done), 3),
-            (Some(Done), Some(PERMISSION), 4),
+            (Some(Done), Some(QUESTION), 4),
         ];
         assert_eq!(rest_of(&was_done_before), expected);
 
         let ended_behind_it = [
-            (4, of_helper(PERMISSION)),
+            (4, of_helper(QUESTION)),
             (5, own(Done)),
             (6, of_helper(Working)),
         ];
-        let expected = [blocked, (Some(PERMISSION), Some(Done), 5)];
+        let expected = [blocked, (Some(QUESTION), Some(Done), 5)];
         assert_eq!(rest_of(&ended_behind_it), expected);
+    }
+
+    #[test]
+    fn a_permission_changes_something_once_a_prompt_waits_and_not_when_it_is_granted_at_once() {
+        use AgentState::{Done, Working};
+        let start = [(1, AgentEvent::Started), (2, own(Working))];
+        let rest_of = |events: &[(u32, AgentEvent)]| changes(&[&start[..], events].concat());
+        let blocked = |at| (Some(Working), Some(PERMISSION), at);
+
+        // The build that a hook granted takes two minutes, and the card says that it is blocked for as long.
+        let granted = [(3, own(PERMISSION)), (120, own(Working)), (121, own(Done))];
+        assert_eq!(rest_of(&granted), [(Some(Working), Some(Done), 121)]);
+
+        for asks in [own(PERMISSION), of_helper(PERMISSION)] {
+            // It is told again with what was left on disk, and a prompt that I leave alone says it only once.
+            let waits = [(3, asks), (9, PROMPT_WAITS), (9, PROMPT_WAITS)];
+            assert_eq!(rest_of(&waits), [blocked(3)]);
+        }
+        let exits = [(3, own(PERMISSION)), (4, AgentEvent::Ended)];
+        assert_eq!(rest_of(&exits), [(Some(Working), None, 4)]);
+        // It asked with no request for a permission before, and was told so of the one that was over by then.
+        let alone = [(9, PROMPT_WAITS), (10, own(Working)), (8, PROMPT_WAITS)];
+        assert_eq!(rest_of(&alone), [blocked(9)]);
+        let of_before = [(5, own(PERMISSION)), (4, PROMPT_WAITS)];
+        assert_eq!(rest_of(&of_before), []);
+    }
+
+    #[test]
+    fn a_prompt_that_waits_counts_for_each_that_asked_for_a_permission_and_for_no_question() {
+        use AgentState::Working;
+        let start = [(1, AgentEvent::Started), (2, own(Working))];
+        let rest_of = |events: &[(u32, AgentEvent)]| changes(&[&start[..], events].concat());
+
+        // A hook granted the agent a long build, and its helper waits for me.
+        let both = [
+            (3, own(PERMISSION)),
+            (10, of_helper(PERMISSION)),
+            (16, PROMPT_WAITS),
+            (120, own(Working)),
+            (121, of_helper(Working)),
+        ];
+        let expected = [
+            (Some(Working), Some(PERMISSION), 3),
+            (Some(PERMISSION), Some(PERMISSION), 10),
+        ];
+        assert_eq!(rest_of(&both), expected);
+
+        let question = [(3, own(QUESTION)), (9, PROMPT_WAITS), (10, own(Working))];
+        let asked = (Some(Working), Some(QUESTION), 3);
+        assert_eq!(rest_of(&question), [asked]);
+
+        // The tool that a hook granted opens a dialog.
+        let dialog = AgentEvent::Waits {
+            on: BlockedOn::Question,
+        };
+        let in_a_tool = [(3, own(PERMISSION)), (4, dialog), (9, own(Working))];
+        assert_eq!(rest_of(&in_a_tool), [(Some(Working), Some(QUESTION), 4)]);
+    }
+
+    #[test]
+    fn what_was_heard_at_once_is_a_change_for_each_that_waits() {
+        use AgentState::Working;
+        let before = after(&[(1, AgentEvent::Started), (2, own(Working))]);
+        let now = after(&[
+            (1, AgentEvent::Started),
+            (2, own(Working)),
+            (3, of_helper(QUESTION)),
+            (4, own(PERMISSION)),
+            (10, PROMPT_WAITS),
+        ])
+        .unwrap();
+
+        let changes = now.changes_since(before.as_ref(), moment(11));
+        let said: Vec<_> = changes
+            .iter()
+            .map(|it| (it.from, it.to, it.at.timestamp()))
+            .collect();
+        let expected = [
+            (Some(Working), Some(QUESTION), 3),
+            (Some(QUESTION), Some(PERMISSION), 4),
+        ];
+        assert_eq!(said, expected);
     }
 
     #[test]
@@ -623,13 +777,13 @@ mod tests {
 
         let started = AgentStanding::after(first.clone(), of_two(3, AgentEvent::Started));
         let started = started.unwrap();
-        assert_eq!(started.change_since(first.as_ref(), moment(3)), None);
+        assert_eq!(started.changes_since(first.as_ref(), moment(3)), []);
 
         // The daemon hears of both at once.
         let done = AgentStanding::after(Some(started), of_two(4, done)).unwrap();
-        let change = done.change_since(first.as_ref(), moment(5)).unwrap();
-        assert_eq!(change.to, Some(AgentState::Done));
-        assert_eq!(change.at.timestamp(), 4);
+        let changes = done.changes_since(first.as_ref(), moment(5));
+        let said = changes.iter().map(|it| (it.to, it.at.timestamp()));
+        assert!(said.eq([(Some(AgentState::Done), 4)]));
     }
 
     #[test]

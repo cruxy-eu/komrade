@@ -2106,7 +2106,13 @@ pub(crate) mod tests {
         let turn = [
             AgentEvent::Started,
             became(AgentState::Working),
+            // A hook grants this one at once, and I am asked for the next.
             became(on_permission),
+            became(AgentState::Working),
+            became(on_permission),
+            AgentEvent::Waits {
+                on: BlockedOn::Permission,
+            },
             became(AgentState::Working),
             became(AgentState::Done),
         ];
