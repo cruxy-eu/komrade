@@ -539,7 +539,10 @@ async fn a_list_says_how_the_last_message_begins_when_it_is_asked<T: StoreUnderT
     let under_test = T::new().await;
     let store = under_test.store();
     let first = message(1, API, ME, None);
-    let last = message(2, ME, API, Some(&first));
+    let last = Message {
+        body: Body::new("ééééé éé, komrade").expect("a body"),
+        ..message(2, ME, API, Some(&first))
+    };
     keep(store, &[&first, &last]).await;
     let asked = ListFilter {
         last: LastOf::Beginning { characters: 8 },
@@ -556,7 +559,7 @@ async fn a_list_says_how_the_last_message_begins_when_it_is_asked<T: StoreUnderT
     };
     let read = LastMessage::Read {
         summary: Box::new(MessageSummary::from(&last)),
-        beginning: Body::new("One line").expect("a body"),
+        beginning: Body::new("ééééé éé").expect("a body"),
     };
     assert_eq!(readable.last, Some(read));
 
