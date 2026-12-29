@@ -14,8 +14,10 @@
 //! | [`ScopeSaid`], [`NoAnswer`] | What the stream of some messages said, and why a question has no answer. |
 //! | [`Attention`] | Whether I look at the window: what is behind another one is not read. |
 //! | [`MailView`], [`ListView`], [`RowView`], [`OpenView`] | What the window shows, as plain values. |
+//! | [`fixtures`] | Mail to show without a daemon. |
 //! | [`Contact`] | Whether the messages of the open safehouse are as the daemon has them. |
 
+pub mod fixtures;
 mod list;
 mod reading;
 mod state;
