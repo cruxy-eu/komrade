@@ -243,6 +243,8 @@ pub enum AnswerIs {
 pub struct MyAnswers {
     all: Arc<BTreeMap<QuestionId, MyAnswer>>,
     last: Option<QuestionId>,
+    /// Those that did not leave yet, the last one at the end.
+    held: Vec<QuestionId>,
     just_left: bool,
 }
 
@@ -254,6 +256,11 @@ impl MyAnswers {
     /// The question of the one that [`AnswerCommand::TakeBackTheLast`] takes back, if it would take back any.
     pub fn last(&self) -> Option<&QuestionId> {
         self.last.as_ref()
+    }
+
+    /// The questions of those that did not leave yet, the one that I answered last at the end.
+    pub fn held(&self) -> &[QuestionId] {
+        &self.held
     }
 
     /// Whether one left a moment ago, which a key that takes back has to say.
@@ -287,9 +294,12 @@ impl Answers {
     pub fn all(&self) -> MyAnswers {
         let last = self.order.last();
         let is_there = |it: &&QuestionId| self.all.get(*it).is_some_and(can_be_taken_back);
+        let mut held: Vec<_> = self.leaves_at.iter().map(|(id, at)| (*at, id)).collect();
+        held.sort();
         MyAnswers {
             all: Arc::clone(&self.all),
             last: last.filter(is_there).cloned(),
+            held: held.into_iter().map(|(_, id)| id.clone()).collect(),
             just_left: self.just_left_until.is_some(),
         }
     }

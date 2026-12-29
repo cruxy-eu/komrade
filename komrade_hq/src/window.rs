@@ -1225,6 +1225,13 @@ impl Render for HqWindow {
                 .map(SharedString::from)
         };
         let says = asking.or_else(told);
+        let leaves = view.questions.leaves.as_ref().map(|it| {
+            let run = &run_in_the_questions;
+            komrade_hq_questions::ui::leaves(it, around.now, around.zone, &theme, run)
+                .into_any_element()
+        });
+        let says = says.map(|it| parts::message(it, &theme).into_any_element());
+        let at_the_bottom: Vec<_> = leaves.into_iter().chain(says).collect();
         div()
             .id("hq")
             .relative()
@@ -1366,7 +1373,7 @@ impl Render for HqWindow {
                 });
                 parts::keys(&keys, window, &theme, &(close as _))
             }))
-            .children(says.map(|says| parts::message(says, &theme)))
+            .children((!at_the_bottom.is_empty()).then(|| parts::at_the_bottom(at_the_bottom)))
             .child(toast::toasts(
                 view.toasts.iter().map(card).collect(),
                 // What a question or the dialog that starts work ends with is where the toasts are in a low window.
@@ -1480,6 +1487,33 @@ mod tests {
         assert_eq!(written(&mut cx), mine);
         let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
         assert_eq!(in_the_field.as_ref(), "1 of them, j");
+    }
+
+    #[gpui::test]
+    fn what_is_about_to_leave_is_said_over_the_workspace_and_a_click_takes_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g h enter");
+        cx.run_until_parked();
+        // The questions came just now, and what answers rests that long.
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_keystrokes("1");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("undo what leaves").is_none(),
+            "its row says it"
+        );
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+        let undo = cx.debug_bounds("undo what leaves").expect("it is drawn");
+        cx.simulate_click(undo.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let leaves = cx.update(|_, cx| hq.read(cx).hq.view().questions.leaves.clone());
+        assert_eq!(leaves, None);
+        assert!(cx.debug_bounds("undo what leaves").is_none());
     }
 
     #[gpui::test]

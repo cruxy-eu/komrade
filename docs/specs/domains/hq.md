@@ -933,7 +933,9 @@ Both screens are two views of one state: an answer on one is there on the other.
 
 - *Assumed*: **an answer leaves after 8 seconds**, also when I left the screen.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
-  A line at the bottom of the window says what is about to leave.
+  A line at the bottom of the window says what is about to leave, wherever I am in HQ, with "Undo".
+  *Assumed*: where a row of the Hotline or the Briefing itself says it already there is no line, since it would hide the answers to the next question.
+  It tells of the last one that I gave, with how many more there are, and stays while an answer cannot leave, with why.
 - **It leaves only while the daemon is heard, and only when it is known that its question still waits.**
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.

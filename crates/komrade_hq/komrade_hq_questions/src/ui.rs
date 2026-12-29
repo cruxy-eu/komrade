@@ -4,10 +4,13 @@
 //! that the app hands in.
 
 mod briefing;
+mod leaves;
 mod list;
 mod question;
 mod row;
 mod table;
+
+pub use leaves::leaves;
 
 use std::rc::Rc;
 
