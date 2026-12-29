@@ -4,7 +4,8 @@ mod common;
 
 use common::{API, MAIN, Mail, agent, message_id, note, replying, safehouse_id};
 use komrade_walkie_talkie::{
-    Actor, Holder, MarkError, MarkRead, Says, SendMessage, Sought, Then, WalkieTalkieEvent,
+    Actor, Holder, MailStoreError, MarkError, MarkRead, Says, SendError, SendMessage, Sought, Then,
+    WalkieTalkieEvent,
 };
 
 fn up_to(safehouse: u64, position: u64) -> MarkRead {
@@ -110,6 +111,87 @@ async fn a_damaged_message_that_i_was_shown_is_read_too() {
     mail.mark(Actor::Me, up_to(1, 1)).await.unwrap();
 
     assert_eq!(mail.mine().await.unwrap().unread, 0);
+}
+
+#[tokio::test]
+async fn a_damaged_question_that_i_was_shown_is_read_and_still_waits() {
+    let mut mail = Mail::new();
+    let question = SendMessage {
+        says: Says::Question { options: None },
+        ..note("1", "tom", "Which base?")
+    };
+    mail.send(agent(API), question).await.unwrap();
+    mail.store.make_unreadable(message_id(1));
+
+    mail.mark(Actor::Me, up_to(1, 1)).await.unwrap();
+
+    let mine = mail.mine().await.unwrap();
+    assert_eq!((mine.unread, mine.waits), (0, vec![]));
+    assert!(mine.unreadable.contains(&safehouse_id(1)), "it is named");
+}
+
+#[tokio::test]
+async fn a_position_after_the_last_message_marks_that_safehouse_alone_and_none_that_comes() {
+    let mut mail = Mail::new();
+    for (request, subject) in [("1", "One"), ("2", "Another safehouse")] {
+        mail.send(agent(API), note(request, "tom", subject))
+            .await
+            .unwrap();
+    }
+
+    mail.mark(Actor::Me, up_to(1, u64::MAX)).await.unwrap();
+    let more = SendMessage {
+        within: Some(safehouse_id(1)),
+        ..note("3", "tom", "More")
+    };
+    mail.send(agent(API), more).await.unwrap();
+
+    assert_eq!(unread(&mut mail).await, [2, 3]);
+}
+
+/// The store keeps it and says that it failed, and the next try finds nothing to change.
+#[tokio::test]
+async fn my_mail_is_another_one_also_when_a_save_only_seemed_to_fail() {
+    let mut mail = Mail::new();
+    let question = SendMessage {
+        says: Says::Question { options: None },
+        ..note("1", "tom", "Which base?")
+    };
+    mail.send(agent(API), question).await.unwrap();
+    mail.send(agent(API), note("2", "tom", "Two"))
+        .await
+        .unwrap();
+    mail.says_of_a_save = |_| {
+        Err(MailStoreError::Unavailable {
+            reason: "the disk is slow".to_owned(),
+        })
+    };
+    let mut changed = mail.mine_changed;
+    let mut has_changed = |mail: &Mail| {
+        let before = std::mem::replace(&mut changed, mail.mine_changed);
+        mail.mine_changed == before + 1
+    };
+
+    let marked = mail.mark(Actor::Me, up_to(1, 1)).await;
+    assert!(
+        matches!(marked, Err(MarkError::NotMarked { .. })),
+        "{marked:?}"
+    );
+    assert!(has_changed(&mail), "marked");
+    let again = mail.mark(Actor::Me, up_to(1, 1)).await;
+    assert_eq!(again, Ok(()), "it was kept");
+
+    let checked = mail.check(Actor::Me, common::checking("a")).await.unwrap();
+    assert!(checked.not_marked.is_some());
+    assert!(has_changed(&mail), "checked");
+
+    let answered = mail.reply(Actor::Me, replying("a", 1, "Main.")).await;
+    assert!(
+        matches!(answered, Err(SendError::NotKept { .. })),
+        "{answered:?}"
+    );
+    assert!(has_changed(&mail), "answered");
+    assert_eq!(mail.mine().await.unwrap().waits, []);
 }
 
 #[tokio::test]

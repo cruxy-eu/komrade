@@ -72,6 +72,5 @@ pub(super) fn marked(me: &Address, read: Vec<MessageId>, now: DateTime<Utc>) -> 
             at: now,
         })
     });
-    let said = events.chain([Output::MyMailChanged]).collect();
-    Step::Done(Answer::Marked(Ok(())), said)
+    Step::Done(Answer::Marked(Ok(())), events.collect())
 }

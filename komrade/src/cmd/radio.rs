@@ -18,8 +18,8 @@ use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
     Address, Ask, Check, CheckError, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses,
-    MailReference, MailText, Message, MessageReference, Only, Opener, Reaches, Read, Reply,
-    SafehouseId, Send, SendError, SendKind, Sent, Then, Timestamp, WaitForMail, Waited,
+    MailReference, MailText, Message, MessageReference, MessagesOf, Only, Opener, Reaches, Read,
+    Reply, SafehouseId, Send, SendError, SendKind, Sent, Then, Timestamp, WaitForMail, Waited,
     WaitsForMain, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
@@ -496,8 +496,7 @@ impl Radio {
         ];
         let only = only.into_iter().filter(|(asked, _)| *asked);
         let list = ListSafehouses {
-            of: args.address.clone(),
-            near,
+            of: (args.address.clone()).map(|typed| MessagesOf::Typed { typed, near }),
             only: only.map(|(_, only)| only).collect::<BTreeSet<_>>(),
             most: MOST_LISTED,
         };
@@ -1464,6 +1463,7 @@ mod tests {
             unread,
             open_question: open_question.map(|it| it.parse().unwrap()),
             last_at: Timestamp::UNIX_EPOCH - chrono::TimeDelta::minutes(minutes),
+            last: None,
         };
         let listed = ListedSafehouses {
             of: "tom".parse().unwrap(),
@@ -1546,6 +1546,7 @@ mod tests {
                 unread: 1,
                 open_question: None,
                 last_at: Timestamp::UNIX_EPOCH,
+                last: None,
             }],
             unreadable: vec![],
             more: false,
@@ -1587,6 +1588,7 @@ mod tests {
                 unread: 1,
                 open_question: None,
                 last_at: Timestamp::UNIX_EPOCH,
+                last: None,
             }],
             unreadable: vec![],
             ..listed.clone()

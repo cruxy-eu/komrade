@@ -1,4 +1,4 @@
-use komrade_kernel::{Address, MessageId, SafehouseId};
+use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
 use serde::{Deserialize, Serialize};
 
 use crate::{Kind, ListedSafehouse, MailText, Timestamp};
@@ -28,7 +28,11 @@ pub struct Waiting {
     pub safehouse: SafehouseId,
     #[serde(rename = "type")]
     pub kind: Kind,
+    /// What whoever wrote it was called then, which may be another session now.
     pub from: Address,
+    /// The session that wrote it, whatever it is called now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
     /// In the words of whoever it is from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<MailText>,

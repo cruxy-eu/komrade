@@ -33,9 +33,9 @@ use checking::{
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
-use listing::{Left, Listing, begin_read, list, listed, read};
+use listing::{Left, Listing, begin_read, listed, read};
 use marking::{Marking, begin_mark, mark, marked};
-use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, mine_to_do, my_mail};
+use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, as_message, begin_send, refused, reply_in, send_new,
     sent_before, writer,
@@ -64,6 +64,8 @@ pub struct MailConfig {
     pub heard: usize,
     /// How long the bodies of those are together, but for the first one.
     pub heard_bytes: usize,
+    /// The characters of the last message in a safehouse that a list of mine has.
+    pub last_characters: usize,
     pub delivery: DeliveryLimits,
 }
 
@@ -82,6 +84,7 @@ impl Default for MailConfig {
             newest_of_mine: 50,
             heard: 100,
             heard_bytes: 1024 * 1024,
+            last_characters: 200,
             delivery: DeliveryLimits::default(),
         }
     }
@@ -561,7 +564,7 @@ impl WalkieTalkie {
             ) => self.handed_over(checking, mailboxes, handing, messages),
             (Stage::ToList(mut listing), Loaded::Mailboxes(mailboxes)) => {
                 match listing.take(mailboxes) {
-                    Ok(mailboxes) => list(listing, &mailboxes),
+                    Ok(mailboxes) => self.list(listing, &mailboxes),
                     Err(error) => Step::done(Answer::Listed(Err(error))),
                 }
             }
@@ -595,7 +598,7 @@ impl WalkieTalkie {
                 mine_that_wait(addresses, mailbox)
             }
             (Stage::MineThatWait { mine }, Loaded::Summaries(summaries)) => {
-                mine_to_do(mine, summaries)
+                self.mine_to_do(mine, summaries)
             }
             (Stage::MineToDo { mine, waits }, Loaded::Safehouses(to_do)) => {
                 self.mine_newest(mine, waits, to_do)
@@ -616,7 +619,8 @@ impl WalkieTalkie {
         saved: Result<(), MailStoreError>,
         now: DateTime<Utc>,
     ) -> Step {
-        match (stage, saved) {
+        let mine = stage.mine();
+        let step = match (stage, saved) {
             (
                 Stage::KeepSent {
                     sent,
@@ -624,7 +628,6 @@ impl WalkieTalkie {
                     position,
                     filed,
                     by,
-                    mine,
                     ..
                 },
                 Ok(()),
@@ -632,14 +635,11 @@ impl WalkieTalkie {
                 if let Writer::Session { id } = by {
                     self.sends.entry(id).or_default().push_back(now);
                 }
-                let mut said = vec![
+                let said = vec![
                     Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
                     Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
                     Output::Filed { position, filed },
                 ];
-                if mine == Mine::Changed {
-                    said.push(Output::MyMailChanged);
-                }
                 Step::Done(Answer::Sent(Ok(sent)), said)
             }
             (
@@ -664,10 +664,7 @@ impl WalkieTalkie {
                         at: now,
                     })
                 });
-                let mut said: Vec<_> = events.collect();
-                if checking.by == Writer::Me {
-                    said.push(Output::MyMailChanged);
-                }
+                let said = events.collect();
                 Step::Done(Answer::Checked(Ok(checked)), said)
             }
             (
@@ -696,11 +693,29 @@ impl WalkieTalkie {
             (stage, Ok(())) => Step::done(stage.failed(&MailStoreError::Unavailable {
                 reason: "something was kept that nobody asked to keep".to_owned(),
             })),
+        };
+        match (step, mine) {
+            // Also when the save failed: it may have been kept all the same, and the next try then finds nothing to change.
+            (Step::Done(answer, mut said), Mine::Changed) => {
+                said.push(Output::MyMailChanged);
+                Step::Done(answer, said)
+            }
+            (step, _) => step,
         }
     }
 }
 
 impl Stage {
+    /// Whether what it has kept changes what my mail is.
+    fn mine(&self) -> Mine {
+        match self {
+            Self::KeepSent { mine, .. } => *mine,
+            Self::KeepRead { checking, .. } if checking.by == Writer::Me => Mine::Changed,
+            Self::KeepMarked { .. } => Mine::Changed,
+            _ => Mine::Untouched,
+        }
+    }
+
     /// What is answered when the mail cannot be read or kept.
     fn failed(self, error: &MailStoreError) -> Answer {
         let reason = error.to_string();

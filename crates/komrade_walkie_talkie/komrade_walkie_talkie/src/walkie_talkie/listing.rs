@@ -8,13 +8,14 @@ use super::checking::hand_on;
 use super::sending::workspace_of;
 use super::{LoadedMailbox, NoSender, Stage, Step, WalkieTalkie, Wanted, address_of, writer};
 use crate::addresses::{AddressBook, AddressesError, FindAddressError};
-use crate::contracts::{Among, InList, KeptSafehouse, ListFilter, MailOf};
+use crate::contracts::{Among, InList, KeptSafehouse, LastOf, ListFilter, ListOf, MailOf};
 use crate::mailbox::{Mailbox, Read, Wants};
 use crate::message::{Holder, Reader, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses, Only, ReadError,
     ReadSafehouse, Reference, Whose,
 };
+use crate::scope::Scope;
 
 /// What is left to do in each safehouse.
 pub(super) type Left = BTreeMap<SafehouseId, LeftIn>;
@@ -32,7 +33,10 @@ pub(super) struct Listing {
     by: Writer,
     /// What was asked for, in full.
     pub(super) address: Address,
+    /// Whose mailboxes say what is left to do.
     pub(super) of: MailOf,
+    /// What the safehouses are listed by, when it is not that mail.
+    within: Option<Scope>,
     pub(super) only: BTreeSet<Only>,
     pub(super) most: usize,
     /// Why nobody has the address now. It may have mail all the same.
@@ -102,8 +106,16 @@ impl WalkieTalkie {
             }
             Err(error) => (vec![Holder::from(&by)], Some(error.reason.clone())),
         };
+        let mut within = None;
         let (address, of, missing) = match list.of {
             Whose::Own => (own, MailOf::Holders(holders), None),
+            Whose::Within(scope) => {
+                if by != Writer::Me {
+                    return Err(ListError::ScopeNotYours);
+                }
+                within = Some(scope);
+                (own, MailOf::Holders(holders), None)
+            }
             Whose::Of { address, near } => {
                 let book = addresses
                     .as_ref()
@@ -141,12 +153,66 @@ impl WalkieTalkie {
             by,
             address,
             of,
+            within,
             only: list.only,
             most: list.most.min(self.config.listed),
             missing,
             addresses: addresses.ok(),
             workspace_not_known,
         })
+    }
+
+    /// A list of mine says how the last message begins. A session may have no part in that one, or would read it without its
+    /// being marked as read.
+    pub(super) fn last_for(&self, by: &Writer) -> LastOf {
+        match by {
+            Writer::Me => LastOf::Beginning {
+                characters: self.config.last_characters,
+            },
+            Writer::Session { .. } => LastOf::LeftOut,
+        }
+    }
+
+    pub(super) fn list(&self, listing: Listing, mailboxes: &[Mailbox]) -> Step {
+        let left = left_in(mailboxes, listing.addresses.as_ref(), &listing.by);
+        let holds = |only: &Only, left: &LeftIn| match only {
+            Only::Unread => left.unread > 0,
+            Only::Waiting => left.waits,
+        };
+        let among = if listing.only.is_empty() {
+            Among::All
+        } else {
+            let asked = left.iter();
+            let asked = asked.filter(|(_, left)| listing.only.iter().all(|only| holds(only, left)));
+            Among::Only(asked.map(|(id, _)| id.clone()).collect())
+        };
+        let is_none = matches!(&among, Among::Only(ids) if ids.is_empty());
+        let by = match &listing.within {
+            Some(scope) => ListOf::Scope(scope.clone()),
+            None => ListOf::Mail(listing.of.clone()),
+        };
+        let filter = if is_none {
+            // Whether the address ever had mail says whether somebody mistyped it.
+            ListFilter {
+                of: by,
+                among: Among::All,
+                most: 1,
+                last: LastOf::LeftOut,
+            }
+        } else {
+            ListFilter {
+                of: by,
+                among: among.clone(),
+                most: listing.most.saturating_add(1),
+                last: self.last_for(&listing.by),
+            }
+        };
+        let stage = Stage::List {
+            listing,
+            left,
+            among,
+        };
+        Step::Load(Box::new(stage), Wanted::Safehouses { filter })
     }
 }
 
@@ -173,42 +239,6 @@ pub(super) fn left_in<'a>(
     left
 }
 
-pub(super) fn list(listing: Listing, mailboxes: &[Mailbox]) -> Step {
-    let left = left_in(mailboxes, listing.addresses.as_ref(), &listing.by);
-    let holds = |only: &Only, left: &LeftIn| match only {
-        Only::Unread => left.unread > 0,
-        Only::Waiting => left.waits,
-    };
-    let among = if listing.only.is_empty() {
-        Among::All
-    } else {
-        let asked = left.iter();
-        let asked = asked.filter(|(_, left)| listing.only.iter().all(|only| holds(only, left)));
-        Among::Only(asked.map(|(id, _)| id.clone()).collect())
-    };
-    let is_none = matches!(&among, Among::Only(ids) if ids.is_empty());
-    let filter = if is_none {
-        // Whether the address ever had mail says whether somebody mistyped it.
-        ListFilter {
-            of: listing.of.clone(),
-            among: Among::All,
-            most: 1,
-        }
-    } else {
-        ListFilter {
-            of: listing.of.clone(),
-            among: among.clone(),
-            most: listing.most.saturating_add(1),
-        }
-    };
-    let stage = Stage::List {
-        listing,
-        left,
-        among,
-    };
-    Step::Load(Box::new(stage), Wanted::Safehouses { filter })
-}
-
 pub(super) fn listed(
     listing: Listing,
     left: &Left,
@@ -233,7 +263,7 @@ pub(super) fn listed(
     let mut unreadable = Vec::new();
     for place in kept {
         match place {
-            InList::Safehouse(safehouse) => safehouses.push(with_left(left, safehouse)),
+            InList::Safehouse(safehouse) => safehouses.push(with_left(left, *safehouse)),
             InList::Unreadable { id } => unreadable.push(id),
         }
     }

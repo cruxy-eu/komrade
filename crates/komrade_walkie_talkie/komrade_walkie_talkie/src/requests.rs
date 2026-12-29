@@ -324,6 +324,8 @@ pub enum Whose {
         address: String,
         near: Option<WorkspaceAddress>,
     },
+    /// Those with a message that a scope holds, for me alone, with what is left for me to do in them.
+    Within(Scope),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -335,6 +337,7 @@ pub enum Only {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedSafehouses {
+    /// Whose `unread` and `open_question` these are: mine in the safehouses of a scope.
     pub of: Address,
     pub safehouses: Vec<ListedSafehouse>,
     /// Those among them that are there and that this build cannot read.
@@ -364,6 +367,8 @@ pub enum ListError {
     AddressesNotKnown { reason: String },
     #[error("the mail of `{address}` is for the user alone")]
     NotYours { address: Address },
+    #[error("listing the mail of a scope is for the user alone")]
+    ScopeNotYours,
     #[error("the mail could not be read: {reason}")]
     NotRead { reason: String },
 }

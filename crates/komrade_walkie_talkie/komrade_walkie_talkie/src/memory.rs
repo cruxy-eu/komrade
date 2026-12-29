@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 
 use crate::contracts::{
-    Among, InList, KeptAt, KeptSafehouse, ListFilter, MailBook, MailChanges, MailOf, MailStore,
-    MailStoreError, ScopePage, Since,
+    Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
+    MailChanges, MailOf, MailStore, MailStoreError, ScopePage, Since,
 };
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
@@ -82,6 +82,13 @@ impl MemoryMailStore {
 
     fn mail(&self) -> MutexGuard<'_, Mail> {
         self.mail.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn is_listed(message: &Message, of: &ListOf) -> bool {
+    match of {
+        ListOf::Mail(of) => is_of(message, of),
+        ListOf::Scope(scope) => scope.holds(&Filed::from(message)),
     }
 }
 
@@ -212,16 +219,26 @@ impl MailStore for MemoryMailStore {
                 Among::Only(ids) => ids.contains(&it.safehouse),
             })
             .map(|newest| (newest, mail.safehouse(&newest.safehouse)))
-            .filter(|(_, messages)| messages.iter().any(|it| is_of(it, &filter.of)))
+            .filter(|(_, messages)| messages.iter().any(|it| is_listed(it, &filter.of)))
             .map(|(newest, messages)| {
                 let id = newest.safehouse.clone();
                 let first = messages[0];
                 let is_damaged = |it: &Message| mail.unreadable.contains(&it.id);
                 let subject = first.subject.clone().filter(|_| !is_damaged(first));
-                let Some(subject) = subject.filter(|_| !is_damaged(newest)) else {
+                let Some(subject) = subject else {
                     return InList::Unreadable { id };
                 };
-                InList::Safehouse(KeptSafehouse {
+                let last = match filter.last {
+                    LastOf::LeftOut if is_damaged(newest) => return InList::Unreadable { id },
+                    LastOf::LeftOut => None,
+                    LastOf::Beginning { .. } if is_damaged(newest) => Some(LastMessage::Unreadable),
+                    LastOf::Beginning { characters } => Some(LastMessage::Read {
+                        summary: Box::new(MessageSummary::from(newest)),
+                        beginning: newest.body.beginning(characters),
+                    }),
+                };
+                let newest_read = messages.iter().rev().find(|it| !is_damaged(it));
+                InList::Safehouse(Box::new(KeptSafehouse {
                     id,
                     subject,
                     opened_by: first.by.clone(),
@@ -231,8 +248,9 @@ impl MailStore for MemoryMailStore {
                         .flat_map(|it| [it.from.clone(), it.to.clone()])
                         .collect(),
                     messages: messages.len(),
-                    last_at: newest.sent_at,
-                })
+                    last_at: newest_read.unwrap_or(&first).sent_at,
+                    last,
+                }))
             });
         Ok(listed.take(filter.most).collect())
     }

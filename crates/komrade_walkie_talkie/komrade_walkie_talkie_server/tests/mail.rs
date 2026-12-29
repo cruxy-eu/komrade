@@ -19,10 +19,10 @@ use komrade_walkie_talkie::{
     WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Ask, Check, Field, ListError, ListMessages, ListSafehouses, MailText, Mark,
-    MarkAs, MarkError, MessageReference, MessagesError, MessagesOf, MyMailChange, NewestChange,
-    Reaches, Read, ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then, WaitForMail,
-    Waited, WalkieTalkieClient, Writer,
+    self as wire, Ask, Check, Field, LastMessage, ListError, ListMessages, ListSafehouses,
+    MailText, Mark, MarkAs, MarkError, MessageReference, MessagesError, MessagesOf, MyMailChange,
+    NewestChange, Reaches, Read, ReadError, Reply, Scope, Send, SendError, SendKind, Since, Then,
+    WaitForMail, Waited, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{
     SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
@@ -323,8 +323,10 @@ async fn an_agent_sees_its_own_mail_alone() {
     let sent = soon(me.send(&message("1", API, SendKind::Note))).await;
     let sent = sent.unwrap().unwrap();
     let list = |of: Option<&str>| ListSafehouses {
-        of: of.map(str::to_owned),
-        near: None,
+        of: of.map(|of| MessagesOf::Typed {
+            typed: of.to_owned(),
+            near: None,
+        }),
         only: BTreeSet::new(),
         most: 10,
     };
@@ -344,7 +346,13 @@ async fn an_agent_sees_its_own_mail_alone() {
     assert_eq!(own.safehouses[0].unread, 1, "listing marks nothing");
     let address = API.parse().unwrap();
     assert_eq!(of_another, Err(ListError::NotYours { address }));
-    assert_eq!(mine.unwrap().safehouses, own.safehouses);
+    let mut mine = mine.unwrap().safehouses;
+    assert_eq!(own.safehouses[0].last, None, "a session is not told");
+    let Some(LastMessage::Read { text, .. }) = mine[0].last.take() else {
+        panic!("I am told of the last message")
+    };
+    assert_eq!(text.as_str(), "Release or main?");
+    assert_eq!(mine, own.safehouses);
     assert_eq!(read_by_reader.messages[0].written_by, Writer::User);
     assert!(matches!(read_by_another, Err(ReadError::NotFound { .. })));
 }
@@ -502,6 +510,7 @@ async fn i_follow_my_mailbox_and_no_session_does() {
         asked.waits[0].subject.as_ref().unwrap().as_str(),
         "Which base?"
     );
+    assert_eq!(asked.waits[0].session, Some(API.into()));
 
     // The one who asks is gone with its workspace, so nobody waits any more.
     if let Ok(AddressBook { projects, .. }) = &mut *served.addresses.book.lock().unwrap()
@@ -532,6 +541,35 @@ async fn what_i_mark_is_read_in_my_mailbox_and_no_session_marks() {
 
     assert_eq!(soon(me.mark(&mark)).await.unwrap(), Ok(()));
     assert_eq!(soon(me.my_mail()).await.unwrap().unread, 0);
+}
+
+#[tokio::test]
+async fn the_mail_of_a_workspace_is_listed_by_the_scope_that_its_stream_has() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let empty = Send {
+        body: MailText::new(""),
+        ..message("1", "claude@main", SendKind::Note)
+    };
+    soon(api.send(&empty)).await.unwrap().unwrap();
+    let of = |workspace: &str| ListSafehouses {
+        of: Some(MessagesOf::Scope(Scope::Workspace {
+            address: workspace.parse().unwrap(),
+        })),
+        only: BTreeSet::new(),
+        most: 10,
+    };
+
+    let listed = soon(me.safehouses(&of("kp/main"))).await.unwrap().unwrap();
+    let elsewhere = soon(me.safehouses(&of("kp/other"))).await.unwrap();
+    let refused = soon(api.safehouses(&of("kp/main"))).await.unwrap();
+
+    let Some(LastMessage::Read { text, .. }) = &listed.safehouses[0].last else {
+        panic!("the last message is there")
+    };
+    assert_eq!(text.as_str(), "Which base?", "without a body, its subject");
+    assert_eq!(elsewhere.unwrap().safehouses, []);
+    assert_eq!(refused, Err(ListError::ScopeNotYours));
 }
 
 /// What an agent wrote is never said as mine, whoever reads it and whenever they joined.
