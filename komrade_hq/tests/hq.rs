@@ -15,13 +15,13 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
 };
+use komrade_hq_mail::replies::{
+    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
+};
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_questions::{
     AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, LogSaid, Look, NotKnown, QuestionText,
     QuestionsCommand, QuestionsInput,
-};
-use komrade_hq_replies::{
-    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
@@ -2977,7 +2977,7 @@ fn what_may_be_sent_goes_out_again_once_the_daemon_is_heard_or_after_a_while() {
     assert_eq!(reply_of(&heard), first);
 
     comes_of(&mut hq, first.0, not_known());
-    let at = morning() + komrade_hq_replies::ASKS_AGAIN_AFTER;
+    let at = morning() + komrade_hq_mail::replies::ASKS_AGAIN_AFTER;
     assert!(hq.wakes_at().is_some_and(|it| it <= at));
     assert_eq!(reply_of(&hq.handle(Input::TimePassed, at)), first);
 }

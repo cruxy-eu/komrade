@@ -25,9 +25,9 @@ use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
+use komrade_hq_mail::replies::{Outcome, RepliesInput};
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, LookedUp, QuestionsInput};
-use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };

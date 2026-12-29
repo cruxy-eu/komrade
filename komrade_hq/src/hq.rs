@@ -20,6 +20,7 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
+use komrade_hq_mail::replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_mail::{
     MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
     Shown as MailShown,
@@ -28,7 +29,6 @@ use komrade_hq_questions::{
     Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState,
     QuestionsView, Shown,
 };
-use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
@@ -1936,9 +1936,9 @@ pub mod fixtures {
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
+    use komrade_hq_mail::replies::{Outcome, RepliesInput};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
     use komrade_hq_questions::AnswerOutcome;
-    use komrade_hq_replies::{Outcome, RepliesInput};
     use komrade_hq_shell::{ChangeRef, Timestamp};
     use komrade_hq_start::Places;
     pub use komrade_hq_start::fixtures::Creating;

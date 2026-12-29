@@ -1,7 +1,7 @@
 //! What I wrote for a message, and that it is sent once.
 
 use chrono::TimeDelta;
-use komrade_hq_replies::{
+use komrade_hq_mail::replies::{
     ASKS_AGAIN_AFTER, Came, Draft, Outcome, Replies, RepliesEvent, RepliesInput, ReplyCommand,
     RequestNumber, Standing,
 };

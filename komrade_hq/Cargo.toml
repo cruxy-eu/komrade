@@ -26,7 +26,6 @@ futures.workspace = true
 komrade_control_api.workspace = true
 komrade_control_client.workspace = true
 komrade_fleet_client.workspace = true
-komrade_hq_replies.workspace = true
 komrade_hq_change.workspace = true
 komrade_hq_inbox.workspace = true
 komrade_hq_mail.workspace = true

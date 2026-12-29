@@ -75,7 +75,7 @@ impl Draft {
         }
     }
 
-    /// Whether I can [let go](crate::ReplyCommand::LetGo) of it: it was sent or may be, and nobody can say more now.
+    /// Whether I can [let go](super::ReplyCommand::LetGo) of it: it was sent or may be, and nobody can say more now.
     pub fn can_be_let_go_of(&self) -> bool {
         match self.standing {
             Standing::MayBeSent { .. } | Standing::Damaged { .. } => true,
