@@ -404,6 +404,18 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
     }
 }
 
+/// What comes of sending what I wrote on the code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendingScene {
+    /// The mail takes it.
+    #[default]
+    Sent,
+    /// The mail refuses it.
+    Refused,
+    /// The file of a comment cannot be read, so nothing is handed over.
+    NotRead,
+}
+
 /// The review of a daemon that is not there: it does what I write on the code, and forgets it when the app quits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Desk {
@@ -412,9 +424,18 @@ pub struct Desk {
     /// What was taken of a change, and did not end yet.
     on_its_way: Vec<(ChangeRef, Sending)>,
     messages: u32,
+    sending: SendingScene,
 }
 
 impl Desk {
+    /// One where `sending` comes of sending.
+    pub fn that_sends(sending: SendingScene) -> Self {
+        Self {
+            sending,
+            ..Self::default()
+        }
+    }
+
     /// Does `write` at `at`, and says what a daemon would.
     pub fn write(&mut self, write: Write, at: Timestamp) -> Result<Wrote, NotWritten> {
         let (repository, branch) = match &write {
@@ -433,6 +454,10 @@ impl Desk {
         };
         let write = match write {
             Write::Take(take) => return self.take(take),
+            Write::Mail(_) if self.sending == SendingScene::Refused => {
+                let reason = "The workspace has no room for more mail.".to_owned();
+                return Ok(Wrote::Mailed(Mailed::Refused { reason }));
+            }
             Write::Mail(_) => {
                 self.messages += 1;
                 let message = format!("msg-0fface-{}", self.messages);
@@ -521,6 +546,16 @@ impl Desk {
         let Some(address) = take.to else {
             return Err(NotWritten::Refused(DraftError::NothingToSend));
         };
+        if self.sending == SendingScene::NotRead {
+            let mut threads = self.of(take.change).iter();
+            let unread = threads.find(|it| it.thread.stands == Stands::NotSent);
+            return Err(NotWritten::Refused(match unread {
+                Some(it) => DraftError::NotPlaced {
+                    comment: it.thread.comment.number,
+                },
+                None => DraftError::NothingToSend,
+            }));
+        }
         let mut comments = Vec::new();
         for it in self.of(take.change.clone()) {
             if it.thread.stands == Stands::NotSent {

@@ -463,6 +463,8 @@ pub enum Event {
         front: Screen,
         questions: Shown,
     },
+    /// I pressed the button of a toast about this, which goes to what it says.
+    ShowWhatIsSaid(ToastSubject),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -920,6 +922,18 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
         Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
+        Event::Change(ChangeEvent::GoesToChangesOf { row }) => {
+            let select = InboxInput::Command(InboxCommand::GoTo { row });
+            vec![
+                Routed::Shell(ShellInput::Command(ShellCommand::Show(Screen::Workspace))),
+                Routed::Inbox(select),
+                in_the_tabs(TabCommand::GoTo(Tab::Changes)),
+            ]
+        }
+        // No other feature says a toast with such a button.
+        Event::ShowWhatIsSaid(about) => {
+            vec![Routed::Change(ChangeInput::ShowWhatIsSaid(about))]
+        }
     }
 }
 
@@ -1538,6 +1552,10 @@ impl Hq {
                         ShellEffect::Refresh(_) => Effect::Refresh,
                         ShellEffect::LookAt(changes) => Effect::LookAt { changes, unread },
                         ShellEffect::Copy { text } => Effect::Copy { text },
+                        ShellEffect::ShowWhatIsSaid(about) => {
+                            events.push(Event::ShowWhatIsSaid(about));
+                            return None;
+                        }
                     })
                 }));
                 events
@@ -2443,6 +2461,11 @@ pub mod fixtures {
         SessionId::from("a1b2c3d4")
     }
 
+    /// The second session of [`snapshot_of_three_sessions_at`], which is called `codex`.
+    pub fn codex() -> SessionId {
+        SessionId::from("b2c3d4e5")
+    }
+
     /// The third session of [`snapshot_of_three_sessions_at`]: a shell with no agent in it.
     fn plain_shell() -> SessionId {
         SessionId::from("0a1b2c3d")
@@ -2457,10 +2480,7 @@ pub mod fixtures {
         let rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
         let is_the_first = |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
         for row in rows.filter(|row| row.attachments.iter().any(is_the_first)) {
-            let more = [
-                (SessionId::from("b2c3d4e5"), "codex"),
-                (plain_shell(), "shell"),
-            ];
+            let more = [(codex(), "codex"), (plain_shell(), "shell")];
             let more = more.map(|(id, name)| Attachment::Session {
                 id,
                 name: Some(name.to_owned()),

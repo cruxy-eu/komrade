@@ -48,6 +48,13 @@ pub(super) fn button(stamps: &StampsView, theme: &Theme, run: &Run) -> Option<St
             .font_weight(FontWeight::SEMIBOLD)
             .child(stamps.not_sent.to_string())
     });
+    let on_their_way = (stamps.on_their_way > 0).then(|| {
+        div()
+            .debug_selector(|| "stamps-on-their-way".to_owned())
+            .text_size(theme.small_size)
+            .text_color(theme.faint)
+            .child(words::on_their_way(stamps.on_their_way))
+    });
     Some(
         div()
             .id("stamps")
@@ -63,7 +70,8 @@ pub(super) fn button(stamps: &StampsView, theme: &Theme, run: &Run) -> Option<St
                 run(ChangeCommand::InTheList(ListCommand::Toggle), window, cx);
             })
             .child(words::STAMPS)
-            .children(count),
+            .children(count)
+            .children(on_their_way),
     )
 }
 
@@ -88,7 +96,7 @@ pub(super) fn list(
                 .child(name.clone())
                 .into_any_element(),
             ListRow::Stamp(row) => {
-                let field = list.words.as_ref().filter(|_| is_here).map(|_| field);
+                let field = list.writes_in(row).then_some(field);
                 stamp(row, is_here, field, theme, run)
             }
             ListRow::Resolved { count, fold } => resolved(*count, *fold, is_here, theme, run),
@@ -249,10 +257,18 @@ fn stamp(
         .children(again);
     let place = div()
         .pl(px(26.))
-        .truncate()
+        .flex()
+        .gap(px(8.))
         .text_size(theme.small_size)
-        .text_color(theme.faint)
-        .child(words::place_of_a_row(row));
+        .text_color(theme.muted)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(words::place_of_a_row(row)),
+        )
+        .child(div().flex_none().child(words::number_of_a_row(row)));
     let mine = match field {
         Some(field) => Some(
             div()
@@ -386,7 +402,13 @@ fn recipient(
         })
         .child(name);
     match picked {
-        Picked::Yes => this.border_color(theme.accent).text_color(theme.text),
-        Picked::No => this.border_color(theme.line_2).text_color(theme.muted),
+        // A frame in the accent is that of a field with the keys.
+        Picked::Yes => this
+            .border_color(theme.line_2)
+            .bg(theme.raised)
+            .text_color(theme.text),
+        Picked::No => this
+            .border_color(gpui::transparent_black())
+            .text_color(theme.muted),
     }
 }

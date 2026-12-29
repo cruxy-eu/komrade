@@ -108,6 +108,16 @@ mod mac {
         #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = questions)]
         questions: Option<komrade_hq::hq::fixtures::QuestionsScene>,
 
+        /// With `--fixtures`, what comes of sending the stamps: `refused` by the mail, or `not-read`, as the file of one could not be read. They are sent otherwise
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = sending)]
+        sending: Option<komrade_hq_change::fixtures::SendingScene>,
+
+        /// With `--three-sessions`, pick the one called `codex` to send the stamps to, after the keys, before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot", requires = "three_sessions")]
+        send_to_codex: bool,
+
         /// Open the menu of the first session before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot", requires = "fixtures")]
@@ -237,6 +247,18 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
+    fn sending(written: &str) -> Result<komrade_hq_change::fixtures::SendingScene, String> {
+        use komrade_hq_change::fixtures::SendingScene;
+        match written {
+            "refused" => Ok(SendingScene::Refused),
+            "not-read" => Ok(SendingScene::NotRead),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `refused` and `not-read` are"
+            )),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
     fn questions(written: &str) -> Result<komrade_hq::hq::fixtures::QuestionsScene, String> {
         use komrade_hq::hq::fixtures::QuestionsScene;
         match written {
@@ -356,6 +378,11 @@ mod mac {
             None => source,
         };
         #[cfg(feature = "screenshot")]
+        let source = match args.sending {
+            Some(scene) => Source::FixturesSending(scene),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
             use komrade_hq::hq::Command;
             use komrade_hq_change::ChangeCommand;
@@ -414,11 +441,18 @@ mod mac {
                 ]
                 .map(Command::Change)
             });
+            let picked = args.send_to_codex.then(|| {
+                let session = Some(komrade_hq::hq::fixtures::codex());
+                Command::Change(ChangeCommand::InTheList(
+                    komrade_hq_change::ListCommand::SendTo(session),
+                ))
+            });
             let then = args
                 .sideways
                 .map(|by| Command::Change(ChangeCommand::Sideways { by }))
                 .into_iter()
                 .chain(selected)
+                .chain(picked)
                 .collect();
             let before = komrade_hq::Before {
                 commands,

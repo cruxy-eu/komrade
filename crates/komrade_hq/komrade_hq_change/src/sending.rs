@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 
-use komrade_hq_shell::ChangeRef;
+use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::Address;
 use komrade_review_api::{DraftError, EndSending, Sending, SendingEnded, Stands, Threads};
 
@@ -14,6 +14,8 @@ use crate::drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
 /// Sending what was not sent of some changes, and how far that is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Sends {
+    /// The row that they are the changes of.
+    row: RowId,
     change: ChangeRef,
     /// The changes after it.
     rest: VecDeque<ChangeRef>,
@@ -78,6 +80,13 @@ pub(crate) enum CannotSend {
     },
 }
 
+/// The changes that were to be sent after the one where it stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Behind {
+    Nothing,
+    OtherChanges,
+}
+
 /// What comes of sending on.
 pub(crate) enum Comes {
     Asks(Sends, Write),
@@ -86,10 +95,11 @@ pub(crate) enum Comes {
 }
 
 impl Sends {
-    /// Sends what was not sent of `changes` to `to`. None when there is no change.
-    pub(crate) fn new(changes: &[ChangeRef], to: Option<Address>) -> Option<Self> {
+    /// Sends what was not sent of `changes`, which are those of `row`, to `to`. None when there is no change.
+    pub(crate) fn new(row: RowId, changes: &[ChangeRef], to: Option<Address>) -> Option<Self> {
         let mut rest: VecDeque<ChangeRef> = changes.iter().cloned().collect();
         Some(Self {
+            row,
             change: rest.pop_front()?,
             rest,
             to,
@@ -100,6 +110,18 @@ impl Sends {
 
     pub(crate) fn change(&self) -> &ChangeRef {
         &self.change
+    }
+
+    pub(crate) fn row(&self) -> &RowId {
+        &self.row
+    }
+
+    /// What is left when it stops at the change it is at.
+    pub(crate) fn leaves_behind(&self) -> Behind {
+        match self.rest.is_empty() {
+            true => Behind::Nothing,
+            false => Behind::OtherChanges,
+        }
     }
 
     /// What comes of it now that its turn is there, while the change it is at has `threads`. `requests` is how many requests
@@ -192,6 +214,12 @@ impl Sends {
                 let sending = *sending;
                 (self.then(Next::Mail { sending, since }), None)
             }
+            // Without anybody to send to it was asked only for what is on its way, and that ended since.
+            (Next::Take, Err(NotWritten::Refused(DraftError::NothingToSend)))
+                if self.to.is_none() =>
+            {
+                (Some(self.told()), Some(CannotSend::NoWorkspace))
+            }
             (Next::Take, Err(NotWritten::Refused(DraftError::NothingToSend))) => (Some(self), None),
             (Next::Take, Err(NotWritten::Refused(DraftError::OnlyKeep))) => {
                 if self.so_far == SoFar::Nothing {
@@ -225,7 +253,11 @@ impl Sends {
                 };
                 (self.then(end), None)
             }
-            (Next::End { since, refused, .. }, Ok(Wrote::Ended(_))) => match (since, refused) {
+            // Another window ended it when nothing is on its way with that request any more.
+            (
+                Next::End { since, refused, .. },
+                Ok(Wrote::Ended(_)) | Err(NotWritten::Refused(DraftError::NoSuchRequest { .. })),
+            ) => match (since, refused) {
                 // What I wrote since is not sent yet, and goes with what was refused.
                 (Since::Before, _) => (self.then(Next::Take), None),
                 (Since::Now, None) => (Some(self), None),

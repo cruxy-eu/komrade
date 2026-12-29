@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use komrade_hq_shell::{ChangeRef, FilePath};
+use komrade_hq_shell::{ChangeRef, FilePath, RowId};
 use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
@@ -291,6 +291,15 @@ impl Drafting {
         self.asked.take()
     }
 
+    /// Whether the last thing I did is sending what is on the changes of `row`, and that goes on still.
+    pub(crate) fn sends_last(&self, row: &RowId) -> bool {
+        let asked = self.asked.as_ref().map(|it| &it.intent);
+        match self.waiting.back().or(asked) {
+            Some(Intent::Send(sends)) => sends.row() == row,
+            Some(Intent::At { .. } | Intent::With { .. }) | None => false,
+        }
+    }
+
     /// What my words on `at` will be once all this is done, when one of them is about those.
     pub(crate) fn words_at(&self, at: &Spot) -> Option<Option<&WrittenText>> {
         let asked = self.asked.iter().map(|it| &it.intent);
@@ -364,11 +373,21 @@ impl Intent {
                 thread,
                 does,
             } => {
-                let Threads::Ready { threads } = threads else {
-                    return None;
+                let it = match threads {
+                    Threads::Ready { threads } => threads.iter().find(|it| it.thread.id == *thread),
+                    Threads::Loading | Threads::NotRead => None,
                 };
-                let it = threads.iter().find(|it| it.thread.id == *thread)?;
-                comes_with(change, it, does)
+                match (it, does) {
+                    (Some(it), _) => comes_with(change, it, does),
+                    // My words are nowhere else.
+                    (None, Does::Say(_)) => Some(Step::Refused {
+                        does: does.clone(),
+                        error: DraftError::NoSuchThread { thread: *thread },
+                    }),
+                    (None, Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain) => {
+                        None
+                    }
+                }
             }
             Self::Send(_) => None,
         }
