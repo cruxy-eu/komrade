@@ -186,6 +186,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | `U` and `⌫` resolve a stamp that was sent. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
 | A press is short when I let go before the ring is drawn. Left open, the mouse chooses what it is on, and at an edge there is always room for the widest word. | [The ring](domains/hq.md#the-ring) |
+| No ring opens on a row whose stamp was sent, as that does not change. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | Going to the code of a row closes the list. The words of a stamp that was sent do not change. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | Stamps go to the workspace unless I pick a session next to "Send", and that counts until the session is gone. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
