@@ -14,8 +14,9 @@ use komrade_walkie_talkie_api::{
 
 use crate::answering::{Answering, Brings, ReplyTo};
 use crate::list::{Filter, List, Listed, Toward};
+use crate::names::Names;
 use crate::reading::{Knows, QuestionId, Reading};
-use crate::view::{Contact, MailView, Older, OpenView, Shown};
+use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, ReplyView, Shown};
 
 /// How many safehouses of a workspace are listed.
 const MOST_OF_A_WORKSPACE: usize = 50;
@@ -672,19 +673,32 @@ impl MailState {
         let reading = self.readings.get(&safehouse.id);
         let waits = self.mine.iter().flat_map(|it| &it.waits);
         let waits = waits.filter(|it| it.safehouse == safehouse.id);
+        let waits: Vec<_> = waits.map(|it| it.message.clone()).collect();
+        let messages = reading.map(|it| it.messages().clone()).unwrap_or_default();
+        let replies = self.replies();
+        let field = self.field(&replies);
+        let is_marked = |it: &&ReplyView| it.is_at != ReplyAt::Elsewhere || waits.len() > 1;
+        let marked = field.as_ref().filter(is_marked);
+        let wrote = messages.iter().filter_map(|it| it.message.as_ref());
+        let wrote = wrote.flat_map(|it| [&it.from, &it.to]);
+        let take_part = safehouse.with.iter().chain([&safehouse.opened_by.from]);
+        let me = self.mine.as_ref().map(|it| &it.me);
         Some(OpenView {
             id: safehouse.id.clone(),
             opened: reading.map(Reading::opened),
             subject: safehouse.subject.clone(),
             opened_by: safehouse.opened_by.clone(),
             with: safehouse.with.clone(),
-            messages: reading.map(|it| it.messages().clone()).unwrap_or_default(),
+            names: Names::new(take_part.chain(wrote), me),
+            marked: marked.map(|it| it.message.clone()),
+            field,
+            messages: messages.clone(),
             opens_at: reading.and_then(Reading::opens_at),
             goes_on_at: reading.and_then(Reading::goes_on_at),
             brings: self.brings.clone(),
-            waits: waits.map(|it| it.message.clone()).collect(),
+            waits,
             over: self.questions_that_are_over(),
-            replies: self.replies(),
+            replies,
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
             window: self.window,
         })

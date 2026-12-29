@@ -49,7 +49,13 @@ impl MailState {
                     ReplyTo::TheNext => self.next_to_reply_to(),
                     ReplyTo::This(message) => Some(message.clone()),
                 };
-                self.is_at(message, Keys::Field)
+                let events = self.is_at(message, Keys::Field);
+                // I see what I write to, and can send it then.
+                let writes_to = self.writes_to().cloned();
+                if let Some(message) = writes_to.filter(|it| !self.is_on_the_screen(it)) {
+                    self.brings_in_sight(message);
+                }
+                events
             }
             MailCommand::ChooseOption { number } => match self.asks_with_option(*number) {
                 Some(message) if self.is_on_the_screen(&message) => {
@@ -358,37 +364,49 @@ impl MailState {
         self.open_messages().filter_map(over).collect()
     }
 
-    pub(crate) fn replies(&self) -> Vec<ReplyView> {
+    fn reply_view(&self, message: &MessageId, to: &Address, is: ReplyIs) -> ReplyView {
         let answering = self.answering.as_ref();
-        let view = |message: &MessageId, to: &Address, is| {
-            let is_at = match answering.filter(|it| it.message == *message) {
-                Some(answering) => match answering.keys {
-                    Keys::Options => ReplyAt::Options,
-                    Keys::Field => ReplyAt::Field,
-                },
-                None => ReplyAt::Elsewhere,
-            };
-            ReplyView {
-                message: message.clone(),
-                to: to.clone(),
-                is,
-                draft: self.drafts.of(message).cloned().unwrap_or_default(),
-                is_at,
-            }
+        let is_at = match answering.filter(|it| it.message == *message) {
+            Some(answering) => match answering.keys {
+                Keys::Options => ReplyAt::Options,
+                Keys::Field => ReplyAt::Field,
+            },
+            None => ReplyAt::Elsewhere,
         };
+        ReplyView {
+            message: message.clone(),
+            to: to.clone(),
+            is,
+            draft: self.drafts.of(message).cloned().unwrap_or_default(),
+            is_at,
+        }
+    }
+
+    pub(crate) fn replies(&self) -> Vec<ReplyView> {
         let of_messages = self.open_messages().filter_map(|message| {
             let is = self.reply_is(message)?;
             let has_a_draft = self.drafts.of(&message.id).is_some();
-            let reply = view(&message.id, &message.from, is);
+            let reply = self.reply_view(&message.id, &message.from, is);
             let is_shown =
                 is == ReplyIs::Answer || has_a_draft || reply.is_at != ReplyAt::Elsewhere;
             is_shown.then_some(reply)
         });
         // The field keeps the keys while its message is on its way again.
         let is_away = |it: &&Answering| self.message(&it.message).is_none();
-        let of_none = answering.filter(is_away);
-        let of_none = of_none.map(|it| view(&it.message, &it.to, it.is));
+        let of_none = self.answering.as_ref().filter(is_away);
+        let of_none = of_none.map(|it| self.reply_view(&it.message, &it.to, it.is));
         of_messages.chain(of_none).collect()
+    }
+
+    /// The one of `replies` that the field under the messages is for, or one that I did not begin.
+    pub(crate) fn field(&self, replies: &[ReplyView]) -> Option<ReplyView> {
+        let id = self.next_to_reply_to()?;
+        let begun = replies.iter().find(|it| it.message == id).cloned();
+        begun.or_else(|| {
+            let message = self.message(&id)?;
+            let is = self.reply_is(message)?;
+            Some(self.reply_view(&message.id, &message.from, is))
+        })
     }
 }
 

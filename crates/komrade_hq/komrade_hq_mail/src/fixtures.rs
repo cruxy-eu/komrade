@@ -182,14 +182,76 @@ const TALKS: &[Talk] = &[
     Talk {
         subject: "Brief: let a fetch fail after N records",
         left: LeftForMe::Nothing,
-        messages: &[said(
-            802,
-            ME,
-            FAIL_FETCH,
-            Kind::Note,
-            2 * HOUR + 45,
-            "A first slice: a consumer that fails once, and a restart. No retention yet.",
-        )],
+        messages: &[
+            said(
+                802,
+                ME,
+                FAIL_FETCH,
+                Kind::Note,
+                2 * HOUR + 45,
+                "A first slice: a consumer that fails once, and a restart. No retention yet.",
+            ),
+            said(
+                803,
+                FAIL_FETCH,
+                ME,
+                Kind::Note,
+                2 * HOUR + 31,
+                "The broker has a place for this already: a filter that sees each record on its way out.",
+            ),
+            said(
+                804,
+                FAIL_FETCH,
+                ME,
+                Kind::Note,
+                2 * HOUR + 30,
+                "So a fetch can stop after N records, and the protocol stays as it is. A consumer sees what it sees \
+                 when a broker goes away in the middle of an answer, and that is the case that we want to test.",
+            ),
+            said(
+                805,
+                FAIL_FETCH,
+                ME,
+                Kind::Note,
+                2 * HOUR + 28,
+                "This is all of it:\n\n```rust\nimpl FetchFilter for FailAfter {\n    fn next(&mut self, record: &Record) \
+                 -> Result<(), FetchError> {\n        self.seen += 1;\n        (self.seen <= self.records).then_some(()).\
+                 ok_or_else(|| FetchError::ConnectionLost { partition: record.partition, offset: record.offset, after: \
+                 self.records })\n    }\n}\n```\n\nShall it count for each partition? I take the whole fetch for now.",
+            ),
+            said(
+                806,
+                ME,
+                FAIL_FETCH,
+                Kind::Note,
+                2 * HOUR + 12,
+                "The whole fetch is good. Leave it off unless a test asks for it.",
+            ),
+            said(
+                807,
+                FAIL_FETCH,
+                BACKUP,
+                Kind::Question,
+                HOUR + 30,
+                "Your test starts a consumer again. Does it wait until the group is stable, or does it sleep?",
+            ),
+            said(
+                808,
+                BACKUP,
+                FAIL_FETCH,
+                Kind::Answer,
+                HOUR + 24,
+                "It waits, and gives up after ten seconds.",
+            ),
+            said(
+                809,
+                FAIL_FETCH,
+                ME,
+                Kind::Note,
+                45,
+                "The first slice works: the consumer fails once, starts again, and reads on from where it was.",
+            ),
+        ],
     },
     Talk {
         subject: "The check of a backup stopped",

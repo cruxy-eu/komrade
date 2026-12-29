@@ -200,7 +200,12 @@ fn a_reply_goes_to_the_newest_message_to_me_when_nothing_is_asked() {
     let sent = press(&mut mail, "enter");
     assert!(sent.contains(&sends(781)));
 
-    let only_mine = at(802);
+    let mut only_mine = opens(802, my_mail());
+    let mut messages = messages_of(802);
+    messages.messages.truncate(1);
+    messages.newest = Some(802);
+    brings(&mut only_mine, 802, messages);
+    assert_eq!(only_mine.open().field, None);
     assert_eq!(only_mine.state.command_for("m", Focus::Tab), None);
 }
 
@@ -422,6 +427,77 @@ fn enter_sends_nothing_that_i_scrolled_away_and_brings_it_first() {
     assert_eq!(press(&mut mail, "enter"), [sends(second)]);
 }
 
+/// The message that the field under the messages is for.
+fn field_is_for(mail: &Mail) -> Option<MessageId> {
+    let field = mail.open().field.as_ref();
+    field.map(|it| it.message.clone())
+}
+
+#[test]
+fn the_field_is_for_the_question_that_waits_and_says_which_one() {
+    let mail = at_the_question();
+    assert_eq!(field_is_for(&mail), Some(message(ASKS)));
+    assert_eq!(mail.open().marked, None, "it is the only one");
+    let field = mail.open().field.as_ref().unwrap();
+    let says = komrade_hq_mail::words::goes_to(field, "fail-fetch", Some("How?"));
+    assert_eq!(says, "Answers fail-fetch: How?");
+}
+
+#[test]
+fn of_several_questions_the_one_that_the_field_is_for_is_marked() {
+    let (mut mail, [first, second]) = with_two_questions();
+    assert_eq!(field_is_for(&mail), Some(message(first)));
+    assert_eq!(mail.open().marked, Some(message(first)));
+
+    let message = message(second);
+    mail.does(MailCommand::ChooseOptionOf { message, number: 2 });
+    assert_eq!(field_is_for(&mail), Some(self::message(second)));
+    assert_eq!(mail.open().marked, Some(self::message(second)));
+}
+
+#[test]
+fn a_message_that_i_reply_to_is_marked_until_i_leave_it() {
+    let mut mail = at(781);
+    assert_eq!(field_is_for(&mail), Some(message(781)));
+    assert_eq!(mail.open().marked, None);
+    press(&mut mail, "m");
+    assert_eq!(mail.open().marked, Some(message(781)));
+    press(&mut mail, "escape");
+    assert_eq!(mail.open().marked, None);
+}
+
+/// What I wrote to the other one stays with that one.
+#[test]
+fn the_field_stays_with_the_message_that_i_write_to_and_then_goes_to_the_question() {
+    let mut mail = at_the_question();
+    let other = message(815);
+    mail.does(MailCommand::Reply(ReplyTo::This(other.clone())));
+    write(&mut mail, "Good");
+    assert_eq!(field_is_for(&mail), Some(other.clone()));
+
+    press(&mut mail, "escape");
+
+    assert_eq!(field_is_for(&mail), Some(message(ASKS)));
+    let mut replies = mail.open().replies.iter();
+    let kept = replies.find(|it| it.message == other).unwrap();
+    assert_eq!(kept.draft.words.as_str(), "Good");
+}
+
+#[test]
+fn a_message_that_i_go_to_reply_to_comes_in_sight_when_it_is_not() {
+    let (mut mail, [first, _]) = with_two_questions();
+    mail.scrolls_to(common::At::End);
+    press(&mut mail, "m");
+    assert_eq!(mail.open().brings.as_ref().unwrap().message, message(first));
+    write(&mut mail, "Yes");
+    let sent = press(&mut mail, "enter");
+    assert!(sent.contains(&sends(first)), "I see what I answer");
+
+    let mut mail = at_the_question();
+    press(&mut mail, "m");
+    assert_eq!(mail.open().brings, None, "it is there already");
+}
+
 /// The tab of a workspace with `messages` in the safehouse at 817, in which I have no part.
 fn between_two_agents(messages: ListedMessages) -> Mail {
     let mut mail = Mail::with(my_mail());
@@ -447,7 +523,8 @@ fn a_reply_to_a_question_between_two_agents_says_that_it_may_answer_it() {
     mail.does(MailCommand::Reply(ReplyTo::This(message(817))));
 
     assert_eq!(reply(&mail).is, ReplyIs::MayAnswer);
-    assert!(komrade_hq_mail::words::note(reply(&mail)).is_some());
+    let says = komrade_hq_mail::words::goes_to(reply(&mail), "spike", None);
+    assert!(says.contains("close"), "{says}");
     assert_eq!(komrade_hq_mail::words::sends(reply(&mail).is), "Answer");
 
     let mut answered = between_two_agents(messages_of(817));

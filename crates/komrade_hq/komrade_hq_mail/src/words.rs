@@ -54,11 +54,34 @@ pub const BEGINS: &str = "Reply";
 pub const COPY: &str = "Copy";
 pub const LET_GO: &str = "Let go of it";
 
-/// What is said under the field of `reply`, before I send it, when that does something else than it looks like.
+/// What is said over the field, before I send: what `reply` does, to the message of `name` that is about `title`.
+pub fn goes_to(reply: &ReplyView, name: &str, title: Option<&str>) -> String {
+    let does = match reply.is {
+        ReplyIs::Answer => format!("Answers {name}"),
+        ReplyIs::MayAnswer => format!("May answer {name}, and close it"),
+        ReplyIs::Reply | ReplyIs::After(_) => return format!("Reply to {name}"),
+    };
+    match title {
+        Some(title) => format!("{does}: {title}"),
+        None => does,
+    }
+}
+
+/// What is over an answer to `question`.
+pub fn answers(question: &str) -> String {
+    format!("Answers: {question}")
+}
+
+/// What the field says while there is no message that it is for.
+pub const FOR_NOTHING: &str = "Click “Reply” at a message to write to it";
+
+/// What is over something that I wrote to a message and did not send.
+pub const NOT_SENT_YET: &str = "Not sent yet";
+
+/// What is said under the field of `reply`, before I send it, when there is more to say than what it does.
 pub fn note(reply: &ReplyView) -> Option<String> {
     let is = match reply.is {
-        ReplyIs::Answer | ReplyIs::Reply => None,
-        ReplyIs::MayAnswer => Some("This may be the answer that closes it."),
+        ReplyIs::Answer | ReplyIs::MayAnswer | ReplyIs::Reply => None,
         ReplyIs::After(Over::Answered) => {
             Some("This was answered already. What you write goes as a reply.")
         }
@@ -73,9 +96,8 @@ pub fn note(reply: &ReplyView) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
-/// What the field of `reply` says while I wrote nothing.
-pub fn invites(reply: &ReplyView) -> String {
-    let to = &reply.to;
+/// What the field of `reply`, which is to `to`, says while I wrote nothing.
+pub fn invites(reply: &ReplyView, to: &str) -> String {
     match (reply.is, &reply.draft.option) {
         (ReplyIs::Answer, Some(option)) => format!(
             "Answer {to}… (option {} is chosen; add a note if you like)",
@@ -92,6 +114,11 @@ pub fn sends(is: ReplyIs) -> &'static str {
         ReplyIs::Answer | ReplyIs::MayAnswer => "Answer",
         ReplyIs::Reply | ReplyIs::After(_) => "Reply",
     }
+}
+
+/// `text` on one line.
+pub fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The subject to show over the body of `message`, in which an agent asks its question. Nothing when it says no more than

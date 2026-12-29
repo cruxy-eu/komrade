@@ -1,4 +1,5 @@
-//! What I send to a message, in its card: the options of a question, the field, and what became of it.
+//! What I send to a message: the options of a question in its box, the field under the messages, and what I have for the
+//! other ones.
 
 use gpui::{
     Div, Entity, FontWeight, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
@@ -84,45 +85,47 @@ pub(super) fn options(
         .children(options.zip(1..).map(option))
 }
 
-/// The field of `reply` with its button, and under them what became of it.
+/// The field under the messages with its button, over it what it does, and under it what became of that. `reply` is what it
+/// is for, to the one at `name`, about `title`.
 pub(super) fn field(
-    reply: &ReplyView,
+    reply: Option<&ReplyView>,
+    name: &str,
+    title: Option<&str>,
     field: &Entity<TextareaState>,
     theme: &Theme,
     run: &Run,
 ) -> Div {
+    let Some(reply) = reply else {
+        let says = div().text_color(theme.faint).child(words::FOR_NOTHING);
+        let nothing = div().id("field:none").px(px(10.)).py(px(6.)).child(says);
+        return div().flex().child(edge(nothing, theme));
+    };
     let draft = &reply.draft;
     let id = &reply.message;
     let words = draft.words.as_str();
-    let edge = |it: Stateful<Div>| {
-        it.flex_1()
-            .min_w_0()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme.line_2)
-            .bg(theme.bg)
-    };
     let holds = match reply.is_at {
-        ReplyAt::Field => edge(div().id(SharedString::from(format!("field:{id}"))))
-            .border_color(theme.accent)
-            .child(Textarea::new(field).appearance(false).bordered(false)),
+        ReplyAt::Field => edge(
+            div()
+                .id(SharedString::from(format!("field:{id}")))
+                .child(Textarea::new(field).appearance(false).bordered(false)),
+            theme,
+        )
+        .border_color(theme.accent),
         ReplyAt::Options | ReplyAt::Elsewhere => {
             let command = MailCommand::Reply(ReplyTo::This(id.clone()));
             let says = match words.trim().is_empty() {
-                true => div().text_color(theme.faint).child(words::invites(reply)),
-                false => div()
-                    .text_color(if draft.is_closed() {
-                        theme.muted
-                    } else {
-                        theme.text_2
-                    })
-                    .child(words.to_owned()),
+                true => div()
+                    .text_color(theme.faint)
+                    .truncate()
+                    .child(words::invites(reply, name)),
+                false => div().text_color(theme.text_2).child(words.to_owned()),
             };
             let box_of = match draft.is_closed() {
                 true => div().id(SharedString::from(format!("words:{id}"))),
                 false => pressed(format!("words:{id}"), command, run).cursor_text(),
             };
-            edge(box_of).px(px(10.)).py(px(6.)).child(says)
+            let says = box_of.px(px(10.)).py(px(6.)).child(says);
+            edge(says.max_h(px(MOST_HEIGHT)).overflow_hidden(), theme)
         }
     };
     let can_send = !draft.is_empty() && !draft.is_closed();
@@ -153,21 +156,59 @@ pub(super) fn field(
                 .border_color(gpui::white().opacity(0.35))
                 .text_color(gpui::white()),
         );
-    let note = |says: String, colour| {
-        div()
-            .mt(px(6.))
-            .text_size(theme.small_size)
-            .text_color(colour)
-            .child(says)
-    };
-    let became = komrade_hq_replies::words::standing(&draft.standing);
+    let is_open = !draft.is_closed();
+    let says_first = is_open.then(|| words::note(reply)).flatten();
+    div()
+        .child(
+            div()
+                .mb(px(6.))
+                .truncate()
+                .text_size(theme.small_size)
+                .text_color(theme.text_2)
+                .child(words::goes_to(reply, name, title)),
+        )
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(8.))
+                .child(holds)
+                .child(button),
+        )
+        .children(says_first.map(|says| note(says, theme.muted, theme)))
+        .children(became(reply, theme, run))
+}
+
+/// As high as the field with the most lines that it grows to.
+const MOST_HEIGHT: f32 = 172.;
+
+fn edge<E: Styled>(of: E, theme: &Theme) -> E {
+    of.flex_1()
+        .min_w_0()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.line_2)
+        .bg(theme.bg)
+}
+
+fn note(says: String, colour: gpui::Hsla, theme: &Theme) -> Div {
+    div()
+        .mt(px(6.))
+        .text_size(theme.small_size)
+        .text_color(colour)
+        .child(says)
+}
+
+/// What became of `reply`, and what I can do with one that was sent or may be.
+fn became(reply: &ReplyView, theme: &Theme, run: &Run) -> Option<Div> {
+    let draft = &reply.draft;
+    let id = &reply.message;
+    let says = komrade_hq_replies::words::standing(&draft.standing)?;
     let colour = match draft.standing {
         Standing::Writing | Standing::Sending => theme.muted,
         Standing::MayBeSent { .. } => theme.orange,
         Standing::NotSent { .. } | Standing::Damaged { .. } => theme.red,
     };
-    let is_open = !draft.is_closed();
-    let says_first = is_open.then(|| words::note(reply)).flatten();
     let small = |name: &str, says: &'static str, command| {
         pressed(format!("{name}:{id}"), command, run)
             .cursor_pointer()
@@ -195,22 +236,41 @@ pub(super) fn field(
             .child(small("copy", words::COPY, copy))
             .child(small("let-go", words::LET_GO, let_go))
     });
-    div()
-        .mt(px(10.))
-        .child(
-            div()
-                .flex()
-                .items_end()
-                .gap(px(8.))
-                .child(holds)
-                .child(button),
-        )
-        .children(says_first.map(|says| note(says, theme.muted)))
-        .children(became.map(|says| note(says, colour)))
-        .children(gives_up)
+    let says = note(says, colour, theme);
+    Some(div().child(says).children(gives_up))
 }
 
-/// What begins a reply to `message`, for one whose card has no field.
+/// What I have for a message that the field is not for, under that message. A click goes on with it.
+pub(super) fn kept(reply: &ReplyView, theme: &Theme, run: &Run) -> Option<Div> {
+    let draft = &reply.draft;
+    if draft.is_empty() {
+        return None;
+    }
+    let id = &reply.message;
+    let is_closed = draft.is_closed();
+    let command = MailCommand::Reply(ReplyTo::This(id.clone()));
+    let words = match is_closed {
+        true => div().id(SharedString::from(format!("kept:{id}"))),
+        false => pressed(format!("kept:{id}"), command, run).cursor_pointer(),
+    };
+    let words = words
+        .text_color(theme.text_2)
+        .child(draft.body().as_str().to_owned());
+    let is_begun = draft.standing == Standing::Writing;
+    let not_sent = is_begun.then(|| note(words::NOT_SENT_YET.to_owned(), theme.muted, theme));
+    Some(
+        div()
+            .mt(px(8.))
+            .pl(px(10.))
+            .border_l_2()
+            .border_color(theme.line_2)
+            .child(words)
+            .children(not_sent)
+            .children(became(reply, theme, run)),
+    )
+}
+
+/// What begins a reply to `message`.
 pub(super) fn begins(message: &Message, theme: &Theme, run: &Run) -> Stateful<Div> {
     let command = MailCommand::Reply(ReplyTo::This(message.id.clone()));
     let hover = theme.text;

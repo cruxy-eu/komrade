@@ -9,6 +9,7 @@ use komrade_walkie_talkie_api::{KeptMessage, Kind, LastMessage, MailText, Opener
 
 use crate::answering::Brings;
 use crate::list::Filter;
+use crate::names::Names;
 
 /// Where mail is in sight.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,7 +38,7 @@ impl MailView {
     }
 }
 
-/// What I can send to a message, which is drawn in its card.
+/// What I can send to a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyView {
     pub message: MessageId,
@@ -174,9 +175,16 @@ pub struct OpenView {
     pub over: Vec<(MessageId, Over)>,
     /// The message that a key asked for, which comes on the screen whole each time that this is another value.
     pub brings: Option<Brings>,
+    /// What those who take part are called.
+    pub names: Names,
     /// What I can send to some of them: to each question that waits for me, and where I began something. The one that I
     /// write is here also while its message is on its way again.
     pub replies: Vec<ReplyView>,
+    /// The reply that the field under the messages is for: the one that I am at, or else the one that I would go to with the
+    /// key. Missing when there is no message to go to by itself.
+    pub field: Option<ReplyView>,
+    /// The message of that reply, when it is marked: I am at it, or it is one of several that wait for me.
+    pub marked: Option<MessageId>,
     pub contact: Contact,
     /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.
     pub window: Attention,
