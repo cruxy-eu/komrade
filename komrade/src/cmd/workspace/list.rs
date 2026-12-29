@@ -13,8 +13,8 @@ use komrade_workspaces_client::{
 
 use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::session::agent_word;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// Arguments for `komrade workspace list`.
 #[derive(Args)]

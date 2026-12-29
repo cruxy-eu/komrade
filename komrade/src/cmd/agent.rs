@@ -36,8 +36,8 @@ use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
 use crate::cmd::CmdError;
 use crate::cmd::agent::report::{Reports, cli_as_told};
-use crate::cmd::here::Here;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
+use crate::here::Here;
+use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
 pub use hook::{AgentCliArg, hook};
 
@@ -571,8 +571,8 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in as session_of};
+    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in as session_of};
+    use crate::local_daemon::tests::soon;
 
     #[test]
     fn the_brief_comes_after_what_i_pass_on_and_is_no_option() {

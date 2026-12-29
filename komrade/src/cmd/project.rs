@@ -15,7 +15,7 @@ use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
-use crate::cmd::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
+use crate::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
 
 /// Arguments every `komrade project` command takes.
 #[derive(Args)]

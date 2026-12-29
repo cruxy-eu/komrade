@@ -31,12 +31,12 @@ use serde::Serialize;
 use tokio::time::Instant;
 
 use crate::cmd::CmdError;
-use crate::cmd::asking::{Asks, as_who_asks, not_reached_by_an_agent};
-use crate::cmd::live::TextOrJson;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::named::here;
 use crate::cmd::workspace::list::{Named, named};
 use crate::fmt::table::Table;
+use crate::live::TextOrJson;
+use crate::local_daemon::asking::{Asks, as_who_asks, not_reached_by_an_agent};
+use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// How much text one `check` prints. Claude Code keeps about 30,000 characters of what a command prints.
 const CHARACTERS: usize = 24_000;
@@ -1392,8 +1392,8 @@ mod tests {
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
-    use crate::cmd::scripted_daemon::{Mail, Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{Mail, Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     const MAIN: &str = "login@kp/main";
 

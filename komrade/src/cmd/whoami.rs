@@ -8,9 +8,9 @@ use komrade_sessions_client::Actor;
 use serde::Serialize;
 
 use crate::cmd::CmdError;
-use crate::cmd::asking::{Asks, as_who_asks};
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::fmt::output::OutputFormat;
+use crate::local_daemon::asking::{Asks, as_who_asks};
+use crate::local_daemon::{ControlPlane, SocketArgs};
 
 /// What is said of a session without an address. The daemon does not say which of the two it is.
 const NO_ADDRESS: &str = "a session that has no address: it is in no workspace, or it was given no name and its \
@@ -127,10 +127,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
-    use crate::cmd::scripted_daemon::{
+    use crate::local_daemon::fake::{
         Scripted, ScriptedDaemon, TOKEN_OF_THE_SESSION, empty_fleet, session_in,
     };
+    use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     const WORKSPACE: &str = "kp/0.19/main";
 

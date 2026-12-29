@@ -18,9 +18,9 @@ use komrade_sessions_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::here::Here;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::named::{Named, address, here, named};
+use crate::here::Here;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 
 pub use list::{ListArgs, list};
@@ -217,9 +217,9 @@ mod tests {
     use komrade_sessions_client::{Place, Session};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, empty_fleet, session_in};
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
+    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, empty_fleet, session_in};
+    use crate::local_daemon::tests::soon;
 
     fn daemon() -> ScriptedDaemon {
         let workspace = "kp/login".parse().unwrap();

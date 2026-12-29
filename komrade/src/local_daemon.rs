@@ -1,5 +1,9 @@
 //! The daemon on this machine, as the commands that need it reach it.
 
+pub mod asking;
+#[cfg(test)]
+pub mod fake;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

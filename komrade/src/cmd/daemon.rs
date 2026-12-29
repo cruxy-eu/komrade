@@ -30,10 +30,10 @@ use crate::cmd::CmdError;
 use crate::cmd::daemon::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::daemon::mail::MailParts;
 use crate::cmd::daemon::workspaces::WorkspacesParts;
-use crate::cmd::global::{GlobalArgs, current_repo};
 use crate::cmd::journal::journal_config;
-use crate::cmd::service::UserServices;
+use crate::global::{GlobalArgs, current_repo};
 use crate::runtime::Machine;
+use crate::service::UserServices;
 use crate::shell::quoted;
 
 /// Arguments for the daemon command.

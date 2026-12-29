@@ -3,7 +3,7 @@
 //! It asks the local daemon, through the feature `workspaces` of its control plane.
 
 pub(super) mod end;
-pub(super) mod list;
+pub mod list;
 pub(super) mod open;
 mod show;
 pub(super) mod start;
@@ -19,11 +19,11 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::here::Here;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::named::here;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
 use crate::cmd::workspace::list::{Named, line, named, repository_named, workspaces_of};
+use crate::here::Here;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 
 pub use list::{WorkspaceListArgs, workspace_list};
@@ -440,9 +440,9 @@ mod tests {
     use komrade_workspaces_client::{EndWorkspaceError, Ended, SessionThere, ToGiveUp, WorkToLose};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon};
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
+    use crate::local_daemon::fake::{Scripted, ScriptedDaemon};
+    use crate::local_daemon::tests::soon;
 
     #[test]
     fn a_directory_in_a_worktree_is_the_nearest_worktree_around_it() {

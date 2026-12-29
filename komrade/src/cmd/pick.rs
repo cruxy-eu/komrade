@@ -23,10 +23,10 @@ use komrade_sessions_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::global::GlobalArgs;
-use crate::cmd::here::name_of;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::open::attach;
+use crate::global::GlobalArgs;
+use crate::here::name_of;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use recent::RecentlyOpened;
 use screen::Screen;
 
@@ -278,8 +278,8 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::soon;
 
     /// Carries out `choice` for whoever sits at `seat`, and says what the daemon was asked for it.
     async fn chosen(seat: &MemorySeat, choice: Choice) -> Vec<String> {

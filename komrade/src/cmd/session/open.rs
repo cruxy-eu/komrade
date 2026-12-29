@@ -1,7 +1,7 @@
 use crate::cmd::CmdError;
-use crate::cmd::here::name_of;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::named::{here, named, short_id};
+use crate::here::name_of;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_session::{Seat, SeatError, Show, Sits, TerminalName};
@@ -106,8 +106,8 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::soon;
 
     #[tokio::test]
     async fn from_inside_a_terminal_the_daemon_shows_the_session_at_my_seat() {

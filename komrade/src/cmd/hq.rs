@@ -8,7 +8,8 @@ use std::process::{Command, Stdio};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
 
-use crate::cmd::{CmdError, SocketArgs};
+use crate::cmd::CmdError;
+use crate::local_daemon::SocketArgs;
 
 /// The app that this command opens.
 struct App {

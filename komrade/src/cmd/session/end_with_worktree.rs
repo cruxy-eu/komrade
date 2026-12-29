@@ -8,8 +8,8 @@ use komrade_sessions_client::{
 };
 
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::stop::ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
+use crate::local_daemon::ControlPlane;
 
 /// What to do when the worktree holds work that would be lost.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,8 +176,8 @@ mod tests {
     use komrade_sessions_client::{NestedRepository, Place};
 
     use super::*;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::fake::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[tokio::test]
     async fn an_older_daemon_ends_no_session_whose_worktree_is_to_go() {

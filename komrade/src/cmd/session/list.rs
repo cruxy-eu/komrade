@@ -1,10 +1,10 @@
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::named::here;
 use crate::cmd::workspace::list::{Named, named};
 use crate::cmd::workspace::workspace_at;
 use crate::fmt::output::OutputFormat;
 use crate::fmt::session::{Checks, Listed, Names};
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session};
@@ -83,9 +83,9 @@ async fn sessions_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in};
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
+    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::soon;
 
     #[tokio::test]
     async fn the_sessions_of_a_workspace_are_those_that_live_in_it() {

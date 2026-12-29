@@ -7,9 +7,9 @@ use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session};
 
 use crate::cmd::CmdError;
-use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::workspace;
 use crate::cmd::workspace::start::project_around;
+use crate::local_daemon::ControlPlane;
 
 /// How many sessions a refusal lists.
 const LISTED: usize = 5;

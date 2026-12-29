@@ -109,8 +109,8 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::soon;
 
     fn works() -> AgentReport {
         AgentReport {

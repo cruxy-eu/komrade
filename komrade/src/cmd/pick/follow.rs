@@ -12,7 +12,7 @@ use komrade_picker::{Followed, Input};
 use komrade_workspaces_client::BuildDirectoriesIn;
 use tokio::task::JoinSet;
 
-use crate::cmd::local_daemon::ControlPlane;
+use crate::local_daemon::ControlPlane;
 
 /// The longest that the picker waits before it tries the daemon again.
 const RETRY_AT_MOST: Duration = Duration::from_secs(5);
@@ -191,8 +191,8 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::cmd::local_daemon::tests::at;
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::at;
 
     const LIMIT: Duration = Duration::from_secs(10);
 

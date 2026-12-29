@@ -11,9 +11,9 @@ use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event};
 use tokio::runtime::Handle;
 
-use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::pick::carry_out::{carry_out, preview};
 use crate::cmd::pick::follow::Following;
+use crate::local_daemon::ControlPlane;
 
 /// How long the picker waits for a key before it looks at what the daemon said.
 const KEY_WAIT: Duration = Duration::from_millis(100);

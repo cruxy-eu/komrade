@@ -4,12 +4,12 @@
 use crate::cmd::CmdError;
 use crate::cmd::agent::hook::AgentArgs;
 use crate::cmd::agent::{not_started, start_session};
-use crate::cmd::here::name_of;
-use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::session::named::{here, short_id};
 use crate::cmd::workspace::list::workspaces_of;
 use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
+use crate::here::name_of;
+use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_session::Seat;
@@ -208,9 +208,9 @@ mod tests {
 
     use super::*;
     use crate::cmd::agent::hook::AgentCliArg;
-    use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
-    use crate::cmd::scripted_daemon::{Scripted, ScriptedDaemon, session_in};
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
+    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[tokio::test]
     async fn an_older_daemon_starts_no_session_where_a_worktree_was_asked_for() {

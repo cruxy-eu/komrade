@@ -6,7 +6,7 @@ use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
-use crate::cmd::service::UserServices;
+use crate::service::UserServices;
 
 /// Arguments for installing the menu bar item.
 #[derive(Args)]

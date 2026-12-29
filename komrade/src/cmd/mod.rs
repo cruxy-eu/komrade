@@ -1,27 +1,19 @@
 mod agent;
-mod asking;
 mod config;
 mod daemon;
 mod factory;
-mod global;
-mod here;
 mod hq;
 mod init;
 mod journal;
-mod live;
-mod local_daemon;
 mod machine;
 mod menubar;
 mod pick;
 mod project;
 mod radio;
-#[cfg(test)]
-mod scripted_daemon;
-mod service;
 pub mod session;
 mod stop;
 mod whoami;
-mod workspace;
+pub mod workspace;
 
 pub use agent::{AgentClaudeArgs, AgentCliArg, AgentWatchArgs, agent_claude, agent_watch, hook};
 pub use config::{ConfigViewArgs, view};
@@ -33,7 +25,6 @@ pub use factory::{
 pub use hq::hq;
 pub use init::{InitArgs, init};
 pub use journal::{JournalArgs, journal};
-pub use local_daemon::SocketArgs;
 pub use machine::{
     MachineAddArgs, MachineArgs, MachineRmArgs, machine_add, machine_list, machine_pair, machine_rm,
 };

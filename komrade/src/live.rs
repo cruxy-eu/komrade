@@ -8,7 +8,7 @@ use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use clap::ValueEnum;
 use komrade_control_client::{StreamError, SubjectStreamError};
 
-use super::CmdError;
+use crate::cmd::CmdError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum TextOrJson {

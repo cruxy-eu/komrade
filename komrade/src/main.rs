@@ -1,17 +1,22 @@
 //! The `komrade` binary: the CLI, and `komrade daemon`, which builds the real parts and hands them to `komrade_daemon`.
 //!
 //! A command calls the client of a feature, and decides nothing of it.
-//! `whoami`, `radio` and `journal` ask as the session that they run in: see `cmd/asking.rs`. The others ask as the user
-//! of the machine, also when an agent runs them.
+//! `whoami`, `radio` and `journal` ask as the session that they run in: see `local_daemon/asking.rs`. The others ask as
+//! the user of the machine, also when an agent runs them.
 //!
 //! No script, no test and no agent runs `komrade agent` or `komrade hook`: the first becomes a real agent, and the
 //! second reports for the session that its environment names, which nothing proves.
 
 mod cmd;
 mod fmt;
+mod global;
+mod here;
+mod live;
+mod local_daemon;
 mod log;
 mod prompt;
 mod runtime;
+mod service;
 mod shell;
 
 use std::process::ExitCode;
@@ -141,7 +146,7 @@ enum Commands {
     /// Open komrade HQ, the desktop app, on macOS
     Hq {
         #[command(flatten)]
-        args: cmd::SocketArgs,
+        args: local_daemon::SocketArgs,
     },
     /// The macOS menu bar item showing whether the daemon is active
     Menubar {
@@ -292,7 +297,7 @@ enum FactoryCommands {
     #[command(alias = "ls")]
     List {
         #[command(flatten)]
-        args: cmd::SocketArgs,
+        args: local_daemon::SocketArgs,
     },
     /// Show a factory, and the projects that belong to it
     Show {
