@@ -15,7 +15,7 @@ pub(crate) mod top;
 pub(crate) use drag::{Hand, dragged, follow_the_mouse, line};
 pub(crate) use factories::{factories, switch};
 pub(crate) use keys::keys;
-pub(crate) use message::{at_the_bottom, message};
+pub(crate) use message::message;
 pub(crate) use over::{fitting, over};
 pub(crate) use palette::{PalettePane, selected_row};
 pub(crate) use session_menu::session_menu;
