@@ -1,12 +1,16 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
-use komrade_hq_shell::{Connection, FilePath, Refusal, Zoom};
+use komrade_hq_shell::{
+    ChangeRef, Connection, FilePath, Refusal, Toast, ToastSubject, ToastTone, Zoom,
+};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{DraftError, FetchFailure, FileAtHead, ReadFileError, StampKind};
+use komrade_review_api::{DraftError, FetchFailure, FileAtHead, ReadFileError, Span, StampKind};
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
 use crate::drafting::{Does, NotWritten};
+use crate::list::{RowPlace, RowStands, StampRow};
 use crate::options::{DiffScope, FileTree};
+use crate::sending::CannotSend;
 use crate::side::{Listing, SideNote};
 use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
@@ -312,7 +316,12 @@ pub const NOT_THE_FILE: &str = "What review read is not the file that this diff 
 
 /// The letter of `stamp`, which is its key, and the word that says what it is.
 pub fn stamp(stamp: &StampView) -> (&'static str, &'static str) {
-    match stamp.kind {
+    kind(stamp.kind)
+}
+
+/// The same for a stamp of `kind`. Words alone have none.
+pub fn kind(kind: Option<StampKind>) -> (&'static str, &'static str) {
+    match kind {
         Some(StampKind::Delete) => ("D", "Delete"),
         Some(StampKind::PutBack) => ("D", "Put back"),
         Some(StampKind::Move) => ("M", "Move"),
@@ -378,6 +387,7 @@ pub(crate) fn not_done(does: &Does) -> &'static str {
         Does::Stamp(_) => "The stamp was not set",
         Does::Say(_) | Does::SayNothing => "My words were not kept",
         Does::TakeOff => "The stamp was not taken off",
+        Does::AskAgain => "It was not asked again",
     }
 }
 
@@ -389,6 +399,122 @@ pub(crate) fn not_written(why: &NotWritten) -> String {
         }
         NotWritten::Refused(error) => sentence(&error.to_string()),
         NotWritten::NotAnswered { reason } => reason.clone(),
+    }
+}
+
+/// What opens the list of the stamps.
+pub const STAMPS: &str = "Stamps";
+
+/// The line that those that are resolved are under.
+pub const RESOLVED: &str = "Resolved";
+
+/// What asks again for one of them.
+pub const OPEN_AGAIN: &str = "Open again";
+
+/// What sends them, and what stands before who gets them.
+pub const SEND: &str = "Send";
+pub const SEND_TO: &str = "To";
+pub const NOBODY_TO_SEND_TO: &str = "No workspace has this change";
+
+/// How a row of the list stands, when it is not simply there to be sent.
+pub fn stands(stands: &RowStands) -> Option<String> {
+    Some(match stands {
+        RowStands::NotSent => return None,
+        RowStands::HoldsUp => "could not be read".to_owned(),
+        RowStands::OnItsWay => "on its way".to_owned(),
+        RowStands::Sent => "with the agent".to_owned(),
+        RowStands::ResolvedByMe => "by me".to_owned(),
+        RowStands::ResolvedBy(Some(session)) => format!("by {session}"),
+        RowStands::ResolvedBy(None) => "by an agent".to_owned(),
+        RowStands::ResolvedItself => "by itself".to_owned(),
+    })
+}
+
+/// Where the code of `row` is: its number, its file and its lines.
+pub fn place_of_a_row(row: &StampRow) -> String {
+    let lines = |span: Span, side: &str| match span.count {
+        0 | 1 => format!("{side}line {}", span.start),
+        count => format!("{side}lines {} to {}", span.start, span.start + count - 1),
+    };
+    let place = match &row.place {
+        RowPlace::At(place) => match (place.old, place.new) {
+            (Some(old), None) => lines(old, "old "),
+            (_, Some(new)) => lines(new, ""),
+            (None, None) => String::new(),
+        },
+        RowPlace::Outdated => "its text is another one now".to_owned(),
+        RowPlace::Gone => "not there any more".to_owned(),
+        RowPlace::NotKnown => "its file was not read".to_owned(),
+    };
+    format!("{}  {}, {place}", row.number, row.path)
+}
+
+/// What the window says when I want to change words that went.
+pub const WAS_SENT: &str = "This one was sent";
+
+/// Why they do not change.
+pub const SENT_STAYS: &str = "The agent has it as it was. Resolve it with ⌫, and set another one.";
+
+/// What the window says when nothing of `change` was sent, or when that is not known, and why.
+pub(crate) fn cannot_send(
+    change: &ChangeRef,
+    why: &CannotSend,
+) -> (ToastTone, &'static str, String) {
+    const NOTHING: &str = "Nothing was sent";
+    let stays = |reason: &str| format!("{}: {reason}", change.branch);
+    match why {
+        CannotSend::NothingToSend => {
+            let reason = "Every stamp here was sent already, or there is none.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::OnlyKeep => {
+            let reason = "Only Keep is set here, which asks an agent for nothing by itself.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::StillRead => {
+            let reason =
+                "The daemon has not said yet what is on the code. Send it again in a moment.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::NoWorkspace => {
+            let reason = "No workspace has this change, so there is no agent to send it to.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::NotTaken {
+            why: NotWritten::Refused(DraftError::NotPlaced { comment }),
+        } => (
+            ToastTone::Failed,
+            NOTHING,
+            stays(&format!(
+                "the file of number {comment} could not be read. Take that one off with ⌫, or send again later."
+            )),
+        ),
+        CannotSend::NotTaken { why } => (ToastTone::Failed, NOTHING, not_written(why)),
+        CannotSend::Refused { reason } => (ToastTone::Failed, NOTHING, reason.clone()),
+        CannotSend::MayBeSent { reason } => (
+            ToastTone::Warning,
+            "It may have been sent",
+            format!("{reason} ⇧T sends the same again, and the agent gets it once."),
+        ),
+        CannotSend::NotEnded { why } => (
+            ToastTone::Warning,
+            "It is still shown as on its way",
+            format!(
+                "The mail has it, and review was not told. ⇧T does that, and sends nothing twice. {}",
+                not_written(why)
+            ),
+        ),
+    }
+}
+
+/// What the window says when the file of a stamp is not one of the change any more.
+pub(crate) fn no_code_of_it(path: &FilePath) -> Toast {
+    Toast {
+        about: ToastSubject::new("stamps"),
+        tone: ToastTone::Warning,
+        title: "Its code is not here any more".to_owned(),
+        reason: format!("{path} is no file of this change now."),
+        button: None,
     }
 }
 

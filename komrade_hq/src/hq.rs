@@ -13,8 +13,9 @@ use std::time::Duration;
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
-    FileTree, FilesMessage, NotRead, NotWritten, SideView, Subject, UnseenLines, Write, Wrote,
+    Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
+    ChangeView, FileTree, FilesMessage, NotRead, NotWritten, SideView, StampsView, Subject,
+    UnseenLines, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -925,6 +926,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::FieldOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
         }
+        Event::Change(ChangeEvent::ListOpened) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
         Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
     }
 }
@@ -965,6 +969,8 @@ pub struct View<'a> {
     pub terminals: &'a TerminalsView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
+    /// What I wrote on the code of the selected row, next to that code.
+    pub stamps: &'a StampsView,
     /// What heads the change that I am at.
     pub change_head: Option<ChangeHead>,
     /// How the stream of each change of the selected row stands.
@@ -1632,7 +1638,17 @@ impl Hq {
             open: view.main.clone(),
             sessions_at: view.sessions_at.clone(),
         };
-        self.take(Routed::Shell(opened), now, effects)
+        let agents = view.main.as_ref().map(|main| Agents {
+            row: main.row.clone(),
+            workspace: main.address.clone(),
+            sessions: main.sessions.clone(),
+        });
+        let mut events = self.take(Routed::Shell(opened), now, effects);
+        if let Some(agents) = agents {
+            let known = Routed::Change(ChangeInput::Agents(agents));
+            events.extend(self.take(known, now, effects));
+        }
+        events
     }
 
     /// Tells the terminals who has the keys, when that is another than they were last told, and the mail when they left it.
@@ -1672,6 +1688,7 @@ impl Hq {
             terminals: self.terminal.view(),
             change: self.change.view(),
             change_head: self.change.head(),
+            stamps: self.change.stamps(),
             streams: self
                 .shell
                 .looking()
@@ -1925,6 +1942,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
         Command::Questions(command) => repeats(komrade_hq_questions::COMMANDS, command),
+        Command::Change(ChangeCommand::InTheList(command)) => command.repeats(),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),

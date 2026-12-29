@@ -8,6 +8,7 @@ mod code;
 mod diff;
 mod files;
 mod head;
+mod list;
 mod stamps;
 
 use std::cell::{Cell, RefCell};
@@ -25,12 +26,11 @@ use komrade_hq_theme::bits::nothing;
 use komrade_review_api::WrittenText;
 
 use crate::all_files::HEAD_ROWS;
+use crate::list::StampsView;
 use crate::side::{Listing, SideNote, SideView};
 use crate::state::ChangeCommand;
 use crate::tree::TreeRow;
-use crate::view::{
-    ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView, InSight, WordsField,
-};
+use crate::view::{ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView, InSight};
 use crate::words;
 use code::Painted;
 use diff::{Drawing, Mouse, ScrollTo, Sight};
@@ -64,6 +64,7 @@ impl Streams {
 #[derive(Clone, Copy)]
 pub struct Shown<'a> {
     pub view: &'a ChangeView,
+    pub stamps: &'a StampsView,
     /// What heads the change I am at.
     pub head: Option<&'a ChangeHead>,
     pub streams: &'a Streams,
@@ -79,7 +80,7 @@ pub struct ChangePane {
     /// The diff of one file that the code last showed alone.
     reading: Option<Reading>,
     /// The row whose files the tree at the side had last, and which of them.
-    listed: Option<(Option<RowId>, Listing)>,
+    at_the_side: Option<(Option<RowId>, Listing)>,
     /// What it was last scrolled to.
     in_the_tree: Option<InTheTree>,
     /// What every file painted, and how the code stands with where I am.
@@ -95,6 +96,9 @@ pub struct ChangePane {
     filled: Cell<Option<u64>>,
     /// What I did last that the code was scrolled to.
     acted: Option<u64>,
+    /// How far the list of the stamps is scrolled, and the row that it was scrolled to.
+    list: ScrollHandle,
+    listed: Option<usize>,
 }
 
 /// How many lines the field for my own words grows to.
@@ -167,11 +171,13 @@ impl ChangePane {
             field,
             filled: Cell::default(),
             acted: None,
+            list: ScrollHandle::new(),
+            listed: None,
             files: UniformListScrollHandle::new(),
             code: UniformListScrollHandle::new(),
             painted: None,
             reading: None,
-            listed: None,
+            at_the_side: None,
             in_the_tree: None,
             sight: Rc::default(),
             left_over: Rc::default(),
@@ -190,19 +196,20 @@ impl ChangePane {
         &self,
         event: &InputEvent,
         view: &ChangeView,
+        stamps: &StampsView,
         window: &Window,
         cx: &App,
     ) -> Option<ChangeCommand> {
-        let writes = words_field(view)?;
+        let (key, words) = words_field(view, stamps)?;
         // Until it is filled, what is in it is from the field before.
-        if self.filled.get() != Some(writes.key) {
+        if self.filled.get() != Some(key) {
             return None;
         }
         match event {
             InputEvent::Change => {
-                let words = self.field.read(cx).value();
-                let is_new = words.as_ref() != writes.words.as_str();
-                let words = WrittenText::new(words.to_string());
+                let now = self.field.read(cx).value();
+                let is_new = now.as_ref() != words.as_str();
+                let words = WrittenText::new(now.to_string());
                 is_new.then_some(ChangeCommand::WordsTyped { words })
             }
             // Behind another window I am where I was.
@@ -222,20 +229,26 @@ impl ChangePane {
     }
 
     /// Puts the words that were there in the field as it opens. From then on it has what I type.
-    pub fn show_words(&self, view: &ChangeView, window: &mut Window, cx: &mut App) {
-        let Some(writes) = words_field(view) else {
+    pub fn show_words(
+        &self,
+        view: &ChangeView,
+        stamps: &StampsView,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some((key, words)) = words_field(view, stamps) else {
             return;
         };
-        if self.filled.get() == Some(writes.key) {
+        if self.filled.get() == Some(key) {
             return;
         }
-        let words = writes.words.as_str().to_owned();
+        let words = words.as_str().to_owned();
         self.field.update(cx, |field, cx| {
             field.set_value("", window, cx);
             // The caret is after what is inserted, and before what is set.
             field.insert(words, window, cx);
         });
-        self.filled.set(Some(writes.key));
+        self.filled.set(Some(key));
     }
 
     /// The code of one file shows another file from its top, and the code of every file scrolls when the state asks it to
@@ -311,6 +324,7 @@ impl ChangePane {
     ) -> impl IntoElement + use<> {
         let Shown {
             view,
+            stamps,
             head,
             streams,
         } = shown;
@@ -319,7 +333,9 @@ impl ChangePane {
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
         let body = match view {
             ChangeView::Files(changed) => {
-                let drawing = Rc::new(Drawing::of(changed, streams, column, theme, &self.mouse));
+                let width = self.code.0.borrow().base_handle.bounds().size.width;
+                let sizes = (column, width);
+                let drawing = Rc::new(Drawing::of(changed, streams, sizes, theme, &self.mouse));
                 let words = changed.words.clone().map(|words| NextToTheCode {
                     words,
                     field: self.field.clone(),
@@ -360,14 +376,24 @@ impl ChangePane {
                 nothing(line, under, theme).into_any_element()
             }
         };
+        let at = stamps.list.as_ref().and_then(|list| list.at);
+        if self.listed != at {
+            self.listed = at;
+            if let Some(at) = at {
+                self.list.scroll_to_item(at);
+            }
+        }
+        let list = stamps.list.as_ref();
         div()
+            .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(head::head(head, view, theme, run))
+            .child(head::head(head, view, stamps, theme, run))
             .child(body)
+            .children(list.map(|list| list::list(list, &self.field, &self.list, theme, run)))
     }
 
     /// The files at the side, `width` wide. When I am at another file than before, the tree scrolls to it. The tree of
@@ -375,14 +401,15 @@ impl ChangePane {
     pub fn files(
         &mut self,
         side: &SideView,
+        stamps: &StampsView,
         width: f32,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
         let (at, sight) = InTheTree::of(side).unzip();
         let listed = Some((side.row.clone(), side.listing));
-        if self.listed != listed {
-            self.listed = listed;
+        if self.at_the_side != listed {
+            self.at_the_side = listed;
             if sight.is_none() {
                 self.files.scroll_to_item(0, ScrollStrategy::Top);
             }
@@ -393,7 +420,14 @@ impl ChangePane {
                 self.files.scroll_to_item(sight, ScrollStrategy::Nearest);
             }
         }
-        files::files(&self.files, side, width, theme, run)
+        files::files(
+            &self.files,
+            side,
+            &Rc::new(stamps.clone()),
+            width,
+            theme,
+            run,
+        )
     }
 
     /// Paints the diff of one file that `view` shows. It is painted once for as long as the state shows it.
@@ -424,10 +458,14 @@ fn in_sight(handle: &ScrollHandle) -> InSight {
     }
 }
 
-/// The field for my own words, while `view` has one.
-fn words_field(view: &ChangeView) -> Option<&WordsField> {
+/// The key of the field for my own words and what it has, while there is one: next to the code or in the list.
+fn words_field<'a>(view: &'a ChangeView, stamps: &'a StampsView) -> Option<(u64, &'a WrittenText)> {
+    let in_the_list = stamps.list.as_ref().and_then(|list| list.words.as_ref());
+    if let Some(field) = in_the_list {
+        return Some((field.key, &field.words));
+    }
     match view {
-        ChangeView::Files(files) => files.words.as_ref(),
+        ChangeView::Files(files) => files.words.as_ref().map(|it| (it.key, &it.words)),
         ChangeView::NoSelection
         | ChangeView::NoBranch
         | ChangeView::Waiting

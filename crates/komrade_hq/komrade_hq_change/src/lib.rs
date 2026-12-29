@@ -23,7 +23,7 @@
 //! | [`HIGHLIGHTED_UP_TO_LINES`] | How long a diff may be and still get the colours of its syntax. |
 //! | [`Selection`], [`CodePoint`], [`Side`], [`Press`], [`Gesture`] | What I selected of the code: from one row and column to another, on one side, and the text it holds, which [`ChangeEvent::Copied`] carries. [`bytes`] and [`column`] go between the columns of a line and its bytes. |
 //! | [`UnseenLines`], [`DiffStyle`] | The lines of a file that are new since my last look, and how I want a diff laid out. |
-//! | [`StampView`], [`OnLine`], [`on_line`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
+//! | [`StampView`], [`OnLine`], [`on_line`], [`at_the_numbers`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
 //! | [`Write`], [`Wrote`], [`NotWritten`] | What review is asked to do with that, one thing after the other, and what came of it. |
 //! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
@@ -67,8 +67,10 @@ mod every;
 mod files;
 pub mod fixtures;
 mod generated;
+mod list;
 mod options;
 mod selection;
+mod sending;
 mod side;
 mod stamping;
 mod stamps;
@@ -82,15 +84,19 @@ pub mod ui;
 
 pub use all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Jump, Part, Place, StuckHead};
 pub use commands::{COMMANDS, STAMPS};
-pub use drafting::{NotWritten, Write, Wrote};
+pub use drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
+pub use list::{
+    Agents, ListAt, ListCommand, ListRow, ListWords, Picked, RowPlace, RowStands, StampList,
+    StampRow, StampedFile, StampsView,
+};
 pub use options::{ChangeOptions, DiffScope, FileTree};
 pub use selection::{
     CodePoint, DRAGS_FROM, Gesture, Press, Selection, Side, bytes, column, is_a_drag,
 };
 pub use side::{ChangedView, FilesMessage, Listing, SideNote, SideView};
-pub use stamps::{Asks, Covers, NoPlace, OnLine, StampView, Strength, on_line};
+pub use stamps::{Asks, Covers, NoPlace, OnLine, StampView, Strength, at_the_numbers, on_line};
 pub use state::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, Subject,
 };

@@ -39,7 +39,7 @@ const NUMBER_RIGHT: f32 = 2.;
 /// The width of the column that says whether a line is added or removed.
 const SIGN_WIDTH: f32 = 12.;
 
-/// How much of the room of a line what is said of its stamps takes at most.
+/// How much of the room of a line what is said of its stamps takes at most, unless the code leaves more.
 const MOST_SAID: f32 = 0.5;
 
 /// The width of the edge of a line that is new since my last look.
@@ -60,6 +60,8 @@ pub(super) struct Drawing {
     pub(super) theme: Theme,
     pub(super) line: Pixels,
     pub(super) column: Pixels,
+    /// How wide the code was in the last frame, with its numbers. Zero before the first one.
+    pub(super) width: Pixels,
     pub(super) sideways: Pixels,
     pub(super) selection: Option<Selection>,
     /// The changes of a workspace of several repositories, and how the stream of each stands.
@@ -97,11 +99,12 @@ impl Mouse {
 }
 
 impl Drawing {
-    /// What the rows of `files` are drawn with, in `theme`, when a column of the font of the code is `column` wide.
+    /// What the rows of `files` are drawn with, in `theme`, when a column of the font of the code is `column` wide,
+    /// and the code was `width` wide in the last frame.
     pub(super) fn of(
         files: &FilesView,
         streams: &Streams,
-        column: Pixels,
+        (column, width): (Pixels, Pixels),
         theme: &Theme,
         mouse: &Rc<Mouse>,
     ) -> Self {
@@ -109,6 +112,7 @@ impl Drawing {
             theme: theme.clone(),
             line: line_height(files),
             column,
+            width,
             sideways: column * files.sideways as f32,
             selection: files.selection,
             parts: Arc::clone(&files.parts),
@@ -127,6 +131,15 @@ impl Drawing {
 
     fn code_size(&self) -> Pixels {
         self.theme.code_size * (self.line / px(LINE_HEIGHT))
+    }
+
+    /// Whether a line of `characters` on `on` leaves what is said of its stamps as much room as that ever has to share.
+    fn leaves_room(&self, characters: usize, on: Side) -> bool {
+        let width = match on {
+            Side::Unified => self.width,
+            Side::Old | Side::New => self.width / 2.,
+        };
+        self.column * characters as f32 <= width * (1. - MOST_SAID)
     }
 
     /// How wide a column of numbers of `digits` digits is.
@@ -1063,14 +1076,20 @@ fn text(
     // scroll to the end of the code.
     let row = div().flex_1().min_w_0().flex().items_center();
     let row = match is_at_the_start && !said.is_empty() {
-        true => row.child(scrolled(drawing, code).flex_initial()).child(
-            div()
-                .flex_none()
-                .max_w(relative(MOST_SAID))
+        true => {
+            let said = said.into_iter().map(|it| it.flex_initial().min_w_0());
+            let said = div()
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .flex()
-                .children(said),
-        ),
+                .children(said);
+            match drawing.leaves_room(cell.text.chars().count(), on) {
+                true => row.child(code).child(said.flex_initial().min_w_0()),
+                false => row
+                    .child(scrolled(drawing, code).flex_initial())
+                    .child(said.flex_none().max_w(relative(MOST_SAID))),
+            }
+        }
         false => {
             let shown = div().flex().items_center().child(code).children(said);
             row.child(scrolled(drawing, shown))

@@ -1,28 +1,53 @@
 //! What I do with the stamps, on its way to review one after the other.
 //!
 //! A key may follow another before review answered the first: `R` and then `C`. What the second does depends on what the
-//! first left there, so each waits for the answer to the one before it, and is worked out then.
+//! first left there, so each waits for the answer to the one before it, and is worked out then. Sending waits in the same
+//! queue, so it takes the stamp along that I set just before.
 
 use std::collections::VecDeque;
 
 use komrade_hq_shell::{ChangeRef, FilePath};
+use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
-    AddComment, ChangeComment, Changed, DeleteComment, DraftError, Given, NamedThread, Place,
-    ResolveThread, Says, Sits, StampKind, Thread, ThreadNow, Threads, Words, WrittenText,
+    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
+    Place, ReopenThread, ResolveThread, Says, Sending, Sits, StampKind, Stands, Thread, ThreadNow,
+    Threads, Words, WrittenText,
 };
 
+use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
 
-/// What review is asked to do with what I write on the code.
+/// What somebody is asked to do with what I write on the code: review, or the mail that takes it to an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
     Add(AddComment),
     Change(ChangeComment),
     Delete(DeleteComment),
     Resolve(ResolveThread),
+    Reopen(ReopenThread),
+    Take(Take),
+    Mail(Mailing),
+    End(EndSending),
 }
 
-/// What review did.
+/// Take what was not sent of `change`, to send it to `to`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Take {
+    pub change: ChangeRef,
+    /// What tells the request from every other one of this window. No other window may have the same request.
+    pub request: u64,
+    /// None when nobody is there to send more to. Then only what is on its way already goes again.
+    pub to: Option<Address>,
+}
+
+/// Mail what was taken of `change`, as it was taken. Asked twice, it is sent once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mailing {
+    pub change: ChangeRef,
+    pub sending: Sending,
+}
+
+/// What was done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wrote {
     /// The thread, and the one of its place as it was before.
@@ -30,6 +55,39 @@ pub enum Wrote {
     /// The comment went.
     Deleted(Box<Thread>),
     Resolved(Box<Thread>),
+    /// This is on its way.
+    Taken {
+        sending: Box<Sending>,
+        since: Since,
+    },
+    /// What came of the mail.
+    Mailed(Mailed),
+    /// The sending ended, and its threads stand so now.
+    Ended(Vec<Thread>),
+}
+
+/// Since when something is on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// It was taken just now.
+    Now,
+    /// It was taken before, and nobody said how that ended. What I wrote since then is not in it.
+    Before,
+}
+
+/// What came of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mailed {
+    Sent(MessageId),
+    /// It was sent before, and cannot be read any more.
+    Damaged,
+    Refused {
+        reason: String,
+    },
+    /// It may have been sent. The same request finds out.
+    NotKnown {
+        reason: String,
+    },
 }
 
 /// Why nothing was written.
@@ -59,21 +117,34 @@ pub(crate) enum Does {
     /// Say no words any more.
     SayNothing,
     TakeOff,
+    /// Ask again for what is resolved.
+    AskAgain,
 }
 
 /// Something I did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Intent {
-    pub(crate) at: Spot,
-    pub(crate) does: Does,
+pub(crate) enum Intent {
+    /// Something at a place of the code.
+    At { at: Spot, does: Does },
+    /// Something with a thread, wherever it is: one of the list may have lost its place.
+    With {
+        change: ChangeRef,
+        thread: u32,
+        does: Does,
+    },
+    /// Send what was not sent.
+    Send(Box<Sends>),
 }
 
 /// What the state does after a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
-    Ask(Write),
+    Ask(Box<Write>),
     /// What stands there is on its way, so nothing was done.
-    IsOnItsWay(Intent),
+    IsOnItsWay {
+        path: FilePath,
+        does: Does,
+    },
     /// Nothing was done, and review was not asked: it would say this.
     Refused {
         does: Does,
@@ -81,6 +152,11 @@ pub(crate) enum Step {
     },
     /// Nothing is on exactly this place to take off, and something is on a part of it, or on more.
     IsElsewhere,
+    /// Nothing went.
+    CannotSend {
+        change: ChangeRef,
+        why: CannotSend,
+    },
 }
 
 /// What I wrote on the code of a change, as its stream says it.
@@ -115,23 +191,23 @@ impl Heard {
     }
 
     /// Review did `wrote` at what `asked` names.
-    pub(crate) fn answered(&mut self, asked: &Asked, wrote: Wrote) {
-        let at = &asked.intent.at;
+    pub(crate) fn answered(&mut self, asked: &Asked, wrote: &Wrote) {
+        let intent = &asked.intent;
         if self.times != asked.heard {
             let latest = self
                 .with_answers
                 .get_or_insert_with(|| self.threads.clone());
-            lay_in(latest, at, wrote);
+            lay_in(latest, intent, wrote);
             return;
         }
         if let Some(latest) = &mut self.with_answers {
-            lay_in(latest, at, wrote.clone());
+            lay_in(latest, intent, wrote);
         }
-        lay_in(&mut self.threads, at, wrote);
+        lay_in(&mut self.threads, intent, wrote);
     }
 }
 
-/// What review was asked for and has not answered yet.
+/// What was asked for and is not answered yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub(crate) intent: Intent,
@@ -144,11 +220,18 @@ pub(crate) struct Asked {
 pub(crate) struct Drafting {
     asked: Option<Asked>,
     waiting: VecDeque<Intent>,
+    /// How many requests this window made.
+    requests: u64,
 }
 
 impl Drafting {
     pub(crate) fn push(&mut self, intent: Intent) {
         self.waiting.push_back(intent);
+    }
+
+    /// Does `intent` before what waits: it is the rest of what was asked for last.
+    pub(crate) fn resume(&mut self, intent: Intent) {
+        self.waiting.push_front(intent);
     }
 
     /// Goes on with what waits, as far as review is asked nothing. `heard` is what the stream
@@ -161,14 +244,39 @@ impl Drafting {
         while self.asked.is_none()
             && let Some(intent) = self.waiting.pop_front()
         {
-            let (heard, now) = heard(&intent.at.change).unzip();
+            let (heard, now) = heard(intent.change()).unzip();
             if let Some(now) = now.flatten()
                 && let Some(refused) = intent.is_of_another_head(now)
             {
                 steps.push(refused);
                 continue;
             }
-            let step = intent.comes(heard.map_or(&Threads::Loading, Heard::latest));
+            let latest = heard.map_or(&Threads::Loading, Heard::latest);
+            let (intent, step) = match intent {
+                Intent::Send(sends) => {
+                    let change = sends.change().clone();
+                    let cannot = |why| Step::CannotSend { change, why };
+                    match (*sends).comes(latest, &mut self.requests) {
+                        Comes::Asks(sends, write) => (
+                            Intent::Send(Box::new(sends)),
+                            Some(Step::Ask(Box::new(write))),
+                        ),
+                        Comes::GoesOn(sends, why) => {
+                            steps.extend(why.map(cannot));
+                            self.waiting.push_front(Intent::Send(Box::new(sends)));
+                            continue;
+                        }
+                        Comes::Ends(why) => {
+                            steps.extend(why.map(cannot));
+                            continue;
+                        }
+                    }
+                }
+                other => {
+                    let step = other.comes(latest);
+                    (other, step)
+                }
+            };
             if let Some(Step::Ask(_)) = &step {
                 let heard = heard.map_or(0, |it| it.times);
                 self.asked = Some(Asked { intent, heard });
@@ -187,27 +295,61 @@ impl Drafting {
     pub(crate) fn words_at(&self, at: &Spot) -> Option<Option<&WrittenText>> {
         let asked = self.asked.iter().map(|it| &it.intent);
         let mut last_first = self.waiting.iter().rev().chain(asked);
-        last_first.find_map(|intent| match &intent.does {
-            _ if intent.at != *at => None,
-            Does::Say(words) => Some(Some(words)),
-            Does::SayNothing | Does::TakeOff => Some(None),
-            Does::Stamp(_) => None,
+        last_first.find_map(|intent| match intent {
+            Intent::At { at: other, does } if other == at => does.leaves_words(),
+            Intent::At { .. } | Intent::With { .. } | Intent::Send(_) => None,
+        })
+    }
+
+    /// The same for the words of the thread `id` of `change`.
+    pub(crate) fn words_of(&self, change: &ChangeRef, id: u32) -> Option<Option<&WrittenText>> {
+        let asked = self.asked.iter().map(|it| &it.intent);
+        let mut last_first = self.waiting.iter().rev().chain(asked);
+        last_first.find_map(|intent| match intent {
+            Intent::With {
+                change: of,
+                thread,
+                does,
+            } if (of, *thread) == (change, id) => does.leaves_words(),
+            Intent::At { .. } | Intent::With { .. } | Intent::Send(_) => None,
         })
     }
 }
 
+impl Does {
+    /// The words that are there after it, when it is about those.
+    fn leaves_words(&self) -> Option<Option<&WrittenText>> {
+        match self {
+            Self::Say(words) => Some(Some(words)),
+            Self::SayNothing | Self::TakeOff => Some(None),
+            Self::Stamp(_) | Self::AskAgain => None,
+        }
+    }
+}
+
 impl Intent {
+    pub(crate) fn change(&self) -> &ChangeRef {
+        match self {
+            Self::At { at, .. } => &at.change,
+            Self::With { change, .. } => change,
+            Self::Send(sends) => sends.change(),
+        }
+    }
+
     /// Whether it waited until the change had another head. Review looks at the head of what I add alone, so what is to go
     /// from a place could be another stamp by now.
     fn is_of_another_head(&self, now: &str) -> Option<Step> {
-        let goes = match &self.does {
-            Does::SayNothing | Does::TakeOff => true,
-            Does::Stamp(_) | Does::Say(_) => false,
+        let Self::At { at, does } = self else {
+            return None;
         };
-        (goes && self.at.head != now).then(|| Step::Refused {
-            does: self.does.clone(),
+        let goes = match does {
+            Does::SayNothing | Does::TakeOff => true,
+            Does::Stamp(_) | Does::Say(_) | Does::AskAgain => false,
+        };
+        (goes && at.head != now).then(|| Step::Refused {
+            does: does.clone(),
             error: DraftError::AnotherHead {
-                head: self.at.head.clone(),
+                head: at.head.clone(),
                 now: now.to_owned(),
             },
         })
@@ -215,73 +357,135 @@ impl Intent {
 
     /// What comes of it now that its turn is there. Nothing, when what it would do is so already.
     fn comes(&self, threads: &Threads) -> Option<Step> {
-        let Spot {
-            change,
-            head,
-            path,
-            place,
-        } = &self.at;
-        let (repository, branch) = (change.repository.clone(), change.branch.clone());
-        let standing = Standing::at(threads, path, place);
-        // Review keeps what a comment on the same place says besides.
-        let add = |says: Says| {
-            Some(Step::Ask(Write::Add(AddComment {
-                repository: repository.clone(),
-                branch: branch.clone(),
-                head: head.clone(),
-                path: path.to_string(),
-                place: place.clone(),
-                says,
-            })))
-        };
-        let delete = |it: &ThreadNow| {
-            Some(Step::Ask(Write::Delete(DeleteComment {
-                repository: repository.clone(),
-                branch: branch.clone(),
-                comment: it.thread.comment.number,
-            })))
-        };
-        match (&self.does, standing) {
-            (_, Standing::OnItsWay) => Some(Step::IsOnItsWay(self.clone())),
-            (Does::Stamp(kind), Standing::NotSent(it)) if stamp_of(it) == Some(*kind) => None,
-            (Does::Stamp(kind), _) => add(Says {
-                stamp: Some(*kind),
-                words: None,
-            }),
-            (Does::Say(words), _) => add(Says {
-                stamp: None,
-                words: Some(Words {
-                    text: words.clone(),
-                    given: Given::Typed,
-                }),
-            }),
-            (Does::SayNothing, Standing::NotSent(it)) => {
-                match (stamp_of(it), &it.thread.comment.words) {
-                    (_, None) => None,
-                    (None, Some(_)) => delete(it),
-                    (Some(stamp), Some(_)) => Some(Step::Ask(Write::Change(ChangeComment {
-                        repository: repository.clone(),
-                        branch: branch.clone(),
-                        comment: it.thread.comment.number,
-                        says: Says {
-                            stamp: Some(stamp),
-                            words: None,
-                        },
-                    }))),
-                }
+        match self {
+            Self::At { at, does } => comes_at(at, does, threads),
+            Self::With {
+                change,
+                thread,
+                does,
+            } => {
+                let Threads::Ready { threads } = threads else {
+                    return None;
+                };
+                let it = threads.iter().find(|it| it.thread.id == *thread)?;
+                comes_with(change, it, does)
             }
-            (Does::TakeOff, Standing::NotSent(it)) => delete(it),
-            (Does::TakeOff, Standing::Sent(it)) => Some(Step::Ask(Write::Resolve(ResolveThread {
-                repository: repository.clone(),
-                branch: branch.clone(),
-                named: NamedThread::Thread(it.thread.id),
-            }))),
-            (Does::TakeOff, Standing::Nothing) => {
-                stamps::is_partly_on(threads, path, place).then_some(Step::IsElsewhere)
-            }
-            (Does::SayNothing, _) => None,
+            Self::Send(_) => None,
         }
     }
+}
+
+fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
+    let Spot {
+        change,
+        head,
+        path,
+        place,
+    } = at;
+    // Review keeps what a comment on the same place says besides.
+    let add = |says: Says| {
+        ask(Write::Add(AddComment {
+            repository: change.repository.clone(),
+            branch: change.branch.clone(),
+            head: head.clone(),
+            path: path.to_string(),
+            place: place.clone(),
+            says,
+        }))
+    };
+    match (does, Standing::at(threads, path, place)) {
+        (_, Standing::OnItsWay) => Some(Step::IsOnItsWay {
+            path: path.clone(),
+            does: does.clone(),
+        }),
+        (Does::Stamp(kind), Standing::NotSent(it)) if stamp_of(it) == Some(*kind) => None,
+        (Does::Stamp(kind), _) => add(Says {
+            stamp: Some(*kind),
+            words: None,
+        }),
+        (Does::Say(words), _) => add(Says {
+            stamp: None,
+            words: Some(typed(words)),
+        }),
+        (Does::SayNothing | Does::TakeOff, Standing::NotSent(it))
+        | (Does::TakeOff, Standing::Sent(it)) => comes_with(change, it, does),
+        (Does::TakeOff, Standing::Nothing) => {
+            stamps::is_partly_on(threads, path, place).then_some(Step::IsElsewhere)
+        }
+        (Does::SayNothing | Does::AskAgain, _) => None,
+    }
+}
+
+/// What comes of doing `does` with the thread `it` of `change`.
+fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
+    let (repository, branch) = (change.repository.clone(), change.branch.clone());
+    let (id, comment) = (it.thread.id, &it.thread.comment);
+    let number = comment.number;
+    let is_sent = || {
+        Some(Step::Refused {
+            does: does.clone(),
+            error: DraftError::WasSent { comment: number },
+        })
+    };
+    let says = |stamp, words| {
+        ask(Write::Change(ChangeComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            comment: number,
+            says: Says { stamp, words },
+        }))
+    };
+    let kind = comment.stamp.as_ref().map(|stamp| stamp.kind);
+    match (does, &it.thread.stands) {
+        (Does::TakeOff, Stands::Resolved { .. }) => None,
+        (Does::AskAgain, Stands::Resolved { .. }) => ask(Write::Reopen(ReopenThread {
+            repository,
+            branch,
+            thread: id,
+        })),
+        (Does::AskAgain, Stands::NotSent | Stands::OnItsWay | Stands::Sent { .. }) => None,
+        (_, Stands::OnItsWay) => Some(Step::IsOnItsWay {
+            path: path_of(it),
+            does: does.clone(),
+        }),
+        (Does::TakeOff, Stands::Sent { .. }) => ask(Write::Resolve(ResolveThread {
+            repository,
+            branch,
+            named: NamedThread::Thread(id),
+        })),
+        (Does::Stamp(_) | Does::Say(_), Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
+        (Does::SayNothing, Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
+        (Does::Stamp(wanted), Stands::NotSent) if stamp_of(it) == Some(*wanted) => None,
+        (Does::Stamp(wanted), Stands::NotSent) => says(Some(*wanted), comment.words.clone()),
+        (Does::Say(words), Stands::NotSent) => says(kind, Some(typed(words))),
+        (Does::SayNothing, Stands::NotSent) if comment.words.is_none() => None,
+        (Does::SayNothing, Stands::NotSent) if kind.is_some() => says(kind, None),
+        (Does::TakeOff | Does::SayNothing, Stands::NotSent) => ask(Write::Delete(DeleteComment {
+            repository,
+            branch,
+            comment: number,
+        })),
+    }
+}
+
+fn ask(write: Write) -> Option<Step> {
+    Some(Step::Ask(Box::new(write)))
+}
+
+fn typed(words: &WrittenText) -> Words {
+    Words {
+        text: words.clone(),
+        given: Given::Typed,
+    }
+}
+
+/// The path of the file that `it` is in now, or was in last.
+pub(crate) fn path_of(it: &ThreadNow) -> FilePath {
+    let path = match &it.sits {
+        Sits::At { path, .. } | Sits::Outdated { path } | Sits::Gone { path } => path,
+        Sits::NotKnown => &it.thread.written.path,
+    };
+    FilePath::new(path.clone())
 }
 
 /// The stamp of `it`. The one on lines that the change took out is set by the same key as Delete.
@@ -293,33 +497,54 @@ fn stamp_of(it: &ThreadNow) -> Option<StampKind> {
     })
 }
 
-/// Puts what review did at `at` into `threads`.
-fn lay_in(threads: &mut Threads, at: &Spot, wrote: Wrote) {
+/// Puts what was done for `intent` into `threads`.
+fn lay_in(threads: &mut Threads, intent: &Intent, wrote: &Wrote) {
     let Threads::Ready { threads } = threads else {
         return;
     };
+    let mut stands_as = |now: &Thread| {
+        if let Some(it) = threads.iter_mut().find(|it| it.thread.id == now.id) {
+            it.thread = now.clone();
+        }
+    };
     match wrote {
         Wrote::Changed(changed) => {
-            let Changed { thread, before } = *changed;
+            let Changed { thread, before } = &**changed;
+            // One that asks again is where the one was that it is about.
+            let sits = match intent {
+                Intent::At { at, .. } => Some(Sits::At {
+                    path: at.path.to_string(),
+                    place: at.place.clone(),
+                }),
+                Intent::With { thread: about, .. } => {
+                    let it = threads.iter().find(|it| it.thread.id == *about);
+                    it.map(|it| it.sits.clone())
+                }
+                Intent::Send(_) => None,
+            };
             if let Some(before) = before {
                 threads.retain(|it| it.thread.id != before.id || it.thread.id == thread.id);
             }
             match threads.iter_mut().find(|it| it.thread.id == thread.id) {
-                Some(it) => it.thread = thread,
-                None => threads.push(ThreadNow {
-                    thread,
-                    sits: Sits::At {
-                        path: at.path.to_string(),
-                        place: at.place.clone(),
-                    },
-                }),
+                Some(it) => it.thread = thread.clone(),
+                None => threads.extend(sits.map(|sits| ThreadNow {
+                    thread: thread.clone(),
+                    sits,
+                })),
             }
         }
         Wrote::Deleted(gone) => threads.retain(|it| it.thread.id != gone.id),
-        Wrote::Resolved(resolved) => {
-            if let Some(it) = threads.iter_mut().find(|it| it.thread.id == resolved.id) {
-                it.thread = *resolved;
+        Wrote::Resolved(resolved) => stands_as(resolved),
+        Wrote::Ended(ended) => ended.iter().for_each(stands_as),
+        Wrote::Taken { sending, .. } => {
+            let goes = |it: &&mut ThreadNow| {
+                it.thread.stands == Stands::NotSent
+                    && sending.comments.contains(&it.thread.comment.number)
+            };
+            for it in threads.iter_mut().filter(goes) {
+                it.thread.stands = Stands::OnItsWay;
             }
         }
+        Wrote::Mailed(_) => {}
     }
 }

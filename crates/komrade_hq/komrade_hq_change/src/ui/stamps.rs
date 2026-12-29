@@ -16,7 +16,8 @@ use super::Run;
 use super::code::PaintedCell;
 use super::diff::Drawing;
 use crate::selection::{self, Side};
-use crate::stamps::{Asks, Covers, OnLine, StampView, Strength, on_line};
+pub(super) use crate::stamps::asks;
+use crate::stamps::{Asks, Covers, OnLine, StampView, Strength, at_the_numbers, on_line};
 use crate::state::ChangeCommand;
 use crate::view::WordsField;
 use crate::words;
@@ -122,7 +123,7 @@ pub(super) fn under_the_parts(
 
 /// The bar at the numbers of a line that is whole in one of `stamps`.
 pub(super) fn bar(stamps: &[OnLine<'_>], theme: &Theme) -> Option<Div> {
-    let on_the_line = stamps.iter().find(|it| it.covers == Covers::TheLine)?;
+    let on_the_line = at_the_numbers(stamps)?;
     let bar = div()
         .absolute()
         .left(px(BAR_LEFT))
@@ -134,8 +135,7 @@ pub(super) fn bar(stamps: &[OnLine<'_>], theme: &Theme) -> Option<Div> {
 
 /// The letter in a square of the stamp of `stamps` whose first line this is, where a number would be. A click chooses it.
 pub(super) fn letter(stamps: &[OnLine<'_>], drawing: &Drawing, run: &Run) -> Option<AnyElement> {
-    let mut stamps = stamps.iter();
-    let it = stamps.find(|it| it.is_first && it.covers == Covers::TheLine)?;
+    let it = at_the_numbers(stamps.iter().filter(|it| it.is_first))?;
     let (letter, _) = words::stamp(it.stamp);
     let size = drawing.line * 0.8;
     let square = div()
@@ -155,12 +155,7 @@ pub(super) fn letter(stamps: &[OnLine<'_>], drawing: &Drawing, run: &Run) -> Opt
 
 /// What stands at the end of a line that is the first one of `stamps`: the word of each, the part of `text` it is on and my
 /// words. A click on it chooses the stamp.
-pub(super) fn said(
-    stamps: &[OnLine<'_>],
-    text: &str,
-    drawing: &Drawing,
-    run: &Run,
-) -> Vec<AnyElement> {
+pub(super) fn said(stamps: &[OnLine<'_>], text: &str, drawing: &Drawing, run: &Run) -> Vec<Div> {
     let theme = &drawing.theme;
     let first = stamps.iter().filter(|it| it.is_first);
     let said = first.map(|it| {
@@ -186,21 +181,28 @@ pub(super) fn said(
             .font_family(theme.sans.clone())
             .text_size(theme.small_size)
             .children((!word.is_empty()).then(|| {
-                let named = div().text_color(colour(it.stamp, theme));
+                let named = div().flex_none().text_color(colour(it.stamp, theme));
                 named.child(word)
             }))
             .children(part.map(|part| {
-                let part = div().font_family(theme.mono.clone()).child(part);
+                let part = div()
+                    .flex_none()
+                    .font_family(theme.mono.clone())
+                    .child(part);
                 part.text_color(theme.muted.opacity(quiet))
             }))
-            .children(mine.map(|mine| div().text_color(theme.text.opacity(quiet)).child(mine)));
-        chooses(said, "word", it.stamp, run).into_any_element()
+            .children(mine.map(|mine| {
+                // Where there is no room for all of them, they are cut.
+                let mine = div().min_w_0().truncate().child(mine);
+                mine.text_color(theme.text.opacity(quiet))
+            }));
+        chooses(said, "word", it.stamp, run)
     });
     said.collect()
 }
 
 /// `text` in one line, with its first `longest` characters.
-fn cut(text: &str, longest: usize) -> SharedString {
+pub(super) fn cut(text: &str, longest: usize) -> SharedString {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(longest) {
         Some((end, _)) => format!("{}…", &line[..end]).into(),
