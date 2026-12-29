@@ -5,7 +5,7 @@ use chrono::{DateTime, FixedOffset};
 use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
 
-use crate::question::{Asked, Asker, How, Question, Reference, Standing, Undoing};
+use crate::question::{Asked, Asker, Ended, How, Part, Question, Reference, Standing, Undoing};
 use crate::state::{NotKnown, RowView, address_of};
 
 pub const SILENCE: &str = "Radio silence";
@@ -17,6 +17,9 @@ pub fn place(at: usize, of: usize) -> String {
 }
 
 pub const GO_BACK: &str = "Go back";
+pub const NOT_READ_YET: &str = "The daemon did not say yet what you decided.";
+pub const NOT_READ: &str = "What you decided could not be read.";
+pub const OLDER: &str = "Show older ones";
 pub const NOTHING_DECIDED: &str = "Nothing is decided yet.";
 pub const NOT_KEPT: &str = "Nobody keeps what you decide yet.";
 pub const NOT_KEPT_WHY: &str = "The daemon does not write it down.";
@@ -27,6 +30,20 @@ pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
 pub const NOT_TAKEN: &str =
     "You answered, and its agent did not take it. It can be answered in its terminal alone now.";
 pub const LEFT: &str = "It waits no more.";
+/// Under the answers of a question that `⏎` never answers, how it goes.
+pub fn by_its_number(question: &Question, part: &Part) -> Option<&'static str> {
+    if part.choices.is_empty() {
+        return None;
+    }
+    match question.facts.undoing? {
+        Undoing::Final => Some("Cannot be undone: press its number"),
+        Undoing::Unknown => Some("Not known whether it can be undone: press its number"),
+        Undoing::CanBeUndone => None,
+    }
+}
+
+/// Next to words that I typed and left.
+pub const DRAFT: &str = "Draft, not sent. M goes on with it.";
 /// Under the field that I type in still.
 pub const NOTHING_IS_SENT: &str =
     "Nothing that you type here is sent any more. esc leaves the field.";
@@ -102,12 +119,49 @@ pub fn went_on(with: Option<&QuestionText>) -> String {
     }
 }
 
+/// What is not known of a question that is over, or that nobody answered it.
+pub fn without_an_answer(ended: &Ended) -> Option<String> {
+    let says = match (&ended.how, &ended.sent) {
+        (How::AnsweredHere { .. } | How::AnsweredInItsTerminal { given: Some(_) }, _) => {
+            return None;
+        }
+        (How::AnsweredInItsTerminal { given: None }, _) => NOT_KNOWN_WITH_WHAT,
+        (How::WentOn { with }, None) => return Some(went_on(with.as_ref())),
+        (How::WentOn { .. }, Some(_)) => "You answered, and its agent went on without it.",
+        (How::NotKnown | How::AskerGone, Some(_)) => {
+            "You answered, and whether its agent took that is not known."
+        }
+        (How::NotKnown, None) => {
+            "Its agent went on, and whether you answered in its terminal is not known."
+        }
+        (How::AskerGone, None) => "Not answered, its agent runs no more.",
+        (How::Unknown, _) => "It is over, in a way that this app does not know.",
+    };
+    Some(says.to_owned())
+}
+
+/// That what is asked and answered now is lost when the daemon stops.
+pub fn is_not_kept(reason: &str) -> String {
+    format!("What you decide now is not kept: {}", on_one_line(reason))
+}
+
+/// How many the daemon has and cannot read.
+pub fn unreadable(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 question cannot be read by this komrade.".to_owned()),
+        many => Some(format!("{many} questions cannot be read by this komrade.")),
+    }
+}
+
 /// How it ended, as the name of the moment at which it did.
 pub fn ended_by(how: &How) -> &'static str {
     match how {
         How::AnsweredHere { .. } => "Answered",
         How::AnsweredInItsTerminal { .. } => "Answered in its terminal",
-        How::WentOn { .. } => "It went on",
+        How::WentOn { .. } | How::NotKnown => "It went on",
+        How::AskerGone => "Its agent was gone",
+        How::Unknown => "Over",
     }
 }
 

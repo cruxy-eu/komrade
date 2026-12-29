@@ -823,7 +823,12 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   What I chose is marked, what I wrote is in a box, and the rest is faint.
   One that its agent did not wait for says that it went on, and with what.
   One that I answered in its terminal can say that nobody knows with what.
-- **While nobody keeps what I decide, `Decided` says so.**
+- **`Decided` is read from the [decision log](questions.md#the-decision-log), in parts.**
+  The last one leads to those before it, by a key and by "Show older ones", and what ends while I look is read again.
+  The daemon tells that something ended before it is in the log, so what it tells stands there too, each question once.
+  Of one that ended without my answer it says what is known of that, and what I had answered.
+- **What is wrong is said over the list**: that what I decide now is not kept, that the log could not be read, and how many questions cannot be.
+  A daemon that keeps none says so in the place of the question.
 - **A question shows all that its agent said**: what each answer leads to, what is recommended and why, what waits for it, what happens when I say nothing, and whether it can be undone.
   What nobody said has no line.
 - **What it is about stands next to who asks**: its pull request and its ticket, each when it is known.
@@ -887,9 +892,9 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 
 | Key | Does |
 |---|---|
-| `⏎` | Takes what is recommended. With words in the field it sends those, and where I can choose several it says that this is all |
+| `⏎` | Takes what is recommended, and where I can choose several it says that this is all. In the field it sends my words |
 | `1` … `8` | Takes that answer. Where I can choose several, the same key again leaves it out |
-| `0` | "None of these", with my words when I have them |
+| `0` | "None of these" |
 | `D` | "You decide" |
 | `P` | "Explain it, and ask me again", or "What do you recommend?" where nothing is recommended |
 | `M` | My own words, which `⏎` sends |
@@ -902,8 +907,13 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `esc` | Leaves the field. Without one, goes back |
 
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
+- **A blue frame is around the answer that `⏎` takes**, and around none where `⏎` takes none: on what nothing takes back, on what is answered in its terminal, and while there is a draft.
+  "Recommended" stands there all the same.
+  Under the answers of what nothing takes back it says "Cannot be undone: press its number".
 - **"1, but …" takes the first answer with the words after the comma**, and `1` alone in the field takes it too.
   Any other number is a part of what I say, as in "2:30" and "1,000 is enough".
+- **Words that I left with `esc` are a draft**: they stay in the field, which says so, and go out only by `⏎` in the field.
+  `⏎` outside of it does nothing then, and any other key answers without them.
 - **`D`, `P` and `0` are answers in words**, because its agent waits for one: it asks again when I ask it to explain.
 - **After an answer comes the next open question**, and after the last one the first that is still open.
   In the list the one that I answered stays in its row.
@@ -948,6 +958,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   A [toast](#toasts) says which one that is, when it is known.
 - **A question is over only when the daemon says so.**
   One that is missing from its list, as after it started again, keeps my answer until it is there again.
+  The daemon tells for ten minutes what ended, so of one that is missing HQ also asks the [decision log](questions.md#the-decision-log).
+  When that has it, my answer was never sent, and a [toast](#toasts) says so with what I said.
 
 ### Taking an answer back
 
@@ -962,7 +974,7 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
-  I am at its question again then, with what I wrote.
+  I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
   Once the last one left it takes back nothing older, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
 - **After that it can be changed, and not taken back.**

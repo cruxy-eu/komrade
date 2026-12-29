@@ -12,6 +12,7 @@
 //! | [`Shown`], [`QuestionsCommand`], [`COMMANDS`] | Where the screen is, what I do there, and its names and keys. |
 //! | [`OpenQuestion`], [`DecidedQuestion`] | A question with how it stands, or with how it ended. |
 //! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
+//! | [`LogSaid`] | What came of reading the decision log. |
 //! | [`Motion`] | How the question in the Briefing moves. |
 //! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |
 //! | [`Writing`], [`Began`] | What I have for a question and did not answer yet. |
@@ -23,6 +24,7 @@
 mod answers;
 mod commands;
 pub mod fixtures;
+mod log;
 mod motion;
 mod open;
 mod question;
@@ -38,6 +40,7 @@ pub use answers::{AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, MyAnsw
 pub use commands::COMMANDS;
 pub use komrade_kernel::QuestionId;
 pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};
+pub use log::LogSaid;
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,

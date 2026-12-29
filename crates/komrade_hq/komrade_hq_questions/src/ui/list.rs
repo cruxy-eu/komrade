@@ -41,6 +41,7 @@ pub(super) fn list(
             let is_at = view.selected.as_ref() == Some(&it.question.id);
             row::row(it, is_at, view, around, theme, run).into_any_element()
         }
+        Child::Older => older(theme, run).into_any_element(),
         Child::Later(count) => later(count, view.is_at_later, theme, run).into_any_element(),
     });
     let children: Vec<AnyElement> = children.collect();
@@ -64,6 +65,7 @@ pub(super) fn list(
                 .child("Hotline"),
         )
         .child(filters(view, theme, run))
+        .children(faults(view).into_iter().map(|says| fault(says, theme)))
         .child(
             div()
                 .id("questions")
@@ -123,6 +125,8 @@ enum Child<'a> {
     /// What was decided on a day is under it.
     Day(String),
     Row(&'a RowView),
+    /// More is kept than is here.
+    Older,
     /// So many are for later.
     Later(usize),
 }
@@ -140,6 +144,9 @@ fn children(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Chil
         }
         children.push(Child::Row(it));
     }
+    if view.has_older && view.filter == Filter::Decided {
+        children.push(Child::Older);
+    }
     if view.for_later > 0 {
         children.push(Child::Later(view.for_later));
     }
@@ -156,7 +163,7 @@ pub(super) fn place_of_the_selected(
     let at = children.iter().position(|it| match it {
         Child::Row(row) => view.selected.as_ref() == Some(&row.question.id),
         Child::Later(_) => view.is_at_later,
-        Child::Day(_) => false,
+        Child::Day(_) | Child::Older => false,
     })?;
     let is_the_first = !children[..at].iter().any(|it| matches!(it, Child::Row(_)));
     Some(if is_the_first { 0 } else { at })
@@ -183,6 +190,46 @@ fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
             run(QuestionsCommand::BringBackTheLater, window, cx);
         }))
         .child(words::for_later(count))
+}
+
+/// What I should know of the list that no row of it says.
+fn faults(view: &QuestionsView) -> Vec<String> {
+    let not_kept = view.not_kept.as_deref().map(words::is_not_kept);
+    // Without a row the place of the question says it.
+    let not_read = view.not_read.clone().filter(|_| !view.rows.is_empty());
+    let not_read = not_read.map(|reason| format!("{} {reason}", words::NOT_READ));
+    let unreadable = words::unreadable(view.unreadable);
+    not_kept
+        .into_iter()
+        .chain(not_read)
+        .chain(unreadable)
+        .collect()
+}
+
+fn fault(says: String, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .px(px(18.))
+        .pt(px(8.))
+        .text_size(px(12.))
+        .text_color(theme.orange)
+        .child(says)
+}
+
+fn older(theme: &Theme, run: &Run) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    let bright = theme.text;
+    div()
+        .id("older")
+        .flex_none()
+        .px(px(10.))
+        .py(px(10.))
+        .text_size(px(12.))
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(bright))
+        .on_click(move |_, window, cx| run(QuestionsCommand::ShowOlder, window, cx))
+        .child(words::OLDER)
 }
 
 fn heading(says: String, theme: &Theme) -> Div {

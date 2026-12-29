@@ -145,6 +145,8 @@ pub struct DecidedQuestion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub how: How,
+    /// What I answered from here, whatever its agent went on with.
+    pub sent: Option<Sent>,
     pub at: Timestamp,
 }
 
@@ -161,6 +163,12 @@ pub enum How {
     WentOn {
         with: Option<QuestionText>,
     },
+    /// Its agent went on, and I may have answered in its terminal.
+    NotKnown,
+    /// Its agent runs no more.
+    AskerGone,
+    /// In a way that this app does not know.
+    Unknown,
 }
 
 impl Question {

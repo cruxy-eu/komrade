@@ -18,8 +18,8 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_questions::{
-    AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, NotKnown, QuestionText, QuestionsCommand,
-    QuestionsInput,
+    AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, LogSaid, NotKnown, QuestionText,
+    QuestionsCommand, QuestionsInput,
 };
 use komrade_hq_replies::{
     Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
@@ -2572,6 +2572,17 @@ fn an_older_daemon_serves_no_questions_and_nobody_keeps_what_was_decided() {
     assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
     hq.handle(Input::QuestionsRefused(Refusal::NotServed), morning());
     assert_eq!(not_known(&hq), Some(NotKnown::NotServed));
+    let made_up = &mut fixtures::MadeUp::default();
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    let read = api::ReadLog::default();
+    let Pressed::Runs(command) = hq.key("a", noon()) else {
+        panic!("it shows what is decided")
+    };
+    let effects = hq.handle(Input::Command(command), noon());
+    assert!(effects.contains(&Effect::ReadLog(read.clone())));
+    let said = LogSaid::NotServed;
+    let read = QuestionsInput::LogRead { read, said };
+    hq.handle(Input::Questions(read), noon());
     assert_eq!(hq.view().questions.kept, Kept::NotYet);
 }
 

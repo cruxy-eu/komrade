@@ -22,7 +22,7 @@ use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_questions::{AnswerOutcome, QuestionsInput};
+use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
@@ -30,7 +30,7 @@ use komrade_hq_shell::{
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
-use komrade_questions_api::QuestionsOperation;
+use komrade_questions_api::{LogPage, QuestionsOperation, ReadLog};
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, OpenQuestion, OpenQuestions, PartGiven,
     Question, Questions, QuestionsChange,
@@ -1731,8 +1731,12 @@ impl FeatureServer for AgentsAsk {
     type Feature = Questions;
 
     async fn carry_out(&self, _: Actor, operation: QuestionsOperation) -> Reply {
-        let QuestionsOperation::Answer(answer) = operation else {
-            panic!("the app asks nothing else of the questions: {operation:?}");
+        let answer = match operation {
+            QuestionsOperation::Answer(answer) => answer,
+            QuestionsOperation::ReadLog(_) => {
+                return Reply::of::<ReadLog>(Ok(LogPage::default()));
+            }
+            operation => panic!("the app asks nothing else of the questions: {operation:?}"),
         };
         let given = answer.given.clone();
         let id = answer.id.clone();
@@ -1807,6 +1811,24 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
             id: question,
             given
         })
+    );
+
+    app.effects.run(Effect::ReadLog(ReadLog::default()));
+    let came = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if let Input::Questions(came) = arrived.input {
+                return came;
+            }
+        }
+    };
+    let came = tokio::time::timeout(PATIENCE, came).await;
+    assert_eq!(
+        came.expect("something came of it"),
+        QuestionsInput::LogRead {
+            read: ReadLog::default(),
+            said: LogSaid::Page(LogPage::default()),
+        }
     );
     server.stop().await;
 }

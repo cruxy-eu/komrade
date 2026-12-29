@@ -13,7 +13,7 @@ use super::{Around, DIMMED, Run};
 use crate::question::{
     Advice, AnsweredWhere, Asked, Choice, How, Kind, Part, Pick, Reference, Undoing,
 };
-use crate::state::{QuestionsCommand, RowIs, RowView};
+use crate::state::{Field, QuestionsCommand, RowIs, RowView};
 use crate::words;
 use crate::writing::{Began, Saying, Writing, says};
 
@@ -29,6 +29,15 @@ const MARGIN: f32 = 24.;
 pub(super) struct Answering<'a> {
     pub writing: &'a Writing,
     pub field: &'a Entity<TextareaState>,
+    /// Whether I am typing in it.
+    pub keys: Field,
+}
+
+/// What I have for the part that I am at, and the answer that `⏎` takes for it.
+#[derive(Clone, Copy)]
+struct Here<'a> {
+    began: &'a Began,
+    by_enter: Option<usize>,
 }
 
 /// The question of `row`, in the middle of so much `width`. Where the facts have no room next to it they are under it.
@@ -124,8 +133,10 @@ fn given_of(row: &RowView) -> Option<&[PartGiven]> {
         RowIs::Decided(ended) => match &ended.how {
             How::AnsweredHere { given } => Some(given),
             How::AnsweredInItsTerminal { given } => given.as_deref(),
-            // None of its answers is mine.
-            How::WentOn { .. } => Some(&[]),
+            // None of its answers is mine, or one that its agent may not have.
+            How::WentOn { .. } | How::NotKnown | How::AskerGone | How::Unknown => {
+                Some(ended.sent.as_ref().map_or(&[], |it| it.given.as_slice()))
+            }
         },
     }
 }
@@ -244,7 +255,7 @@ fn to_answer(
         return div();
     };
     let began = answering.and_then(|it| it.writing.here());
-    let is_taken = began.is_some_and(|it| !it.answers.is_empty());
+    let is_taken = began.is_some_and(|it| !it.taken().is_empty());
     let several = parts.len() > 1;
     let steps = several.then(|| steps(parts, at, answering.map(|it| it.writing), theme, run));
     let that_is_all = (part.pick == Pick::Several).then(|| {
@@ -261,6 +272,28 @@ fn to_answer(
     let you_decide = (!several && !is_final).then(|| say("you-decide", Saying::YouDecide));
     let explain = (!several).then(|| say("explain", Saying::Explain));
     let none = (!several).then(|| say("none-of-these", Saying::NoneOfThese));
+    let is_left = answering.is_some_and(|it| it.keys == Field::HasNot);
+    let is_a_draft = is_left && row.takes_an_answer() && began.is_some_and(Began::has_a_draft);
+    let draft = is_a_draft.then(|| {
+        div()
+            .flex_none()
+            .text_size(theme.small_size)
+            .text_color(theme.orange)
+            .child(words::DRAFT)
+    });
+    let by_enter = answering.filter(|_| row.takes_an_answer());
+    let by_enter = by_enter.and_then(|it| it.writing.enter_takes(&row.question));
+    let here = began.map(|began| Here { began, by_enter });
+    let by_its_number = row
+        .takes_an_answer()
+        .then(|| words::by_its_number(&row.question, part));
+    let by_its_number = by_its_number.flatten().map(|says| {
+        div()
+            .mt(px(8.))
+            .text_size(theme.small_size)
+            .text_color(theme.muted)
+            .child(says)
+    });
     let later = button("later", QuestionsCommand::Later, theme, run).child("Later");
     let field = match answering {
         Some(it) => div()
@@ -273,7 +306,8 @@ fn to_answer(
         .flex()
         .flex_col()
         .children(steps.map(|it| it.mb(px(12.))))
-        .child(part_of(part, false, None, began, theme, run))
+        .child(part_of(part, false, None, here, theme, run))
+        .children(by_its_number)
         .children(row.takes_an_answer().then(|| {
             div()
                 .mt(px(12.))
@@ -296,7 +330,9 @@ fn to_answer(
                 .py(px(4.))
                 .rounded(px(9.))
                 .bg(theme.raised)
-                .child(field),
+                .gap(px(12.))
+                .child(field)
+                .children(draft),
         )
 }
 
@@ -368,12 +404,12 @@ pub(super) fn button(
         .on_click(once(move |window, cx| run(command.clone(), window, cx)))
 }
 
-/// One part of a question. `began` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
+/// One part of a question. `here` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
 fn part_of(
     part: &Part,
     is_one_of_several: bool,
     given: Option<Option<&PartGiven>>,
-    began: Option<&Began>,
+    here: Option<Here>,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -393,7 +429,7 @@ fn part_of(
     let words = given.flatten().and_then(|it| it.words.as_ref());
     let choices = part.choices.iter().zip(1..);
     let choices: Vec<_> = choices
-        .map(|(choice, number)| choice_of(part, choice, number, given, began, theme, run))
+        .map(|(choice, number)| choice_of(part, choice, number, given, here, theme, run))
         .collect();
     div()
         .flex()
@@ -419,7 +455,7 @@ fn choice_of(
     choice: &Choice,
     number: usize,
     given: Option<Option<&PartGiven>>,
-    began: Option<&Began>,
+    here: Option<Here>,
     theme: &Theme,
     run: &Run,
 ) -> Stateful<Div> {
@@ -427,11 +463,11 @@ fn choice_of(
     let is_mine = given
         .flatten()
         .is_some_and(|it| it.answers.contains(&number));
-    let is_taken = began.is_some_and(|it| it.answers.contains(&number));
+    let is_taken = here.is_some_and(|it| it.began.taken().contains(&number));
     let run = Rc::clone(run);
     let bright = theme.accent;
-    // Once it is answered, what I took is what counts.
-    let is_marked = recommended.is_some() && given.is_none();
+    // The frame says that `⏎` takes it.
+    let is_marked = here.is_some_and(|it| it.by_enter == Some(number));
     let label = match (is_mine, recommended.is_some()) {
         (true, _) => Some(("your answer", theme.green)),
         (false, true) => Some(("recommended", theme.accent_text)),
@@ -444,7 +480,7 @@ fn choice_of(
     });
     div()
         .id(SharedString::from(format!("choice:{number}")))
-        .when(began.is_some(), |it| {
+        .when(here.is_some(), |it| {
             it.cursor_pointer()
                 .hover(move |style| style.border_color(bright))
                 .on_click(once(move |window, cx| {
@@ -547,13 +583,11 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         ),
         RowIs::Open { .. } => None,
         RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
-        RowIs::Decided(ended) => match &ended.how {
-            How::WentOn { with } => Some(quiet(words::went_on(with.as_ref())).italic()),
-            How::AnsweredInItsTerminal { given: None } => {
-                Some(quiet(words::NOT_KNOWN_WITH_WHAT.to_owned()))
-            }
-            How::AnsweredHere { .. } | How::AnsweredInItsTerminal { given: Some(_) } => None,
-        },
+        RowIs::Decided(ended) => {
+            let is_in_its_terminal = matches!(ended.how, How::AnsweredInItsTerminal { .. });
+            words::without_an_answer(ended)
+                .map(|says| quiet(says).when(!is_in_its_terminal, |it| it.italic()))
+        }
     }
 }
 

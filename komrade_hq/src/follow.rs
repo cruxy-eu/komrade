@@ -26,12 +26,12 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_questions::{AnswerOutcome, QuestionsInput};
+use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
-use komrade_questions_client::{Answer, QuestionsClient};
+use komrade_questions_client::{Answer, LogPage, QuestionsClient, ReadLogError};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
     Timestamp, Unread,
@@ -442,6 +442,15 @@ async fn serve(
                         Err(unsent) => answer_unsent(&unsent),
                     };
                     let came = QuestionsInput::Came { question, outcome };
+                    // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
+                });
+            }
+            Effect::ReadLog(read) => {
+                let (questions, arrived) = (questions.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let said = log_said(questions.read_log(read.clone()).await);
+                    let came = QuestionsInput::LogRead { read, said };
                     // A window that is gone needs no input.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
@@ -1258,6 +1267,22 @@ fn answer_unsent(unsent: &SendError) -> AnswerOutcome {
     match reached(unsent) {
         Reached::Nobody => AnswerOutcome::NotAsked { reason },
         Reached::NotKnown => AnswerOutcome::NotKnown { reason },
+    }
+}
+
+fn log_said(answer: Result<Result<LogPage, ReadLogError>, SendError>) -> LogSaid {
+    match answer {
+        Ok(Ok(page)) => LogSaid::Page(page),
+        Ok(Err(ReadLogError::NotInIt { .. })) => LogSaid::NotInIt,
+        Ok(Err(
+            error @ (ReadLogError::NotYours | ReadLogError::NotRead { .. } | ReadLogError::Unknown),
+        )) => LogSaid::NotRead {
+            reason: error.to_string(),
+        },
+        Err(SendError::NotServed { .. }) => LogSaid::NotServed,
+        Err(unsent) => LogSaid::NotRead {
+            reason: unsent.to_string(),
+        },
     }
 }
 

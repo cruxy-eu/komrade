@@ -145,6 +145,7 @@ impl QuestionsPane {
         Some(question::Answering {
             writing,
             field: &self.field,
+            keys: view.field,
         })
     }
 
@@ -288,9 +289,11 @@ fn way_back(around: &Around, theme: &Theme, leave: Leave) -> Stateful<Div> {
 fn no_question(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
     match view.filter {
         Filter::Decided => {
-            let (says, under) = match view.kept {
-                Kept::Kept => (words::NOTHING_DECIDED, ""),
-                Kept::NotYet => (words::NOT_KEPT, words::NOT_KEPT_WHY),
+            let (says, under) = match (&view.not_read, view.kept) {
+                (Some(reason), _) => (words::NOT_READ, reason.as_str()),
+                (None, Kept::NotSaidYet) => (words::NOT_READ_YET, ""),
+                (None, Kept::Kept) => (words::NOTHING_DECIDED, ""),
+                (None, Kept::NotYet) => (words::NOT_KEPT, words::NOT_KEPT_WHY),
             };
             nothing(says, under, theme)
         }
