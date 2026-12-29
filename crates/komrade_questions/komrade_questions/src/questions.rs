@@ -447,10 +447,10 @@ enum Mail {
     /// The same, and nobody knows whether it arrived.
     MayHaveArrived(Duration),
     /// Its session has no mail, so the answer waits for a command that asks for it.
-    NoMailbox,
+    NoMailbox(Earlier),
 }
 
-/// What is known of the tries before the one that is on its way.
+/// What is known of the tries before this one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Earlier {
     NoneArrived,
@@ -1041,7 +1041,11 @@ impl Questions {
             Mailed::Sent => self.end(id, How::Answered, now.at, out),
             Mailed::SessionEnded => self.end(id, How::AskerGone, now.at, out),
             Mailed::NoMailbox => {
-                held.mail = Mail::NoMailbox;
+                // As below.
+                held.mail = Mail::NoMailbox(match held.mail {
+                    Mail::OnItsWay(earlier) => earlier,
+                    _ => Earlier::NoneArrived,
+                });
                 out.push(Output::LookAgain);
             }
             Mailed::NotSent => {
@@ -1148,10 +1152,14 @@ impl Questions {
             return self.change(id, given, instead_of, now, out);
         };
         let hand_over = match held.mail {
-            Mail::OnItsWay(_) | Mail::MayHaveArrived(_) => HandOver::Done,
-            Mail::No | Mail::Since(_) | Mail::AtOnce | Mail::NotSent(_) | Mail::NoMailbox => {
-                held.hand_over
-            }
+            Mail::OnItsWay(_)
+            | Mail::MayHaveArrived(_)
+            | Mail::NoMailbox(Earlier::OneMayHaveArrived) => HandOver::Done,
+            Mail::No
+            | Mail::Since(_)
+            | Mail::AtOnce
+            | Mail::NotSent(_)
+            | Mail::NoMailbox(Earlier::NoneArrived) => held.hand_over,
         };
         let open = &mut held.open;
         match (&open.sent, hand_over, open.answered) {
@@ -1252,7 +1260,7 @@ impl Questions {
                 }
                 (
                     Mail::No
-                    | Mail::NoMailbox
+                    | Mail::NoMailbox(_)
                     | Mail::Since(_)
                     | Mail::AtOnce
                     | Mail::NotSent(_)
@@ -1416,7 +1424,7 @@ impl Held {
                 since.checked_add(after)
             }
             Mail::AtOnce => Some(Duration::ZERO),
-            Mail::No | Mail::OnItsWay(_) | Mail::NoMailbox => None,
+            Mail::No | Mail::OnItsWay(_) | Mail::NoMailbox(_) => None,
         }
     }
 
@@ -2307,6 +2315,22 @@ mod tests {
         let open = before.open().next().unwrap().clone();
         let mut questions = Questions::new(QuestionsConfig::default());
         let kept = KeptQuestion::Open {
+    #[test]
+    fn an_answer_that_may_have_arrived_is_not_replaced_once_its_session_has_no_mailbox() {
+        for (first, is_replaced) in [(Mailed::NotKnown, false), (Mailed::NotSent, true)] {
+            let mut questions = answered_one_that_works_on();
+            questions.handle(Input::TimePassed, at(46));
+            questions.handle(mailed(first), at(47));
+            assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
+            questions.handle(mailed(Mailed::NoMailbox), at(93));
+            let out = questions.handle(answer(1), at(94));
+            let Replied::Answered(answered) = replied(&out) else {
+                panic!("{out:?}")
+            };
+            assert_eq!(answered.is_ok(), is_replaced, "after {first:?}");
+        }
+    }
+
             question: open.question,
             sent: open.sent,
         };
