@@ -2511,6 +2511,27 @@ fn the_card_over_the_inbox_opens_the_place_on_what_waits_for_me() {
 }
 
 #[test]
+fn the_card_over_the_inbox_ends_a_search_of_before() {
+    let mut hq = at_my_mail();
+    press(&mut hq, "/");
+    let query = "no such words".to_owned();
+    in_the_mail(&mut hq, MailCommand::Search { query });
+    in_the_mail(&mut hq, MailCommand::KeepSearch);
+    hq.handle(
+        Input::Command(Command::Shell(ShellCommand::Show(Screen::Workspace))),
+        morning(),
+    );
+
+    let open = Command::Inbox(InboxCommand::OpenMail);
+    hq.handle(Input::Command(open), morning());
+
+    let list = hq.view().mail.list.as_ref().expect("a list");
+    assert_eq!(list.search, None);
+    assert_eq!((list.empty, list.rows.len()), (None, 1));
+    assert_eq!(hq.view().focus, Focus::Tab);
+}
+
+#[test]
 fn a_message_is_read_once_i_chose_it_and_it_was_on_the_screen_of_a_window_in_front() {
     let mut hq = at_my_mail();
     assert_eq!(marks(&in_the_mail(&mut hq, MailCommand::OpenSelected)), 0);

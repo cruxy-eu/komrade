@@ -510,6 +510,8 @@ pub fn route(event: Event) -> Vec<Routed> {
             Routed::Shell(ShellInput::Command(ShellCommand::Show(
                 Screen::WalkieTalkie,
             ))),
+            // What I searched for before may leave out what the card says.
+            Routed::Mail(MailInput::Command(MailCommand::CloseSearch)),
             Routed::Mail(MailInput::Command(MailCommand::Show {
                 filter: MailFilter::WaitsForMe,
             })),
