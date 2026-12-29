@@ -79,13 +79,18 @@ impl Agents for AddressesHere {
         }
     }
 
-    async fn rests(&self, session: &SessionId, agent: &AgentProcess) -> Rests {
+    async fn rests(&self, session: &SessionId, agent: &AgentProcess, conversation: &str) -> Rests {
         let Some(sessions) = self.mounted.served_sessions.get() else {
             return Rests::NotKnown {
                 reason: "the feature `sessions` of this daemon does not run".to_owned(),
             };
         };
-        let rests = sessions.rests(session.clone(), agent.run.clone(), agent.process);
+        let rests = sessions.rests(
+            session.clone(),
+            agent.run.clone(),
+            agent.process,
+            conversation.to_owned(),
+        );
         match rests.await {
             komrade_sessions_server::Rests::Yes => Rests::Yes,
             komrade_sessions_server::Rests::No => Rests::No,

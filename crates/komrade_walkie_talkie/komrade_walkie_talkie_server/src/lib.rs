@@ -357,7 +357,7 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     ) -> Option<Result<Wake, DeliveryError>> {
         let SessionAsks { id, address } = session.clone();
         // Before anything is said of it: what an agent runs would take the place of the one that waits for the agent.
-        let rests = match rests_now(&*self.addresses, &id, &wait.agent).await {
+        let rests = match rests_now(&*self.addresses, &id, wait).await {
             Rests::Yes => Rests::Yes,
             Rests::No => Rests::No,
             Rests::ForAnother => return Some(Err(DeliveryError::NotItsAgent)),
@@ -541,9 +541,10 @@ async fn speaks_now(agents: &impl Agents, session: &SessionId, agent: &AgentProc
     })
 }
 
-/// Whether `agent` is the one of `session` and does nothing.
-async fn rests_now(agents: &impl Agents, session: &SessionId, agent: &AgentProcess) -> Rests {
-    let rests = tokio::time::timeout(ADDRESSES_WITHIN, agents.rests(session, agent)).await;
+/// Whether the agent that began `wait` is the one of `session` and does nothing since.
+async fn rests_now(agents: &impl Agents, session: &SessionId, wait: &WaitToWake) -> Rests {
+    let rests = agents.rests(session, &wait.agent, &wait.conversation);
+    let rests = tokio::time::timeout(ADDRESSES_WITHIN, rests).await;
     rests.unwrap_or_else(|_| Rests::NotKnown {
         reason: "the daemon could not say in time".to_owned(),
     })

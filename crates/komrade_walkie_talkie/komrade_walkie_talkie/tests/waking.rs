@@ -103,6 +103,7 @@ async fn a_message_wakes_one_conversation_twice_at_most() {
     let mut woken = Vec::new();
     for since in 1..=3 {
         woken.push(wake(&mut mail, since).await);
+        mail.wait(1);
     }
     assert_eq!(woken, [now(), now(), Wake::NotYet]);
 
@@ -112,6 +113,27 @@ async fn a_message_wakes_one_conversation_twice_at_most() {
     };
     let woken = mail.wait_to_wake(agent(MAIN), another).await;
     assert_eq!(woken, Ok(now()), "it knows nothing of it");
+}
+
+#[tokio::test]
+async fn two_that_ask_around_the_end_of_one_turn_wake_the_agent_once() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+    assert_eq!(wake(&mut mail, 1).await, now(), "its answer was lost");
+    assert_eq!(wake(&mut mail, 2).await, Wake::NotYet);
+
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+    let ends = at(Moment::TurnEnd, "before", 9);
+    mail.take(agent(MAIN), ends).await.unwrap();
+    assert_eq!(wake(&mut mail, 2).await, Wake::NotYet);
+
+    // It leaves its mail alone in the turn that begins, and is woken once more.
+    let began = at(Moment::Prompt, "woken", 10);
+    mail.take(agent(MAIN), began).await.unwrap();
+    assert_eq!(wake(&mut mail, 3).await, now());
 }
 
 #[tokio::test]

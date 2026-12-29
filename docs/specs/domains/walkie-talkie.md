@@ -385,6 +385,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `wait-for-mail` | Waits until there is unread mail for the caller, or a reply to a message of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
 | `take-delivery` | Hands an agent its unread mail as it works, or says as its turn ends which messages wait and from whom, and says that it went on after what it was handed before. A hook of a turn that was held already says the second alone. | The agent of a session, through its hooks. |
 | `delivery-printed` | Says that what was handed over was printed for the agent. | The same. |
+| `wait-to-wake` | Waits until the agent does nothing and has mail that is [worth a turn](#who-is-woken), for 20 seconds at most, or says that another one waits for it since. It hands over nothing. | The same. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |

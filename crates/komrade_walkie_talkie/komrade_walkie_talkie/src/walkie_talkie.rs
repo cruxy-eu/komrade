@@ -469,7 +469,10 @@ impl WalkieTalkie {
                 take,
                 speaks,
                 addresses: as_of,
-            } => begin_delivery(actor, addresses, take, speaks, as_of),
+            } => {
+                self.hears(&actor, &take, &speaks);
+                begin_delivery(actor, addresses, take, speaks, as_of)
+            }
             Request::Printed(printed) => self.printed(&actor, &printed),
             Request::Wake {
                 wait,
@@ -521,7 +524,9 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.delivered(delivering, mailboxes, give, messages, now),
-            (Stage::ToWake(waking), Loaded::Mailboxes(mailboxes)) => self.wake(waking, mailboxes),
+            (Stage::ToWake(waking), Loaded::Mailboxes(mailboxes)) => {
+                self.wake(waking, mailboxes, now)
+            }
             (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {
                     Writer::Me => None,

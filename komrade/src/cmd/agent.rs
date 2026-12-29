@@ -9,6 +9,7 @@ mod dialog;
 mod hook;
 mod mail;
 mod report;
+mod waiting;
 mod wake;
 
 use std::convert::Infallible;

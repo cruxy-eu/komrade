@@ -586,10 +586,12 @@ where
         }
     }
 
-    async fn rests(&self, id: SessionId, run: String, process: u32) -> Rests {
+    async fn rests(&self, id: SessionId, run: String, process: u32, conversation: String) -> Rests {
         let agents = Arc::clone(&self.agents);
         let run = AgentRun::new(run);
-        let rests = self.carry_out(move |_| async move { agents.rests(&id, &run, process, now()) });
+        let rests = self.carry_out(move |_| async move {
+            agents.rests(&id, &run, process, &conversation, now())
+        });
         rests
             .await
             .unwrap_or_else(|reason| Rests::NotKnown { reason })

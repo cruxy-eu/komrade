@@ -262,7 +262,13 @@ pub(crate) trait ServedSessions: Send + Sync {
     fn speaks(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Speaks>;
 
     /// Whether a process is the agent of the session `id`, and does nothing now.
-    fn rests(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Rests>;
+    fn rests(
+        &self,
+        id: SessionId,
+        run: String,
+        process: u32,
+        conversation: String,
+    ) -> Answered<'_, Rests>;
 
     /// Whether whoever asked something then still waits for me.
     fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince>;
@@ -295,8 +301,14 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
         Box::pin(self.speaks(id, run, process))
     }
 
-    fn rests(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Rests> {
-        Box::pin(self.rests(id, run, process))
+    fn rests(
+        &self,
+        id: SessionId,
+        run: String,
+        process: u32,
+        conversation: String,
+    ) -> Answered<'_, Rests> {
+        Box::pin(self.rests(id, run, process, conversation))
     }
 
     fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince> {

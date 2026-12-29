@@ -37,11 +37,13 @@ pub trait Agents: Send + Sync {
         agent: &AgentProcess,
     ) -> impl Future<Output = Speaks> + Send;
 
-    /// Whether `agent`, when it is the one of `session`, does nothing now and may be woken.
+    /// Whether `agent`, when it is the one of `session`, does nothing now since a turn of `conversation` ended, and may be
+    /// woken.
     fn rests(
         &self,
         session: &SessionId,
         agent: &AgentProcess,
+        conversation: &str,
     ) -> impl Future<Output = Rests> + Send;
 }
 
@@ -190,6 +192,8 @@ pub struct DeliveryLimits {
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
     pub under_way: TimeDelta,
+    /// How long an agent that was told to begin a turn has for that, before another one may tell it.
+    pub begins_within: TimeDelta,
 }
 
 impl Default for DeliveryLimits {
@@ -199,6 +203,7 @@ impl Default for DeliveryLimits {
             characters_in_a_turn: 27_000,
             times: 2,
             under_way: TimeDelta::seconds(2),
+            begins_within: TimeDelta::seconds(10),
         }
     }
 }

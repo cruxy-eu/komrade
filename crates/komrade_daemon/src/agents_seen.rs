@@ -211,13 +211,16 @@ impl AgentsSeen {
         session: &SessionId,
         run: &AgentRun,
         process: u32,
+        conversation: &str,
         now: Moment,
     ) -> Rests {
         match self.standing(session, now) {
-            Some(standing) if standing.is_process(run, process) => match standing.rests() {
-                true => Rests::Yes,
-                false => Rests::No,
-            },
+            Some(standing) if standing.is_process(run, process) => {
+                match standing.rests(conversation) {
+                    true => Rests::Yes,
+                    false => Rests::No,
+                }
+            }
             _ => Rests::ForAnother,
         }
     }

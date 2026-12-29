@@ -798,7 +798,8 @@ Delivers:
   Built.
 - A wait for mail looks at once when a message was kept although its save failed.
   Until then it finds that message at its next look, 20 seconds later at most.
-- **An agent that cannot be woken any more is said to me**: Claude Code stops after eight wakes in a row.
+- **An agent that could not be woken is said to me**: Claude Code seems to stop after eight wakes that follow each other at once, and a turn that fails leaves nobody who waits.
+  Its mail comes with the next turn.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 - To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
   With another one, what was printed right before comes a second time.
