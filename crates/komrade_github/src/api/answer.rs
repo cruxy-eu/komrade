@@ -377,14 +377,64 @@ fn checks(rollup: Rollup) -> CommitChecks {
         rollup.contexts.status_context_counts_by_state,
     ];
     for Count { state, count } in counts.into_iter().flatten().flatten() {
-        let of_this_kind = match state.as_str() {
-            "SUCCESS" | "NEUTRAL" | "SKIPPED" | "COMPLETED" => &mut checks.passed,
-            "IN_PROGRESS" | "PENDING" | "QUEUED" | "WAITING" | "EXPECTED" => &mut checks.running,
-            _ => &mut checks.failed,
+        let of_this_state = match check_state(&state) {
+            CheckState::Passed => &mut checks.passed,
+            CheckState::Running => &mut checks.running,
+            CheckState::Failed => &mut checks.failed,
         };
-        *of_this_kind += count;
+        *of_this_state += count;
     }
     checks
+}
+
+/// How a check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    /// It ended well, or was skipped.
+    Passed,
+    /// It ended any other way.
+    Failed,
+    /// It has not ended.
+    Running,
+}
+
+/// What GitHub means by the `state` of a check run or a status, or by how a check run ended.
+pub(super) fn check_state(state: &str) -> CheckState {
+    match state {
+        "SUCCESS" | "NEUTRAL" | "SKIPPED" | "COMPLETED" => CheckState::Passed,
+        "IN_PROGRESS" | "PENDING" | "QUEUED" | "WAITING" | "EXPECTED" | "REQUESTED" => {
+            CheckState::Running
+        }
+        _ => CheckState::Failed,
+    }
+}
+
+/// What it means that an answer names nothing with the number that was asked for.
+///
+/// # Errors
+///
+/// `errors` say something else than that it is not there, as that the organization wants a sign-on first.
+pub(super) fn nothing_there<T>(errors: &[GraphError]) -> Result<Option<T>, AskError> {
+    /// What GitHub calls the error of a repository or a number that is not there.
+    const NOT_FOUND: &str = "NOT_FOUND";
+
+    let refused = errors
+        .iter()
+        .find(|error| error.kind.as_deref() != Some(NOT_FOUND));
+    match refused {
+        None => Ok(None),
+        Some(error) => Err(AskError::Unreachable {
+            reason: format!("GitHub refused the question: {}", said(error)),
+        }),
+    }
+}
+
+/// The words of `error`, or its kind when they hold a link, which may let whoever has it sign on as me.
+fn said(error: &GraphError) -> &str {
+    if error.message.contains("://") {
+        return error.kind.as_deref().unwrap_or("it does not say why");
+    }
+    &error.message
 }
 
 #[cfg(test)]

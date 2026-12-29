@@ -14,7 +14,8 @@ use super::answer::{GraphError, Response, Said};
 use super::spent::Spent;
 use super::{
     Answer, AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, ItemText, MergedBranch,
-    NumberIn, Page, Pages, RepositoryName, TitlesPage, answer, items, merged, text, titles,
+    NumberIn, Page, Pages, PullRequestContent, RepositoryName, TitlesPage, answer, content, items,
+    merged, text, titles,
 };
 
 /// How [`GitHubClient`] reaches GitHub.
@@ -323,6 +324,19 @@ impl GitHubApi for GitHubClient {
         let said = self.ask(&text::question(number, repository)).await;
         said.and_then(|said| text::found(said.data, &said.errors).map_err(Exn::new))
     }
+
+    async fn pull_request_content(
+        &self,
+        number: u64,
+        repository: &RepositoryName,
+    ) -> Answer<Option<PullRequestContent>> {
+        // GitHub refuses a question about a number that it can give to nothing.
+        if i32::try_from(number).is_err() {
+            return Answer::unasked(Ok(None));
+        }
+        let said = self.ask(&content::question(number, repository)).await;
+        said.and_then(|said| content::found(said.data, &said.errors).map_err(Exn::new))
+    }
 }
 
 #[cfg(test)]
@@ -424,8 +438,8 @@ mod tests {
         answer.found.map(|_| answer.spent).expect("an answer")
     }
 
-    /// What the five questions of the port took, each asked once.
-    async fn spent_on_each_question(client: &GitHubClient) -> [Spent; 5] {
+    /// What the six questions of the port took, each asked once.
+    async fn spent_on_each_question(client: &GitHubClient) -> [Spent; 6] {
         let pages = Pages {
             opened: Some(Page {
                 first: 1,
@@ -443,6 +457,7 @@ mod tests {
             spent_on(client.items(4, &[widgets()]).await),
             spent_on(client.titles(&["login".into()], &[widgets()]).await),
             spent_on(client.item_text(4, &widgets()).await),
+            spent_on(client.pull_request_content(4, &widgets()).await),
         ]
     }
 
@@ -452,9 +467,9 @@ mod tests {
 
         let spent = spent_on_each_question(&client).await;
 
-        assert_eq!(spent, [said_as_one_point(); 5]);
+        assert_eq!(spent, [said_as_one_point(); 6]);
         let asked = github.asked();
-        assert_eq!(asked.len(), 5, "one request for each question");
+        assert_eq!(asked.len(), 6, "one request for each question");
         for query in asked {
             assert_eq!(query.matches(RATE_LIMIT).count(), 1, "{query}");
         }
@@ -464,8 +479,8 @@ mod tests {
     async fn an_answer_that_does_not_say_what_it_cost_is_an_answer() {
         let (client, github) = GitHub::serve(None, json!([])).await;
 
-        assert_eq!(spent_on_each_question(&client).await, [Spent::NotSaid; 5]);
-        assert_eq!(github.asked().len(), 5);
+        assert_eq!(spent_on_each_question(&client).await, [Spent::NotSaid; 6]);
+        assert_eq!(github.asked().len(), 6);
     }
 
     #[tokio::test]
@@ -480,9 +495,10 @@ mod tests {
             spent_on(client.items(TOO_LARGE, &[widgets()]).await),
             spent_on(client.titles(&no_word, &[widgets()]).await),
             spent_on(client.item_text(TOO_LARGE, &widgets()).await),
+            spent_on(client.pull_request_content(TOO_LARGE, &widgets()).await),
         ];
 
-        assert_eq!(spent, [Spent::Nothing; 5]);
+        assert_eq!(spent, [Spent::Nothing; 6]);
         assert_eq!(github.asked(), Vec::<String>::new());
     }
 
