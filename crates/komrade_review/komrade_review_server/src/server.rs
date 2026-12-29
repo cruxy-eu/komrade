@@ -14,11 +14,12 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
-    DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost,
-    ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError,
-    MergedAt, MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
-    ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores,
-    SinceMark, SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
+    DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead, FilesRead,
+    ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp,
+    MarkError, MergedAt, MergedBranch, NewSince, Output, PullRequestFeed, PullRequestNumber,
+    ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved,
+    ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords,
+    TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -1076,6 +1077,27 @@ impl<C: ReviewContext> Task<C> {
                     );
                 });
             }
+            Output::Compare {
+                change,
+                seen,
+                files,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let now = files.range.clone();
+                    let since = what_is_new(&*context, &change, &seen, files).await;
+                    send(
+                        &messages,
+                        Input::Compared {
+                            change,
+                            seen,
+                            now,
+                            since,
+                        },
+                    );
+                });
+            }
             Output::SaveKnownPullRequests(known) => {
                 // Saved here, and not on a task of its own: a root is never overtaken by one that was said before it.
                 if let Err(error) = context.stores().known_pull_requests().save(&known).await {
@@ -1362,6 +1384,26 @@ async fn read_files<C: ReviewContext>(
         read.insert(file, text);
     }
     read
+}
+
+/// What is new in `files` since `change` was as `seen` has it. `None` when its clone cannot say what it was then.
+async fn what_is_new<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    seen: &CommitRange,
+    files: Arc<FilesAtHead>,
+) -> Option<NewSince> {
+    let read = context.clones().read(&change.repository, seen).await;
+    let seen_then = read
+        .inspect_err(|error| {
+            tracing::warn!(repository = %change.repository, head = %seen.head, ?error, "what I have seen of a change could not be read, so all of it is new");
+        })
+        .ok()?;
+    // On a thread of its own: two diffs of a large file can take seconds.
+    let compared = tokio::task::spawn_blocking(move || files.new_since(&seen_then)).await;
+    compared
+        .inspect_err(|error| tracing::error!(%error, "what is new in a change was not worked out"))
+        .ok()?
 }
 
 /// Whether the clone of `repository` holds both ends of `range`. It is asked to count between them, which needs both, and

@@ -27,6 +27,7 @@
 //! | [`Change`], [`ChangeName`] | One change, as a subject that a client follows while it looks at it, and what names it. |
 //! | [`ChangeContent`], [`ContentChange`], [`Heads`], [`HeadAt`], [`HeadsNow`] | The live state of a change, what one part of it is now, and its heads. |
 //! | [`ChangeFiles`], [`FilesAtHead`], [`ChangedFile`] | The commits and the files of a change at its head, each file with its patch, or why they are not there. |
+//! | [`FileMarks`], [`SinceSeen`], [`FileSince`], [`LineRange`], [`FilesMarked`] | How I stand with these files: which lines are new since my last look, and which files I viewed. |
 //!
 //! ```
 //! use komrade_control_api::OperationRequest;
@@ -47,7 +48,8 @@ mod thread;
 
 pub use change::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Commit,
-    ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow, StackPlace,
+    ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead, FilesMarked,
+    HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace,
 };
 
 pub use draft::{

@@ -205,7 +205,21 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
 | **All** | Every file. New lines keep their yellow edge. |
 | `2 of 3 new` | Where I am among the new files. |
 
+The app works out none of this: it is told, with the files, how I stand with them.
+
+| It is told | So it can show |
+|---|---|
+| The new lines of each file, the added and the removed ones | The yellow edge, on a removed line too |
+| That a file is new with no new line | The file under **New**, with what became of it in the place of lines |
+| The files that left the change since | Their paths under **New**: they have no diff any more |
+| The files that I viewed as they are now | `6 of 14 viewed` |
+| That the two diffs are being compared | Every file, with nothing marked as new yet |
+| That all of it is new, since I have not seen the change | Every file, and no seen mark to take back |
+| That all of it counts as new, since review's clone lost what I saw | The same, with the reason, and a seen mark that can be taken back |
+
 Both diffs are read in review's own clone, so this works with no forge and no network.
+It is worked out while someone has the change open: when its files are there, and again when I set my seen mark to another state.
+The files are shown before that, and are marked once it is known.
 
 ## Reviews
 

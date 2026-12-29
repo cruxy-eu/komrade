@@ -1,8 +1,9 @@
 //! What review remembers about me and one change: how far I read it, what of it I have seen, and which files I viewed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use komrade_review_diff::PatchHash;
+use komrade_review_diff::{NewSince, PatchHash};
 
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
@@ -134,6 +135,28 @@ impl ViewState {
             Self::NotViewed
         }
     }
+}
+
+/// How I stand with the files of a change at the head that review holds: what is new in them, and which I viewed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FileMarks {
+    pub since: SinceSeen,
+    /// The paths of the files that I viewed as they are now.
+    pub viewed: BTreeSet<String>,
+}
+
+/// What of the files of a change is new since my last look.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SinceSeen {
+    /// Everything: the change has no seen mark.
+    #[default]
+    NeverSeen,
+    /// Everything too: it has a seen mark, and review's clone lost what that names.
+    Lost,
+    /// It is being worked out.
+    Comparing,
+    /// How each file stands, in the order of the diff, and which files left the change.
+    Compared(Arc<NewSince>),
 }
 
 /// How I stand with a change, for one of its heads.

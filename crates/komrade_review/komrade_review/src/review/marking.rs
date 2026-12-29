@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use komrade_kernel::Repository;
-use komrade_review_diff::PatchHash;
 
 use super::{Output, Review};
 use crate::change::ChangeId;
@@ -241,7 +240,7 @@ impl Review {
                 now: now.base.clone(),
             });
         }
-        let Some(patch) = files.patch_hash(&path) else {
+        let Some(patch) = files.hash_at(&path).copied() else {
             return Err(MarkViewedError::NoSuchFile { path });
         };
         let marks = self.marks_to_set(&change);
@@ -263,7 +262,7 @@ impl Review {
         outputs: &mut Vec<Output>,
     ) -> Result<ViewState, MarkViewedError> {
         let files = self.files_to_view(&change);
-        let files = files.map(|files| files.patch_hash(&path));
+        let files = files.map(|files| files.hash_at(&path).copied());
         if let Err(error @ MarkViewedError::UnknownChange { .. }) = files {
             return Err(error);
         }
@@ -350,14 +349,5 @@ impl Review {
                 }
             }
         }
-    }
-}
-
-impl FilesAtHead {
-    /// The hash of what the change does to the file at `path`. A file that became a link has two patches under one path.
-    fn patch_hash(&self, path: &str) -> Option<PatchHash> {
-        let of_it = self.files.iter().filter(|file| file.path == path);
-        let patches: Vec<&str> = of_it.map(|file| file.patch.as_str()).collect();
-        (!patches.is_empty()).then(|| PatchHash::of(&patches.concat()))
     }
 }

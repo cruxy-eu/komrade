@@ -31,14 +31,15 @@ pub use komrade_review_api::{
     ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, CheckPullRequests,
     CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Clue, CodeLines,
     Columns, Comment, Commit, Concern, ContentChange, CountedInbox, DeleteComment, DraftError,
-    EndSending, FetchFailure, FileAtHead, FileStatus, FileText, FilesAtHead, ForgeError, Given,
-    Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead,
-    MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MergedDetails, NamedThread,
-    Place, PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState,
-    Refresh, RefreshError, ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, Row,
-    Says, SeenMark, Sending, SendingEnded, Sits, Source, SourceStatus, Span, StackPlace, Stamp,
-    StampKind, Stands, TakeCommentsToSend, Thread, ThreadNow, Threads, Timestamp, UnmarkSeen,
-    UnmarkViewed, UnmergedState, Unread, ViewState, Words, Written, WrittenLines, WrittenText,
+    EndSending, FetchFailure, FileAtHead, FileMarks, FileSince, FileStatus, FileText, FilesAtHead,
+    FilesMarked, ForgeError, Given, Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName,
+    ItemText, LineRange, MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed,
+    MarkViewedError, MergedDetails, NamedThread, Place, PullRequest, ReadFile, ReadFileError,
+    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
+    ResolvedBy, RestoreComment, Review, Row, Says, SeenMark, Sending, SendingEnded, SinceSeen,
+    Sits, Source, SourceStatus, Span, StackPlace, Stamp, StampKind, Stands, TakeCommentsToSend,
+    Thread, ThreadNow, Threads, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
+    ViewState, Words, Written, WrittenLines, WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.

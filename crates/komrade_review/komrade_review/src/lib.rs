@@ -62,9 +62,11 @@ pub use item::{
 };
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
+/// What is new between two diffs, and by which lines: `komrade_review_diff`'s as well.
+pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 /// What a viewed mark keeps of the patch of a file, which is `komrade_review_diff`'s too.
 pub use komrade_review_diff::{PatchHash, PatchHashError};
-pub use marks::{ChangeMarks, CommitsSince, ReadState, SinceMark, ViewState};
+pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
 pub use pull_request::{
     CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
     ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,

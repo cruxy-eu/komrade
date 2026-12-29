@@ -1142,6 +1142,8 @@ Delivers:
 - `komrade_review_diff` works out what is new between two diffs, and the hash of the patch of a file that a viewed mark keeps.
   This is built.
 - In `komrade_review`: the diff at the seen mark is read in the clone again, and `files-changed` carries the lines of each file that are new, and which files are viewed.
+  When these change alone, `files-marked` says them without the patches.
+  This is built.
 - In the app: a change opens on its first new file, `New` and `All`, the yellow edge, `2 of 3 new`, `R` for "I have seen this", `V`, and `6 of 14 viewed`.
 
 This is the first version that is used every day.

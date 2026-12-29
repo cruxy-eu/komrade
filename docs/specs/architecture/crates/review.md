@@ -57,6 +57,7 @@ The sketch shows the shape of the interface, not its final names.
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
 | `CommitsLookedFor` | Review's clones: whether they hold the head and the base that I want as the seen mark of a change. |
+| `Compared` | The edge: what is new in the files of a change since its seen mark, or that its clone lost what I saw. |
 | `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. A log that could not be loaded is not taken for an empty one, so nothing is written over it, and neither over marks that could not be read. |
 | `ReviewLogsListed`, `ReviewLogSaved` | The store of the review logs: which are kept and since when their change is gone, once at the start, and whether a log that it was handed is kept. An answer about my draft waits for that. |
 | `DraftAsked` | Someone who does something with my [draft](../../domains/reviewing.md#draft-review): a comment, what is sent, what is resolved. |
@@ -76,6 +77,7 @@ The sketch shows the shape of the interface, not its final names.
 | `ReadContent` | Asks the forge of a pull request for its part of the content. |
 | `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there: from its forge, or from the git directory of my clone for a local head. |
 | `LookForCommits` | Asks review's clones whether they hold the two commits of a seen mark, with no network. |
+| `Compare` | Has the diff at the seen mark of a followed change read in its clone, and what is new since then worked out with `FilesAtHead::new_since`. That is a plain function of review, and whoever carries this out calls it, on a thread of its own: two diffs of a file that a tool made can take seconds, and a call never waits. |
 | `PublishChange` | Sends what one change is now to the followers of that change, under its next revision. |
 | `Answer` | Answers the operation it belongs to. |
 | `Emit` | Hands on a `ReviewEvent`: something happened to a change. The server hands it to the inbox first, and then on, for another feature to react to. |

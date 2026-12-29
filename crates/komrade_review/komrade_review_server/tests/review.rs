@@ -1814,6 +1814,59 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn what_is_new_since_i_saw_a_change_is_read_in_the_clones_and_comes_after_its_files() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let since = |follower: &ChangeFollower, head: &str| {
+            ready_at(follower, head).map(|files| files.marks.since.clone())
+        };
+        follower
+            .until(|it| since(it, HEAD) == Some(wire::SinceSeen::NeverSeen))
+            .await;
+
+        let mark = wire::MarkSeen {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            head: HEAD.into(),
+            base: MERGE_BASE.into(),
+        };
+        assert_eq!(served.client.mark_seen(mark).await.unwrap(), Ok(None));
+        let nothing_new = wire::SinceSeen::Compared {
+            files: vec![wire::FileSince::Same],
+            left: Vec::new(),
+        };
+        follower
+            .until(|it| since(it, HEAD).as_ref() == Some(&nothing_new))
+            .await;
+
+        feed.set([pull_request(NEXT_HEAD)]);
+        let is_compared = |follower: &ChangeFollower| {
+            let since = since(follower, NEXT_HEAD);
+            matches!(since, Some(wire::SinceSeen::Compared { .. }))
+        };
+        tokio::time::timeout(PATIENCE, follower.until(is_compared))
+            .await
+            .expect("what is new is worked out");
+
+        let Some(wire::SinceSeen::Compared { files, left }) = since(&follower, NEXT_HEAD) else {
+            panic!("it was compared");
+        };
+        let line = wire::LineRange { start: 1, count: 1 };
+        let new_line = wire::FileSince::New {
+            added: vec![line],
+            removed: Vec::new(),
+        };
+        assert_eq!((files, left), (vec![new_line], Vec::new()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn what_i_have_seen_and_viewed_is_marked_through_the_client_and_kept() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);

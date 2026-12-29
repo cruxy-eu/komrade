@@ -678,7 +678,8 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 | Message | Says |
 |---|---|
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
-| `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
+| `files-changed` | The commits and the files of the change at its head, with their patches and how I stand with them: what is new in them, and which I viewed. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
+| `files-marked` | How I stand now with the files that the last `files-changed` said, by their `head` and their `base`: what is new in them, and which I viewed. |
 | `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
 | `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). Also when only a place is another one. Or that they are not read yet, or could not be read. Nothing is said of what is still being kept. |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
@@ -699,7 +700,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
   The messages after it bring what was read since.
 - **When the last follower leaves, that work stops.**
   Review keeps what it read for a bounded number of changes, so the next snapshot is there at once.
-- **A patch travels once for each head**: a `files-changed` for a head the client holds repeats nothing but its name.
+- **A patch travels once for each head**: what is new in the files that the client holds, and a mark that I set, come as `files-marked`, which repeats nothing of them but the head and the base.
 
 A client names a change as the `branch` attachment of a row names it, with the same two keys, so it follows the change of a row without asking anything first.
 Every row that names a branch has a change to follow: a change is known without a row, and a row names a branch that a checkout has or that a pull request comes from.
@@ -719,10 +720,13 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "files": { "state": "fetching", "head": "9f86d081…" } } }
 { "message": "change", "revision": 4, "change": { "change": "files-changed", "state": "ready", "head": "9f86d081…", "base": "4be1c07f…",
     "commits": [{ "id": "9f86d081…", "title": "feat(control): the live stream", "author": "Tom", "authored_at": "2026-11-28T09:10:00Z" }],
-    "files": [{ "path": "src/stream.rs", "old_path": null, "status": "modified", "binary": false, "added": 32, "removed": 14, "patch": "diff --git a/src/stream.rs b/src/stream.rs\n…" }] } }
-{ "message": "change", "revision": 5, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
-{ "message": "change", "revision": 6, "change": { "change": "files-changed", "state": "no-pull-request" } }
-{ "message": "change", "revision": 7, "change": { "change": "left" } }
+    "files": [{ "path": "src/stream.rs", "old_path": null, "status": "modified", "binary": false, "added": 32, "removed": 14, "patch": "diff --git a/src/stream.rs b/src/stream.rs\n…" }],
+    "marks": { "since": { "state": "comparing" }, "viewed": [] } } }
+{ "message": "change", "revision": 5, "change": { "change": "files-marked", "head": "9f86d081…", "base": "4be1c07f…",
+    "since": { "state": "compared", "files": [{ "state": "new", "added": [{ "start": 12, "count": 3 }], "removed": [] }], "left": ["src/old.rs"] }, "viewed": [] } }
+{ "message": "change", "revision": 6, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
+{ "message": "change", "revision": 7, "change": { "change": "files-changed", "state": "no-pull-request" } }
+{ "message": "change", "revision": 8, "change": { "change": "left" } }
 ```
 
 - **Each message says one part, whole.**
@@ -734,11 +738,22 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   |---|---|---|
   | `no-pull-request` | No forge knows a pull request of the change, so nobody names a head to read. | Nothing. |
   | `fetching` | The commits of the head are on their way. | The head. |
-  | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. |
+  | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. |
   | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
   Review asks its clones when the change gets its first follower, when its head moves while it is followed, and, for commits that are not there, when I refresh.
+- **How I stand with the files is `since` and `viewed`**: what is new [since my last look](../domains/reviewing.md#new-since-my-last-look), and the path of each file that I [viewed](../domains/reviewing.md#viewed-mark) as it is now.
+
+  | `state` of `since` | Means | Carries |
+  |---|---|---|
+  | `never-seen` | All of it is new: I have not seen the change, so there is no seen mark to take back. | Nothing. |
+  | `lost` | All of it is new: I have seen the change, and review's clone lost what I saw. | Nothing. |
+  | `comparing` | It is being worked out, and comes with the next `files-marked`. | Nothing. |
+  | `compared` | It is known. | `files`, one for each file and in their order: `same`, or `new` with the runs of lines that are new, the added ones by their numbers in the file after the change and the removed ones by those before it. And `left`, the path of each file that left the change. |
+
+  The files never wait for it: they come as `comparing`, and what is new in them follows.
+  How each file stands goes by their order, so a `files-marked` for another head or another base than a client holds changes nothing for it.
 - **A patch travels once on a stream**: with the snapshot when review holds the files already, and with one `files-changed` otherwise.
   A client that follows the same change again gets it again with its snapshot.
 - **After `left` the stream stays open.**

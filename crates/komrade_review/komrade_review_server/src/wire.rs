@@ -4,9 +4,10 @@ use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
     ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
-    Concern, FeedError, FetchError, FileAtHead, FileStatus, FilesAtHead, HeadAt, ItemText,
-    ItemTextError, MarkError, MarkSeenError, MarkViewedError, PullRequestSummary, ReadError,
-    ReadState, RefreshError, Request, Source, SourceStatus, StackPlace, UnmergedState, ViewState,
+    Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
+    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError, MarkViewedError,
+    PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen, Source,
+    SourceStatus, StackPlace, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -295,7 +296,7 @@ pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
         summary: summary(&content.summary),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
-        files: files(&content.files),
+        files: files(&content.files, &content.marks),
         threads: crate::drafts::threads(&content.threads),
     }
 }
@@ -323,7 +324,16 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
         ChangeUpdate::Summary(now) => {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
         }
-        ChangeUpdate::Files(now) => api::ContentChange::FilesChanged(files(now)),
+        ChangeUpdate::Files { files, marks } => {
+            api::ContentChange::FilesChanged(self::files(files, marks))
+        }
+        ChangeUpdate::FilesMarked { at, marks } => {
+            api::ContentChange::FilesMarked(api::FilesMarked {
+                head: at.head.to_string(),
+                base: at.base.to_string(),
+                marks: file_marks(marks),
+            })
+        }
         ChangeUpdate::Heads { heads, state } => api::ContentChange::HeadsChanged(api::HeadsNow {
             heads: self::heads(heads),
             state: state.map(read_state),
@@ -335,13 +345,13 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
     }
 }
 
-fn files(files: &ChangeFiles) -> api::ChangeFiles {
+fn files(files: &ChangeFiles, marks: &FileMarks) -> api::ChangeFiles {
     match files {
         ChangeFiles::NoPullRequest => api::ChangeFiles::NoPullRequest,
         ChangeFiles::Fetching { head } => api::ChangeFiles::Fetching {
             head: head.to_string(),
         },
-        ChangeFiles::Ready(at_head) => api::ChangeFiles::Ready(files_at_head(at_head)),
+        ChangeFiles::Ready(at_head) => api::ChangeFiles::Ready(files_at_head(at_head, marks)),
         ChangeFiles::Unavailable { head, error } => api::ChangeFiles::Unavailable {
             head: head.to_string(),
             reason: match error {
@@ -357,12 +367,45 @@ fn files(files: &ChangeFiles) -> api::ChangeFiles {
     }
 }
 
-fn files_at_head(at_head: &FilesAtHead) -> api::FilesAtHead {
+fn files_at_head(at_head: &FilesAtHead, marks: &FileMarks) -> api::FilesAtHead {
     api::FilesAtHead {
         head: at_head.range.head.to_string(),
         base: at_head.range.base.to_string(),
         commits: at_head.commits.iter().map(commit).collect(),
         files: at_head.files.iter().map(changed_file).collect(),
+        marks: file_marks(marks),
+    }
+}
+
+fn file_marks(marks: &FileMarks) -> api::FileMarks {
+    api::FileMarks {
+        since: match &marks.since {
+            SinceSeen::NeverSeen => api::SinceSeen::NeverSeen,
+            SinceSeen::Lost => api::SinceSeen::Lost,
+            SinceSeen::Comparing => api::SinceSeen::Comparing,
+            SinceSeen::Compared(since) => api::SinceSeen::Compared {
+                files: since.files.iter().map(file_since).collect(),
+                left: since.left.clone(),
+            },
+        },
+        viewed: marks.viewed.iter().cloned().collect(),
+    }
+}
+
+fn file_since(since: &FileSince) -> api::FileSince {
+    let runs = |runs: &[LineRange]| {
+        let runs = runs.iter().map(|run| api::LineRange {
+            start: run.start,
+            count: run.count,
+        });
+        runs.collect()
+    };
+    match since {
+        FileSince::Same => api::FileSince::Same,
+        FileSince::New(lines) => api::FileSince::New {
+            added: runs(&lines.added),
+            removed: runs(&lines.removed),
+        },
     }
 }
 

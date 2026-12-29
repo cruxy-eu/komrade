@@ -1,11 +1,13 @@
 //! Review as one state machine: everything that happens goes in through [`Review::handle`], and what follows comes out.
 
+mod comparing;
 mod marking;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use komrade_kernel::{ItemNumber, Repository};
+use komrade_review_diff::NewSince;
 
 use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
@@ -28,7 +30,7 @@ use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
     TitleSearch, TitleWords, TitlesKnown,
 };
-use crate::marks::{ChangeMarks, CommitsSince, ReadState, SinceMark};
+use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
@@ -39,6 +41,7 @@ use crate::source::{Source, SourceStatus};
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
+use self::comparing::Comparison;
 use self::marking::{AboutSeen, MarksNotRead};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
@@ -172,6 +175,14 @@ pub enum Input {
         repository: Repository,
         range: CommitRange,
         held: Result<(), ReadError>,
+    },
+    /// What is new in the files of `change` at `now` since it was as `seen` has it, as it was
+    /// [asked](Output::Compare): `None` when review's clone lost what I saw.
+    Compared {
+        change: ChangeId,
+        seen: CommitRange,
+        now: CommitRange,
+        since: Option<NewSince>,
     },
     /// Someone is about to remove `commit`, the head of `change` that is checked out, and asks whether it was merged,
     /// under a number that the [answer](Output::AnswerMergedAt) names.
@@ -352,6 +363,13 @@ pub enum Output {
         repository: Repository,
         range: CommitRange,
     },
+    /// Read in review's clone what `change` was as `seen` has it, with no network, work out
+    /// [what is new](FilesAtHead::new_since) in `files` since then, and hand it back as [`Input::Compared`].
+    Compare {
+        change: ChangeId,
+        seen: CommitRange,
+        files: Arc<FilesAtHead>,
+    },
     /// Keep this root in place of the one that is kept of its forge: what the forge last said, whole,
     /// and how the last question to it ended. The next run starts from it.
     SaveKnownPullRequests(KnownPullRequests),
@@ -472,6 +490,8 @@ pub struct Review {
     /// How the commits and the files stand of each change that review asked its clones about.
     /// A change that is not here has none: nobody followed it while it had a pull request.
     files: BTreeMap<ChangeId, ChangeFiles>,
+    /// What is new in the files of each change since its seen mark, or that it is being worked out.
+    compared: BTreeMap<ChangeId, Comparison>,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
     let_go: VecDeque<ChangeId>,
     /// What I wrote about each change.
@@ -628,6 +648,7 @@ impl Review {
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
+            compared: BTreeMap::new(),
             let_go: VecDeque::new(),
             drafts: Drafts::default(),
         }
@@ -853,6 +874,12 @@ impl Review {
                 range,
                 held,
             } => self.commits_looked_for(&repository, &range, &held, &mut outputs),
+            Input::Compared {
+                change,
+                seen,
+                now,
+                since,
+            } => self.was_compared(&change, &seen, &now, since),
             Input::Requested { id, request } => {
                 let answer =
                     match request {
@@ -940,6 +967,7 @@ impl Review {
         let content = self.contents.get(change)?;
         Some(ChangeContent {
             state: self.read_state(change, &content.heads, unread),
+            marks: self.file_marks(change, &content.files),
             threads: self.drafts.threads(change),
             ..content.clone()
         })
@@ -997,6 +1025,7 @@ impl Review {
                 ) {
                     self.files.remove(&change);
                 }
+                self.compare_again(|compared| *compared == change);
                 self.counted
                     .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
             }
@@ -1124,6 +1153,7 @@ impl Review {
         });
         self.counted
             .retain(|(change, _), (_, since)| !(asked(change) && since.is_none()));
+        self.compare_again(asked);
     }
 
     /// Whether anyone follows `change`, whichever head counts for them.
@@ -1275,8 +1305,10 @@ impl Review {
             };
             self.ask_for_the_pushed_head(&change, content, outputs);
             self.ask_for_the_local_head(&change, &content.summary, outputs);
+            self.ask_what_is_new(&change, &content.files, outputs);
         }
         self.contents = contents;
+        self.let_go_of_comparisons();
         self.counted.retain(|(change, head), _| {
             self.contents.get(change).is_some_and(|content| {
                 [&content.heads.pushed, &content.heads.local]
@@ -1308,7 +1340,17 @@ impl Review {
                         });
                     }
                     if was.map(|was| &was.files) != Some(&now.files) {
-                        updates.push(ChangeUpdate::Files(now.files.clone()));
+                        updates.push(ChangeUpdate::Files {
+                            files: now.files.clone(),
+                            marks: now.marks.clone(),
+                        });
+                    } else if was.map(|was| &was.marks) != Some(&now.marks)
+                        && let Some(files) = now.files.ready()
+                    {
+                        updates.push(ChangeUpdate::FilesMarked {
+                            at: files.range.clone(),
+                            marks: now.marks.clone(),
+                        });
                     }
                 }
                 None if was.is_some() => updates.push(ChangeUpdate::Left),
@@ -2055,6 +2097,7 @@ impl Review {
                     heads,
                     state: None,
                     files,
+                    marks: FileMarks::default(),
                     // It is worked out for those that somebody follows alone.
                     threads: ChangeThreads::Loading,
                 };
