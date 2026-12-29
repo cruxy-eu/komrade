@@ -608,7 +608,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | WalkieTalkieEvent::MessageArrived(_)
             | WalkieTalkieEvent::MessageHandedOver { .. } => {}
         },
-        // For whoever comes: the decision log, a notification.
+        // For whoever comes: a notification.
         FeatureEvent::Questions(
             QuestionsEvent::QuestionAsked { .. }
             | QuestionsEvent::QuestionAnswered { .. }

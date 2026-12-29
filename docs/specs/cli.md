@@ -237,7 +237,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. |
+| `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. When it is not known of every agent, it says so, and never that nobody waits. |
 | `komrade answer <question> <answer>...` | Answers a question, with one answer for each part of it. |
 
 Both are for me alone: they ask as the session they run in, so an agent that runs one is refused and told why.
@@ -245,6 +245,9 @@ Both are built.
 
 - **An answer is a number, `1,3` for several, own words, or both, as `2: but not today`.**
   For a part with nothing to choose from, all of it is own words.
+  The colon needs a space after it, so `2:30` is words, and never the answer 2.
+  The command prints what it sent with the text of the answers.
+- **An answer can be corrected** by answering again, until its agent was told the one before.
 - **`komrade answer` waits five seconds for the agent to take it.**
   When it does not, the answer is there all the same, the command says that it was not taken yet, and its exit code is 3.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
