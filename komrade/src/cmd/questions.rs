@@ -14,9 +14,10 @@ use komrade_control_api::StreamMessage;
 use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Advice, Answer, AnswerError, AnsweredWhere, Asked, Asker, Facts, How, InTerminal, Keeping,
-    OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText,
-    Questions, QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp, Undoing,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Asked, Asker, Facts, How, InTerminal,
+    Keeping, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId,
+    QuestionText, Questions, QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp,
+    Undoing,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -119,13 +120,24 @@ async fn answered(
         Asked::Unknown => Vec::new(),
     };
     let id = question.question.id.clone();
-    let answer = Answer { id, given };
+    let answer = Answer {
+        id,
+        given,
+        instead_of: None,
+    };
     let answered = questions.answer(answer).await;
     let answered = answered.map_err(|error| match &error {
         SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
         error => daemon.unsent(error),
     })?;
     let answered = answered.map_err(|refused| not_answered(&refused))?;
+    let answered = match answered {
+        Answered::Open { question } => question,
+        // Only one that takes the place of another answer is that.
+        Answered::Changed { .. } | Answered::Unknown => {
+            return Ok(("You answered.".to_owned(), Heard::Done));
+        }
+    };
     let sent = sent_text(&answered);
     let id = &answered.question.id;
     let Left { over, keeping } = left(&mut stream, id, Instant::now() + within).await;
@@ -374,6 +386,17 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
 
 /// How a question ended, with what I answered when its agent does not say that it took that.
 fn over_text(over: &Over) -> String {
+    let ended = how_it_ended(over);
+    match over.changes.last() {
+        Some(change) => format!(
+            "{ended}; you changed your answer to {} later",
+            in_numbers(&change.sent.given)
+        ),
+        None => ended,
+    }
+}
+
+fn how_it_ended(over: &Over) -> String {
     match (&over.how, &over.sent) {
         (How::NotKnown | How::AskerGone, Some(sent)) => format!(
             "you answered {}, and whether its agent took that is not known",
@@ -972,6 +995,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         // One that is over is in the way of none that is open.
         list.questions.pop();
         let over = |how| Over {
+            changes: Vec::new(),
             question: alike.question.clone(),
             sent: None,
             how,

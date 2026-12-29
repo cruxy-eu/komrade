@@ -85,6 +85,29 @@ pub(crate) fn over(over: &core::Over) -> api::Over {
         sent: over.sent.as_ref().map(sent),
         how: how(&over.how),
         at: over.at,
+        changes: over.changes.iter().map(change).collect(),
+    }
+}
+
+fn change(change: &core::Change) -> api::Change {
+    api::Change {
+        sent: sent(&change.sent),
+        reached: match change.reached {
+            core::Reached::NotYet => api::Reached::NotYet,
+            core::Reached::ItsSession => api::Reached::ItsSession,
+            core::Reached::Nobody => api::Reached::Nobody,
+        },
+    }
+}
+
+pub(crate) fn answered(answered: &core::Answered) -> api::Answered {
+    match answered {
+        core::Answered::Open(question) => api::Answered::Open {
+            question: Box::new(open_question(question)),
+        },
+        core::Answered::Changed(it) => api::Answered::Changed {
+            over: Box::new(over(it)),
+        },
     }
 }
 
@@ -415,6 +438,13 @@ pub(crate) fn answer_error(error: core::AnswerError) -> api::AnswerError {
             id,
             how: how(&ended),
         },
+        core::AnswerError::NotTheLast { id, last } => api::AnswerError::NotTheLast {
+            id,
+            last: last.as_ref().map(sent),
+        },
+        core::AnswerError::Final { id } => api::AnswerError::Final { id },
+        core::AnswerError::SessionEnded { id } => api::AnswerError::SessionEnded { id },
+        core::AnswerError::NoMailbox { id } => api::AnswerError::NoMailbox { id },
         core::AnswerError::NotGiven { id, error } => api::AnswerError::NotGiven {
             id,
             reason: error.to_string(),

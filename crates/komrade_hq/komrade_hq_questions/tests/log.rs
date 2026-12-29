@@ -18,6 +18,7 @@ fn at(seconds: i64) -> Timestamp {
 
 fn over(name: &str, how: api::How) -> api::Over {
     api::Over {
+        changes: Vec::new(),
         question: api::Question {
             id: fixtures::id_of(name),
             asker: api::Asker {

@@ -434,6 +434,7 @@ async fn serve(
                     let answer = Answer {
                         id: question.clone(),
                         given: given.clone(),
+                        instead_of: None,
                     };
                     let outcome = match questions.answer(answer).await {
                         Ok(said) => AnswerOutcome::of(&given, &said),
