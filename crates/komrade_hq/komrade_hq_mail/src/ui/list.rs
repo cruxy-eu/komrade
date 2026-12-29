@@ -12,7 +12,6 @@ use komrade_walkie_talkie_api::LastMessage;
 
 use super::{Around, MailPane, Run, chip, kind, on_one_line, waits};
 use crate::commands::FIELD_KEYS;
-use crate::list::Filter;
 use crate::state::MailCommand;
 use crate::view::{FilterView, ListView, RowView};
 use crate::words;
@@ -29,11 +28,7 @@ pub(super) fn list(
     let as_of = around.as_of.map(moment);
     let notice = words::notice(around.connection, as_of.as_deref());
     let notices = notice.into_iter().chain(list.trouble.clone());
-    let is_all = list
-        .filters
-        .iter()
-        .any(|it| it.is_on && it.filter == Filter::All);
-    let older = words::older(list.older).filter(|_| is_all && list.empty.is_none());
+    let older = words::older(list.older);
     let quiet = |text: String| {
         div()
             .px(px(26.))

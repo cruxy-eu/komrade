@@ -51,7 +51,7 @@ pub struct FilterView {
     pub is_on: bool,
 }
 
-/// Whether the daemon has older safehouses that are not listed.
+/// Whether a list says that the daemon has older safehouses, which only one with a row for each that is known does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Older {
     None,

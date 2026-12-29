@@ -145,10 +145,14 @@ fn the_one_i_am_at_stays_when_i_search_or_choose_the_filter_again() {
 fn a_list_says_whether_there_are_older_ones_only_when_the_daemon_did() {
     let mut mail = four();
     mail.shows(Shown::Place);
+    assert_eq!(mail.list().older, Older::None, "it leaves out others too");
+    mail.does(MailCommand::Show {
+        filter: Filter::All,
+    });
     assert_eq!(mail.list().older, Older::NotKnown);
 
     mail.shows(Shown::Workspace(workspace()));
-    assert_eq!(mail.list().older, Older::NotKnown);
+    assert_eq!(mail.list().older, Older::None, "it has no row yet");
     mail.said(of_workspace(), opened(Some(4)));
     mail.takes(answers(Ok(vec![4])));
     assert_eq!(mail.list().older, Older::None);
