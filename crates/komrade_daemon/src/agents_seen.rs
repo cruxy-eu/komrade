@@ -1,6 +1,6 @@
 //! What the agents of the sessions on this machine do.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
@@ -23,7 +23,7 @@ pub(crate) struct AgentsSeen {
     /// The conversation that is kept with each session, as far as this daemon saw it there.
     kept: Mutex<BTreeMap<SessionId, Conversation>>,
     /// What changed and was not [told](Self::tell_changes) yet, in the order in which it was heard.
-    changes: Mutex<Vec<(SessionId, AgentStatusChange)>>,
+    changes: Mutex<VecDeque<(SessionId, AgentStatusChange)>>,
     /// Held while changes are told, so that they keep that order.
     telling: tokio::sync::Mutex<()>,
 }
@@ -46,20 +46,20 @@ impl AgentsSeen {
         seen
     }
 
-    /// Has `client` tell what the agents became since this was called last.
+    /// Has `client` tell what the agents became and nobody was told yet. What could not be told waits for the next call.
     pub(crate) async fn tell_changes<C: Context>(
         &self,
         client: &Client<C>,
     ) -> Result<(), SessionStoreError> {
-        if self.changes().is_empty() {
-            return Ok(());
-        }
         let _telling = self.telling.lock().await;
-        let changes = std::mem::take(&mut *self.changes());
-        for (session, change) in changes {
+        loop {
+            let next = self.changes().front().cloned();
+            let Some((session, change)) = next else {
+                return Ok(());
+            };
             client.tell_status_change(&session, change).await?;
+            self.changes().pop_front();
         }
-        Ok(())
     }
 
     /// `after` is known of the agent of `session` at `now`, of which `before` was.
@@ -71,7 +71,7 @@ impl AgentsSeen {
         now: Moment,
     ) {
         if let Some(change) = after.change_since(before, now) {
-            self.changes().push((session.clone(), change));
+            self.changes().push_back((session.clone(), change));
         }
     }
 
@@ -228,7 +228,7 @@ impl AgentsSeen {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn changes(&self) -> MutexGuard<'_, Vec<(SessionId, AgentStatusChange)>> {
+    fn changes(&self) -> MutexGuard<'_, VecDeque<(SessionId, AgentStatusChange)>> {
         self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -328,6 +328,12 @@ fn on_from(on: api::BlockedOn) -> BlockedOn {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use komrade_machine::prelude::Config;
+    use komrade_session::{MemorySessionStore, Place, SessionName, SessionStore, SessionsEvent};
+
     use super::*;
 
     fn id() -> SessionId {
@@ -489,17 +495,108 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_that_exited_while_no_daemon_ran_is_not_gone_since_the_start() {
+    fn an_agent_that_was_done_and_exited_while_no_daemon_ran_is_no_change_of_this_one() {
         let dir = tempfile::tempdir().unwrap();
         let files = AgentFiles::new(dir.path());
         files.take(&id(), report(1, AgentEvent::Started)).unwrap();
-        let working = report(2, own(AgentState::Working));
-        files.take(&id(), working).unwrap();
+        let done = report(2, own(AgentState::Done));
+        files.take(&id(), done).unwrap();
 
         let agents = AgentsSeen::over(files);
 
-        assert_eq!(state(&agents, 3), None);
+        assert_eq!(state(&agents, 3), Some(api::AgentState::Done));
         assert_eq!(became(&agents), []);
+    }
+
+    /// A store of records that can be made to fail, and lets others go first with each read.
+    struct Failing {
+        records: MemorySessionStore,
+        fails: Arc<AtomicBool>,
+    }
+
+    impl SessionStore for Failing {
+        async fn load(&self) -> Result<Vec<Session>, SessionStoreError> {
+            tokio::task::yield_now().await;
+            if self.fails.load(Ordering::Relaxed) {
+                return Err(SessionStoreError {
+                    reason: "the disk is away".into(),
+                });
+            }
+            self.records.load().await
+        }
+
+        async fn ids(&self) -> Result<BTreeSet<SessionId>, SessionStoreError> {
+            self.records.ids().await
+        }
+
+        async fn save(&self, session: &Session) -> Result<(), SessionStoreError> {
+            self.records.save(session).await
+        }
+
+        async fn save_place(
+            &self,
+            id: &SessionId,
+            place: &Place,
+            renamed: Option<&SessionName>,
+        ) -> Result<(), SessionStoreError> {
+            self.records.save_place(id, place, renamed).await
+        }
+
+        async fn remove(&self, id: &SessionId) -> Result<(), SessionStoreError> {
+            self.records.remove(id).await
+        }
+    }
+
+    fn kept(id: &str) -> Session {
+        Session::builder()
+            .id(id)
+            .path("/work/notes")
+            .branch("notes")
+            .created_at(at(0).at)
+            .build()
+    }
+
+    #[tokio::test]
+    async fn each_change_is_told_once_in_order_and_waits_while_the_records_cannot_be_read() {
+        let fails = Arc::new(AtomicBool::new(true));
+        let records = Failing {
+            records: MemorySessionStore::with([kept("one"), kept("two")]),
+            fails: Arc::clone(&fails),
+        };
+        let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let client = Client::from_config(Config::default(), records).telling(told);
+        let agents = AgentsSeen::default();
+        // The record of the second one is gone, and holds up nothing.
+        for session in ["one", "ended", "two"] {
+            agents.take(session.into(), report(1, AgentEvent::Started));
+            agents.take(session.into(), report(2, own(AgentState::Done)));
+        }
+        let blocked = AgentState::Blocked { on: None };
+        agents.take("one".into(), report(3, own(blocked)));
+
+        assert!(agents.tell_changes(&client).await.is_err());
+        assert!(events.try_recv().is_err());
+
+        fails.store(false, Ordering::Relaxed);
+        let (one, other) = tokio::join!(agents.tell_changes(&client), agents.tell_changes(&client));
+
+        assert_eq!((one, other), (Ok(()), Ok(())));
+        let mut said = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            let SessionsEvent::SessionStatusChanged {
+                session, change, ..
+            } = event
+            else {
+                panic!("{event:?}");
+            };
+            said.push((session.id.to_string(), change.to));
+        }
+        let expected = [
+            ("one".to_owned(), Some(AgentState::Done)),
+            ("two".to_owned(), Some(AgentState::Done)),
+            ("one".to_owned(), Some(blocked)),
+        ];
+        assert_eq!(said, expected);
     }
 
     #[test]
