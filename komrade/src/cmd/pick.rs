@@ -26,6 +26,7 @@ use crate::caller::name_of;
 use crate::cmd::session::open::attach;
 use crate::error::CmdError;
 use crate::global::GlobalArgs;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use recent::RecentlyOpened;
 use screen::Screen;
@@ -58,7 +59,7 @@ pub async fn pick_in_lobby(args: PickArgs, seat: &impl Seat) -> Result<(), CmdEr
 
 /// When what I chose fails, the picker is there again as it was, and says why: a worktree that it listed may be gone.
 async fn pick_in(args: PickArgs, seat: &impl Seat, runs_in: RunsIn) -> Result<(), CmdError> {
-    let picking = Picking::new(args, seat)?;
+    let picking = Picking::new(args, seat).await?;
     let mut screen = Screen::new(picking.picker(runs_in), Arc::clone(&picking.daemon));
     loop {
         let choice = screen
@@ -106,7 +107,7 @@ struct Picking<'a, S: Seat> {
 }
 
 impl<'a, S: Seat> Picking<'a, S> {
-    fn new(args: PickArgs, seat: &'a S) -> Result<Self, CmdError> {
+    async fn new(args: PickArgs, seat: &'a S) -> Result<Self, CmdError> {
         let dirs = KomradeDirs::from_env()
             .or_raise(|| CmdError::failed("Failed to locate komrade's directories"))?;
         let config = args
@@ -118,7 +119,7 @@ impl<'a, S: Seat> Picking<'a, S> {
         let new_session_in = args.new.then(|| current_worktree.clone().or(here));
         Ok(Self {
             seat,
-            daemon: Arc::new(ControlPlane::at(args.daemon)?),
+            daemon: Arc::new(as_proven(args.daemon).await?),
             recent: RecentlyOpened::new(dirs.recent()),
             recent_count: config.picker.recent,
             current_worktree,

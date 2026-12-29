@@ -11,6 +11,7 @@ use crate::cmd::session::open::show;
 use crate::cmd::workspace::{WorkspaceArg, named_in};
 use crate::error::CmdError;
 use crate::local_daemon::ControlPlane;
+use crate::local_daemon::asking::as_proven;
 
 /// Arguments for `komrade workspace open`.
 #[derive(Args)]
@@ -21,7 +22,7 @@ pub struct WorkspaceOpenArgs {
 
 /// Open the last session of a workspace, or a new terminal in it when it has none.
 pub async fn workspace_open(args: WorkspaceOpenArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.workspace.daemon.clone())?;
+    let daemon = as_proven(args.workspace.daemon.clone()).await?;
     let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
     let sessions = daemon.session_list().await?.sessions;
     let session = match last_of(&workspace.address, &sessions) {

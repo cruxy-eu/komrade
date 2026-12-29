@@ -3,6 +3,7 @@
 //! Only identifiers that more than one district must agree on live here; domain types live with their domain.
 
 mod address;
+mod asked_by;
 mod branch;
 mod commit;
 mod forge_host;
@@ -19,6 +20,7 @@ mod session;
 mod ticket;
 
 pub use address::{Address, AddressError, SessionAddress, WorkspaceAddress};
+pub use asked_by::AskedBy;
 pub use branch::{BranchName, BranchNameError};
 pub use commit::{CommitId, CommitIdError};
 pub use forge_host::{ForgeHost, ForgeHostError};

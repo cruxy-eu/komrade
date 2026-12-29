@@ -66,8 +66,8 @@ pub(crate) const NOT_PROVEN: u16 = 401;
 pub(crate) const NOT_ALLOWED: u16 = 403;
 /// The status of an operation or a feature that the daemon does not serve.
 pub(crate) const NOT_SERVED: u16 = 501;
-/// The status of a feature that is mounted and is not running.
-const UNAVAILABLE: u16 = 503;
+/// The status of a feature that is mounted and is not running, and of a token that cannot be checked now.
+pub(crate) const UNAVAILABLE: u16 = 503;
 
 /// The status that the daemon answered with is none of the control plane.
 #[derive(Debug, thiserror::Error)]

@@ -46,6 +46,14 @@ Every entry says who did it.
 The actor is what an operation of the [control plane](../architecture/control-plane.md) says of who asks, so every write of a session or a Komrade is in the journal under its own name.
 How each proves who it is, is in [who asks](../architecture/agents.md#who-asks).
 
+- **Whoever asks for something is the actor of all that it leads to.**
+  The first session of a workspace is started by whoever started the workspace, and the sessions of one that is archived or removed are ended by whoever asked for that.
+- **What nobody asked for is done by komrade**: a workspace whose worktrees were not made after all is withdrawn, and what was started in a workspace while it went is ended.
+  So is what a daemon finishes after it started again, because who had asked for it is not kept.
+- **A free session is no actor yet**: it has no address to be named by, so such an entry has no actor.
+- **What a forge or git says of a change has no actor**: a branch moved and a pull request was merged, and neither says to komrade who did that.
+- *Built today*: me, komrade and a session.
+
 ## Facts and traffic
 
 Every kind is of one of two classes, by which a reader tells them apart.

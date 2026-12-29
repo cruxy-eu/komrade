@@ -11,7 +11,7 @@ use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
     Points, PullRequestBecame, Subject, WaitsFor,
 };
-use komrade_kernel::{Address, ItemNumber, SessionAddress, SessionId};
+use komrade_kernel::{Address, AskedBy, ItemNumber, SessionAddress, SessionId};
 use komrade_questions::QuestionsEvent;
 use komrade_review::{
     self as review, ChangeHead, ChangeId, Checks, ForgeAsked, KnownSince, PullRequestNews,
@@ -82,16 +82,26 @@ impl Entries {
         recorded: Option<&BTreeSet<SessionId>>,
     ) -> Option<Happened> {
         match event {
-            SessionsEvent::SessionStarted { session, address } => {
+            SessionsEvent::SessionStarted {
+                session,
+                address,
+                asked_by,
+            } => {
                 self.started.insert(session.id.clone());
-                Some(about_session(session, address, Kind::SessionStarted))
+                let actor = who_asked(asked_by);
+                Some(about_session(actor, session, address, Kind::SessionStarted))
             }
-            SessionsEvent::SessionEnded { session, address } => {
+            SessionsEvent::SessionEnded {
+                session,
+                address,
+                asked_by,
+            } => {
                 // One whose terminal did not start keeps its record. It ends, and nobody said that it started.
                 let had_started = self.started.remove(&session.id)
                     || self.missed_some
                     || recorded.is_none_or(|recorded| recorded.contains(&session.id));
-                had_started.then(|| about_session(session, address, Kind::SessionEnded))
+                let actor = who_asked(asked_by);
+                had_started.then(|| about_session(actor, session, address, Kind::SessionEnded))
             }
             // Which conversation it is in, and which address it has now, are states of a session that goes on.
             SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => None,
@@ -105,11 +115,12 @@ impl Entries {
                     to: agent_status(change.to),
                     became_at: change.at,
                 };
-                Some(Happened {
-                    // One in no workspace has no name to be called by, and the subject has its ID.
-                    actor: address.clone().map(|address| Actor::Session { address }),
-                    ..about_session(session, address, became)
-                })
+                Some(about_session(
+                    by(address.as_ref()),
+                    session,
+                    address,
+                    became,
+                ))
             }
         }
     }
@@ -272,22 +283,35 @@ fn spent(points: review::Points) -> Points {
 
 fn of_workspaces(event: &WorkspacesEvent) -> Option<Happened> {
     match event {
-        WorkspacesEvent::WorkspacePlaced { workspace, how } => {
+        WorkspacesEvent::WorkspacePlaced {
+            workspace,
+            how,
+            asked_by,
+        } => {
             let placed = match how {
                 Placed::Started => Kind::WorkspacePlaced,
                 Placed::Adopted => Kind::WorkspaceAdopted,
             };
-            Some(about_workspace(workspace, placed))
+            Some(about_workspace(who_asked(asked_by), workspace, placed))
         }
-        // An entry said that it was placed, and none changes.
+        // An entry said that it was placed, and none changes. Whoever asked for it did not ask for this.
         WorkspacesEvent::WorkspaceWithdrawn { workspace } => {
-            Some(about_workspace(workspace, Kind::WorkspaceWithdrawn))
+            let actor = Some(Actor::Daemon);
+            Some(about_workspace(actor, workspace, Kind::WorkspaceWithdrawn))
         }
-        WorkspacesEvent::WorkspaceArchived { workspace } => {
-            Some(about_workspace(workspace, Kind::WorkspaceArchived))
+        WorkspacesEvent::WorkspaceArchived {
+            workspace,
+            asked_by,
+        } => {
+            let actor = who_asked(asked_by);
+            Some(about_workspace(actor, workspace, Kind::WorkspaceArchived))
         }
-        WorkspacesEvent::WorkspaceRemoved { workspace } => {
-            Some(about_workspace(workspace, Kind::WorkspaceRemoved))
+        WorkspacesEvent::WorkspaceRemoved {
+            workspace,
+            asked_by,
+        } => {
+            let actor = who_asked(asked_by);
+            Some(about_workspace(actor, workspace, Kind::WorkspaceRemoved))
         }
         // It was placed already, and that is said again only when it is taken back.
         WorkspacesEvent::WorkspaceMade { .. } => None,
@@ -349,6 +373,19 @@ fn is_news(known: KnownSince) -> bool {
     }
 }
 
+fn who_asked(asked_by: &AskedBy) -> Option<Actor> {
+    match asked_by {
+        AskedBy::Me => Some(Actor::Me),
+        AskedBy::Session { id: _, address } => by(address.as_deref()),
+        AskedBy::Nobody => Some(Actor::Daemon),
+    }
+}
+
+/// The session at `address`. One in no workspace has no name that an entry could call it by.
+fn by(address: Option<&SessionAddress>) -> Option<Actor> {
+    address.cloned().map(|address| Actor::Session { address })
+}
+
 /// Who sent a message from `address`. A name alone is mine: no Komrade writes yet.
 fn sender(address: &Address) -> Option<Actor> {
     match address {
@@ -384,9 +421,9 @@ fn about_pull_request(
     about_change(change, Kind::PullRequestChanged { number, became })
 }
 
-fn about_workspace(workspace: &Workspace, kind: Kind) -> Happened {
+fn about_workspace(actor: Option<Actor>, workspace: &Workspace, kind: Kind) -> Happened {
     Happened {
-        actor: None,
+        actor,
         subject: Some(Subject::Workspace {
             address: workspace.address.clone(),
         }),
@@ -411,9 +448,14 @@ fn agent_status(state: Option<AgentState>) -> AgentStatus {
     }
 }
 
-fn about_session(session: &Session, address: &Option<SessionAddress>, kind: Kind) -> Happened {
+fn about_session(
+    actor: Option<Actor>,
+    session: &Session,
+    address: &Option<SessionAddress>,
+    kind: Kind,
+) -> Happened {
     Happened {
-        actor: None,
+        actor,
         subject: Some(Subject::Session {
             id: session.id.clone(),
             address: address.clone(),
@@ -486,6 +528,7 @@ mod tests {
         FeatureEvent::Sessions(Box::new(SessionsEvent::SessionStarted {
             session: session(id),
             address: None,
+            asked_by: AskedBy::Me,
         }))
     }
 
@@ -493,6 +536,7 @@ mod tests {
         FeatureEvent::Sessions(Box::new(SessionsEvent::SessionEnded {
             session: session(id),
             address: Some("claude@kp/api".parse().unwrap()),
+            asked_by: AskedBy::Me,
         }))
     }
 
@@ -660,6 +704,7 @@ mod tests {
         let made = WorkspacesEvent::WorkspaceMade {
             workspace: workspace(),
             directory: SECRET.into(),
+            asked_by: AskedBy::Me,
         };
         assert_eq!(kind(FeatureEvent::Workspaces(Box::new(made))), None);
     }
@@ -669,6 +714,7 @@ mod tests {
         let placed = |how| WorkspacesEvent::WorkspacePlaced {
             workspace: workspace(),
             how,
+            asked_by: AskedBy::Me,
         };
         for (event, kind) in [
             (placed(Placed::Started), Kind::WorkspacePlaced),
@@ -682,18 +728,25 @@ mod tests {
             (
                 WorkspacesEvent::WorkspaceArchived {
                     workspace: workspace(),
+                    asked_by: AskedBy::Me,
                 },
                 Kind::WorkspaceArchived,
             ),
             (
                 WorkspacesEvent::WorkspaceRemoved {
                     workspace: workspace(),
+                    asked_by: AskedBy::Me,
                 },
                 Kind::WorkspaceRemoved,
             ),
         ] {
+            // komrade withdraws one by itself, whoever asked for it.
+            let actor = match kind {
+                Kind::WorkspaceWithdrawn => Actor::Daemon,
+                _ => Actor::Me,
+            };
             let expected = Happened {
-                actor: None,
+                actor: Some(actor),
                 subject: Some(Subject::Workspace {
                     address: "kp/api".parse().unwrap(),
                 }),
@@ -748,6 +801,40 @@ mod tests {
                 };
                 let event = FeatureEvent::Sessions(Box::new(event));
                 assert_eq!(entry(event), Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn an_entry_is_by_whoever_asked_and_by_nobody_when_that_session_has_no_name() {
+        let claude: SessionAddress = "claude@kp/api".parse().unwrap();
+        let session_at = |address| AskedBy::Session {
+            id: "e5f6a7b8".into(),
+            address,
+        };
+        for (asked_by, actor) in [
+            (AskedBy::Me, Some(Actor::Me)),
+            (AskedBy::Nobody, Some(Actor::Daemon)),
+            (
+                session_at(Some(Box::new(claude.clone()))),
+                Some(Actor::Session { address: claude }),
+            ),
+            (session_at(None), None),
+        ] {
+            let of_session = SessionsEvent::SessionStarted {
+                session: session("a1b2c3d4"),
+                address: None,
+                asked_by: asked_by.clone(),
+            };
+            let of_workspace = WorkspacesEvent::WorkspaceRemoved {
+                workspace: workspace(),
+                asked_by,
+            };
+            for event in [
+                FeatureEvent::Sessions(Box::new(of_session)),
+                FeatureEvent::Workspaces(Box::new(of_workspace)),
+            ] {
+                assert_eq!(entry(event).unwrap().actor, actor);
             }
         }
     }

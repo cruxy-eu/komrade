@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    BranchName, NamedRepository, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
+    AskedBy, BranchName, NamedRepository, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
     AddRepository, AddRepositoryError, Answer, AtPath, BranchNaming, BranchStart, FirstSession,
@@ -181,7 +181,11 @@ impl Machine {
             workspace: at_links(),
             repository: repository(of),
         });
-        self.hears(Input::Asked { id, request })
+        self.hears(Input::Asked {
+            id,
+            asked_by: AskedBy::Me,
+            request,
+        })
     }
 
     fn saved(&mut self) -> Vec<Output> {
@@ -510,7 +514,11 @@ fn one_that_was_cut_off_is_made_by_the_next_daemon_and_one_that_i_removed_by_han
     let request = Request::Finish {
         workspace: at_links(),
     };
-    let reading = machine.hears(Input::Asked { id: ID, request });
+    let reading = machine.hears(Input::Asked {
+        id: ID,
+        asked_by: AskedBy::Me,
+        request,
+    });
     let making = machine.taken(&reading);
     let answers = machine.goes_on(making.clone());
 

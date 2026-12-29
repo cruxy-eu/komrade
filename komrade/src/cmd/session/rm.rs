@@ -2,7 +2,8 @@ use crate::caller::Caller;
 use crate::cmd::session::end_with_worktree::{Outcome, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::session::named::{dir_name, find, short_id};
 use crate::error::CmdError;
-use crate::local_daemon::{ControlPlane, SocketArgs};
+use crate::local_daemon::SocketArgs;
+use crate::local_daemon::asking::as_proven;
 use crate::prompt;
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -30,7 +31,7 @@ pub struct RmArgs {
 
 /// Ends a session. The worktree that was made for it goes with it, unless somebody adopted that.
 pub async fn rm<S: Seat>(args: RmArgs, seat: &S) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon.clone())?;
+    let daemon = as_proven(args.daemon.clone()).await?;
     let list = daemon.session_list().await?;
     let session = find(&list.sessions, &args.query.join(" "))?;
 

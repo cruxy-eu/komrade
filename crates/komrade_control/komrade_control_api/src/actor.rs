@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use komrade_kernel::{SessionAddress, SessionId};
+use komrade_kernel::{AskedBy, SessionAddress, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// Who asks something of a feature. The control server says it, from the proof that came with the request, and never the
@@ -22,6 +22,18 @@ pub enum Actor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         address: Option<SessionAddress>,
     },
+}
+
+impl From<Actor> for AskedBy {
+    fn from(actor: Actor) -> Self {
+        match actor {
+            Actor::Me => Self::Me,
+            Actor::Session { id, address } => Self::Session {
+                id,
+                address: address.map(Box::new),
+            },
+        }
+    }
 }
 
 /// What proves that a request comes from a session. Whoever has it is that session, so its `Debug` does not say it.

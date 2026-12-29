@@ -405,7 +405,7 @@ mod tests {
 
     impl Proofs for NoAgentAsks {
         async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
-            Err(NotProven {
+            Err(NotProven::DoesNotHold {
                 reason: "this daemon gives out no tokens".to_owned(),
             })
         }

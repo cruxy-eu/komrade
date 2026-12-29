@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use komrade_kernel::{
-    Address, BranchName, FolderName, MachineName, NamedRepository, ProjectName, RemoteUrl,
+    Address, AskedBy, BranchName, FolderName, MachineName, NamedRepository, ProjectName, RemoteUrl,
     Repository, WorkspaceAddress, WorkspaceName,
 };
 use komrade_workspaces::{
@@ -184,6 +184,7 @@ fn ask(hub: &mut Workspaces, asked: StartWorkspace) -> Vec<Output> {
         hub,
         Input::Asked {
             id: ID,
+            asked_by: AskedBy::Me,
             request: Request::Start(asked),
         },
     )
@@ -327,6 +328,7 @@ fn a_workspace_is_named_kept_and_then_made() {
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
                 workspace: making_it,
                 how: Placed::Started,
+                asked_by: AskedBy::Me,
             }),
             Output::MakeWorktrees {
                 id: ID,
@@ -357,6 +359,7 @@ fn a_workspace_is_named_kept_and_then_made() {
             Output::Emit(WorkspacesEvent::WorkspaceMade {
                 workspace: expected.clone(),
                 directory: "/git/kp/fix-inbox".into(),
+                asked_by: AskedBy::Me,
             }),
             Output::Answer {
                 id: ID,
@@ -591,6 +594,7 @@ fn a_workspace_of_several_repositories_has_one_branch_and_ends_with_the_director
         &mut hub,
         Input::Asked {
             id: ID,
+            asked_by: AskedBy::Me,
             request: Request::End {
                 workspace: at("kp/fix-links-2"),
                 how: End::Remove,
@@ -837,6 +841,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
         &mut removing,
         Input::Asked {
             id: ID,
+            asked_by: AskedBy::Me,
             request: Request::End {
                 workspace: at("kp/authz"),
                 how: End::Remove,
@@ -1225,6 +1230,7 @@ fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh()
 fn start_on(id: RequestId, repositories: &[&str]) -> Input {
     Input::Asked {
         id,
+        asked_by: AskedBy::Me,
         request: Request::Start(StartWorkspace {
             repositories: repositories.iter().copied().map(repository).collect(),
             ..asking("fix links")
@@ -1398,6 +1404,7 @@ fn a_name_that_was_taken_while_a_clone_was_made_is_refused() {
         &mut hub,
         Input::Asked {
             id: adopting,
+            asked_by: AskedBy::Me,
             request: Request::Adopt {
                 path: "/git/kp/main".into(),
                 name: Some(links.name.clone()),
@@ -1698,7 +1705,14 @@ fn answered(
     branches: &[&str],
 ) -> Result<Proposals, StartWorkspaceError> {
     let request = Request::Propose(asked);
-    let mut outputs = hears(hub, Input::Asked { id: ID, request });
+    let mut outputs = hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     // Once more when one is found that is to be compared.
     while let [Output::ReadTaken { .. }] = outputs.as_slice() {
         outputs = hears(hub, taken(&[("/git/kp/main", branches)], &["main"]));
@@ -1980,7 +1994,14 @@ fn a_branch_that_git_has_checked_out_anywhere_is_not_checked_out_once_more() {
         ..names_taken(&[("/git/kp/main", &both), (docs, &both)], &[])
     };
     let answers = |hub: &mut Workspaces, request: Request| {
-        hears(hub, Input::Asked { id: ID, request });
+        hears(
+            hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+        );
         let taken = Ok(taken.clone());
         hears(hub, Input::TakenRead { id: ID, taken })
     };
@@ -2039,7 +2060,14 @@ fn a_proposal_says_how_the_branch_stands_that_it_starts_from_or_checks_out() {
         standing: behind,
     };
     let request = Request::Propose(asked);
-    let mut outputs = hears(&mut hub, Input::Asked { id: ID, request });
+    let mut outputs = hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     let mut compared = Vec::new();
     // What is compared is only what was asked for.
     while let [Output::ReadTaken { compare, .. }] = outputs.as_slice() {
@@ -2241,7 +2269,14 @@ fn a_proposal_waits_for_no_workspace_that_is_being_made() {
     let request = Request::Propose(thinking_of("metrics"));
     let id = RequestId::new(2);
 
-    let outputs = hears(&mut hub, Input::Asked { id, request });
+    let outputs = hears(
+        &mut hub,
+        Input::Asked {
+            id,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
 
     assert!(
         matches!(outputs.as_slice(), [Output::ReadTaken { id: of, .. }] if *of == id),
@@ -2257,7 +2292,14 @@ fn the_branches_of_a_folder_of_a_release_start_from_its_branch() {
             project: kp(),
             folders: vec![FolderName::new(folder).expect("a folder")],
         });
-        hears(&mut hub, Input::Asked { id: ID, request });
+        hears(
+            &mut hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+        );
         let outputs = hears(&mut hub, taken(&[("/git/kp/main", branches)], &[]));
         match outputs.as_slice() {
             [

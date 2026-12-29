@@ -1,4 +1,4 @@
-use komrade_session::{Answer, Request, Session, SessionId};
+use komrade_session::{Answer, AskedBy, Request, Session, SessionId};
 
 use crate::client::Context;
 use crate::client::run::{NotAnswered, Run};
@@ -30,6 +30,7 @@ async fn load<C: Context>(context: &C) -> Result<Run<'_, C>, PruneSessionsError>
 pub(in crate::client) async fn forget_gone<C: Context>(
     context: &C,
     seen: &[SessionId],
+    asked_by: AskedBy,
 ) -> Result<Vec<Session>, PruneSessionsError> {
     let mut run = load(context).await?;
     let ids = run
@@ -39,7 +40,7 @@ pub(in crate::client) async fn forget_gone<C: Context>(
         .map(|session| session.id.clone())
         .filter(|id| seen.contains(id))
         .collect();
-    match run.ask(Request::Forget { ids }).await {
+    match run.ask(Request::Forget { ids, asked_by }).await {
         Ok(Answer::Forgotten(Ok(sessions))) => Ok(sessions),
         Ok(Answer::Forgotten(Err(error))) => Err(PruneSessionsError::Refused { error }),
         Ok(answer) => Err(PruneSessionsError::NotAnswered {

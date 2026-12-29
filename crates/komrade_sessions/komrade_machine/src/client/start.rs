@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Called, Owner, Request, Session, SessionId, Show, StartSession};
+use komrade_session::{
+    Answer, AskedBy, Called, Owner, Request, Session, SessionId, Show, StartSession,
+};
 use nanoid::nanoid;
 
 use crate::client::Context;
@@ -96,7 +98,9 @@ pub(in crate::client) async fn start_session<C: Context>(
         });
     }
 
-    start(&mut run, make_worktree(ctx, prompt, opts)?).await
+    // The old factory alone does this, by itself.
+    let made = make_worktree(ctx, prompt, opts)?;
+    start(&mut run, made, AskedBy::Nobody).await
 }
 
 /// A worktree that was made for a session, which starts in it.
@@ -148,18 +152,20 @@ pub(in crate::client) fn make_worktree<C: Context>(
 pub(in crate::client) async fn start_in_worktree<C: Context>(
     ctx: &C,
     made: MadeWorktree,
+    asked_by: AskedBy,
 ) -> Result<StartSessionOutput, StartSessionError> {
     let mut run = Run::load(ctx)
         .await
         .map_err(|error| StartSessionError::NotLoaded {
             reason: error.reason,
         })?;
-    start(&mut run, made).await
+    start(&mut run, made, asked_by).await
 }
 
 async fn start<C: Context>(
     run: &mut Run<'_, C>,
     made: MadeWorktree,
+    asked_by: AskedBy,
 ) -> Result<StartSessionOutput, StartSessionError> {
     let request = Request::Start(Box::new(StartSession {
         id: new_session_id(),
@@ -171,6 +177,7 @@ async fn start<C: Context>(
         source_branch: made.source_branch,
         owner: made.opts.owner,
         show: made.opts.switch.then_some(Show::LastUsed),
+        asked_by,
     }));
     match run.ask(request).await {
         Ok(Answer::Started(Ok(session))) => Ok(StartSessionOutput {

@@ -132,7 +132,9 @@ async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
     } = OfSession::from_env(cli)?;
     let told = told().await?;
     let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
-    let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket);
+    let asks = Asks::from_env().ok();
+    let reporter = asks.clone().unwrap_or(Asks::Me);
+    let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket, reporter);
     let called = Called {
         cli,
         session,
@@ -143,9 +145,7 @@ async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
         since,
         answered_within: ANSWERED_WITHIN,
     };
-    called
-        .answer(&reports, Asks::from_env().ok(), print_out)
-        .await;
+    called.answer(&reports, asks, print_out).await;
     Some(())
 }
 
@@ -401,7 +401,8 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let socket = daemon.socket().socket.unwrap();
-        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);
+        let asks = Asks::WithToken(Token::new(TOKEN_OF_THE_SESSION).unwrap());
+        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket, asks.clone());
         let called = Called {
             cli: AgentCli::Claude,
             session: "a1b2c3d4".into(),
@@ -417,7 +418,6 @@ mod tests {
             printed = Some(text.to_owned());
             Ok(())
         };
-        let asks = Asks::WithToken(Token::new(TOKEN_OF_THE_SESSION).unwrap());
         soon(called.answer(&reports, Some(asks), print)).await;
         (printed, daemon.asked())
     }

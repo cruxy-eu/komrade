@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{
-    Address, BranchName, ItemNumber, MachineName, NamedRepository, ProjectName, RemoteUrl,
+    Address, AskedBy, BranchName, ItemNumber, MachineName, NamedRepository, ProjectName, RemoteUrl,
     Repository, RepositoryCode, WorkspaceAddress,
 };
 use komrade_workspaces::{
@@ -206,7 +206,14 @@ fn proposed(
     Result<Vec<Proposal>, StartWorkspaceError>,
 ) {
     let request = Request::Propose(asked);
-    let mut outputs = hears(hub, Input::Asked { id: ID, request });
+    let mut outputs = hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     let mut asked_about = BTreeSet::new();
     // It ends: a number is looked up once, and what is taken is read again only for another branch.
     for _ in 0..5 {
@@ -534,7 +541,14 @@ fn why_and_name(
 fn refused_when(looked_up: &LookedUp) -> StartWorkspaceError {
     let mut hub = hub();
     let request = Request::Propose(thinking_of("#88"));
-    hears(&mut hub, Input::Asked { id: ID, request });
+    hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     let found = [WIDGETS, GIZMOS]
         .map(|it| (repository(it), looked_up.clone()))
         .into();
@@ -588,7 +602,15 @@ fn the_forge_is_asked_once_for_a_number_while_i_fill_in_the_rest_and_again_after
     let mut hub = hub();
     let mut propose = |asked: ProposeWorkspace, now| {
         let request = Request::Propose(asked);
-        let outputs = hears_at(&mut hub, Input::Asked { id: ID, request }, now);
+        let outputs = hears_at(
+            &mut hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+            now,
+        );
         if let [Output::LookUp { repositories, .. }] = outputs.as_slice() {
             hears_at(&mut hub, found(&[issue(WIDGETS)], repositories), now);
         }
@@ -621,7 +643,15 @@ fn a_forge_that_is_off_is_asked_once_when_i_say_so_and_what_it_said_stays() {
     };
     let mut ask = |asked: ProposeWorkspace, now| {
         let request = Request::Propose(asked);
-        let mut outputs = hears_at(&mut hub, Input::Asked { id: ID, request }, now);
+        let mut outputs = hears_at(
+            &mut hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+            now,
+        );
         let mut how = None;
         if let [
             Output::LookUp {
@@ -696,7 +726,14 @@ fn on_the_pull_request(hub: &mut Workspaces) -> Vec<Output> {
         first_session: None,
     };
     let request = Request::Start(asked);
-    hears(hub, Input::Asked { id: ID, request });
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     hears(hub, read(&["main"]))
 }
 
@@ -708,7 +745,14 @@ fn a_branch_that_was_never_fetched_is_fetched_before_it_is_checked_out() {
     // Another request goes on meanwhile.
     let id = RequestId::new(2);
     let request = Request::Propose(thinking_of("metrics"));
-    let other = hears(&mut hub, Input::Asked { id, request });
+    let other = hears(
+        &mut hub,
+        Input::Asked {
+            id,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     let fetched = Ok(());
     let looks_again = hears(&mut hub, Input::BranchFetched { id: ID, fetched });
     let kept = hears(&mut hub, read(&["main", "fix/uploads"]));
@@ -778,7 +822,15 @@ fn proposed_for_words(
     now: DateTime<Utc>,
 ) -> (AskForge, Vec<Proposal>) {
     let request = Request::Propose(asked);
-    let outputs = hears_at(hub, Input::Asked { id: ID, request }, now);
+    let outputs = hears_at(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+        now,
+    );
     let [Output::FindTitles { ask, .. }] = outputs.as_slice() else {
         panic!("titles are looked for: {outputs:?}");
     };
@@ -951,7 +1003,14 @@ fn two_letters_are_looked_for_in_no_title() {
     let mut hub = hub();
     let request = Request::Propose(thinking_of(" up "));
 
-    let outputs = hears(&mut hub, Input::Asked { id: ID, request });
+    let outputs = hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
 
     assert!(
         matches!(outputs.as_slice(), [Output::ReadTaken { .. }]),
@@ -999,7 +1058,14 @@ fn words_that_give_no_name_list_what_has_them_in_its_title() {
         let answers = |found: Input| {
             let mut hub = hub();
             let request = asked();
-            let outputs = hears(&mut hub, Input::Asked { id: ID, request });
+            let outputs = hears(
+                &mut hub,
+                Input::Asked {
+                    id: ID,
+                    asked_by: AskedBy::Me,
+                    request,
+                },
+            );
             assert!(
                 matches!(
                     outputs.as_slice(),
@@ -1109,7 +1175,14 @@ fn a_branch_that_another_repository_has_too_is_listed_below_its_pull_request() {
             ..Taken::default()
         };
         let request = Request::Propose(thinking_of("failed uploads"));
-        hears(&mut hub, Input::Asked { id: ID, request });
+        hears(
+            &mut hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+        );
         let its_own = ForgeItem {
             title: "Failed uploads".into(),
             ..pull_request(WIDGETS, on)

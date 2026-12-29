@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
-use komrade_kernel::SessionId;
+use komrade_kernel::{AskedBy, SessionId};
 use komrade_sessions_api::{Caller, Place, StartSession, WorkspaceAddress};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -28,7 +28,10 @@ pub struct SessionsHandle {
 /// What the task takes, one at a time.
 enum Told {
     Places(BTreeMap<PathBuf, Place>),
-    Start(StartSession),
+    Start {
+        asked_by: AskedBy,
+        start: StartSession,
+    },
     Ended(WorkspaceAddress),
     DirectoryGone(PathBuf),
     Enroll {
@@ -37,6 +40,7 @@ enum Told {
         answer: oneshot::Sender<Result<(), KeepPlacesError>>,
     },
     Vacate {
+        asked_by: AskedBy,
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
@@ -58,9 +62,10 @@ impl SessionsHandle {
         self.tell(Told::Places(places));
     }
 
-    /// Starts the first session of a workspace that was made. One that does not start is logged: I start one myself.
-    pub fn start_first(&self, start: StartSession) {
-        self.tell(Told::Start(start));
+    /// Starts the first session of a workspace that was made, as `asked_by` whoever asked for that. One that does not
+    /// start is logged: I start one myself.
+    pub fn start_first(&self, asked_by: AskedBy, start: StartSession) {
+        self.tell(Told::Start { asked_by, start });
     }
 
     /// `workspace` is no more, or was archived: ends what was started in it since it was vacated.
@@ -106,6 +111,7 @@ impl SessionsHandle {
     /// [`EndAllError`] when one of them may still run.
     pub async fn vacate(
         &self,
+        asked_by: AskedBy,
         workspace: &WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
@@ -114,6 +120,7 @@ impl SessionsHandle {
     ) -> Result<(), EndAllError> {
         let (answer, answered) = oneshot::channel();
         self.tell(Told::Vacate {
+            asked_by,
             workspace: workspace.clone(),
             places,
             going,
@@ -164,14 +171,16 @@ async fn take<C: SessionsContext>(
                 // Whoever stopped waiting was told that it may not be kept.
                 let _ = answer.send(enrolled);
             }
-            Told::Start(start) => {
+            Told::Start { asked_by, start } => {
                 let place = start.place.clone();
-                if let Err(error) = context.start(start).await {
+                if let Err(error) = context.start(asked_by, start).await {
                     tracing::warn!(?place, %error, "the first session of a workspace did not start");
                 }
             }
             Told::Ended(workspace) => {
+                // Whoever ended the workspace did not know of them.
                 let ending = context.end_all_of(
+                    AskedBy::Nobody,
                     workspace.clone(),
                     BTreeMap::new(),
                     Vec::new(),
@@ -189,6 +198,7 @@ async fn take<C: SessionsContext>(
                 }
             }
             Told::Vacate {
+                asked_by,
                 workspace,
                 places,
                 going,
@@ -201,7 +211,7 @@ async fn take<C: SessionsContext>(
                 let ended = tokio::select! {
                     biased;
                     () = answer.closed() => continue,
-                    ended = context.end_all_of(workspace, places, going, agreed, caller) => ended,
+                    ended = context.end_all_of(asked_by, workspace, places, going, agreed, caller) => ended,
                 };
                 let _ = answer.send(ended);
             }

@@ -2,6 +2,7 @@ use crate::caller::name_of;
 use crate::cmd::session::named::{named, short_id};
 use crate::error::CmdError;
 use crate::global::here;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -23,7 +24,7 @@ pub struct OpenArgs {
 
 /// Open the session that I name, at `seat`.
 pub async fn open(args: OpenArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let session = named(&daemon, &args.query, &here()?).await?.session();
     show(&daemon, seat, &session).await
 }

@@ -897,13 +897,18 @@ Depends on: A5.
 
 Delivers:
 
-- A Komrade and a machine as [who asks](architecture/control-plane.md#who-asks), next to me and a session.
-  A listener says who a request without a proof is: me on the Unix socket, and the machine at the other end [over the mesh](architecture/control-plane.md#over-the-mesh), which is never me.
-  The actor says by way of which machine it came.
-  Me and a session are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, says of the actor of a stream whether it may follow, and a session proves itself with its token.
-- Every command of the CLI that an agent runs, and its hooks, prove their session with its token, and each feature decides by the actor what it may do.
-  `komrade whoami` does so already.
+- Me and a session as [who asks](architecture/control-plane.md#who-asks).
+  They are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, says of the actor of a stream whether it may follow, and a session proves itself with its token.
+- Every command of the CLI that an agent runs, and its hooks, prove their session with its token.
+  Built: the commands that speak for a session refuse an agent whose session is not proven, and for the others it [counts as me](architecture/agents.md#who-asks), as before.
+- Each feature decides by the actor what it may do.
+  Built for the Walkie Talkie, the questions and the journal.
+  The sessions, the workspaces, the fleet and review still do for a session what they do for me, until I decided [what an agent may no longer do](open-questions.md#what-a-session-may-ask-for).
 - An entry of the journal has its actor from it.
+  Built for what starts, ends, is adopted, archived and removed.
+- **A machine as who asks comes with [step F2](#f2-the-control-plane-over-the-mesh), and a Komrade with [phase E](#phase-e-komrades)**: nothing can be one before.
+  A listener then says who a request without a proof is: me on the Unix socket, and the machine at the other end [over the mesh](architecture/control-plane.md#over-the-mesh), which is never me.
+  The actor then says by way of which machine it came.
 
 Depends on: C1 and B1.
 

@@ -8,11 +8,11 @@ use std::time::Duration;
 use komrade_agent_status::AgentRun;
 use komrade_control_api::{Actor, Token};
 use komrade_control_server::{AttachError, NotProven, Output};
-use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_kernel::{AskedBy, SessionId, WorkspaceAddress};
 use komrade_machine::agent_files::{AgentFiles, now};
 use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
-    Caller, Client, Context, EndSessionError, KeptSession, Lobby, OpenSessionError,
+    Caller, Client, Context, EndAllOpts, EndSessionError, KeptSession, Lobby, OpenSessionError,
     OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
     RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
@@ -20,8 +20,8 @@ use komrade_session::{
     AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
     ForgetSessionsError, FromTerminal, OpenSessionError as Refusal, OpenShellError as ShellRefusal,
     OpenTerminalError as TerminalRefusal, OpenedShell, Place, ReadTerminalError,
-    RenameSessionError as RenameRefusal, SeatName, Session, SessionStoreError, Sessions, Sizing,
-    StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _, SessionStoreError,
+    Sessions, Sizing, StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -369,11 +369,19 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
 }
 
 impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
-    /// The session `id` as it is kept, or `None` when no such session is.
+    /// The session `id` as it is kept, or `None` when no such session is. That the record of one cannot be read is an
+    /// error: it did not end.
     async fn kept(&self, id: SessionId) -> Result<Option<KeptSession>, String> {
         self.carry_out(|client| async move {
             let kept = client.session_kept(&id).await;
-            kept.map_err(|error| error.reason)
+            let kept = kept.map_err(|error| error.reason)?;
+            if kept.is_none() {
+                let ids = client.context().sessions().ids().await;
+                if ids.map_err(|error| error.reason)?.contains(&id) {
+                    return Err("the record of this session cannot be read".to_owned());
+                }
+            }
+            Ok(kept)
         })
         .await?
     }
@@ -644,6 +652,7 @@ where
 
     async fn start(
         &self,
+        asked_by: AskedBy,
         start: api::StartSession,
     ) -> Result<api::Session, api::StartSessionError> {
         let opts = StartInDirectoryOpts {
@@ -651,6 +660,7 @@ where
             place: start.place.map_or(Place::Free, place_from),
             name: start.name,
             prompt: start.prompt,
+            asked_by,
         };
         let runs = start.command.map_or(RunsFirst::Nothing, |command| {
             RunsFirst::Command(command.to_string())
@@ -660,6 +670,7 @@ where
 
     async fn start_with_agent(
         &self,
+        asked_by: AskedBy,
         start: api::StartSessionWithAgent,
     ) -> Result<api::Session, api::StartSessionError> {
         let agent = start.agent;
@@ -671,6 +682,7 @@ where
             place: start.place.map_or(Place::Free, place_from),
             name: start.name.or_else(|| called_after(&agent)),
             prompt: None,
+            asked_by,
         };
         self.start_running(opts, RunsFirst::Agent { line, agent })
             .await
@@ -702,16 +714,22 @@ where
     }
 
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
-        let not_proven = |reason: String| NotProven { reason };
-        let key = self.token_key.as_ref();
-        let key = key.ok_or_else(|| not_proven(NO_TOKEN_KEY.to_owned()))?;
+        // It may hold by the key that could not be read.
+        let key = self.token_key.as_ref().ok_or_else(|| NotProven::NotKnown {
+            reason: NO_TOKEN_KEY.to_owned(),
+        })?;
         let kept = match key.session_of(token.reveal()) {
-            Some(id) => self.kept(id).await.map_err(not_proven)?,
+            Some(id) => self.kept(id).await.map_err(|reason| {
+                tracing::warn!(%reason, "whether a token holds is not known, so whoever shows it is asked to wait");
+                NotProven::NotKnown { reason }
+            })?,
             None => None,
         };
         let record = kept.as_ref().map(|kept| &kept.session);
-        let id = proven_by(key, token.reveal(), record)
-            .map_err(|refused| not_proven(refused.to_string()))?;
+        let id =
+            proven_by(key, token.reveal(), record).map_err(|refused| NotProven::DoesNotHold {
+                reason: refused.to_string(),
+            })?;
         let address = kept.and_then(|kept| kept.address);
         Ok(Actor::Session { id, address })
     }
@@ -733,7 +751,7 @@ where
         let runs: Result<_, String> = runs.await.and_then(|it| it);
         runs.map_err(|reason| {
             tracing::warn!(%reason, "whether an agent runs whoever asks is not known, so they are refused");
-            NotProven { reason }
+            NotProven::NotKnown { reason }
         })
     }
 
@@ -758,7 +776,11 @@ where
         Ok(listed(&renamed.sessions, &renamed.session))
     }
 
-    async fn end(&self, end: api::EndSession) -> Result<api::Session, api::EndSessionError> {
+    async fn end(
+        &self,
+        asked_by: AskedBy,
+        end: api::EndSession,
+    ) -> Result<api::Session, api::EndSessionError> {
         let api::EndSession { id, caller } = end;
         let caller = caller_from(caller);
         // A caller in the session goes with it, and stops waiting for the answer then.
@@ -768,7 +790,7 @@ where
                 .await
                 .map_err(|error| not_ended(error.reason))?;
             let was = listed(&before, known(&before, &id)?);
-            end_session(&client, id, caller).await?;
+            end_session(&client, id, caller, asked_by).await?;
             Ok(was)
         })
         .await
@@ -777,6 +799,7 @@ where
 
     async fn start_in_worktree(
         &self,
+        asked_by: AskedBy,
         start: api::StartSessionInWorktree,
     ) -> Result<api::Session, api::StartSessionError> {
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
@@ -805,7 +828,7 @@ where
                 ))
             };
             let _changing = changing.lock().await;
-            let id = worktree.start().await.map_err(not_started)?;
+            let id = worktree.start(asked_by).await.map_err(not_started)?;
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
             let started = now.records().iter().find(|session| session.id == id);
@@ -819,6 +842,7 @@ where
 
     async fn end_with_worktree(
         &self,
+        asked_by: AskedBy,
         end: api::EndSessionWithWorktree,
     ) -> Result<api::Session, api::EndSessionError> {
         let api::EndSessionWithWorktree { id, caller, lose } = end;
@@ -844,7 +868,7 @@ where
             made.remove(&mounted, &before, session, lose.as_ref())
                 .await?;
             let _changing = changing.lock().await;
-            match end_session(&client, id, caller).await {
+            match end_session(&client, id, caller, asked_by).await {
                 // Somebody else ended it while its worktree went.
                 Ok(()) | Err(api::EndSessionError::UnknownSession) => Ok(was),
                 Err(error) => Err(error),
@@ -854,7 +878,11 @@ where
         .map_err(not_ended)?
     }
 
-    async fn prune(&self, ids: Vec<SessionId>) -> Result<api::Pruned, api::PruneSessionsError> {
+    async fn prune(
+        &self,
+        asked_by: AskedBy,
+        ids: Vec<SessionId>,
+    ) -> Result<api::Pruned, api::PruneSessionsError> {
         let not_pruned = |pruned, reason| api::PruneSessionsError::NotPruned { pruned, reason };
         self.change(move |client| async move {
             let before = client
@@ -862,7 +890,7 @@ where
                 .await
                 .map_err(|error| not_pruned(Vec::new(), error.reason))?;
             let pruned = client
-                .forget_gone(&ids)
+                .forget_gone(&ids, asked_by)
                 .await
                 .map_err(|error| match error {
                     PruneSessionsError::Refused {
@@ -1116,6 +1144,7 @@ where
 
     async fn end_all_of(
         &self,
+        asked_by: AskedBy,
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, api::Place>,
         going: Vec<PathBuf>,
@@ -1123,7 +1152,12 @@ where
         caller: Option<api::Caller>,
     ) -> Result<(), EndAllError> {
         let places = places_from(places);
-        let caller = caller_from(caller);
+        let opts = EndAllOpts {
+            workspace,
+            going,
+            caller: caller_from(caller),
+            asked_by,
+        };
         // It goes with this future, when whoever asked stops waiting for it.
         let waiting = Arc::new(());
         let asked = Arc::downgrade(&waiting);
@@ -1136,7 +1170,7 @@ where
         let ended = self
             .change(|client| async move {
                 client
-                    .end_all_of(workspace, places, going, caller, is_held_back, is_awaited)
+                    .end_all_of(places, opts, is_held_back, is_awaited)
                     .await
             })
             .await
@@ -1254,8 +1288,9 @@ async fn end_session<C: Context>(
     client: &Client<C>,
     id: SessionId,
     caller: Caller,
+    asked_by: AskedBy,
 ) -> Result<(), api::EndSessionError> {
-    match client.end_session(id, caller).await {
+    match client.end_session(id, caller, asked_by).await {
         Ok(_) => Ok(()),
         Err(EndSessionError::Refused {
             error: EndRefusal::NotKnown { .. },
@@ -1878,7 +1913,14 @@ pub(crate) mod tests {
         let places = || BTreeMap::from([(worktree.clone(), place.clone())]);
         let end = |named: &[SessionId]| {
             let named = WhileWorking::Named(named.iter().cloned().collect());
-            sessions.end_all_of(workspace.clone(), places(), vec![], named, None)
+            sessions.end_all_of(
+                AskedBy::Me,
+                workspace.clone(),
+                places(),
+                vec![],
+                named,
+                None,
+            )
         };
         works(&sessions, SESSION).await;
         let read = sessions.sessions_of(&workspace, places()).await.unwrap();
@@ -1891,7 +1933,7 @@ pub(crate) mod tests {
             prompt: None,
             command: None,
         };
-        let later = sessions.start(start).await.unwrap();
+        let later = sessions.start(AskedBy::Me, start).await.unwrap();
         works(&sessions, later.id.as_str()).await;
         let refused = end(&read).await;
         let alive = sessions.list().await.unwrap().sessions;
@@ -2177,6 +2219,7 @@ pub(crate) mod tests {
             let hanging = tokio::task::spawn_blocking(move || hangs.recv());
 
             let ending = sessions.end_all_of(
+                AskedBy::Me,
                 workspace,
                 [(worktree, place)].into(),
                 vec![],
@@ -2210,9 +2253,11 @@ pub(crate) mod tests {
         let _going = sessions.going.begin(&worktree);
 
         let limit = std::time::Duration::from_secs(10);
-        let next_to_it = sessions.start_in_worktree(start(dir.path()));
+        let next_to_it = sessions.start_in_worktree(AskedBy::Me, start(dir.path()));
         let next_to_it = tokio::time::timeout(limit, next_to_it).await;
-        let from_it = sessions.start_in_worktree(start(&worktree)).await;
+        let from_it = sessions
+            .start_in_worktree(AskedBy::Me, start(&worktree))
+            .await;
 
         assert!(
             matches!(
@@ -2569,7 +2614,10 @@ pub(crate) mod tests {
             command: Some(api::CommandLine::new("npm run dev").unwrap()),
         };
 
-        let started = sessions.start(with_a_command("dev")).await.unwrap();
+        let started = sessions
+            .start(AskedBy::Me, with_a_command("dev"))
+            .await
+            .unwrap();
         let typed = MockPtyCall::TypeLine {
             name: PtyName::new(&started.terminal),
             line: "npm run dev".to_owned(),
@@ -2577,7 +2625,7 @@ pub(crate) mod tests {
         assert!(pty.calls().contains(&typed));
 
         pty.fail_to_type("the pane is gone");
-        let refused = sessions.start(with_a_command("again")).await;
+        let refused = sessions.start(AskedBy::Me, with_a_command("again")).await;
         let Err(api::StartSessionError::CommandNotStarted { id, reason }) = refused else {
             panic!("its command was not typed: {refused:?}");
         };
@@ -2647,8 +2695,10 @@ pub(crate) mod tests {
         let sessions = sessions.starting_agents_with("'/bin/komrade'");
         let start = with_an_agent(dir.path().join("one"), "- say \"hi\"\n$(rm x)");
 
-        let (started, (id, taken)) =
-            tokio::join!(sessions.start_with_agent(start), asked_in(&sessions, None));
+        let (started, (id, taken)) = tokio::join!(
+            sessions.start_with_agent(AskedBy::Me, start),
+            asked_in(&sessions, None)
+        );
 
         let started = started.unwrap();
         assert_eq!((started.id, started.name.as_str()), (id, "claude"));
@@ -2674,14 +2724,14 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new()).await;
         let start = || with_an_agent(dir.path().join("one"), "fix it");
-        let refused = sessions.start_with_agent(start()).await;
+        let refused = sessions.start_with_agent(AskedBy::Me, start()).await;
         assert!(matches!(
             refused,
             Err(api::StartSessionError::NotStarted { .. })
         ));
         let sessions = sessions.starting_agents_with("komrade");
         let one_word = with_an_agent(dir.path().join("one"), "update");
-        let refused = sessions.start_with_agent(one_word).await;
+        let refused = sessions.start_with_agent(AskedBy::Me, one_word).await;
         let Err(api::StartSessionError::NotStarted { reason }) = refused else {
             panic!("{refused:?}")
         };
@@ -2689,7 +2739,7 @@ pub(crate) mod tests {
         assert_eq!(sessions.list().await.unwrap().sessions.len(), 1);
 
         let (refused, (id, _)) = tokio::join!(
-            sessions.start_with_agent(start()),
+            sessions.start_with_agent(AskedBy::Me, start()),
             asked_in(&sessions, Some("no claude"))
         );
 
@@ -2726,15 +2776,18 @@ pub(crate) mod tests {
         let sessions = machine(&dir, MockPtyBackend::new()).await;
         let sessions = sessions.with_token_key(Some(KEY));
         let started = sessions
-            .start(api::StartSession {
-                directory: dir.path().join("one"),
-                place: Some(api::Place::Workspace {
-                    workspace: "komrade/0.19/one".parse().unwrap(),
-                }),
-                name: Some(name("claude")),
-                prompt: None,
-                command: None,
-            })
+            .start(
+                AskedBy::Me,
+                api::StartSession {
+                    directory: dir.path().join("one"),
+                    place: Some(api::Place::Workspace {
+                        workspace: "komrade/0.19/one".parse().unwrap(),
+                    }),
+                    name: Some(name("claude")),
+                    prompt: None,
+                    command: None,
+                },
+            )
             .await
             .unwrap();
 
@@ -2768,11 +2821,12 @@ pub(crate) mod tests {
         assert_eq!(address.as_deref(), Some("login@komrade/0.19/one"));
 
         sessions
-            .end(ending(started.id.clone(), None))
+            .end(AskedBy::Me, ending(started.id.clone(), None))
             .await
             .unwrap();
         let ended = sessions.prove(token).await.unwrap_err();
-        assert_eq!(ended.reason, "this session ended");
+        let reason = "this session ended".to_owned();
+        assert_eq!(ended, NotProven::DoesNotHold { reason });
         assert_eq!(
             sessions.take_token(started.id).await,
             Err(api::TakeSessionTokenError::UnknownSession)
@@ -2802,12 +2856,48 @@ pub(crate) mod tests {
 
         for text in [with_another_key, changed, SESSION.to_owned()] {
             let refused = sessions.prove(Token::new(text.clone()).unwrap()).await;
-            let reason = refused.unwrap_err().reason;
+            let Err(NotProven::DoesNotHold { reason }) = refused else {
+                panic!("it holds for nobody, and not {refused:?}")
+            };
             assert!(!reason.contains(&text), "the reason repeats the token");
         }
+    }
+
+    #[tokio::test]
+    async fn a_token_that_cannot_be_checked_is_not_refused_as_one_that_holds_for_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.with_token_key(Some(KEY));
+        let id = SessionId::from(SESSION);
+        let given = proven(&sessions, &id).await.0;
+
+        // It runs, and its record was damaged before this daemon read it.
+        let damaged = SessionId::from("b1b2c3d4");
+        let record = dir.path().join("sessions").join(format!("{damaged}.toml"));
+        std::fs::write(&record, "id = ").unwrap();
+        let of_it = Token::new(KEY.token_of(&damaged)).unwrap();
+        let not_read = sessions.prove(of_it.clone()).await;
+        assert!(
+            matches!(not_read, Err(NotProven::NotKnown { .. })),
+            "{not_read:?}"
+        );
+        assert!(matches!(
+            sessions.take_token(damaged).await,
+            Err(api::TakeSessionTokenError::NotGiven { .. })
+        ));
+        std::fs::remove_file(record).unwrap();
+        let gone = sessions.prove(of_it).await;
+        assert!(
+            matches!(gone, Err(NotProven::DoesNotHold { .. })),
+            "{gone:?}"
+        );
 
         let keyless = sessions.with_token_key(None);
-        assert!(keyless.prove(given).await.is_err());
+        let no_key = keyless.prove(given).await;
+        assert!(
+            matches!(no_key, Err(NotProven::NotKnown { .. })),
+            "{no_key:?}"
+        );
         assert!(matches!(
             keyless.take_token(id).await,
             Err(api::TakeSessionTokenError::NotGiven { .. })
@@ -2827,13 +2917,16 @@ pub(crate) mod tests {
         };
 
         let started = sessions
-            .start(api::StartSession {
-                directory: dir.path().join("one"),
-                place: Some(workspace.clone()),
-                name: None,
-                prompt: Some("fix the login".to_owned()),
-                command: None,
-            })
+            .start(
+                AskedBy::Me,
+                api::StartSession {
+                    directory: dir.path().join("one"),
+                    place: Some(workspace.clone()),
+                    name: None,
+                    prompt: Some("fix the login".to_owned()),
+                    command: None,
+                },
+            )
             .await
             .unwrap();
         let renamed = sessions
@@ -2844,7 +2937,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let ended = sessions
-            .end(ending(started.id.clone(), None))
+            .end(AskedBy::Me, ending(started.id.clone(), None))
             .await
             .unwrap();
 
@@ -3043,7 +3136,10 @@ pub(crate) mod tests {
             let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
             let ended = sessions
-                .end(ending(SessionId::from(SESSION), Some(in_session(inside))))
+                .end(
+                    AskedBy::Me,
+                    ending(SessionId::from(SESSION), Some(in_session(inside))),
+                )
                 .await
                 .unwrap();
 
@@ -3068,7 +3164,14 @@ pub(crate) mod tests {
         let places = [(worktree, place)].into();
         let caller = Some(in_session(TMUX));
         let ended = sessions
-            .end_all_of(workspace, places, vec![], WhileWorking::Each, caller)
+            .end_all_of(
+                AskedBy::Me,
+                workspace,
+                places,
+                vec![],
+                WhileWorking::Each,
+                caller,
+            )
             .await;
 
         assert_eq!(ended, Ok(()));
@@ -3083,10 +3186,10 @@ pub(crate) mod tests {
 
         let seen = || vec![SessionId::from(SESSION), SessionId::from("e5f6a7b8")];
 
-        let none = sessions.prune(seen()).await.unwrap();
+        let none = sessions.prune(AskedBy::Me, seen()).await.unwrap();
         std::fs::remove_dir(dir.path().join("one")).unwrap();
-        let not_seen = sessions.prune(Vec::new()).await.unwrap();
-        let pruned = sessions.prune(seen()).await.unwrap();
+        let not_seen = sessions.prune(AskedBy::Me, Vec::new()).await.unwrap();
+        let pruned = sessions.prune(AskedBy::Me, seen()).await.unwrap();
 
         assert!(none.sessions.is_empty());
         assert!(not_seen.sessions.is_empty());
@@ -3105,20 +3208,26 @@ pub(crate) mod tests {
         let mounted = dir.path().join("disk/two");
         std::fs::create_dir_all(&mounted).unwrap();
         let started = sessions
-            .start(api::StartSession {
-                directory: mounted.clone(),
-                place: None,
-                name: None,
-                prompt: None,
-                command: None,
-            })
+            .start(
+                AskedBy::Me,
+                api::StartSession {
+                    directory: mounted.clone(),
+                    place: None,
+                    name: None,
+                    prompt: None,
+                    command: None,
+                },
+            )
             .await
             .unwrap();
         let pty = sessions.client.pty().unwrap();
         pty.mark_dead(&PtyName::from(started.terminal.as_str()));
         std::fs::remove_dir(&mounted).unwrap();
 
-        let pruned = sessions.prune(vec![started.id.clone()]).await.unwrap();
+        let pruned = sessions
+            .prune(AskedBy::Me, vec![started.id.clone()])
+            .await
+            .unwrap();
         let opened = sessions.open(by_id(started.id.as_str())).await;
         let seen = sessions.list().await.unwrap().sessions;
 
@@ -3141,7 +3250,9 @@ pub(crate) mod tests {
 
         sessions.list().await.unwrap();
         assert!(!told.has_changed().unwrap());
-        let ended = sessions.end(ending(SessionId::from(SESSION), None)).await;
+        let ended = sessions
+            .end(AskedBy::Me, ending(SessionId::from(SESSION), None))
+            .await;
         ended.unwrap();
 
         // It is told once the work is done, which may be a moment after the answer.
@@ -3158,10 +3269,10 @@ pub(crate) mod tests {
         pty.fail_to_kill(&PtyName::from(TMUX));
         let id = || SessionId::from(SESSION);
 
-        let ended = sessions.end(ending(id(), None)).await;
+        let ended = sessions.end(AskedBy::Me, ending(id(), None)).await;
         let after_ending = sessions.list().await.unwrap();
         std::fs::remove_dir(dir.path().join("one")).unwrap();
-        let pruned = sessions.prune(vec![id()]).await;
+        let pruned = sessions.prune(AskedBy::Me, vec![id()]).await;
         let after_pruning = sessions.list().await.unwrap();
 
         assert!(matches!(
@@ -3186,7 +3297,9 @@ pub(crate) mod tests {
         std::fs::remove_dir(dir.path().join("one")).unwrap();
         sessions.client.pty().unwrap().fail_to_list("tmux crashed");
 
-        let pruned = sessions.prune(vec![SessionId::from(SESSION)]).await;
+        let pruned = sessions
+            .prune(AskedBy::Me, vec![SessionId::from(SESSION)])
+            .await;
 
         assert!(matches!(
             pruned,
@@ -3215,16 +3328,19 @@ pub(crate) mod tests {
                 let hanging = tokio::task::spawn_blocking(move || hangs.recv());
 
                 let is_over = if change == "start" {
-                    let start = sessions.start(api::StartSession {
-                        directory: dir.path().join("one"),
-                        place: None,
-                        name: Some(name("notes")),
-                        prompt: None,
-                        command: None,
-                    });
+                    let start = sessions.start(
+                        AskedBy::Me,
+                        api::StartSession {
+                            directory: dir.path().join("one"),
+                            place: None,
+                            name: Some(name("notes")),
+                            prompt: None,
+                            command: None,
+                        },
+                    );
                     tokio::time::timeout(soon, start).await.is_ok()
                 } else if change == "end" {
-                    let end = sessions.end(ending(SessionId::from(SESSION), None));
+                    let end = sessions.end(AskedBy::Me, ending(SessionId::from(SESSION), None));
                     tokio::time::timeout(soon, end).await.is_ok()
                 } else {
                     let rename = sessions.rename(api::RenameSession {
@@ -3291,13 +3407,16 @@ pub(crate) mod tests {
         let unknown = || SessionId::from("e5f6a7b8");
 
         let not_started = sessions
-            .start(api::StartSession {
-                directory: dir.path().join("gone"),
-                place: None,
-                name: None,
-                prompt: None,
-                command: None,
-            })
+            .start(
+                AskedBy::Me,
+                api::StartSession {
+                    directory: dir.path().join("gone"),
+                    place: None,
+                    name: None,
+                    prompt: None,
+                    command: None,
+                },
+            )
             .await;
         let taken = sessions
             .rename(api::RenameSession {
@@ -3322,7 +3441,7 @@ pub(crate) mod tests {
         );
         assert_eq!(not_renamed, Err(api::RenameSessionError::UnknownSession));
         assert_eq!(
-            sessions.end(ending(unknown(), None)).await,
+            sessions.end(AskedBy::Me, ending(unknown(), None)).await,
             Err(api::EndSessionError::UnknownSession)
         );
     }

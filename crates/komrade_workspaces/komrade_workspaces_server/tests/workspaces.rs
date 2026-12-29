@@ -14,7 +14,8 @@ use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer,
 };
 use komrade_kernel::{
-    BranchName, ItemNumber, MachineName, RemoteUrl, Repository, SessionId, WorkspaceAddress,
+    AskedBy, BranchName, ItemNumber, MachineName, RemoteUrl, Repository, SessionId,
+    WorkspaceAddress,
 };
 use komrade_workspaces::{
     self as core, BranchNaming, BuildDirectoriesError, Checkouts, CloneToRemove, EnrollError,
@@ -277,6 +278,7 @@ impl Occupants for Running {
 
     async fn vacate(
         &self,
+        _: &AskedBy,
         workspace: &WorkspaceAddress,
         premises: &Premises,
         agreed: &BTreeSet<SessionId>,
@@ -339,6 +341,7 @@ impl Occupants for Running {
 
     async fn end(
         &self,
+        _: &AskedBy,
         _: &Path,
         named: &BTreeSet<SessionId>,
     ) -> Result<(), core::EndOccupantsError> {

@@ -4,7 +4,7 @@ use crate::prelude::*;
 use crate::worktree::WorktreeManager;
 use komrade_git::GitBackend;
 use komrade_pty::PtyBackend;
-use komrade_session::{AgentStatusChange, Seat, SessionStore, SessionsEvent};
+use komrade_session::{AgentStatusChange, AskedBy, Seat, SessionStore, SessionsEvent};
 use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 
@@ -25,7 +25,7 @@ pub use start::{MadeWorktree, StartSessionError, StartSessionOpts, StartSessionO
 mod handed;
 use handed::Places;
 pub use handed::{
-    ChangedSession, EndAllError, EndSessionError, KeepPlacesError, RenameSessionError,
+    ChangedSession, EndAllError, EndAllOpts, EndSessionError, KeepPlacesError, RenameSessionError,
     StartInDirectoryError, StartInDirectoryOpts,
 };
 
@@ -152,8 +152,9 @@ impl<C: Context> Client<C> {
     pub async fn start_in_worktree(
         &self,
         made: MadeWorktree,
+        asked_by: AskedBy,
     ) -> std::result::Result<StartSessionOutput, StartSessionError> {
-        start::start_in_worktree(&self.context, made).await
+        start::start_in_worktree(&self.context, made, asked_by).await
     }
 
     /// Takes whose each directory is, whole: the workspaces of this machine, and the worktrees in them that are none
@@ -202,39 +203,29 @@ impl<C: Context> Client<C> {
             .clone()
     }
 
-    /// End every session of `workspace`, and what runs in them. The first that does not end stops it, and none ends
-    /// while another session is in one of the directories `going`, which go next. This removes none of them, and a
+    /// End every session of the workspace of `opts`, and what runs in them. The first that does not end stops it, and
+    /// none ends while another session is in one of the directories that go next. This removes none of them, and a
     /// terminal that I started there by hand goes on.
     ///
     /// `places` says whose each directory of the workspace is now, and counts over what was stated before. Once
-    /// `is_awaited` says that nobody waits any more, no further session is ended. The session that `caller` is in ends
-    /// last, and its clients go to the lobby first.
+    /// `is_awaited` says that nobody waits any more, no further session is ended.
     ///
     /// None ends while one of them `is_held_back`, which is asked of every session of the machine right before the first
     /// ends.
     pub async fn end_all_of(
         &self,
-        workspace: komrade_session::WorkspaceAddress,
         places: std::collections::BTreeMap<PathBuf, komrade_session::Place>,
-        going: Vec<PathBuf>,
-        caller: Caller,
+        opts: EndAllOpts,
         is_held_back: impl Fn(&komrade_session::SessionId) -> bool + Send + Sync,
         is_awaited: impl Fn() -> bool + Send + Sync,
     ) -> std::result::Result<Vec<Session>, EndAllError> {
         let mut known = self.places();
         known.extend(handed::resolved(places));
-        let going = handed::resolved_too(going);
-        let context = &self.context;
-        handed::end_all_of(
-            context,
-            known,
-            workspace,
-            going,
-            caller,
-            is_held_back,
-            is_awaited,
-        )
-        .await
+        let opts = EndAllOpts {
+            going: handed::resolved_too(opts.going),
+            ..opts
+        };
+        handed::end_all_of(&self.context, known, opts, is_held_back, is_awaited).await
     }
 
     /// The same as [`sessions_now`](Self::sessions_now), where `places` counts over what was stated before, as it does
@@ -314,8 +305,9 @@ impl<C: Context> Client<C> {
         &self,
         id: komrade_session::SessionId,
         caller: Caller,
+        asked_by: AskedBy,
     ) -> std::result::Result<Session, EndSessionError> {
-        handed::end(&self.context, id, caller).await
+        handed::end(&self.context, id, caller, asked_by).await
     }
 
     /// Start the terminal of the session `id` again when it is down. Nothing shows it.
@@ -497,8 +489,9 @@ impl<C: Context> Client<C> {
     pub async fn forget_gone(
         &self,
         seen: &[SessionId],
+        asked_by: AskedBy,
     ) -> std::result::Result<Vec<Session>, PruneSessionsError> {
-        prune::forget_gone(&self.context, seen).await
+        prune::forget_gone(&self.context, seen, asked_by).await
     }
 
     /// Remove the one session that `query` matches (as

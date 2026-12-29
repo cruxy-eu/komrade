@@ -7194,6 +7194,7 @@ dependencies = [
  "kibernetika_apimachinery",
  "komrade_kernel",
  "thiserror 2.0.17",
+ "tracing",
 ]
 
 [[package]]

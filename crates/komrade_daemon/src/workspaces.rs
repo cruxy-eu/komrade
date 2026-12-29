@@ -9,7 +9,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use komrade_control_server::FeatureServer;
 use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
-use komrade_kernel::{ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{AskedBy, ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
@@ -91,6 +91,7 @@ impl Occupants for SessionsInWorkspaces {
 
     async fn vacate(
         &self,
+        asked_by: &AskedBy,
         workspace: &WorkspaceAddress,
         premises: &Premises,
         agreed: &BTreeSet<SessionId>,
@@ -104,6 +105,7 @@ impl Occupants for SessionsInWorkspaces {
         let going = premises.worktrees.clone();
         let vacated = sessions
             .vacate(
+                asked_by.clone(),
                 workspace,
                 places,
                 going,
@@ -144,6 +146,7 @@ impl Occupants for SessionsInWorkspaces {
 
     async fn end(
         &self,
+        asked_by: &AskedBy,
         directory: &Path,
         named: &BTreeSet<SessionId>,
     ) -> Result<(), EndOccupantsError> {
@@ -157,7 +160,7 @@ impl Occupants for SessionsInWorkspaces {
             return Err(not_ended(NO_SESSIONS.to_owned()));
         };
         for session in there {
-            sessions.end(session.id).await;
+            sessions.end(asked_by.clone(), session.id).await;
         }
         let left = self.sessions_in(directory).await.map_err(not_ended)?;
         match left.first() {
@@ -264,8 +267,8 @@ pub(crate) trait ServedSessions: Send + Sync {
     /// Every agent, and every helper of one, that waits for me now.
     fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>>;
 
-    /// Ends the session `id`, of the daemon's own accord. Its directory stays.
-    fn end(&self, id: SessionId) -> Answered<'_, ()>;
+    /// Ends the session `id`, with something else that was `asked_by` somebody. Its directory stays.
+    fn end(&self, asked_by: AskedBy, id: SessionId) -> Answered<'_, ()>;
 }
 
 impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
@@ -297,9 +300,9 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
         Box::pin(self.waiting())
     }
 
-    fn end(&self, id: SessionId) -> Answered<'_, ()> {
+    fn end(&self, asked_by: AskedBy, id: SessionId) -> Answered<'_, ()> {
         Box::pin(async {
-            if let Err(error) = self.end_session(id).await {
+            if let Err(error) = self.end_session(asked_by, id).await {
                 tracing::debug!(%error, "a session did not end with its worktree");
             }
         })

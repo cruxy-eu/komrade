@@ -1,5 +1,5 @@
 use komrade_git::GitBackend;
-use komrade_session::{Answer, Caller, FindSessionError, Request, Session};
+use komrade_session::{Answer, AskedBy, Caller, FindSessionError, Request, Session};
 
 use crate::client::Context;
 use crate::client::handed::Places;
@@ -154,6 +154,8 @@ async fn remove<C: Context>(
     let request = Request::End {
         id: session.id.clone(),
         caller,
+        // The old factory alone does this, by itself.
+        asked_by: AskedBy::Nobody,
     };
     match run.ask(request).await {
         Ok(Answer::Ended(Ok(session))) => Ok(RemoveSessionOutput { session }),

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use komrade_machine::{Client, Context, MadeWorktree, StartSessionError, StartSessionOpts};
-use komrade_session::{Place, Session, SessionId, Sessions};
+use komrade_session::{AskedBy, Place, Session, SessionId, Sessions};
 use komrade_sessions_api::{self as api, EndSessionError};
 use komrade_workspaces::{
     BranchAt, Checkouts, HeadAt, HeldBack, IfWorkIsLost, MergedAt, Merges, Nested,
@@ -45,8 +45,8 @@ impl<C: Context> WorktreeForSession<C> {
     }
 
     /// Starts the session in it, or says why it did not start.
-    pub(crate) async fn start(self) -> Result<SessionId, String> {
-        let started = self.client.start_in_worktree(self.made).await;
+    pub(crate) async fn start(self, asked_by: AskedBy) -> Result<SessionId, String> {
+        let started = self.client.start_in_worktree(self.made, asked_by).await;
         started
             .map(|started| started.session.id)
             .map_err(|error| error.to_string())
@@ -519,25 +519,29 @@ mod tests {
         let sessions = sessions_in(dir.path()).next_to(with_no_project());
 
         let started = sessions
-            .start_in_worktree(start(main.join("src"), "the login", Some("feature/login")))
+            .start_in_worktree(
+                AskedBy::Me,
+                start(main.join("src"), "the login", Some("feature/login")),
+            )
             .await
             .unwrap();
         let worktree = started.directory.clone();
         std::fs::write(worktree.join("notes"), "").unwrap();
         // The commit of a repository with no remote is on none.
-        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) =
-            sessions.end_with_worktree(end(&started.id, None)).await
+        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await
         else {
             panic!("the work would be lost");
         };
         std::fs::write(worktree.join("more"), "").unwrap();
         let more = sessions
-            .end_with_worktree(end(&started.id, Some((*lose).clone())))
+            .end_with_worktree(AskedBy::Me, end(&started.id, Some((*lose).clone())))
             .await;
         std::fs::remove_file(worktree.join("more")).unwrap();
         let was_there = worktree.is_dir();
         let ended = sessions
-            .end_with_worktree(end(&started.id, Some((*lose).clone())))
+            .end_with_worktree(AskedBy::Me, end(&started.id, Some((*lose).clone())))
             .await;
 
         assert_eq!(worktree, main.with_file_name("feature-login"));
@@ -562,26 +566,29 @@ mod tests {
         let sessions = sessions_telling(dir.path(), Some(told)).next_to(with_no_project());
 
         let started = sessions
-            .start_in_worktree(start(main, "the login", Some("feature/login")))
+            .start_in_worktree(AskedBy::Me, start(main, "the login", Some("feature/login")))
             .await
             .unwrap();
-        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) =
-            sessions.end_with_worktree(end(&started.id, None)).await
+        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await
         else {
             panic!("its commit is on no remote");
         };
         let ended = sessions
-            .end_with_worktree(end(&started.id, Some(*lose)))
+            .end_with_worktree(AskedBy::Me, end(&started.id, Some(*lose)))
             .await;
 
         assert!(ended.is_ok(), "{ended:?}");
         let mut said = Vec::new();
         while let Ok(event) = events.try_recv() {
             said.push(match event {
-                SessionsEvent::SessionStarted { session, address } => {
-                    ("started", session.id, address)
-                }
-                SessionsEvent::SessionEnded { session, address } => ("ended", session.id, address),
+                SessionsEvent::SessionStarted {
+                    session, address, ..
+                } => ("started", session.id, address),
+                SessionsEvent::SessionEnded {
+                    session, address, ..
+                } => ("ended", session.id, address),
                 other => panic!("nothing else happened: {other:?}"),
             });
         }
@@ -609,7 +616,7 @@ mod tests {
         mounted.review.get_or_init(|| review_with(feed.clone()));
         let sessions = sessions_in(dir.path()).next_to(mounted);
         let started = sessions
-            .start_in_worktree(start(main, "the login", Some("login")))
+            .start_in_worktree(AskedBy::Me, start(main, "the login", Some("login")))
             .await
             .unwrap();
         let worktree = started.directory.clone();
@@ -628,7 +635,10 @@ mod tests {
             };
             feed.merge(change, merged);
         };
-        let lost = async || match sessions.end_with_worktree(end(&started.id, None)).await {
+        let lost = async || match sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await
+        {
             Err(EndSessionError::WorkWouldBeLost { lose, .. }) => (lose.uncommitted, lose.unpushed),
             other => panic!("the work would be lost: {other:?}"),
         };
@@ -640,7 +650,9 @@ mod tests {
         std::fs::write(worktree.join("notes"), "").unwrap();
         let with_a_file = lost().await;
         std::fs::remove_file(worktree.join("notes")).unwrap();
-        let ended = sessions.end_with_worktree(end(&started.id, None)).await;
+        let ended = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await;
 
         assert_eq!(not_merged, (0, 1));
         assert_eq!(merged_elsewhere, (0, 1));
@@ -677,9 +689,9 @@ mod tests {
             prompt: None,
             command: None,
         };
-        let other = sessions.start(plain(elsewhere)).await.unwrap();
+        let other = sessions.start(AskedBy::Me, plain(elsewhere)).await.unwrap();
         let going = sessions
-            .start_in_worktree(start(main, "the login", Some("login")))
+            .start_in_worktree(AskedBy::Me, start(main, "the login", Some("login")))
             .await
             .unwrap();
         let origin = "git@example.com:acme/widgets.git";
@@ -687,7 +699,7 @@ mod tests {
         feed.hold_answers();
         let ending = tokio::spawn({
             let (sessions, end) = (Arc::clone(&sessions), end(&going.id, None));
-            async move { sessions.end_with_worktree(end).await }
+            async move { sessions.end_with_worktree(AskedBy::Me, end).await }
         });
         soon(async {
             while feed.asked_after().is_empty() {
@@ -701,10 +713,10 @@ mod tests {
             client: None,
         });
         let opened = soon(open).await;
-        let in_it = soon(sessions.start(plain(going.directory.clone()))).await;
+        let in_it = soon(sessions.start(AskedBy::Me, plain(going.directory.clone()))).await;
         feed.answer();
         let refused = soon(ending).await.unwrap();
-        let once_it_stays = sessions.start(plain(going.directory)).await;
+        let once_it_stays = sessions.start(AskedBy::Me, plain(going.directory)).await;
 
         assert_eq!(opened, Ok(api::Opened::Shown));
         assert!(matches!(
@@ -755,12 +767,14 @@ mod tests {
         let main = repository(dir.path());
         let sessions = sessions_in(dir.path()).next_to(with_no_project());
         let started = sessions
-            .start_in_worktree(start(main, "the login", Some("login")))
+            .start_in_worktree(AskedBy::Me, start(main, "the login", Some("login")))
             .await
             .unwrap();
         let nested = repository(&started.directory);
 
-        let refused = sessions.end_with_worktree(end(&started.id, None)).await;
+        let refused = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await;
 
         assert!(matches!(
             refused,
@@ -776,11 +790,13 @@ mod tests {
         let main = repository(dir.path());
         let sessions = sessions_in(dir.path());
         let started = sessions
-            .start_in_worktree(start(main, "the login", Some("login")))
+            .start_in_worktree(AskedBy::Me, start(main, "the login", Some("login")))
             .await
             .unwrap();
 
-        let refused = sessions.end_with_worktree(end(&started.id, None)).await;
+        let refused = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await;
 
         assert!(matches!(
             refused,
@@ -801,7 +817,7 @@ mod tests {
             start(elsewhere, "the login", None),
             start(main.clone(), " ", None),
         ] {
-            let not_made = sessions.start_in_worktree(refused).await;
+            let not_made = sessions.start_in_worktree(AskedBy::Me, refused).await;
             assert!(matches!(
                 not_made,
                 Err(api::StartSessionError::WorktreeNotMade { .. })

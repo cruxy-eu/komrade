@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_agents::{AgentCli, ConversationId};
 use komrade_session::{
-    Answer, Bulletin, Called, Caller, Conversation, EndSessionError, EndShellsError, EnterLobby,
-    FindSessionError, ForgetSessionsError, Input, KeepConversationError, LiveTerminal,
+    Answer, AskedBy, Bulletin, Called, Caller, Conversation, EndSessionError, EndShellsError,
+    EnterLobby, FindSessionError, ForgetSessionsError, Input, KeepConversationError, LiveTerminal,
     LiveTerminals, Lobby, OpenSessionError, OpenShellError, OpenTerminalError, Opened, OpenedShell,
     Output, RefusedRequest, Request, Runs, SeatError, SeatName, Session, SessionStoreError,
     Sessions, SessionsEvent, Show, Sight, StartSession, StartSessionError, StartTerminal,
@@ -456,6 +456,7 @@ fn start(directory: &str) -> StartSession {
         source_branch: Some("main".to_owned()),
         owner: None,
         show: Some(Show::LastUsed),
+        asked_by: AskedBy::Me,
     }
 }
 
@@ -508,6 +509,7 @@ fn starting_a_session_keeps_it_starts_its_terminal_and_shows_it() {
             Output::Event(SessionsEvent::SessionStarted {
                 session: kept.clone(),
                 address: None,
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Started(Ok(kept.clone()))),
         ]
@@ -585,6 +587,7 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
             Request::End {
                 id: fix.id.clone(),
                 caller: Caller::Elsewhere,
+                asked_by: AskedBy::Me,
             },
         ),
         [Output::Remove {
@@ -605,6 +608,7 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
             Output::Event(SessionsEvent::SessionEnded {
                 session: fix.clone(),
                 address: None,
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Ended(Ok(fix))),
         ]
@@ -621,6 +625,7 @@ fn a_session_whose_terminal_does_not_end_is_kept_again() {
         Request::End {
             id: fix.id.clone(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
     );
     removed(&mut sessions);
@@ -655,6 +660,7 @@ fn a_session_that_cannot_be_kept_again_is_said_to_be_forgotten_with_its_terminal
         Request::End {
             id: fix.id.clone(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
     );
     removed(&mut sessions);
@@ -675,7 +681,8 @@ fn a_session_that_cannot_be_kept_again_is_said_to_be_forgotten_with_its_terminal
         [
             Output::Event(SessionsEvent::SessionEnded {
                 session: fix,
-                address: None
+                address: None,
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
                 name: name("fix-login"),
@@ -701,6 +708,7 @@ fn a_session_whose_terminal_does_not_end_is_not_forgotten_nor_are_those_after_it
         &mut sessions,
         Request::Forget {
             ids: vec![down.id.clone(), left.id.clone(), after.id.clone()],
+            asked_by: AskedBy::Me,
         },
     );
     removed(&mut sessions);
@@ -713,6 +721,7 @@ fn a_session_whose_terminal_does_not_end_is_not_forgotten_nor_are_those_after_it
             Output::Event(SessionsEvent::SessionEnded {
                 session: down.clone(),
                 address: None,
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Forgotten(Err(ForgetSessionsError::TerminalLeft {
                 name: name("left"),
@@ -770,6 +779,7 @@ fn a_session_that_is_not_forgotten_keeps_its_terminal() {
         Request::End {
             id: fix.id.clone(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
     );
 
@@ -820,6 +830,7 @@ fn ending_the_session_i_am_in_sends_me_to_the_lobby_first() {
                 lobby: lobby(),
                 now: here(),
             },
+            asked_by: AskedBy::Me,
         },
     );
 
@@ -863,6 +874,7 @@ fn a_lobby_that_is_there_is_not_started_again() {
                 lobby: lobby(),
                 now: here(),
             },
+            asked_by: AskedBy::Me,
         },
     );
 
@@ -887,6 +899,7 @@ fn ending_a_session_from_another_one_sends_nobody_to_the_lobby() {
                 lobby: lobby(),
                 now: here(),
             },
+            asked_by: AskedBy::Me,
         },
     );
 
@@ -908,6 +921,7 @@ fn a_session_whose_terminal_is_down_ends_without_ending_a_terminal() {
         Request::End {
             id: fix.id.clone(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
     );
 
@@ -917,6 +931,7 @@ fn a_session_whose_terminal_is_down_ends_without_ending_a_terminal() {
             Output::Event(SessionsEvent::SessionEnded {
                 session: fix.clone(),
                 address: None,
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Ended(Ok(fix))),
         ]
@@ -939,6 +954,7 @@ fn forgetting_sessions_ends_each_live_terminal_before_its_record() {
             &mut sessions,
             Request::Forget {
                 ids: vec![gone.id.clone(), down.id.clone()],
+                asked_by: AskedBy::Me,
             },
         ),
         [Output::End {
@@ -977,6 +993,7 @@ fn forgetting_a_session_that_is_not_known_forgets_none() {
             &mut sessions,
             Request::Forget {
                 ids: vec!["abc123".into(), "nope".into()],
+                asked_by: AskedBy::Me,
             },
         ),
         [answer(Answer::Forgotten(Err(
@@ -1232,6 +1249,7 @@ fn a_terminal_that_may_be_alive_is_ended_with_its_session() {
         Request::End {
             id: fix.id.clone(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
     );
 
@@ -1254,6 +1272,7 @@ fn a_terminal_that_may_be_alive_is_ended_when_its_session_is_forgotten() {
             &mut sessions,
             Request::Forget {
                 ids: vec![fix.id.clone()],
+                asked_by: AskedBy::Me,
             },
         ),
         [Output::End {
@@ -1272,6 +1291,7 @@ fn a_forgetting_that_fails_part_way_says_which_sessions_went() {
         &mut sessions,
         Request::Forget {
             ids: vec![first.id.clone(), second.id.clone()],
+            asked_by: AskedBy::Me,
         },
     );
     removed(&mut sessions);
@@ -1292,6 +1312,7 @@ fn a_forgetting_that_fails_part_way_says_which_sessions_went() {
             Output::Event(SessionsEvent::SessionEnded {
                 session: first.clone(),
                 address: None,
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Forgotten(Err(ForgetSessionsError::NotForgotten {
                 id: second.id.clone(),
