@@ -52,7 +52,8 @@ pub struct ReplyView {
 /// What something that I send to a message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplyIs {
-    /// The answer to a question that waits for me, whose options I can choose from.
+    /// The answer to a question that waits for me, whose options I can choose from, or to an escalation to me that nobody
+    /// answered.
     Answer,
     /// It may answer a question or an escalation, and close it: one that is not to me, or a question that my mailbox does not
     /// know yet. Whether that is open is not known.

@@ -195,7 +195,7 @@ fn a_reply_goes_to_the_newest_message_to_me_when_nothing_is_asked() {
     press(&mut mail, "m");
 
     assert_eq!(reply(&mail).message, message(781));
-    assert_eq!(reply(&mail).is, ReplyIs::Reply);
+    assert_eq!(reply(&mail).is, ReplyIs::Answer, "it is an escalation");
     write(&mut mail, "Thank you");
     let sent = press(&mut mail, "enter");
     assert!(sent.contains(&sends(781)));
@@ -545,6 +545,22 @@ fn a_reply_to_an_escalation_between_two_agents_may_answer_it() {
     assert_eq!(komrade_hq_mail::words::sends(reply(&mail).is), "Answer");
 }
 
+#[test]
+fn a_reply_to_an_escalation_to_me_is_its_answer_until_there_is_one() {
+    let mut said = messages_of(781);
+    let mut mail = at(781);
+    press(&mut mail, "m");
+    assert_eq!(komrade_hq_mail::words::sends(reply(&mail).is), "Answer");
+
+    let mine = said.messages[1].message.as_mut().unwrap();
+    mine.kind = Kind::Answer;
+    mine.in_reply_to = Some(message(781));
+    let mut answered = opens(781, my_mail());
+    brings(&mut answered, 781, said);
+    press(&mut answered, "m");
+    assert_eq!(reply(&answered).is, ReplyIs::Reply);
+}
+
 /// A reply to the message that says so is a note.
 #[test]
 fn a_reply_to_what_went_on_without_me_goes_to_the_question() {
@@ -556,6 +572,9 @@ fn a_reply_to_what_went_on_without_me_goes_to_the_question() {
     comes(&mut mail, went_on);
     mail.mine_is(without_the_question());
 
+    mail.does(MailCommand::Reply(ReplyTo::This(message(830))));
+    assert_eq!(reply(&mail).message, message(ASKS), "by a click");
+    press(&mut mail, "escape");
     press(&mut mail, "m");
 
     assert_eq!(reply(&mail).message, message(ASKS));

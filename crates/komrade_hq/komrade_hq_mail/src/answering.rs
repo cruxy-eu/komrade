@@ -47,7 +47,10 @@ impl MailState {
             MailCommand::Reply(to) => {
                 let message = match to {
                     ReplyTo::TheNext => self.next_to_reply_to(),
-                    ReplyTo::This(message) => Some(message.clone()),
+                    ReplyTo::This(message) => {
+                        let is_for = self.message(message).and_then(|it| self.is_for(it));
+                        is_for.map(|it| it.id.clone())
+                    }
                 };
                 let events = self.is_at(message, Keys::Field);
                 // I see what I write to, and can send it then.
@@ -287,13 +290,17 @@ impl MailState {
         }
     }
 
-    /// Whether a reply to `message`, which does not wait for me, may be its answer and close it. An escalation to me waits
-    /// until I read it, and not for an answer.
-    fn may_be_answered(&self, message: &Message) -> bool {
+    /// Whether nobody answered the escalation `message` to me. It waits until I read it, and my reply is its answer also after
+    /// that.
+    fn is_an_open_escalation_to_me(&self, message: &Message) -> bool {
         let is_mine = self.mine().is_some_and(|it| it.me == message.to);
+        message.kind == Kind::Escalation && is_mine && !self.has_an_answer(message)
+    }
+
+    /// Whether a reply to `message`, which is not known to be open, may be its answer and close it.
+    fn may_be_answered(&self, message: &Message) -> bool {
         let wants_one = match message.kind {
-            Kind::Question => true,
-            Kind::Escalation => !is_mine,
+            Kind::Question | Kind::Escalation => true,
             Kind::Note | Kind::TakenBack | Kind::WentOn | Kind::Answer | Kind::Unknown => false,
         };
         wants_one && !self.has_an_answer(message)
@@ -316,6 +323,8 @@ impl MailState {
             ReplyIs::Answer
         } else if let Some(over) = self.is_over(message) {
             ReplyIs::After(over)
+        } else if self.is_an_open_escalation_to_me(message) {
+            ReplyIs::Answer
         } else if self.may_be_answered(message) {
             ReplyIs::MayAnswer
         } else {
@@ -387,8 +396,8 @@ impl MailState {
             let is = self.reply_is(message)?;
             let has_a_draft = self.drafts.of(&message.id).is_some();
             let reply = self.reply_view(&message.id, &message.from, is);
-            let is_shown =
-                is == ReplyIs::Answer || has_a_draft || reply.is_at != ReplyAt::Elsewhere;
+            let waits = self.waits_for_an_answer(message);
+            let is_shown = waits || has_a_draft || reply.is_at != ReplyAt::Elsewhere;
             is_shown.then_some(reply)
         });
         // The field keeps the keys while its message is on its way again.

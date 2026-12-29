@@ -730,12 +730,13 @@ Under the messages is one field with its button, and it is always there.
 
 - **An answer is an option, words, or both.**
   With both, it is the option, an empty line and the words.
+- **What I write to an escalation to me is its answer**, for as long as nobody answered it.
 - **To a message that asks nothing I write a reply**, also in mail between two agents: a click on "Reply" begins one, which shows while I point at the message.
 - **What I write to a question or an escalation between two agents may be its answer, and close it.**
   The line over the field says so before I send, and its button says "Answer".
   No key goes to such a message by itself.
   A question to me that my mailbox does not know yet says the same.
-- **When the newest message to me says that its asker [went on without me](walkie-talkie.md#a-question-that-its-asker-closes), `M` is for the question**: a reply to that message would be a note.
+- **When the newest message to me says that its asker [went on without me](walkie-talkie.md#a-question-that-its-asker-closes), `M` is for the question**, and so is a click on "Reply" at that message: a reply to it would be a note.
 - **`⏎` sends only while I am at the reply.**
   When I come back to one that I left, it reads the safehouse, as everywhere in the list.
   I left it too when the keys went to another part of the window.

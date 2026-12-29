@@ -221,7 +221,7 @@ impl Replies {
     ) -> Option<RepliesEvent> {
         if let Some(message) = self.let_go.remove(&request) {
             let came = Came::AfterILetGo;
-            let is_sent = matches!(outcome, Outcome::Sent { .. });
+            let is_sent = matches!(outcome, Outcome::Sent { .. } | Outcome::Damaged { .. });
             return is_sent.then_some(RepliesEvent::Sent { message, came });
         }
         let drafts = Arc::make_mut(&mut self.drafts.0);
