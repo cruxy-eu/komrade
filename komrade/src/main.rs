@@ -673,10 +673,11 @@ mod tests {
         let commands = lines.into_iter().chain(spans.iter().copied());
         let commands: Vec<_> = commands.filter(|it| it.starts_with("komrade ")).collect();
 
-        let radio = options_of(Cli::command().find_subcommand("radio").unwrap());
+        let mut known = options_of(Cli::command().find_subcommand("radio").unwrap());
+        known.extend(options_of(Cli::command().find_subcommand("ask").unwrap()));
         for option in spans.iter().filter(|it| it.starts_with("--")) {
             let name = option.split(' ').next().unwrap();
-            assert!(radio.iter().any(|it| it == name), "`{option}`");
+            assert!(known.iter().any(|it| it == name), "`{option}`");
         }
         for command in &commands {
             let taken = Cli::try_parse_from(words_of(command));
@@ -686,6 +687,7 @@ mod tests {
             "whoami",
             "radio check",
             "radio reply",
+            "ask",
             "radio ask",
             "radio take-back",
             "radio went-on",

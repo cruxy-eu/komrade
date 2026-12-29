@@ -429,7 +429,7 @@ So the skill `ask-user` teaches an agent more than the command:
 - **It asks once, in the right place.**
   While I talk with it, that is its terminal, with its own question dialog.
   komrade reads that as [waiting for me](sessions.md#status), and a question in plain text that ends a turn as done.
-  When it works by itself it is the Walkie Talkie, also for what is final, and my answer there counts.
+  When it works by itself, or can go on meanwhile, it is [`komrade ask`](questions.md#who-works-on-while-it-asks), also for what is final, and my answer there counts.
 - **It does not ask** what the code can tell it, nor what is easy to turn round and inside its task.
 - **It asks for one decision, and says what each answer leads to for me**, what it would do and why, or honestly that it recommends nothing and why, whether it can be turned round, and what waits for it.
   In doubt it says that it is final, and it says neither only when nothing would have to be turned round.
