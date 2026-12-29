@@ -1405,7 +1405,8 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let of_the_questions = komrade_hq_questions::COMMANDS.iter().map(|it| it.keys);
     let of_the_stamps = komrade_hq_change::STAMPS.iter().map(|it| it.keys);
     let with_a_key = commands.chain(of_the_mail).chain(of_the_questions);
-    let with_a_key = with_a_key.chain(of_the_stamps);
+    let of_the_history = komrade_hq::undoing::COMMANDS.iter().map(|it| it.keys);
+    let with_a_key = with_a_key.chain(of_the_stamps).chain(of_the_history);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
@@ -2940,7 +2941,18 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
     assert_eq!(hq.view().front, Screen::Workspace);
     assert_eq!(hq.view().questions.waits, waits - 1);
     assert!(hq.view().questions.leaves.is_some());
-    keys(&mut hq, &["cmd-z"], noon(), made_up);
+    assert_eq!(
+        hq.command_for("cmd-shift-z"),
+        None,
+        "nothing was taken back"
+    );
+    keys(&mut hq, &["/"], noon(), made_up);
+    assert_eq!(hq.focus(), Focus::Text);
+    assert_eq!(hq.command_for("cmd-z"), None, "it is about what I type");
+    keys(&mut hq, &["escape", "cmd-k"], noon(), made_up);
+    let offers = under(&hq, "Commands");
+    assert!(offers.contains(&"Undo") && !offers.contains(&"Redo"));
+    keys(&mut hq, &["escape", "cmd-z"], noon(), made_up);
     assert_eq!(hq.view().questions.leaves, None);
     assert_eq!(hq.view().questions.waits, waits);
     assert_eq!(
@@ -2948,6 +2960,23 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
         None,
         "nothing is left to take back"
     );
+}
+
+#[test]
+fn for_five_seconds_after_an_answer_left_the_key_says_that_it_is_too_late() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    keys(&mut hq, &["1", "escape", "escape"], noon(), made_up);
+    let left = noon() + LEAVES_AFTER;
+    hq.handle(Input::TimePassed, left);
+
+    keys(&mut hq, &["cmd-z"], left, made_up);
+
+    let toasts = hq.view().toasts.iter();
+    let toasts: Vec<_> = toasts.map(|it| it.toast.title.as_str()).collect();
+    assert_eq!(toasts, ["Too late, it has gone to the agent"]);
+    hq.handle(Input::TimePassed, left + komrade_hq_questions::TOO_LATE_FOR);
+    assert_eq!(hq.command_for("cmd-z"), None);
 }
 
 #[test]

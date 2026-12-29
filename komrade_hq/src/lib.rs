@@ -40,6 +40,7 @@ pub mod recent;
 pub mod settings;
 mod starting;
 pub mod typed;
+pub mod undoing;
 
 #[cfg(target_os = "macos")]
 mod menu_bar;

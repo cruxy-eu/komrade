@@ -6,6 +6,7 @@
 //! It decides nothing else: what a feature does with an input is the feature's.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::path::PathBuf;
 
 use std::time::Duration;
@@ -30,13 +31,13 @@ use komrade_hq_questions::{
 };
 use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
-    Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
-    LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
-    PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy, SessionMenuView,
-    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast,
-    StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, Toast,
-    ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines,
-    offered, repeats,
+    Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, History, KeyLine,
+    LayoutAnswer, LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page,
+    PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy,
+    SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
+    ShownToast, StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView,
+    Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key,
+    key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -60,6 +61,7 @@ use crate::factories::{
 use crate::fronts::{Fronts, LeftInFront};
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
+use crate::undoing::{self, HistoryCommand};
 
 /// What reaches the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +236,8 @@ pub enum Command {
     Start(StartCommand),
     /// Something I did with the switch of factories.
     Factories(FactoriesCommand),
+    /// I take back what I set, or set it again.
+    History(HistoryCommand),
     /// Something I did in the command palette.
     Palette(PaletteCommand),
 }
@@ -1003,7 +1007,9 @@ pub struct Hq {
     mail: MailState,
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
-    questions: QuestionsState,
+    pub(crate) questions: QuestionsState,
+    /// What `⌘Z` takes back. No feature hands it an operation yet, so its steps are my answers.
+    pub(crate) history: History<Infallible>,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -1042,6 +1048,7 @@ impl Hq {
             mail: MailState::new(),
             replies: Replies::default(),
             questions: QuestionsState::default(),
+            history: History::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
                 ..TerminalConfig::default()
@@ -1115,6 +1122,8 @@ impl Hq {
         if time_passed && let Some(left) = self.fronts.time_passed(now) {
             effects.push(Effect::KeepInFront(left));
         }
+        let answers = self.questions.answers_to_take_back();
+        self.history.answers_are(answers);
         self.show_the_palette();
         // I may be at a session again, where a second one would be typed.
         if enters && self.shell.front() == Screen::Workspace {
@@ -1150,6 +1159,12 @@ impl Hq {
             }
             Input::Command(Command::Mail(command)) => {
                 vec![Routed::Mail(MailInput::Command(command))]
+            }
+            Input::Command(Command::History(command)) => {
+                match self.goes_through_the_history(command) {
+                    Some(command) => self.routed(Input::Command(command), now),
+                    None => Vec::new(),
+                }
             }
             Input::Command(Command::Questions(command)) => {
                 vec![Routed::Questions(QuestionsInput::Command(command))]
@@ -1437,10 +1452,12 @@ impl Hq {
         let of_the_terminal = of_the_terminal.filter(|_| !is_covered);
         let of_the_mail = self.mail.commands().into_iter();
         let of_the_questions = self.questions.commands().into_iter();
+        let of_the_history = offered(undoing::COMMANDS, self).into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
             .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_history.map(|offer| offer.map(Command::History)))
             .chain(of_the_questions.map(|offer| offer.map(Command::Questions)))
             .chain(of_the_mail.map(|offer| offer.map(Command::Mail)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
@@ -1748,20 +1765,13 @@ impl Hq {
                 false => self.inbox.command_for(key, focus).map(Command::Inbox),
             })
             .or_else(|| self.in_the_tab(key, focus))
-            .or_else(|| self.takes_an_answer_back(key, focus))
+            .or_else(|| self.of_the_history(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
             .or_else(|| match self.is_in_the_place() {
                 true => self.questions.goes_back_by(key).map(Command::Questions),
                 false => None,
             })
             .or_else(|| self.shell.left_by(key).map(Command::Shell))
-    }
-
-    /// An answer that did not leave yet can be taken back from anywhere.
-    fn takes_an_answer_back(&self, key: &str, focus: Focus) -> Option<Command> {
-        let command = self.questions.command_for(key, focus);
-        let command = command.filter(|it| *it == QuestionsCommand::TakeBackTheLast);
-        command.map(Command::Questions)
     }
 
     /// Whether the keys are in the place that is in front, and not in the list next to it.
@@ -1929,6 +1939,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
         Command::Factories(_) => false,
+        Command::History(command) => repeats(undoing::COMMANDS, command),
         Command::Palette(command) => command.repeats(),
     }
 }
@@ -1943,6 +1954,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain(key_lines(komrade_hq_change::STAMPS))
         .chain(key_lines(komrade_hq_questions::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
+        .chain(key_lines(undoing::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
     for line in key_lines(komrade_hq_terminal::COMMANDS) {
