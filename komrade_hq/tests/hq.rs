@@ -2540,3 +2540,25 @@ fn the_mail_and_the_inbox_hear_which_factory_i_chose() {
     assert!(heard.contains(&Routed::Mail(MailInput::ListWithin(within.clone()))));
     assert!(heard.contains(&Routed::Inbox(InboxInput::ListWithin(within))));
 }
+
+/// The dot of the switch says it, so the card over the inbox does not say it once more.
+#[test]
+fn a_question_in_a_factory_that_is_not_listed_is_on_the_switch_alone() {
+    let mut hq = over_the_fixtures();
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    hq.handle(sessions, morning());
+    hq.handle(Input::Fleet(fixtures::fleet()), morning());
+    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+
+    // The card is there under this filter alone.
+    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
+        filter: Filter::Inbox,
+    });
+    hq.handle(Input::Command(only_what_needs_me), morning());
+
+    choose_factory(&mut hq, Some("acme"));
+
+    assert!(!groups(&hq).contains(&"project:platform"));
+    assert_eq!(hq.view().inbox.mail, None);
+    assert!(hq.view().switch.expect("two factories").another_needs_me);
+}
