@@ -3,7 +3,7 @@
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    Ended, Filter, How, ItemId, Kept, LogSaid, QuestionsCommand, QuestionsEvent, QuestionsInput,
+    Ended, Filter, ItemId, Kept, LogSaid, QuestionsCommand, QuestionsEvent, QuestionsInput,
     QuestionsState, Reference, RowIs, Shown, fixtures, words,
 };
 use komrade_hq_shell::Timestamp;
@@ -178,7 +178,7 @@ fn what_ended_is_there_also_when_the_log_was_read_before_it_was_kept() {
     let RowIs::Decided(ended) = &state.view().rows[1].is else {
         panic!("it is decided")
     };
-    assert!(matches!(ended.how, How::AnsweredInItsTerminal { .. }));
+    assert!(matches!(ended.how, api::How::InItsTerminal { .. }));
 }
 
 #[test]
@@ -251,10 +251,6 @@ fn each_end_says_what_is_known_of_my_answer() {
         .ended
     };
     let says = |how, sent| words::without_an_answer(&ended(how, sent));
-    assert!(matches!(
-        ended(api::How::Answered, &sent).how,
-        How::AnsweredHere { .. }
-    ));
     assert_eq!(says(api::How::Answered, &sent), None);
     let hows = [
         api::How::InItsTerminal { given: None },

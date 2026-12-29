@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use komrade_hq_shell::{PullRequestRef, Timestamp};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
-pub use komrade_questions_api::{Advice, AnsweredWhere, Choice, Facts, Pick, Sent, Undoing};
+pub use komrade_questions_api::{Advice, AnsweredWhere, Choice, Facts, How, Pick, Sent, Undoing};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 /// What names one thing on the list.
@@ -150,25 +150,17 @@ pub struct Ended {
     pub at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum How {
-    AnsweredHere {
-        given: Vec<PartGiven>,
-    },
-    /// Without what I said when nobody could read that.
-    AnsweredInItsTerminal {
-        given: Option<Vec<PartGiven>>,
-    },
-    /// Its agent did not wait for me.
-    WentOn {
-        with: Option<QuestionText>,
-    },
-    /// Its agent went on, and I may have answered in its terminal.
-    NotKnown,
-    /// Its agent runs no more.
-    AskerGone,
-    /// In a way that this app does not know.
-    Unknown,
+impl Ended {
+    /// What I answered, as far as that is known: when nobody knows it, none of its answers is mine.
+    pub fn given(&self) -> &[PartGiven] {
+        match &self.how {
+            How::InItsTerminal { given } => given.as_deref().unwrap_or_default(),
+            How::Answered | How::WentOn | How::NotKnown | How::AskerGone | How::Unknown => {
+                let sent = self.sent.as_ref();
+                sent.map_or(&[], |it| it.given.as_slice())
+            }
+        }
+    }
 }
 
 impl Question {

@@ -65,14 +65,6 @@ impl Log {
         self.not_read.as_deref()
     }
 
-    /// These are all of them.
-    pub(crate) fn is(&mut self, decided: Vec<DecidedQuestion>) {
-        self.kept = Kept::Kept;
-        self.read = decided.into_iter().map(RowView::from).collect();
-        self.older = None;
-        self.joins();
-    }
-
     /// These are the ones that ended last, as the daemon tells it.
     pub(crate) fn hears(&mut self, over: &[Over]) {
         self.told = over.iter().map(DecidedQuestion::from).collect();

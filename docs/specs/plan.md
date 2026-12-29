@@ -879,6 +879,8 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 *Built today*: 1 to 3, [the questions in HQ](#b5-questions-and-the-briefing), `komrade ask` of 4, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
 `komrade radio ask` still takes the name of the user as well.
 
+Later: an operation that reads one question, so that HQ does not read 50 of the decision log to learn whether one is over.
+
 ## Phase C: the journal
 
 The design is [the journal](domains/journal.md), from issue 111.

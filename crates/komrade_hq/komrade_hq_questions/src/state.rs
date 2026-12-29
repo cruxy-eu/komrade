@@ -45,8 +45,6 @@ pub enum QuestionsInput {
     Open(Vec<OpenQuestion>),
     /// The daemon that answers does not serve the questions.
     NotServed,
-    /// These are all that are decided, the newest first.
-    Decided(Vec<DecidedQuestion>),
     /// This came of reading the decision log.
     LogRead {
         read: ReadLog,
@@ -458,7 +456,6 @@ impl QuestionsState {
                 list = Listing::Anew;
                 events.extend(self.tells(AnswersInput::Away, now));
             }
-            QuestionsInput::Decided(decided) => self.log.is(decided),
             QuestionsInput::LogRead { read, said } => {
                 // Those before a question are refused when it is not in the log itself.
                 if let Some(question) = read.before.clone() {

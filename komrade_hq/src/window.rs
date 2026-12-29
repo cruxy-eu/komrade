@@ -332,6 +332,10 @@ impl HqWindow {
                     terminal,
                     ..Default::default()
                 },
+                Feed::FixturesQuestions(questions) => fixtures::MadeUp {
+                    questions,
+                    ..Default::default()
+                },
                 Feed::FixturesWithoutProject => fixtures::MadeUp {
                     projects: fixtures::Projects::None,
                     ..Default::default()

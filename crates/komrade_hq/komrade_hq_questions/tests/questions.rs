@@ -3,12 +3,13 @@
 use chrono::{FixedOffset, TimeDelta};
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    AnsweredWhere, Asked, COMES_IN, DecidedQuestion, Filter, ItemId, Kept, Kind, NotKnown,
-    OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Shown,
-    Standing, fixtures, words,
+    AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown, OpenQuestion,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Shown, Standing,
+    fixtures, words,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_kernel::SessionId;
+use komrade_questions_api::ReadLog;
 use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
 
 fn at(minutes: i64) -> Timestamp {
@@ -51,8 +52,11 @@ fn selected(state: &QuestionsState) -> Option<ItemId> {
     state.view().selected.clone()
 }
 
-fn decided() -> Vec<DecidedQuestion> {
-    fixtures::decided_at(at(60 * 24 * 10))
+/// What the decision log of the fixtures says at first.
+fn decided() -> QuestionsInput {
+    let read = ReadLog::default();
+    let said = fixtures::log_at(at(60 * 24 * 10), &read);
+    QuestionsInput::LogRead { read, said }
 }
 
 #[test]
@@ -149,7 +153,7 @@ fn what_is_decided_has_a_place_of_its_own_and_i_come_back_to_the_question_that_i
     assert_eq!(state.view().kept, Kept::NotSaidYet);
     assert_eq!((rows(&state).len(), state.view().waits), (0, 2));
 
-    state.handle(QuestionsInput::Decided(decided()), at(0));
+    state.handle(decided(), at(0));
     assert_eq!(state.view().kept, Kept::Kept);
     assert_eq!(selected(&state), Some(id("missed")), "the newest one");
     does(&mut state, QuestionsCommand::Next);

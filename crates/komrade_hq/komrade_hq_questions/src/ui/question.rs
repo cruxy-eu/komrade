@@ -10,9 +10,7 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 use super::{Around, DIMMED, Run};
-use crate::question::{
-    Advice, AnsweredWhere, Asked, Choice, How, Kind, Part, Pick, Reference, Undoing,
-};
+use crate::question::{Advice, AnsweredWhere, Asked, Choice, Kind, Part, Pick, Reference, Undoing};
 use crate::state::{Field, QuestionsCommand, RowIs, RowView};
 use crate::words;
 use crate::writing::{Began, Saying, Writing, says};
@@ -130,14 +128,7 @@ fn given_of(row: &RowView) -> Option<&[PartGiven]> {
     match &row.is {
         RowIs::Open { sent, .. } => sent.as_ref().map(|it| it.given.as_slice()),
         RowIs::Left => None,
-        RowIs::Decided(ended) => match &ended.how {
-            How::AnsweredHere { given } => Some(given),
-            How::AnsweredInItsTerminal { given } => given.as_deref(),
-            // None of its answers is mine, or one that its agent may not have.
-            How::WentOn { .. } | How::NotKnown | How::AskerGone | How::Unknown => {
-                Some(ended.sent.as_ref().map_or(&[], |it| it.given.as_slice()))
-            }
-        },
+        RowIs::Decided(ended) => Some(ended.given()),
     }
 }
 
@@ -583,11 +574,7 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         ),
         RowIs::Open { .. } => None,
         RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
-        RowIs::Decided(ended) => {
-            let is_in_its_terminal = matches!(ended.how, How::AnsweredInItsTerminal { .. });
-            words::without_an_answer(ended)
-                .map(|says| quiet(says).when(!is_in_its_terminal, |it| it.italic()))
-        }
+        RowIs::Decided(ended) => words::without_an_answer(ended).map(|says| quiet(says).italic()),
     }
 }
 

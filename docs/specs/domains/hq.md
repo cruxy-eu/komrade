@@ -821,7 +821,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   A click or `⏎` on it brings those back.
 - **`Decided` has the newest first, under its day**, and only questions: no permission, no plan and nothing that wants me to act.
   What I chose is marked, what I wrote is in a box, and the rest is faint.
-  One that its agent did not wait for says that it went on, and with what.
+  One that its agent did not wait for says that it went on.
   One that I answered in its terminal can say that nobody knows with what.
 - **`Decided` is read from the [decision log](questions.md#the-decision-log), in parts.**
   The last one leads to those before it, by a key and by "Show older ones", and what ends while I look is read again.

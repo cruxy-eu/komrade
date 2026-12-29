@@ -3,7 +3,7 @@
 use crate::answers::{AnswerIs, Holds, MyAnswer};
 use chrono::{DateTime, FixedOffset};
 use komrade_hq_shell::{Names, Timestamp};
-use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
+use komrade_questions_api::{self as api, Over, PartGiven};
 
 use crate::question::{Asked, Asker, Ended, How, Part, Question, Reference, Standing, Undoing};
 use crate::state::{NotKnown, RowView, address_of};
@@ -108,26 +108,15 @@ pub fn because(why: &str) -> String {
     format!("Because {}", on_one_line(why))
 }
 
-/// That its agent did not wait, and with what it went on.
-pub fn went_on(with: Option<&QuestionText>) -> String {
-    match with {
-        Some(with) => format!(
-            "Not answered, it went on with: {}",
-            on_one_line(with.as_str())
-        ),
-        None => "Not answered, it went on.".to_owned(),
-    }
-}
-
 /// What is not known of a question that is over, or that nobody answered it.
 pub fn without_an_answer(ended: &Ended) -> Option<String> {
     let says = match (&ended.how, &ended.sent) {
-        (How::AnsweredHere { .. } | How::AnsweredInItsTerminal { given: Some(_) }, _) => {
+        (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
             return None;
         }
-        (How::AnsweredInItsTerminal { given: None }, _) => NOT_KNOWN_WITH_WHAT,
-        (How::WentOn { with }, None) => return Some(went_on(with.as_ref())),
-        (How::WentOn { .. }, Some(_)) => "You answered, and its agent went on without it.",
+        (How::InItsTerminal { given: None }, _) => NOT_KNOWN_WITH_WHAT,
+        (How::WentOn, None) => "Not answered, it went on.",
+        (How::WentOn, Some(_)) => "You answered, and its agent went on without it.",
         (How::NotKnown | How::AskerGone, Some(_)) => {
             "You answered, and whether its agent took that is not known."
         }
@@ -157,9 +146,9 @@ pub fn unreadable(count: usize) -> Option<String> {
 /// How it ended, as the name of the moment at which it did.
 pub fn ended_by(how: &How) -> &'static str {
     match how {
-        How::AnsweredHere { .. } => "Answered",
-        How::AnsweredInItsTerminal { .. } => "Answered in its terminal",
-        How::WentOn { .. } | How::NotKnown => "It went on",
+        How::Answered => "Answered",
+        How::InItsTerminal { .. } => "Answered in its terminal",
+        How::WentOn | How::NotKnown => "It went on",
         How::AskerGone => "Its agent was gone",
         How::Unknown => "Over",
     }

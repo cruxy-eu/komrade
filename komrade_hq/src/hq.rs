@@ -1961,13 +1961,13 @@ pub mod fixtures {
         StreamSaid, TerminalInput, WhenDown,
     };
 
-    use komrade_hq_questions::QuestionsInput;
+    use komrade_hq_questions::{LogSaid, QuestionsInput};
     use komrade_kernel::SessionId;
     use komrade_review_client::{Attachment, ReadFileError};
     use komrade_walkie_talkie_client::{Newest, Scope};
     use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
-    use super::{Effect, Failure, FleetMessage, Input, MailMessage};
+    use super::{Effect, Failure, FleetMessage, Input, MailMessage, ReadLog};
 
     /// What comes of adopting a worktree without a daemon.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -2077,18 +2077,32 @@ pub mod fixtures {
         EachKind,
         /// Nothing.
         Silence,
+        /// The same as of each kind, and the daemon does not keep what I decide, nor read all that it kept.
+        Faults,
     }
 
     impl QuestionsScene {
-        /// What is open and what is decided at `now`.
-        pub fn at(self, now: Timestamp) -> [Input; 2] {
-            use komrade_hq_questions::fixtures::{decided_at, open_at};
-            let open = match self {
-                Self::EachKind => open_at(now),
-                Self::Silence => Vec::new(),
+        /// What the daemon says at `now`.
+        pub fn at(self, now: Timestamp) -> Vec<Input> {
+            use komrade_hq_questions::fixtures::{not_kept, open_at};
+            let said = match self {
+                Self::EachKind => vec![QuestionsInput::Open(open_at(now))],
+                Self::Silence => vec![QuestionsInput::Open(Vec::new())],
+                Self::Faults => vec![
+                    QuestionsInput::Said(not_kept()),
+                    QuestionsInput::Open(open_at(now)),
+                ],
             };
-            let decided = QuestionsInput::Decided(decided_at(now));
-            [QuestionsInput::Open(open), decided].map(Input::Questions)
+            said.into_iter().map(Input::Questions).collect()
+        }
+
+        /// What comes of reading the decision log.
+        fn reads(self, read: &ReadLog, now: Timestamp) -> LogSaid {
+            use komrade_hq_questions::fixtures::{damaged_log_at, log_at};
+            match self {
+                Self::EachKind | Self::Silence => log_at(now, read),
+                Self::Faults => damaged_log_at(now, read),
+            }
         }
     }
 
@@ -2100,6 +2114,7 @@ pub mod fixtures {
         pub creating: Creating,
         pub projects: Projects,
         pub terminal: TerminalScene,
+        pub questions: QuestionsScene,
         /// The sessions that the window attached to.
         pub attached: BTreeMap<AttachId, SessionId>,
     }
@@ -2275,6 +2290,11 @@ pub mod fixtures {
                     let outcome = self.ending.outcome()?;
                     self.ending = self.ending.next();
                     Some(Input::WorkspaceEnded { workspace, outcome })
+                }
+                Effect::ReadLog(read) => {
+                    let said = self.questions.reads(&read, now);
+                    let read = QuestionsInput::LogRead { read, said };
+                    Some(Input::Questions(read))
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,
