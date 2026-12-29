@@ -497,7 +497,7 @@ fn drawn(slot: &Slot<'_>, drawing: Drawing<'_>) -> AnyElement {
     match slot.what {
         What::Mail(card) => whole
             .px(px(ROOM))
-            .child(mail::card(card, theme))
+            .child(mail::card(card, theme, run))
             .into_any_element(),
         What::Heading(heading) => whole
             .px(px(ROOM - AROUND_A_HEADING))

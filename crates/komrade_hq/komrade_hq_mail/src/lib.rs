@@ -25,6 +25,8 @@ pub mod fixtures;
 mod list;
 mod reading;
 mod state;
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub mod ui;
 mod view;
 pub mod words;
 
