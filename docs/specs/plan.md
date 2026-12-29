@@ -835,8 +835,7 @@ Delivers:
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
    The filter `Waits for me` of [the safehouses](domains/hq.md#the-safehouses-in-a-list) goes.
 3. The Briefing, as a second view of the same crate, without code.
-4. An asker takes a question back, says that it went on, or replaces it by another one.
-   My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
+4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:

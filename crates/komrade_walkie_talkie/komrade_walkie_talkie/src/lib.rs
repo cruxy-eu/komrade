@@ -39,7 +39,7 @@ pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    BareKind, Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, NotOpenError,
+    BareKind, Comes, Draft, Holder, Kind, Message, MessageSummary, NotClosedError, NotInSafehouse,
     Reader, Safehouse, SafehouseError, Says, Settled, Writer,
 };
 pub use requests::{

@@ -341,6 +341,10 @@ pub enum SendError {
     )]
     IsFinal { question: MessageId },
     #[error(
+        "you said of `{question}` that the decision is final, so the question in its place says that too"
+    )]
+    StaysFinal { question: MessageId },
+    #[error(
         "the question that it takes the place of was asked of `{asked}`, and `--to` names somebody else"
     )]
     AskedOfAnother { asked: Address },
@@ -596,7 +600,7 @@ pub enum CheckError {
     /// Also when somebody else asked it.
     #[error("you asked no question `{question}`")]
     NoSuchQuestion { question: MessageId },
-    /// Whoever asked it closed it before anybody answered. A `wait-for-mail` alone is refused so.
+    /// Whoever asked it closed it before anybody answered.
     #[error("nobody answers `{question}` any more: you closed it with `{by}`")]
     NoAnswerComes { question: MessageId, by: MessageId },
     #[error("this session is in no workspace, so it has no address and gets no mail")]

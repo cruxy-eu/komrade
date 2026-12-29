@@ -166,6 +166,7 @@ async fn whoever_waits_for_an_answer_hears_that_none_comes_once_the_question_was
         mail.settle(agent(API), settles).await.unwrap();
 
         let after = mail.look_for(agent(API), answers_to(1)).await;
+        let checked = mail.check(agent(API), for_answers("4", 1)).await;
         mail.reply(Actor::Me, replying("3", 1, "Main."))
             .await
             .unwrap();
@@ -176,7 +177,8 @@ async fn whoever_waits_for_an_answer_hears_that_none_comes_once_the_question_was
             question: message_id(1),
             by: message_id(2),
         };
-        assert_eq!(after, Err(closed));
+        assert_eq!(after, Err(closed.clone()));
+        assert_eq!(checked, Err(closed), "nor does a check say that it waits");
         assert_eq!(answered, Ok(Arrived::Yes), "one that comes counts");
     }
 }

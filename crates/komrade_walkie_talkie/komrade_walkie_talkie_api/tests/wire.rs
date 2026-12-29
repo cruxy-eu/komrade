@@ -1003,6 +1003,12 @@ fn what_closes_a_question_is_asked_for_and_refused_in_its_own_words() {
         json!({ "error": "is-final", "question": question }),
     );
     travels(
+        &SendError::StaysFinal {
+            question: id(question),
+        },
+        json!({ "error": "stays-final", "question": question }),
+    );
+    travels(
         &SendError::AskedOfAnother {
             asked: "tom".parse().unwrap(),
         },

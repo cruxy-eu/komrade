@@ -21,7 +21,8 @@ pub enum Read {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wants {
     Nothing,
-    /// Nothing, and it says that whoever wrote it went on without an answer, which is told apart until it is read.
+    /// No more than to be read. It says that its writer went on without an answer, and is told apart so that what went on
+    /// without me is found without reading each unread message.
     ToBeKnown,
     /// It is an escalation, which waits until it is read or answered.
     Action,

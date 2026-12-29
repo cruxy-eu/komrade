@@ -4,12 +4,13 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, request_id,
-    taking_back, went_on,
+    API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, project, replying,
+    request_id, taking_back, went_on, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, Advice, AskQuestion, Asked, Asks, Choices, Comes, Kind, MailConfig, MessageReference,
-    NotOpenError, Question, Says, SendError, SendMessage, Settled, Undoing, Why,
+    Actor, Advice, AskQuestion, Asked, Asks, Choices, Comes, Ended, Kind, KnownWorkspaces,
+    MailConfig, MessageReference, NotClosedError, Question, Reaches, Says, SendError, SendMessage,
+    Settled, Stands, Undoing, Why,
 };
 
 fn asks(undoing: Undoing) -> Box<Asks> {
@@ -105,9 +106,69 @@ async fn nobody_goes_on_without_the_answer_to_something_final() {
     let taken = mail.settle(agent(API), taking_back("3", 1, None)).await;
 
     let question = message_id(1);
-    assert_eq!(refused, Err(SendError::IsFinal { question }));
+    let error = NotClosedError::IsFinal { question };
+    assert_eq!(refused, Err(SendError::NotClosed { error }));
     assert_eq!(waits, 1);
     assert!(taken.is_ok());
+}
+
+#[tokio::test]
+async fn what_takes_the_place_of_something_final_is_final_too() {
+    let mut mail = Mail::new();
+    let last = SendMessage {
+        says: Says::Question {
+            asks: asks(Undoing::Final),
+        },
+        ..question("1", "tom")
+    };
+    mail.send(agent(API), last).await.unwrap();
+    let still_final = AskQuestion {
+        asks: asks(Undoing::Final),
+        ..instead("3", 1, None)
+    };
+
+    let refused = mail.ask_question(agent(API), instead("2", 1, None)).await;
+    let asked = mail.ask_question(agent(API), still_final).await;
+    let went_on = mail.settle(agent(API), went_on("4", 2, "release")).await;
+
+    let question = message_id(1);
+    let error = NotClosedError::StaysFinal { question };
+    assert_eq!(refused, Err(SendError::NotClosed { error }));
+    assert_eq!(asked.unwrap().closes, Some(message_id(1)));
+    let question = message_id(2);
+    let error = NotClosedError::IsFinal { question };
+    assert_eq!(went_on, Err(SendError::NotClosed { error }));
+}
+
+#[tokio::test]
+async fn a_question_to_somebody_who_is_gone_is_settled_all_the_same() {
+    let archived = workspace(
+        "kp/0.19/main",
+        Stands::Ended(Ended::Archived),
+        &["claude", "reviewer"],
+    );
+    let gone = project("kp", "platform", KnownWorkspaces::Read(vec![archived]));
+    let reason = "its disk is not there".to_owned();
+    let not_known = project("kp", "platform", KnownWorkspaces::NotRead { reason });
+    for (now, reaches) in [
+        (gone, Reaches::WorkspaceEnded),
+        (not_known, Reaches::NotKnown),
+    ] {
+        let mut mail = Mail::new();
+        let asked = question("1", "kp/0.19/main");
+        mail.send(agent("claude@gadgets/login"), asked)
+            .await
+            .unwrap();
+        mail.addresses.as_mut().unwrap().projects[0] = now;
+
+        let taken = taking_back("2", 1, None);
+        let taken = mail.settle(agent("claude@gadgets/login"), taken).await;
+
+        let taken = taken.unwrap();
+        assert_eq!(taken.closes, Some(message_id(1)));
+        assert_eq!(taken.to.to_string(), "kp/0.19/main");
+        assert_eq!(taken.reaches, reaches);
+    }
 }
 
 #[tokio::test]
@@ -117,10 +178,10 @@ async fn only_an_open_question_of_ones_own_is_closed_so() {
     mail.send(agent(API), note("2", "tom", "Done"))
         .await
         .unwrap();
-    let not_open = |error| Err(SendError::NotOpen { error });
+    let not_closed = |error| Err(SendError::NotClosed { error });
     let not_theirs = |message| {
         let message = message_id(message);
-        not_open(NotOpenError::NotTheirQuestion { message })
+        not_closed(NotClosedError::NotTheirQuestion { message })
     };
 
     let of_another = mail.settle(Actor::Me, taking_back("3", 1, None)).await;
@@ -129,7 +190,7 @@ async fn only_an_open_question_of_ones_own_is_closed_so() {
     mail.reply(Actor::Me, replying("6", 1, "Main."))
         .await
         .unwrap();
-    let answered = NotOpenError::Answered {
+    let answered = NotClosedError::Answered {
         question: message_id(1),
         answer: message_id(3),
     };
@@ -145,13 +206,13 @@ async fn only_an_open_question_of_ones_own_is_closed_so() {
     assert_eq!(no_question, not_theirs(2));
     let message = MessageReference::Id(message_id(1));
     assert_eq!(not_seen, Err(SendError::NoSuchMessage { message }));
-    assert_eq!(too_late, not_open(answered.clone()));
-    assert_eq!(replaced, not_open(answered));
-    let closed = NotOpenError::Closed {
+    assert_eq!(too_late, not_closed(answered.clone()));
+    assert_eq!(replaced, not_closed(answered));
+    let closed = NotClosedError::Closed {
         question: message_id(4),
         by: message_id(5),
     };
-    assert_eq!(twice, not_open(closed));
+    assert_eq!(twice, not_closed(closed));
 }
 
 #[tokio::test]

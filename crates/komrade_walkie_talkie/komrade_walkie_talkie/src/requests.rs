@@ -13,7 +13,7 @@ use crate::addresses::FindAddressError;
 use crate::asks::{Asks, Lacking, Why};
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
-use crate::message::{Message, NotOpenError, Says};
+use crate::message::{Message, NotClosedError, Says};
 use crate::scope::Scope;
 use crate::text::{Body, Question, ReplyBody, RequestId, Subject};
 use crate::walkie_talkie::AddressesAsOf;
@@ -223,9 +223,7 @@ pub enum SendError {
     #[error("you have no message `{message}`")]
     NoSuchMessage { message: MessageReference },
     #[error("{error}")]
-    NotOpen { error: NotOpenError },
-    #[error("`{question}` says that the decision is final, so nobody goes on without its answer")]
-    IsFinal { question: MessageId },
+    NotClosed { error: NotClosedError },
     #[error("the question that it takes the place of was asked of `{asked}`")]
     AskedOfAnother { asked: Address },
     #[error("`{address}` is your own address")]

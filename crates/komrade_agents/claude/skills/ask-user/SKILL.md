@@ -85,7 +85,7 @@ A question that you leave open costs the user time, so close it when it is settl
 
 - **The question does not matter any more**: `komrade radio take-back 815 --because 'the test showed it'`.
 - **You went on without the answer**: `komrade radio went-on 815 --with 'release/0.19'`. Never with something that is final.
-- **You can say it better**: ask again with `--instead-of 815`. The old one is closed.
+- **You can say it better**: ask again with `--instead-of 815`, and say all of it again, `--final` too. The old one is closed.
 
 The number is the one in the ID of your question, `msg-7f3a9c-815`.
 When the user answers it all the same, you get that answer. When you went on with something else, change it.

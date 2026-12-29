@@ -465,17 +465,10 @@ pub(super) fn looked_for_answers(
     safehouse: Option<&Safehouse>,
 ) -> Result<Arrived, CheckError> {
     let answers = answers_to(question, by, safehouse)?;
-    if !answers.is_empty() {
-        return Ok(Arrived::Yes);
-    }
-    let closed = safehouse.and_then(|it| closed_by(it.messages(), question));
-    match closed {
-        Some(closed) => Err(CheckError::NoAnswerComes {
-            question: question.clone(),
-            by: closed.id.clone(),
-        }),
-        None => Ok(Arrived::NotYet),
-    }
+    Ok(match answers.is_empty() {
+        true => Arrived::NotYet,
+        false => Arrived::Yes,
+    })
 }
 
 /// The safehouse of a question that `by` asked.
@@ -486,7 +479,8 @@ fn safehouse_of(question: &MessageId, by: &Writer) -> Wanted {
     }
 }
 
-/// The answers that `safehouse` has to a question that `by` asked, the first one first.
+/// The answers that `safehouse` has to a question that `by` asked, the first one first. None means that one may still
+/// come.
 fn answers_to(
     question: &MessageId,
     by: &Writer,
@@ -502,7 +496,14 @@ fn answers_to(
     let answers = asked.messages().filter(|it| {
         matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
     });
-    Ok(answers.map(|it| it.id.clone()).collect())
+    let answers: Vec<_> = answers.map(|it| it.id.clone()).collect();
+    match closed_by(asked.messages(), question) {
+        Some(closed) if answers.is_empty() => Err(CheckError::NoAnswerComes {
+            question: question.clone(),
+            by: closed.id.clone(),
+        }),
+        _ => Ok(answers),
+    }
 }
 
 /// As many characters as a message takes at most in what is printed of a check.

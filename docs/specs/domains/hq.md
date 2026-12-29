@@ -184,7 +184,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
   |---|---|
   | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
   | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me, or whose turn failed and I did not look since. |
-  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions that is open, or an escalation that I did not read. |
+  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions that is open, or an escalation that I neither read nor answered. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
 
   A session whose message waits for me has the sign of one that waits, and says "waits for you" since that was sent, whatever its agent does, and also when it is a plain shell.
@@ -647,7 +647,7 @@ The place is built, and the tab is not yet.
 | Filter | Has |
 |---|---|
 | `Unread` | The safehouses with a message to me that I did not read, and those that wait for me though I read them. The place opens on it. |
-| `Waits for me` | Those with a question to me that is open, or an escalation that I did not read. It goes when [the Hotline](#the-hotline) is there, which is that list. |
+| `Waits for me` | Those with a question to me that is open, or an escalation that I neither read nor answered. It goes when [the Hotline](#the-hotline) is there, which is that list. |
 | `All` | Every one: of mine the 50 newest, next to those with something left to do. A tab opens on it, because the mail between its sessions is never unread for me. |
 
 - **What is left for me comes first**, and the newest first among those, and among the others.
@@ -701,7 +701,7 @@ The design is [`hotline-and-briefing.html`](../hotline-and-briefing.html): open 
 None of it is built: it comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
 Until then I see what waits for me in [`Inbox`](#the-inbox-is-a-filter).
 
-Both hold every [question to me](walkie-talkie.md#a-question-and-its-answer) that is open, every escalation that I did not read, every [gate](orchestration.md#gate) that waits for me, and every session that is blocked on a permission.
+Both hold every [question to me](walkie-talkie.md#a-question-and-its-answer) that is open, every escalation that I neither read nor answered, every [gate](orchestration.md#gate) that waits for me, and every session that is blocked on a permission.
 A session that is blocked on a login, or on a question in its own terminal, stays on its card and in `Inbox` alone.
 
 ### Reaching them

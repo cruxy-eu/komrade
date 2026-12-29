@@ -461,6 +461,9 @@ impl Radio {
                          {answer}` when you read it before."
                     ))
                 }
+                ref refused @ SendError::StaysFinal { .. } => CmdError::failed(format!(
+                    "Nothing was sent: {refused}. Ask again with `--final`."
+                )),
                 refused => CmdError::failed(format!("Nothing was sent: {refused}.")),
             }
             .into()
@@ -1576,6 +1579,12 @@ mod tests {
         };
         for (refused, says) in [
             (answered, "`komrade radio show msg-7f3a9c-815`"),
+            (
+                SendError::StaysFinal {
+                    question: "msg-7f3a9c-813".parse().unwrap(),
+                },
+                "Ask again with `--final`",
+            ),
             (
                 SendError::GoesBack { lacks },
                 "`--recommend '<answer>: <why>'`",

@@ -10,13 +10,13 @@ use komrade_kernel::{
 
 use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_of};
 use crate::addresses::{AddressBook, AddressesError, SessionStands};
-use crate::asks::{Asks, Undoing};
+use crate::asks::Asks;
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
 use crate::mailbox::{Entry, Read, Wants};
 use crate::message::{
-    BareKind, Comes, Draft, Holder, Kind, Message, NotOpenError, Safehouse, Says, Settled, Writer,
-    wants_answer_of,
+    BareKind, Comes, Draft, Holder, Kind, Message, NotClosedError, Safehouse, Says, Settled,
+    Writer, wants_answer_of,
 };
 use crate::requests::{
     Actor, Answer, AskQuestion, Asked, MessageReference, Reaches, ReplyToMessage, SendError,
@@ -236,13 +236,13 @@ impl WalkieTalkie {
                     let (how, said) = settled(settle.settles);
                     safehouse
                         .settle(&on, draft(settle.request, None, said), how)
-                        .map_err(not_open)?
+                        .map_err(not_closed)?
                 }
                 GoesOn::Instead(instead) => {
                     let draft = draft(instead.request, instead.to, instead.body);
                     safehouse
                         .ask_instead(&on, draft, instead.asks, instead.subject)
-                        .map_err(not_open)?
+                        .map_err(not_closed)?
                 }
             },
             (Writes::GoesOn(writes), None) => {
@@ -391,8 +391,8 @@ fn settled(settles: Settles) -> (Settled, Body) {
     }
 }
 
-fn not_open(error: NotOpenError) -> SendError {
-    SendError::NotOpen { error }
+fn not_closed(error: NotClosedError) -> SendError {
+    SendError::NotClosed { error }
 }
 
 pub(super) fn begin_send(unsent: Unsent) -> Step {
@@ -509,19 +509,10 @@ pub(super) fn go_on_in(
         .find(|it| writes.from().names(&it.id) && reader.sees(it))
         .ok_or_else(no_such_message)?;
     match &writes {
-        GoesOn::Reply(_) => {}
-        GoesOn::Settle(settle) => {
-            let question = safehouse.open_question_of(&by, &message.id);
-            let question = question.map_err(not_open)?;
-            if matches!(settle.settles, Settles::WentOn { .. }) && is_final(question) {
-                return Err(SendError::IsFinal {
-                    question: question.id.clone(),
-                });
-            }
-        }
+        GoesOn::Reply(_) | GoesOn::Settle(_) => {}
         GoesOn::Instead(instead) => {
             let question = safehouse.open_question_of(&by, &message.id);
-            let question = question.map_err(not_open)?;
+            let question = question.map_err(not_closed)?;
             if let Some(to) = &instead.to {
                 let (holder, _) = addresses
                     .recipient(to, workspace_of(&from).as_ref())
@@ -540,9 +531,12 @@ pub(super) fn go_on_in(
     } else {
         (Holder::from(&message.by), &message.from)
     };
-    let address = addresses
-        .last_of(&holder, last)
-        .map_err(|error| SendError::Address { error })?;
+    let address = match (addresses.last_of(&holder, last), &writes) {
+        (Ok(address), _) => address,
+        // Nobody has to be there for a question to be settled, and somebody may wait for its answer until it is.
+        (Err(_), GoesOn::Settle(_)) => last.clone(),
+        (Err(error), _) => return Err(SendError::Address { error }),
+    };
     let asked = wants_answer_of(message, &by).then(|| message.holder.clone());
     let written = Written::GoesOn {
         on: message.id.clone(),
@@ -626,13 +620,6 @@ fn asks_the_same_instead(before: &Message, instead: &AskInstead) -> bool {
 
 fn goes_on_from(before: &Message, named: &MessageReference) -> bool {
     (before.in_reply_to.as_ref()).is_some_and(|it| named.names(it))
-}
-
-fn is_final(question: &Message) -> bool {
-    match &question.kind {
-        Kind::Question { asks, .. } => asks.undoing() == Some(Undoing::Final),
-        _ => false,
-    }
 }
 
 /// What is answered about `message`, by the `addresses` of now.

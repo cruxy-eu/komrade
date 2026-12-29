@@ -97,6 +97,11 @@ komrade radio ask --to claude@api 'Is the port in the config yours?' --wait --ti
 komrade radio send --to claude@api --subject 'The port is 8443 now' --body 'It changed in config/server.toml, on my branch.'
 ```
 
+The subject of the first message names the safehouse, and everybody sees it in a list.
+Say the topic in a few words, about 60 characters, with the name of the thing: "Offsets: numbering records across partitions", and never "Question", "Update" or "Help needed".
+In `ask` the question is that subject, so it names the thing too.
+Another topic is a new message, and not a reply in the old safehouse.
+
 Send what somebody needs to know for their work, and nothing else: no acknowledgement, no thanks, no "on it", no progress that nobody asked for.
 
 When your work stands still until somebody acts, send that once with `--type escalation`, to whoever can act, and say what they have to do.

@@ -179,7 +179,7 @@ Each received message is read or unread, for its recipient alone.
 
 ### A question and its answer
 
-A question is open until it has an answer.
+A question is open until it has an answer, or until [its asker closes it](#a-question-that-its-asker-closes).
 
 - **The asker ends its turn after asking.**
   The question wakes the recipient, and the answer wakes the asker.
@@ -203,7 +203,7 @@ A question is open until it has an answer.
   Whoever sent it stands still until then, so "it is done, go on" has to wake them, also between two agents.
   The first one closes the escalation, by the rules for a question, and one that is answered before it was read waits no more.
 - **A question to me waits for me.**
-  "Waits for me" in HQ is every open question to `tom`, every unread escalation to `tom`, and every pending [gate](orchestration.md#gate).
+  "Waits for me" in HQ is every open question to `tom`, every escalation to `tom` that I neither read nor answered, and every pending [gate](orchestration.md#gate).
   I answer them on [the Hotline and in the Briefing](hq.md#the-hotline-and-the-briefing), or in their safehouse, and HQ sends an `answer` from `tom`, as any reply is sent.
 - **A question can be answered by someone it was not sent to.**
   A coordinator that cannot answer sends a question of its own to me, and passes my answer on.
@@ -290,11 +290,14 @@ So whoever asked it can close it while it is open.
   One that was answered, or closed before, is refused with the message that did it.
 - **That it went on is refused for a question that it called final.**
   It can take that one back.
+- **What takes the place of a final question is final too**, and is refused when it does not say so.
+- **It works also when nobody is there any more who was asked**: the workspace was archived, or its project is not known now.
+  Its asker may stand still for the answer.
 - **A question that takes the place of another goes to the same one**, so `--to` may be left out, and anybody else is refused.
   It is a question in every other way: one to me that says too little [goes back](#a-question-that-goes-back), and the first one stays open then.
 - **My answer to a question that was closed is delivered as any [later answer](#a-question-and-its-answer) is.**
   It says which question it answers, and nothing tells me that the question was closed.
-- **Whoever waits for the answer to a question that was closed is told that none comes.**
+- **Whoever waits or checks for the answer to a question that was closed is told that none comes.**
 
 ## Delivery
 
@@ -448,8 +451,8 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | The body of a message that waits, in my live state | 4,000 characters, and how long it is | With every other part at its longest, 100 of them are between 1 and 2 MB, and ten good ones 10 KiB. |
 | One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
-- **The first answer to a question passes the limits of the safehouse and of the mailbox.**
-  Whoever took a question can close it, also when it is the last message that fitted.
+- **The first answer to a question or to an escalation passes the limits of the safehouse and of the mailbox.**
+  Whoever took one can close it, also when it is the last message that fitted.
   So does what says that a question is taken back, or that its asker went on.
   One that takes the place of another is held by them, as any question is.
 - **I am held by the sizes, and by none of the counts.**
@@ -466,7 +469,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | Operation | Does | Asked by |
 |---|---|---|
 | `send` | Sends a new message, which opens a safehouse, or goes on in one that the caller is in. | Any address, as itself. |
-| `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
+| `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question or an escalation of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `take-back` | Closes an open question of the caller, with why or without. | Whoever asked it. |
 | `went-on` | Closes an open question of the caller that is not final, and says with what they went on. | Whoever asked it. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
@@ -585,7 +588,7 @@ A message that waits for me is in it with all that it says, and an escalation to
 It never changes, so it is told once when it comes, and by its ID when it waits no more: `waiting-changed`, `waiting-left`.
 What waits is in the order of the IDs, which is the oldest first.
 Next to it are the questions that went on without me, `went_on`: each whole, with what its asker did, until I read that.
-They wait for nothing, so no number counts them, and they come and go in the same way: `went-on-changed`, `went-on-left`.
+They wait for nothing, so the number of what waits for me does not count them, and they come and go in the same way: `went-on-changed`, `went-on-left`.
 A question that takes the place of another says which, `instead_of`.
 For the safehouse that is open, HQ follows the [subject](../architecture/control-plane.md) `messages` with that safehouse as its [scope](#listening), and asks for each message that it misses.
 

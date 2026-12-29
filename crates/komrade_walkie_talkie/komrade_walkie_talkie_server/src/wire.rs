@@ -599,16 +599,21 @@ fn send_error(error: mail::SendError) -> wire::SendError {
                 mail::MessageReference::Number(number) => wire::MessageReference::Number(number),
             },
         },
-        mail::SendError::NotOpen { error } => match error {
-            mail::NotOpenError::NotTheirQuestion { message } => {
+        mail::SendError::NotClosed { error } => match error {
+            mail::NotClosedError::NotTheirQuestion { message } => {
                 wire::SendError::NotYourQuestion { message }
             }
-            mail::NotOpenError::Answered { question, answer } => {
+            mail::NotClosedError::IsFinal { question } => wire::SendError::IsFinal { question },
+            mail::NotClosedError::StaysFinal { question } => {
+                wire::SendError::StaysFinal { question }
+            }
+            mail::NotClosedError::Answered { question, answer } => {
                 wire::SendError::Answered { question, answer }
             }
-            mail::NotOpenError::Closed { question, by } => wire::SendError::Closed { question, by },
+            mail::NotClosedError::Closed { question, by } => {
+                wire::SendError::Closed { question, by }
+            }
         },
-        mail::SendError::IsFinal { question } => wire::SendError::IsFinal { question },
         mail::SendError::AskedOfAnother { asked } => wire::SendError::AskedOfAnother { asked },
         mail::SendError::Address { error } => match error {
             FindAddressError::Unknown { address, nearest } => {
