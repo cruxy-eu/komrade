@@ -55,6 +55,11 @@ pub(super) enum TypedQuestionError {
         listed(answers)
     )]
     RecommendsNoAnswer { answers: Vec<String> },
+    #[error(
+        "`--recommend` names an answer and does not say why. Write it as `{}: <why>`",
+        as_an_answer(answer)
+    )]
+    RecommendsWithoutWhy { answer: String },
     /// `ways` is what was typed as it would be written for each answer that it fits.
     #[error(
         "`--recommend` fits more than one answer. Write it as one of these: {}",
@@ -146,6 +151,12 @@ fn as_a_part(text: &str) -> String {
     written
 }
 
+/// `answer` as it is typed before a `: `.
+fn as_an_answer(answer: &str) -> String {
+    let end = "\\".repeat(backslashes(answer));
+    format!("{}{end}", as_a_part(answer))
+}
+
 /// What the asker would do, over the answers in `options`.
 pub(super) fn advice(
     args: &AsksArgs,
@@ -162,6 +173,12 @@ pub(super) fn advice(
         return Err(TypedQuestionError::NothingToRecommend);
     }
     let answers: Vec<_> = options.iter().map(|it| it.answer.as_str()).collect();
+    // Looked at first: with the answers `feat` and `feat: new`, the second one alone would recommend the first.
+    if let Some(answer) = answers.iter().find(|it| is_whole(typed, it)) {
+        return Err(TypedQuestionError::RecommendsWithoutWhy {
+            answer: (*answer).to_owned(),
+        });
+    }
     let fits = answers.iter().enumerate().filter_map(|(at, answer)| {
         // The daemon says of two that are the same that they are.
         let is_there_before = answers[..at].contains(answer);
@@ -180,14 +197,22 @@ pub(super) fn advice(
         // One answer is the beginning of another one, `feat` and `feat: new`.
         several => {
             let ways = several.iter().map(|(_, answer, why)| {
-                let end = "\\".repeat(backslashes(answer));
-                format!("{}{end}{THEN}{}", as_a_part(answer), as_a_part(why))
+                format!("{}{THEN}{}", as_an_answer(answer), as_a_part(why))
             });
             Err(TypedQuestionError::RecommendsSeveral {
                 ways: ways.collect(),
             })
         }
     }
+}
+
+/// Whether `typed` is `answer` and says no more, however it is typed.
+fn is_whole(typed: &str, answer: &str) -> bool {
+    let typed = typed.trim();
+    let without_end = typed.strip_suffix(THEN.trim_end()).unwrap_or(typed);
+    [typed, without_end]
+        .into_iter()
+        .any(|it| it == answer || meant(it) == answer)
 }
 
 /// Why `typed` recommends `answer`, when it does: the answer may be typed as in `--option`, or as it is.
@@ -317,7 +342,27 @@ mod tests {
             };
             assert_eq!(read, answer, "{way}");
         }
-        for typed in ["fix", "fix: ", "fixes: it is one", "", "docs: why"] {
+        for (typed, answer, way) in [
+            ("feat: new", "feat: new", r"feat\: new: <why>"),
+            ("feat: new: ", "feat: new", r"feat\: new: <why>"),
+            (r"feat\: new", "feat: new", r"feat\: new: <why>"),
+            ("feat", "feat", "feat: <why>"),
+            ("fix: ", "fix", "fix: <why>"),
+            (r"C:\", r"C:\", r"C:\\: <why>"),
+        ] {
+            let refused = recommended(typed, &options).unwrap_err();
+            let answer = answer.to_owned();
+            assert_eq!(
+                refused,
+                TypedQuestionError::RecommendsWithoutWhy { answer },
+                "{typed}"
+            );
+            assert!(
+                refused.to_string().ends_with(&format!("`{way}`")),
+                "{refused}"
+            );
+        }
+        for typed in ["fixes: it is one", "", "docs: why"] {
             let refused = recommended(typed, &options).unwrap_err().to_string();
             assert!(
                 refused.ends_with(r"The answers are `feat`, `feat: new`, `fix`, `C:\`"),

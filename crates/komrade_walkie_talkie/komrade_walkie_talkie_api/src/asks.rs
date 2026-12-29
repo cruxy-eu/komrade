@@ -107,6 +107,8 @@ pub(crate) mod as_asked {
         leads_to: Option<MailText>,
     }
 
+    /// A new kind of [`Advice`] has to be added here too, which the compiler does not say: without it, that kind is read
+    /// as unknown and the question is refused.
     #[derive(Deserialize)]
     #[serde(
         remote = "Advice",
