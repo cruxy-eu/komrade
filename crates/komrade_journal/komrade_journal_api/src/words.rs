@@ -9,7 +9,7 @@ use chrono::TimeZone;
 use komrade_kernel::CommitId;
 
 use crate::{
-    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
+    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind, Points,
     PullRequestBecame, Subject, Timestamp,
 };
 
@@ -183,23 +183,37 @@ where
     Z::Offset: Display,
 {
     let time = |at: &Timestamp| at.with_timezone(zone).format("%H:%M").to_string();
-    match outcome {
-        AskOutcome::Answered {
-            points: Some(points),
-        } => format!(
-            "{} {}, {took_ms} ms, {} of {} left in the window that ends at {}",
-            points.cost,
-            if points.cost == 1 { "point" } else { "points" },
+    let cost = |points: &Points| match points.cost {
+        1 => "1 point".to_owned(),
+        cost => format!("{cost} points"),
+    };
+    let left = |points: &Points| {
+        format!(
+            "{} of {} left in the window that ends at {}",
             points.remaining,
             points.limit,
             time(&points.resets_at)
-        ),
+        )
+    };
+    match outcome {
+        AskOutcome::Answered {
+            points: Some(points),
+        } => format!("{}, {took_ms} ms, {}", cost(points), left(points)),
         AskOutcome::Answered { points: None } => {
             format!("{took_ms} ms, and what it cost is not known")
         }
         AskOutcome::NotSignedIn => "not signed in".to_owned(),
         AskOutcome::MustWait { until } => format!("must wait until {}", time(until)),
-        AskOutcome::Unreachable => format!("no answer, after {took_ms} ms"),
+        AskOutcome::Unreachable { points: None } => {
+            format!("no answer of use, after {took_ms} ms")
+        }
+        AskOutcome::Unreachable {
+            points: Some(points),
+        } => format!(
+            "no answer of use, for {}, after {took_ms} ms, {}",
+            cost(points),
+            left(points)
+        ),
         AskOutcome::Unknown => {
             format!("{took_ms} ms, and this komrade does not know how it ended")
         }
@@ -308,7 +322,6 @@ mod tests {
     use komrade_kernel::{BranchName, ItemNumber};
 
     use super::*;
-    use crate::Points;
 
     const DAY: &str = "2026-12-28";
 
@@ -383,12 +396,16 @@ mod tests {
 
     fn cost(cost: u32) -> AskOutcome {
         AskOutcome::Answered {
-            points: Some(Points {
-                cost,
-                remaining: 4943,
-                limit: 5000,
-                resets_at: at("14:51:53"),
-            }),
+            points: Some(points(cost)),
+        }
+    }
+
+    fn points(cost: u32) -> Points {
+        Points {
+            cost,
+            remaining: 4943,
+            limit: 5000,
+            resets_at: at("14:51:53"),
         }
     }
 
@@ -481,9 +498,20 @@ mod tests {
                 asking(
                     ForgeQuestion::Titles { repositories: 1 },
                     SomebodyWaits,
-                    AskOutcome::Unreachable,
+                    AskOutcome::Unreachable { points: None },
                 ),
-                "asked github.com for titles in 1 repository: no answer, after 412 ms (somebody waits for it)",
+                "asked github.com for titles in 1 repository: no answer of use, after 412 ms (somebody waits for it)",
+            ),
+            (
+                asking(
+                    ForgeQuestion::Titles { repositories: 1 },
+                    SomebodyWaits,
+                    AskOutcome::Unreachable {
+                        points: Some(points(1)),
+                    },
+                ),
+                "asked github.com for titles in 1 repository: no answer of use, for 1 point, after 412 ms, \
+                 4943 of 5000 left in the window that ends at 14:51 (somebody waits for it)",
             ),
             (
                 asking(

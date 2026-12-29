@@ -181,7 +181,11 @@ pub enum AskOutcome {
     MustWait {
         until: Timestamp,
     },
-    Unreachable,
+    /// It gave no answer, or one that is of no use, which may have cost points all the same.
+    Unreachable {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        points: Option<Points>,
+    },
     #[serde(other)]
     Unknown,
 }
