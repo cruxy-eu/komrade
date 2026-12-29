@@ -252,7 +252,7 @@ fn other_daemon() -> CmdError {
 
 fn not_running(feature: &str) -> CmdError {
     CmdError::failed(format!(
-        "The daemon runs, but its {feature} do not. Its log says why."
+        "The daemon runs, but not its {feature}. Its log says why."
     ))
 }
 
@@ -404,7 +404,7 @@ pub(crate) mod tests {
 
         assert!(older.starts_with("The daemon is older"), "{older}");
         assert!(
-            without.starts_with("The daemon runs, but its workspaces"),
+            without.starts_with("The daemon runs, but not its workspaces."),
             "{without}"
         );
         assert!(none.starts_with("No komrade daemon running"), "{none}");
