@@ -8,6 +8,12 @@ use crate::state::{NotKnown, RowView, address_of};
 
 pub const SILENCE: &str = "Radio silence";
 pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
+pub const NOTHING_MORE_WAITS: &str = "Nothing more waits for you, Komrade.";
+/// Which one of how many the question at `at` is, from 0.
+pub fn place(at: usize, of: usize) -> String {
+    format!("{} of {of}", at + 1)
+}
+
 pub const GO_BACK: &str = "Go back";
 pub const NOTHING_DECIDED: &str = "Nothing is decided yet.";
 pub const NOT_KEPT: &str = "Nobody keeps what you decide yet.";
@@ -130,7 +136,7 @@ pub fn day(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
 
 pub fn time(at: Timestamp, zone: FixedOffset) -> String {
     let at: DateTime<FixedOffset> = at.with_timezone(&zone);
-    at.format("%-H:%M").to_string()
+    at.format("%H:%M").to_string()
 }
 
 /// That nobody can say that nothing is open, and a quieter line under it.

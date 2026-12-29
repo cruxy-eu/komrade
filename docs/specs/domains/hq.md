@@ -781,7 +781,7 @@ Both show the same questions.
 
 An older design of both is [`hotline-and-briefing.html`](../hotline-and-briefing.html).
 Where it differs from this section, this section holds: the Hotline had its answers on its rows, and Tom found that too busy.
-Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) to read: the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
+Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) and [the Briefing](#the-briefing) to read: the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
 
 Both hold every question that an agent asks me and waits with, every plan that waits for a yes, every command to allow, and whatever else a session waits for in its terminal.
 A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-and-its-answer) is answered in its safehouse.
@@ -794,11 +794,12 @@ A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-an
 - **`Hotline` is no view of the list**, as the two words before it are.
   Its number counts what is open, one by one, where that of `Inbox` counts cards.
 - **`G` `H` goes to Questions and `G` `B` to the Briefing**, and the same keys go back.
+  From the Briefing `G` `H` goes to the list, and from there nothing goes back into the Briefing.
   The palette has both.
 - **From a session it is `⌘L` first**, or the palette, because a session has every key without `⌘`.
   Whether one key brings a question over everything is [open](../open-questions.md#one-question-over-everything).
 - **`B` goes from one to the other**, at the same question and with the words that I typed.
-  Both names stand at the top of both screens too.
+  Each has the way to the other at its top.
 - **`esc` goes back to where I came from**: from the Briefing to Questions or to the workspace, whichever it was.
 - **A click on "waits for you" on a card opens that question in the Briefing.**
   The [card for the mail of no workspace](#the-inbox-is-a-filter) opens my mail.
@@ -852,18 +853,27 @@ HQ shows these, and says that they are answered in the terminal of their session
 
 ### The Briefing
 
-The Briefing is a place that hides the list, so one question has the window.
-`\` shows the list.
+The Briefing is a [place](#places) without any list, so one question has the window.
+`⌘L` and `\` do nothing there.
 
-- **The question is at the top, then what it is about, then the answers**, each with what it leads to, and the recommended one with its reason.
-- **The facts are at the side**: who stands still and since when, what happens when I say nothing, whether it can be turned round, and the way to its session, to Changes and to its safehouse.
-- **The code starts at the lines that the question is about.**
-  `Space` gives every file of the change the window, and the answers stay in sight.
-  It scrolls sideways, and no line is wrapped.
-  How the Briefing comes to draw code is [open](../open-questions.md#code-in-the-briefing).
-- **After an answer comes the next question.**
-  When I came from a row that needs a closer look, these are the others that do.
-- **It says how many there are, and where I am among them.**
+- **It shows the same question as [the list](#the-screen-of-the-questions) does**, in the middle of the height, and with the same facts.
+  One that is taller than the window begins at its top and scrolls.
+- **A bar stands at the top for each question**, and next to the way back which one of how many I am at.
+  The bar of what I answered is green, and a click on a bar goes to its question.
+- **`B` opens it at the question that I am at, and `G` `B` at the first one.**
+  Back in the list I am at the question where I ended.
+- **`J` and `K`, the wheel and two fingers bring the next question from below, and the one before from above.**
+  It takes 240 ms.
+  Where the system asks for less movement nothing moves, and all else is the same.
+- **One gesture brings one question at most**, however long the trackpad goes on after the fingers left.
+  The question follows the fingers, and goes back to its place when they went less than 40 pixels.
+  A question that scrolls does so first, and the next gesture goes on.
+- **At both ends the question gives a little and stays.**
+  Once none is open, the silence is after the last one: "Radio silence. Nothing more waits for you, Komrade."
+- **A key that I hold brings the next question only when the one before is there.**
+- **Nothing moves by itself.**
+  A question that comes joins at the end with a bar of its own, and one that waits no more stays and says so.
+- **The code that a question is about comes later**, and how is [open](../open-questions.md#code-in-the-briefing).
 
 ### The keys that answer
 
@@ -882,9 +892,8 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `B` | The other screen |
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
-| `Space` | In the Briefing: the code larger, and back |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
-| `esc` | Leaves the field, the larger code or a change of mind. Without one, goes back |
+| `esc` | Leaves the field or a change of mind. Without one, goes back |
 
 - **The number of an answer is on the screen**, and it is the one key that is: it names the answer.
 - **`P` is no answer.**

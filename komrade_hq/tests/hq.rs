@@ -17,7 +17,7 @@ use komrade_hq_inbox::{
     Sign,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
-use komrade_hq_questions::{Kept, NotKnown};
+use komrade_hq_questions::{Kept, Kind, NotKnown, QuestionsCommand};
 use komrade_hq_replies::{
     LEAVES_AFTER, Leaves, Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber,
     Standing,
@@ -1266,12 +1266,13 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..12],
+        commands[..13],
         [
             "Filter: Inbox",
             "New workspace",
             "Walkie Talkie",
             "Hotline",
+            "Briefing",
             "Refresh",
             "New session",
             "Go to its session",
@@ -1483,29 +1484,29 @@ fn a_key_that_i_hold_runs_its_command_again_only_when_that_goes_one_further() {
     for key in ["j", "up", "cmd-]", "cmd-["] {
         let pressed = hq.key(key, morning());
         assert!(matches!(pressed, Pressed::Runs(_)), "{key}");
-        assert_eq!(hq.held(key), pressed);
+        assert_eq!(hq.held(key, morning()), pressed);
     }
     for key in ["space", "x", "\\", "cmd-r", "alt-a", "cmd-+", "?", "cmd-k"] {
         assert!(matches!(hq.key(key, morning()), Pressed::Runs(_)), "{key}");
-        assert_eq!(hq.held(key), Pressed::Done, "{key}");
+        assert_eq!(hq.held(key, morning()), Pressed::Done, "{key}");
     }
     assert_eq!(hq.key("g", morning()), Pressed::Waits);
-    assert_eq!(hq.held("g"), Pressed::Done);
+    assert_eq!(hq.held("g", morning()), Pressed::Done);
 
     // What the key brought up does not get it: a field would have it as text.
     press_and_hold(&mut hq, "/");
     assert_eq!(hq.focus(), Focus::Text);
-    assert_eq!(hq.held("/"), Pressed::Done);
+    assert_eq!(hq.held("/", morning()), Pressed::Done);
     assert_eq!(hq.key("a", morning()), Pressed::Nothing, "it is text");
-    assert_eq!(hq.held("a"), Pressed::Nothing, "and more of it");
+    assert_eq!(hq.held("a", morning()), Pressed::Nothing, "and more of it");
 
     press_and_hold(&mut hq, "cmd-k");
     let at = |hq: &Hq| hq.view().palette.map(|palette| palette.at);
     assert_eq!(at(&hq), Some(Some(0)));
     let down = hq.key("down", morning());
-    assert_eq!(hq.held("down"), down);
+    assert_eq!(hq.held("down", morning()), down);
     assert!(matches!(hq.key("enter", morning()), Pressed::Runs(_)));
-    assert_eq!(hq.held("enter"), Pressed::Done);
+    assert_eq!(hq.held("enter", morning()), Pressed::Done);
     press_and_hold(&mut hq, "escape");
     assert_eq!(at(&hq), None);
     assert!(hq.view().inbox.search.is_some(), "it is behind the palette");
@@ -1515,7 +1516,7 @@ fn a_key_that_i_hold_runs_its_command_again_only_when_that_goes_one_further() {
 fn press_and_hold(hq: &mut Hq, key: &str) {
     let pressed = hq.key(key, morning());
     run(hq, pressed);
-    let held = hq.held(key);
+    let held = hq.held(key, morning());
     run(hq, held);
 }
 
@@ -2598,26 +2599,115 @@ fn the_keys_stay_in_the_questions_as_the_list_of_the_workspaces_is_not_next_to_t
     assert_ne!(hq.view().questions.selected, selected);
 }
 
+/// In the questions, at the first one of which `is_it` holds.
+fn at_one_of_the_questions(
+    is_it: impl Fn(&komrade_hq_questions::RowView) -> bool,
+    made_up: &mut fixtures::MadeUp,
+) -> (Hq, SessionId) {
+    let mut hq = at_the_questions(made_up);
+    let row = hq.view().questions.rows.iter().find(|it| is_it(it));
+    let question = row.expect("the fixtures have one").question.clone();
+    let go = Command::Questions(QuestionsCommand::GoTo(question.id));
+    does(&mut hq, Input::Command(go), made_up);
+    (hq, question.asker.session)
+}
+
 #[test]
-fn t_in_the_questions_goes_to_the_session_that_asks_and_not_to_the_one_in_front() {
+fn t_goes_to_the_tab_of_the_session_that_asks_a_question_or_for_a_permission() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let of_the_backup = |it: &komrade_hq_questions::RowView| {
+        it.question.asker.session == SessionId::from("0099aabb")
+    };
+    let a_permission = |it: &komrade_hq_questions::RowView| it.question.kind() == Kind::Permission;
+    let asks: [&dyn Fn(&komrade_hq_questions::RowView) -> bool; 2] =
+        [&of_the_backup, &a_permission];
+    for asks in asks {
+        let (mut hq, session) = at_one_of_the_questions(asks, made_up);
+        keys(&mut hq, &["t"], noon(), made_up);
+
+        let view = hq.view();
+        assert_eq!(view.front, Screen::Workspace);
+        let at = view.tabs.panes.iter().filter_map(|it| it.front());
+        let at: Vec<_> = at.map(|it| it.tab.clone()).collect();
+        assert_eq!(at, [Tab::Session(session)]);
+    }
+}
+
+#[test]
+fn t_opens_my_terminal_for_a_session_in_no_workspace_and_the_questions_stay() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let of_no_workspace = |it: &komrade_hq_questions::RowView| {
+        it.question.asker.session == SessionId::from("a1b2c3d4")
+    };
+    let (mut hq, asks) = at_one_of_the_questions(of_no_workspace, made_up);
+    let go = Command::Questions(QuestionsCommand::GoToSession);
+    let effects = hq.handle(Input::Command(go), noon());
+    let opened = effects.iter().find_map(|it| match it {
+        Effect::OpenSession { session } => Some(session.id.clone()),
+        _ => None,
+    });
+    assert_eq!(opened, Some(asks));
+    assert_eq!(hq.view().front, Screen::Questions);
+}
+
+#[test]
+fn b_shows_the_question_that_i_am_at_in_the_briefing_and_goes_back_to_where_i_ended() {
     let made_up = &mut fixtures::MadeUp::default();
     let mut hq = at_the_questions(made_up);
-    let questions = hq.view().questions;
-    let selected = questions.selected.clone();
-    let row = questions
+    keys(&mut hq, &["j", "b"], morning(), made_up);
+    assert_eq!(hq.view().front, Screen::Briefing);
+    let ids: Vec<_> = hq
+        .view()
+        .questions
         .rows
         .iter()
-        .find(|it| Some(&it.question.id) == selected.as_ref());
-    let session = row.map(|it| it.question.asker.session.clone());
+        .map(|it| it.question.id.clone())
+        .collect();
+    let at = |hq: &Hq| hq.view().questions.selected.clone();
+    assert_eq!(at(&hq).as_ref(), Some(&ids[1]));
 
-    keys(&mut hq, &["t"], noon(), made_up);
+    for back in ["b", "escape"] {
+        keys(&mut hq, &["j", back], noon(), made_up);
+        assert_eq!(hq.view().front, Screen::Questions);
+        keys(&mut hq, &["b"], noon(), made_up);
+    }
+    assert_eq!(at(&hq).as_ref(), Some(&ids[3]));
+}
 
-    let view = hq.view();
-    assert_eq!(view.front, Screen::Workspace);
-    let at = view.tabs.panes.iter().filter_map(|it| it.front());
-    let at: Vec<_> = at.map(|it| it.tab.clone()).collect();
-    let session = session.map(Tab::Session);
-    assert_eq!(at, session.into_iter().collect::<Vec<_>>());
+#[test]
+fn g_b_opens_the_briefing_at_the_first_question_and_escape_goes_back_to_the_workspace() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    keys(&mut hq, &["j", "g", "b"], morning(), made_up);
+    let questions = hq.view().questions;
+    assert_eq!(hq.view().front, Screen::Briefing);
+    assert_eq!(
+        questions.selected.as_ref(),
+        Some(&questions.rows[0].question.id)
+    );
+
+    keys(&mut hq, &["g", "h", "escape"], morning(), made_up);
+    assert_eq!(
+        hq.view().front,
+        Screen::Workspace,
+        "the list does not go back into it"
+    );
+
+    keys(&mut hq, &["g", "b"], noon(), made_up);
+    assert_eq!(hq.view().behind, Screen::Workspace);
+    keys(&mut hq, &["escape"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::Workspace);
+}
+
+#[test]
+fn a_key_that_is_held_brings_one_question_after_the_other_into_the_briefing() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    keys(&mut hq, &["b", "j"], morning(), made_up);
+    assert_eq!(hq.held("j", morning()), Pressed::Done, "one is coming");
+    let there = morning() + komrade_hq_questions::COMES_IN;
+    assert!(matches!(hq.held("j", there), Pressed::Runs(_)));
+    assert!(hq.wakes_at().is_some_and(|at| at <= there));
 }
 
 #[test]

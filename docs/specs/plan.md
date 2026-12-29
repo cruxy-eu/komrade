@@ -851,6 +851,7 @@ Delivers:
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
+   Built of it: one question after the other, by the keys, the wheel and two fingers, to read as the list is.
 4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 

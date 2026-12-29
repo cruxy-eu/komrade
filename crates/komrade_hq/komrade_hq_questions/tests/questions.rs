@@ -33,13 +33,13 @@ fn asked(name: &str, since: i64) -> OpenQuestion {
 /// The screen in front, with these.
 fn with(open: Vec<OpenQuestion>) -> QuestionsState {
     let mut state = QuestionsState::default();
-    state.handle(QuestionsInput::Open(open));
-    state.handle(QuestionsInput::Shown(Shown::InFront));
+    state.handle(QuestionsInput::Open(open), at(0));
+    state.handle(QuestionsInput::Shown(Shown::List), at(0));
     state
 }
 
 fn does(state: &mut QuestionsState, command: QuestionsCommand) -> Vec<QuestionsEvent> {
-    state.handle(QuestionsInput::Command(command))
+    state.handle(QuestionsInput::Command(command), at(0))
 }
 
 fn rows(state: &QuestionsState) -> Vec<ItemId> {
@@ -74,21 +74,20 @@ fn who_stands_still_longest_is_first_and_who_works_on_is_last() {
 #[test]
 fn no_row_moves_while_i_am_there_and_the_next_time_they_are_in_order() {
     let mut state = with(vec![asked("a", 5), asked("b", 9)]);
-    let events = state.handle(QuestionsInput::Open(vec![
-        asked("b", 9),
-        asked("d", 4),
-        asked("c", 1),
-    ]));
+    let events = state.handle(
+        QuestionsInput::Open(vec![asked("b", 9), asked("d", 4), asked("c", 1)]),
+        at(0),
+    );
     assert_eq!(events, [QuestionsEvent::Waits(3)]);
     assert_eq!(rows(&state), ["a", "b", "c", "d"].map(id));
     assert_eq!(state.view().rows[0].is, RowIs::Left);
     assert_eq!(selected(&state), Some(id("a")), "I am at it still");
 
-    state.handle(QuestionsInput::Shown(Shown::BehindAnotherPlace));
+    state.handle(QuestionsInput::Shown(Shown::BehindAnotherPlace), at(0));
     assert_eq!(rows(&state).len(), 4, "I come back to them as they were");
 
-    state.handle(QuestionsInput::Shown(Shown::Away));
-    state.handle(QuestionsInput::Shown(Shown::InFront));
+    state.handle(QuestionsInput::Shown(Shown::Away), at(0));
+    state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(rows(&state), ["c", "d", "b"].map(id));
     assert_eq!(selected(&state), Some(id("c")));
 }
@@ -113,7 +112,7 @@ fn a_question_that_comes_into_the_silence_waits_until_i_ask_for_it() {
     let mut state = with(Vec::new());
     assert_eq!((selected(&state), state.view().came), (None, 0));
 
-    state.handle(QuestionsInput::Open(vec![asked("a", 1)]));
+    state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(0));
     assert_eq!((selected(&state), state.view().came), (None, 1));
     let enter = state.command_for("enter", Focus::Tab).expect("it goes on");
     assert_eq!(does(&mut state, enter.clone()), []);
@@ -127,13 +126,13 @@ fn enter_goes_back_from_the_silence_and_not_while_nobody_says_what_is_open() {
     assert_eq!(does(&mut with(Vec::new()), go_on()), [QuestionsEvent::Done]);
 
     let mut state = QuestionsState::default();
-    state.handle(QuestionsInput::Shown(Shown::InFront));
+    state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(state.view().not_known, Some(NotKnown::NotSaidYet));
     assert_eq!(does(&mut state, go_on()), []);
-    state.handle(QuestionsInput::NotServed);
+    state.handle(QuestionsInput::NotServed, at(0));
     assert_eq!(state.view().not_known, Some(NotKnown::NotServed));
 
-    state.handle(QuestionsInput::Open(vec![asked("a", 1)]));
+    state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(0));
     assert_eq!(selected(&state), Some(id("a")), "nothing was silent before");
 }
 
@@ -146,7 +145,7 @@ fn what_is_decided_has_a_place_of_its_own_and_i_come_back_to_the_question_that_i
     assert_eq!(state.view().kept, Kept::NotYet);
     assert_eq!((rows(&state).len(), state.view().waits), (0, 2));
 
-    state.handle(QuestionsInput::Decided(decided()));
+    state.handle(QuestionsInput::Decided(decided()), at(0));
     assert_eq!(state.view().kept, Kept::Kept);
     assert_eq!(selected(&state), Some(id("missed")), "the newest one");
     does(&mut state, QuestionsCommand::Next);
@@ -164,7 +163,7 @@ fn a_question_that_i_answered_is_not_counted() {
         given: Vec::new(),
         at: at(3),
     });
-    let events = state.handle(QuestionsInput::Open(vec![answered]));
+    let events = state.handle(QuestionsInput::Open(vec![answered]), at(0));
     assert_eq!(events, [QuestionsEvent::Waits(0)]);
     assert!(!state.view().rows[0].is_open());
 }
@@ -220,7 +219,10 @@ fn t_goes_to_the_session_that_asks_when_it_is_there() {
         revision: Revision::new(1),
         state: list,
     };
-    state.handle(QuestionsInput::Sessions(StreamMessage::Snapshot(snapshot)));
+    state.handle(
+        QuestionsInput::Sessions(StreamMessage::Snapshot(snapshot)),
+        at(0),
+    );
     let asked = does(&mut state, go());
     assert!(matches!(asked[..], [QuestionsEvent::SessionAsked { .. }]));
 }
@@ -250,4 +252,6 @@ fn a_day_is_said_as_i_would() {
     assert_eq!(day("2026-12-28T10:00:00Z"), "Yesterday");
     assert_eq!(day("2026-12-25T10:00:00Z"), "Friday");
     assert_eq!(day("2026-12-22T10:00:00Z"), "22 December 2026");
+    let time = |at: &str| words::time(at.parse().unwrap(), zone);
+    assert_eq!(time("2026-12-29T07:52:00Z"), "08:52");
 }

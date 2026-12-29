@@ -12,19 +12,24 @@
 //! | [`Shown`], [`QuestionsCommand`], [`COMMANDS`] | Where the screen is, what I do there, and its names and keys. |
 //! | [`OpenQuestion`], [`DecidedQuestion`] | A question with how it stands, or with how it ended. |
 //! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
+//! | [`Motion`] | How the question in the Briefing moves. |
+//! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |
 //! | [`words`] | What the screen says, in words. |
 //! | [`fixtures`] | Questions to show without a daemon. |
 
 mod commands;
 pub mod fixtures;
+mod motion;
 mod open;
 mod question;
 mod state;
 #[cfg(all(feature = "ui", target_os = "macos"))]
 pub mod ui;
+mod wheel;
 pub mod words;
 
 pub use commands::COMMANDS;
+pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, Given, How, ItemId,
     Kind, OpenQuestion, Part, Pick, Question, QuestionId, QuestionText, Reference, Sent, Standing,
@@ -34,3 +39,4 @@ pub use state::{
     Filter, Kept, NotKnown, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState,
     QuestionsView, RowIs, RowView, SessionsMessage, Shown,
 };
+pub use wheel::{Distance, Fingers, Taller, Turn};

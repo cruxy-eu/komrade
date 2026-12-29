@@ -26,7 +26,8 @@ use komrade_hq_mail::{
     Shown as MailShown,
 };
 use komrade_hq_questions::{
-    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, Shown,
+    Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView,
+    Shown,
 };
 use komrade_hq_replies::{Came, Questions, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
@@ -417,6 +418,8 @@ pub enum Effect {
     },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
+    /// Scroll the question in the Briefing by so much.
+    ScrollBriefing(Distance),
     /// Scroll what the question whether a workspace ends says above its answers.
     ScrollQuestion(Toward),
 }
@@ -693,6 +696,14 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::TerminalAsked(session)) => {
             vec![Routed::Task(Effect::OpenSession { session })]
         }
+        Event::Questions(QuestionsEvent::BriefingAsked) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
+                Screen::Briefing,
+            )))]
+        }
+        Event::Questions(QuestionsEvent::Scrolled(by)) => {
+            vec![Routed::Task(Effect::ScrollBriefing(by))]
+        }
         Event::Questions(QuestionsEvent::Done) => {
             vec![Routed::Shell(ShellInput::Command(ShellCommand::LeavePlace))]
         }
@@ -831,7 +842,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::ListAsked { .. }) => Vec::new(),
         Event::Screen { front, questions } => {
             let shown = match front {
-                Screen::Workspace | Screen::Questions => None,
+                Screen::Workspace | Screen::Questions | Screen::Briefing => None,
                 Screen::WalkieTalkie => Some(MailShown::Place),
             };
             vec![
@@ -1362,10 +1373,12 @@ impl Hq {
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
                 let mail = self.mail.wakes_at().is_some_and(|at| now >= at);
                 let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
+                let questions = self.questions.wakes_at().is_some_and(|at| now >= at);
+                let questions = questions.then_some(Routed::Questions(QuestionsInput::TimePassed));
                 // Also before anything is due: only so do they learn that the clock was set back.
                 let answers = Routed::Replies(RepliesInput::TimePassed);
                 let others = woke.into_iter().chain(settled).chain(mail);
-                let others = others.chain([answers]);
+                let others = others.chain(questions).chain([answers]);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
@@ -1493,8 +1506,12 @@ impl Hq {
                             events.push(Event::Screen {
                                 front: screen,
                                 questions: match screen {
-                                    Screen::Questions => Shown::InFront,
-                                    _ if self.shell.is_behind(Screen::Questions) => {
+                                    Screen::Questions => Shown::List,
+                                    Screen::Briefing => Shown::Briefing,
+                                    _ if [Screen::Questions, Screen::Briefing]
+                                        .into_iter()
+                                        .any(|it| self.shell.is_behind(it)) =>
+                                    {
                                         Shown::BehindAnotherPlace
                                     }
                                     Screen::Workspace | Screen::WalkieTalkie => Shown::Away,
@@ -1568,7 +1585,7 @@ impl Hq {
                 events.into_iter().map(Event::Factories).collect()
             }
             Routed::Questions(input) => {
-                let events = self.questions.handle(input);
+                let events = self.questions.handle(input, now);
                 events.into_iter().map(Event::Questions).collect()
             }
             Routed::Mail(input) => {
@@ -1690,7 +1707,7 @@ impl Hq {
         }
         // `T` goes to the session of the question, and elsewhere to the one in front.
         if self.is_in_the_place()
-            && self.shell.front() == Screen::Questions
+            && matches!(self.shell.front(), Screen::Questions | Screen::Briefing)
             && let Some(command) = self.questions.command_for(key, focus)
         {
             return Some(Command::Questions(command));
@@ -1718,7 +1735,7 @@ impl Hq {
             Screen::Workspace => None,
             Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
             // They were asked before the shell, and the list is not next to them.
-            Screen::Questions => return None,
+            Screen::Questions | Screen::Briefing => return None,
         };
         let of_the_list = || self.inbox.command_in_a_place(key, focus);
         of_the_place.or_else(|| of_the_list().map(Command::Inbox))
@@ -1730,7 +1747,9 @@ impl Hq {
             && match self.shell.front() {
                 Screen::Workspace => false,
                 Screen::WalkieTalkie => is_a_first_key(komrade_hq_mail::COMMANDS, key, focus),
-                Screen::Questions => is_a_first_key(komrade_hq_questions::COMMANDS, key, focus),
+                Screen::Questions | Screen::Briefing => {
+                    is_a_first_key(komrade_hq_questions::COMMANDS, key, focus)
+                }
             }
     }
 
@@ -1761,12 +1780,13 @@ impl Hq {
 
     /// What `key` does each time that it comes again because I hold it down. A command that goes one further goes on.
     /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
-    /// its own command brought up.
-    pub fn held(&self, key: &str) -> Pressed {
+    /// its own command brought up. In the Briefing the next question comes in before a further one does.
+    pub fn held(&self, key: &str, now: Timestamp) -> Pressed {
         if self.last_key == LastKey::Left {
             return Pressed::Nothing;
         }
         match self.command_for(key) {
+            Some(Command::Questions(_)) if self.questions.is_coming(now) => Pressed::Done,
             Some(command) if repeats_when_held(&command) => Pressed::Runs(command),
             Some(_) | None => Pressed::Done,
         }
@@ -1809,6 +1829,7 @@ impl Hq {
             self.terminal_wakes_at,
             self.inbox.wakes_at(),
             self.mail.wakes_at(),
+            self.questions.wakes_at(),
             self.replies.wakes_at(),
         ];
         wakes.into_iter().flatten().min()

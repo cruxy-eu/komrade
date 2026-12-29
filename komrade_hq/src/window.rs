@@ -20,7 +20,7 @@ use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_mail::ui::MailPane;
 use komrade_hq_questions::ui::QuestionsPane;
-use komrade_hq_questions::{Filter, ItemId};
+use komrade_hq_questions::{Filter, ItemId, QuestionsInput};
 use komrade_hq_shell::{
     Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
     ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
@@ -446,7 +446,7 @@ impl HqWindow {
     /// Scrolls to the question that I am at, when it is another one than `before` or I come in.
     fn keep_the_question_in_sight(&self, before: &(Screen, Filter, Option<ItemId>)) {
         let now = self.at_the_questions();
-        if now.0 == Screen::Questions && now != *before {
+        if matches!(now.0, Screen::Questions | Screen::Briefing) && now != *before {
             let view = self.hq.view().questions;
             self.questions.show_the_selected(view, Utc::now(), zone());
         }
@@ -581,6 +581,7 @@ impl HqWindow {
                     }
                 }
                 Effect::ScrollQuestion(toward) => self.inbox.scroll_the_question(toward),
+                Effect::ScrollBriefing(by) => self.questions.scroll(by),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
@@ -784,7 +785,7 @@ impl HqWindow {
         let name = event.keystroke.unparse(OperatingSystem::Mac);
         for name in std::iter::once(name).chain(other_names(&event.keystroke)) {
             pressed = if event.is_held {
-                self.hq.held(&name)
+                self.hq.held(&name, now)
             } else {
                 self.hq.key(&name, now)
             };
@@ -974,6 +975,13 @@ impl Render for HqWindow {
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_mail = Self::run(Command::Mail, cx);
         let run_in_the_questions = Self::run(Command::Questions, cx);
+        let this = cx.weak_entity();
+        let turned_in_the_briefing: komrade_hq_questions::ui::OnTurn =
+            Rc::new(move |turn, window, cx| {
+                let turned = Input::Questions(QuestionsInput::Turned(turn));
+                // A window that is gone has no wheel.
+                let _ = this.update(cx, |this, cx| this.arrive(turned, Utc::now(), window, cx));
+            });
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
         let run_in_the_switch = Self::run(Command::Factories, cx);
@@ -1121,16 +1129,22 @@ impl Render for HqWindow {
                 let place = self.mail.place(before(), view.mail, around, &theme, run);
                 Some(place.into_any_element())
             }
-            Screen::Questions => {
+            Screen::Questions | Screen::Briefing => {
                 let back_to = match view.behind {
                     Screen::Workspace => view.tabs.open.map(|it| it.name.clone()),
                     Screen::WalkieTalkie => Some("Walkie Talkie".to_owned()),
-                    Screen::Questions => None,
+                    Screen::Questions => Some("Questions".to_owned()),
+                    Screen::Briefing => None,
                 };
                 let around = komrade_hq_questions::ui::Around {
                     now: around.now,
                     zone: around.zone,
                     width: f32::from(window.viewport_size().width),
+                    height: f32::from(window.viewport_size().height),
+                    movement: match cx.reduce_motion() {
+                        true => komrade_hq_questions::ui::Movement::Reduced,
+                        false => komrade_hq_questions::ui::Movement::Shown,
+                    },
                     back_to: back_to.unwrap_or_else(|| "Workspaces".to_owned()).into(),
                 };
                 let run = Rc::clone(&run_in_the_shell);
@@ -1138,10 +1152,16 @@ impl Render for HqWindow {
                     run(ShellCommand::LeavePlace, window, cx);
                 });
                 let run = &run_in_the_questions;
-                let place = self
-                    .questions
-                    .screen(view.questions, &around, &theme, run, leave);
-                Some(place.into_any_element())
+                let (pane, view, front) = (&self.questions, view.questions, view.front);
+                let place = if front == Screen::Briefing {
+                    let turned = Rc::clone(&turned_in_the_briefing);
+                    pane.briefing(view, &around, &theme, run, turned, leave)
+                        .into_any_element()
+                } else {
+                    pane.screen(view, &around, &theme, run, leave)
+                        .into_any_element()
+                };
+                Some(place)
             }
         };
         let place = place.map(|place| {
@@ -1366,6 +1386,30 @@ mod tests {
         let cx = VisualTestContext::from_window(root.into(), cx);
         cx.run_until_parked();
         (opened.expect("the window opened"), cx)
+    }
+
+    #[gpui::test]
+    fn a_turn_of_the_wheel_brings_the_next_question_into_the_briefing(cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().questions.place_of_the_selected())
+        };
+        assert_eq!(at(&mut cx), Some(0));
+        let mut turn = |lines: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(700.), px(400.)),
+                delta: ScrollDelta::Lines(point(0., lines)),
+                ..ScrollEvent::default()
+            });
+            cx.run_until_parked();
+            at(&mut cx)
+        };
+        assert_eq!(turn(-3.), Some(1), "what is below comes");
+        assert_eq!(turn(-3.), Some(1), "it is of the same gesture");
     }
 
     #[gpui::test]

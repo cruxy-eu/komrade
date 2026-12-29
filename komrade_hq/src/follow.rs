@@ -572,6 +572,10 @@ async fn serve(
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll a question");
             }
+            Effect::ScrollBriefing(_) => {
+                // The window scrolls itself.
+                tracing::error!("the tasks that reach review were asked to scroll the Briefing");
+            }
             Effect::ShowSelected => {
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll the inbox");

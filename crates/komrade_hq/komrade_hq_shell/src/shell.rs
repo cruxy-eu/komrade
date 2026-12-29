@@ -35,6 +35,8 @@ pub enum Screen {
     WalkieTalkie,
     /// The place where I answer what agents ask me. It has a list of its own, which takes the place of the one at the left.
     Questions,
+    /// One of those questions, which fills the window, and then the next one.
+    Briefing,
 }
 
 impl Screen {
@@ -45,7 +47,10 @@ impl Screen {
 
     /// Whether the list at the left is drawn next to it, when it is not hidden.
     pub fn has_the_list(self) -> bool {
-        self != Self::Questions
+        match self {
+            Self::Workspace | Self::WalkieTalkie => true,
+            Self::Questions | Self::Briefing => false,
+        }
     }
 }
 
@@ -294,6 +299,15 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_symbol(Symbol::Hotline)
     .with_keys("G H", &["g h"]),
+    Named::new(
+        "Briefing",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::GoToOrLeave(Screen::Briefing),
+        |_| true,
+    )
+    .with_symbol(Symbol::Hotline)
+    .with_keys("G B", &["g b"]),
     Named::new(
         "Refresh",
         Group::Workspace,
@@ -1238,6 +1252,8 @@ impl Shell {
             // Each is behind the one in front once at most, so going back comes to an end.
             self.came_from.retain(|it| *it != screen);
             match goes {
+                // The Briefing has one of the questions, so from those nothing goes back into it.
+                Goes::On if (from, screen) == (Screen::Briefing, Screen::Questions) => {}
                 Goes::On => self.came_from.push(from),
                 Goes::Back => {}
             }

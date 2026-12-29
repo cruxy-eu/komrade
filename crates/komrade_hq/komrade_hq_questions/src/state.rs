@@ -1,14 +1,16 @@
 //! The state of the questions in one window.
 
 use komrade_control_api::StreamMessage;
-use komrade_hq_shell::{Names, SessionName};
+use komrade_hq_shell::{Names, SessionName, Timestamp};
 use komrade_kernel::{Address, SessionId, WorkspaceAddress};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
+use crate::motion::{Motion, Moving, Side};
 use crate::open::{self, OpenRows, Toward};
 use crate::question::{
     AnsweredWhere, DecidedQuestion, Ended, ItemId, OpenQuestion, Question, Sent, Standing,
 };
+use crate::wheel::{Distance, Does, Turn, Wheel};
 
 /// A message of the live stream of the sessions.
 pub type SessionsMessage = StreamMessage<SessionList, SessionListChange>;
@@ -30,12 +32,18 @@ pub enum QuestionsInput {
     Shown(Shown),
     /// Something I did, by a key or a click.
     Command(QuestionsCommand),
+    /// The wheel turned over the question in the Briefing.
+    Turned(Turn),
+    TimePassed,
 }
 
 /// Where the screen is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Shown {
-    InFront,
+    /// The list, with the question that I am at next to it.
+    List,
+    /// That question alone, which fills the window.
+    Briefing,
     /// I went from it to another place, and come back from there.
     BehindAnotherPlace,
     /// I am at a workspace.
@@ -59,6 +67,8 @@ pub enum QuestionsCommand {
     /// Go to this question.
     GoTo(ItemId),
     Show(Filter),
+    /// Show the question that I am at in the Briefing, or go back from there.
+    ToggleBriefing,
     /// Show what is decided, or what is open again.
     ToggleDecided,
     /// When I am at no question, show the first of those that came, or go back when none did.
@@ -81,6 +91,10 @@ pub enum QuestionsEvent {
     TerminalAsked(SessionName),
     /// I want to go to the session that asks, which is gone.
     SessionIsGone,
+    /// I want to see the question that I am at in the Briefing.
+    BriefingAsked,
+    /// The question in the Briefing scrolls by so much.
+    Scrolled(Distance),
     /// I am done here, and want to go back to where I came from.
     Done,
 }
@@ -100,6 +114,8 @@ pub struct QuestionsView {
     pub not_known: Option<NotKnown>,
     pub kept: Kept,
     pub names: Names,
+    /// How the question in the Briefing moves.
+    pub motion: Motion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +192,23 @@ enum Listing {
     GoesOn,
 }
 
+impl QuestionsView {
+    /// Which row I am at, from 0, or nothing in the silence.
+    pub fn place_of_the_selected(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.rows.iter().position(|it| it.question.id == *selected)
+    }
+}
+
+/// Where the Briefing begins when it comes to the front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Begins {
+    #[default]
+    AtTheFirst,
+    /// I asked for the question that I am at.
+    WhereIAm,
+}
+
 /// The state of the questions in one window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuestionsState {
@@ -187,6 +220,9 @@ pub struct QuestionsState {
     at_decided: Option<ItemId>,
     sessions: Option<SessionList>,
     shown: Shown,
+    briefing_begins: Begins,
+    moving: Moving,
+    wheel: Wheel,
     filter: Filter,
     /// How many were last said to be open.
     waited: usize,
@@ -208,12 +244,27 @@ impl QuestionsState {
         self.view.rows.iter().find(|it| it.question.id == *selected)
     }
 
-    pub fn handle(&mut self, input: QuestionsInput) -> Vec<QuestionsEvent> {
+    /// When it has to be told that time passed, if it has to.
+    pub fn wakes_at(&self) -> Option<Timestamp> {
+        self.moving.wakes_at()
+    }
+
+    /// Whether another question is coming into the Briefing. A key that I hold brings no further one before.
+    pub fn is_coming(&self, now: Timestamp) -> bool {
+        self.moving.is_coming(now)
+    }
+
+    pub fn handle(&mut self, input: QuestionsInput, now: Timestamp) -> Vec<QuestionsEvent> {
         let mut events = Vec::new();
+        self.moving.time_passed(now);
+        let was_in_the_briefing = self.shown == Shown::Briefing;
+        let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         // Nothing is over because nobody says any more what is open.
         let mut list = match (self.shown, &self.said) {
             (Shown::Away, _) | (_, Said::NotYet | Said::NotServed) => Listing::Anew,
-            (Shown::InFront | Shown::BehindAnotherPlace, Said::Open(_)) => Listing::GoesOn,
+            (Shown::List | Shown::Briefing | Shown::BehindAnotherPlace, Said::Open(_)) => {
+                Listing::GoesOn
+            }
         };
         match input {
             QuestionsInput::Open(open) => self.said = Said::Open(open),
@@ -240,19 +291,67 @@ impl QuestionsState {
                     let decided = self.decided.iter().flatten().next();
                     self.at_decided = decided.map(|it| it.question.id.clone());
                 }
-                self.shown = shown;
+                self.comes_to(shown);
             }
-            QuestionsInput::Command(command) => events.extend(self.command(command)),
+            QuestionsInput::Command(command) => events.extend(self.command(command, now)),
+            QuestionsInput::Turned(turn) => events.extend(self.turned(turn, now)),
+            QuestionsInput::TimePassed => {}
         }
         self.renew(list);
+        if self.shown != Shown::Briefing {
+            self.moving.stop();
+        } else if was_in_the_briefing && self.open.selected() != was_at.as_ref() {
+            let from = match self.open.place() > was_place {
+                true => Side::Below,
+                false => Side::Above,
+            };
+            self.moving.come(was_at, from, now);
+        }
+        self.view.motion = self.moving.motion().clone();
         events.extend(self.says_how_many_wait());
         events
     }
 
-    fn command(&mut self, command: QuestionsCommand) -> Option<QuestionsEvent> {
+    fn comes_to(&mut self, shown: Shown) {
+        let begins = std::mem::take(&mut self.briefing_begins);
+        // I come back to the question that I left there.
+        let comes = shown == Shown::Briefing && matches!(self.shown, Shown::List | Shown::Away);
+        if comes {
+            self.filter = Filter::Open;
+            self.wheel = Wheel::default();
+            if begins == Begins::AtTheFirst {
+                self.open.go_to_the_first();
+            }
+        }
+        self.shown = shown;
+    }
+
+    fn turned(&mut self, turn: Turn, now: Timestamp) -> Option<QuestionsEvent> {
+        if self.shown != Shown::Briefing {
+            return None;
+        }
+        match self.wheel.turn(turn, now) {
+            Does::Nothing => {}
+            Does::Scrolls(by) => return Some(QuestionsEvent::Scrolled(by)),
+            Does::Follows(by) => self.moving.follow(by, now),
+            Does::Next => self.go(Toward::Next, now),
+            Does::Previous => self.go(Toward::Previous, now),
+        }
+        None
+    }
+
+    fn command(&mut self, command: QuestionsCommand, now: Timestamp) -> Option<QuestionsEvent> {
         match command {
-            QuestionsCommand::Next => self.go(Toward::Next),
-            QuestionsCommand::Previous => self.go(Toward::Previous),
+            QuestionsCommand::Next => self.go(Toward::Next, now),
+            QuestionsCommand::Previous => self.go(Toward::Previous, now),
+            QuestionsCommand::ToggleBriefing => match (self.shown, self.filter) {
+                (Shown::Briefing, _) => return Some(QuestionsEvent::Done),
+                (Shown::List, Filter::Open) if self.open.selected().is_some() => {
+                    self.briefing_begins = Begins::WhereIAm;
+                    return Some(QuestionsEvent::BriefingAsked);
+                }
+                (Shown::List | Shown::BehindAnotherPlace | Shown::Away, _) => {}
+            },
             QuestionsCommand::GoTo(id) => match self.filter {
                 Filter::Open => self.open.select(&id),
                 Filter::Decided => {
@@ -283,7 +382,17 @@ impl QuestionsState {
         None
     }
 
-    fn go(&mut self, toward: Toward) {
+    fn go(&mut self, toward: Toward, now: Timestamp) {
+        if self.shown == Shown::Briefing {
+            if !self.open.step(toward) {
+                let toward = match toward {
+                    Toward::Next => Side::Below,
+                    Toward::Previous => Side::Above,
+                };
+                self.moving.give(toward, now);
+            }
+            return;
+        }
         match self.filter {
             Filter::Open => self.open.go(toward),
             Filter::Decided => {
@@ -356,6 +465,7 @@ impl QuestionsState {
                 None => Kept::NotYet,
             },
             names: Names::new(&addresses, None),
+            motion: Motion::Still,
             rows,
         };
     }

@@ -70,6 +70,31 @@ impl OpenRows {
         }
     }
 
+    /// Goes one question on or back in the Briefing, and says whether there was one. After the last one is the silence,
+    /// once none is open.
+    pub(crate) fn step(&mut self, toward: Toward) -> bool {
+        let to = match (self.at(), toward) {
+            (Some(at), Toward::Next) => at + 1,
+            (Some(at), Toward::Previous) if at > 0 => at - 1,
+            (Some(_), Toward::Previous) | (None, Toward::Next) => return false,
+            (None, Toward::Previous) if !self.rows.is_empty() => self.rows.len() - 1,
+            (None, Toward::Previous) => return false,
+        };
+        let is_open = self.rows.iter().any(RowView::is_open);
+        match self.rows.get(to) {
+            Some(row) => self.selected = Some(row.question.id.clone()),
+            None if is_open => return false,
+            None => self.selected = None,
+        }
+        self.chosen = Chosen::ByMe;
+        true
+    }
+
+    /// Where the selected one is among them. The silence is after the last one.
+    pub(crate) fn place(&self) -> usize {
+        self.at().unwrap_or(self.rows.len())
+    }
+
     /// Goes to the first row that is open.
     pub(crate) fn go_to_the_first(&mut self) {
         let open = self.rows.iter().find(|it| it.is_open());
