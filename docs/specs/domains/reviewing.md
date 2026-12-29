@@ -248,7 +248,8 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
   *Assumed*: on Rename, one word that can be a name is the name I want, and the agent reads "Call it: resync".
 - **Words without a stamp are a plain comment.**
 - *Assumed*: **a place has one stamp of mine at most that was not sent**, and another one takes its place.
-  My words stay with it.
+  It is the same comment, so my words stay.
+  When the text there is another one than the comment was written on, it is a new comment, and the old one goes.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
@@ -267,8 +268,11 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when no answer came.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **Delete resolves itself** once nothing of its text is left in the file, and Put back once the change does not take its lines out any more.
-  One that was not sent yet goes, and is not sent.
+- *Assumed*: **Delete resolves itself** once nothing stands in its place any more: its file is gone, or it has no place any more and the lines around it stand together, with nothing but blank lines between.
+  On a part of a line that is when nothing is left between what stood before it and after it.
+  When its text was only changed it is [outdated](#where-a-thread-sits), and stays.
+- *Assumed*: **Put back resolves itself** once the change does not take its lines out any more.
+- **One that resolves before it was sent goes**, and is not sent.
   No other stamp does: a new name can be a bad one too.
 - *Assumed*: **Keep waits for no answer**, and is resolved once all that it was sent with is.
 
@@ -282,7 +286,8 @@ A thread is anchored to what I saw when I wrote it.
 | The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
 | The lines, of each side that it is on | 46 to 49 |
 | The columns, when it is on a part of a line | 9 to 12 |
-| The text of those lines, and of a few lines around them | `Err(RecvError::Lagged(_)) => {` … |
+| The text of those lines, and of the three before and after them | `Err(RecvError::Lagged(_)) => {` … |
+| Whether that text stood in the file more than once | No |
 
 The columns count code points from 1, and a tab is one.
 An unchanged line is on both sides, and its anchor names the new one.
@@ -291,11 +296,10 @@ The code moves under a thread: an agent commits, amends or rebases.
 Review places each thread again on every new head, in the whole file as that head has it, and in the file at the base for old lines.
 It reads both in [its own clone](changes.md#reviews-own-clone), and the patch only says which side is which.
 
-1. The lines stand where they stood, with the same text: the thread stays.
-2. The same lines stand elsewhere in the file: the thread moves with them.
-   When they stand at several places, the lines around them decide, and then the nearest place.
-3. The file was renamed: the thread follows it.
-4. The lines are nowhere in the file any more: the thread is **outdated**.
+1. The file was renamed: the thread follows it.
+2. The text stood in the file once, and does so now: the thread is there, also when that is elsewhere.
+3. It stood or stands there several times: the thread is at the one place that has the same three lines before it, or after it.
+4. Otherwise the thread is **outdated**, also when the place is not clear, so it never jumps to another copy.
    The overview lists it with the text it was written on, and the diff does not show it.
 
 - **A line that the diff does not have is not gone.**
@@ -356,7 +360,7 @@ The comments of the draft that have no stamp go along.
 - *Assumed*: **code is shown short**: the first ten lines of a range, and 200 characters of a line, those around the part it is on.
   It says how much is left out.
 - **Words that I spoke are marked as spoken**, because a name in them may be spelled wrong.
-- **A stamp whose code changed before I sent it** says the text it was on, and that it is not there any more.
+- **A stamp that is outdated before I send it** is sent all the same, with the text it was on, and says that this is not there any more.
 
 ```
 2 stamps on komrade#104, at 4be1c07.
@@ -383,17 +387,16 @@ Answer in one reply, with each stamp by its number: done, not done and why, or w
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
-- **The app carries it in three steps**: it takes the comments to send from review, sends their text, and tells review how that ended.
+- **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
 - **When the app does not learn how it ended, nothing ended.**
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
-- **When the mail refuses a stamp whose place got another one meanwhile**, the newer one stays.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
-- **The operations are in [the control plane](../architecture/control-plane.md#the-operations-of-review).**
+- **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is a `RequestId`, which moves from the Walkie Talkie to `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.

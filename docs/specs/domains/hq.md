@@ -1254,7 +1254,7 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - *Assumed*: **pressed on the selection, it is about that.**
   Pressed anywhere else on the code, it does first what [a click there](#the-marked-line) does, and is about that.
 - **Any other key closes it**, and does nothing else.
-- **When it closes with nothing chosen**, what was selected or marked before is so again.
+- **Closing it with nothing chosen changes nothing**: what the press selected or marked stays.
 - **It opens in 0.1 seconds and is gone in less**, and with "Reduce motion" of macOS nothing moves.
 
 | Part | Size, in points |
@@ -1304,26 +1304,15 @@ One that is resolved leaves it.
 
 ### Voice
 
-`V` listens, and what I say becomes my words on the selection, or on the marked line.
+`V` listens, and what I say becomes my words on the place, in a box next to it.
 
-- **`V` again keeps it, and `esc` throws it away.**
-- **The ring goes while I speak**, so I can read the code.
-  The circle stays, or comes at the place when there was no ring, and moves with my voice, and my words appear in a box near it.
-  What it may still hear differently is fainter.
-- **Spoken words are words like any other**: `C` changes them until they are sent.
+- **`V` again keeps them, and `esc` throws them away.**
 - **While it listens, the letters of the stamps take or change the stamp**, which stays when I throw the words away.
   Any other key does nothing, but for one that leaves Changes.
-  Without a stamp, my words are a comment.
 - **It ends when Changes or the window loses the keys**, and the words are thrown away, as with `esc`.
   So the microphone is never on out of sight.
 - *Assumed*: **nothing leaves the Mac.**
-  It is macOS's own dictation on the device, `DictationTranscriber`, from macOS 26, and never the older recogniser, which may send sound to a server.
-- **HQ keeps no sound**, and hands on the text alone.
-- **It works offline once the language is on the Mac.**
-  macOS downloads that once, and HQ asks me before it does.
-- **HQ hands it names from the code**, those of the place first and then those around it, up to the 100 that it takes.
-- **It hears one language at a time**: see [which language I speak](../open-questions.md#which-language-i-speak).
-- **When macOS does not let HQ hear me, the box says so**, and leads to the setting of macOS.
+  It is macOS's own dictation on the device, `DictationTranscriber`, from macOS 26, and HQ keeps no sound.
 
 It has to be tried before anything is built on it:
 
@@ -1515,7 +1504,7 @@ These come with what they are about, and are not on the main screen yet:
 | `M` | Write a message |
 | `G` `H` / `G` `B` | [The Hotline and the Briefing](#the-hotline-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
 
-Ten letters mean something else with a marked line, a selection or the ring, `V` only with the last two:
+Seven letters mean something else with a marked line, a selection or the ring, `V` only with the last two:
 
 | Key | Then | Otherwise |
 |---|---|---|
@@ -1526,7 +1515,6 @@ Ten letters mean something else with a marked line, a selection or the ring, `V`
 | `R` | Rename | I have seen this |
 | `V` | Voice | The file is viewed |
 | `M` | Move | Write a message |
-| `D` `P` `B` | Delete, Prove it, Bad | Nothing in Changes. On the Hotline and in the Briefing they [answer](#the-keys-that-answer) |
 
 - **A click is enough for this**, so a letter that I meant for the window can set a stamp.
   It is seen on the line, `U` takes it off, and nothing goes to an agent before `⇧T`.
@@ -1534,7 +1522,6 @@ Ten letters mean something else with a marked line, a selection or the ring, `V`
 - **`J` has lost its partner there**: `J` goes to the next card and `K` is Keep.
   `↑` and `↓` go both ways.
 - **`⌘1` … `⌘9` still go to a session** while `T` is Test.
-- **`O` is used nowhere else**, and `C` and `⌫` do nothing without a place.
 
 ### The menu bar
 
@@ -1577,7 +1564,7 @@ Undo reverses what I set, and never what happened.
   The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
   Undo sends the operation that puts that back.
   An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes when it leaves.
-- **A stamp that I took off comes back as it was**, with its number and its words.
+- **A stamp that I took off or replaced comes back as it was**, with its number and its words, in one step.
 - **Sending drops the steps of what was sent**, so `⌘Z` leaves a stamp that is on its way.
 - **A step that is refused goes**, and a [toast](#toasts) says so.
 - **A gesture that changed nothing leaves no step.**

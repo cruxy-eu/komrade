@@ -169,7 +169,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | A place has one stamp at most that was not sent, and my words stay when another one takes its place. | [Stamps](domains/reviewing.md#stamps) |
 | One word on Rename is the name I want. | [Stamps](domains/reviewing.md#stamps) |
 | Delete reads Put back when every line it is on was taken out. On old and new lines at once it is about those that are there now. | [Stamps](domains/reviewing.md#stamps) |
-| Delete resolves itself once its code is gone, and Keep with the stamps it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
+| Delete resolves itself once nothing stands in its place, Put back once its lines are back, and Keep with what it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
 | A stamp on a name goes along to the new name. When its place is not clear, it is outdated and goes to no other word. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
 | `⇧T` sends what was not sent in the whole workspace, as one question to it for each change, and code is shown short in it. | [Sending stamps](domains/reviewing.md#sending-stamps) |
 | Keep by itself is not sent. | [Sending stamps](domains/reviewing.md#sending-stamps) |
@@ -487,7 +487,7 @@ These are about stamps, and what Tom did not decide of them is [assumed](#what-i
 
 | Decision | Reason | Spec |
 |---|---|---|
-| A stamp is a comment of my draft. Stamps are gathered, sent together with `⇧T`, and answered one by one. | Tom said that this is right. | [Stamps](domains/reviewing.md#stamps) |
+| A stamp is a comment of my draft. Stamps are gathered, sent together with `⇧T`, and answered one by one. | Tom, when he was told so: "perfect". | [Stamps](domains/reviewing.md#stamps) |
 | `D` is Delete, `M` Move, `B` Bad, `T` Test, `U` Undo and `V` Voice. | Tom named them: a key says what it does. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | Test asks whether this is tested, and for tests when they are needed. Prove it stays next to it. | Tom: "Is this tested? Write tests for it if needed", and "prove it is nice too". | [Stamps](domains/reviewing.md#stamps) |
 | With something selected a stamp is on the selection, and otherwise on the line I click. | Tom: "stamping a line is just when you click a line. if you selected something then you annotate a selection". | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |

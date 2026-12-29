@@ -475,14 +475,14 @@ For reviews, in the second milestone:
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
-| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it changes that one: the stamp is the new one, and my words stay when it brings none. | The thread, and the comment as it was before when there was one. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp and no text. |
+| `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it [changes that one or takes its place](../domains/reviewing.md#stamps). | The thread, and the comment that was there as it was before. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp and no text. |
 | `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. |
-| `restore-comment` | Puts back a comment that was deleted, as it was: with its number, its thread and its anchor. Undo sends it. | The thread. | The change is not known. Its number was never handed out, or is in use. Its place has another comment that was not sent. |
+| `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
 | `reply`, `resolve-thread`, `reopen-thread` | Answers a thread, or closes or opens it. | The thread. | The thread is not known. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. It reads, and changes nothing. | The text. | The change or the review is not known. |
 | `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, and then nothing was taken. |
-| `end-sending` | Says how the sending of a request ended: `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or `refused`, and then its comments are not sent again. | The comments, as they stand now. | The change or the request is not known. |
+| `end-sending` | Says how the sending of a request [ended](../domains/reviewing.md#sending-stamps): `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or without one when the mail says that it was sent and is damaged, or `refused`. | The comments, as they stand now. Asked twice, the same. | The change or the request is not known. |
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation but `read-item-text` and `read-file` names a change by its repository and its branch.
@@ -501,10 +501,7 @@ What a forge says is kept, so the inbox shows it too.
 Review adds the sentence, so a client sends none.
 What columns count is in [where a thread sits](../domains/reviewing.md#where-a-thread-sits).
 
-Sending what was not sent is three steps of the client: `take-comments-to-send`, `send` of the Walkie Talkie with the request, the text and the address it was handed, and `end-sending`.
-The text of a request never changes, so a client that quit in between sends the same message again and not a second one.
-An answer of the mail that is lost, or that says it may have been sent, ends nothing: the client sends no `end-sending`, and the next try sends the same.
-`end-sending` asked twice for one request answers the same.
+How a client sends what was not sent, and what it does when it does not learn how that ended, is in [sending stamps](../domains/reviewing.md#sending-stamps).
 
 An operation arrives with the step of [the plan](../plan.md) that builds what it needs.
 
