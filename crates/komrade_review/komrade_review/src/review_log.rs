@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
-use komrade_kernel::{Address, MessageId, RequestId, SessionId};
+use komrade_kernel::{Address, MessageId, RequestId, SessionAddress, SessionId};
 use komrade_review_diff::{Anchor, FilePatch, FileSides, Patch, Placed, Sided, Span};
 
 use crate::change::ChangeId;
@@ -65,6 +65,7 @@ pub struct Comment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
     pub request: RequestId,
+    pub to: Address,
     /// None when the mail says that it was sent, and not in which message.
     pub message: Option<MessageId>,
 }
@@ -83,6 +84,17 @@ pub enum ResolvedBy {
     Itself,
 }
 
+/// Who asks to have a thread resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolver {
+    Me,
+    /// A free one has no address, and nothing was sent to it.
+    Session {
+        id: SessionId,
+        address: Option<SessionAddress>,
+    },
+}
+
 /// Comments that are on their way to a session. None of it changes until it ended.
 ///
 /// Its `Debug` does not say the text, which has my words in it.
@@ -98,6 +110,7 @@ pub struct Sending {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub request: RequestId,
+    pub to: Address,
     /// Those of its comments that still say what they said in it.
     pub comments: BTreeSet<CommentId>,
 }
@@ -272,6 +285,17 @@ impl Sits {
     }
 }
 
+/// Whether mail to `to` is for the session at `address`: its own, or that of its workspace.
+fn reaches(to: &Address, address: &SessionAddress) -> bool {
+    match to {
+        Address::Workspace { workspace } => *workspace == address.workspace,
+        Address::Session { session, workspace } => {
+            *session == address.session && *workspace == address.workspace
+        }
+        Address::Name { .. } => false,
+    }
+}
+
 /// The line of `text` that `span` is a part of, when `anchor` was written on another one.
 fn line_of(anchor: &Anchor, span: Span, text: Option<&str>) -> Option<String> {
     span.columns?;
@@ -321,6 +345,8 @@ pub enum CommentError {
     WasSent { comment: CommentId },
     #[error("comment {} was not sent, so there is nothing to resolve", comment.0)]
     NotSent { comment: CommentId },
+    #[error("comment {} was sent to somebody else", comment.0)]
+    SentToAnother { comment: CommentId },
     #[error("comment {} is not resolved", comment.0)]
     NotResolved { comment: CommentId },
     #[error("comment {} did not go from this change, so it cannot come back", comment.0)]
@@ -580,11 +606,12 @@ impl ReviewLog {
 
     /// Resolves the thread of a comment that was sent. One that is resolved stays as it is.
     ///
-    /// A session knows the number from the message, so one that it resolves arrived, also while it is on its way.
+    /// A session resolves what was sent to it, or to its workspace. It knows the number from the message, so one that it
+    /// resolves arrived, also while it is on its way.
     pub fn resolve(
         &mut self,
         thread: ThreadId,
-        by: ResolvedBy,
+        by: &Resolver,
         now: Timestamp,
     ) -> Result<Thread, CommentError> {
         let unknown = CommentError::NoSuchThread { thread };
@@ -592,22 +619,38 @@ impl ReviewLog {
             return Err(unknown);
         };
         let comment = held.comment.id;
-        match (self.stands(held), &by) {
-            (Stands::NotSent, _) => return Err(CommentError::NotSent { comment }),
-            (Stands::OnItsWay, ResolvedBy::Me | ResolvedBy::Itself) => {
+        let stands = self.stands(held);
+        let to = match (&held.comment.sent, &self.sending) {
+            (Some(sent), _) => &sent.to,
+            (None, Some(sending)) if stands == Stands::OnItsWay => &sending.to,
+            (None, _) => return Err(CommentError::NotSent { comment }),
+        };
+        let by = match by {
+            Resolver::Me if stands == Stands::OnItsWay => {
                 return Err(CommentError::OnItsWay { comment });
             }
-            (Stands::OnItsWay, ResolvedBy::Session(_)) => {
-                if let Some(sending) = &mut self.sending {
-                    sending.comments.remove(&comment);
-                    let request = sending.request.clone();
-                    self.mark_sent(comment, request, None);
-                }
-                self.mark_resolved(thread, by, now);
-            }
-            (Stands::Sent, _) => self.mark_resolved(thread, by, now),
-            (Stands::Resolved, _) => {}
+            Resolver::Me => ResolvedBy::Me,
+            Resolver::Session { id, address } => match address {
+                Some(address) if reaches(to, address) => ResolvedBy::Session(id.clone()),
+                Some(_) | None => return Err(CommentError::SentToAnother { comment }),
+            },
+        };
+        if stands == Stands::OnItsWay
+            && let Some(sending) = &mut self.sending
+        {
+            sending.comments.remove(&comment);
+            let (request, to) = (sending.request.clone(), sending.to.clone());
+            self.mark_sent(
+                comment,
+                Sent {
+                    request,
+                    to,
+                    message: None,
+                },
+            );
         }
+        // One that is resolved stays as it is.
+        self.mark_resolved(thread, by, now);
         self.resolve_keeps(now);
         self.threads.get(&thread).cloned().ok_or(unknown)
     }
@@ -674,7 +717,7 @@ impl ReviewLog {
             let sits = places.get(&it.id);
             Ok((*it, sits.ok_or(TakeError::NotPlaced { comment })?))
         });
-        let text = for_agent::text(&send, &placed.collect::<Result<Vec<_>, _>>()?);
+        let text = for_agent::text(&self.change, &send, &placed.collect::<Result<Vec<_>, _>>()?);
         if text.len() > send.most {
             return Err(TakeError::TooLong {
                 most: send.most,
@@ -706,13 +749,19 @@ impl ReviewLog {
             for comment in &sending.comments {
                 match &how {
                     SendingEnded::Sent { message } => {
-                        self.mark_sent(*comment, request.clone(), message.clone());
+                        let sent = Sent {
+                            request: request.clone(),
+                            to: sending.to.clone(),
+                            message: message.clone(),
+                        };
+                        self.mark_sent(*comment, sent);
                     }
                     SendingEnded::Refused => self.give_way(*comment, places),
                 }
             }
             self.ended = Some(Ended {
                 request: sending.request,
+                to: sending.to,
                 comments: sending.comments,
             });
             self.settle(places, now);
@@ -750,6 +799,7 @@ impl ReviewLog {
         let not_sent = self.threads.values().filter(of_it);
         let not_sent = not_sent.filter(|it| self.stands(it) == Stands::NotSent);
         let not_sent: Vec<CommentId> = not_sent.map(|it| it.comment.id).collect();
+        let to = ended.to.clone();
         let otherwise = || EndError::EndedOtherwise {
             request: request.clone(),
         };
@@ -759,7 +809,12 @@ impl ReviewLog {
             SendingEnded::Sent { .. } if !was_sent && not_sent.is_empty() => Err(otherwise()),
             SendingEnded::Sent { message } => {
                 for comment in not_sent {
-                    self.mark_sent(comment, request.clone(), message.clone());
+                    let sent = Sent {
+                        request: request.clone(),
+                        to: to.clone(),
+                        message: message.clone(),
+                    };
+                    self.mark_sent(comment, sent);
                 }
                 self.settle(places, now);
                 Ok(())
@@ -887,10 +942,10 @@ impl ReviewLog {
         places.remove(&thread);
     }
 
-    fn mark_sent(&mut self, comment: CommentId, request: RequestId, message: Option<MessageId>) {
+    fn mark_sent(&mut self, comment: CommentId, sent: Sent) {
         let mut threads = self.threads.values_mut();
         if let Some(thread) = threads.find(|it| it.comment.id == comment) {
-            thread.comment.sent = Some(Sent { request, message });
+            thread.comment.sent = Some(sent);
         }
     }
 

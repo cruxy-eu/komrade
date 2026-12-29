@@ -363,11 +363,13 @@ impl ReviewServer {
     /// Has review do something with what I write, which is mine alone.
     async fn draft(&self, actor: &Actor, operation: Draft) -> Reply {
         match actor {
-            Actor::Me => {}
-            Actor::Session { .. } => {
-                return DraftReply::reply(Err(api::DraftError::NotYours));
-            }
+            Actor::Me => self.on_draft(operation).await,
+            Actor::Session { .. } => DraftReply::reply(Err(api::DraftError::NotYours)),
         }
+    }
+
+    /// The same, for whoever may ask it.
+    async fn on_draft(&self, operation: Draft) -> Reply {
         let (change, request) = match drafts::asked(operation) {
             Ok(asked) => asked,
             Err(error) => return DraftReply::reply(Err(error)),
@@ -452,7 +454,8 @@ impl FeatureServer for ReviewServer {
                 self.draft(&actor, Draft::Restore(restore)).await
             }
             ReviewOperation::ResolveThread(resolve) => {
-                self.draft(&actor, Draft::Resolve(resolve)).await
+                self.on_draft(Draft::Resolve(resolve, drafts::resolver(actor)))
+                    .await
             }
             ReviewOperation::ReopenThread(reopen) => {
                 self.draft(&actor, Draft::Reopen(reopen)).await

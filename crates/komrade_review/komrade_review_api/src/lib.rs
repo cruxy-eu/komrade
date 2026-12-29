@@ -49,8 +49,8 @@ pub use change::{
 };
 
 pub use draft::{
-    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, ReopenThread,
-    ResolveThread, RestoreComment, Says, Sending, SendingEnded, TakeCommentsToSend,
+    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,
+    ReopenThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded, TakeCommentsToSend,
 };
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,

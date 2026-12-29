@@ -94,11 +94,23 @@ impl Operation for RestoreComment {
 }
 
 /// `resolve-thread`: close the thread of a comment that was sent. Asked twice, it answers the same.
+///
+/// A session closes one that was sent to it, or to its workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolveThread {
     pub repository: Repository,
     pub branch: String,
-    pub thread: u32,
+    #[serde(flatten)]
+    pub named: NamedThread,
+}
+
+/// What names a thread: `"thread": 4`, or `"comment": 5` by the number that an agent reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NamedThread {
+    Thread(u32),
+    /// The thread of this comment.
+    Comment(u32),
 }
 
 impl Operation for ResolveThread {
@@ -188,7 +200,7 @@ impl Operation for EndSending {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum DraftError {
-    /// A session asked.
+    /// A session asked for something else than to resolve what was sent to it.
     #[error("what is written about a change is of the user alone")]
     NotYours,
     #[error("review knows no change `{branch}` of `{repository}`")]
@@ -224,6 +236,9 @@ pub enum DraftError {
     WasSent { comment: u32 },
     #[error("comment {comment} was not sent, so there is nothing to resolve")]
     NotSent { comment: u32 },
+    /// A session asked to resolve it.
+    #[error("comment {comment} was sent to somebody else, so it is not yours to resolve")]
+    SentToAnother { comment: u32 },
     #[error("comment {comment} is not resolved")]
     NotResolved { comment: u32 },
     #[error("comment {comment} did not go from this change, so it cannot come back")]

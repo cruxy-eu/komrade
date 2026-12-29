@@ -492,10 +492,11 @@ For looking at changes, in the first milestone:
 For reviews, in the second milestone.
 `add-comment`, `change-comment`, `delete-comment`, `restore-comment`, `resolve-thread`, `reopen-thread`, `take-comments-to-send` and `end-sending` are built, for comments on code, and the others are not:
 
-- **They are mine.** A session is refused, until [step 23](../plan.md#23-reviews) has it resolve a thread.
+- **They are mine.** A session is refused, but for `resolve-thread`.
   A session can read what I wrote through the live state of the change, as it can read all of review: no command shows that to an agent, and nothing in it is a secret.
 - **A stamp of a kind that a client does not know** reads as unknown, and the rest of the change stays.
 - **A comment and a thread each have a number of their own** within the change. What changes a comment names the comment, and resolving and opening again name the thread, however many comments it will have.
+  `resolve-thread` takes the number of a `comment` in its place, which is the one that an agent reads.
 - **They share one error**, with a word for each case, because most of the cases can come of each of them.
   Beside what the table says: what I wrote could not be read, or could not be kept, and then nothing was done.
 - **A thread travels whole**, with the code that it was written on, so that `restore-comment` can hand it back after a restart of komrade.
@@ -507,7 +508,7 @@ For reviews, in the second milestone.
 | `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
 | `reply` | Answers a thread. | The thread. | The thread is not known. |
 | `reopen-thread` | [Asks again](../domains/reviewing.md#stamps) for what a resolved thread asked for: with a new thread on the same place, while the old one stays resolved. Asked twice, the same. | The new thread, and the comment that was there as it was before. | The thread is not known, or is not resolved. Its file cannot be read. |
-| `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. For a session: it was not sent. One that is on its way was. |
+| `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. It was not sent. For a session: it was sent to somebody else. One that is on its way was sent, for the session that it goes to. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. It reads, and changes nothing. | The text. | The change or the review is not known. |
 | `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, its files are not there or one of them cannot be read, or its request was used by the last one that ended, and then nothing was taken. |

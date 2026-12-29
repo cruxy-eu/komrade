@@ -357,7 +357,8 @@ fn draft_json(name: &str) -> Value {
         ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
         DeleteComment::NAME => json!({ "comment": 5 }),
         RestoreComment::NAME => json!({ "thread": thread_json(&json!({ "state": "not-sent" })) }),
-        ResolveThread::NAME | ReopenThread::NAME => json!({ "thread": 4 }),
+        ResolveThread::NAME => json!({ "comment": 5 }),
+        ReopenThread::NAME => json!({ "thread": 4 }),
         TakeCommentsToSend::NAME => {
             json!({ "request": "r-00000001", "address": "claude@widgets/one" })
         }

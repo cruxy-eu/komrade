@@ -4,9 +4,9 @@ use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError, FileHash, Given,
-    NewComment, OldLines, Places, ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts, Says,
-    SendingEnded, Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId, Timestamp, ToSend,
-    Words,
+    NewComment, OldLines, Places, ResolvedBy, Resolver, ReviewLog, ReviewLogError, ReviewLogParts,
+    Says, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId, Timestamp,
+    ToSend, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -67,8 +67,17 @@ fn request(number: u32) -> RequestId {
     RequestId::new(&format!("r-{number:08}")).unwrap()
 }
 
-fn agent() -> ResolvedBy {
-    ResolvedBy::Session(SessionId::from("a1b2c3d4"))
+/// The agent of this session.
+fn session(address: &str) -> Resolver {
+    Resolver::Session {
+        id: SessionId::from("a1b2c3d4"),
+        address: Some(address.parse().unwrap()),
+    }
+}
+
+/// One of the workspace that the comments are sent to.
+fn agent() -> Resolver {
+    session("claude@komrade/fix-inbox")
 }
 
 /// A log over the files as they are now.
@@ -307,7 +316,7 @@ fn what_was_sent_or_is_on_its_way_does_not_change() {
     );
     let resolved = draft
         .log
-        .resolve(draft.thread(comment), ResolvedBy::Me, now());
+        .resolve(draft.thread(comment), &Resolver::Me, now());
     assert_eq!(resolved, Err(on_its_way));
 
     draft.end(1, SendingEnded::Sent { message: None });
@@ -360,6 +369,9 @@ fn what_was_sent_by_one_window_and_refused_for_the_other_was_sent() {
     assert_eq!(draft.take(2), Err(TakeError::NothingToSend));
     assert_eq!(end(&mut draft, SendingEnded::Refused), otherwise);
     assert_eq!(end(&mut draft, sent()), Ok(threads));
+    // It is known to whom it went, also when that is said so late.
+    let thread = draft.thread(comment);
+    draft.log.resolve(thread, &agent(), now()).unwrap();
 
     // It says something else since, and that was not sent.
     let mut draft = Draft::new();
@@ -515,21 +527,22 @@ fn a_comment_is_resolved_once_it_was_sent() {
     let comment = draft.stamp(data(), StampKind::Bad);
     let not_sent = Err(CommentError::NotSent { comment });
     assert_eq!(
-        draft.log.resolve(draft.thread(comment), agent(), now()),
+        draft.log.resolve(draft.thread(comment), &agent(), now()),
         not_sent
     );
     draft.sent(1);
 
     let resolved = draft
         .log
-        .resolve(draft.thread(comment), agent(), now())
+        .resolve(draft.thread(comment), &agent(), now())
         .unwrap();
-    assert_eq!(resolved.resolved.as_ref().unwrap().by, agent());
+    let by = ResolvedBy::Session(SessionId::from("a1b2c3d4"));
+    assert_eq!(resolved.resolved.as_ref().unwrap().by, by);
     // Who did it first stays.
     let later = now() + TimeDelta::hours(1);
     let again = draft
         .log
-        .resolve(draft.thread(comment), ResolvedBy::Me, later);
+        .resolve(draft.thread(comment), &Resolver::Me, later);
     assert_eq!(again, Ok(resolved));
 }
 
@@ -541,7 +554,7 @@ fn a_session_that_resolves_what_is_on_its_way_says_that_it_arrived() {
     draft.take(1).unwrap();
     draft
         .log
-        .resolve(draft.thread(one), agent(), now())
+        .resolve(draft.thread(one), &agent(), now())
         .unwrap();
 
     assert_eq!(draft.stands(one), Some(Stands::Resolved));
@@ -549,6 +562,77 @@ fn a_session_that_resolves_what_is_on_its_way_says_that_it_arrived() {
     draft.end(1, SendingEnded::Refused);
     assert_eq!(draft.stands(one), Some(Stands::Resolved));
     assert_eq!(draft.stands(other), Some(Stands::NotSent));
+}
+
+#[test]
+fn a_session_resolves_only_what_was_sent_to_it_or_to_its_workspace() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    let thread = draft.thread(comment);
+    let to = |address: &str| address.parse().unwrap();
+    let send = ToSend {
+        to: to("claude@komrade/fix-inbox"),
+        ..draft.send(1)
+    };
+    draft.log.take_to_send(send, &draft.places).unwrap();
+
+    let free = Resolver::Session {
+        id: SessionId::from("a1b2c3d4"),
+        address: None,
+    };
+    let others = [
+        session("claude@komrade/another"),
+        session("review@komrade/fix-inbox"),
+        free,
+    ];
+    let refused = |draft: &mut Draft| {
+        for other in &others {
+            let resolved = draft.log.resolve(thread, other, now());
+            assert_eq!(resolved, Err(CommentError::SentToAnother { comment }));
+        }
+    };
+    refused(&mut draft);
+    draft.end(1, SendingEnded::Sent { message: None });
+    refused(&mut draft);
+    draft.log.resolve(thread, &agent(), now()).unwrap();
+    refused(&mut draft);
+}
+
+#[test]
+fn the_command_names_a_branch_as_one_word_of_a_shell() {
+    let mut draft = Draft::new();
+    let change = ChangeId {
+        branch: "it's;ls".parse().unwrap(),
+        ..draft.log.change().clone()
+    };
+    let repository = change.repository.to_string();
+    draft.log = ReviewLog::new(change);
+    draft.stamp(data(), StampKind::Bad);
+    let text = draft.take(1).unwrap();
+    let command = format!(r"`komrade stamp resolve --change '{repository}:it'\''s;ls' 1`");
+    assert!(text.contains(&command), "{text}");
+}
+
+#[test]
+fn a_branch_whose_name_does_not_show_whole_has_no_command() {
+    for places in [&[2][..], &[2, 3]] {
+        let mut draft = Draft::new();
+        let change = ChangeId {
+            branch: "main\u{200b}".parse().unwrap(),
+            ..draft.log.change().clone()
+        };
+        draft.log = ReviewLog::new(change);
+        for &place in places {
+            draft.stamp(Sided::New(line(place)), StampKind::Bad);
+        }
+        let text = draft.take(1).unwrap();
+        assert_eq!(text.matches(". BAD").count(), places.len(), "{text}");
+        assert!(!text.contains("stamp resolve"), "{text}");
+        assert!(
+            text.contains("Mark nothing as resolved, I do that myself"),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -618,12 +702,12 @@ fn keep_is_resolved_once_all_that_it_was_sent_with_is() {
 
     draft
         .log
-        .resolve(draft.thread(bad), agent(), now())
+        .resolve(draft.thread(bad), &agent(), now())
         .unwrap();
     assert_eq!(draft.stands(keep), Some(Stands::Sent));
     draft
         .log
-        .resolve(draft.thread(why), ResolvedBy::Me, now())
+        .resolve(draft.thread(why), &Resolver::Me, now())
         .unwrap();
     assert_eq!(draft.stands(keep), Some(Stands::Resolved));
 }
@@ -640,7 +724,7 @@ fn what_was_resolved_and_not_done_is_asked_for_again() {
     draft.sent(1);
     draft
         .log
-        .resolve(draft.thread(old), agent(), now())
+        .resolve(draft.thread(old), &agent(), now())
         .unwrap();
     let meanwhile = draft.stamp(data(), StampKind::Bad);
 
@@ -686,9 +770,9 @@ fn an_agent_reads_each_comment_with_its_code() {
     let expected = "\
 3 stamps on komrade#104, at 3333333.
 Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
-Do what each of them says, and change nothing else.
-Commit what you change.
-Reply once when you are through: what they ask you to say, and which ones you did not do and why.
+Do what each of them says, and change nothing else. Skip what is resolved already.
+Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/komrade/komrade:fix-inbox <number>`.
+Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
 What follows \"I said\" was spoken, so a name in it may be spelled wrong.
 
 1. RENAME  src/a.rs, line 2, columns 9 to 12
@@ -820,7 +904,7 @@ fn a_log_is_made_again_from_its_parts_and_from_no_others() {
     draft.sent(1);
     draft
         .log
-        .resolve(draft.thread(sent), agent(), now())
+        .resolve(draft.thread(sent), &agent(), now())
         .unwrap();
     draft.stamp(Sided::New(line(3)), StampKind::Why);
     draft.take(2).unwrap();
