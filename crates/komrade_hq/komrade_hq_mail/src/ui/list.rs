@@ -272,7 +272,7 @@ fn row(row: &RowView, around: Around, theme: &Theme, run: &Run) -> Stateful<Div>
                 .gap(px(6.))
                 .text_size(px(12.5))
                 .text_color(theme.muted)
-                .children(of.map(|of| kind(of, theme)))
+                .children(of.and_then(|of| kind(of, theme)))
                 .child(div().flex_1().min_w_0().truncate().child(text))
         }))
 }
