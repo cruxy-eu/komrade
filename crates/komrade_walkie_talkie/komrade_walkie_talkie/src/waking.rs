@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionAddress, SessionId};
 
 use crate::delivery::{AgentProcess, DeliveryLimits};
@@ -57,14 +57,14 @@ pub enum KnownWake {
     },
 }
 
-/// An agent that was told to begin a turn for its mail, and for which nobody waited since. It began none, or that turn
-/// failed: only one that ends well begins another who waits.
+/// An agent that does nothing since its last turn came to its end, as the sessions say.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotWoken {
+pub struct Resting {
     pub session: SessionId,
     pub address: SessionAddress,
-    /// Who told it. Whether the agent still does nothing since is for the sessions to say.
-    pub wait: WaitToWake,
+    pub agent: AgentProcess,
+    /// The one whose turn ended.
+    pub conversation: String,
     pub since: DateTime<Utc>,
 }
 
@@ -74,31 +74,23 @@ pub(crate) struct Waiter {
     wait: WaitToWake,
     /// Who told the agent last to begin a turn, by its [`since`](WaitToWake::since), and when. None once it began.
     told: Option<(u64, DateTime<Utc>)>,
-    left: Option<Left>,
+    /// When this asked last.
+    asked: DateTime<Utc>,
     woke: BTreeMap<MessageId, usize>,
 }
 
-/// That the last one that waited told the agent to begin a turn, and waits no more.
-#[derive(Debug)]
-struct Left {
-    address: SessionAddress,
-    since: DateTime<Utc>,
-    /// When a hook of the agent was heard last.
-    heard: DateTime<Utc>,
-}
-
 impl Waiter {
-    pub(crate) fn new(wait: WaitToWake) -> Self {
+    pub(crate) fn new(wait: WaitToWake, now: DateTime<Utc>) -> Self {
         Self {
             wait,
             told: None,
-            left: None,
+            asked: now,
             woke: BTreeMap::new(),
         }
     }
 
-    /// Whether `wait` is the last one that waits, after it was heard.
-    pub(crate) fn is_last(&mut self, wait: &WaitToWake) -> bool {
+    /// Whether `wait` is the last one that waits, after it was heard at `now`.
+    pub(crate) fn is_last(&mut self, wait: &WaitToWake, now: DateTime<Utc>) -> bool {
         let is_same_agent = self.wait.agent == wait.agent;
         if is_same_agent && wait.since < self.wait.since {
             return false;
@@ -107,10 +99,8 @@ impl Waiter {
             self.woke.clear();
             self.told = None;
         }
-        if self.wait != *wait {
-            self.left = None;
-        }
         self.wait = wait.clone();
+        self.asked = now;
         true
     }
 
@@ -119,37 +109,10 @@ impl Waiter {
         self.wait == *wait
     }
 
-    /// Whoever waits is told at `now` that the agent at `address` begins a turn, and leaves.
-    pub(crate) fn leaves(&mut self, address: SessionAddress, now: DateTime<Utc>) {
-        self.left.get_or_insert(Left {
-            address,
-            since: now,
-            heard: now,
-        });
-    }
-
-    /// A hook of the agent was heard at `now`.
-    pub(crate) fn hears(&mut self, now: DateTime<Utc>) {
-        if let Some(left) = &mut self.left {
-            left.heard = now;
-        }
-    }
-
-    /// The agent of `session`, when nobody waits for it since it was told to begin a turn, and nothing was heard of it
-    /// `for_so_long`.
-    pub(crate) fn not_woken(
-        &self,
-        session: &SessionId,
-        for_so_long: TimeDelta,
-        now: DateTime<Utc>,
-    ) -> Option<NotWoken> {
-        let left = self.left.as_ref()?;
-        (now.signed_duration_since(left.heard) >= for_so_long).then(|| NotWoken {
-            session: session.clone(),
-            address: left.address.clone(),
-            wait: self.wait.clone(),
-            since: left.since,
-        })
+    /// When this asked last, if it does so for `agent`, and not for the conversation before.
+    pub(crate) fn asked_for(&self, agent: &Resting) -> Option<DateTime<Utc>> {
+        let is_its = self.wait.agent == agent.agent && self.wait.conversation == agent.conversation;
+        is_its.then_some(self.asked)
     }
 
     /// The agent is in a turn.

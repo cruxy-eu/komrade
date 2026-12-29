@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
     FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
@@ -42,7 +42,7 @@ use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
     LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, NotWoken, Output, Reference, Request, Rests, SendError, SendMessage, Sent, Since,
+    MailStores, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since,
     Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
     WalkieTalkieEvent, Wanted,
 };
@@ -55,14 +55,6 @@ use tokio::time::Instant;
 
 /// How long the other features have to say which addresses there are, and who is an agent.
 const ADDRESSES_WITHIN: Duration = Duration::from_secs(5);
-
-/// The agents that could not be woken for their mail, as far as that could be read.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SeenNotWoken {
-    pub all: Vec<NotWoken>,
-    /// Of these it is not known.
-    pub not_known: BTreeSet<SessionId>,
-}
 
 /// The parts the mail of a daemon is handed.
 pub trait WalkieTalkieContext: Send + Sync + 'static {
@@ -162,8 +154,9 @@ enum Message {
         wait: WaitToWake,
         reply: oneshot::Sender<KnownWake>,
     },
-    NotWoken {
-        reply: oneshot::Sender<Vec<NotWoken>>,
+    CannotBeWoken {
+        resting: Vec<Resting>,
+        reply: oneshot::Sender<Vec<(Resting, DateTime<Utc>)>>,
     },
     /// An agent may do something else than before.
     AgentsChanged,
@@ -215,6 +208,7 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             waiting: BTreeMap::new(),
             working: None,
             look: Look::default(),
+            started: Instant::now(),
         };
         tokio::spawn(task.run(inbox));
         let server = Self {
@@ -243,34 +237,24 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         let _ = self.messages.send(Message::AgentsChanged);
     }
 
-    /// The agents that do nothing though mail waits that is worth a turn, because they were told to begin one and nobody
-    /// waits for them since. None when the mail does not run.
-    pub async fn not_woken(&self) -> Option<SeenNotWoken> {
+    /// Those of the `resting` agents for which mail waits that is worth a turn, and nobody who would wake them, each with since
+    /// when. One whose mail cannot be read is not among them. None when the mail does not run.
+    pub async fn not_woken(&self, resting: Vec<Resting>) -> Option<Vec<(Resting, DateTime<Utc>)>> {
         let (reply, answered) = oneshot::channel();
-        self.messages.send(Message::NotWoken { reply }).ok()?;
-        let mut seen = SeenNotWoken::default();
-        for agent in answered.await.ok()? {
-            match rests_now(&*self.addresses, &agent.session, &agent.wait).await {
-                Rests::Yes => {}
-                Rests::No | Rests::ForAnother => continue,
-                Rests::NotKnown { .. } => {
-                    seen.not_known.insert(agent.session);
-                    continue;
-                }
-            }
+        let asked = Message::CannotBeWoken { resting, reply };
+        self.messages.send(asked).ok()?;
+        let mut not_woken = Vec::new();
+        for (agent, since) in answered.await.ok()? {
             let actor = komrade_walkie_talkie::Actor::Session {
                 id: agent.session.clone(),
                 address: Some(agent.address.clone()),
             };
-            match self.ask(actor, Request::IsWorthATurn).await? {
-                Answer::IsWorthATurn(Ok(true)) => seen.all.push(agent),
-                Answer::IsWorthATurn(Ok(false)) => {}
-                _ => {
-                    seen.not_known.insert(agent.session);
-                }
+            let answer = self.ask(actor, Request::IsWorthATurn).await?;
+            if matches!(answer, Answer::IsWorthATurn(Ok(true))) {
+                not_woken.push((agent, since));
             }
         }
-        Some(seen)
+        Some(not_woken)
     }
 
     /// The session `id` ended, and its record is gone.
@@ -642,6 +626,7 @@ struct Task<C, A> {
     /// What the state machine waits for. It carries out one request at a time, so there is never a second one.
     working: Option<Work<Input>>,
     look: Look,
+    started: Instant,
 }
 
 impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
@@ -683,10 +668,18 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 wait,
                 reply,
             } => {
-                let _ = reply.send(self.walkie_talkie.waits_to_wake(&session, &wait));
+                let _ = reply.send(
+                    self.walkie_talkie
+                        .waits_to_wake(&session, &wait, Utc::now()),
+                );
             }
-            Message::NotWoken { reply } => {
-                let _ = reply.send(self.walkie_talkie.not_woken(Utc::now()));
+            Message::CannotBeWoken { resting, reply } => {
+                let up_for = TimeDelta::from_std(self.started.elapsed());
+                let up_for = up_for.unwrap_or(TimeDelta::MAX);
+                let all = self
+                    .walkie_talkie
+                    .cannot_be_woken(resting, up_for, Utc::now());
+                let _ = reply.send(all);
             }
             Message::AgentsChanged => {
                 self.tells.send_replace(());

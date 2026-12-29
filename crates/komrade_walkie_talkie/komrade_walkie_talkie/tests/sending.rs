@@ -41,6 +41,7 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
             WalkieTalkieEvent::MessageSent(moved) => ("sent", Some(moved.kind)),
             WalkieTalkieEvent::MessageArrived(moved) => ("arrived", Some(moved.kind)),
             WalkieTalkieEvent::MessageHandedOver { .. } => ("handed over", None),
+            WalkieTalkieEvent::AgentWentOn { .. } => ("went on", None),
         })
         .collect();
     assert_eq!(

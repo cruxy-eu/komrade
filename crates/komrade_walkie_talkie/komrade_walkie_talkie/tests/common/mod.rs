@@ -324,7 +324,7 @@ impl Mail {
         let Actor::Session { id, .. } = &actor else {
             panic!("only a session has an agent");
         };
-        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait) {
+        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait, self.now) {
             KnownWake::LetGo => return Ok(Wake::LetGo),
             KnownWake::Nothing => return Ok(Wake::NotYet),
             KnownWake::NotKnown { addresses } => addresses,

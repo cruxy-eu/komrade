@@ -192,9 +192,10 @@ pub struct DeliveryLimits {
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
     pub under_way: TimeDelta,
-    /// How long an agent that was told to begin a turn has for that, before another one may tell it, and before it counts as
-    /// one that could not be woken.
+    /// How long an agent that was told to begin a turn has for that, before another one may tell it.
     pub begins_within: TimeDelta,
+    /// Within how long whoever waits to wake an agent asks again.
+    pub asks_within: TimeDelta,
 }
 
 impl Default for DeliveryLimits {
@@ -205,6 +206,8 @@ impl Default for DeliveryLimits {
             times: 2,
             under_way: TimeDelta::seconds(2),
             begins_within: TimeDelta::seconds(10),
+            // The hook gives up a question after 25 seconds, and pauses for a little more than five at most.
+            asks_within: TimeDelta::seconds(35),
         }
     }
 }

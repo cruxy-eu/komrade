@@ -624,11 +624,15 @@ where
             let kept = client.addresses_kept().await?;
             let mut waiting = Waiting {
                 all: Vec::new(),
+                resting: Vec::new(),
                 not_read: kept.not_read,
             };
             for (id, address) in kept.of {
                 match agents.waiting(&id, address.as_ref(), now()) {
-                    Ok(of_it) => waiting.all.extend(of_it),
+                    Ok(of_it) => {
+                        waiting.all.extend(of_it.waiting);
+                        waiting.resting.extend(of_it.resting);
+                    }
                     Err(NotRead) => {
                         waiting.not_read.insert(id);
                     }

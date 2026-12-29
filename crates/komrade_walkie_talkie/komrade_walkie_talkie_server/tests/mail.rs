@@ -15,7 +15,7 @@ use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, Agents, DeliveryLimits, Holder, KnownProject,
     KnownWorkspace, KnownWorkspaces, MailConfig, MailStore, MailStores, MemoryMailStore, Placed,
-    Rests, Speaks, Stands, WalkieTalkieEvent,
+    Resting, Rests, Speaks, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, AgentProcess, Check, Delivery, DeliveryError, DeliveryPrinted, Field, HandedMail,
@@ -52,9 +52,9 @@ impl WalkieTalkieContext for InMemory {
     }
 
     fn config(&self) -> MailConfig {
-        // No test waits to see that an agent begins no turn.
+        // No test waits to see that nobody asks for an agent.
         let delivery = DeliveryLimits {
-            begins_within: chrono::TimeDelta::zero(),
+            asks_within: chrono::TimeDelta::zero(),
             ..DeliveryLimits::default()
         };
         MailConfig {
@@ -961,21 +961,31 @@ async fn an_agent_that_rests_is_woken_as_the_message_arrives() {
 #[tokio::test]
 async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
     let served = Served::start();
-    let named = async || {
-        let seen = soon(served.mail.not_woken()).await.unwrap();
-        assert!(seen.not_known.is_empty());
-        let all = seen.all.into_iter().map(|it| it.address.to_string());
-        all.collect::<Vec<_>>()
+    let agent = first(1);
+    let resting = Resting {
+        session: MAIN.into(),
+        address: MAIN.parse().unwrap(),
+        agent: komrade_walkie_talkie::AgentProcess {
+            run: agent.run,
+            process: agent.process,
+        },
+        conversation: "conversation-1".to_owned(),
+        since: chrono::DateTime::UNIX_EPOCH,
+    };
+    let not_woken = async || {
+        let seen = soon(served.mail.not_woken(vec![resting.clone()]));
+        seen.await.unwrap().len()
     };
     let waits = served.wakes(1, 1);
-    assert_eq!(named().await, Vec::<String>::new());
+    assert_eq!(not_woken().await, 0, "nothing waits for it");
     served.escalate().await;
     soon(waits).await.unwrap().unwrap();
 
-    assert_eq!(named().await, [MAIN]);
+    assert_eq!(not_woken().await, 1);
 
-    *served.addresses.works.lock().unwrap() = true;
-    assert_eq!(named().await, Vec::<String>::new());
+    let checked = soon(served.agent(MAIN).check(&check("c"))).await;
+    checked.unwrap().unwrap();
+    assert_eq!(not_woken().await, 0, "it read its mail");
 }
 
 #[tokio::test]

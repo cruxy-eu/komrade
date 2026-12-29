@@ -148,8 +148,21 @@ pub enum WaitsSince {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Waiting {
     pub all: Vec<WaitsForMe>,
+    /// The agents that do nothing since their last turn came to its end.
+    pub resting: Vec<RestingAgent>,
     /// Whether anybody waits in these is not known.
     pub not_read: BTreeSet<SessionId>,
+}
+
+/// The agent of a session that has an address, which begins nothing by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestingAgent {
+    pub session: SessionId,
+    pub address: SessionAddress,
+    pub run: String,
+    pub process: u32,
+    pub conversation: String,
+    pub since: Timestamp,
 }
 
 /// That an agent, or a helper of it, waits for me now.

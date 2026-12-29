@@ -231,6 +231,10 @@ pub struct WalkieTalkie {
     given: BTreeMap<SessionId, Given>,
     /// Who waits last to wake the agent of each session.
     waiters: BTreeMap<SessionId, Waiter>,
+    /// When a hook of the agent of each session was heard last.
+    heard: BTreeMap<SessionId, DateTime<Utc>>,
+    /// The agents that could not be woken when that was asked last, each with since when.
+    cannot_be_woken: BTreeMap<SessionId, DateTime<Utc>>,
     /// The sessions for whom nothing is unread, each with whose mail it reads.
     nothing_for: BTreeMap<SessionId, BTreeSet<Holder>>,
     addresses: AddressesAsOf,
@@ -369,6 +373,8 @@ impl WalkieTalkie {
             sends: BTreeMap::new(),
             given: BTreeMap::new(),
             waiters: BTreeMap::new(),
+            heard: BTreeMap::new(),
+            cannot_be_woken: BTreeMap::new(),
             nothing_for: BTreeMap::new(),
             addresses: AddressesAsOf::default(),
             waiting: VecDeque::new(),
@@ -408,6 +414,8 @@ impl WalkieTalkie {
             Input::SessionEnded { session } => {
                 self.given.remove(&session);
                 self.waiters.remove(&session);
+                self.heard.remove(&session);
+                self.cannot_be_woken.remove(&session);
                 self.sends.remove(&session);
                 self.other_addresses();
             }
@@ -417,7 +425,7 @@ impl WalkieTalkie {
             && let Some(asked) = self.waiting.pop_front()
         {
             let ticket = asked.ticket;
-            let step = self.begin(asked, now);
+            let step = self.begin(asked, now, &mut outputs);
             self.take(ticket, step, &mut outputs);
         }
         outputs
@@ -448,7 +456,7 @@ impl WalkieTalkie {
         }
     }
 
-    fn begin(&mut self, asked: Asked, now: DateTime<Utc>) -> Step {
+    fn begin(&mut self, asked: Asked, now: DateTime<Utc>, outputs: &mut Vec<Output>) -> Step {
         let Asked {
             actor,
             addresses,
@@ -473,7 +481,7 @@ impl WalkieTalkie {
                 speaks,
                 addresses: as_of,
             } => {
-                self.hears(&actor, &take, &speaks, now);
+                outputs.extend(self.hears(&actor, &take, &speaks, now));
                 begin_delivery(actor, addresses, take, speaks, as_of)
             }
             Request::Printed(printed) => self.printed(&actor, &printed),

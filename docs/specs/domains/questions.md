@@ -183,6 +183,7 @@ A CLI may number its dialogs anew in each start, and they are other questions al
 
 An agent that waits for me, and of which no question is on the list, is in the list all the same, as "asks in its terminal": with its question, a permission or a login that it needs.
 **An agent that has mail and could not be [woken](../architecture/agents.md#how-mail-reaches-an-agent) for it is there too**, until it goes on: I write anything to it, and it has its mail.
+It is there once: while a question of it is open that I did not answer, its mail has no row, because my answer begins a turn too.
 
 It is there after three seconds, because its question may be about to come, and each helper has a row of its own.
 It stays there while its session cannot be read, and a clock that is set back hides it for no longer than those three seconds.
@@ -190,13 +191,14 @@ The dialog of a helper may be on no screen: it can be answered from the list, an
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
-It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
+It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more, or the mail that one goes on which could not be woken.
 For what no agent reports, as one that crashed or that began no turn for its mail, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
 It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**
 The list says whether it is known of every agent if it stands still.
 When a session cannot be read, or no look was through in time, there may be more than it names.
+The mail has a shorter time of its own, so that a slow one hides no permission and no login: its rows are missing then, until the next look.
 
 ## How I notice
 
