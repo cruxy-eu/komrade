@@ -304,10 +304,16 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
         F: Future<Output = T>,
     {
         let (client, agents) = (Arc::clone(&self.client), Arc::clone(&self.agents));
+        let mounted = Arc::clone(&self.mounted);
         let runtime = tokio::runtime::Handle::current();
         let work = move || {
             runtime.block_on(async move {
                 let done = work(Arc::clone(&client)).await;
+                if agents.other_ones_wait()
+                    && let Some(questions) = mounted.questions.get()
+                {
+                    questions.agents_changed();
+                }
                 if let Err(error) = agents.tell_changes(&client).await {
                     tracing::warn!(%error, "what an agent became is told with the next work on the sessions");
                 }
@@ -1669,6 +1675,57 @@ pub(crate) mod tests {
         let agent = sessions.list().await.unwrap().sessions[0].agent.unwrap();
         assert_eq!(agent.status, status);
         assert_eq!(agent.since.timestamp(), 2);
+    }
+
+    /// Tells each time that the questions look who stands still.
+    struct Looks(tokio::sync::mpsc::UnboundedSender<()>);
+
+    impl komrade_questions::Askers for Looks {
+        async fn still_asks(&self, _: &komrade_questions::Asker) -> komrade_questions::StillAsks {
+            komrade_questions::StillAsks::NotKnown
+        }
+
+        async fn in_terminals(
+            &self,
+        ) -> Result<komrade_questions::SeenInTerminals, komrade_questions::AskersError> {
+            self.0.send(()).unwrap();
+            Ok(komrade_questions::SeenInTerminals::default())
+        }
+    }
+
+    #[tokio::test]
+    async fn the_questions_look_at_once_when_an_agent_reports_that_it_waits_for_me() {
+        use komrade_control_server::FeatureServer as _;
+
+        let (looks, mut looked) = tokio::sync::mpsc::unbounded_channel();
+        let config = komrade_questions::QuestionsConfig {
+            look_every: Duration::from_secs(3_600),
+            ..komrade_questions::QuestionsConfig::default()
+        };
+        let run = komrade_control_api::RunId::from_random_bits(7);
+        let (questions, _events) =
+            komrade_questions_server::QuestionsServer::start(Looks(looks), config, run);
+        let mounted = Arc::new(Mounted::default());
+        mounted.questions.get_or_init(|| questions.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let sessions = sessions.next_to(mounted);
+        let limit = Duration::from_secs(10);
+        questions.followers_changed(1);
+        tokio::time::timeout(limit, looked.recv()).await.unwrap();
+
+        let started = told(SESSION, 1, api::AgentEvent::Started);
+        sessions.report_agent(started).await.unwrap();
+        assert!(looked.try_recv().is_err(), "nobody waits yet");
+        let status = api::AgentState::Blocked {
+            on: Some(api::BlockedOn::Question),
+        };
+        let who = api::Speaker::Agent;
+        let blocked = told(SESSION, 2, api::AgentEvent::Became { status, who });
+        sessions.report_agent(blocked).await.unwrap();
+
+        let look = tokio::time::timeout(limit, looked.recv()).await;
+        assert_eq!(look.unwrap(), Some(()));
     }
 
     fn told(session: &str, order: u64, event: api::AgentEvent) -> api::ReportAgent {

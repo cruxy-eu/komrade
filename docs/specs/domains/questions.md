@@ -108,7 +108,9 @@ The dialog of a helper may be on no screen: it can be answered from the list, an
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
-It looks while a question is open or somebody follows, and whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
+It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
+For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question is open.
+It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**
 The list says whether it is known of every agent if it stands still.

@@ -1,6 +1,7 @@
 //! What the agents of the sessions on this machine do.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
@@ -25,6 +26,8 @@ pub(crate) struct AgentsSeen {
     kept: Mutex<BTreeMap<SessionId, Conversation>>,
     /// What changed and was not [told](Self::tell_changes) yet, in the order in which it was heard.
     changes: Mutex<VecDeque<(SessionId, AgentStatusChange)>>,
+    /// Whether somebody began to wait for me, or waits no more, since that was [asked](Self::other_ones_wait) last.
+    other_ones_wait: AtomicBool,
     /// Held while changes are told, so that they keep that order.
     telling: tokio::sync::Mutex<()>,
 }
@@ -48,6 +51,7 @@ impl AgentsSeen {
             seen.standing(&session, agent_files::now());
         }
         seen.changes().clear();
+        seen.other_ones_wait();
         seen
     }
 
@@ -67,6 +71,12 @@ impl AgentsSeen {
         }
     }
 
+    /// Whether others wait for me than when this was asked last, as far as was heard or read. Each agent of which something
+    /// is learned counts, whoever asked about it: what one has read is no news to the next.
+    pub(crate) fn other_ones_wait(&self) -> bool {
+        self.other_ones_wait.swap(false, Ordering::Relaxed)
+    }
+
     /// `after` is known of the agent of `session` at `now`, of which `before` was.
     fn heard(
         &self,
@@ -75,6 +85,10 @@ impl AgentsSeen {
         after: &AgentStanding,
         now: Moment,
     ) {
+        let waited = before.map(AgentStanding::waiting).unwrap_or_default();
+        if after.waiting() != waited {
+            self.other_ones_wait.store(true, Ordering::Relaxed);
+        }
         let changes = after.changes_since(before, now);
         let of_session = changes.into_iter().map(|it| (session.clone(), it));
         self.changes().extend(of_session);
@@ -159,7 +173,13 @@ impl AgentsSeen {
                 unkept.push(session.id.clone());
             }
         }
-        self.known().retain(|id, _| ids.contains(id));
+        self.known().retain(|id, standing| {
+            let is_there = ids.contains(id);
+            if !is_there && !standing.waiting().is_empty() {
+                self.other_ones_wait.store(true, Ordering::Relaxed);
+            }
+            is_there
+        });
         self.kept_ones().retain(|id, _| ids.contains(id));
         unkept
     }
@@ -429,6 +449,40 @@ mod tests {
             assert_eq!(agents.take(id(), report(second, event)), reported);
         }
         assert_eq!(state(&agents, 5), Some(api::AgentState::Done));
+    }
+
+    #[test]
+    fn whoever_begins_to_wait_or_waits_no_more_is_news_once_and_other_work_is_not() {
+        let agents = AgentsSeen::default();
+        let blocked = |on| AgentState::Blocked { on: Some(on) };
+        let helper = |state| AgentEvent::Became {
+            state,
+            who: Speaker::Helper {
+                id: "a7".to_owned(),
+            },
+        };
+        let prompt = AgentEvent::Waits {
+            on: BlockedOn::Permission,
+        };
+
+        for (second, event, is_news) in [
+            (1, AgentEvent::Started, false),
+            (2, own(AgentState::Working), false),
+            (3, own(blocked(BlockedOn::Question)), true),
+            // Its status stays that it is blocked.
+            (4, helper(blocked(BlockedOn::Question)), true),
+            (5, helper(AgentState::Done), true),
+            (6, own(AgentState::Working), true),
+            // It may be granted at once.
+            (7, own(blocked(BlockedOn::Permission)), false),
+            (13, prompt, true),
+            (20, own(AgentState::Working), true),
+            (21, own(AgentState::Done), false),
+        ] {
+            agents.take(id(), report(second, event));
+            assert_eq!(agents.other_ones_wait(), is_news, "at {second}");
+            assert!(!agents.other_ones_wait());
+        }
     }
 
     #[test]

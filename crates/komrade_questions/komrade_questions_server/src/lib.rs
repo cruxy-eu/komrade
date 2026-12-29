@@ -131,6 +131,11 @@ impl QuestionsServer {
         }
     }
 
+    /// An agent began to wait for me, or waits no more, as the host knows. It is looked at now, and not with the next look.
+    pub fn agents_changed(&self) {
+        self.shared.tell(Input::AgentsChanged);
+    }
+
     async fn wait_for(&self, session: SessionId, id: QuestionId) -> api::Waited {
         let over = Instant::now() + WAITS_WITHIN;
         let mut news = self.shared.news.subscribe();
