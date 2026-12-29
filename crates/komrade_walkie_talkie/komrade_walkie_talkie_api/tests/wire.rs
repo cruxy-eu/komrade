@@ -383,21 +383,37 @@ fn messages_say_where_they_are_and_a_damaged_one_says_nothing_else() {
 }
 
 #[test]
-fn a_note_says_nothing_that_it_does_not_have_and_no_request_says_who_asks() {
+fn a_note_says_nothing_that_it_does_not_have() {
     let note = json!({
         "operation": "send", "request": "r-8f2k1q9z", "to": "tom", "type": "note", "subject": "Done",
-        "from": "tom",
     });
 
-    let WalkieTalkieOperation::Send(read) = serde_json::from_value(note).expect("read") else {
+    let read = serde_json::from_value(note.clone()).expect("read");
+    let WalkieTalkieOperation::Send(read) = read else {
         panic!("it is a message to send")
     };
 
     let written = serde_json::to_value(OperationRequest::new(&read)).expect("written");
-    assert_eq!(
-        written,
-        json!({ "operation": "send", "request": "r-8f2k1q9z", "to": "tom", "type": "note", "subject": "Done" })
-    );
+    assert_eq!(written, note);
+}
+
+#[test]
+fn a_request_that_says_who_asks_is_refused() {
+    let note = json!({
+        "operation": "send", "request": "r-8f2k1q9z", "to": "tom", "type": "note", "subject": "Done",
+    });
+    let question = json!({
+        "operation": "ask", "request": "r-8f2k1q9z", "to": "tom", "question": "Which base?",
+    });
+    for mut request in [note, question] {
+        assert!(serde_json::from_value::<WalkieTalkieOperation>(request.clone()).is_ok());
+        request["from"] = json!("tom");
+
+        let refused = serde_json::from_value::<WalkieTalkieOperation>(request).unwrap_err();
+
+        let refused = refused.to_string();
+        assert!(refused.contains("unknown field `from`"), "{refused}");
+    }
 }
 
 #[test]
