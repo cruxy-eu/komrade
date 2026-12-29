@@ -26,8 +26,8 @@ pub enum KnownSince {
     BeforeTheStart,
     /// It came while this run knew what there was before, or while no daemon ran and the archive knew it.
     ///
-    /// Of a merge: the pull request was open when a forge last named it, in this run or in the archive, or it was merged
-    /// after its change was known in this run. Every other merge is from before the start.
+    /// Of a merge: it was merged after this run started, whenever its branch became known, or while no daemon ran and
+    /// the archive had its pull request as open. One that this run said already is known since before, too.
     ThisRun,
 }
 

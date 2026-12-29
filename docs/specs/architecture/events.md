@@ -129,9 +129,11 @@ So `ChangeAppeared`, a pull request that came, and `PullRequestMerged` say since
 | A source of checkouts | Everything that it states while it did not look everywhere, and in the first statement for which it did. | What it states after that. |
 
 Of a merge it is told by the pull request and by the moment, because a forge names the last merges of every branch that is checked out, however old they are:
-- It is of this run when a forge named the pull request as open, in this run or in what the archive kept: so a merge while no daemon ran is news.
-- It is of this run when it was merged after its change was known in this run, also when nobody saw the pull request open.
-- Every other one is from before the start: those of a branch in a project that I declare now, and those of a branch that is checked out again after its merges were let go.
+- It is of this run when it was merged after the daemon started, whenever its branch became known.
+  While nobody looks, the daemon watches no branches, so a pull request that an agent opened and merged at night is first heard of in the morning, and is news then.
+- It is of this run when it was merged while no daemon ran, and the archive had the pull request as open.
+- Every other one is from before the start: a project that I declare now brings only the merges since the daemon started, and none of the hundreds of before.
+- One that this run said already, of a branch that is checked out again after its merges were let go, counts as known before the start too, so it is news once.
 
 A source of checkouts states what it has so far, and the first rows of a daemon come before any project was searched.
 So a statement says whether its source looked everywhere, `Looked`, which the daemon takes from the [search of the tree](control-plane.md).
