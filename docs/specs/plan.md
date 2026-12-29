@@ -13,7 +13,7 @@ The review track holds what is left of the first plan, which built the inbox and
 | Phase | komrade can | Steps | Released as |
 |---|---|---|---|
 | **A. The model** | Hold factories, their projects, workspaces and sessions on one machine. Show them as one tree in HQ, the picker and the CLI. Show every session of a workspace as a terminal in HQ. | A0 to A7, with A1b and A4b, [P1 to P7](#projects-in-factories), and [H1 to H9](#the-main-screen) | `v0.2.0` |
-| **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me. | B1 to B4 | `v0.3.0` |
+| **B. Status and the Walkie Talkie** | Say what each agent is doing, from its hooks. Carry mail between sessions and me, and let me answer what waits for me from one list. | B1 to B5 | `v0.3.0` |
 | **C. The journal** | Keep what happened, with who did it, and show it live. | C1 to C4 | `v0.4.0` |
 | **D. Orchestration** | Hold missions, tasks and dispatches, supervise workers, and show a factory's board. Later, take tasks from Linear or GitHub. | D1 to D7 | `v0.5.0` |
 | **E. Komrades** | Keep personas that wake on mail, on a schedule and on events, and let one work a board. | E1 to E4 | `v0.6.0` |
@@ -76,6 +76,8 @@ flowchart LR
     B1["B1 hooks<br/>and status"] --> B3["B3 delivery"]
     B2["B2 mail"] --> B3
     B2 --> B4["B4 in HQ"]
+    B3 --> B5["B5 Hotline and<br/>Briefing"]
+    B4 --> B5
   end
   subgraph C["C · The journal"]
     C1["C1 first slice"] --> C2["C2 who asks"]
@@ -799,7 +801,8 @@ Depends on: B1 and B2, and on A7 for the typed line.
 
 Delivers:
 
-- `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer.
+- `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer in the safehouse of the question.
+  The screens that are made for answering are [step B5](#b5-the-hotline-and-the-briefing).
 - The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
 - `Listening`, which `komrade radio listen` goes by, in a sans-IO crate: a feature of HQ may not depend on a client.
@@ -812,6 +815,35 @@ Later:
 - `komrade radio listen | head -1` ends with the next message, and not once `head` is gone.
 
 Depends on: B2.
+
+### B5. The Hotline and the Briefing
+
+The two screens of HQ on which I answer what waits for me: [the Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing), as [`hotline-and-briefing.html`](hotline-and-briefing.html) shows them.
+It lands as several pull requests, in this order.
+
+Delivers:
+
+1. A question [says more](domains/walkie-talkie.md#what-a-question-can-say): what each answer leads to, what is recommended and why, what it is about, whether it can be turned round, and what waits for it.
+   My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
+   It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill.
+   It is first, because without it every row of the Hotline would send me to the Briefing.
+2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
+   `komrade_hq_shell` gets the two places with the way back and their keys, `komrade_hq_inbox` the word above the list with its number and the click on "waits for you", and `komrade_hq` routes between them and sends the answers.
+   The filter `Waits for me` of [the safehouses](domains/hq.md#the-safehouses-in-a-list) goes.
+3. The Briefing, as a second view of the same crate, without code at first.
+4. [Code in the Briefing](open-questions.md#code-in-the-briefing), at the commit that the question names.
+5. An asker takes a question back, says that it went on, or replaces it by another one.
+6. A question that is hard to answer [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
+
+Later:
+
+- The command that a session wants to run, on the row and in the Briefing: `komrade_agents` and `komrade_sessions_api` carry it.
+  Until then both say only that a session is blocked on a permission.
+  [Allowing it there](open-questions.md#allowing-a-command-without-its-terminal) is a question of its own.
+- Gates, with [step D4](#d4-the-board-in-hq).
+- [One question over everything](open-questions.md#one-question-over-everything), when it is missed.
+
+Depends on: B4, and on B3, because until mail reaches an agent by itself an answer waits until the agent checks.
 
 ## Phase C: the journal
 
@@ -895,6 +927,7 @@ Depends on: D2 and B1.
 Delivers:
 
 - `komrade_hq_board`: the tasks of a factory in columns, the gates that wait for me, and the tab Tasks of a workspace.
+- The gates that wait for me on [the Hotline and in the Briefing](domains/hq.md#the-hotline-and-the-briefing).
 - Child workspaces nested under their parent in the sidebar.
 
 Depends on: D2.

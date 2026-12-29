@@ -143,6 +143,21 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | `Files` starts with the folders expanded in which something changed. Going to Changes or away from it chooses between `Files` and `Changed` again. | [The files at the side](domains/hq.md#the-files-at-the-side) |
 | The files of a worktree are the ones that git tracks: a new one is listed once it is added to git, a submodule is not, and at most 100,000 files and 8 MiB of paths are. | [The files of a worktree](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) |
 
+#### What is assumed of the Hotline and the Briefing
+
+Tom chose [the two screens](domains/hq.md#the-hotline-and-the-briefing) with their names, and approved [their page](hotline-and-briefing.html) as a whole.
+These parts of it he did not decide one by one.
+komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
+
+| Assumed | Spec |
+|---|---|
+| `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | [Reaching them](domains/hq.md#reaching-them) |
+| What can be decided on the row comes first, then what needs a closer look, then what went on without me. In each, who stands still is first, and then what more waits for. | [The order](domains/hq.md#the-order) |
+| An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
+| An answer that could not be sent puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
+| An agent goes on by itself only where it can be turned round. | [When its agent does not wait](domains/hq.md#when-its-agent-does-not-wait) |
+| A question to me that is hard to answer goes back to its asker once, and always reaches me when it is sent again. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
+
 #### What is assumed of projects
 
 Tom settled on 2026-12-27 that [a factory has projects](#by-tom-on-2026-12-27).
@@ -210,9 +225,58 @@ Until then the name in the line is enough.
 
 The main screen shows workspaces, and has no rows for the Walkie Talkie, the board, the Komrades, the journal and the fleet, which stood on top of the sidebar before.
 
+[The Hotline and the Briefing](domains/hq.md#reaching-them) have one word above the list and keys of their own, because I go there all day.
+This is about the others.
+
 **Recommendation: from the palette, and with a key of its own once one is used daily.**
 The list stays what it is, and what waits for me from any of them is in `Inbox`.
 It is due with [step B4](plan.md#b4-the-walkie-talkie-in-hq), which builds the first place.
+
+#### One question over everything
+
+`⌘J` could lay one question over whatever I do, a session too, and give me back my cursor after the answer.
+Without it the way from a session is `⌘L` `G` `H`, or the palette.
+
+**Recommendation: later, and only when it is missed.**
+The [Hotline](domains/hq.md#the-hotline) is used first.
+A third way to answer the same question has to earn its place.
+
+#### Allowing a command without its terminal
+
+A session that is blocked on a permission is on the [Hotline](domains/hq.md#what-is-not-decided-on-a-row), and I answer it in its terminal.
+A hook of Claude Code can answer such a prompt, so HQ could.
+
+**Recommendation: later, after two things.**
+First a trial: it is not documented what the terminal shows while the hook waits, and what happens when I answer in both places.
+Then who may allow: an agent that drops its token [counts as me](architecture/agents.md#who-asks), so it could allow itself what it wants to run.
+Until then HQ shows the command, `⏎` allows nothing, and `T` goes to the terminal.
+
+#### Code in the Briefing
+
+The [Briefing](domains/hq.md#the-briefing) shows the lines that a question is about, and the files of the change.
+What draws code is the view of `komrade_hq_change`, and features never name each other.
+Either that drawing moves into a crate that both use, or the app hands the Briefing a view to place.
+The commit that a question names has to be read as well, also when the branch moved on since.
+
+**Recommendation: a crate that both use, looked at closely before it is begun.**
+It is the largest unknown of [step B5](plan.md#b5-the-hotline-and-the-briefing), so the Briefing comes without code first, with the way to Changes.
+
+#### Answers as rules
+
+An answer could become a rule that komrade remembers, so that I am not asked the same again.
+
+**Recommendation: not in the first version.**
+"You decide" tells an agent not to ask that again, and what holds for a project belongs in the instructions of its repository, where I read and change it.
+A rule that komrade keeps would be a second place for the same.
+
+#### An agent that goes on by itself
+
+An agent may [name a time](domains/walkie-talkie.md#what-a-question-can-say) and say what it does then when I did not answer.
+
+**Recommendation: yes, for what can be turned round.**
+Never for a permission, a gate or something final.
+It is then shown as something that went on without me, and I can turn it round.
+What is open is who holds the agent to it: komrade knows only what the agent says of its own question.
 
 #### Issues of a forge
 
@@ -355,6 +419,14 @@ A small receiver at home that is always on would lose none, and is worth buildin
 It is due with [step 28](plan.md#28-forgejo).
 
 ## Settled
+
+### By Tom, on 2026-12-29
+
+These were decided over [the page of the two screens](hotline-and-briefing.html), and what Tom did not decide of it is [assumed](#what-is-assumed-of-the-hotline-and-the-briefing).
+
+| Decision | Reason | Spec |
+|---|---|---|
+| What waits for my answer has two screens: the Hotline is a list for quick decisions, and the Briefing shows one question at a time. | Tom named both. | [The Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing) |
 
 ### By Tom, on 2026-12-28
 
