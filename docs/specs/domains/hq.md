@@ -1290,8 +1290,8 @@ It is one thin band with eight icons and their keys, and the word is there only 
 
 A button in the head of Changes has the number of stamps that were not sent, and opens the list.
 It holds those that were not sent, and those that are on their way or with the agent, each under its change and in the order of the code.
-*Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it.
-`⌫` or a click on its "Open again" [opens one again](reviewing.md#stamps), and they leave with their review.
+*Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it, until the next review is finished.
+`⌫` or a click on "Open again" makes [a new stamp of one](reviewing.md#what-an-agent-does-with-stamps), which takes the place of one that was not sent there, and `⌘Z` takes that back.
 On a pull request the code on my screen changes with the push, so a stamp can be resolved before I see what was done.
 
 - **A row names the stamp, the part it is on, my words and the place.**

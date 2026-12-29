@@ -1229,6 +1229,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
    The command takes the number of a comment, and `resolve-thread` names a thread, so the daemon or the CLI looks up which.
+   No command lists what is resolved, so an agent that is told to skip it learns that when it resolves one again.
    `--change` needs a form for a change with no pull request, such as its repository and its branch.
 9. **Replies and suggestions** in threads.
 10. **`KeptDiff`** and its store.

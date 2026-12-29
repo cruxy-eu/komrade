@@ -266,7 +266,6 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when its agent did not.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **one that I open again was not sent**, so the next `⇧T` takes it along.
 - *Assumed*: **Delete resolves itself** once nothing stands in its place any more: its file is gone, or it has no place any more and the lines around it stand together, with nothing but blank lines between.
   On a part of a line that is when nothing is left between what stood before it and after it.
   When its text was only changed it is [outdated](#where-a-thread-sits), and stays.
@@ -384,7 +383,7 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
     I said: does anyone ever reach this
 ```
 
-- **What was sent does not change, and is not sent twice**, unless I open it again.
+- **What was sent does not change, and is not sent twice.**
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
@@ -415,8 +414,10 @@ I see that in the code, so a stamp has no answer of its own.
 - *Assumed*: **it resolves with a command**, `komrade stamp resolve`, which the message gives whole.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
 - *Assumed*: **a session resolves only what was sent**, and what is [on its way](#stamps) too.
-  It knows the number, so the message arrived, and that ends its sending.
-- *Assumed*: **the log keeps who resolved a stamp**, and I can [open it again](hq.md#the-list-of-stamps), as when an agent resolved what it did not do.
+  It knows the number, so the message arrived. That ends the sending of this one alone.
+- *Assumed*: **the log keeps who resolved a stamp**, and when it was not done I can [open it again](hq.md#the-list-of-stamps).
+  That makes a new stamp in my draft, with the same place, kind and words and a number of its own, and the old one stays resolved.
+  The text names both: "21. RENAME, again: 14 was resolved, and this is not done."
 
 ### The review store
 
@@ -615,7 +616,7 @@ Invariants:
 - A comment has a stamp, a text or both.
 - One place has one stamp at most that was not sent.
 - One request is on its way at most, and it does not change until it ended.
-- A comment that is on its way or was sent does not change, until its thread is opened again.
+- A comment that is on its way or was sent does not change.
 - A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.
   A draft needs none: each anchor holds the text it was written on.
