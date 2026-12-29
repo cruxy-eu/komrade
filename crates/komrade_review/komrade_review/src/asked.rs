@@ -48,8 +48,8 @@ pub enum AskedBecause {
     /// The feed was told to work after a rest. Somebody began to look, or the daemon was started and keeps review
     /// current with nobody looking: the feed hears no difference.
     BeganToWork,
-    /// Somebody opened a pull request on a review screen.
-    PullRequestOpened,
+    /// Somebody began to look at a pull request on a review screen.
+    PullRequestLookedAt,
     /// The feed was told to ask now: a refresh, the daemon's own round, or somebody who began to look while the feed
     /// worked already.
     ToldToAsk,

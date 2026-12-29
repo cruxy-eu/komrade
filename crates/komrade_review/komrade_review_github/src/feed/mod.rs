@@ -181,7 +181,11 @@ impl Feed {
                 let joined = !pull_requests.is_subset(&self.looked_at);
                 self.looked_at = pull_requests;
                 if joined {
-                    self.begin(AfterDelivery::Nothing, AskedBecause::PullRequestOpened, now)
+                    self.begin(
+                        AfterDelivery::Nothing,
+                        AskedBecause::PullRequestLookedAt,
+                        now,
+                    )
                 } else {
                     Vec::new()
                 }

@@ -572,7 +572,7 @@ fn a_pull_request_that_someone_starts_to_look_at_starts_a_round_unless_one_is_as
 
     assert_eq!(
         feed.handle(looking_at(&github, &[4, 5]), github.at(1)),
-        [first_question(2, AskedBecause::PullRequestOpened)]
+        [first_question(2, AskedBecause::PullRequestLookedAt)]
     );
     feed.handle(
         Event::Answered {
@@ -594,7 +594,7 @@ fn a_pull_request_that_someone_starts_to_look_at_starts_a_round_unless_one_is_as
     assert_eq!(feed.handle(looking_at(&github, &[]), github.at(2)), []);
     assert_eq!(
         feed.handle(looking_at(&github, &[5]), github.at(3)),
-        [first_question(3, AskedBecause::PullRequestOpened)],
+        [first_question(3, AskedBecause::PullRequestLookedAt)],
         "a pull request that someone looks at again joins again"
     );
 }
@@ -606,7 +606,7 @@ fn a_review_screen_asks_github_also_while_the_feed_rests_and_not_while_github_as
 
     assert_eq!(
         feed.handle(looking_at(&github, &[4]), github.at(0)),
-        [first_question(1, AskedBecause::PullRequestOpened)]
+        [first_question(1, AskedBecause::PullRequestLookedAt)]
     );
     let until = github.at(10);
     feed.handle(
@@ -623,7 +623,7 @@ fn a_review_screen_asks_github_also_while_the_feed_rests_and_not_while_github_as
     );
     assert_eq!(
         feed.handle(looking_at(&github, &[4, 5, 6]), github.at(10)),
-        [first_question(2, AskedBecause::PullRequestOpened)]
+        [first_question(2, AskedBecause::PullRequestLookedAt)]
     );
 }
 
@@ -1029,7 +1029,7 @@ fn every_question_of_a_round_has_the_reason_of_what_began_it() {
 
     assert_eq!(refreshed_meanwhile, [], "one round is enough for both");
     for asked in [first_page, second_page, first_branches, other_branches] {
-        assert_eq!(reasons(&asked), [AskedBecause::PullRequestOpened]);
+        assert_eq!(reasons(&asked), [AskedBecause::PullRequestLookedAt]);
     }
 }
 

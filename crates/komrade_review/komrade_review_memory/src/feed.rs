@@ -314,7 +314,7 @@ impl PullRequestFeed for MemoryFeed {
         let joined = !looked_at.is_subset(&forge.looked_at);
         forge.looked_at = looked_at;
         if joined {
-            self.asked(&mut forge, AskedBecause::PullRequestOpened);
+            self.asked(&mut forge, AskedBecause::PullRequestLookedAt);
         }
     }
 
