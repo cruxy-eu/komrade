@@ -161,7 +161,7 @@ pub trait JournalStore: Send + Sync {
     ///
     /// [`JournalStoreError::AnotherJournal`] when `journal` is not the one that is kept, and
     /// [`JournalStoreError::NumberGiven`] when a number is not after that of the newest entry and is not that of the same
-    /// entry either.
+    /// entry either. [`JournalStoreError::NotWritable`] names the one of `entries` that can never be kept.
     fn append(
         &self,
         journal: &JournalId,
@@ -200,6 +200,7 @@ pub const CUT_AT_ONCE: usize = 500;
 /// Why the journal was not read or kept.
 ///
 /// Only [`Unavailable`](Self::Unavailable) is worth trying again: with any other one the store says the same the next time.
+/// After [`NotWritable`](Self::NotWritable) the other entries can be kept without the one that it names.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JournalStoreError {
     #[error("the journal could not be read or written where it is kept: {reason}")]
@@ -210,6 +211,8 @@ pub enum JournalStoreError {
     AnotherJournal { kept: JournalId, journal: JournalId },
     #[error("the entry {number} is not kept, because its number was given before")]
     NumberGiven { number: EntryNumber },
+    #[error("the entry {number} can never be kept: {reason}")]
+    NotWritable { number: EntryNumber, reason: String },
 }
 
 /// Every store of the journal, as one trait: what it keeps in a daemon's archive.

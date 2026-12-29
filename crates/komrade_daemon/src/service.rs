@@ -27,6 +27,10 @@ pub enum ServiceError {
     Command { command: String, stderr: String },
 }
 
+/// How long systemd waits before it starts a service again. After five starts within ten seconds it gives up for good,
+/// which this never reaches: a daemon whose disk is away for a while comes back by itself.
+const RESTART_SECONDS: u32 = 5;
+
 /// Which of komrade's processes a service runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServiceKind {
@@ -164,6 +168,7 @@ impl Service {
              ExecStart={command}\n\
              {environment}\
              Restart={restart}\n\
+             RestartSec={RESTART_SECONDS}\n\
              \n\
              [Install]\n\
              WantedBy=default.target\n",
@@ -427,6 +432,7 @@ Description=komrade daemon
 ExecStart="/home/me/.cargo/bin/komrade" "daemon" "--listen" "127.0.0.1:5667"
 Environment="PATH=/opt/bin:/usr/bin"
 Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=default.target

@@ -2,11 +2,61 @@
 
 use komrade_journal as core;
 use komrade_journal_api as api;
+use komrade_kernel::{EntryId, JournalId};
 
 pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
     api::Tail {
+        journal: journal.id().clone(),
+        started: journal.started().get(),
+        keeping: keeping(journal.keeping()),
         most: journal.config().tail.get(),
         entries: journal.tail().map(entry).collect(),
+    }
+}
+
+pub(crate) fn entries_after(journal: &JournalId, read: core::EntriesAfter) -> api::EntriesAfter {
+    let (mut entries, mut unreadable) = (Vec::new(), Vec::new());
+    for kept in read.entries {
+        match kept {
+            core::KeptEntry::Entry(kept) => entries.push(entry(&kept)),
+            core::KeptEntry::Unreadable { number, reason, .. } => {
+                let number = number.get();
+                unreadable.push(api::UnreadableEntry { number, reason });
+            }
+        }
+    }
+    let id = |number: core::EntryNumber| EntryId::new(journal.clone(), number.get());
+    api::EntriesAfter {
+        entries,
+        unreadable,
+        through: id(read.through),
+        newest: id(read.newest),
+        keeping: keeping(&read.keeping),
+    }
+}
+
+/// Why nothing is read after `after`.
+pub(crate) fn not_read_after(error: core::ReadAfterError, after: &EntryId) -> api::ReadAfterError {
+    match error {
+        core::ReadAfterError::AnotherJournal { journal, of } => {
+            api::ReadAfterError::AnotherJournal { journal, of }
+        }
+        // It is the same journal, or it would be the other error.
+        core::ReadAfterError::LaterThanNewest { newest } => {
+            let id =
+                |newest: core::EntryNumber| EntryId::new(after.journal().clone(), newest.get());
+            let newest = newest.map(id);
+            api::ReadAfterError::LaterThanNewest { newest }
+        }
+    }
+}
+
+pub(crate) fn keeping(keeping: &core::Keeping) -> api::Keeping {
+    match keeping {
+        core::Keeping::Kept => api::Keeping::Kept,
+        core::Keeping::NotKept { reason } => api::Keeping::NotKept {
+            reason: reason.clone(),
+        },
     }
 }
 
@@ -111,6 +161,9 @@ fn kind(kind: &core::Kind) -> api::Kind {
             },
         },
         core::Kind::MessageHandedOver { to } => api::Kind::MessageHandedOver { to: to.clone() },
+        core::Kind::DaemonStarted { last_entry_at } => api::Kind::DaemonStarted {
+            last_entry_at: *last_entry_at,
+        },
         core::Kind::EventsMissed { events } => api::Kind::EventsMissed { events: *events },
     }
 }

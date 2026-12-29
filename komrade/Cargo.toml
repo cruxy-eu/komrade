@@ -63,6 +63,7 @@ toml.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+komrade_journal = { workspace = true, features = ["memory"] }
 exn.workspace = true
 komrade_journal_server.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }

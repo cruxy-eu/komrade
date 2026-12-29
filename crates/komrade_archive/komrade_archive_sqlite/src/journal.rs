@@ -42,6 +42,18 @@ fn unreadable(reason: impl ToString) -> JournalStoreError {
     }
 }
 
+/// Why the entry `number` has no form to keep. That is no fault of the database, so no later try helps.
+fn not_writable(number: EntryNumber) -> impl Fn(KeptEntryError) -> JournalStoreError {
+    move |error| JournalStoreError::NotWritable {
+        number,
+        reason: match error {
+            KeptEntryError::NotAnEntry { reason } | KeptEntryError::NotWritten { reason, .. } => {
+                reason
+            }
+        },
+    }
+}
+
 /// `number` as the database has it.
 fn column(number: EntryNumber) -> Result<i64, JournalStoreError> {
     i64::try_from(number.get().get()).map_err(failed)
@@ -174,7 +186,7 @@ async fn keep(
         }
     }
     for entry in entries {
-        let row = kept_entry::write(entry).map_err(failed)?;
+        let row = kept_entry::write(entry).map_err(not_writable(entry.number))?;
         let number = column(entry.number)?;
         if newest.is_none_or(|newest| entry.number > newest) {
             let kept = connection.execute(
@@ -424,6 +436,25 @@ mod tests {
                 .await;
             assert!(cut.is_err_and(|it| is_damaged(&it)), "{damage}");
         }
+    }
+
+    /// The way out of a damaged journal, as the daemon and the spec tell it.
+    #[tokio::test]
+    async fn a_damaged_journal_whose_tables_are_emptied_begins_anew() {
+        let kept = InArchive::new().await;
+        let store = kept.store();
+        store.append(&journal(), &[entry(7)]).await.unwrap();
+        kept.write("UPDATE journal_book SET journal = 'not an ID'")
+            .await;
+
+        kept.write("DELETE FROM journal_book").await;
+        kept.write("DELETE FROM journal_entries").await;
+
+        assert_eq!(store.load(1).await, Ok(None));
+        let fresh = JournalId::new("c81e02").unwrap();
+        store.append(&fresh, &[entry(1)]).await.unwrap();
+        let loaded = store.load(1).await.unwrap().expect("a journal");
+        assert_eq!(loaded.id, fresh);
     }
 
     #[tokio::test]

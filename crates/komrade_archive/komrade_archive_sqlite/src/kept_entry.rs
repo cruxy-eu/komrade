@@ -4,7 +4,7 @@
 //! the document by itself, so no key of a kind can be taken for one of the entry.
 //!
 //! Each type here says how the one of the journal that it names is written. A part that is added there does not compile
-//! until it is here too.
+//! until it is here too. A key that this build does not know is an error: without it the entry may say something else.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_journal::{
@@ -117,7 +117,7 @@ optional!(optional_points: Points, "KeptPoints");
 optional!(optional_waits_for: WaitsFor, "KeptWaitsFor");
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "Happened")]
+#[serde(remote = "Happened", deny_unknown_fields)]
 struct KeptHappened {
     #[serde(
         default,
@@ -136,7 +136,7 @@ struct KeptHappened {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "Actor", rename_all = "kebab-case")]
+#[serde(remote = "Actor", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptActor {
     Me,
     Daemon,
@@ -144,7 +144,7 @@ enum KeptActor {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "Subject", rename_all = "kebab-case")]
+#[serde(remote = "Subject", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptSubject {
     Forge {
         host: ForgeHost,
@@ -169,7 +169,7 @@ enum KeptSubject {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "Kind", rename_all = "kebab-case")]
+#[serde(remote = "Kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptKind {
     ForgeAsked {
         #[serde(with = "KeptForgeQuestion")]
@@ -215,13 +215,17 @@ enum KeptKind {
     MessageHandedOver {
         to: Address,
     },
+    DaemonStarted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_entry_at: Option<DateTime<Utc>>,
+    },
     EventsMissed {
         events: u64,
     },
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "AgentStatus", rename_all = "kebab-case")]
+#[serde(remote = "AgentStatus", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptAgentStatus {
     NoStatus,
     Idle,
@@ -239,7 +243,7 @@ enum KeptAgentStatus {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "WaitsFor", rename_all = "kebab-case")]
+#[serde(remote = "WaitsFor", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptWaitsFor {
     Permission,
     Question,
@@ -247,7 +251,11 @@ enum KeptWaitsFor {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "ForgeQuestion", rename_all = "kebab-case")]
+#[serde(
+    remote = "ForgeQuestion",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
 enum KeptForgeQuestion {
     PullRequests,
     Merges {
@@ -267,7 +275,11 @@ enum KeptForgeQuestion {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "AskedBecause", rename_all = "kebab-case")]
+#[serde(
+    remote = "AskedBecause",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
 enum KeptAskedBecause {
     BeganToWork,
     PullRequestLookedAt,
@@ -277,7 +289,7 @@ enum KeptAskedBecause {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "AskOutcome", rename_all = "kebab-case")]
+#[serde(remote = "AskOutcome", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptAskOutcome {
     Answered {
         #[serde(
@@ -302,7 +314,7 @@ enum KeptAskOutcome {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "Points")]
+#[serde(remote = "Points", deny_unknown_fields)]
 struct KeptPoints {
     cost: u32,
     remaining: u32,
@@ -311,14 +323,18 @@ struct KeptPoints {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "Head", rename_all = "kebab-case")]
+#[serde(remote = "Head", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptHead {
     Local,
     Pushed,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "PullRequestBecame", rename_all = "kebab-case")]
+#[serde(
+    remote = "PullRequestBecame",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
 enum KeptPullRequestBecame {
     Came,
     Went,
@@ -334,7 +350,7 @@ enum KeptPullRequestBecame {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "MessageKind", rename_all = "kebab-case")]
+#[serde(remote = "MessageKind", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptMessageKind {
     Note,
     Question,
@@ -401,6 +417,8 @@ mod tests {
             (at, "no document"),
             (at, r#"{"kind":"of-a-later-komrade"}"#),
             (at, r#"{"kind":"change-left"} and more"#),
+            (at, r#"{"kind":"change-left","later":1}"#),
+            (at, r#"{"kind":{"events-missed":{"events":3,"later":1}}}"#),
             ("yesterday", r#"{"kind":"change-left"}"#),
         ] {
             let row = EntryRow {

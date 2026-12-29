@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
-use komrade_control_api::Feature;
+use komrade_control_api::{Feature, OperationRequest};
 use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal,
-    JournalChange, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+    Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
+    Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind, Points,
+    PullRequestBecame, ReadAfter, ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry,
     WaitsFor,
 };
-use komrade_kernel::{CommitId, ItemNumber};
+use komrade_kernel::{CommitId, EntryId, ItemNumber};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -27,6 +28,16 @@ fn commit(digit: &str) -> CommitId {
 
 fn item(number: u64) -> ItemNumber {
     ItemNumber::new(number).expect("a number")
+}
+
+fn tail(most: usize, entries: impl IntoIterator<Item = Entry>) -> Tail {
+    Tail {
+        journal: "7f3a9c".parse().expect("an ID"),
+        started: NonZeroU64::MIN,
+        keeping: Keeping::Kept,
+        most,
+        entries: entries.into_iter().collect(),
+    }
 }
 
 fn numbered(number: u64, kind: Kind) -> Entry {
@@ -237,6 +248,8 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
     // Serde refuses a kind with a key `kind` as it compiles. `unknown` has no key of its own.
     let of_the_entry = keys(serde_json::to_value(entry(Kind::Unknown)).expect("written"));
     assert_eq!(of_the_entry.len(), 4, "{of_the_entry:?}");
+    // `komrade journal -o json` puts the ID of the entry next to them.
+    let of_the_entry = &of_the_entry | &BTreeSet::from(["id".to_owned()]);
 
     let kinds = each![Kind:
         Kind::ForgeAsked { .. } => asked(
@@ -269,6 +282,7 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
         },
         Kind::MessageSent { .. } => Kind::MessageSent { to: to(), of: MessageKind::Note },
         Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
+        Kind::DaemonStarted { .. } => Kind::DaemonStarted { last_entry_at: Some(at(LATER)) },
         Kind::EventsMissed { .. } => Kind::EventsMissed { events: 3 },
         Kind::Unknown => Kind::Unknown,
     ];
@@ -582,6 +596,22 @@ fn what_the_agent_of_a_session_became_says_what_it_was() {
 }
 
 #[test]
+fn a_start_of_the_daemon_says_when_the_entry_before_was() {
+    kind_is_written_as(
+        Kind::DaemonStarted {
+            last_entry_at: Some(at(LATER)),
+        },
+        json!({ "kind": "daemon-started", "last_entry_at": LATER }),
+    );
+    kind_is_written_as(
+        Kind::DaemonStarted {
+            last_entry_at: None,
+        },
+        json!({ "kind": "daemon-started" }),
+    );
+}
+
+#[test]
 fn each_kind_about_a_message_and_what_was_missed() {
     let to = || "tom".parse().expect("an address");
     for (of, called) in [
@@ -613,11 +643,24 @@ fn the_state_and_its_change() {
     let json = json!({ "number": 1, "at": AT, "kind": "change-appeared" });
 
     is_written_as(
-        &Tail {
-            most: 2000,
-            entries: [entry.clone()].into(),
+        &tail(2000, [entry.clone()]),
+        &json!({
+            "journal": "7f3a9c",
+            "started": 1,
+            "keeping": { "is": "kept" },
+            "most": 2000,
+            "entries": [json],
+        }),
+    );
+    let reason = "the disk is full".to_owned();
+    is_written_as(
+        &JournalChange::KeepingChanged {
+            keeping: Keeping::NotKept { reason },
         },
-        &json!({ "most": 2000, "entries": [json] }),
+        &json!({
+            "change": "keeping-changed",
+            "keeping": { "is": "not-kept", "reason": "the disk is full" },
+        }),
     );
     is_written_as(
         &JournalChange::EntryAdded {
@@ -630,6 +673,9 @@ fn the_state_and_its_change() {
 #[test]
 fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
     let tail: Tail = serde_json::from_value(json!({
+        "journal": "7f3a9c",
+        "started": 1,
+        "keeping": { "is": "kept-elsewhere", "where": "minipc" },
         "most": 2000,
         "budgets": [],
         "entries": [
@@ -664,6 +710,7 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
     }))
     .expect("the tail is read");
 
+    assert_eq!(tail.keeping, Keeping::Unknown);
     let entries: Vec<_> = tail.entries.into_iter().collect();
     assert_eq!(
         entries[0],
@@ -749,10 +796,7 @@ fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() 
 fn a_change_of_a_later_version_leaves_the_entries_as_they_are() {
     let change: JournalChange =
         serde_json::from_value(json!({ "change": "budget-changed", "left": 3 })).expect("read");
-    let mut tail = Tail {
-        most: 2,
-        entries: [numbered(1, Kind::ChangeLeft)].into(),
-    };
+    let mut tail = tail(2, [numbered(1, Kind::ChangeLeft)]);
     let before = tail.clone();
 
     assert_eq!(change, JournalChange::Unknown);
@@ -772,10 +816,7 @@ fn a_change_adds_an_entry_once_and_the_oldest_goes_when_the_tail_is_full() {
             .map(|entry| entry.number.get())
             .collect()
     };
-    let mut tail = Tail {
-        most: 2,
-        entries: [].into(),
-    };
+    let mut tail = tail(2, []);
 
     tail.apply(added(1));
     tail.apply(added(2));
@@ -785,4 +826,70 @@ fn a_change_adds_an_entry_once_and_the_oldest_goes_when_the_tail_is_full() {
     tail.apply(added(3));
     tail.apply(added(2));
     assert_eq!(numbers(&tail), [2, 3]);
+}
+
+#[test]
+fn reading_after_an_entry() {
+    let id = |id: &str| id.parse::<EntryId>().expect("an ID");
+    let after = id("entry-7f3a9c-816");
+    let asked = ReadAfter { after };
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&asked)).expect("written"),
+        json!({ "operation": "read", "after": "entry-7f3a9c-816" })
+    );
+    let read: JournalOperation =
+        serde_json::from_value(json!({ "operation": "read", "after": "entry-7f3a9c-816" }))
+            .expect("read");
+    assert_eq!(read, JournalOperation::Read(asked));
+
+    is_written_as(
+        &EntriesAfter {
+            entries: vec![numbered(817, Kind::ChangeLeft)],
+            unreadable: vec![UnreadableEntry {
+                number: NonZeroU64::new(818).expect("a number"),
+                reason: "it is damaged".to_owned(),
+            }],
+            through: id("entry-7f3a9c-818"),
+            newest: id("entry-7f3a9c-4813"),
+            keeping: Keeping::Kept,
+        },
+        &json!({
+            "entries": [serde_json::to_value(numbered(817, Kind::ChangeLeft)).expect("written")],
+            "unreadable": [{ "number": 818, "reason": "it is damaged" }],
+            "through": "entry-7f3a9c-818",
+            "newest": "entry-7f3a9c-4813",
+            "keeping": { "is": "kept" },
+        }),
+    );
+}
+
+#[test]
+fn why_nothing_is_read_after_an_entry() {
+    let journal = |id: &str| id.parse().expect("an ID");
+    let errors = each![ReadAfterError:
+        ReadAfterError::NotYours => ReadAfterError::NotYours,
+        ReadAfterError::AnotherJournal { .. } => ReadAfterError::AnotherJournal {
+            journal: journal("7f3a9c"),
+            of: journal("000000"),
+        },
+        ReadAfterError::LaterThanNewest { newest: Some(_) } => ReadAfterError::LaterThanNewest {
+            newest: Some("entry-7f3a9c-816".parse().expect("an ID")),
+        },
+        ReadAfterError::LaterThanNewest { newest: None } => {
+            ReadAfterError::LaterThanNewest { newest: None }
+        },
+        ReadAfterError::NotRead { .. } => ReadAfterError::NotRead {
+            reason: "the disk is slow".to_owned(),
+        },
+    ];
+    let written = [
+        json!({ "error": "not-yours" }),
+        json!({ "error": "another-journal", "journal": "7f3a9c", "of": "000000" }),
+        json!({ "error": "later-than-newest", "newest": "entry-7f3a9c-816" }),
+        json!({ "error": "later-than-newest" }),
+        json!({ "error": "not-read", "reason": "the disk is slow" }),
+    ];
+    for (error, json) in errors.iter().zip(&written) {
+        is_written_as(error, json);
+    }
 }

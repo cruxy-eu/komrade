@@ -6,6 +6,7 @@
 //! |---|---|
 //! | [`Journal`] | The feature, as the types that travel for it. |
 //! | [`Tail`], [`JournalChange`] | The live state, and what one part of it is now. |
+//! | [`Keeping`] | Whether what happens now is kept. |
 //! | [`Entry`] | What happened: its number, its moment, [who](Actor) did it, [to what](Subject), and its [`Kind`]. |
 //! | [`words`] | An entry as one line, for whoever shows it. |
 //!
@@ -14,6 +15,7 @@
 //! No kind has a key that is named as a field of [`Entry`], because both stand on one map.
 
 mod entry;
+mod operation;
 mod tail;
 pub mod words;
 
@@ -21,7 +23,8 @@ pub use entry::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
     Points, PullRequestBecame, Subject, WaitsFor,
 };
-pub use tail::{JournalChange, JournalOperation, Tail};
+pub use operation::{EntriesAfter, JournalOperation, ReadAfter, ReadAfterError, UnreadableEntry};
+pub use tail::{JournalChange, Keeping, Tail};
 
 use komrade_control_api::Feature;
 

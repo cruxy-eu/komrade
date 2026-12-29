@@ -211,6 +211,10 @@ fn kinds() -> Vec<Kind> {
         },
         Kind::MessageSent { .. } => Kind::MessageSent { to: to(), of: MessageKind::Note },
         Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
+        Kind::DaemonStarted { last_entry_at: Some(_) } => Kind::DaemonStarted {
+            last_entry_at: Some(first_moment()),
+        },
+        Kind::DaemonStarted { last_entry_at: None } => Kind::DaemonStarted { last_entry_at: None },
         Kind::EventsMissed { .. } => Kind::EventsMissed { events: 3 },
     ]
 }

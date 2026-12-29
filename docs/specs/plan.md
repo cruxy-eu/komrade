@@ -886,7 +886,9 @@ Delivers:
 
 - The store of the journal, `JournalStore`, and `komrade_journal_conformance`, the check of every such store.
 - The entries in the archive, with retention.
-- Reading from a number onward.
+- Reading from an entry onward.
+
+Built.
 
 Depends on: C1.
 
@@ -894,6 +896,7 @@ Depends on: C1.
 
 Delivers:
 
+- `Following`, which decides what is printed of a journal that is followed, moves from the CLI into `komrade_journal_client` first, as a sans-IO module, so that HQ does not have it a second time.
 - `komrade_hq_journal`: the tail, the filter, the budget of each forge.
 
 Depends on: C1.

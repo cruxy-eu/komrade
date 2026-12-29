@@ -10,6 +10,7 @@ description = "A typed client of the journal on komrade's control plane"
 [dependencies]
 komrade_control_client.workspace = true
 komrade_journal_api.workspace = true
+komrade_kernel.workspace = true
 
 [dev-dependencies]
 # For the example in the documentation.

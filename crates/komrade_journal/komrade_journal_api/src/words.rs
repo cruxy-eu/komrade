@@ -141,6 +141,13 @@ where
             format!("sent {kind} to {to}: {it}{safehouse}")
         }
         Kind::MessageHandedOver { to } => format!("handed {it} to {to}"),
+        Kind::DaemonStarted { last_entry_at } => match last_entry_at {
+            None => "started".to_owned(),
+            Some(at) => format!(
+                "started; the entry before this one is of {}",
+                at.with_timezone(zone).format("%Y-%m-%d %H:%M:%S")
+            ),
+        },
         Kind::EventsMissed { events: 1 } => "missed 1 event, which has no entry here".to_owned(),
         Kind::EventsMissed { events } => {
             format!("missed {events} events, which have no entry here")
@@ -763,6 +770,12 @@ mod tests {
 
     #[test]
     fn what_was_missed_and_what_is_not_known_is_said_too() {
+        let started = |last_entry_at| said(None, Kind::DaemonStarted { last_entry_at });
+        assert_eq!(started(None), "started");
+        assert_eq!(
+            started(Some(at("13:59:12"))),
+            "started; the entry before this one is of 2026-12-28 13:59:12"
+        );
         let missed = |events| said(None, Kind::EventsMissed { events });
         assert_eq!(missed(37), "missed 37 events, which have no entry here");
         assert_eq!(missed(1), "missed 1 event, which has no entry here");

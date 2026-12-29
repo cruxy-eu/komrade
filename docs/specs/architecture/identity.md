@@ -101,8 +101,8 @@ See [the journal](../domains/journal.md).
 
 | Entity | Type | Identified by | Example |
 |---|---|---|---|
-| Journal | Made | The daemon that keeps it. There is one per daemon. | `minipc` |
-| Entry | Made | Its machine and its number, which its daemon gives, one after the other. | `minipc`, `4812` |
+| Journal | Made | A `JournalId`, which the daemon that keeps it makes with its first entry. There is one per daemon. | `7f3a9c` |
+| Entry | Made | An `EntryId`: its journal and its number, which its daemon gives, one after the other. | `entry-7f3a9c-4812` |
 
 ### Review
 
@@ -226,9 +226,9 @@ A message, a mission, a task, a dispatch and a gate each have an ID that the mac
 
 ### Journal entry
 
-An entry is named by its machine and its number.
-A daemon numbers its own entries one after the other, from 1, and never gives a number twice.
-Until [step C3](../plan.md#c3-kept) keeps the entries, the numbers begin at 1 again with each start of the daemon, so a number means something only in the [run](control-plane.md#revisions) that gave it.
+An entry is named by its journal and its number, `entry-7f3a9c-816`.
+A daemon numbers its own entries one after the other, from 1, also when it starts again, and gives a number twice only when its first entry [was not kept](../domains/journal.md#how-an-entry-is-kept).
+A journal has an ID, six random characters made with its first entry, so a number means something next to it: a machine with another archive has another journal.
 Within one machine the order is the number, and across machines it is the time.
 
 ### Numbers within a review log

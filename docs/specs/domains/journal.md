@@ -5,8 +5,8 @@ Every daemon keeps one, for what happened there.
 I read it from a number onward and miss nothing, in HQ's journal place and with the CLI.
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
-*Built today* is the first slice, [step C1](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, holds the last entries in memory, and `komrade journal` prints and follows them.
-The store with its retention, the filters, the totals, the journal in HQ and the journal of the fleet are the target; [the plan](../plan.md) builds them in phase C and later.
+*Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries or those since one of them, and follows them.
+The filters, the totals, the journal in HQ and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
 
 ## Entry
@@ -22,7 +22,7 @@ An entry is one fact, in komrade's words.
 | Kind | What happened, from a closed set, with the fields of that kind. See [kinds](#kinds). | `message-sent` |
 | Subject | What it happened to, when it has one: a workspace, a session, a change, a task, a machine, a forge. | `komrade/fix-inbox` |
 | Conversation | What the entries of one exchange share, when there is one: the safehouse of a message, the dispatch of a worker. | the safehouse `kafka-4` |
-| Cause | The entry that led to this one, when it is known, by its machine and its number. | `minipc 4809` |
+| Cause | The entry that led to this one, when it is known, by its journal and its number. | `entry-7f3a9c-4809` |
 
 - **An entry holds identifiers, counts and durations.**
   It never holds a token, the text of a message or the text of a comment.
@@ -83,6 +83,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `machine-paired`, `machine-refused` | fact | The machine, its key | `komrade_mesh` |
 | `machine-asked` | traffic | The machine, the question, the outcome, how long | `komrade_mesh` |
 | `machine-stopped-answering`, `machine-answered-again` | fact | The machine, since when | `komrade_fleet` |
+| `daemon-started` | fact | When the entry before it was, when there is one and its moment can be read | `komrade_journal`, as the first entry of each run |
 | `events-missed` | fact | How many events went by before the host heard them | `komrade_daemon` |
 
 - **The fields of a kind stand next to those that every entry has**, so none has the name of one of them.
@@ -144,16 +145,61 @@ flowchart LR
 - **Later: a session whose terminal did not start and that I open after that** has no entry of its start and none of its end: opening is no event.
 - **Later: the end of a session says whether it ever started**, in `SessionEnded` itself.
   Until then the host works it out, from the starts of its run and the records that were there as it began.
-- **The journal states nothing about itself.**
+- **The journal states one thing about itself: that the daemon started.**
+  With the moment of the entry before it, `daemon-started` says from when to when nothing was recorded.
+  A daemon that stops has no entry, because one that is killed could not make it.
   Reading the journal, following it and letting old entries go are no entries.
 - **The journal records while nobody follows.**
   An entry asks nobody anything, so keeping it costs nothing that waits for a reader.
 
+## How an entry is kept
+
+- **An entry gets its number and its moment as it happens, and is shown once it is kept.**
+  So nobody was shown an entry that a daemon which starts again does not have.
+- **Many entries go into one commit.**
+  One save runs at a time, and takes everything that waits, whole or not at all; what comes meanwhile goes together into the next one.
+  Nothing waits for more to come: an entry that comes alone is saved at once.
+- **A disk that hangs holds up what the journal shows, and never a daemon that runs.**
+  No save is given up for taking long, because it may still go through.
+- **When a save fails, entries are shown all the same**, and the live state says that they are not kept, and why.
+  The save is tried again after a second, then after twice as long each time, up to a minute, also when nothing happens; what waits goes with it.
+  They are said to be kept again once all that was shown is.
+  At most 20,000 entries wait: past that the oldest is never kept, and its number is missing.
+- **An entry that has no form to keep is left out**, and the log names it, so that it holds up no other.
+  What the database refuses is tried again, because nothing tells whether the entry or the database is at fault.
+- **A daemon that is told to stop saves what waits**, once, for two seconds at most, and logs how many entries are lost.
+- **The numbers go on when the daemon starts again**, after the last one that is kept.
+- **A number is given twice only when its first entry was not kept.**
+  Whoever was shown entries that were not kept saw numbers that the next run gives to others.
+  The live state says with which number this run began, so a reader who followed the run before, and whose last number is that one or a later one, knows it, says so and goes on from there.
+  A reader who was away for a whole run may not notice: when that run gave its last number to another entry and kept it, the reader goes on after that number, and misses what was given the numbers up to it.
+- **A daemon does not start without its journal.**
+  When what is kept cannot be loaded, it says why, and in which file, and changes nothing.
+  An archive that is not available is tried again, and one that hangs is waited for, for two seconds at most.
+- **A damaged journal keeps the daemon from starting each time, until I repair it.**
+  That is one whose ID or whose last number cannot be read, or that has only one of the two.
+  With the daemon stopped, as in step 2 of [putting a copy back](reviewing.md#the-version-of-the-archive), emptying the tables `journal_book` and `journal_entries` of `archive.db`, both of them, begins a new journal.
+  The entries are gone then, and everything else in the archive stays.
+  Where the file itself is damaged, a copy is put back, without what came after it.
+- **One entry that cannot be read is left out, and the log names it.**
+  So is one with a field that this komrade does not know: without it, it might say something else.
+
 ## Reading
 
-- **A reader asks for the entries after a number.**
-  It holds the last number it read, of each machine, and asks for what comes after it.
+- **A reader asks for the entries after one of them.**
+  It names that entry with its journal, `entry-7f3a9c-816`, because a number alone may be one of another journal.
+  An entry of another journal, and one that is later than the newest, is an error that says which journal this is or which entry is its newest, and never an empty answer.
+  It holds the last entry it read, of each machine, and asks for what comes after it.
   A reader that was away, or whose machine was off, gets everything it missed, as far as retention reaches.
+- **An answer has 500 entries at most, and says up to which entry it goes.**
+  A number up to there that is not in it is that of an entry that is not there: it was never kept, or was let go.
+  An entry that is kept and cannot be read is named in it, with why.
+- **What is read is what a follower is shown**, also what is not kept, and nothing that is not shown yet.
+  A follower that sees a gap in the numbers reads what is between, so it misses nothing that the daemon still has.
+- **A hole in the numbers is seen, and not told.**
+  The live stream says nothing of it: the number of the next entry does.
+- **An entry that was shown while it was not kept is none to go on from**, because its number [may be given again](#how-an-entry-is-kept), and only who followed that run can tell.
+  An answer says whether its entries are kept, and `komrade journal` names none of them while they are not.
 - **The tail is live state.**
   The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
   With it come the totals per kind and hour, and the last budget of each forge.
@@ -161,7 +207,7 @@ flowchart LR
   By kind, actor, machine, subject, conversation, and words in any order.
   A filter is the reader's own: the journal keeps everything and sends what is asked.
 
-The feature `journal` serves this on the control plane: the operation `read` (older entries, by a filter, from a number) and the live state (`tail`, `totals`, `budgets`).
+The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`).
 `komrade journal` prints the tail and follows it, for me and for my scripts.
 
 ### Who reads it
@@ -181,7 +227,7 @@ It names the branches, the sessions and the mail of every project, and no agent 
 
 | Setting | Default | What it keeps |
 |---|---|---|
-| `journal.tail` | 2000 | The entries held in memory, for the live stream. |
+| `journal.tail` | 2000 | The entries held in memory, for the live stream. One that waits to be kept is not shown yet, and takes no place of these. |
 | `journal.keep_days` | 90 | For how many days an entry is kept. |
 | `journal.keep_entries` | 100,000 | How many entries are kept, whatever their age. |
 
@@ -190,12 +236,12 @@ It names the branches, the sessions and the mail of every project, and no agent 
 - **There is one bound for every entry**, and facts and traffic have none of their own.
   The oldest entries go once they are too old or too many, whichever comes first, a piece of 500 at a time, so that nothing that is kept meanwhile waits for long.
 - **An entry goes only when every one before it does**, so a clock that was set back leaves no hole in the middle.
+- **A clock that is set months ahead lets go of what is then too old**, and what went does not come back.
 - **The newest entry always stays**, because the next number follows from it.
-  Numbers are never given again, so an entry that went leaves a gap that a reader sees as such.
+  The number of an entry that was kept is never given again, so one that went leaves a gap that a reader sees as such.
 - **The space of what went is used again**, and the file does not shrink.
 - **A copy of the archive keeps what it held.**
   The [copies that are made before a step](reviewing.md#the-version-of-the-archive) have the entries of then, and komrade removes none, so an entry can be in one for longer than 90 days.
-- **The first slice keeps entries in memory alone**, the last `journal.tail`, and loses them when the daemon stops.
 
 ## The fleet
 
@@ -262,9 +308,9 @@ An aggregate is a set of things that change together and are kept together, behi
 | | |
 |---|---|
 | **Root** | `Journal` |
-| **Identifier** | The `MachineName` of its daemon. |
+| **Identifier** | Its `JournalId`, which its daemon makes with the first entry. A daemon has one journal. |
 | **Entities** | None. |
-| **Value objects** | The `JournalId`, which tells it from the journal of another daemon and from one that was begun anew; each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
+| **Value objects** | The `JournalId`, which tells the journal from that of another daemon and from one that was begun anew; each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
 | **Store** | `JournalStore`: load the ID and the tail, append entries whole or not at all, read a page after a number, cut the oldest. |
 
 The store is the one that does not load and save its root whole.
@@ -272,7 +318,7 @@ A journal only grows, so the store appends to it and reads ranges of it, and `Jo
 
 Invariants:
 
-- Each entry has the number after the one before it; no number is given twice.
+- Each entry has the number after the one before it; no number is given twice, [but for that of an entry that was not kept](#how-an-entry-is-kept).
 - An entry never changes once it is kept.
 - An entry holds no token, no text of a message and no text of a comment.
 - Retention takes the oldest entries, and never the newest one.

@@ -6654,6 +6654,7 @@ dependencies = [
  "komrade_kernel",
  "serde",
  "serde_json",
+ "thiserror 2.0.17",
 ]
 
 [[package]]
@@ -6663,6 +6664,7 @@ dependencies = [
  "chrono",
  "komrade_control_client",
  "komrade_journal_api",
+ "komrade_kernel",
 ]
 
 [[package]]
@@ -6679,6 +6681,7 @@ dependencies = [
 name = "komrade_journal_server"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "chrono",
  "komrade_control_api",
  "komrade_control_client",
@@ -6688,7 +6691,9 @@ dependencies = [
  "komrade_journal_client",
  "komrade_kernel",
  "tempfile",
+ "thiserror 2.0.17",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
