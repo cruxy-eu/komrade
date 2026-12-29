@@ -134,6 +134,15 @@ pub struct Asked {
     pub before: Option<AgentStatus>,
 }
 
+/// That I interrupted the agent itself, or cleared its conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Interrupted {
+    /// The [`order`](Moment::order) of that.
+    pub order: u64,
+    /// As [`AgentStanding::went_on`], of the last thing before it: what the agent asked since then still stood.
+    pub after: u64,
+}
+
 /// All that is known of the agent that was started last in a session.
 ///
 /// Its [status](Self::status) is what the agent itself does, unless a helper of it, which works by itself, waits for me.
@@ -153,6 +162,8 @@ pub struct AgentStanding {
     /// The [`order`](Moment::order) of the last thing that the agent itself said which it cannot say while it waits for me.
     /// Its [state](Self::own) does not tell that: it may ask something else by now.
     pub went_on: u64,
+    /// The last time that this was an interrupt.
+    pub interrupted: Option<Interrupted>,
     /// Its helpers, by their ID.
     pub helpers: BTreeMap<String, HelperStanding>,
     /// Until when what a helper said counts no more.
@@ -245,6 +256,7 @@ impl AgentStanding {
             asked: None,
             heard: order,
             went_on: 0,
+            interrupted: None,
             helpers: BTreeMap::new(),
             alone: order,
             rested: order,
@@ -295,7 +307,10 @@ impl AgentStanding {
             return WaitsSince::NotKnown;
         }
         let Some(helper) = helper else {
+            let interrupted = self.interrupted;
+            let stood = interrupted.is_some_and(|it| it.after <= order && order < it.order);
             return match self.went_on > order {
+                true if stood => WaitsSince::Interrupted,
                 true => WaitsSince::WentOn,
                 false => WaitsSince::Waits,
             };
@@ -402,8 +417,7 @@ impl AgentStanding {
 
     fn hear(&mut self, state: AgentState, moment: Moment) {
         if !matches!(state, AgentState::Blocked { .. }) {
-            // Also when something later was heard before this: a hook may be slow.
-            self.went_on = self.went_on.max(moment.order);
+            self.go_on(state, moment.order);
         }
         if moment.order <= self.heard {
             return;
@@ -421,6 +435,21 @@ impl AgentStanding {
                 since: moment.at,
             });
         }
+    }
+
+    /// The agent itself said at `order` that it does `state`, which it cannot say while it waits for me. Something later
+    /// may have been heard before this: a hook may be slow.
+    fn go_on(&mut self, state: AgentState, order: u64) {
+        let interrupted = self.interrupted.as_mut();
+        if let Some(interrupted) = interrupted.filter(|it| order < it.order) {
+            interrupted.after = interrupted.after.max(order);
+        }
+        // Its turns end as done or failed, so nothing but me makes it idle.
+        if state == AgentState::Idle && order > self.went_on {
+            let after = self.went_on;
+            self.interrupted = Some(Interrupted { order, after });
+        }
+        self.went_on = self.went_on.max(order);
     }
 
     fn hear_of_helper(&mut self, id: String, state: AgentState, moment: Moment) {
@@ -560,6 +589,8 @@ pub enum WaitsSince {
     Waits,
     /// They did something after it that they cannot do while they wait.
     WentOn,
+    /// I interrupted them, and they did nothing between that and what they asked.
+    Interrupted,
     /// Their agent runs no more.
     Gone,
     NotKnown,
@@ -711,6 +742,53 @@ mod tests {
         assert_eq!(since(&ended, Some("a7"), 3), WaitsSince::WentOn);
         let gone = [&twice[..], &[(7, AgentEvent::Ended)]].concat();
         assert_eq!(since(&gone, None, 6), WaitsSince::Gone);
+    }
+
+    #[test]
+    fn what_the_agent_asked_stood_still_when_an_interrupt_is_the_first_thing_after_it() {
+        use AgentState::{Idle, Working};
+        let run = AgentRun::new("one");
+        let before = [(1, AgentEvent::Started), (2, own(Working))];
+        let asks = (3, own(QUESTION));
+        for (then, expected) in [
+            (
+                vec![asks.clone(), (4, alone(Idle))],
+                WaitsSince::Interrupted,
+            ),
+            // The hook that says that it asks is slow.
+            (
+                vec![(4, alone(Idle)), asks.clone()],
+                WaitsSince::Interrupted,
+            ),
+            (
+                vec![asks.clone(), (4, alone(Idle)), (5, own(Working))],
+                WaitsSince::Interrupted,
+            ),
+            // I answered in its terminal, and interrupted what it did then.
+            (
+                vec![asks.clone(), (4, own(Working)), (5, alone(Idle))],
+                WaitsSince::WentOn,
+            ),
+            (
+                vec![asks.clone(), (5, alone(Idle)), (4, own(Working))],
+                WaitsSince::WentOn,
+            ),
+            // What it did before the interrupt is not known.
+            (
+                vec![asks.clone(), (5, own(Working)), (4, alone(Idle))],
+                WaitsSince::WentOn,
+            ),
+            // A helper next to it was interrupted.
+            (vec![asks.clone(), (4, of_helper(Idle))], WaitsSince::Waits),
+        ] {
+            let standing = after(&[&before[..], &then].concat()).unwrap();
+            let since = standing.waits_since(&run, Some(100), None, order_at(3));
+            assert_eq!(since, expected, "{then:?}");
+        }
+        let interrupted_before = [&before[..], &[(3, alone(Idle)), (4, own(QUESTION))]].concat();
+        let standing = after(&interrupted_before).unwrap();
+        let since = standing.waits_since(&run, Some(100), None, order_at(4));
+        assert_eq!(since, WaitsSince::Waits);
     }
 
     #[test]

@@ -656,3 +656,28 @@ async fn the_log_is_read_in_parts_the_last_first_and_by_me_alone() {
     let refused = served.session(API).read_log(ReadLog::default()).await;
     assert_eq!(refused.unwrap(), Err(ReadLogError::NotYours));
 }
+
+#[tokio::test]
+async fn what_a_dialog_ended_with_is_heard_once_it_is_kept() {
+    let store = MemoryQuestionStore::new();
+    let served = Served::over(store.clone()).await;
+    let agent = served.asked().await;
+    store.fails("the disk is full");
+    let ended = DialogEnded {
+        id: id(),
+        speaker: speaker(20),
+        ended: EndedWith::Answer {
+            reads: vec![number(2)],
+        },
+    };
+    let mut heard = tokio::spawn(async move { agent.dialog_ended(ended).await });
+    let list = served.list_once(|it| it.over(&id()).is_some()).await;
+    assert_eq!(list.questions, []);
+    let soon = tokio::time::timeout(Duration::from_millis(50), &mut heard);
+    assert!(soon.await.is_err(), "it is on disk alone");
+
+    store.works_again();
+    heard.await.unwrap().unwrap().unwrap();
+    let kept = store.load(10).await.unwrap().questions;
+    assert!(matches!(kept[..], [KeptQuestion::Over(_)]), "{kept:?}");
+}

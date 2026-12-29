@@ -143,6 +143,9 @@ async fn answered(
             How::NotKnown => bail!(CmdError::failed(format!(
                 "{sent}\nIts agent went on, and whether it took that is not known.{not_kept}"
             ))),
+            How::AskerGone => bail!(CmdError::failed(format!(
+                "{sent}\nIts agent runs no more, and whether it took that is not known.{not_kept}"
+            ))),
             how => bail!(CmdError::failed(format!(
                 "Your answer came too late: {}.",
                 ended(&how)
@@ -159,8 +162,18 @@ async fn answered(
     }
 }
 
+/// How many characters of an ID have to be typed, without its `q-`. A slip of the finger answers no question.
+const TYPED_AT_LEAST: usize = 4;
+
 /// The open question that somebody means who typed this beginning of its ID.
 fn meant<'a>(list: &'a OpenQuestions, typed: &str) -> Result<&'a OpenQuestion, CmdError> {
+    let characters = typed.strip_prefix("q-").unwrap_or(typed);
+    if characters.chars().count() < TYPED_AT_LEAST {
+        bail!(CmdError::failed(format!(
+            "Nothing was sent: `{typed}` is too short for the ID of a question. Type at least {TYPED_AT_LEAST} of its \
+             characters after the `q-`. `komrade questions` has what is open."
+        )));
+    }
     let open = list.questions.iter();
     let open: Vec<_> = open
         .filter(|it| it.question.id.begins_with(typed))
@@ -224,7 +237,8 @@ struct Left {
 
 /// How the question `id` ended, when it does `until` then, and whether what is decided is kept.
 ///
-/// That its agent went on may be heard a moment before what its dialog ended with, so more is waited for after that.
+/// That its agent went on, or is gone, may be heard a moment before what its dialog ended with, so more is waited for after
+/// that.
 async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instant) -> Left {
     let mut heard = Left {
         over: None,
@@ -248,12 +262,21 @@ async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instan
         if heard
             .over
             .as_ref()
-            .is_some_and(|it| it.how != How::NotKnown)
+            .is_some_and(|it| says_with_what(&it.how))
         {
             break;
         }
     }
     heard
+}
+
+/// Whether that is the last thing to be heard of a question. Of one whose agent went on or is gone it may still be said what
+/// its dialog ended with.
+fn says_with_what(how: &How) -> bool {
+    match how {
+        How::Answered | How::InItsTerminal { .. } | How::WentOn | How::Unknown => true,
+        How::NotKnown | How::AskerGone => false,
+    }
 }
 
 /// The answers as they were typed, one for each part.
@@ -841,6 +864,21 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         assert!(printed.contains(expected), "{printed}");
     }
 
+    #[test]
+    fn more_may_be_said_of_a_question_whose_agent_went_on_or_is_gone_and_of_no_other() {
+        for how in [How::NotKnown, How::AskerGone] {
+            assert!(!says_with_what(&how), "{how:?}");
+        }
+        for how in [
+            How::Answered,
+            How::InItsTerminal { given: None },
+            How::WentOn,
+            How::Unknown,
+        ] {
+            assert!(says_with_what(&how), "{how:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_question_is_meant_by_a_beginning_of_its_id_that_no_other_open_one_has() {
         let dir = tempfile::tempdir().unwrap();
@@ -848,11 +886,14 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let _daemon = daemon_at(&socket).await;
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let mut list = daemon.questions().list().await.unwrap();
-        for typed in [SHORT, "4k2m9x7a", "q-4k", id().as_str()] {
+        for typed in [SHORT, "4k2m9x7a", "q-4k2m", id().as_str()] {
             assert_eq!(meant(&list, typed).unwrap().question.id, id(), "{typed}");
         }
         let refused = |list: &OpenQuestions, typed| meant(list, typed).unwrap_err().to_string();
-        assert!(refused(&list, "q-zz").contains("there is no question `q-zz`"));
+        assert!(refused(&list, "q-zzzz").contains("there is no question `q-zzzz`"));
+        for typed in ["", "q-", "4k2", "q-4k2"] {
+            assert!(refused(&list, typed).contains("too short"), "{typed}");
+        }
 
         let mut alike = list.questions[0].clone();
         alike.question.id = "q-4k2m9x7azzzzzzzzzzzzzzzzzzzzzzzz".parse().unwrap();

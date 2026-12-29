@@ -316,7 +316,9 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
                 "The daemon does not start without the questions that it keeps, in the table `questions` of `{}`",
                 kept_in.display()
             ))
-        })?;
+        })?
+        .with_left_dialogs(AgentFiles::new(dirs.agent_files()))
+        .await;
     let journal = control.journal().cloned();
     let questions = control.questions().cloned();
     // Joined once this daemon is the one listening, so a second daemon

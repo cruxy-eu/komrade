@@ -53,6 +53,8 @@ pub enum StillAsks {
     Asks,
     /// The same speaker did something after it asked that it cannot do while it waits for me.
     WentOn,
+    /// I interrupted the same speaker, which did nothing between that and what it asked.
+    Interrupted,
     /// The agent runs no more, or its session ended.
     Gone,
     /// It closes nothing.

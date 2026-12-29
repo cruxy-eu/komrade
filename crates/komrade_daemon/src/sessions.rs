@@ -1805,6 +1805,26 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn who_asked_was_interrupted_when_their_agent_says_that_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        works(&sessions, SESSION).await;
+        let status = api::AgentState::Idle;
+        let who = api::Speaker::AgentAlone;
+        let interrupted = told(SESSION, 4, api::AgentEvent::Became { status, who });
+        sessions.report_agent(interrupted).await.unwrap();
+
+        let asked = AskedAt {
+            session: SESSION.into(),
+            run: SESSION.to_owned(),
+            process: None,
+            helper: None,
+            order: 3,
+        };
+        assert_eq!(sessions.waits_since(asked).await, WaitsSince::Interrupted);
+    }
+
+    #[tokio::test]
     async fn an_agent_works_while_a_helper_of_it_waits_for_me_and_is_not_known_once_it_exited() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;

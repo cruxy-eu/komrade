@@ -33,6 +33,7 @@ impl Askers for AskersHere {
         match sessions.waits_since(asked).await {
             WaitsSince::Waits => StillAsks::Asks,
             WaitsSince::WentOn => StillAsks::WentOn,
+            WaitsSince::Interrupted => StillAsks::Interrupted,
             WaitsSince::Gone => StillAsks::Gone,
             WaitsSince::NotKnown => StillAsks::NotKnown,
         }

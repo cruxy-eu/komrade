@@ -179,7 +179,8 @@ pub enum How {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         given: Option<Vec<PartGiven>>,
     },
-    /// Its agent says that its dialog ended without an answer, as when the time for it was over.
+    /// Its agent went on without an answer: its dialog ended with none, as when the time for it was over, or I interrupted
+    /// the agent while it stood.
     WentOn,
     /// Its agent went on, and nobody said what its dialog ended with, so I may have answered in its terminal.
     NotKnown,
