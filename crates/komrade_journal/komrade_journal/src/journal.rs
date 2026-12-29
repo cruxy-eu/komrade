@@ -406,16 +406,29 @@ impl Journal {
         (self.next.get().get() - 1).saturating_sub(kept)
     }
 
-    /// Lets the oldest entries go that are more than the tail holds. One that waits for the store stays for longer, up
-    /// to [`TailLimit::MOST`]. Past that it is never kept, unless the save that runs has it, and is not shown if it was not.
+    /// Lets the oldest entries go that are shown and more than the tail holds. One that waits for the store stays for
+    /// longer, and of those [`TailLimit::MOST`] at most. Past that the oldest is never kept, unless the save that runs has
+    /// it, and is not shown if it was not.
+    ///
+    /// What waits takes no place in the tail: a reader who comes while a save runs would find less than was shown, and
+    /// with a short tail nothing, as in a journal that is empty.
     fn let_go(&mut self) {
-        while self.held.len() > self.config.tail.get() {
-            let waits = |it: &Entry| self.store != Store::Absent && Some(it.number) > self.kept;
-            if self.held.front().is_some_and(waits) && self.held.len() <= TailLimit::MOST {
-                return;
+        let through = |held: &VecDeque<Entry>, last: Option<EntryNumber>| {
+            held.partition_point(|it| Some(it.number) <= last)
+        };
+        let first_that_waits = match self.store {
+            Store::Absent => self.held.len(),
+            Store::Free | Store::Saves { .. } | Store::Cuts | Store::Pauses => {
+                through(&self.held, self.kept)
             }
-            self.held.pop_front();
-        }
+        };
+        let waiting = self.held.len() - first_that_waits;
+        let too_many = waiting.saturating_sub(TailLimit::MOST);
+        self.held
+            .drain(first_that_waits..first_that_waits + too_many);
+        let shown = through(&self.held, self.shown);
+        let past_the_tail = shown.saturating_sub(self.config.tail.get());
+        self.held.drain(..past_the_tail.min(first_that_waits));
     }
 
     /// The last entries that are shown, the oldest first.
@@ -741,6 +754,23 @@ mod tests {
         happens(&mut journal);
         assert_eq!(tail(&journal), [7, 8]);
         assert_eq!(told(&mut journal, Input::TimePassed), [Save(vec![6, 7, 8])]);
+    }
+
+    #[test]
+    fn the_tail_is_as_long_as_ever_while_entries_wait_for_the_store() {
+        let mut journal = Journal::new(holding(1), id());
+        told(&mut journal, Input::Started);
+        told(&mut journal, Input::Saved);
+        told(&mut journal, Input::CutDone(Cut::Done));
+
+        happens(&mut journal);
+        happens(&mut journal);
+
+        assert_eq!(tail(&journal), [1]);
+        told(&mut journal, Input::Saved);
+        assert_eq!(tail(&journal), [2]);
+        told(&mut journal, Input::Saved);
+        assert_eq!(tail(&journal), [3]);
     }
 
     #[test]

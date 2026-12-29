@@ -227,7 +227,7 @@ It names the branches, the sessions and the mail of every project, and no agent 
 
 | Setting | Default | What it keeps |
 |---|---|---|
-| `journal.tail` | 2000 | The entries held in memory, for the live stream. |
+| `journal.tail` | 2000 | The entries held in memory, for the live stream. One that waits to be kept is not shown yet, and takes no place of these. |
 | `journal.keep_days` | 90 | For how many days an entry is kept. |
 | `journal.keep_entries` | 100,000 | How many entries are kept, whatever their age. |
 
