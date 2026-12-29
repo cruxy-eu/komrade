@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use komrade_pty::{PtyName, StartedBy};
+use komrade_session::{Question, QuestionAnswer};
 
 use crate::client::{Execute, Operations};
 use crate::{Context, TmuxError};
@@ -133,37 +134,9 @@ impl TmuxSession {
     }
 }
 
-/// What a question asked in a popup came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PopupAnswer {
-    Yes,
-    No,
-    /// No client shows the session, so nobody saw the question.
-    NobodyToAsk,
-    /// The command in the popup gave no answer: the popup never opened, as over a client that shows another one, or it was
-    /// closed.
-    NotAnswered,
-}
-
-impl PopupAnswer {
-    /// What the command in a popup exits with for a yes. tmux exits with 0 when it opened no popup, and neither tmux nor
-    /// a shell exits with this one or [`NO`](Self::NO) by itself.
-    pub const YES: u8 = 87;
-    /// What it exits with for a no.
-    pub const NO: u8 = 88;
-
-    fn from_exit(code: Option<i32>) -> Self {
-        match code.and_then(|code| u8::try_from(code).ok()) {
-            Some(Self::YES) => Self::Yes,
-            Some(Self::NO) => Self::No,
-            _ => Self::NotAnswered,
-        }
-    }
-}
-
 impl<C: Context> TmuxPtyBackend<C> {
     /// How wide the popup of [`ask_in_popup`](Self::ask_in_popup) is.
-    pub const POPUP_WIDTH: u16 = 76;
+    pub const POPUP_WIDTH: u16 = Question::COLUMNS + 2;
 
     /// Every session on the tmux server, by name, with its windows.
     pub fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
@@ -215,19 +188,19 @@ impl<C: Context> TmuxPtyBackend<C> {
     }
 
     /// Run `command` in a popup of `height` lines over the client that was used last of those that show the session called
-    /// `session`, and wait for its answer: it exits with [`PopupAnswer::YES`] or
-    /// [`PopupAnswer::NO`].
+    /// `session`, and wait for its answer: it exits with [`QuestionAnswer::YES`] or
+    /// [`QuestionAnswer::NO`].
     pub fn ask_in_popup(
         &self,
         session: &PtyName,
         title: &str,
         command: &str,
         height: u16,
-    ) -> Result<PopupAnswer, TmuxError> {
+    ) -> Result<QuestionAnswer, TmuxError> {
         // One that draws a stream counts too: whoever is asked may look at the session there.
         let clients = clients::showing(&self.client(), &exact(session))?;
         let Some(client) = clients.iter().max_by_key(|client| client.last_used) else {
-            return Ok(PopupAnswer::NobodyToAsk);
+            return Ok(QuestionAnswer::NobodyToAsk);
         };
         let exit = self
             .client()
@@ -236,7 +209,7 @@ impl<C: Context> TmuxPtyBackend<C> {
             .title(title)
             .size(Self::POPUP_WIDTH, height)
             .execute()?;
-        Ok(PopupAnswer::from_exit(exit))
+        Ok(QuestionAnswer::from_exit(exit))
     }
 
     /// What the active pane of the session called `name` shows.
@@ -258,14 +231,14 @@ mod tests {
             "",
         ];
         let tmux = MockBackend::new().with_responses(responses);
-        let ctx = Arc::new(MockContext::new(tmux.with_popup_exit(PopupAnswer::YES)));
+        let ctx = Arc::new(MockContext::new(tmux.with_popup_exit(QuestionAnswer::YES)));
         let backend = TmuxPtyBackend::new(Arc::clone(&ctx));
 
         let answer = backend
             .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask", 12)
             .unwrap();
 
-        assert_eq!(answer, PopupAnswer::Yes);
+        assert_eq!(answer, QuestionAnswer::Yes);
         let calls = ctx.backend().all_args();
         assert_eq!(
             calls[0],
@@ -275,26 +248,6 @@ mod tests {
             &calls[1][..4],
             ["display-popup", "-E", "-c", "/dev/ttys004"]
         );
-    }
-
-    #[test]
-    fn only_the_exit_codes_of_an_answer_are_one() {
-        let answer = |code| {
-            let clients = "/dev/ttys004\t40\t$1\t20\t0\tattached,UTF-8\n";
-            let tmux = MockBackend::new().with_responses(vec![clients, ""]);
-            let ctx = Arc::new(MockContext::new(tmux.with_popup_exit(code)));
-            TmuxPtyBackend::new(ctx)
-                .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask", 12)
-                .unwrap()
-        };
-
-        assert_eq!(answer(PopupAnswer::YES), PopupAnswer::Yes);
-        assert_eq!(answer(PopupAnswer::NO), PopupAnswer::No);
-        // Another popup is open, tmux fails, a wrong argument, no such program, an interrupt.
-        for other in [0, 1, 2, 127, 130] {
-            assert_eq!(answer(other), PopupAnswer::NotAnswered, "{other}");
-        }
-        assert_eq!(PopupAnswer::from_exit(None), PopupAnswer::NotAnswered);
     }
 
     #[test]
@@ -329,7 +282,7 @@ mod tests {
             .ask_in_popup(&PtyName::new("gmq/fix-foo"), " KOMRADE ", "ask", 12)
             .unwrap();
 
-        assert_eq!(answer, PopupAnswer::NobodyToAsk);
+        assert_eq!(answer, QuestionAnswer::NobodyToAsk);
         assert_eq!(ctx.backend().all_args().len(), 1);
     }
 

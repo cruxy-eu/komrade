@@ -9,11 +9,10 @@ use std::task::{Poll, Waker};
 use komrade_kernel::{SessionId, SessionName};
 
 use crate::contracts::{
-    AnnounceError, AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError,
-    FromTerminal, ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError,
-    ResizeTerminalError, SendClientsError, SessionStore, SessionStoreError, SetSizingError, Show,
-    ShowTerminalError, Sizing, StartTerminal, StartTerminalError, TerminalSize, Terminals,
-    TokenKeyStore, TokenKeyStoreError, TypeBytesError,
+    AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError, FromTerminal,
+    ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError, ResizeTerminalError,
+    SessionStore, SessionStoreError, SetSizingError, Sizing, StartTerminal, StartTerminalError,
+    TerminalSize, Terminals, TokenKeyStore, TokenKeyStoreError, TypeBytesError,
 };
 use crate::place::Place;
 use crate::session::Session;
@@ -139,7 +138,6 @@ impl SessionStore for MemorySessionStore {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalCall {
     Start(StartTerminal),
-    Show(TerminalName, Show),
     Attach {
         name: TerminalName,
         size: TerminalSize,
@@ -162,11 +160,6 @@ pub enum TerminalCall {
         from: TerminalName,
         to: TerminalName,
     },
-    SendClients {
-        from: TerminalName,
-        to: TerminalName,
-    },
-    Announce(TerminalName, Vec<String>),
     End(TerminalName),
 }
 
@@ -382,18 +375,6 @@ impl Terminals for MemoryTerminals {
         Ok(())
     }
 
-    async fn show(&self, name: &TerminalName, how: Show) -> Result<(), ShowTerminalError> {
-        let mut state = self.state();
-        state.calls.push(TerminalCall::Show(name.clone(), how));
-        if !state.live.contains_key(name) {
-            return Err(ShowTerminalError {
-                name: name.clone(),
-                reason: "no terminal has that name".to_owned(),
-            });
-        }
-        Ok(())
-    }
-
     async fn attach(
         &self,
         name: &TerminalName,
@@ -450,25 +431,6 @@ impl Terminals for MemoryTerminals {
         for attached in state.attached_to(from) {
             attached.to = to.clone();
         }
-        Ok(())
-    }
-
-    async fn send_clients(
-        &self,
-        from: &TerminalName,
-        to: &TerminalName,
-    ) -> Result<(), SendClientsError> {
-        self.state().calls.push(TerminalCall::SendClients {
-            from: from.clone(),
-            to: to.clone(),
-        });
-        Ok(())
-    }
-
-    async fn announce(&self, name: &TerminalName, lines: &[String]) -> Result<(), AnnounceError> {
-        self.state()
-            .calls
-            .push(TerminalCall::Announce(name.clone(), lines.to_vec()));
         Ok(())
     }
 

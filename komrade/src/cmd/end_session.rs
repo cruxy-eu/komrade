@@ -3,10 +3,10 @@
 
 use komrade_machine::prelude::*;
 use komrade_pty::PtyName;
+use komrade_session::QuestionAnswer;
 use komrade_sessions_client::{
     Caller, EndSession, EndSessionError, EndSessionWithWorktree, Session, WorkToLose,
 };
-use komrade_tmux::PopupAnswer;
 
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
@@ -68,12 +68,12 @@ pub async fn end_with_worktree(
                     ..Held::default()
                 };
                 match ask_in_popup(over, &what, &held) {
-                    Ok(PopupAnswer::Yes) => {}
-                    Ok(PopupAnswer::No) => return Ok(Outcome::Spared),
-                    Ok(PopupAnswer::NobodyToAsk) => {
+                    Ok(QuestionAnswer::Yes) => {}
+                    Ok(QuestionAnswer::No) => return Ok(Outcome::Spared),
+                    Ok(QuestionAnswer::NobodyToAsk) => {
                         bail!(not_agreed(&holds, "and nobody is looking to answer."))
                     }
-                    Ok(PopupAnswer::NotAnswered) => {
+                    Ok(QuestionAnswer::NotAnswered) => {
                         bail!(not_agreed(&holds, &format!("and {NOT_ANSWERED}.")))
                     }
                     Err(error) => bail!(not_agreed(

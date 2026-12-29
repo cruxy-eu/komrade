@@ -163,7 +163,7 @@ impl Picking {
     /// Shows the tmux session `name`, which is no session of komrade's, where I am.
     async fn open_terminal(&self, name: String) -> Result<(), CmdError> {
         if !in_tmux() {
-            return attach(&name);
+            return attach(&name).await;
         }
         let name = TerminalName::new(name)
             .or_raise(|| CmdError::failed("tmux has no session of that name"))?;
@@ -203,7 +203,7 @@ impl Picking {
             .await
             .map_err(|error| self.daemon.unsent(&error))?;
         match started {
-            Ok(started) => attach(&started.session.terminal),
+            Ok(started) => attach(&started.session.terminal).await,
             Err(refused) => bail!(CmdError::failed(refused.to_string())),
         }
     }
@@ -220,7 +220,7 @@ impl Picking {
             .await
             .map_err(|error| self.daemon.unsent(&error))?;
         match started {
-            Ok(shell) => attach(&shell.terminal),
+            Ok(shell) => attach(&shell.terminal).await,
             Err(refused) => bail!(CmdError::failed(refused.to_string())),
         }
     }

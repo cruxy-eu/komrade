@@ -13,13 +13,14 @@ use komrade_kernel::{SessionAddress, SessionId, SessionName, WorkspaceAddress};
 
 use crate::agent::{AgentStatusChange, Conversation};
 use crate::contracts::{
-    EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, Show,
-    ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow,
+    EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, StartTerminal,
+    StartTerminalError, StartedBy, TerminalWindow,
 };
 use crate::lobby::{Bulletin, Lobby};
 use crate::matcher::SessionMatch;
 use crate::owner::Owner;
 use crate::place::Place;
+use crate::seat::{SeatError, Show};
 use crate::session::Session;
 use crate::terminal::TerminalName;
 
@@ -125,7 +126,7 @@ pub enum Input {
     /// How showing a terminal went.
     Shown {
         ticket: Ticket,
-        result: Result<(), ShowTerminalError>,
+        result: Result<(), SeatError>,
     },
     /// How renaming a terminal went.
     Renamed {
@@ -792,7 +793,7 @@ impl Sessions {
                 self.carried(ticket, Done::Started, result.map_err(|e| e.reason))
             }
             Input::Shown { ticket, result } => {
-                self.carried(ticket, Done::Shown, result.map_err(|e| e.reason))
+                self.carried(ticket, Done::Shown, result.map_err(|e| e.to_string()))
             }
             Input::Renamed { ticket, result } => {
                 self.carried(ticket, Done::Renamed, result.map_err(|e| e.reason))

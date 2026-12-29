@@ -10,11 +10,13 @@ use std::time::{Duration, Instant};
 
 use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
-    AttachError, Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed,
-    TypeError,
+    Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed, TypeError,
 };
+use komrade_session::{QuestionAnswer, Seat as _, SeatError, Show, Sits, TerminalName};
 use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
-use komrade_tmux::{Context, PopupAnswer, TmuxConfig, TmuxPty, TmuxPtyBackend, TmuxStream};
+use komrade_tmux::{
+    Context, TmuxConfig, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
+};
 use tempfile::TempDir;
 
 const SIZE: PtySize = PtySize {
@@ -99,6 +101,15 @@ impl Server {
 
     fn sessions(&self) -> TmuxPtyBackend<Tmux> {
         TmuxPtyBackend::new(Arc::clone(&self.tmux))
+    }
+
+    /// The seat of the user, for whoever sits at none.
+    fn seat(&self) -> TmuxSeat<Tmux> {
+        let environment = TmuxEnvironment {
+            sits: Sits::Outside,
+            pane: None,
+        };
+        TmuxSeat::new(self.sessions(), environment)
     }
 
     fn session(&self, name: &str) -> TmuxPty<Tmux> {
@@ -299,8 +310,8 @@ fn a_stream_that_gives_way_leaves_a_session_as_it_is_next_to_a_client_of_another
     assert_eq!(after, before);
 }
 
-#[test]
-fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
+#[tokio::test]
+async fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
     let server = Server::with(&["fix", "notes", "main"]);
     let window = server.window("notes");
     let stream = server.stream("fix");
@@ -310,7 +321,8 @@ fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
     drawn.until("used last");
     let streams = server.clients_of("fix");
 
-    server.session("main").switch_to().unwrap();
+    let main = TerminalName::new("main");
+    server.seat().show(&main, Show::LastUsed).await.unwrap();
 
     assert_eq!(server.clients_of("main"), [window.0.id()]);
     assert_eq!(server.clients_of("fix"), streams);
@@ -319,22 +331,22 @@ fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
     until("the window is closed", || {
         server.clients_of("main").is_empty()
     });
-    let error = server.session("main").switch_to().unwrap_err();
-    assert!(matches!(*error, AttachError::NoClient), "{error}");
+    let shown = server.seat().show(&main, Show::LastUsed).await;
+    assert_eq!(shown, Err(SeatError::NobodyThere));
     assert_eq!(server.sessions().current_client().unwrap(), None);
 }
 
-#[test]
-fn a_stream_ends_with_its_session_whose_windows_go_to_the_lobby() {
+#[tokio::test]
+async fn a_stream_ends_with_its_session_whose_windows_go_to_the_lobby() {
     let server = Server::with(&["fix", "lobby"]);
     let window = server.window("fix");
     let stream = server.stream("fix");
     let drawn = Drawn::by(&stream);
     drawn.until("fix");
 
-    let session = server.session("fix");
-    session.send_clients_to(&PtyName::new("lobby")).unwrap();
-    session.kill().unwrap();
+    let (fix, lobby) = (TerminalName::new("fix"), TerminalName::new("lobby"));
+    server.seat().move_all(&fix, &lobby).await.unwrap();
+    server.session("fix").kill().unwrap();
 
     assert_eq!(drawn.end(), StreamEnd::SessionEnded);
     assert_eq!(server.clients_of("lobby"), [window.0.id()]);
@@ -645,9 +657,9 @@ fn a_question_over_a_client_that_shows_another_popup_has_no_answer() {
     let waits = format!(
         "touch '{}'; read answer; exit {}",
         open.display(),
-        PopupAnswer::NO
+        QuestionAnswer::NO
     );
-    let says_yes = format!("touch '{}'; exit {}", asked.display(), PopupAnswer::YES);
+    let says_yes = format!("touch '{}'; exit {}", asked.display(), QuestionAnswer::YES);
 
     std::thread::scope(|scope| {
         let first = scope.spawn(|| ask(&waits));
@@ -657,10 +669,10 @@ fn a_question_over_a_client_that_shows_another_popup_has_no_answer() {
         let was_asked = asked.exists();
         stream.write(b"\r").unwrap();
 
-        assert_eq!(first.join().unwrap().unwrap(), PopupAnswer::No);
-        assert_eq!(second.unwrap(), PopupAnswer::NotAnswered);
+        assert_eq!(first.join().unwrap().unwrap(), QuestionAnswer::No);
+        assert_eq!(second.unwrap(), QuestionAnswer::NotAnswered);
         assert!(!was_asked);
     });
 
-    assert_eq!(ask(&says_yes).unwrap(), PopupAnswer::Yes);
+    assert_eq!(ask(&says_yes).unwrap(), QuestionAnswer::Yes);
 }

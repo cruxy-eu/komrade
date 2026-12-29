@@ -16,11 +16,11 @@ use komrade_machine::{
     RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
-    AgentIs, AgentRun, AttachEnd, AttachTerminalError, AttachedTerminal as _, ClientName,
+    AgentIs, AgentRun, AttachEnd, AttachTerminalError, AttachedTerminal as _,
     EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
-    ReadTerminalError, RenameSessionError as RenameRefusal, Session, Sessions, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, Sessions, Sizing,
+    StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -147,7 +147,7 @@ fn starts_here(what: &str) -> String {
 /// one alone. It comes before the terminal is shown, because my keys do not reach that until the line is typed. Nobody
 /// waits for the shell.
 fn go_on<C: Context + Send + Sync + 'static>(
-    client: &Client<C>,
+    client: &Arc<Client<C>>,
     agents: &AgentsSeen,
     komrade: Option<&str>,
     session: &Session,
@@ -168,6 +168,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
         };
     let agent = format!("agent {} --resume", last.cli.name());
     let line = format!("{komrade} {agent}");
+    let (client, id) = (Arc::clone(client), session.id.clone());
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
@@ -178,7 +179,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
             "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
             format!("`komrade {agent}` does it."),
         ];
-        if let Err(error) = terminal.announce(&said) {
+        if let Err(error) = runtime.block_on(client.announce_in(&id, &said)) {
             tracing::warn!(%error, "and nothing says so in its terminal");
         }
     });
@@ -876,11 +877,9 @@ where
     }
 
     async fn open(&self, open: api::OpenTerminal) -> Result<Opened, api::OpenTerminalError> {
-        let show_in = open
-            .client
-            .map_or(ShowIn::LastUsed, |client| ShowIn::Client {
-                client: ClientName::new(client.as_str()),
-            });
+        let show_in = open.client.map_or(ShowIn::LastUsed, |client| ShowIn::Seat {
+            seat: SeatName::new(client.as_str()),
+        });
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
@@ -1434,6 +1433,7 @@ pub(crate) mod tests {
     };
     use komrade_pty::PtyName;
     use komrade_pty::{MockPtyBackend, MockPtyCall};
+    use komrade_session::{Lobby, MemorySeat, SeatCall, Show, TerminalName};
     use komrade_session_files::SessionFiles;
     use komrade_workspaces::MemoryCheckouts;
 
@@ -1449,6 +1449,7 @@ pub(crate) mod tests {
         pub(crate) config: Config,
         pub(crate) registry: SessionFiles,
         pub(crate) pty: MockPtyBackend,
+        pub(crate) seat: MemorySeat,
         /// The repository that worktrees are made in.
         pub(crate) git: Option<GitoxideBackend>,
         /// Who is told what happened to a session.
@@ -1468,6 +1469,7 @@ pub(crate) mod tests {
         type Git = GitoxideBackend;
         type Sessions = SessionFiles;
         type Pty = MockPtyBackend;
+        type Seat = MemorySeat;
 
         fn config(&self) -> &Config {
             &self.config
@@ -1483,6 +1485,10 @@ pub(crate) mod tests {
 
         fn pty(&self) -> Option<&MockPtyBackend> {
             Some(&self.pty)
+        }
+
+        fn seat(&self) -> &MemorySeat {
+            &self.seat
         }
 
         fn tell(&self, event: komrade_session::SessionsEvent) {
@@ -1509,6 +1515,15 @@ pub(crate) mod tests {
 
     /// The session [`SESSION`] in its worktree in `dir`, whose tmux session is [`TMUX`], alive when `pty` says so.
     async fn machine(dir: &tempfile::TempDir, pty: MockPtyBackend) -> Machine {
+        machine_with(dir, pty, MemorySeat::outside()).await
+    }
+
+    /// The same, with whoever looks at its terminals at `seat`.
+    async fn machine_with(
+        dir: &tempfile::TempDir,
+        pty: MockPtyBackend,
+        seat: MemorySeat,
+    ) -> Machine {
         let worktree = dir.path().join("one");
         std::fs::create_dir(&worktree).unwrap();
         let registry = SessionFiles::open(dir.path().join("sessions")).unwrap();
@@ -1525,6 +1540,7 @@ pub(crate) mod tests {
             config: Config::default(),
             registry,
             pty,
+            seat,
             git: None,
             told: None,
         };
@@ -1542,9 +1558,25 @@ pub(crate) mod tests {
         }
     }
 
-    /// The tmux sessions that a terminal was switched to.
-    fn switched(sessions: &Machine) -> Vec<PtyName> {
-        sessions.client.pty().unwrap().switches()
+    /// The terminals that were shown, each with where.
+    fn shown(sessions: &Machine) -> Vec<(TerminalName, Show)> {
+        sessions.client.context().seat().shown()
+    }
+
+    /// The terminal `name`, shown at the seat that I used last.
+    fn at_last_used(name: &str) -> (TerminalName, Show) {
+        (TerminalName::new(name), Show::LastUsed)
+    }
+
+    /// The terminal `name`, shown at the seat [`CLIENT`].
+    fn at_client(name: &str) -> (TerminalName, Show) {
+        let seat = SeatName::new(CLIENT);
+        (TerminalName::new(name), Show::At { seat })
+    }
+
+    /// The terminals that everybody was taken from, each with where to.
+    fn moved(sessions: &Machine) -> Vec<(TerminalName, TerminalName)> {
+        sessions.client.context().seat().moved()
     }
 
     #[tokio::test]
@@ -1746,8 +1778,10 @@ pub(crate) mod tests {
         sessions.client.pty().unwrap().fail_to_type("busy");
         assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Started));
         soon(async || {
-            let calls = sessions.client.pty().unwrap().calls();
-            let announced = |call: &MockPtyCall| matches!(call, MockPtyCall::Announce { .. });
+            let calls = sessions.client.context().seat().calls();
+            let name = TerminalName::new(TMUX);
+            let announced =
+                |call: &SeatCall| matches!(call, SeatCall::Announce(at, _) if *at == name);
             calls.iter().any(announced)
         })
         .await;
@@ -1756,6 +1790,10 @@ pub(crate) mod tests {
     /// The agent of the session, whose terminal is down, was in a conversation.
     async fn with_a_conversation(dir: &tempfile::TempDir) -> Machine {
         let sessions = machine(dir, MockPtyBackend::new()).await;
+        in_a_conversation(sessions).await
+    }
+
+    async fn in_a_conversation(sessions: Machine) -> Machine {
         let sessions = sessions.starting_agents_with("'/bin/komrade'");
         let report = |order, conversation: Option<&str>, event| api::ReportAgent {
             session: SessionId::from(SESSION),
@@ -1830,7 +1868,19 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_agent_goes_on_also_when_its_terminal_could_not_be_shown() {
         let dir = tempfile::tempdir().unwrap();
-        let sessions = with_a_conversation(&dir).await;
+        let pty = MockPtyBackend::new();
+        let kept_out_when_shown = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seat = MemorySeat::outside().telling({
+            let (pty, kept_out) = (pty.clone(), Arc::clone(&kept_out_when_shown));
+            move |_| {
+                let calls = pty.calls();
+                let is_so = calls
+                    .iter()
+                    .any(|call| matches!(call, MockPtyCall::KeepKeysOut { .. }));
+                kept_out.lock().unwrap().push(is_so);
+            }
+        });
+        let sessions = in_a_conversation(machine_with(&dir, pty, seat).await).await;
         let in_no_client = api::OpenTerminal {
             client: Some(api::ClientName::new("/dev/ttys9").unwrap()),
             ..by_id(SESSION)
@@ -1840,14 +1890,7 @@ pub(crate) mod tests {
 
         soon(async || !typed(&sessions).is_empty()).await;
         assert_eq!(typed(&sessions), ["'/bin/komrade' agent claude --resume"]);
-        let calls = sessions.client.pty().unwrap().calls();
-        let kept_out = calls
-            .iter()
-            .position(|call| matches!(call, MockPtyCall::KeepKeysOut { .. }));
-        let shown = calls
-            .iter()
-            .position(|call| matches!(call, MockPtyCall::SwitchClient { .. }));
-        assert!(kept_out.unwrap() < shown.unwrap(), "{calls:?}");
+        assert_eq!(*kept_out_when_shown.lock().unwrap(), [true]);
     }
 
     #[tokio::test]
@@ -2236,7 +2279,7 @@ pub(crate) mod tests {
         let opened = sessions.open(by_id(SESSION)).await;
 
         assert_eq!(opened, Ok(Opened::Shown));
-        assert_eq!(switched(&sessions), [PtyName::from(TMUX)]);
+        assert_eq!(shown(&sessions), [at_last_used(TMUX)]);
     }
 
     #[tokio::test]
@@ -2251,7 +2294,7 @@ pub(crate) mod tests {
             sessions.client.pty().unwrap().spawns(),
             [PtyName::from(TMUX)]
         );
-        assert_eq!(switched(&sessions), [PtyName::from(TMUX)]);
+        assert_eq!(shown(&sessions), [at_last_used(TMUX)]);
     }
 
     #[tokio::test]
@@ -2267,7 +2310,7 @@ pub(crate) mod tests {
             not_started,
             Err(api::OpenTerminalError::NotStarted { .. })
         ));
-        assert!(switched(&sessions).is_empty());
+        assert!(shown(&sessions).is_empty());
     }
 
     #[tokio::test]
@@ -2514,6 +2557,7 @@ pub(crate) mod tests {
             config: Config::default(),
             registry: SessionFiles::open(dir.path().join("sessions")).unwrap(),
             pty: MockPtyBackend::new(),
+            seat: MemorySeat::outside(),
             git: None,
             told: None,
         });
@@ -2662,22 +2706,21 @@ pub(crate) mod tests {
         assert_eq!(unknown, Err(api::StartTerminalError::UnknownSession));
         let pty = sessions.client.pty().unwrap();
         assert_eq!(pty.spawns(), [PtyName::from(TMUX)]);
-        assert!(pty.switches().is_empty() && pty.switched_clients().is_empty());
+        assert!(shown(&sessions).is_empty());
     }
 
     #[tokio::test]
     async fn a_session_and_a_tmux_session_of_my_own_are_shown_in_the_client_that_is_named() {
         let dir = tempfile::tempdir().unwrap();
-        let pty = MockPtyBackend::new()
-            .with_alive("notes")
-            .with_client(CLIENT);
-        let sessions = machine(&dir, pty).await;
+        let pty = MockPtyBackend::new().with_alive("notes");
+        let seat = MemorySeat::outside().with_seat(CLIENT);
+        let sessions = machine_with(&dir, pty, seat).await;
         let of_session = || api::TerminalOf::Session {
             id: SessionId::from(SESSION),
         };
 
         let started = sessions.open(open_in(of_session(), CLIENT)).await;
-        let shown = sessions.open(open_in(by_name("notes"), CLIENT)).await;
+        let of_my_own = sessions.open(open_in(by_name("notes"), CLIENT)).await;
         let no_client = sessions
             .open(open_in(by_name("notes"), "/dev/ttys009"))
             .await;
@@ -2685,7 +2728,7 @@ pub(crate) mod tests {
         let not_there = sessions.open(open_in(by_name("gone"), CLIENT)).await;
 
         assert_eq!(started, Ok(Opened::Started));
-        assert_eq!(shown, Ok(Opened::Shown));
+        assert_eq!(of_my_own, Ok(Opened::Shown));
         assert!(matches!(
             no_client,
             Err(api::OpenTerminalError::NotShown { .. })
@@ -2695,11 +2738,7 @@ pub(crate) mod tests {
             Err(api::OpenTerminalError::NotShown { .. })
         ));
         assert_eq!(not_there, Err(api::OpenTerminalError::UnknownTerminal));
-        let switched = sessions.client.pty().unwrap().switched_clients();
-        assert_eq!(
-            switched[..2],
-            [TMUX, "notes"].map(|name| (PtyName::from(name), CLIENT.to_owned()))
-        );
+        assert_eq!(shown(&sessions)[..2], [TMUX, "notes"].map(at_client));
     }
 
     #[tokio::test]
@@ -2743,8 +2782,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_shell_in_a_directory_is_started_once_shown_where_i_say_and_is_no_session() {
         let dir = tempfile::tempdir().unwrap();
-        let pty = MockPtyBackend::new().with_client(CLIENT);
-        let sessions = machine(&dir, pty).await;
+        let seat = MemorySeat::outside().with_seat(CLIENT);
+        let sessions = machine_with(&dir, MockPtyBackend::new(), seat).await;
         let directory = dir.path().canonicalize().unwrap().join("one");
         let shell = |client: Option<&str>| api::OpenTerminal {
             of: api::TerminalOf::Shell {
@@ -2773,11 +2812,7 @@ pub(crate) mod tests {
         ));
         let pty = sessions.client.pty().unwrap();
         assert_eq!(pty.spawns(), [PtyName::from("one")]);
-        assert_eq!(
-            pty.switched_clients(),
-            [(PtyName::from("one"), CLIENT.to_owned())]
-        );
-        assert_eq!(switched(&sessions), [PtyName::from("one")]);
+        assert_eq!(shown(&sessions), [at_client("one"), at_last_used("one")]);
         let seen = sessions.list().await.unwrap();
         assert_eq!(seen.sessions.len(), 1);
         assert!(matches!(
@@ -2799,19 +2834,14 @@ pub(crate) mod tests {
             .await;
 
         assert_eq!(opened, Ok(Opened::Shown));
-        assert_eq!(switched(&sessions), [PtyName::from("notes")]);
+        assert_eq!(shown(&sessions), [at_last_used("notes")]);
     }
 
     #[tokio::test]
     async fn the_clients_of_a_session_go_to_the_lobby_when_it_is_ended_from_inside_and_not_otherwise()
      {
-        for (inside, sent) in [
-            (
-                TMUX,
-                vec![(PtyName::from(TMUX), PtyName::from("komrade-lobby"))],
-            ),
-            ("elsewhere", vec![]),
-        ] {
+        let to_the_lobby = (TerminalName::new(TMUX), Lobby::name());
+        for (inside, sent) in [(TMUX, vec![to_the_lobby]), ("elsewhere", vec![])] {
             let dir = tempfile::tempdir().unwrap();
             let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
 
@@ -2821,7 +2851,7 @@ pub(crate) mod tests {
                 .unwrap();
 
             assert_eq!(ended.terminal, TMUX);
-            assert_eq!(sessions.client.pty().unwrap().sent_clients(), sent);
+            assert_eq!(moved(&sessions), sent);
             assert!(sessions.list().await.unwrap().sessions.is_empty());
             assert!(dir.path().join("one").is_dir());
         }
@@ -2845,10 +2875,7 @@ pub(crate) mod tests {
             .await;
 
         assert_eq!(ended, Ok(()));
-        assert_eq!(
-            sessions.client.pty().unwrap().sent_clients(),
-            [(PtyName::from(TMUX), PtyName::from("komrade-lobby"))]
-        );
+        assert_eq!(moved(&sessions), [(TerminalName::new(TMUX), Lobby::name())]);
         assert!(sessions.list().await.unwrap().sessions.is_empty());
     }
 

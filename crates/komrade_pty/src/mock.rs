@@ -1,8 +1,8 @@
 use crate::{
-    AliveError, AlivePty, AliveWindow, AnnounceError, AttachError, ConnectError, KillError, Pty,
-    PtyBackend, PtyName, PtySize, PtyStream, PtyWindow, RenameError, ResizeStreamError,
-    ScreenError, SetSizingError, Sizing, SpawnError, StartedBy, StreamEnd, StreamError, Streamed,
-    TypeError, WindowError, WindowState, WriteStreamError,
+    AliveError, AlivePty, AliveWindow, ConnectError, KillError, Pty, PtyBackend, PtyName, PtySize,
+    PtyStream, PtyWindow, RenameError, ResizeStreamError, ScreenError, SetSizingError, Sizing,
+    SpawnError, StartedBy, StreamEnd, StreamError, Streamed, TypeError, WindowError, WindowState,
+    WriteStreamError,
 };
 use exn::{Result, bail};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -24,9 +24,6 @@ pub enum MockPtyCall {
     Connect {
         name: PtyName,
     },
-    Attach {
-        name: PtyName,
-    },
     Stream {
         name: PtyName,
         size: PtySize,
@@ -45,20 +42,9 @@ pub enum MockPtyCall {
         name: PtyName,
         sizing: Sizing,
     },
-    SwitchTo {
-        name: PtyName,
-    },
-    SwitchClient {
-        name: PtyName,
-        client: String,
-    },
     TypeLine {
         name: PtyName,
         line: String,
-    },
-    SendClientsTo {
-        name: PtyName,
-        to: PtyName,
     },
     KeepKeysOut {
         name: PtyName,
@@ -66,10 +52,6 @@ pub enum MockPtyCall {
     },
     LetKeysIn {
         name: PtyName,
-    },
-    Announce {
-        name: PtyName,
-        lines: Vec<String>,
     },
     Rename {
         name: PtyName,
@@ -115,8 +97,6 @@ struct Inner {
     not_typed: Option<String>,
     /// How often a shell is still starting when something is to be typed in it.
     not_ready: usize,
-    /// The terminal clients that a session can be shown in by name.
-    clients: HashSet<String>,
     /// The streams that were opened, by the number of each.
     streams: Vec<StreamState>,
 }
@@ -147,8 +127,8 @@ impl Inner {
 /// Mock PTY backend for testing.
 ///
 /// Handles share the backend's call log and liveness, so calls made through a
-/// handle (attach, switch, kill) are visible on the backend.
-#[derive(Debug, Default)]
+/// handle (stream, type, kill) are visible on the backend. So are those of a clone.
+#[derive(Debug, Clone, Default)]
 pub struct MockPtyBackend {
     inner: Arc<Mutex<Inner>>,
     /// Told each time something changes for a stream.
@@ -182,16 +162,6 @@ impl MockPtyBackend {
         let mut inner = self.inner.lock().unwrap();
         inner.screens.insert(name.into(), screen.to_string());
         drop(inner);
-        self
-    }
-
-    /// Have a terminal client called `client`, which a session can be shown in.
-    pub fn with_client(self, client: &str) -> Self {
-        self.inner
-            .lock()
-            .unwrap()
-            .clients
-            .insert(client.to_string());
         self
     }
 
@@ -245,50 +215,6 @@ impl MockPtyBackend {
             .into_iter()
             .filter_map(|c| match c {
                 MockPtyCall::Connect { name } => Some(name),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Get names from all `SwitchTo` calls.
-    pub fn switches(&self) -> Vec<PtyName> {
-        self.calls()
-            .into_iter()
-            .filter_map(|c| match c {
-                MockPtyCall::SwitchTo { name } => Some(name),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The sessions that a client was switched to by name, each with that client.
-    pub fn switched_clients(&self) -> Vec<(PtyName, String)> {
-        self.calls()
-            .into_iter()
-            .filter_map(|c| match c {
-                MockPtyCall::SwitchClient { name, client } => Some((name, client)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The sessions whose clients were sent elsewhere, each with where to.
-    pub fn sent_clients(&self) -> Vec<(PtyName, PtyName)> {
-        self.calls()
-            .into_iter()
-            .filter_map(|c| match c {
-                MockPtyCall::SendClientsTo { name, to } => Some((name, to)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Get names from all `Attach` calls.
-    pub fn attaches(&self) -> Vec<PtyName> {
-        self.calls()
-            .into_iter()
-            .filter_map(|c| match c {
-                MockPtyCall::Attach { name } => Some(name),
                 _ => None,
             })
             .collect()
@@ -564,13 +490,6 @@ impl Drop for MockPtyStream {
 impl Pty for MockPty {
     type Stream = MockPtyStream;
 
-    fn attach(&self) -> Result<(), AttachError> {
-        self.record(MockPtyCall::Attach {
-            name: self.name.clone(),
-        });
-        Ok(())
-    }
-
     fn stream(&self, size: PtySize, sizing: Sizing) -> Result<MockPtyStream, StreamError> {
         let mut inner = self.inner.lock().unwrap();
         inner.calls.push(MockPtyCall::Stream {
@@ -593,24 +512,6 @@ impl Pty for MockPty {
             inner: Arc::clone(&self.inner),
             streamed: Arc::clone(&self.streamed),
         })
-    }
-
-    fn switch_to(&self) -> Result<(), AttachError> {
-        self.record(MockPtyCall::SwitchTo {
-            name: self.name.clone(),
-        });
-        Ok(())
-    }
-
-    fn switch_client(&self, client: &str) -> Result<(), AttachError> {
-        self.record(MockPtyCall::SwitchClient {
-            name: self.name.clone(),
-            client: client.to_string(),
-        });
-        if !self.inner.lock().unwrap().clients.contains(client) {
-            bail!(AttachError::Failed);
-        }
-        Ok(())
     }
 
     fn screen(&self) -> Result<String, ScreenError> {
@@ -636,14 +537,6 @@ impl Pty for MockPty {
         Ok(())
     }
 
-    fn send_clients_to(&self, to: &PtyName) -> Result<(), AttachError> {
-        self.record(MockPtyCall::SendClientsTo {
-            name: self.name.clone(),
-            to: to.clone(),
-        });
-        Ok(())
-    }
-
     fn keep_keys_out(&self, why: &str) -> Result<(), TypeError> {
         self.record(MockPtyCall::KeepKeysOut {
             name: self.name.clone(),
@@ -655,14 +548,6 @@ impl Pty for MockPty {
     fn let_keys_in(&self) -> Result<(), TypeError> {
         self.record(MockPtyCall::LetKeysIn {
             name: self.name.clone(),
-        });
-        Ok(())
-    }
-
-    fn announce(&self, lines: &[String]) -> Result<(), AnnounceError> {
-        self.record(MockPtyCall::Announce {
-            name: self.name.clone(),
-            lines: lines.to_vec(),
         });
         Ok(())
     }
@@ -834,17 +719,6 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_shown_in_a_client_that_is_there_and_in_no_other() {
-        let backend = MockPtyBackend::new()
-            .with_alive("notes")
-            .with_client("/dev/ttys004");
-        let pty = backend.connect(&PtyName::new("notes")).unwrap();
-
-        assert!(pty.switch_client("/dev/ttys004").is_ok());
-        assert!(pty.switch_client("/dev/ttys009").is_err());
-    }
-
-    #[test]
     fn a_stream_hands_out_what_is_printed_and_ends_with_its_session() {
         let backend = MockPtyBackend::new().with_alive("fix");
         let name = PtyName::new("fix");
@@ -915,9 +789,11 @@ mod tests {
         let pty = mock
             .spawn("echo hello", &PtyName::new("test"), Path::new("/tmp"))
             .unwrap();
-        pty.switch_to().unwrap();
-        pty.attach().unwrap();
-        assert_eq!(mock.switches(), vec![PtyName::new("test")]);
-        assert_eq!(mock.attaches(), vec![PtyName::new("test")]);
+        pty.type_line("ls").unwrap();
+        let typed = MockPtyCall::TypeLine {
+            name: PtyName::new("test"),
+            line: "ls".to_owned(),
+        };
+        assert_eq!(mock.calls().last(), Some(&typed));
     }
 }

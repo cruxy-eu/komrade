@@ -8,7 +8,7 @@ use komrade_machine::config::{BranchConfig, WorktreeConfig};
 use komrade_machine::prelude::*;
 use komrade_machine::worktree::WorktreeManager;
 use komrade_pty::MockPtyBackend;
-use komrade_session::MemorySessionStore;
+use komrade_session::{MemorySeat, MemorySessionStore};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
@@ -18,12 +18,14 @@ pub struct TestContext {
     git: Option<GitoxideBackend>,
     sessions: MemorySessionStore,
     pty: Option<MockPtyBackend>,
+    seat: MemorySeat,
 }
 
 impl Context for TestContext {
     type Git = GitoxideBackend;
     type Sessions = MemorySessionStore;
     type Pty = MockPtyBackend;
+    type Seat = MemorySeat;
 
     fn config(&self) -> &Config {
         &self.config
@@ -39,6 +41,10 @@ impl Context for TestContext {
 
     fn pty(&self) -> Option<&MockPtyBackend> {
         self.pty.as_ref()
+    }
+
+    fn seat(&self) -> &MemorySeat {
+        &self.seat
     }
 
     fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
@@ -129,7 +135,8 @@ impl TempRepo {
 pub struct TestClientBuilder<'a> {
     repo: &'a TempRepo,
     branch_config: BranchConfig,
-    pty: bool,
+    pty: Option<MockPtyBackend>,
+    seat: MemorySeat,
     git_at: Option<PathBuf>,
 }
 
@@ -138,7 +145,8 @@ impl<'a> TestClientBuilder<'a> {
         Self {
             repo,
             branch_config: BranchConfig::default(),
-            pty: true,
+            pty: Some(MockPtyBackend::new()),
+            seat: MemorySeat::outside(),
             git_at: None,
         }
     }
@@ -156,7 +164,17 @@ impl<'a> TestClientBuilder<'a> {
     }
 
     pub fn without_pty(mut self) -> Self {
-        self.pty = false;
+        self.pty = None;
+        self
+    }
+
+    pub fn pty(mut self, pty: MockPtyBackend) -> Self {
+        self.pty = Some(pty);
+        self
+    }
+
+    pub fn seat(mut self, seat: MemorySeat) -> Self {
+        self.seat = seat;
         self
     }
 
@@ -172,17 +190,12 @@ impl<'a> TestClientBuilder<'a> {
         let git = GitoxideBackend::open(Some(&git_dir), std::collections::HashMap::new())
             .expect("Failed to open git backend");
 
-        let pty = if self.pty {
-            Some(MockPtyBackend::new())
-        } else {
-            None
-        };
-
         let context = TestContext {
             config,
             git: Some(git),
             sessions: MemorySessionStore::new(),
-            pty,
+            pty: self.pty,
+            seat: self.seat,
         };
 
         Client::new(context)

@@ -1,4 +1,5 @@
 //! tmux behind the contract of `komrade_pty`: with [`TmuxPtyBackend`] each session is one on my default tmux server.
+//! With [`TmuxSeat`] it is also where I sit, behind the contract `Seat` of `komrade_session`: a client of that server.
 //!
 //! - Every command is made by a [`client::Backend`], which drops the variables that make a command one of an agent. The
 //!   first command starts the server, which hands its environment to every shell from then on.
@@ -10,7 +11,9 @@
 pub mod config;
 pub use crate::config::TmuxConfig;
 pub mod pty;
-pub use pty::{PopupAnswer, TmuxPty, TmuxPtyBackend, TmuxSession, TmuxSessionWindow, TmuxStream};
+pub use pty::{
+    TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxSession, TmuxSessionWindow, TmuxStream,
+};
 pub mod window;
 pub use window::{
     Context, MockCall, MockContext, MockWindow, MockWindows, TmuxContext, TmuxWindow, TmuxWindows,

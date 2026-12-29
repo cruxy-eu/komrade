@@ -1,14 +1,16 @@
 mod backend;
 mod clients;
 mod in_front;
+mod seat;
 mod session;
 mod sessions;
 mod stream;
 mod tty;
 
 pub use backend::TmuxPtyBackend;
+pub use seat::{TmuxEnvironment, TmuxSeat};
 pub use session::TmuxPty;
-pub use sessions::{PopupAnswer, TmuxSession, TmuxSessionWindow};
+pub use sessions::{TmuxSession, TmuxSessionWindow};
 pub use stream::TmuxStream;
 
 use komrade_pty::PtyName;

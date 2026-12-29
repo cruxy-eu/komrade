@@ -20,8 +20,8 @@ pub enum OpenMode {
 impl OpenMode {
     fn show(self) -> Show {
         match self {
-            OpenMode::Switch => Show::Switch,
-            OpenMode::Attach => Show::Attach,
+            OpenMode::Switch => Show::LastUsed,
+            OpenMode::Attach => Show::Here,
         }
     }
 }

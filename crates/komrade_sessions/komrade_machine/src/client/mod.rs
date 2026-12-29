@@ -4,7 +4,7 @@ use crate::prelude::*;
 use crate::worktree::WorktreeManager;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
-use komrade_session::{AgentStatusChange, SessionStore, SessionsEvent};
+use komrade_session::{AgentStatusChange, Seat, SessionStore, SessionsEvent};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -36,8 +36,8 @@ pub use open::{OpenMode, OpenSessionError, OpenSessionOpts, OpenSessionOutput};
 
 mod terminal;
 pub use terminal::{
-    EndShellsError, HeldTerminal, OpenShellError, OpenTerminalError, RunningSession, ShowIn,
-    TypeLineError,
+    AnnounceError, EndShellsError, HeldTerminal, OpenShellError, OpenTerminalError, RunningSession,
+    ShowIn, TypeLineError,
 };
 
 mod list;
@@ -51,7 +51,7 @@ pub use conversation::KeepConversationError;
 mod orphan;
 pub use orphan::OrphanSessionError;
 
-use komrade_tmux::{TmuxContext, TmuxPtyBackend};
+use komrade_tmux::{TmuxContext, TmuxEnvironment, TmuxPtyBackend, TmuxSeat};
 
 #[derive(thiserror::Error, Debug)]
 pub enum ClientError {
@@ -61,16 +61,18 @@ pub enum ClientError {
     GitFailed,
 }
 
-/// Core context providing access to config, git, sessions, and PTYs.
+/// Core context providing access to config, git, sessions, PTYs, and where the user sits.
 pub trait Context {
     type Git: GitBackend;
     type Sessions: SessionStore;
     type Pty: PtyBackend;
+    type Seat: Seat;
 
     fn config(&self) -> &Config;
     fn git(&self) -> Result<&Self::Git, GitUnavailable>;
     fn sessions(&self) -> &Self::Sessions;
     fn pty(&self) -> Option<&Self::Pty>;
+    fn seat(&self) -> &Self::Seat;
     fn worktrees(&self) -> Result<WorktreeManager<'_, &Self::Git>, WorktreesUnavailable>;
 
     /// Hears what happened to a session, once it did. Nobody does unless a context says who.
@@ -97,6 +99,7 @@ pub struct DefaultContext<S> {
     git: Option<GitoxideBackend>,
     sessions: S,
     pty: Option<TmuxPtyBackend<TmuxContext>>,
+    seat: TmuxSeat<TmuxContext>,
     events: Option<mpsc::UnboundedSender<SessionsEvent>>,
 }
 
@@ -119,6 +122,10 @@ impl<S: SessionStore> DefaultContext<S> {
             config.tmux.clone(),
             &komrade_agents::environment::OF_AN_AGENT,
         ));
+        let seat = TmuxSeat::new(
+            TmuxPtyBackend::new(Arc::clone(&tmux)),
+            TmuxEnvironment::of_this_process(),
+        );
         let pty = Some(TmuxPtyBackend::new(tmux));
 
         DefaultContext {
@@ -126,6 +133,7 @@ impl<S: SessionStore> DefaultContext<S> {
             git,
             sessions,
             pty,
+            seat,
             events: None,
         }
     }
@@ -135,6 +143,7 @@ impl<S: SessionStore> Context for DefaultContext<S> {
     type Git = GitoxideBackend;
     type Sessions = S;
     type Pty = TmuxPtyBackend<TmuxContext>;
+    type Seat = TmuxSeat<TmuxContext>;
 
     fn config(&self) -> &Config {
         &self.config
@@ -150,6 +159,10 @@ impl<S: SessionStore> Context for DefaultContext<S> {
 
     fn pty(&self) -> Option<&TmuxPtyBackend<TmuxContext>> {
         self.pty.as_ref()
+    }
+
+    fn seat(&self) -> &TmuxSeat<TmuxContext> {
+        &self.seat
     }
 
     fn worktrees(&self) -> Result<WorktreeManager<'_, &GitoxideBackend>, WorktreesUnavailable> {
@@ -513,6 +526,15 @@ impl<C: Context> Client<C> {
     ) -> std::result::Result<HeldTerminal<<C::Pty as komrade_pty::PtyBackend>::Pty>, TypeLineError>
     {
         terminal::hold_terminal(&self.context, name, why)
+    }
+
+    /// Shows `lines` next to the terminal of the session `id`, whatever that is called now, to everybody who looks at it.
+    pub async fn announce_in(
+        &self,
+        id: &komrade_session::SessionId,
+        lines: &[String],
+    ) -> std::result::Result<(), AnnounceError> {
+        terminal::announce_in(&self.context, self.places(), id, lines).await
     }
 
     /// List the sessions, the newest first, with their status checks.

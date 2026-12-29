@@ -6,10 +6,9 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use komrade_pty::{Pty, PtyBackend, TypeError};
 use komrade_session::{
-    AnnounceError, Answer, AttachTerminalError, ClientName, EndShellsError as ShellsLeft,
-    OpenShellError as ShellRefusal, OpenTerminalError as Refusal, Opened, OpenedShell,
-    ReadTerminalError, Request, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize,
-    Terminals,
+    Answer, AttachTerminalError, EndShellsError as ShellsLeft, OpenShellError as ShellRefusal,
+    OpenTerminalError as Refusal, Opened, OpenedShell, ReadTerminalError, Request, Seat as _,
+    SeatError, SeatName, SessionId, Sessions, Show, Sizing, TerminalName, TerminalSize, Terminals,
 };
 use tokio::time::Instant;
 
@@ -17,7 +16,7 @@ use crate::attached::AttachedPty;
 use crate::client::Context;
 use crate::client::handed::{Places, UnusableDirectory, usable};
 use crate::client::open::OpenSessionError;
-use crate::client::run::{NotAnswered, Run};
+use crate::client::run::{NotAnswered, Run, session_kept};
 use crate::terminals::{NO_RUNTIME, PtyTerminals, pty_name, terminal_name};
 use crate::workspace::shell_names;
 
@@ -26,29 +25,27 @@ use crate::workspace::shell_names;
 const SHELL_LOOKED_AT_EVERY: Duration = Duration::from_millis(50);
 const SHELL_READS_WITHIN: Duration = Duration::from_secs(10);
 
-/// Which terminal client shows a terminal.
+/// At which seat a terminal is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShowIn {
     /// The one that I used last, which comes to the front (see the `[terminal]` config).
     LastUsed,
-    /// This one, where whoever asks is.
-    Client { client: ClientName },
+    /// This one, where whoever asks sits.
+    Seat { seat: SeatName },
 }
 
 impl ShowIn {
     fn show(&self) -> Show {
         match self {
-            Self::LastUsed => Show::Switch,
-            Self::Client { client } => Show::SwitchClient {
-                client: client.clone(),
-            },
+            Self::LastUsed => Show::LastUsed,
+            Self::Seat { seat } => Show::At { seat: seat.clone() },
         }
     }
 
     fn come_to_front<C: Context>(&self, ctx: &C) {
         match self {
             Self::LastUsed => ctx.config().terminal.bring_to_front(),
-            Self::Client { .. } => {}
+            Self::Seat { .. } => {}
         }
     }
 }
@@ -87,6 +84,37 @@ pub enum OpenShellError {
     Refused { error: ShellRefusal },
     #[error("the shell was not opened: {reason}")]
     NotAnswered { reason: String },
+}
+
+#[derive(thiserror::Error, Debug)]
+pub enum AnnounceError {
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("there is no session `{id}`")]
+    UnknownSession { id: SessionId },
+    #[error("nothing was shown next to the terminal `{name}`: {error}")]
+    NotShown {
+        name: TerminalName,
+        error: SeatError,
+    },
+}
+
+#[tracing::instrument(skip_all, fields(%id))]
+pub(in crate::client) async fn announce_in<C: Context>(
+    ctx: &C,
+    places: Places,
+    id: &SessionId,
+    lines: &[String],
+) -> Result<(), AnnounceError> {
+    let kept = session_kept(ctx, places, id)
+        .await
+        .map_err(|error| AnnounceError::NotLoaded {
+            reason: error.reason,
+        })?
+        .ok_or_else(|| AnnounceError::UnknownSession { id: id.clone() })?;
+    let name = kept.session.terminal();
+    let shown = ctx.seat().announce(&name, lines).await;
+    shown.map_err(|error| AnnounceError::NotShown { name, error })
 }
 
 #[tracing::instrument(skip_all)]
@@ -348,18 +376,6 @@ impl<P: Pty> HeldTerminal<P> {
         if let Err(error) = self.pty.let_keys_in() {
             tracing::warn!(name = %self.name, %error, "the keys come into a terminal some seconds later");
         }
-    }
-
-    /// Shows `lines` on its status line, in place of what that shows.
-    ///
-    /// # Errors
-    ///
-    /// [`AnnounceError`] when the terminal ended.
-    pub fn announce(&self, lines: &[String]) -> Result<(), AnnounceError> {
-        self.pty.announce(lines).map_err(|error| AnnounceError {
-            name: self.name.clone(),
-            reason: error.to_string(),
-        })
     }
 }
 

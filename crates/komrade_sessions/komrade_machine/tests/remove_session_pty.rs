@@ -7,9 +7,10 @@ use common::TempRepo;
 use komrade_machine::client::{Caller, Lobby, RemoveSessionOpts};
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, RemoveSessionError, StartSessionOpts};
-use komrade_pty::{MockPtyCall, PtyBackend, PtyName};
-use komrade_session::{Bulletin, EndSessionError, TerminalName};
+use komrade_pty::{MockPtyBackend, MockPtyCall, PtyBackend, PtyName};
+use komrade_session::{Bulletin, EndSessionError, MemorySeat, SeatCall, TerminalName};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 fn lobby() -> Lobby {
     Lobby {
@@ -145,7 +146,16 @@ async fn a_removal_that_is_refused_ends_no_session_and_sends_nobody_away() {
 #[tokio::test]
 async fn removing_the_session_i_am_in_sends_me_to_a_new_lobby_before_it_ends() {
     let repo = TempRepo::new();
-    let client = repo.client().build();
+    let pty = MockPtyBackend::new();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seat = MemorySeat::outside().telling({
+        let (pty, asked) = (pty.clone(), Arc::clone(&asked));
+        move |call| {
+            let done_before = pty.calls().len();
+            asked.lock().unwrap().push((done_before, call.clone()));
+        }
+    });
+    let client = repo.client().pty(pty).seat(seat).build();
     let started = client
         .start_session("the one i am in", StartSessionOpts::default())
         .await
@@ -172,18 +182,27 @@ async fn removing_the_session_i_am_in_sends_me_to_a_new_lobby_before_it_ends() {
                 name: lobby_name(),
                 cwd: PathBuf::from("/home/me"),
             },
-            MockPtyCall::Connect { name: lobby_name() },
-            MockPtyCall::Announce {
-                name: lobby_name(),
-                lines: Bulletin::of_removal(&terminal(&mine), now(), 0).lines,
-            },
             MockPtyCall::Connect { name: mine.clone() },
-            MockPtyCall::SendClientsTo {
-                name: mine.clone(),
-                to: lobby_name(),
-            },
-            MockPtyCall::Connect { name: mine.clone() },
-            MockPtyCall::Kill { name: mine },
+            MockPtyCall::Kill { name: mine.clone() },
+        ]
+    );
+    // Both come once the lobby runs, and before the terminal is looked for to end it.
+    let once_the_lobby_runs = before + 1;
+    let bulletin = Bulletin::of_removal(&terminal(&mine), now(), 0);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [
+            (
+                once_the_lobby_runs,
+                SeatCall::Announce(Lobby::name(), bulletin.lines)
+            ),
+            (
+                once_the_lobby_runs,
+                SeatCall::MoveAll {
+                    from: terminal(&mine),
+                    to: Lobby::name(),
+                }
+            ),
         ]
     );
 }
@@ -221,7 +240,8 @@ async fn a_lobby_that_is_there_is_used_as_it_is() {
         pty.spawns().iter().filter(|n| **n == lobby_name()).count(),
         1
     );
-    assert_eq!(pty.sent_clients(), vec![(mine, lobby_name())]);
+    let moved = client.context().seat().moved();
+    assert_eq!(moved, [(terminal(&mine), Lobby::name())]);
 }
 
 #[tokio::test]
@@ -245,7 +265,7 @@ async fn removing_a_session_from_another_sends_nobody_away() {
         .unwrap();
 
     let pty = client.pty().unwrap();
-    assert!(pty.sent_clients().is_empty());
+    assert!(client.context().seat().calls().is_empty());
     assert!(!pty.spawns().contains(&lobby_name()));
     assert_eq!(
         pty.calls().last(),
@@ -271,7 +291,7 @@ async fn removing_a_session_from_outside_any_sends_nobody_away() {
         .unwrap();
 
     let pty = client.pty().unwrap();
-    assert!(pty.sent_clients().is_empty());
+    assert!(client.context().seat().calls().is_empty());
     assert!(!pty.spawns().contains(&lobby_name()));
 }
 
@@ -309,15 +329,11 @@ async fn the_lobby_counts_the_sessions_still_standing_that_were_started_that_day
         .await
         .unwrap();
 
-    let announced = client
-        .pty()
-        .unwrap()
-        .calls()
-        .into_iter()
-        .find_map(|call| match call {
-            MockPtyCall::Announce { lines, .. } => Some(lines),
-            _ => None,
-        });
+    let calls = client.context().seat().calls();
+    let announced = calls.into_iter().find_map(|call| match call {
+        SeatCall::Announce(_, lines) => Some(lines),
+        _ => None,
+    });
     assert_eq!(
         announced,
         Some(Bulletin::of_removal(&terminal(&mine), now(), 1).lines)

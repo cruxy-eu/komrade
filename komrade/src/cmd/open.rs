@@ -4,7 +4,7 @@ use crate::cmd::sessions::{here, named, short_id};
 use crate::cmd::tmux;
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_pty::{Pty, PtyBackend, PtyName};
+use komrade_session::{Seat as _, SeatError, Show, TerminalName};
 use komrade_sessions_client::{
     OpenTerminal, OpenTerminalError, Opened, Session, StartTerminal, StartTerminalError,
     TerminalOf, TerminalOutcome,
@@ -66,16 +66,25 @@ pub async fn show(daemon: &ControlPlane, session: &Session) -> Result<(), CmdErr
     if started.outcome == TerminalOutcome::Started {
         restarted(short_id(session), &started.session.terminal);
     }
-    attach(&started.session.terminal)
+    attach(&started.session.terminal).await
 }
 
-/// Attaches this terminal to the tmux session `terminal`, until it is detached.
-pub fn attach(terminal: &str) -> Result<(), CmdError> {
-    tmux::server()
-        .connect(&PtyName::new(terminal))
-        .or_raise(|| CmdError::failed(format!("The tmux session `{terminal}` is gone")))?
-        .attach()
-        .or_raise(|| CmdError::failed(format!("Failed to attach to `{terminal}`")))
+/// Shows the tmux session `terminal` right here, until I leave it.
+pub async fn attach(terminal: &str) -> Result<(), CmdError> {
+    let shown = tmux::seat()
+        .show(&TerminalName::new(terminal), Show::Here)
+        .await;
+    shown.map_err(|error| {
+        let said = match error {
+            SeatError::NotThere | SeatError::NotListed { .. } => {
+                format!("The tmux session `{terminal}` is gone")
+            }
+            SeatError::NobodyThere | SeatError::Failed { .. } => {
+                format!("Failed to attach to `{terminal}`")
+            }
+        };
+        Exn::from(error).raise(CmdError::failed(said))
+    })
 }
 
 fn restarted(id: &str, terminal: &str) {
