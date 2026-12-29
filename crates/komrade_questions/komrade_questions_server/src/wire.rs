@@ -61,7 +61,8 @@ pub(crate) fn over(over: &core::Over) -> api::Over {
 fn question(question: &core::Question) -> api::Question {
     let core::Asked::Choice(parts) = &question.asked;
     api::Question {
-        id: question.id.clone(),
+        id: question.id(),
+        key: question.key.clone(),
         asker: api::Asker {
             session: question.asker.session.clone(),
             address: question.address.clone(),
@@ -133,7 +134,7 @@ pub(crate) fn ask(
         api::Asked::Unknown => return Err("this daemon does not know what it asks".to_owned()),
     };
     Ok(core::Ask {
-        id: ask.id,
+        key: ask.key,
         asker: asker(session, ask.speaker),
         address,
         asked: core::Asked::Choice(parts),
@@ -157,7 +158,7 @@ pub(crate) fn dialog_opened(
 
 pub(crate) fn dialog_ended(session: SessionId, ended: api::DialogEnded) -> core::DialogEnded {
     core::DialogEnded {
-        id: ended.id,
+        key: ended.key,
         asker: asker(session, ended.speaker),
         ended: match ended.ended {
             // One that cannot be read was given all the same.

@@ -1,5 +1,5 @@
 use komrade_control_api::{AnyOperation, Operation};
-use komrade_kernel::QuestionId;
+use komrade_kernel::{QuestionId, QuestionKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions, Timestamp};
@@ -47,12 +47,12 @@ pub struct Speaker {
 
 /// `ask`: puts a question on the list. The same one again, with the same ID, asks nothing new.
 ///
-/// `{ "operation": "ask", "id": "q-4k2m9x7a", "speaker": { … }, "asked": { "kind": "choice", "parts": [ … ] },
+/// `{ "operation": "ask", "key": "q-4k2m9x7a…", "speaker": { … }, "asked": { "kind": "choice", "parts": [ … ] },
 /// "answered": "here" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ask {
-    /// Made by whoever asks: at random, or [of the dialog](crate::question_of_dialog) that asks it.
-    pub id: QuestionId,
+    /// Made by whoever asks, [of the dialog](crate::question_of_dialog) that asks it.
+    pub key: QuestionKey,
     /// With the moment at which it asked, which is the same each time that it asks again.
     pub speaker: Speaker,
     pub asked: Asked,
@@ -75,7 +75,7 @@ pub enum AskError {
     NoSession,
     #[error("that is no question: {reason}")]
     NotValid { reason: String },
-    /// Whose it is and what it says is not told.
+    /// It has the key of another one, or the ID of one that is open. Whose that is and what it says is not told.
     #[error("`{id}` is another question")]
     Another { id: QuestionId },
     #[error("a session has at most {most} open questions")]
@@ -87,13 +87,13 @@ pub enum AskError {
 
 /// `wait-for-answer`: waits for the answer to a question of its own, and changes nothing.
 ///
-/// `{ "operation": "wait-for-answer", "id": "q-4k2m9x7a" }`
+/// `{ "operation": "wait-for-answer", "key": "q-4k2m9x7a…" }`
 ///
 /// It says that the question is open after 20 seconds, which is sooner than a client gives up. Whoever waits longer asks
 /// again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitForAnswer {
-    pub id: QuestionId,
+    pub key: QuestionKey,
 }
 
 impl Operation for WaitForAnswer {
@@ -149,22 +149,22 @@ impl Operation for DialogOpened {
     type Error = DialogError;
 }
 
-/// `{ "question": "q-4k2m9x7a" }`
+/// `{ "question": "q-4k2m9x7a…" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opened {
     /// The question to [wait](WaitForAnswer) for. Missing when none is known to be that of the dialog, which can then only
     /// be answered where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub question: Option<QuestionId>,
+    pub question: Option<QuestionKey>,
 }
 
 /// `dialog-ended`: says what the dialog of a question ended with. It ends that question and no other.
 ///
-/// `{ "operation": "dialog-ended", "id": "q-4k2m9x7a", "speaker": { … },
+/// `{ "operation": "dialog-ended", "key": "q-4k2m9x7a…", "speaker": { … },
 /// "ended": { "with": "answer", "given": [{ "answers": [1] }] } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogEnded {
-    pub id: QuestionId,
+    pub key: QuestionKey,
     pub speaker: Speaker,
     pub ended: EndedWith,
 }

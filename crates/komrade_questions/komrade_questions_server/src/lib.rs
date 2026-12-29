@@ -18,7 +18,7 @@ use std::time::Duration;
 use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
-use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use komrade_kernel::{QuestionKey, SessionAddress, SessionId};
 use komrade_questions::{
     Asker, Askers, Input, Now, Output, Questions, QuestionsConfig, QuestionsEvent, Replied,
     StillAsks, Waited, Watched,
@@ -80,7 +80,7 @@ struct Held {
     /// That of the last change that was published.
     revision: Revision,
     /// Of whom it has to be asked whether they still ask.
-    to_look_at: BTreeMap<QuestionId, Asker>,
+    to_look_at: BTreeMap<QuestionKey, Asker>,
     /// How many looks began.
     looks_begun: u64,
 }
@@ -136,14 +136,14 @@ impl QuestionsServer {
         self.shared.tell(Input::AgentsChanged);
     }
 
-    async fn wait_for(&self, session: SessionId, id: QuestionId) -> api::Waited {
+    async fn wait_for(&self, session: SessionId, key: QuestionKey) -> api::Waited {
         let over = Instant::now() + WAITS_WITHIN;
         let mut news = self.shared.news.subscribe();
         loop {
             // What comes while it looks has it look again.
             news.mark_unchanged();
-            let (session, id) = (session.clone(), id.clone());
-            let waited = match self.shared.tell(Input::Wait { session, id }) {
+            let (session, key) = (session.clone(), key.clone());
+            let waited = match self.shared.tell(Input::Wait { session, key }) {
                 Some(Replied::Waited(waited)) => waited,
                 _ => Waited::NotKnown,
             };
@@ -162,10 +162,10 @@ impl QuestionsServer {
         address: Option<SessionAddress>,
         ask: api::Ask,
     ) -> Result<(), api::AskError> {
-        let id = ask.id.clone();
+        let key = ask.key.clone();
         let asker = wire::asker(session.clone(), ask.speaker.clone());
         let ask = wire::ask(session, address, ask).map_err(|reason| {
-            self.shared.tell(Input::NotTaken { id, asker });
+            self.shared.tell(Input::NotTaken { key, asker });
             api::AskError::NotValid { reason }
         })?;
         self.take(ask)
@@ -283,9 +283,9 @@ impl Shared {
             // It is asked first: who stands still has a question on the list by the time that the others are known.
             let in_terminals = tokio::time::timeout_at(until, askers.in_terminals()).await;
             let mut known = Vec::new();
-            for (id, asker) in to_look_at {
+            for (key, asker) in to_look_at {
                 let still_asks = tokio::time::timeout_at(until, askers.still_asks(&asker)).await;
-                known.push((id, still_asks.unwrap_or(StillAsks::NotKnown)));
+                known.push((key, still_asks.unwrap_or(StillAsks::NotKnown)));
             }
             self.tell(Input::Looked {
                 askers: known,
@@ -325,7 +325,7 @@ impl FeatureServer for QuestionsServer {
                 Reply::of::<api::Ask>(Err(api::AskError::NoSession))
             }
             (QuestionsOperation::WaitForAnswer(wait), Actor::Session { id, .. }) => {
-                Reply::of::<api::WaitForAnswer>(Ok(self.wait_for(id, wait.id).await))
+                Reply::of::<api::WaitForAnswer>(Ok(self.wait_for(id, wait.key).await))
             }
             (QuestionsOperation::WaitForAnswer(_), Actor::Me) => {
                 Reply::of::<api::WaitForAnswer>(Err(api::WaitForAnswerError::NoSession))

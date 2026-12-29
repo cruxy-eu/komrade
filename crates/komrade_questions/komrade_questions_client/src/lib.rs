@@ -8,7 +8,7 @@
 
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
-pub use komrade_kernel::{QuestionId, QuestionIdError};
+pub use komrade_kernel::{QuestionId, QuestionIdError, QuestionKey, QuestionKeyError};
 pub use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogError, DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened,
@@ -80,9 +80,9 @@ impl QuestionsClient {
     /// The inner error when the client has no session.
     pub async fn wait_for_answer(
         &self,
-        id: QuestionId,
+        key: QuestionKey,
     ) -> Result<Result<Waited, WaitForAnswerError>, SendError> {
-        let waited = self.control.send(WaitForAnswer { id }).await;
+        let waited = self.control.send(WaitForAnswer { key }).await;
         waited.map_err(|error| (*error).clone())
     }
 

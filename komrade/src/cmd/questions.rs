@@ -13,8 +13,8 @@ use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, OpenQuestion, OpenQuestions,
-    Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions, QuestionsChange,
-    StandsStillOn, Terminals, Timestamp,
+    Over, Part, PartGiven, Pick, Question, QuestionId, QuestionKey, QuestionText, Questions,
+    QuestionsChange, StandsStillOn, Terminals, Timestamp,
 };
 use tokio::time::Instant;
 
@@ -100,10 +100,7 @@ async fn answered(
     });
     // The daemon says why there is none.
     let given = parts.map_or_else(|| Ok(Vec::new()), |parts| given(parts, answers))?;
-    let answer = Answer {
-        id: id.clone(),
-        given,
-    };
+    let answer = Answer { id, given };
     let answered = questions.answer(answer).await;
     let answered = answered.map_err(|error| match &error {
         SendError::NotProven { .. } => for_the_user_alone(),
@@ -111,7 +108,8 @@ async fn answered(
     })?;
     let answered = answered.map_err(|refused| not_answered(&refused))?;
     let sent = sent_text(&answered);
-    match left(&mut stream, &id, Instant::now() + within).await {
+    let key = &answered.question.key;
+    match left(&mut stream, key, Instant::now() + within).await {
         Some(over) => match over.how {
             How::Answered => Ok((format!("{sent}\nThe agent has your answer."), Heard::Done)),
             how => bail!(CmdError::failed(format!(
@@ -149,18 +147,22 @@ fn sent_text(open: &OpenQuestion) -> String {
     lines.join("\n")
 }
 
-/// How the question `id` ended, when it does `until` then.
+/// How the question `key` ended, when it does `until` then.
 ///
 /// That its agent went on may be heard a moment before what its dialog ended with, so more is waited for after that.
-async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instant) -> Option<Over> {
+async fn left(
+    stream: &mut LiveStream<Questions>,
+    key: &QuestionKey,
+    until: Instant,
+) -> Option<Over> {
     let mut known = None;
     while let Ok(Ok(message)) = tokio::time::timeout_at(until, stream.next()).await {
         let over = match message {
             StreamMessage::Change(change) => match change.change {
-                QuestionsChange::QuestionLeft { over } if over.question.id == *id => Some(*over),
+                QuestionsChange::QuestionLeft { over } if over.question.key == *key => Some(*over),
                 _ => None,
             },
-            StreamMessage::Snapshot(snapshot) => snapshot.state.over(id).cloned(),
+            StreamMessage::Snapshot(snapshot) => snapshot.state.over(key).cloned(),
             _ => None,
         };
         known = over.or(known);
@@ -476,8 +478,8 @@ mod tests {
         _server: ControlServer,
     }
 
-    fn id() -> QuestionId {
-        "q-4k2m9x7a".parse().unwrap()
+    fn key() -> QuestionKey {
+        "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8".parse().unwrap()
     }
 
     fn asked() -> core::Parts {
@@ -515,7 +517,7 @@ mod tests {
         let run = RunId::from_random_bits(7);
         let (questions, _) = QuestionsServer::start(WentOn(Arc::clone(&went_on)), config, run);
         let ask = core::Ask {
-            id: id(),
+            key: key(),
             asker: asker(1),
             address: Some("claude@kp/api".parse().unwrap()),
             asked: core::Asked::Choice(asked()),
@@ -576,7 +578,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let answers = |answers: &[&str]| {
             let answers = typed(answers);
             let daemon = &daemon;
-            async move { answered(daemon, id(), &answers, Duration::from_millis(50)).await }
+            async move { answered(daemon, key().id(), &answers, Duration::from_millis(50)).await }
         };
 
         let few = answers(&["1"]).await.unwrap_err().to_string();
@@ -598,7 +600,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         assert!(said.contains("1 > With a passkey"), "{said}");
         let token = Token::new("a1b2c3d4.5f0c").unwrap();
         let agent = ControlPlane::showing(at(&socket), token).unwrap();
-        let told = agent.questions().wait_for_answer(id()).await.unwrap();
+        let told = agent.questions().wait_for_answer(key()).await.unwrap();
         assert!(matches!(told, Ok(Waited::Answered { .. })));
         let again = answers(&["2", "Kit"]).await.unwrap_err().to_string();
         assert!(again.contains("you answered it already"), "{again}");
@@ -612,7 +614,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let daemon = ControlPlane::at(at(&socket)).unwrap();
         let answers = typed(&["2", "Kit"]);
         let within = Duration::from_secs(20);
-        let answers = answered(&daemon, id(), &answers, within);
+        let answers = answered(&daemon, key().id(), &answers, within);
 
         let takes = async {
             let mine = daemon.questions();
@@ -625,7 +627,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                 tokio::time::sleep(Duration::from_millis(5)).await;
             };
             daemon_of_it.went_on.store(true, Ordering::SeqCst);
-            while mine.list().await.unwrap().over(&id()).is_none() {
+            while mine.list().await.unwrap().over(&key()).is_none() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             let ended = DialogEnded {
@@ -636,7 +638,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     prompt: None,
                     order: 2,
                 },
-                id: id(),
+                key: key(),
                 ended: EndedWith::Answer { given },
             };
             let token = Token::new("a1b2c3d4.5f0c").unwrap();

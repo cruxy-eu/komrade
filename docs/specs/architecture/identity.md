@@ -91,7 +91,7 @@ See [questions](../domains/questions.md).
 
 | Entity | Type | Identified by | Example |
 |---|---|---|---|
-| Question | Made | A `QuestionId`, which whoever asks gives: at random, or made of the ID that its agent CLI gives the dialog, so that it is the same each time. Its text never names it. | `q-4k2m9x7a` |
+| Question | Made | A `QuestionKey`, which whoever asks makes of the start of the agent and of the ID that its CLI gives the dialog, so that it is the same each time. Its text never names it. I type its beginning, the `QuestionId`, which means the open one, and otherwise the one that ended last. | `q-4k2m9x7a` and 24 more |
 
 ### Komrades
 
