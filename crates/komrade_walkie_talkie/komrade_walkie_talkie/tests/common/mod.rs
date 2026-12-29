@@ -12,11 +12,11 @@ use komrade_walkie_talkie::{
     CheckError, CheckMail, CheckedMail, Choices, Delivery, DeliveryError, DeliveryPrinted, Ended,
     Filed, HearError, HearMail, HeardMail, Input, KnownMail, KnownProject, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
-    LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MarkError, MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only,
-    Output, Placed, ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request,
-    RequestId, Says, Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject,
-    TakeDelivery, Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
+    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
+    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says,
+    Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Then,
+    Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -483,16 +483,6 @@ async fn load(store: &MemoryMailStore, wanted: Wanted) -> Result<Loaded, MailSto
                 });
             }
             Loaded::Messages(messages)
-        }
-        Wanted::Summaries { ids } => {
-            let mut summaries = Vec::new();
-            for id in ids {
-                summaries.push(match store.summary(&id).await {
-                    Ok(Some(summary)) => LoadedSummary::Read(Box::new(summary)),
-                    _ => LoadedSummary::Unreadable { id },
-                });
-            }
-            Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Safehouse { named, reader } => {

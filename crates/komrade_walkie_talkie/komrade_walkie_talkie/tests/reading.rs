@@ -3,14 +3,14 @@
 mod common;
 
 use common::{
-    API, MAIN, Mail, REVIEWER, agent, book, checking, message_id, note, numbers, replying,
-    request_id, safehouse_id,
+    API, MAIN, Mail, REVIEWER, agent, book, checking, choosing, message_id, note, numbers,
+    replying, request_id, safehouse_id,
 };
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Answer, Body, CheckError, CheckMail, Ended, Entry, FindAddressError,
-    Holder, KnownProject, KnownWorkspace, KnownWorkspaces, ListError, MailChanges, MailConfig,
-    MailStore, Mailbox, Only, Read, ReadError, Reference, Request, Says, SendMessage, Stands, Then,
-    Wants, Writer,
+    Actor, AddressesError, Advice, Answer, Asks, Body, CheckError, CheckMail, Ended, Entry,
+    FindAddressError, Holder, Kind, KnownProject, KnownWorkspace, KnownWorkspaces, ListError,
+    MailChanges, MailConfig, MailStore, Mailbox, Only, Read, ReadError, Reference, Request, Says,
+    SendMessage, Stands, Then, Undoing, Wants, Why, Writer,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -480,7 +480,11 @@ async fn my_mail_is_what_is_left_to_do_and_the_newest_of_the_rest() {
 
     assert_eq!(mine.me.to_string(), "tom");
     assert_eq!(mine.unread, 0);
-    let waits: Vec<_> = mine.waits.iter().map(|it| it.id.number().get()).collect();
+    let waits: Vec<_> = mine
+        .waits
+        .iter()
+        .map(|it| it.message.id.number().get())
+        .collect();
     assert_eq!(waits, [1]);
     let ids: Vec<_> = mine
         .safehouses
@@ -488,6 +492,45 @@ async fn my_mail_is_what_is_left_to_do_and_the_newest_of_the_rest() {
         .map(|it| it.safehouse.id.clone())
         .collect();
     assert_eq!(ids, [safehouse_id(1), safehouse_id(3)]);
+}
+
+#[tokio::test]
+async fn what_waits_for_me_is_whole_but_for_the_end_of_a_long_body() {
+    let mut mail = Mail::new();
+    let asks = choosing(["yes", "no"]);
+    let choices = asks.choices().cloned();
+    let why = |why| Why::new(why).unwrap();
+    let advice = Some(Advice::Recommends {
+        answer: 2,
+        why: why("it is late"),
+    });
+    let asks = Asks::new(choices, advice, Some(Undoing::Final), None, Some(why("?"))).unwrap();
+    let says = Says::Question {
+        asks: Box::new(asks.clone()),
+    };
+    for (request, says, characters) in [
+        ("1", says, 4_000),
+        ("2", Says::Escalation, 4_001),
+        ("3", Says::Note, 1),
+    ] {
+        let message = SendMessage {
+            says,
+            ..long(request, characters)
+        };
+        mail.send(agent(API), message).await.unwrap();
+    }
+
+    let mine = mail.mine().await.unwrap();
+
+    let bodies: Vec<_> = (mine.waits.iter())
+        .map(|it| (it.message.body.characters(), it.cut_of))
+        .collect();
+    assert_eq!(bodies, [(4_000, None), (4_000, Some(4_001))]);
+    let kind = Kind::Question {
+        asks: Box::new(asks),
+    };
+    assert_eq!(mine.waits[0].message.kind, kind);
+    assert_eq!(mine.waits[1].message.kind, Kind::Escalation);
 }
 
 /// The workspaces of `book` were placed at the beginning of time.

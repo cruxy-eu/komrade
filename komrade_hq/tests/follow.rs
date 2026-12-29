@@ -44,7 +44,7 @@ use komrade_sessions_client::{
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_walkie_talkie_client::{
-    Kind, MyMail, MyMailChange, Newest, Scope, Waiting, WalkieTalkie,
+    Kind, MailText, MyMail, MyMailChange, Newest, Scope, Waiting, WalkieTalkie,
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
@@ -1633,7 +1633,10 @@ impl FeatureServer for MyMailbox {
             from: "claude@platform/api".parse().unwrap(),
             session: Some(SessionId::from("elsewhere")),
             subject: None,
+            body: MailText::default(),
+            asks: None,
             sent_at: nine(),
+            cut: None,
         };
         Ok(first_snapshot(MyMail {
             me: "tom".parse().unwrap(),

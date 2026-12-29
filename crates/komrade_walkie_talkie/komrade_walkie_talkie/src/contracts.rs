@@ -171,12 +171,6 @@ pub trait MailStore: Send + Sync {
         id: &MessageId,
     ) -> impl Future<Output = Result<Option<Message>, MailStoreError>> + Send;
 
-    /// What a list says of the message `id`, without reading its body.
-    fn summary(
-        &self,
-        id: &MessageId,
-    ) -> impl Future<Output = Result<Option<MessageSummary>, MailStoreError>> + Send;
-
     /// The safehouse of the message `id`, when `reader` sees that message. Whose a message is, is known also of one that
     /// cannot be read, so whoever does not see it never learns that it is there.
     fn safehouse_of(

@@ -765,27 +765,37 @@ fn every_refusal_is_named_and_holds_what_a_client_needs() {
     );
 }
 
-#[test]
-fn my_mail_is_brought_to_a_later_one_by_its_changes() {
-    let waiting = Waiting {
-        message: "msg-7f3a9c-815".parse().unwrap(),
+/// A question to me, of whose body the beginning is there.
+fn waiting(number: u64) -> Waiting {
+    Waiting {
+        message: format!("msg-7f3a9c-{number}").parse().unwrap(),
         safehouse: "sh-7f3a9c-813".parse().unwrap(),
         kind: Kind::Question,
         from: "claude@kp/0.19/api".parse().unwrap(),
         session: Some("a1b2c3d4".into()),
         subject: Some(text("Which base?")),
+        body: text("It is the fix"),
+        asks: Some(Box::new(Asks {
+            undoing: Some(Undoing::Final),
+            ..Asks::default()
+        })),
         sent_at: Timestamp::UNIX_EPOCH,
-    };
+        cut: Some(Cut { of: 4_001 }),
+    }
+}
+
+#[test]
+fn my_mail_is_brought_to_a_later_one_by_its_changes() {
     let before = MyMail {
         me: "tom".parse().unwrap(),
         unread: 1,
-        waits: vec![waiting],
+        waits: vec![waiting(809), waiting(815)],
         safehouses: vec![safehouse(811, 1), safehouse(813, 2)],
         unreadable: vec![],
     };
     let later = MyMail {
         unread: 0,
-        waits: vec![],
+        waits: vec![waiting(809), waiting(812), waiting(816)],
         safehouses: vec![safehouse(812, 1), safehouse(813, 3)],
         unreadable: vec!["sh-7f3a9c-810".parse().unwrap()],
         ..before.clone()
@@ -798,10 +808,11 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
     }
 
     assert_eq!(brought, later);
-    assert_eq!(changes.len(), 5);
+    assert_eq!(changes.len(), 8);
     assert_eq!(later.changes_to(&later), []);
     travels(
         &MyMail {
+            waits: vec![waiting(815)],
             safehouses: vec![safehouse(813, 2)],
             ..before
         },
@@ -810,14 +821,26 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
             "waits": [{
                 "message": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "question",
                 "from": "claude@kp/0.19/api", "session": "a1b2c3d4", "subject": "Which base?",
-                "sent_at": "1970-01-01T00:00:00Z",
+                "body": "It is the fix", "asks": { "undoing": "final" },
+                "sent_at": "1970-01-01T00:00:00Z", "cut": { "of": 4_001 },
             }],
             "safehouses": [safehouse_json()],
         }),
     );
     travels(
         &changes[0],
-        json!({ "change": "waits-changed", "unread": 0, "waits": [] }),
+        json!({ "change": "unread-changed", "unread": 0 }),
+    );
+    let MyMailChange::WaitingChanged { waiting: came } = &changes[1] else {
+        panic!("one that came is told by itself: {changes:?}")
+    };
+    travels(
+        &changes[1],
+        json!({ "change": "waiting-changed", "waiting": came }),
+    );
+    travels(
+        &changes[3],
+        json!({ "change": "waiting-left", "message": "msg-7f3a9c-815" }),
     );
     travels(
         &MyMailChange::SafehouseChanged {
@@ -826,11 +849,11 @@ fn my_mail_is_brought_to_a_later_one_by_its_changes() {
         json!({ "change": "safehouse-changed", "safehouse": safehouse_json() }),
     );
     travels(
-        &changes[3],
+        &changes[6],
         json!({ "change": "safehouse-left", "id": "sh-7f3a9c-811" }),
     );
     travels(
-        &changes[4],
+        &changes[7],
         json!({ "change": "unreadable-changed", "unreadable": ["sh-7f3a9c-810"] }),
     );
 }

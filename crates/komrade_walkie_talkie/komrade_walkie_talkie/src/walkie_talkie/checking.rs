@@ -329,15 +329,7 @@ impl WalkieTalkie {
 
     /// `message` with as much of its body as one check has of it.
     pub(super) fn shortened(&self, message: Message) -> HandedMessage {
-        let beginning = message.body.beginning(self.config.body_characters);
-        let characters = message.body.characters();
-        HandedMessage {
-            cut_of: (beginning.characters() < characters).then_some(characters),
-            message: Message {
-                body: beginning,
-                ..message
-            },
-        }
+        HandedMessage::beginning(message, self.config.body_characters)
     }
 }
 

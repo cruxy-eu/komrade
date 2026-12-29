@@ -5,17 +5,17 @@ use std::collections::BTreeSet;
 use komrade_kernel::SafehouseId;
 
 use super::listing::{id_of, left_in, with_left};
-use super::{LoadedSummary, Stage, Step, WalkieTalkie, Wanted};
+use super::{LoadedMessage, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{Among, InList, ListFilter, ListOf, MailOf};
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, MessageSummary, Writer};
-use crate::requests::{Answer, MyMail, MyMailError};
+use crate::message::{Holder, Writer};
+use crate::requests::{Answer, HandedMessage, MyMail, MyMailError};
 
 /// The messages that wait for me, and the safehouses of those that cannot be read.
 #[derive(Debug)]
 pub(super) struct Waits {
-    pub(super) messages: Vec<MessageSummary>,
+    pub(super) messages: Vec<HandedMessage>,
     pub(super) unreadable: BTreeSet<SafehouseId>,
 }
 
@@ -39,15 +39,19 @@ impl WalkieTalkie {
         Step::Load(Box::new(stage), Wanted::Safehouses { filter })
     }
 
-    pub(super) fn mine_to_do(&self, mine: MyMailbox, summaries: Vec<LoadedSummary>) -> Step {
+    pub(super) fn mine_to_do(&self, mine: MyMailbox, messages: Vec<LoadedMessage>) -> Step {
         let mut waits = Waits {
             messages: Vec::new(),
             unreadable: BTreeSet::new(),
         };
-        for summary in summaries {
-            match summary {
-                LoadedSummary::Read(summary) => waits.messages.push(*summary),
-                LoadedSummary::Unreadable { id } => {
+        let most = self.config.waiting_characters;
+        for message in messages {
+            match message {
+                LoadedMessage::Read(message) => {
+                    let message = HandedMessage::beginning(*message, most);
+                    waits.messages.push(message);
+                }
+                LoadedMessage::Unreadable { id } => {
                     let mut entries = mine.mailbox.entries().iter();
                     let entry = entries.find(|it| it.message == id);
                     waits
@@ -90,7 +94,7 @@ pub(super) fn mine_that_wait(addresses: AddressBook, mailbox: Mailbox) -> Step {
     let mine = MyMailbox { addresses, mailbox };
     Step::Load(
         Box::new(Stage::MineThatWait { mine }),
-        Wanted::Summaries { ids },
+        Wanted::Messages { ids },
     )
 }
 

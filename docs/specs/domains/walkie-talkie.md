@@ -246,7 +246,7 @@ And after it was asked, its asker can say, once the part of B5 for it is there:
 - **What a question says is what its asker says.**
   That something can be turned round is the word of the asker and no proof, and a client shows it as that.
 - **My mailbox has each question that waits whole.**
-  Its live state has the subject alone today, and the Hotline would ask once for each of its rows.
+  So the Hotline asks for none of its rows, and the Briefing asks `read` only for a body that was cut.
 - **I can ask back and leave the question open.**
   Any reply of mine to a question is its answer today, so what I ask back has to be a question of mine in the same safehouse.
 - **My second answer says which one it takes the place of.**
@@ -424,6 +424,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | A reason in a question | 300 characters | |
 | What waits for the answer | 200 characters | |
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
+| The body of a message that waits, in my live state | 4,000 characters, and how long it is | With every other part at its longest, 100 of them are between 1 and 2 MB, and ten good ones 10 KiB. |
 | One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
 - **The first answer to a question passes the limits of the safehouse and of the mailbox.**
@@ -554,6 +555,9 @@ My own lists and my live state say of each safehouse how its last message begins
 ### The live state
 
 Its live state is a mailbox, and HQ follows that of `tom` at every hub.
+A message that waits for me is in it with all that it says, and an escalation too.
+It never changes, so it is told once when it comes, and by its ID when it waits no more: `waiting-changed`, `waiting-left`.
+What waits is in the order of the IDs, which is the oldest first.
 For the safehouse that is open, HQ follows the [subject](../architecture/control-plane.md) `messages` with that safehouse as its [scope](#listening), and asks for each message that it misses.
 
 ## What the journal records
@@ -660,10 +664,10 @@ Handing mail over to an agent that works is built in the state machine and in th
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. By a scope, such as a workspace, I list each safehouse with a message in it, and what is unread or open there is what is left for me. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
-| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
+| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits is whole, but for a body that is cut, and names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
 | Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
-| `ask` | Whole, with every part of [what a question can say](#what-a-question-can-say) that has a field, and one to me that says too little goes back. What waits for me in the live state has the subject alone still. |
+| `ask` | Whole, with every part of [what a question can say](#what-a-question-can-say) that has a field, and one to me that says too little goes back. |
 | `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
 | `messages`, and its stream | Whole, as `komrade radio listen`. No window shows it yet. |
 | `mark` | As read. As unread again is not there. No window asks for it yet. |

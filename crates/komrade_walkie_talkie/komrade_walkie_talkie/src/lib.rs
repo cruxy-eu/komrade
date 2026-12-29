@@ -55,6 +55,6 @@ pub use text::{
     Subject, SubjectError,
 };
 pub use walkie_talkie::{
-    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
-    MailConfig, Output, Ticket, ToSend, WalkieTalkie, Wanted,
+    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,
+    Ticket, ToSend, WalkieTalkie, Wanted,
 };

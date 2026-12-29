@@ -177,14 +177,16 @@ fn summary_row(columns: Vec<Option<String>>) -> Option<SummaryRow> {
     })
 }
 
-/// What a list says of the message whose column `named` is `value`.
-async fn summary_where(
+/// What a list says of the message at `position`.
+async fn summary_at(
     connection: &Connection,
-    named: &str,
-    value: Value,
+    position: i64,
 ) -> Result<Option<MessageSummary>, MailStoreError> {
-    let query = format!("SELECT {SUMMARY_COLUMNS} FROM mail_messages WHERE {named} = ?1");
-    let mut rows = connection.query(&query, [value]).await.map_err(failed)?;
+    let query = format!("SELECT {SUMMARY_COLUMNS} FROM mail_messages WHERE position = ?1");
+    let mut rows = connection
+        .query(&query, [Value::Integer(position)])
+        .await
+        .map_err(failed)?;
     let Some(row) = rows.next().await.map_err(failed)? else {
         return Ok(None);
     };
@@ -237,11 +239,6 @@ impl MailStore for SqliteMailStore {
     async fn message(&self, id: &MessageId) -> Result<Option<Message>, MailStoreError> {
         let rows = self.rows("id = ?1", &id.to_string()).await?;
         rows.first().map(FoundRow::read).transpose()
-    }
-
-    async fn summary(&self, id: &MessageId) -> Result<Option<MessageSummary>, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        summary_where(&connection, "id", Value::Text(id.to_string())).await
     }
 
     async fn safehouse_of(
@@ -569,7 +566,7 @@ async fn kept_safehouse(
     wanted: LastOf,
 ) -> Result<KeptSafehouse, MailStoreError> {
     let at = async |position: i64| {
-        let summary = summary_where(connection, "position", Value::Integer(position)).await?;
+        let summary = summary_at(connection, position).await?;
         summary.ok_or_else(|| failed("a message is gone from where it was"))
     };
     let newest = match wanted {

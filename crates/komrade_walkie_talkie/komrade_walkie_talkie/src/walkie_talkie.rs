@@ -20,7 +20,7 @@ use crate::contracts::{
 use crate::delivery::{Delivery, DeliveryError, DeliveryLimits, Given, ToGive};
 use crate::events::{Moved, WalkieTalkieEvent};
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
+use crate::message::{Holder, Message, Reader, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, CheckError, CheckedMail, HearError, ListError, MarkError, MyMailError,
     ReadError, Reference, Request, SendError, Sent,
@@ -66,6 +66,8 @@ pub struct MailConfig {
     pub heard_bytes: usize,
     /// The characters of the last message in a safehouse that a list of mine has.
     pub last_characters: usize,
+    /// The characters of the body of a message that waits for me that my mail has.
+    pub waiting_characters: usize,
     pub delivery: DeliveryLimits,
 }
 
@@ -85,6 +87,7 @@ impl Default for MailConfig {
             heard: 100,
             heard_bytes: 1024 * 1024,
             last_characters: 200,
+            waiting_characters: 4_000,
             delivery: DeliveryLimits::default(),
         }
     }
@@ -166,8 +169,6 @@ pub enum Wanted {
     Mailboxes { of: MailOf },
     /// Answered with [`Loaded::Messages`], in this order.
     Messages { ids: Vec<MessageId> },
-    /// Answered with [`Loaded::Summaries`], in this order.
-    Summaries { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Safehouses`].
     Safehouses { filter: ListFilter },
     /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
@@ -189,7 +190,6 @@ pub enum Loaded {
     /// In the order in which they were asked for.
     Mailboxes(Vec<LoadedMailbox>),
     Messages(Vec<LoadedMessage>),
-    Summaries(Vec<LoadedSummary>),
     Safehouses(Vec<InList>),
     Safehouse(Option<Box<Safehouse>>),
     Page(ScopePage),
@@ -217,15 +217,6 @@ pub enum LoadedMailbox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadedMessage {
     Read(Box<Message>),
-    /// It is not there, or it is nothing that this build reads.
-    Unreadable {
-        id: MessageId,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoadedSummary {
-    Read(Box<MessageSummary>),
     /// It is not there, or it is nothing that this build reads.
     Unreadable {
         id: MessageId,
@@ -597,8 +588,8 @@ impl WalkieTalkie {
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
                 mine_that_wait(addresses, mailbox)
             }
-            (Stage::MineThatWait { mine }, Loaded::Summaries(summaries)) => {
-                self.mine_to_do(mine, summaries)
+            (Stage::MineThatWait { mine }, Loaded::Messages(messages)) => {
+                self.mine_to_do(mine, messages)
             }
             (Stage::MineToDo { mine, waits }, Loaded::Safehouses(to_do)) => {
                 self.mine_newest(mine, waits, to_do)

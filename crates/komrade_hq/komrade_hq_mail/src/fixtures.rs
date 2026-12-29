@@ -383,7 +383,10 @@ impl Talk {
             from: address(question.from),
             session: Some(FAIL_FETCH_ID.into()),
             subject: Some(MailText::new(asks)),
+            body: MailText::new(question.body),
+            asks: Some(Box::new(two_ways())),
             sent_at: question.sent_at(now),
+            cut: None,
         })
     }
 }

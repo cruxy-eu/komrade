@@ -13,7 +13,7 @@ use crate::addresses::FindAddressError;
 use crate::asks::{Asks, Lacking};
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
-use crate::message::{Message, MessageSummary, Says};
+use crate::message::{Message, Says};
 use crate::scope::Scope;
 use crate::text::{Body, Question, ReplyBody, RequestId, Subject};
 use crate::walkie_talkie::AddressesAsOf;
@@ -294,6 +294,21 @@ pub struct HandedMessage {
     pub cut_of: Option<usize>,
 }
 
+impl HandedMessage {
+    /// `message` with as much of its body as takes `most` characters where it is read.
+    pub(crate) fn beginning(message: Message, most: usize) -> Self {
+        let beginning = message.body.beginning(most);
+        let characters = message.body.characters();
+        Self {
+            cut_of: (beginning.characters() < characters).then_some(characters),
+            message: Message {
+                body: beginning,
+                ..message
+            },
+        }
+    }
+}
+
 /// Why no mail was handed over. That is never the same as there being none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
@@ -491,7 +506,7 @@ pub struct MyMail {
     pub unread: usize,
     /// The messages that want an answer or an action of me, the oldest first. A question of a session that ended is
     /// not among them: nobody waits for its answer.
-    pub waits: Vec<MessageSummary>,
+    pub waits: Vec<HandedMessage>,
     /// Those with something unread or a question to me, and the newest of the others.
     pub safehouses: Vec<ListedSafehouse>,
     /// Those with something in them that belongs above, and that this build cannot read.

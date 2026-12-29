@@ -465,26 +465,36 @@ fn read_to(read: mail::ReadSafehouse) -> wire::ReadSafehouse {
     }
 }
 
-/// My mailbox, with its safehouses by ID.
-pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
-    let waits = mine.waits.into_iter().map(|message| wire::Waiting {
-        kind: kind_to(message.kind),
+fn waiting_to(handed: mail::HandedMessage) -> wire::Waiting {
+    let session = match &handed.message.by {
+        mail::Writer::Me => None,
+        mail::Writer::Session { id } => Some(id.clone()),
+    };
+    let message = message_to(handed.message);
+    wire::Waiting {
         message: message.id,
         safehouse: message.safehouse,
+        kind: message.kind,
         from: message.from,
-        session: match message.by {
-            mail::Writer::Me => None,
-            mail::Writer::Session { id } => Some(id),
-        },
-        subject: message.subject.map(subject_to),
+        session,
+        subject: message.subject,
+        body: message.body,
+        asks: message.asks,
         sent_at: message.sent_at,
-    });
+        cut: handed.cut_of.map(|of| wire::Cut { of }),
+    }
+}
+
+/// My mailbox, with what waits and its safehouses by ID.
+pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
+    let mut waits: Vec<_> = mine.waits.into_iter().map(waiting_to).collect();
+    waits.sort_by(|one, other| one.message.cmp(&other.message));
     let mut safehouses: Vec<_> = mine.safehouses.into_iter().map(safehouse_to).collect();
     safehouses.sort_by(|one, other| one.id.cmp(&other.id));
     wire::MyMail {
         me: mine.me,
         unread: mine.unread,
-        waits: waits.collect(),
+        waits,
         safehouses,
         unreadable: mine.unreadable.into_iter().collect(),
     }

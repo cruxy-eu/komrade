@@ -866,9 +866,9 @@ async fn no_address_is_known_when_the_projects_are_not() {
 
 #[test]
 fn a_change_of_my_mail_is_no_state() {
-    let change = r#"{ "change": "waits-changed", "unread": 0, "waits": [] }"#;
+    let change = r#"{ "change": "unread-changed", "unread": 0 }"#;
     let read: MyMailChange = serde_json::from_str(change).unwrap();
-    assert!(matches!(read, MyMailChange::WaitsChanged { unread: 0, .. }));
+    assert!(matches!(read, MyMailChange::UnreadChanged { unread: 0 }));
 }
 
 fn first(process: u32) -> AgentProcess {
@@ -1034,6 +1034,62 @@ async fn i_read_all_that_a_question_says_and_one_that_says_too_little_goes_back(
         as_it_is: None,
     };
     assert_eq!(first.asks.as_deref(), Some(&asks));
+}
+
+#[tokio::test]
+async fn a_question_that_waits_is_whole_and_is_told_once_and_goes_by_itself() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let ask = |request: &str| Ask {
+        request: request.to_owned(),
+        body: MailText::new("It is the fix\nfor the lost lock."),
+        ..asking()
+    };
+    let first = soon(api.ask(&ask("request-1"))).await.unwrap().unwrap();
+    let mut stream = soon(me.follow()).await.unwrap();
+    let Ok(StreamMessage::Snapshot(snapshot)) = soon(stream.next()).await else {
+        panic!("a stream starts with a snapshot")
+    };
+    let mut mine = snapshot.state;
+    let mut told = Vec::new();
+    let mut until = async |is_there: fn(&wire::MyMail) -> bool| {
+        while !is_there(&mine) {
+            let Ok(StreamMessage::Change(change)) = soon(stream.next()).await else {
+                panic!("only changes come after the snapshot")
+            };
+            match &change.change {
+                MyMailChange::WaitingChanged { waiting } => {
+                    told.push(("came", waiting.message.clone()))
+                }
+                MyMailChange::WaitingLeft { message } => told.push(("left", message.clone())),
+                _ => {}
+            }
+            mine.apply(change.change);
+        }
+        mine.clone()
+    };
+
+    let second = soon(api.ask(&ask("request-2"))).await.unwrap().unwrap();
+    let both = until(|mine| mine.waits.len() == 2).await;
+    let reply = Reply {
+        request: "request-1".to_owned(),
+        message: "1".parse().unwrap(),
+        body: MailText::new("main"),
+    };
+    soon(me.reply(&reply)).await.unwrap().unwrap();
+    let one = until(|mine| mine.waits.len() == 1).await;
+
+    let ids: Vec<_> = both.waits.iter().map(|it| it.message.clone()).collect();
+    assert_eq!(ids, [first.id.clone(), second.id.clone()]);
+    assert_eq!(told, [("came", second.id.clone()), ("left", first.id)]);
+    let waits = &one.waits[0];
+    assert_eq!((&waits.message, &waits.body), (&second.id, &ask("").body));
+    let asks = waits.asks.as_ref().unwrap();
+    assert_eq!(
+        (asks.undoing, asks.options.len()),
+        (Some(Undoing::Final), 2)
+    );
+    assert_eq!(waits.cut, None);
 }
 
 #[tokio::test]

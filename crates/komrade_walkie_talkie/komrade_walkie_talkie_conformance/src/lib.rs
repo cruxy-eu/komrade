@@ -186,7 +186,6 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
 
     assert_eq!(store.book().await, Ok(None), "it has no book");
     assert_eq!(store.message(&message_id(1)).await, Ok(None));
-    assert_eq!(store.summary(&message_id(1)).await, Ok(None));
     assert_eq!(
         store.safehouse(&safehouse_id(1), &Reader::Everything).await,
         Ok(None)
@@ -257,11 +256,6 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
             store.message(&message.id).await,
             Ok(Some(message.clone())),
             "a message is read as it was kept"
-        );
-        assert_eq!(
-            store.summary(&message.id).await,
-            Ok(Some(MessageSummary::from(message))),
-            "its summary says the same"
         );
     }
     let book = store.book().await.expect("the store has a book");
@@ -786,7 +780,6 @@ async fn what_is_damaged_is_an_error_and_holds_up_nothing_else<T: StoreUnderTest
         matches!(read, Err(MailStoreError::Unreadable { .. }))
     }
     assert!(is_unreadable(store.message(&first.id).await));
-    assert!(is_unreadable(store.summary(&first.id).await));
     let again = store.sent_with(&writer(API), &first.request).await;
     assert!(is_unreadable(again), "it is not said that nothing was sent");
     let mailbox = store.mailbox(&Holder::Me).await;

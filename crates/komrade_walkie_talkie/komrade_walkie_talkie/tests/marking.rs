@@ -97,7 +97,7 @@ async fn a_question_that_i_read_waits_for_my_answer_and_an_escalation_does_not()
     mail.mark(Actor::Me, up_to(2, 2)).await.unwrap();
 
     let mine = mail.mine().await.unwrap();
-    let waits: Vec<_> = mine.waits.iter().map(|it| it.id.clone()).collect();
+    let waits: Vec<_> = mine.waits.iter().map(|it| it.message.id.clone()).collect();
     assert_eq!((mine.unread, waits), (0, vec![message_id(1)]));
     mail.reply(Actor::Me, replying("a", 1, "Main."))
         .await

@@ -71,7 +71,10 @@ pub fn waiting(number: u64) -> Waiting {
         from: API.parse().unwrap(),
         session: Some("a1b2c3d4".into()),
         subject: None,
+        body: MailText::default(),
+        asks: None,
         sent_at: at(0),
+        cut: None,
     }
 }
 
