@@ -120,6 +120,7 @@ When a session cannot be read, or no look was through in time, there may be more
   It counts what is on the list, with who asks in a terminal, and leaves out what I answered, for as long as its agent can take the answer.
   A line of its menu says of what they are: "2 questions, 1 permission".
   At none there is no number and no line, and neither is there while no daemon answers.
+  While it is not known of every agent whether it waits, the line says so.
 
 ## What the feature serves
 

@@ -1,6 +1,6 @@
 //! How the menu bar item says how much waits for me.
 
-use komrade_questions_client::Waiting;
+use komrade_questions_client::{Terminals, Waiting};
 
 /// What stands next to the icon: nothing when nothing waits.
 pub fn number(waiting: Waiting) -> String {
@@ -10,8 +10,8 @@ pub fn number(waiting: Waiting) -> String {
     }
 }
 
-/// `2 questions, 1 permission`.
-pub fn description(waiting: Waiting) -> String {
+/// `2 questions, 1 permission`, and nothing when it is known that nothing waits.
+pub fn description(waiting: Waiting, terminals: Terminals) -> String {
     let Waiting {
         questions,
         permissions,
@@ -29,7 +29,12 @@ pub fn description(waiting: Waiting) -> String {
         let noun = if count == 1 { one } else { several };
         format!("{count} {noun}")
     });
-    parts.collect::<Vec<_>>().join(", ")
+    let known = parts.collect::<Vec<_>>().join(", ");
+    match (terminals, waiting.total()) {
+        (Terminals::Known, _) => known,
+        (Terminals::NotKnown, 0) => "Whether an agent waits for you is not known".to_owned(),
+        (Terminals::NotKnown, _) => format!("{known}, and maybe more"),
+    }
 }
 
 #[cfg(test)]
@@ -91,7 +96,24 @@ pub(crate) mod tests {
     #[test]
     fn nothing_is_said_when_nothing_waits() {
         assert_eq!(number(Waiting::default()), "");
-        assert_eq!(description(Waiting::default()), "");
+        assert_eq!(description(Waiting::default(), Terminals::Known), "");
+    }
+
+    #[test]
+    fn that_nothing_waits_is_not_said_while_that_is_not_known() {
+        let one = Waiting {
+            permissions: 1,
+            ..Waiting::default()
+        };
+
+        assert_eq!(
+            description(Waiting::default(), Terminals::NotKnown),
+            "Whether an agent waits for you is not known"
+        );
+        assert_eq!(
+            description(one, Terminals::NotKnown),
+            "1 permission, and maybe more"
+        );
     }
 
     #[test]
@@ -105,7 +127,7 @@ pub(crate) mod tests {
 
         assert_eq!(number(waiting), "4");
         assert_eq!(
-            description(waiting),
+            description(waiting, Terminals::Known),
             "2 questions, 1 permission, 1 agent waits"
         );
     }

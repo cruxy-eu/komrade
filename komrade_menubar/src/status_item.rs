@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use komrade_questions_client::{OpenQuestions, Waiting};
+use komrade_questions_client::{Terminals, Waiting};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -161,13 +161,13 @@ impl StatusItem {
     /// Show `status` as the icon, its tooltip and the menu's first line,
     /// and offer the commands that would change it. Show `waiting` as the number
     /// next to the icon and the line below that one.
-    fn show(&self, status: DaemonStatus, waiting: Waiting) {
+    fn show(&self, status: DaemonStatus, waiting: Waiting, terminals: Terminals) {
         let state = status.state;
         let description = NSString::from_str(&status.description());
         self.state_line.setTitle(&description);
-        self.waiting_line
-            .setTitle(&NSString::from_str(&waiting::description(waiting)));
-        self.waiting_line.setHidden(waiting.total() == 0);
+        let waits = waiting::description(waiting, terminals);
+        self.waiting_line.setTitle(&NSString::from_str(&waits));
+        self.waiting_line.setHidden(waits.is_empty());
         for (command, item) in &self.commands {
             item.setHidden(!status.offers(*command));
         }
@@ -207,13 +207,17 @@ impl StatusItem {
                     Some(command) => probe.send(command),
                     None => probe.status(),
                 };
-                let waiting = probe.questions().as_ref().map(OpenQuestions::waiting);
-                let now = (status, waiting.unwrap_or_default());
+                let waits = match &*probe.questions() {
+                    Some(list) => (list.waiting(), list.terminals),
+                    // The state of the daemon says why.
+                    None => (Waiting::default(), Terminals::Known),
+                };
+                let now = (status, waits);
                 if shown != Some(now) {
                     if shown.map(|(status, _)| status) != Some(status) {
                         println!("{}", status.description());
                     }
-                    self.show(status, now.1);
+                    self.show(status, waits.0, waits.1);
                     shown = Some(now);
                 }
                 self.handle_events(Self::LOOK_INTERVAL);
