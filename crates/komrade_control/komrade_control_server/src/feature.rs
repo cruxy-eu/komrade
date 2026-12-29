@@ -29,6 +29,15 @@ pub enum MeIs {
     NoAgent,
 }
 
+/// What becomes of an operation that is carried out while the server stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhenStopped {
+    /// It gets its answer, for as long as the server waits for it.
+    Finishes,
+    /// It is refused at once as unavailable: it only waits for something, and whoever asked asks again.
+    LetsGo,
+}
+
 /// The four things a feature gives the control server to be mounted.
 ///
 /// | The feature gives | The control server does with it |
@@ -62,6 +71,11 @@ pub trait FeatureServer: Send + Sync + 'static {
         _operation: <Self::Feature as Feature>::Operation,
     ) -> impl Future<Output = Reply> + Send {
         std::future::ready(Reply::unavailable())
+    }
+
+    /// What becomes of `operation` when the server stops before it is through.
+    fn when_stopped(&self, _operation: &<Self::Feature as Feature>::Operation) -> WhenStopped {
+        WhenStopped::Finishes
     }
 
     /// Who counts as me. The server asks before it hands the feature an [`Actor`].

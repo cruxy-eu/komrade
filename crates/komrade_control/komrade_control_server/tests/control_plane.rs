@@ -860,6 +860,99 @@ mod live_stream {
     }
 }
 
+/// The server stops while an operation is carried out that never ends.
+mod stopping {
+    use std::time::Instant;
+
+    use komrade_control_server::WhenStopped;
+
+    use super::*;
+
+    struct NeverDone {
+        when_stopped: WhenStopped,
+        asked: watch::Sender<bool>,
+        publisher: Publisher<NoteChange>,
+    }
+
+    impl FeatureServer for NeverDone {
+        type Feature = Notes;
+
+        async fn carry_out(&self, _: Actor, _: NoteOperation) -> Reply {
+            self.asked.send_replace(true);
+            std::future::pending().await
+        }
+
+        fn when_stopped(&self, _: &NoteOperation) -> WhenStopped {
+            self.when_stopped
+        }
+
+        fn may_follow(&self, _: &Actor) -> MayFollow {
+            MayFollow::Yes
+        }
+
+        async fn snapshot(&self) -> exn::Result<Snapshot<NoteState>, SnapshotError> {
+            std::future::pending().await
+        }
+
+        fn publisher(&self) -> &Publisher<NoteChange> {
+            &self.publisher
+        }
+
+        fn followers_changed(&self, _: usize) {}
+    }
+
+    /// How long a server takes to stop. Whoever asked hears that it does.
+    async fn stops_after(when_stopped: WhenStopped, stop_timeout: Duration) -> Duration {
+        let directory = tempfile::tempdir().expect("a directory for the socket");
+        let socket = directory.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).expect("a socket");
+        let (asked, mut is_asked) = watch::channel(false);
+        let mut plane = ControlPlane::new(ControlServerConfiguration {
+            stop_timeout,
+            ..ControlServerConfiguration::default()
+        });
+        let feature = NeverDone {
+            when_stopped,
+            asked,
+            publisher: Publisher::new(),
+        };
+        plane.mount(feature).expect("the feature mounts");
+        let server = ControlServer::start(plane, listener);
+        let client = ControlClient::new(ControlClientConfiguration::new(socket)).expect("a client");
+
+        let stops = async {
+            is_asked
+                .wait_for(|asked| *asked)
+                .await
+                .expect("it is asked");
+            let since = Instant::now();
+            server.stop().await;
+            since.elapsed()
+        };
+        let both = async { tokio::join!(client.send(note("first")), stops) };
+        let (sent, took) = tokio::time::timeout(Duration::from_secs(20), both)
+            .await
+            .expect("whoever asked hears of it");
+        let error = sent.expect_err("nothing was answered");
+        assert!(matches!(*error, SendError::Unavailable { .. }), "{error:?}");
+        took
+    }
+
+    #[tokio::test]
+    async fn a_request_that_only_waits_is_let_go_of_at_once() {
+        let long = Duration::from_secs(15);
+        let took = stops_after(WhenStopped::LetsGo, long).await;
+        assert!(took < long, "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn no_request_outlives_the_server_by_more_than_it_waits() {
+        let short = Duration::from_millis(50);
+        let took = stops_after(WhenStopped::Finishes, short).await;
+        assert!(took >= short, "{took:?}");
+    }
+}
+
 /// The feature stops running, as when its task ended.
 mod closing {
     use super::*;

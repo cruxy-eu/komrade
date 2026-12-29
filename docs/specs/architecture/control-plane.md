@@ -335,6 +335,9 @@ Every frame is a text frame, from the server to the client, and holds one messag
 
 - **The server ends the stream with a close frame.**
   It closes with `1001 Going Away` when the daemon stops, and with `1011 Internal Error` when the feature cannot give a snapshot or does not run any more.
+- **A server that stops lets go at once of an operation that only waits**, as `wait-for-answer` does, and answers it with `503`: whoever asked asks the next one.
+  The feature says which of its operations that are.
+  Every other one gets its answer for five seconds more, and is then answered with `503` as well.
 - **A feature that stopped running leaves no stream open.**
   Its streams end at once, a stream that opens later ends before its snapshot, and its operations are answered with `503`.
   A feature may still carry out the operations that need nothing of what ended, as `fleet` does with pairing and the polling when its directory cannot be read.

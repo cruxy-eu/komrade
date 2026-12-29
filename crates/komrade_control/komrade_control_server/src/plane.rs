@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use crate::byte_stream;
 use crate::feature::{MayFollow, MeIs, Outcome, Reply};
 use crate::proof::{AnyProofs, NoProofs, Proofs};
+use crate::server::Ending;
 use crate::stream::{self, FeatureStream, StreamContext, SubjectStream};
 use crate::{
     ByteSubjectServer, ControlServerConfiguration, FeatureServer, MountError, MountSubjectError,
@@ -175,7 +176,7 @@ pub(crate) enum Answer {
 /// A mounted feature, of whichever type.
 pub(crate) trait Mounted: Send + Sync {
     /// Reads the body of a request of `actor` as an operation of the feature, and carries it out.
-    fn answer(&self, actor: Actor, body: Bytes) -> Boxed<'_, Answer>;
+    fn answer(&self, actor: Actor, body: Bytes, ending: Ending) -> Boxed<'_, Answer>;
 
     /// Who counts as me for the feature.
     fn me_is(&self) -> MeIs;
@@ -225,7 +226,7 @@ impl<F: FeatureServer> Drop for Counted<F> {
 }
 
 impl<F: FeatureServer> Mounted for MountedFeature<F> {
-    fn answer(&self, actor: Actor, body: Bytes) -> Boxed<'_, Answer> {
+    fn answer(&self, actor: Actor, body: Bytes, ending: Ending) -> Boxed<'_, Answer> {
         Box::pin(async move {
             let feature = <F::Feature as Feature>::NAME;
             let unreadable = |error: serde_json::Error| {
@@ -254,10 +255,18 @@ impl<F: FeatureServer> Mounted for MountedFeature<F> {
                 Ok(operation) => operation,
                 Err(error) => return unreadable(error),
             };
-            let reply = if self.feature.publisher().is_closed() {
-                self.feature.carry_out_closed(actor, operation).await
-            } else {
-                self.feature.carry_out(actor, operation).await
+            let when_stopped = self.feature.when_stopped(&operation);
+            let carried_out = async {
+                if self.feature.publisher().is_closed() {
+                    self.feature.carry_out_closed(actor, operation).await
+                } else {
+                    self.feature.carry_out(actor, operation).await
+                }
+            };
+            let reply = tokio::select! {
+                biased;
+                reply = carried_out => reply,
+                () = ending.of(when_stopped) => return unavailable(),
             };
             match reply {
                 Reply(Outcome::Unavailable) => unavailable(),

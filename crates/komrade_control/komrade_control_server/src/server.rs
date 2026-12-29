@@ -19,7 +19,7 @@ use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::feature::{MeIs, Outcome};
+use crate::feature::{MeIs, Outcome, WhenStopped};
 use crate::plane::{Answer, Mounted, MountedKind};
 use crate::proof::{self, AnyProofs, Peer};
 use crate::stream::StreamContext;
@@ -37,6 +37,26 @@ const UNMOUNTED_SUBJECT_STREAM: &str = "/api/{feature}/subjects/{kind}/stream";
 /// The path of the bytes of a subject of a kind that is not mounted with any.
 const UNMOUNTED_SUBJECT_BYTES: &str = "/api/{feature}/subjects/{kind}/bytes";
 
+/// When a server that stops waits no more for the operations that are carried out.
+#[derive(Clone)]
+pub(crate) struct Ending {
+    stopping: watch::Receiver<bool>,
+    out_of_time: watch::Receiver<bool>,
+}
+
+impl Ending {
+    /// Waits until an operation is let go of. Without anybody who could say so it never is.
+    pub(crate) async fn of(self, when_stopped: WhenStopped) {
+        let mut said = match when_stopped {
+            WhenStopped::LetsGo => self.stopping,
+            WhenStopped::Finishes => self.out_of_time,
+        };
+        if said.wait_for(|said| *said).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 /// What every request of one feature reaches.
 #[derive(Clone)]
 struct Shared {
@@ -44,6 +64,7 @@ struct Shared {
     proofs: Arc<dyn AnyProofs>,
     request_limit: RequestSizeLimit,
     stream: StreamContext,
+    ending: Ending,
 }
 
 impl Shared {
@@ -95,9 +116,15 @@ impl ControlPlane {
             proofs,
         } = self;
         let (stopping, stopped) = watch::channel(false);
+        let (out_of_time, is_out_of_time) = watch::channel(false);
+        let ending = Ending {
+            stopping: stopped.clone(),
+            out_of_time: is_out_of_time,
+        };
         let open = Arc::new(watch::Sender::new(0));
         let streams = ControlStreams {
             stopping,
+            out_of_time,
             open: open.subscribe(),
         };
         let context = StreamContext {
@@ -128,6 +155,7 @@ impl ControlPlane {
                     proofs: Arc::clone(&proofs),
                     request_limit: configuration.request_limit,
                     stream: context.clone(),
+                    ending: ending.clone(),
                 };
                 let feature = Router::new()
                     .route(&format!("/api/{name}/operations"), post(operation))
@@ -175,12 +203,13 @@ impl ControlPlane {
 /// What ends the live streams of a control plane's router. Letting go of it ends them too.
 pub struct ControlStreams {
     stopping: watch::Sender<bool>,
+    out_of_time: watch::Sender<bool>,
     open: watch::Receiver<usize>,
 }
 
 impl ControlStreams {
     /// Ends every live stream with `1001 Going Away`, ends every one that opens from now on the same way,
-    /// and waits until none is open.
+    /// and waits until none is open. Operations that [only wait](WhenStopped::LetsGo) are let go of.
     pub async fn stop(mut self) {
         self.stopping.send_replace(true);
         let _ = self.open.wait_for(|open| *open == 0).await;
@@ -194,6 +223,9 @@ impl fmt::Debug for ControlStreams {
             .finish_non_exhaustive()
     }
 }
+
+/// How long a connection may take to end after its request was let go of.
+const LETS_GO_WITHIN: Duration = Duration::from_secs(1);
 
 /// A server of the control plane alone, on a Unix socket of its own: for tests, and for a process that serves
 /// nothing else. The daemon merges [`ControlPlane::into_router`] into the router of its socket instead.
@@ -235,7 +267,9 @@ impl ControlServer {
     ///
     /// The server takes no new request, and every follower gets a close frame with `1001 Going Away`.
     /// The requests that are being answered get their answers, for as long as the
-    /// [stop timeout](crate::ControlServerConfiguration::stop_timeout).
+    /// [stop timeout](crate::ControlServerConfiguration::stop_timeout). Those that [only wait](WhenStopped::LetsGo) are
+    /// refused at once, and all others after that time, because each connection is a task of its own, and would go on
+    /// after the one that accepts them ended.
     pub async fn stop(self) {
         let Self {
             stop_timeout,
@@ -243,12 +277,16 @@ impl ControlServer {
             stopping,
             mut serving,
         } = self;
+        let out_of_time = streams.out_of_time.clone();
         let stopped = async {
             streams.stop().await;
             stopping.send_replace(true);
             let _ = (&mut serving).await;
         };
         if tokio::time::timeout(stop_timeout, stopped).await.is_err() {
+            out_of_time.send_replace(true);
+            stopping.send_replace(true);
+            let _ = tokio::time::timeout(LETS_GO_WITHIN, &mut serving).await;
             serving.abort();
         }
     }
@@ -272,7 +310,7 @@ async fn operation(
         Err(error) => return refused(&error),
     };
     let answer = match to_bytes(body, shared.request_limit.bytes()).await {
-        Ok(body) => shared.mounted.answer(actor, body).await,
+        Ok(body) => shared.mounted.answer(actor, body, shared.ending).await,
         Err(error) => Answer::Refused(RequestError::Unreadable {
             reason: format!(
                 "the body was not read, and the server takes {}: {error}",

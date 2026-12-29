@@ -93,7 +93,7 @@ pub use error::{
     AttachError, MountError, MountSubjectError, PingIntervalError, RequestSizeLimitError,
     SnapshotError, StreamBacklogError, SubjectSnapshotError,
 };
-pub use feature::{FeatureServer, MayFollow, MeIs, Reply, SnapshotResult};
+pub use feature::{FeatureServer, MayFollow, MeIs, Reply, SnapshotResult, WhenStopped};
 pub use plane::ControlPlane;
 pub use proof::{NotProven, Peer, Proofs};
 pub use publisher::{Closing, Publisher, SubjectPublisher};
