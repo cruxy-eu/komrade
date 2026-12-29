@@ -136,7 +136,9 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 - A command that waits for one that is over and that I answered is told the answer, also when its agent was gone before it had it.
 - The command ends when its agent does: it would print the answer to nobody.
 - After a restart the 45 seconds begin anew.
-- An agent whose turn is over is not [woken](../plan.md#b3-delivery) yet, so it has the answer in its next turn.
+- **An agent whose turn is over is woken by the answer.**
+  Its command runs in the background, and Claude Code begins a turn when that ends, which was seen after an hour too.
+  When no command waits any more, the mail with the answer [wakes it](walkie-talkie.md#who-is-woken).
 
 ### Another answer
 

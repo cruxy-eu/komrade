@@ -13,6 +13,7 @@
 //! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
 //! | [`TakeDelivery`] | Hands an agent its mail as it works, answered with [`Delivery`]. |
 //! | [`DeliveryPrinted`] | Says that a delivery was printed for its agent. |
+//! | [`WaitToWake`] | Waits until an agent that does nothing is to begin a turn for its mail, answered with [`Wake`]. |
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
 //! | [`ListMessages`] | Reads the messages of a [`Scope`] one after the other, for me alone, answered with [`ListedMessages`]. |
@@ -29,7 +30,7 @@ mod text;
 
 pub use delivery::{
     AgentProcess, Delivery, DeliveryError, DeliveryPrinted, HandedMail, Moment, Rest, TakeDelivery,
-    Takes, Turn, Unread, UnreadMessage,
+    Takes, Turn, Unread, UnreadMessage, WaitToWake, Wake,
 };
 use komrade_control_api::Feature;
 /// The names that mail speaks of, which its types carry.

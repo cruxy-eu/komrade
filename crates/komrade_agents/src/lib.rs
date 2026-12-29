@@ -46,6 +46,7 @@ use std::path::Path;
 pub use conversation::{ConversationId, ConversationIdError};
 pub use delivery::{
     HandedOverText, MailHandedOver, MessageThatWaits, RestOfMail, UnreadMail, unread_text,
+    wake_text,
 };
 pub use dialog::{
     Dialog, DialogAnswer, DialogChoice, DialogDoes, DialogEnd, DialogHook, DialogPicks,
@@ -314,6 +315,14 @@ impl AgentCli {
     pub fn read_hook_use(self, input: &str) -> HookUse {
         match self {
             Self::Claude => claude::read_hook_use(input),
+        }
+    }
+
+    /// The conversation whose turn a hook of it was told in `input` that it ended. `None` when it is something else, or a
+    /// helper of the agent speaks.
+    pub fn read_end_of_turn(self, input: &str) -> Option<ConversationId> {
+        match self {
+            Self::Claude => claude::read_end_of_turn(input),
         }
     }
 

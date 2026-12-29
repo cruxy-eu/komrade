@@ -9,6 +9,7 @@ mod dialog;
 mod hook;
 mod mail;
 mod report;
+mod wake;
 
 use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
@@ -43,7 +44,7 @@ use crate::error::CmdError;
 use crate::local_daemon::asking::Asks;
 use crate::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
 
-pub use hook::{hook, hook_that_waits};
+pub use hook::{hook, hook_that_waits, hook_that_wakes};
 
 /// An agent CLI, as a command names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

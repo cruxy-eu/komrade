@@ -40,10 +40,11 @@ use komrade_control_server::{
 use komrade_kernel::{MailMark, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
-    DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, Loaded, LoadedMailbox,
-    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output,
-    Reference, Request, SendError, SendMessage, Sent, Since, Sought, Speaks, TakeDelivery, Ticket,
-    ToHear, ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
+    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
+    MailStores, Output, Reference, Request, Rests, SendError, SendMessage, Sent, Since, Sought,
+    Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
+    WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -147,6 +148,14 @@ enum Message {
         session: SessionId,
         reply: oneshot::Sender<KnownMail>,
     },
+    /// What is known for whoever waits to wake the agent of a session.
+    WaitsToWake {
+        session: SessionId,
+        wait: WaitToWake,
+        reply: oneshot::Sender<KnownWake>,
+    },
+    /// An agent may do something else than before.
+    AgentsChanged,
     Snapshot(SnapshotWanted),
     /// My mailbox may be another one.
     Look,
@@ -216,6 +225,11 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     pub fn addresses_changed(&self) {
         // The task is gone when it failed, and then nobody waits.
         let _ = self.messages.send(Message::AddressesChanged);
+    }
+
+    /// The turn of an agent ended, or something else of what it does is another one: whoever waits to wake one looks again.
+    pub fn agents_changed(&self) {
+        let _ = self.messages.send(Message::AgentsChanged);
     }
 
     /// The session `id` ended, and its record is gone.
@@ -312,6 +326,68 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         answered.await.ok()
     }
 
+    /// Waits until the agent that began `wait` rests and has mail that is worth a turn, or until the time is over. None when
+    /// the mail does not run.
+    async fn wait_to_wake(
+        &self,
+        session: SessionAsks,
+        wait: WaitToWake,
+    ) -> Option<Result<Wake, DeliveryError>> {
+        let over = Instant::now() + self.waits_within;
+        let mut news = self.news.clone();
+        loop {
+            // What comes while it looks has it look again.
+            news.mark_unchanged();
+            match self.wake_now(&session, &wait).await? {
+                Ok(Wake::NotYet) => {}
+                known => return Some(known),
+            }
+            match tokio::time::timeout_at(over, news.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return None,
+                Err(_) => return Some(Ok(Wake::NotYet)),
+            }
+        }
+    }
+
+    async fn wake_now(
+        &self,
+        session: &SessionAsks,
+        wait: &WaitToWake,
+    ) -> Option<Result<Wake, DeliveryError>> {
+        let SessionAsks { id, address } = session.clone();
+        // Before anything is said of it: what an agent runs would take the place of the one that waits for the agent.
+        let rests = match rests_now(&*self.addresses, &id, &wait.agent).await {
+            Rests::Yes => Rests::Yes,
+            Rests::No => Rests::No,
+            Rests::ForAnother => return Some(Err(DeliveryError::NotItsAgent)),
+            Rests::NotKnown { reason } => {
+                return Some(Err(DeliveryError::AgentNotKnown { reason }));
+            }
+        };
+        let (reply, answered) = oneshot::channel();
+        let asked = Message::WaitsToWake {
+            session: id.clone(),
+            wait: wait.clone(),
+            reply,
+        };
+        self.messages.send(asked).ok()?;
+        let addresses = match answered.await.ok()? {
+            KnownWake::LetGo => return Some(Ok(Wake::LetGo)),
+            KnownWake::NotKnown { addresses } if rests == Rests::Yes => addresses,
+            KnownWake::NotKnown { .. } | KnownWake::Nothing => return Some(Ok(Wake::NotYet)),
+        };
+        let actor = komrade_walkie_talkie::Actor::Session { id, address };
+        let request = Request::Wake {
+            wait: wait.clone(),
+            addresses,
+        };
+        match self.ask(actor, request).await? {
+            Answer::Woken(woken) => Some(woken),
+            _ => None,
+        }
+    }
+
     /// Looks for mail until it is there or the time is over. It takes none, so nothing is lost with whoever left.
     async fn wait_for(
         &self,
@@ -353,6 +429,13 @@ impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
             (wire::Asked::Request(request), actor) => self.ask(wire::actor(actor), request).await,
             (wire::Asked::Take(_) | wire::Asked::Printed(_), Actor::Me) => {
                 Some(Answer::Delivered(Err(DeliveryError::NotASession)))
+            }
+            (wire::Asked::Wake(_), Actor::Me) => {
+                Some(Answer::Woken(Err(DeliveryError::NotASession)))
+            }
+            (wire::Asked::Wake(wait), Actor::Session { id, address }) => {
+                let woken = self.wait_to_wake(SessionAsks { id, address }, wait).await;
+                woken.map(Answer::Woken)
             }
             (wire::Asked::Take(take), Actor::Session { id, address }) => {
                 let delivered = self.take_delivery(SessionAsks { id, address }, take).await;
@@ -458,6 +541,14 @@ async fn speaks_now(agents: &impl Agents, session: &SessionId, agent: &AgentProc
     })
 }
 
+/// Whether `agent` is the one of `session` and does nothing.
+async fn rests_now(agents: &impl Agents, session: &SessionId, agent: &AgentProcess) -> Rests {
+    let rests = tokio::time::timeout(ADDRESSES_WITHIN, agents.rests(session, agent)).await;
+    rests.unwrap_or_else(|_| Rests::NotKnown {
+        reason: "the daemon could not say in time".to_owned(),
+    })
+}
+
 /// Something that the task waits for, next to what else it does.
 type Work<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -544,6 +635,16 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
             Message::MailOf { session, reply } => {
                 // Whoever asked may have left.
                 let _ = reply.send(self.walkie_talkie.mail_of(&session));
+            }
+            Message::WaitsToWake {
+                session,
+                wait,
+                reply,
+            } => {
+                let _ = reply.send(self.walkie_talkie.waits_to_wake(&session, &wait));
+            }
+            Message::AgentsChanged => {
+                self.tells.send_replace(());
             }
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
