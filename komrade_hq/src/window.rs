@@ -2269,9 +2269,12 @@ mod tests {
         cx.update(|window, cx| {
             hq.update(cx, |hq, cx| {
                 hq.command(Command::Inbox(all), window, cx);
-                // Without an agent that is at work, the newest comes first.
+                // The newest comes first, but for a workspace whose agent is at work or asks me something.
+                let now = Utc::now();
                 let no_agents = Input::SessionsRefused(Refusal::NotServed);
-                hq.arrive(no_agents, Utc::now(), window, cx);
+                hq.arrive(no_agents, now, window, cx);
+                let asked_elsewhere = Input::Mail(fixtures::mail_at(now));
+                hq.arrive(asked_elsewhere, now, window, cx);
             });
         });
         cx.run_until_parked();
