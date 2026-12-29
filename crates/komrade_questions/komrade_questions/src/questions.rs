@@ -951,6 +951,7 @@ impl Questions {
         };
         match mailed {
             Mailed::Sent => self.end(id, How::Answered, now, out),
+            Mailed::SessionEnded => self.end(id, How::AskerGone, now, out),
             Mailed::NoMailbox => {
                 held.mail = Mail::NoMailbox;
                 out.push(Output::LookAgain);
@@ -1773,6 +1774,27 @@ mod tests {
         assert_eq!((how(&out), questions.open().count()), (None, 1));
         assert_eq!(letter(&questions.handle(Input::TimePassed, at(49))), None);
         assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
+    }
+
+    #[test]
+    fn a_question_whose_session_ended_before_anybody_had_the_answer_is_over_and_keeps_it() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(looked(StillAsks::Gone), at(2));
+        assert!(letter(&questions.handle(Input::TimePassed, at(2))).is_some());
+        // It may have arrived, and the session ends before that is known.
+        questions.handle(mailed(Mailed::NotNow), at(3));
+        assert!(letter(&questions.handle(Input::TimePassed, at(48))).is_some());
+        let out = questions.handle(mailed(Mailed::SessionEnded), at(49));
+        let over = out.iter().find_map(|it| match it {
+            Output::Left(over) => Some((&over.how, over.sent.as_ref().map(|it| &it.given))),
+            _ => None,
+        });
+        assert_eq!(over, Some((&How::AskerGone, Some(&given(2)))));
+        assert_eq!(questions.open().count(), 0);
+        assert_eq!(
+            letter(&questions.handle(Input::TimePassed, at(4_000))),
+            None
+        );
     }
 
     #[test]

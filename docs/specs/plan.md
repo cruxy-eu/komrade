@@ -748,7 +748,7 @@ komrade's skills came with [B2](#b2-mail), which was the first to need it.
 
 Delivers:
 
-- `komrade_agents`: Claude Code as data, used by `komrade_session`, `komrade_machine`, the daemon and the CLI.
+- `komrade_agents`: Claude Code as data, used by `komrade_agent_status`, `komrade_machine`, the daemon and the CLI.
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ, which is started also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
   The list in the dialog is the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`, which says what the agent does with the operation `report-agent`: an agent started by komrade has its hooks, and the address of its session when it has one, for that session alone.
