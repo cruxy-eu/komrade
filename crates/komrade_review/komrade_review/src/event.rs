@@ -25,6 +25,9 @@ pub enum KnownSince {
     /// it, and the first delivery of a forge of which nothing was kept.
     BeforeTheStart,
     /// It came while this run knew what there was before, or while no daemon ran and the archive knew it.
+    ///
+    /// Of a merge: the pull request was open when a forge last named it, in this run or in the archive, or it was merged
+    /// after its change was known in this run. Every other merge is from before the start.
     ThisRun,
 }
 
@@ -87,6 +90,7 @@ pub enum ReviewEvent {
         pull_request: PullRequestNumber,
         head: CommitId,
         at: Timestamp,
+        known: KnownSince,
     },
     /// What a merged pull request of the change is called and where it went is known now. It was merged before, and was
     /// kept by a build that did not keep this.

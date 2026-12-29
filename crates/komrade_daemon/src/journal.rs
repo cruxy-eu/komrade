@@ -149,12 +149,13 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
             pull_request,
             head,
             at,
+            known,
         } => {
             let merged = PullRequestBecame::Merged {
                 head: head.clone(),
                 at: *at,
             };
-            Some(about_pull_request(change, *pull_request, merged))
+            is_news(*known).then(|| about_pull_request(change, *pull_request, merged))
         }
         ReviewEvent::ChangeLeft { change } => Some(about_change(change, Kind::ChangeLeft)),
         ReviewEvent::ForgeAsked(asked) => Some(of_a_question(asked)),
@@ -470,6 +471,16 @@ mod tests {
         FeatureEvent::WalkieTalkie(Box::new(event))
     }
 
+    fn merged(known: KnownSince) -> ReviewEvent {
+        ReviewEvent::PullRequestMerged {
+            change: change(),
+            pull_request: number(7),
+            head: commit("c"),
+            at: at(),
+            known,
+        }
+    }
+
     fn news(news: PullRequestNews) -> ReviewEvent {
         ReviewEvent::PullRequestChanged {
             change: change(),
@@ -527,12 +538,7 @@ mod tests {
             failed: 1,
             running: 0,
         };
-        let merged = ReviewEvent::PullRequestMerged {
-            change: change(),
-            pull_request: number(7),
-            head: commit("c"),
-            at: at(),
-        };
+        let merged = merged(KnownSince::ThisRun);
         for (event, expected, became) in [
             (
                 news(PullRequestNews::Came {
@@ -594,6 +600,7 @@ mod tests {
                 number: number(13),
                 known: KnownSince::BeforeTheStart,
             }),
+            merged(KnownSince::BeforeTheStart),
             news(PullRequestNews::Edited { number: number(13) }),
             ReviewEvent::ChangeMarkedUnread { change: change() },
         ] {
