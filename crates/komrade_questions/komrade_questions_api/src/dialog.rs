@@ -67,6 +67,7 @@ pub fn question_of_dialog(run: &str, dialog: &str) -> QuestionId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AnsweredWhere, Asked, Facts, Part, Pick, QuestionText, Speaker, Standing};
 
     #[test]
     fn a_dialog_asks_the_same_question_each_time_and_another_dialog_another_one() {
@@ -85,13 +86,50 @@ mod tests {
     fn a_dialog_is_left_with_what_it_ended_with_until_that_is_kept() {
         let id = question_of_dialog("one", "toolu_1");
         let written = format!(
-            r#"{{"is":"ended","ended":{{"id":"{id}","speaker":{{"run":"one","order":20}},"ended":{{"with":"answer","reads":[[{{"answers":[2]}}]]}}}}}}"#
+            r#"{{"is":"ended","ended":{{"id":"{id}","speaker":{{"run":"one","order":20}},"at":"2026-06-25T13:58:20Z","ended":{{"with":"answer","reads":[[{{"answers":[2]}}]]}}}}}}"#
         );
         let left: LeftDialog = serde_json::from_str(&written).unwrap();
         assert_eq!(left.id(), &id);
         assert_eq!(serde_json::to_string(&left).unwrap(), written);
         let kept = serde_json::to_string(&left.kept()).unwrap();
         assert_eq!(kept, format!(r#"{{"is":"kept","id":"{id}"}}"#));
+    }
+
+    #[test]
+    fn an_open_dialog_is_left_with_what_it_asks() {
+        let id = question_of_dialog("one", "toolu_1");
+        let ask = Ask {
+            id: id.clone(),
+            speaker: Speaker {
+                run: "one".to_owned(),
+                process: None,
+                helper: None,
+                prompt: None,
+                order: 10,
+            },
+            standing: Standing::StandsStill,
+            asked: Asked::Choice {
+                parts: vec![Part {
+                    text: QuestionText::new("Which colour?"),
+                    title: None,
+                    background: None,
+                    choices: Vec::new(),
+                    advice: None,
+                    pick: Pick::One,
+                    is_cut: false,
+                }],
+            },
+            asked_at: "2026-06-25T13:58:02Z".parse().unwrap(),
+            answered: AnsweredWhere::Here,
+            facts: Facts::default(),
+            ticket: None,
+        };
+        let left = LeftDialog::Open { ask };
+        let written = format!(
+            r#"{{"is":"open","ask":{{"id":"{id}","speaker":{{"run":"one","order":10}},"standing":"stands-still","asked":{{"kind":"choice","parts":[{{"text":"Which colour?","pick":"one"}}]}},"asked_at":"2026-06-25T13:58:02Z","answered":"here"}}}}"#
+        );
+        assert_eq!(serde_json::to_string(&left).unwrap(), written);
+        assert_eq!(serde_json::from_str::<LeftDialog>(&written).unwrap(), left);
     }
 
     #[test]

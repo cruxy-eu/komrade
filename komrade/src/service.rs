@@ -16,11 +16,13 @@ pub struct UserServices;
 impl UserServices {
     /// The variables a service takes over from the shell that installs it.
     /// A service does not inherit the shell's environment, so without `PATH`
-    /// the daemon would not find `tmux` and `git`.
-    const ENV: [&str; 4] = [
+    /// the daemon would not find `tmux` and `git`, and without the directories
+    /// it would read others than the CLI and the hooks write.
+    const ENV: [&str; 5] = [
         "PATH",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
         "XDG_RUNTIME_DIR",
     ];
 

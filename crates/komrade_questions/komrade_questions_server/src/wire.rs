@@ -289,6 +289,7 @@ pub(crate) fn dialog_ended(session: SessionId, ended: api::DialogEnded) -> core:
     core::DialogEnded {
         id: ended.id,
         asker: asker(session, ended.speaker),
+        at: ended.at,
         ended: match ended.ended {
             // One that cannot be read was given all the same.
             api::EndedWith::Answer { reads } => {

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chrono::Utc;
 use komrade_control_api::{Actor, RunId, StreamMessage, Token};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
@@ -17,10 +18,11 @@ use komrade_questions::{
 };
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
-    Facts, How, Keeping, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange,
-    QuestionsClient, ReadLog, ReadLogError, Speaker, Standing, Terminals, TookAnswerError, Waited,
+    Facts, How, Keeping, LeftDialog, OpenQuestions, Part, PartGiven, Pick, QuestionText,
+    QuestionsChange, QuestionsClient, ReadLog, ReadLogError, Speaker, Standing, Terminals,
+    TookAnswerError, Waited,
 };
-use komrade_questions_server::{NoMail, QuestionsEvents, QuestionsServer};
+use komrade_questions_server::{LeftIs, NoMail, QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -314,6 +316,7 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     let ended = DialogEnded {
         id: id(),
         speaker: speaker(20),
+        at: Utc::now(),
         ended: EndedWith::Answer {
             reads: vec![number(2)],
         },
@@ -429,6 +432,7 @@ async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known
     let ended = DialogEnded {
         id: id(),
         speaker: speaker(20),
+        at: Utc::now(),
         ended: EndedWith::Answer {
             reads: vec![vec![long]],
         },
@@ -756,26 +760,42 @@ async fn the_log_is_read_in_parts_the_last_first_and_by_me_alone() {
 }
 
 #[tokio::test]
-async fn what_a_dialog_ended_with_is_heard_once_it_is_kept() {
+async fn what_was_left_of_a_question_that_was_over_long_ago_does_not_write_over_its_row() {
     let store = MemoryQuestionStore::new();
     let served = Served::over(store.clone()).await;
     let agent = served.asked().await;
-    store.fails("the disk is full");
-    let ended = DialogEnded {
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+    let ended = |number_of_it| DialogEnded {
         id: id(),
         speaker: speaker(20),
+        at: Utc::now(),
         ended: EndedWith::Answer {
-            reads: vec![number(2)],
+            reads: vec![number(number_of_it)],
         },
     };
-    let mut heard = tokio::spawn(async move { agent.dialog_ended(ended).await });
-    let list = served.list_once(|it| it.over(&id()).is_some()).await;
-    assert_eq!(list.questions, []);
-    let soon = tokio::time::timeout(Duration::from_millis(50), &mut heard);
-    assert!(soon.await.is_err(), "it is on disk alone");
+    agent.dialog_ended(ended(2)).await.unwrap().unwrap();
+    served.questions.stop(Duration::from_secs(20)).await;
+    let row = store.load(10).await.unwrap().questions;
+    assert!(matches!(row[..], [KeptQuestion::Over(_)]), "{row:?}");
 
-    store.works_again();
-    heard.await.unwrap().unwrap().unwrap();
-    let kept = store.load(10).await.unwrap().questions;
-    assert!(matches!(kept[..], [KeptQuestion::Over(_)]), "{kept:?}");
+    let config = QuestionsConfig {
+        over_known: 0,
+        ..Served::config()
+    };
+    let next = Served::with(TwoSessions, config, store.clone()).await;
+    let session = "a1b2c3d4".into();
+    let ask = ask();
+    let ended = ended(1);
+    for left in [
+        LeftDialog::Open { ask: ask.clone() },
+        LeftDialog::Ended {
+            ask: Some(ask),
+            ended,
+        },
+    ] {
+        let taken = next.questions.take_left(&session, None, left).await;
+        assert_eq!(taken, LeftIs::Done);
+    }
+    next.questions.stop(Duration::from_secs(20)).await;
+    assert_eq!(store.load(10).await.unwrap().questions, row);
 }

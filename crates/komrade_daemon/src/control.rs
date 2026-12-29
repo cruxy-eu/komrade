@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
 
 use axum::Router;
 use exn::ResultExt;
@@ -17,6 +18,7 @@ use komrade_kernel::{JournalId, MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_machine::config::ProjectsConfig;
+use komrade_machine::dialog_files::DialogFiles;
 use komrade_questions::{QuestionStores, QuestionsConfig, QuestionsEvent};
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use komrade_review::ReviewEvent;
@@ -40,7 +42,7 @@ use crate::couriers::CouriersHere;
 use crate::event::FeatureEvent;
 use crate::health::PollingHealth;
 use crate::journal::Entries;
-use crate::left_dialogs;
+use crate::left_dialogs::LeftByHooks;
 use crate::mail_addresses::AddressesHere;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
@@ -68,6 +70,16 @@ pub enum ControlError {
     /// A daemon that does not know what I answered would write over it.
     #[error("what is kept of the questions cannot be loaded")]
     QuestionsNotLoaded,
+}
+
+/// How often it is looked what the hooks of agents left, for what they said while the daemon was too slow.
+const LOOKS_FOR_LEFT_EVERY: Duration = Duration::from_secs(30);
+
+async fn take_left(mounted: &Mounted, left: &mut LeftByHooks) {
+    if let Some(questions) = mounted.questions.get() {
+        let sessions = mounted.served_sessions.get().map(AsRef::as_ref);
+        left.take(questions, sessions).await;
+    }
 }
 
 /// The control plane of a daemon: the features it mounts, which it serves on its Unix socket alone.
@@ -442,15 +454,19 @@ impl Control {
         Ok(self)
     }
 
-    /// The same control plane, whose questions know what the hooks of agents left in `files` while no daemon heard them.
-    /// It is there before anybody is served.
-    pub async fn with_left_dialogs(self, files: AgentFiles) -> Self {
-        if let Some(questions) = self.mounted.questions.get() {
-            let sessions = self.mounted.served_sessions.get().map(AsRef::as_ref);
-            let taken = left_dialogs::take(questions, sessions, files).await;
-            // The store may take long, or fail.
-            tokio::spawn(taken.leave_once_saved());
-        }
+    /// The same control plane, whose questions know what the hooks of agents left in `dialogs` while no daemon heard them,
+    /// before anybody is served, and from then on what they were too slow to hear. A session of which `agents` has nothing
+    /// ended.
+    pub async fn with_left_dialogs(self, dialogs: DialogFiles, agents: AgentFiles) -> Self {
+        let mut left = LeftByHooks::new(dialogs, agents);
+        take_left(&self.mounted, &mut left).await;
+        let mounted = Arc::clone(&self.mounted);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(LOOKS_FOR_LEFT_EVERY).await;
+                take_left(&mounted, &mut left).await;
+            }
+        });
         self
     }
 

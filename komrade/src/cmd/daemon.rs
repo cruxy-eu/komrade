@@ -17,6 +17,7 @@ use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
 use komrade_fleet::{FleetStores, PollingChoice};
 use komrade_machine::agent_files::AgentFiles;
+use komrade_machine::dialog_files::DialogFiles;
 use komrade_machine::prelude::*;
 use komrade_machine::{Client, ConfigResolver};
 use komrade_net::{Identity, Machines, Mesh, MeshOpts};
@@ -317,7 +318,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
                 kept_in.display()
             ))
         })?
-        .with_left_dialogs(AgentFiles::new(dirs.agent_files()))
+        .with_left_dialogs(
+            DialogFiles::new(dirs.dialogs()),
+            AgentFiles::new(dirs.agent_files()),
+        )
         .await;
     let journal = control.journal().cloned();
     let questions = control.questions().cloned();

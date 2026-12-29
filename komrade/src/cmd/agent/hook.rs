@@ -12,7 +12,8 @@ use komrade_agents::{
     AgentCli, AgentEvent, DialogHook, HookUse, Patience, SessionOfAgent, introduction_text,
 };
 use komrade_dirs::KomradeDirs;
-use komrade_machine::agent_files::{AgentFiles, now};
+use komrade_machine::agent_files::now;
+use komrade_machine::dialog_files::DialogFiles;
 use komrade_sessions_client::{Actor, SessionId};
 use komrade_walkie_talkie_client::{AgentProcess, WalkieTalkieClient};
 use rustix::process::getppid;
@@ -64,7 +65,7 @@ async fn wait_for_me(cli: AgentCli, moment: Moment) -> Option<()> {
     let of = OfSession::from_env(cli)?;
     let hook = cli.read_dialog(&told().await?)?;
     let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
-    let files = AgentFiles::new(KomradeDirs::from_env().ok()?.agent_files());
+    let files = DialogFiles::new(KomradeDirs::from_env().ok()?.dialogs());
     let agent = AgentOfHook {
         session: of.session,
         run: of.run,
@@ -229,7 +230,7 @@ impl Called {
             }
         };
         if let Some((agent, hook)) = &dialog {
-            dialog::leave(&reports.files, agent, hook).await;
+            dialog::leave(&reports.dialogs, agent, hook).await;
         }
         let mail = async {
             match (hook, asks) {
@@ -242,7 +243,7 @@ impl Called {
                 }
                 (None, Some(asks)) => {
                     if let Some((agent, hook)) = dialog {
-                        say_of_dialog(&agent, &hook, reports, asks).await;
+                        say_of_dialog(&agent, &hook, reports.socket.clone(), asks).await;
                     }
                     None
                 }
@@ -325,12 +326,11 @@ async fn hand_over(
 async fn say_of_dialog(
     agent: &AgentOfHook,
     hook: &DialogHook,
-    reports: &Reports,
+    socket: PathBuf,
     asks: Asks,
 ) -> Option<()> {
-    let daemon = as_who_asks(Some(reports.socket.clone()).into(), asks);
-    let daemon = daemon.await.ok()?;
-    dialog::say(&daemon.questions(), &reports.files, agent, hook).await;
+    let daemon = as_who_asks(Some(socket).into(), asks).await.ok()?;
+    dialog::say(&daemon.questions(), agent, hook).await;
     Some(())
 }
 

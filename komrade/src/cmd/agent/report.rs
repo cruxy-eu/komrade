@@ -8,6 +8,7 @@ use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::AgentFiles;
+use komrade_machine::dialog_files::DialogFiles;
 use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient};
 use tokio::time::Instant;
 
@@ -18,6 +19,7 @@ const REPORTED_WITHIN: Duration = Duration::from_secs(1);
 #[derive(Clone)]
 pub struct Reports {
     pub files: AgentFiles,
+    pub dialogs: DialogFiles,
     /// The socket of the daemon.
     pub socket: PathBuf,
 }
@@ -27,6 +29,7 @@ impl Reports {
     pub fn to(dirs: &KomradeDirs, socket: PathBuf) -> Self {
         Self {
             files: AgentFiles::new(dirs.agent_files()),
+            dialogs: DialogFiles::new(dirs.dialogs()),
             socket,
         }
     }
