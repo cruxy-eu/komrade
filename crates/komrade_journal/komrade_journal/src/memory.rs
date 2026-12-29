@@ -28,12 +28,18 @@ impl MemoryJournalStore {
         Self::default()
     }
 
-    /// Has the entry `number` be nothing that this build reads from now on.
+    /// Has the entry `number` be nothing that this build reads from now on, but for its moment.
     pub fn make_unreadable(&self, number: EntryNumber) {
-        if let Some(kept) = self.kept().as_mut() {
-            let reason = "a test made it so".to_owned();
-            let unreadable = KeptEntry::Unreadable { number, reason };
-            kept.entries.insert(number, unreadable);
+        if let Some(entry) = self
+            .kept()
+            .as_mut()
+            .and_then(|it| it.entries.get_mut(&number))
+        {
+            *entry = KeptEntry::Unreadable {
+                number,
+                at: entry.at(),
+                reason: "a test made it so".to_owned(),
+            };
         }
     }
 
@@ -43,6 +49,16 @@ impl MemoryJournalStore {
 }
 
 impl Kept {
+    fn is(&self, journal: &JournalId) -> Result<(), JournalStoreError> {
+        if self.id == *journal {
+            return Ok(());
+        }
+        Err(JournalStoreError::AnotherJournal {
+            kept: self.id.clone(),
+            journal: journal.clone(),
+        })
+    }
+
     fn span(&self) -> Option<Span> {
         let (oldest, _) = self.entries.first_key_value()?;
         let (newest, _) = self.entries.last_key_value()?;
@@ -90,12 +106,7 @@ impl JournalStore for MemoryJournalStore {
             id: journal.clone(),
             entries: BTreeMap::new(),
         });
-        if next.id != *journal {
-            return Err(JournalStoreError::AnotherJournal {
-                kept: next.id,
-                journal: journal.clone(),
-            });
-        }
+        next.is(journal)?;
         for entry in entries {
             next.append(entry)?;
         }
@@ -105,32 +116,39 @@ impl JournalStore for MemoryJournalStore {
 
     async fn page(
         &self,
+        journal: &JournalId,
         after: Option<EntryNumber>,
         most: usize,
     ) -> Result<Option<Page>, JournalStoreError> {
-        Ok(self.kept().as_ref().and_then(|kept| {
-            let from = after.map_or(Bound::Unbounded, Bound::Excluded);
-            let entries = kept.entries.range((from, Bound::Unbounded));
-            Some(Page {
-                entries: entries.take(most).map(|(_, it)| it.clone()).collect(),
-                span: kept.span()?,
-            })
+        let kept = self.kept();
+        let Some(kept) = kept.as_ref() else {
+            return Ok(None);
+        };
+        kept.is(journal)?;
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        let entries = kept.entries.range((from, Bound::Unbounded));
+        Ok(kept.span().map(|span| Page {
+            entries: entries.take(most).map(|(_, it)| it.clone()).collect(),
+            span,
         }))
     }
 
-    async fn cut(&self, keep: Keep, now: Timestamp) -> Result<Cut, JournalStoreError> {
+    async fn cut(
+        &self,
+        journal: &JournalId,
+        keep: Keep,
+        now: Timestamp,
+    ) -> Result<Cut, JournalStoreError> {
         let mut kept = self.kept();
         let Some(kept) = kept.as_mut() else {
             return Ok(Cut::Done);
         };
+        kept.is(journal)?;
         let Some(span) = kept.span() else {
             return Ok(Cut::Done);
         };
         let piece = kept.entries.iter().take(CUT_AT_ONCE);
-        let piece = piece.map(|(number, entry)| match entry {
-            KeptEntry::Entry(entry) => (*number, Some(entry.at)),
-            KeptEntry::Unreadable { .. } => (*number, None),
-        });
+        let piece = piece.map(|(number, entry)| (*number, entry.at()));
         let Some(last) = keep.cut_through(piece, span.newest, now) else {
             return Ok(Cut::Done);
         };

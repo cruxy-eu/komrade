@@ -69,6 +69,11 @@ fn entry_row(row: &Row) -> Result<Option<EntryRow>, JournalStoreError> {
     Ok(at.zip(entry).map(|(at, entry)| EntryRow { at, entry }))
 }
 
+/// The moment in the column `at` of a row that has it after its number, when it is one.
+fn moment(row: &Row) -> Result<Option<Timestamp>, JournalStoreError> {
+    Ok(text(row, 1)?.and_then(|at| kept_entry::read_moment(&at).ok()))
+}
+
 async fn id_of(connection: &Connection) -> Result<Option<JournalId>, JournalStoreError> {
     let rows = connection.query("SELECT journal FROM journal_book WHERE id = ?1", [ROW]);
     let mut rows = rows.await.map_err(failed)?;
@@ -76,7 +81,8 @@ async fn id_of(connection: &Connection) -> Result<Option<JournalId>, JournalStor
         return Ok(None);
     };
     let id = text(&row, 0)?.ok_or_else(|| unreadable("its ID is no text"))?;
-    JournalId::new(&id).map(Some).map_err(unreadable)
+    let id = JournalId::new(&id).map_err(|_| unreadable("its ID is none"))?;
+    Ok(Some(id))
 }
 
 /// The numbers of the oldest and the newest entry. Each is one step in the table: one query for both reads all of it.
@@ -110,6 +116,17 @@ async fn journal_of(
     }
 }
 
+/// Fails when `kept` is not `journal`.
+fn is_the_one(kept: JournalId, journal: &JournalId) -> Result<(), JournalStoreError> {
+    if kept == *journal {
+        return Ok(());
+    }
+    Err(JournalStoreError::AnotherJournal {
+        kept,
+        journal: journal.clone(),
+    })
+}
+
 /// The entries that `after` selects with `values`, in its order.
 async fn entries(
     connection: &Connection,
@@ -129,6 +146,7 @@ async fn entries(
             Ok(entry) => KeptEntry::Entry(Box::new(entry)),
             Err(error) => KeptEntry::Unreadable {
                 number,
+                at: moment(&row)?,
                 reason: error.to_string(),
             },
         });
@@ -148,13 +166,7 @@ async fn keep(
     let kept = journal_of(connection).await?;
     let mut newest = kept.as_ref().map(|(_, span)| span.newest);
     match kept {
-        Some((kept, _)) if kept != *journal => {
-            return Err(JournalStoreError::AnotherJournal {
-                kept,
-                journal: journal.clone(),
-            });
-        }
-        Some(_) => {}
+        Some((kept, _)) => is_the_one(kept, journal)?,
         None => {
             let made = connection.execute(
                 "INSERT INTO journal_book (id, journal) VALUES (?1, ?2)",
@@ -192,19 +204,20 @@ async fn keep(
 
 async fn cut(
     connection: &Connection,
+    journal: &JournalId,
     keep: Keep,
     now: Timestamp,
 ) -> Result<Cut, JournalStoreError> {
-    let Some(span) = span_of(connection).await? else {
+    let Some((kept, span)) = journal_of(connection).await? else {
         return Ok(Cut::Done);
     };
+    is_the_one(kept, journal)?;
     let query = "SELECT number, at FROM journal_entries ORDER BY number LIMIT ?1";
     let rows = connection.query(query, [limit(CUT_AT_ONCE)]).await;
     let mut rows = rows.map_err(failed)?;
     let mut piece = Vec::new();
     while let Some(row) = rows.next().await.map_err(failed)? {
-        let at = text(&row, 1)?.and_then(|at| kept_entry::read_moment(&at).ok());
-        piece.push((number(&row)?, at));
+        piece.push((number(&row)?, moment(&row)?));
     }
     drop(rows);
     let is_full = piece.len() == CUT_AT_ONCE;
@@ -260,29 +273,37 @@ impl JournalStore for SqliteJournalStore {
 
     async fn page(
         &self,
+        journal: &JournalId,
         after: Option<EntryNumber>,
         most: usize,
     ) -> Result<Option<Page>, JournalStoreError> {
         let mut connection = self.database.connect().map_err(failed)?;
         // As in `load`.
         let transaction = connection.transaction().await.map_err(failed)?;
-        let Some((_, span)) = journal_of(&transaction).await? else {
+        let Some((kept, span)) = journal_of(&transaction).await? else {
             return Ok(None);
         };
-        let after = after.map_or(Ok(0), column)?;
+        is_the_one(kept, journal)?;
+        // Nothing comes after a number that the database cannot hold.
+        let after = after.map_or(0, |after| column(after).unwrap_or(i64::MAX));
         let next = "WHERE number > ?1 ORDER BY number LIMIT ?2";
         let entries = entries(&transaction, next, vec![after, limit(most)]).await?;
         transaction.commit().await.map_err(failed)?;
         Ok(Some(Page { entries, span }))
     }
 
-    async fn cut(&self, keep: Keep, now: Timestamp) -> Result<Cut, JournalStoreError> {
+    async fn cut(
+        &self,
+        journal: &JournalId,
+        keep: Keep,
+        now: Timestamp,
+    ) -> Result<Cut, JournalStoreError> {
         let mut connection = self.database.connect_to_write().await.map_err(failed)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await
             .map_err(failed)?;
-        let cut = cut(&transaction, keep, now).await;
+        let cut = cut(&transaction, journal, keep, now).await;
         let ended = match cut {
             Ok(_) => transaction.commit().await,
             Err(_) => transaction.rollback().await,
@@ -394,10 +415,14 @@ mod tests {
                 store.load(1).await.is_err_and(|it| is_damaged(&it)),
                 "{damage}"
             );
-            let page = store.page(None, 1).await;
+            let page = store.page(&journal(), None, 1).await;
             assert!(page.is_err_and(|it| is_damaged(&it)), "{damage}");
             let appended = store.append(&journal(), &[entry(2)]).await;
             assert!(appended.is_err_and(|it| is_damaged(&it)), "{damage}");
+            let cut = store
+                .cut(&journal(), Keep::default(), Timestamp::UNIX_EPOCH)
+                .await;
+            assert!(cut.is_err_and(|it| is_damaged(&it)), "{damage}");
         }
     }
 

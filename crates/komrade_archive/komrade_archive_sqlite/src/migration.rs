@@ -665,6 +665,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_archive_of_before_the_journal_gets_its_tables_and_keeps_what_it_has() {
+        let data = data();
+        let of_before = &schema::STEPS[..9];
+        assert_eq!(schema::newest(of_before), 9);
+        migrate(&data, of_before).await.expect("made");
+        for statement in [
+            "INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 813)",
+            "INSERT INTO mailboxes (holder, mailbox) VALUES ('me', '{}')",
+        ] {
+            write_to(&data.database, statement).await;
+        }
+        assert_eq!(state(&data.database, "journal_entries").await, (9, None));
+
+        migrate(&data, schema::STEPS)
+            .await
+            .expect("brought up to date");
+
+        let newest = schema::newest(schema::STEPS);
+        for (table, rows) in [
+            ("mail_book", 1),
+            ("mailboxes", 1),
+            ("journal_book", 0),
+            ("journal_entries", 0),
+        ] {
+            let now = state(&data.database, table).await;
+            assert_eq!(now, (newest, Some(rows)), "{table}");
+        }
+        let copy = data.backups.join("archive-schema-9.db");
+        assert_eq!(state(&copy, "mail_book").await, (9, Some(1)));
+    }
+
+    #[tokio::test]
     async fn a_step_that_fails_leaves_nothing_and_the_next_opening_takes_it_again() {
         let data = data();
         let failed = migrate(&data, &[ONE, TWO_THAT_FAILS]).await;

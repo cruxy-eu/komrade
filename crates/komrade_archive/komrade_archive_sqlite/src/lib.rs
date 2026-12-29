@@ -40,6 +40,7 @@
 mod archive;
 mod change_marks;
 mod connection;
+mod document;
 mod fleet_directory;
 mod former;
 mod former_files;

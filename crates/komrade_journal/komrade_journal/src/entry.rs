@@ -3,7 +3,6 @@
 use std::fmt;
 use std::num::NonZeroU64;
 
-use chrono::TimeDelta;
 use komrade_kernel::{
     Address, BranchName, CommitId, ForgeHost, ItemNumber, MessageId, Repository, SafehouseId,
     SessionAddress, SessionId, WorkspaceAddress,
@@ -99,7 +98,7 @@ pub enum Kind {
     ForgeAsked {
         question: ForgeQuestion,
         because: AskedBecause,
-        took: TimeDelta,
+        took_ms: u64,
         outcome: AskOutcome,
     },
     ChangeAppeared,

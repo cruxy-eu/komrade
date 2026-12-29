@@ -61,13 +61,12 @@ fn kind(kind: &core::Kind) -> api::Kind {
         core::Kind::ForgeAsked {
             question: asked,
             because,
-            took,
+            took_ms,
             outcome: ended,
         } => api::Kind::ForgeAsked {
             question: question(asked),
             because: reason(*because),
-            // A question takes no time at all when the clock was set back meanwhile.
-            took_ms: took.num_milliseconds().try_into().unwrap_or(0),
+            took_ms: *took_ms,
             outcome: outcome(*ended),
         },
         core::Kind::ChangeAppeared => api::Kind::ChangeAppeared,
@@ -208,7 +207,7 @@ fn pull_request(became: &core::PullRequestBecame) -> api::PullRequestBecame {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeDelta, TimeZone, Utc};
+    use chrono::{TimeZone, Utc};
     use komrade_kernel::{CommitId, ItemNumber};
 
     use super::*;
@@ -223,10 +222,10 @@ mod tests {
 
     #[test]
     fn a_question_to_a_forge_keeps_all_that_is_said_of_it() {
-        let asked = |took| core::Kind::ForgeAsked {
+        let asked = core::Kind::ForgeAsked {
             question: core::ForgeQuestion::Merges { branches: 23 },
             because: core::AskedBecause::ToldToAsk,
-            took,
+            took_ms: 230,
             outcome: core::AskOutcome::Answered {
                 points: Some(core::Points {
                     cost: 1,
@@ -236,10 +235,10 @@ mod tests {
                 }),
             },
         };
-        let expected = |took_ms| api::Kind::ForgeAsked {
+        let expected = api::Kind::ForgeAsked {
             question: api::ForgeQuestion::Merges { branches: 23 },
             because: api::AskedBecause::ToldToAsk,
-            took_ms,
+            took_ms: 230,
             outcome: api::AskOutcome::Answered {
                 points: Some(api::Points {
                     cost: 1,
@@ -250,8 +249,7 @@ mod tests {
             },
         };
 
-        assert_eq!(kind(&asked(TimeDelta::milliseconds(230))), expected(230));
-        assert_eq!(kind(&asked(TimeDelta::milliseconds(-5))), expected(0));
+        assert_eq!(kind(&asked), expected);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! Each type here says how the one of the journal that it names is written. A part that is added there does not compile
 //! until it is here too.
 
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
     Head, Kind, MessageKind, Points, PullRequestBecame, Subject, WaitsFor,
@@ -16,6 +16,8 @@ use komrade_kernel::{
     SessionAddress, SessionId, WorkspaceAddress,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::document::place_of;
 
 /// What is kept is no entry that this build reads, or an entry could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -43,7 +45,7 @@ pub(crate) fn write(entry: &Entry) -> Result<EntryRow, KeptEntryError> {
         reason,
     };
     KeptHappened::serialize(&entry.happened, &mut serializer)
-        .map_err(|error| not_written(error.to_string()))?;
+        .map_err(|error| not_written(place_of(&error)))?;
     Ok(EntryRow {
         at: entry.at.to_rfc3339_opts(SecondsFormat::AutoSi, true),
         entry: String::from_utf8(document).map_err(|error| not_written(error.to_string()))?,
@@ -53,8 +55,8 @@ pub(crate) fn write(entry: &Entry) -> Result<EntryRow, KeptEntryError> {
 /// The entry `number`, of which `row` is the row.
 pub(crate) fn read(number: EntryNumber, row: &EntryRow) -> Result<Entry, KeptEntryError> {
     let mut document = serde_json::Deserializer::from_str(&row.entry);
-    let happened = KeptHappened::deserialize(&mut document).map_err(not_an_entry)?;
-    document.end().map_err(not_an_entry)?;
+    let happened = KeptHappened::deserialize(&mut document).map_err(damaged)?;
+    document.end().map_err(damaged)?;
     Ok(Entry {
         number,
         at: read_moment(&row.at)?,
@@ -64,8 +66,12 @@ pub(crate) fn read(number: EntryNumber, row: &EntryRow) -> Result<Entry, KeptEnt
 
 /// The moment in the column `at`.
 pub(crate) fn read_moment(at: &str) -> Result<DateTime<Utc>, KeptEntryError> {
-    let at = DateTime::parse_from_rfc3339(at).map_err(not_an_entry)?;
+    let at = DateTime::parse_from_rfc3339(at).map_err(|_| not_an_entry("its moment is none"))?;
     Ok(at.to_utc())
+}
+
+fn damaged(error: serde_json::Error) -> KeptEntryError {
+    not_an_entry(place_of(&error))
 }
 
 fn not_an_entry(error: impl ToString) -> KeptEntryError {
@@ -109,26 +115,6 @@ optional!(optional_actor: Actor, "KeptActor");
 optional!(optional_subject: Subject, "KeptSubject");
 optional!(optional_points: Points, "KeptPoints");
 optional!(optional_waits_for: WaitsFor, "KeptWaitsFor");
-
-mod milliseconds {
-    use chrono::TimeDelta;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(
-        took: &TimeDelta,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_i64(took.num_milliseconds())
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<TimeDelta, D::Error> {
-        let took = i64::deserialize(deserializer)?;
-        TimeDelta::try_milliseconds(took)
-            .ok_or_else(|| serde::de::Error::custom("it took longer than can be"))
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "Happened")]
@@ -190,8 +176,7 @@ enum KeptKind {
         question: ForgeQuestion,
         #[serde(with = "KeptAskedBecause")]
         because: AskedBecause,
-        #[serde(rename = "took_ms", with = "milliseconds")]
-        took: TimeDelta,
+        took_ms: u64,
         #[serde(with = "KeptAskOutcome")]
         outcome: AskOutcome,
     },
@@ -361,63 +346,48 @@ enum KeptMessageKind {
 mod tests {
     use super::*;
 
-    fn entry(actor: Option<Actor>, subject: Option<Subject>, kind: Kind) -> Entry {
-        Entry {
-            number: EntryNumber::FIRST,
-            at: "2026-12-28T13:58:02.418Z".parse().unwrap(),
-            happened: Happened {
-                actor,
-                subject,
-                kind,
-            },
-        }
-    }
+    /// Every entry of [`examples`](komrade_journal_conformance::examples), one on each line, as it is kept.
+    const KEPT: &str = include_str!("kept_entry.jsonl");
 
     #[test]
-    fn an_entry_is_kept_as_this_row() {
-        let resets_at = "2026-12-28T14:00:00Z".parse().unwrap();
-        let asked = Kind::ForgeAsked {
-            question: ForgeQuestion::Merges { branches: 7 },
-            because: AskedBecause::ToldToAsk,
-            took: TimeDelta::milliseconds(412),
-            outcome: AskOutcome::Answered {
-                points: Some(Points {
-                    cost: 1,
-                    remaining: 4_821,
-                    limit: 5_000,
-                    resets_at,
-                }),
-            },
-        };
-        let host = "github.com".parse().unwrap();
-        let blocked = Kind::SessionStatusChanged {
-            from: AgentStatus::Working,
-            to: AgentStatus::Blocked {
-                on: Some(WaitsFor::Permission),
-            },
-            became_at: resets_at,
-        };
-        let id = "a1b2c3d4".into();
-        for (entry, document) in [
-            (
-                entry(Some(Actor::Daemon), Some(Subject::Forge { host }), asked),
-                r#"{"actor":"daemon","subject":{"forge":{"host":"github.com"}},"kind":{"forge-asked":{"question":{"merges":{"branches":7}},"because":"told-to-ask","took_ms":412,"outcome":{"answered":{"points":{"cost":1,"remaining":4821,"limit":5000,"resets_at":"2026-12-28T14:00:00Z"}}}}}}"#,
-            ),
-            (
-                entry(None, Some(Subject::Session { id, address: None }), blocked),
-                r#"{"subject":{"session":{"id":"a1b2c3d4"}},"kind":{"session-status-changed":{"from":"working","to":{"blocked":{"on":"permission"}},"became_at":"2026-12-28T14:00:00Z"}}}"#,
-            ),
-            (
-                entry(None, None, Kind::ChangeLeft),
-                r#"{"kind":"change-left"}"#,
-            ),
-        ] {
+    fn every_kind_with_every_value_is_kept_as_it_always_was() {
+        let examples = komrade_journal_conformance::examples();
+        assert_eq!(examples.len(), KEPT.lines().count());
+
+        for (happened, document) in examples.into_iter().zip(KEPT.lines()) {
+            let entry = Entry {
+                number: EntryNumber::FIRST,
+                at: "2026-12-28T13:58:02.418Z".parse().unwrap(),
+                happened,
+            };
             let row = EntryRow {
                 at: "2026-12-28T13:58:02.418Z".to_owned(),
                 entry: document.to_owned(),
             };
             assert_eq!(write(&entry).as_ref(), Ok(&row));
             assert_eq!(read(entry.number, &row), Ok(entry));
+        }
+    }
+
+    #[test]
+    fn the_reason_of_a_damaged_entry_says_where_and_not_what_stands_there() {
+        for (at, entry) in [
+            ("yesterday", r#"{"kind":"change-left"}"#),
+            ("2026-12-28T13:58:02Z", r#"{"kind":"a-secret"}"#),
+            (
+                "2026-12-28T13:58:02Z",
+                r#"{"kind":{"events-missed":{"events":"a-secret"}}}"#,
+            ),
+        ] {
+            let row = EntryRow {
+                at: at.to_owned(),
+                entry: entry.to_owned(),
+            };
+            let reason = read(EntryNumber::FIRST, &row).unwrap_err().to_string();
+            assert!(
+                !reason.contains("secret") && !reason.contains(at),
+                "{reason}"
+            );
         }
     }
 

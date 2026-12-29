@@ -23,6 +23,8 @@ pub enum KeptEntry {
     /// It is there, and is nothing that this build reads.
     Unreadable {
         number: EntryNumber,
+        /// When it was, when that can be read.
+        at: Option<Timestamp>,
         reason: String,
     },
 }
@@ -32,6 +34,14 @@ impl KeptEntry {
         match self {
             Self::Entry(entry) => entry.number,
             Self::Unreadable { number, .. } => *number,
+        }
+    }
+
+    /// When it was, when that can be read.
+    pub fn at(&self) -> Option<Timestamp> {
+        match self {
+            Self::Entry(entry) => Some(entry.at),
+            Self::Unreadable { at, .. } => *at,
         }
     }
 }
@@ -158,17 +168,27 @@ pub trait JournalStore: Send + Sync {
         entries: &[Entry],
     ) -> impl Future<Output = Result<(), JournalStoreError>> + Send;
 
-    /// The `most` oldest entries after `after`, or from the oldest on. `None` when nothing was ever kept.
+    /// The `most` oldest entries of `journal` after `after`, or from the oldest on. `None` when nothing was ever kept.
+    ///
+    /// # Errors
+    ///
+    /// [`JournalStoreError::AnotherJournal`] when `journal` is not the one that is kept.
     fn page(
         &self,
+        journal: &JournalId,
         after: Option<EntryNumber>,
         most: usize,
     ) -> impl Future<Output = Result<Option<Page>, JournalStoreError>> + Send;
 
-    /// Lets the oldest entries go that `keep` does not keep at `now`, a piece at a time, so that whoever writes next
-    /// does not wait for long.
+    /// Lets the oldest entries of `journal` go that `keep` does not keep at `now`, a piece at a time, so that whoever
+    /// writes next does not wait for long.
+    ///
+    /// # Errors
+    ///
+    /// As for [`page`](Self::page).
     fn cut(
         &self,
+        journal: &JournalId,
         keep: Keep,
         now: Timestamp,
     ) -> impl Future<Output = Result<Cut, JournalStoreError>> + Send;
@@ -178,6 +198,8 @@ pub trait JournalStore: Send + Sync {
 pub const CUT_AT_ONCE: usize = 500;
 
 /// Why the journal was not read or kept.
+///
+/// Only [`Unavailable`](Self::Unavailable) is worth trying again: with any other one the store says the same the next time.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JournalStoreError {
     #[error("the journal could not be read or written where it is kept: {reason}")]

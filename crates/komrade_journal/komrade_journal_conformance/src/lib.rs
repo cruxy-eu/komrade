@@ -3,6 +3,8 @@
 //! ```ignore
 //! komrade_journal_conformance::check::<MyStoreUnderTest>().await;
 //! ```
+//!
+//! [`examples`] has the entries that hold everything that one can.
 
 mod examples;
 
@@ -13,6 +15,8 @@ use komrade_journal::{
 };
 use komrade_kernel::JournalId;
 
+pub use examples::all as examples;
+
 /// The store to check, made empty for each part of the check.
 pub trait StoreUnderTest {
     type Store: JournalStore;
@@ -22,7 +26,7 @@ pub trait StoreUnderTest {
 
     fn store(&self) -> &Self::Store;
 
-    /// Has what is kept of the entry `number` be nothing that this build reads.
+    /// Has what is kept of the entry `number` be nothing that this build reads, but for its moment.
     fn damage(&self, number: EntryNumber) -> impl Future<Output = ()>;
 }
 
@@ -95,7 +99,7 @@ async fn append(store: &impl JournalStore, entries: &[Entry]) {
 
 /// The numbers of all that `store` holds.
 async fn numbers(store: &impl JournalStore) -> Vec<u64> {
-    let page = store.page(None, usize::from(u16::MAX)).await;
+    let page = store.page(&journal(), None, usize::from(u16::MAX)).await;
     let entries = page.expect("a page").map(|page| page.entries);
     let entries = entries.unwrap_or_default().into_iter();
     entries.map(|it| it.number().get().get()).collect()
@@ -112,18 +116,18 @@ async fn an_empty_store_holds_nothing<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
 
-    let cut = store.cut(Keep::default(), first_moment()).await;
+    let cut = store.cut(&journal(), Keep::default(), first_moment()).await;
     append(store, &[]).await;
 
     assert_eq!(cut, Ok(Cut::Done));
     assert_eq!(store.load(10).await, Ok(None), "no entry makes no journal");
-    assert_eq!(store.page(None, 10).await, Ok(None));
+    assert_eq!(store.page(&journal(), None, 10).await, Ok(None));
 }
 
 async fn an_entry_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
-    let happened = examples::all();
+    let happened = examples();
     let entries: Vec<Entry> = (1..)
         .zip(happened)
         .map(|(of, happened)| Entry {
@@ -178,12 +182,15 @@ async fn the_same_entries_again_are_no_error_and_other_ones_are_refused<T: Store
     assert_eq!(refused, Err(given));
 
     let another = JournalId::new("000000").expect("an ID");
-    let refused = store.append(&another, &entries([4])).await;
     let error = JournalStoreError::AnotherJournal {
         kept: journal(),
-        journal: another,
+        journal: another.clone(),
     };
-    assert_eq!(refused, Err(error));
+    let refused = store.append(&another, &entries([4])).await;
+    assert_eq!(refused, Err(error.clone()));
+    assert_eq!(store.page(&another, None, 10).await, Err(error.clone()));
+    let cut = store.cut(&another, keeping(1, 1), first_moment()).await;
+    assert_eq!(cut, Err(error));
     assert_eq!(numbers(store).await, [1, 2, 3]);
 }
 
@@ -205,9 +212,10 @@ async fn pages_follow_one_another<T: StoreUnderTest>() {
         (Some(8), 3, &[9]),
         (Some(9), 3, &[]),
         (Some(20), 3, &[]),
+        (Some(u64::MAX), 3, &[]),
         (None, 0, &[]),
     ] {
-        let read = store.page(after.map(number), most).await;
+        let read = store.page(&journal(), after.map(number), most).await;
         assert_eq!(read, page(expected), "{most} after {after:?}");
     }
 
@@ -229,19 +237,24 @@ async fn what_has_to_go_goes_and_the_numbers_go_on<T: StoreUnderTest>() {
         .collect();
     append(store, &of_days).await;
 
-    let cut = store.cut(keeping(5, 100), start + days(7)).await;
+    let cut = store
+        .cut(&journal(), keeping(5, 100), start + days(7))
+        .await;
     assert_eq!(cut, Ok(Cut::Done));
     // The fourth is too old, and the third before it is not.
     assert_eq!(numbers(store).await, [3, 4, 5, 6]);
 
     assert_eq!(
-        store.cut(keeping(5, 2), start + days(7)).await,
+        store.cut(&journal(), keeping(5, 2), start + days(7)).await,
         Ok(Cut::Done)
     );
     assert_eq!(numbers(store).await, [5, 6]);
 
     let much_later = start + days(1_000);
-    assert_eq!(store.cut(keeping(5, 100), much_later).await, Ok(Cut::Done));
+    assert_eq!(
+        store.cut(&journal(), keeping(5, 100), much_later).await,
+        Ok(Cut::Done)
+    );
     assert_eq!(numbers(store).await, [6], "the newest one stays");
     let refused = store.append(&journal(), &entries([5])).await;
     assert_eq!(
@@ -261,12 +274,12 @@ async fn a_large_cut_goes_a_piece_at_a_time<T: StoreUnderTest>() {
     append(store, &entries(1..=last)).await;
     let only_one = keeping(90, 1);
 
-    let first = store.cut(only_one, first_moment()).await;
+    let first = store.cut(&journal(), only_one, first_moment()).await;
     let left: Vec<u64> = (at_once + 1..=last).collect();
     assert_eq!(first, Ok(Cut::MoreMayGo));
     assert_eq!(numbers(store).await, left);
 
-    let second = store.cut(only_one, first_moment()).await;
+    let second = store.cut(&journal(), only_one, first_moment()).await;
     assert_eq!(second, Ok(Cut::Done));
     assert_eq!(numbers(store).await, [last]);
 }
@@ -286,17 +299,32 @@ async fn an_entry_that_is_damaged_holds_up_no_other<T: StoreUnderTest>() {
         assert_eq!(whole.as_slice(), kept([entry(1), entry(3), entry(4)]));
         let is_named =
             matches!(second, KeptEntry::Unreadable { number: it, .. } if *it == number(2));
+        assert_eq!(second.at(), Some(first_moment()));
         assert!(is_named, "{second:?}");
     };
-    let page = store.page(None, 10).await.expect("a page");
+    let page = store.page(&journal(), None, 10).await.expect("a page");
     is_as_expected(&page.expect("a journal").entries);
     let loaded = store.load(10).await.expect("loaded");
     is_as_expected(&loaded.expect("a journal").tail);
 
     append(store, &entries([5])).await;
-    let cut = store.cut(keeping(90, 2), first_moment()).await;
+    let cut = store.cut(&journal(), keeping(90, 2), first_moment()).await;
     assert_eq!(cut, Ok(Cut::Done));
     assert_eq!(numbers(store).await, [4, 5]);
+
+    // It goes by its age, as every other one does.
+    under_test.damage(number(4)).await;
+    let later = first_moment() + days(6);
+    append(store, &[entry_at(6, later), entry_at(7, later)]).await;
+    let cut = store
+        .cut(&journal(), keeping(5, 100), first_moment() + days(5))
+        .await;
+    assert_eq!(cut, Ok(Cut::Done));
+    assert_eq!(numbers(store).await, [4, 5, 6, 7]);
+    under_test.damage(number(5)).await;
+    let cut = store.cut(&journal(), keeping(5, 100), later).await;
+    assert_eq!(cut, Ok(Cut::Done));
+    assert_eq!(numbers(store).await, [6, 7]);
 }
 
 #[cfg(test)]

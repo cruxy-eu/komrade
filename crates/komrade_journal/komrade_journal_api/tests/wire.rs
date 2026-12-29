@@ -58,18 +58,146 @@ fn kind_is_written_as(kind: Kind, mut json: Value) {
     is_written_as(&numbered(814, kind), &json);
 }
 
-/// The example of each kind. It does not compile while a kind has none, and fails when one is of another kind.
-macro_rules! each_kind {
-    ($($kind:pat => $example:expr,)+) => {{
-        let _has_an_example = |kind: &Kind| match kind {
-            $($kind => (),)+
+/// An example of each pattern of a type. It does not compile while a value of the type has none, and it fails when one
+/// is of another pattern.
+macro_rules! each {
+    ($type:ty: $($pattern:pat => $example:expr,)+) => {{
+        let _has_an_example = |value: &$type| match value {
+            $($pattern => (),)+
         };
         [$({
-            let example = $example;
-            assert!(matches!(example, $kind), "{example:?}");
+            let example: $type = $example;
+            assert!(matches!(example, $pattern), "{example:?}");
             example
         }),+]
     }};
+}
+
+fn points() -> Points {
+    Points {
+        cost: 1,
+        remaining: 4942,
+        limit: 5000,
+        resets_at: at(LATER),
+    }
+}
+
+/// A kind with each value that one can hold, and with every key that is left out when it is empty.
+fn each_value_in_a_kind() -> Vec<Kind> {
+    let repository = || "github.com/acme/widgets".parse().expect("a repository");
+    let because = AskedBecause::ToldToAsk;
+    let mut kinds = Vec::new();
+    kinds.extend(
+        each![ForgeQuestion:
+            ForgeQuestion::PullRequests => ForgeQuestion::PullRequests,
+            ForgeQuestion::Merges { .. } => ForgeQuestion::Merges { branches: 7 },
+            ForgeQuestion::Number { .. } => ForgeQuestion::Number { number: item(13), repositories: 2 },
+            ForgeQuestion::Titles { .. } => ForgeQuestion::Titles { repositories: 3 },
+            ForgeQuestion::Text { .. } => ForgeQuestion::Text { number: item(14), repository: repository() },
+            ForgeQuestion::Unknown => ForgeQuestion::Unknown,
+        ]
+        .map(|question| asked(question, because, AskOutcome::NotSignedIn)),
+    );
+    kinds.extend(
+        each![AskedBecause:
+            AskedBecause::BeganToWork => AskedBecause::BeganToWork,
+            AskedBecause::PullRequestLookedAt => AskedBecause::PullRequestLookedAt,
+            AskedBecause::ToldToAsk => AskedBecause::ToldToAsk,
+            AskedBecause::BranchesJoined => AskedBecause::BranchesJoined,
+            AskedBecause::SomebodyWaits => AskedBecause::SomebodyWaits,
+            AskedBecause::Unknown => AskedBecause::Unknown,
+        ]
+        .map(|because| {
+            asked(
+                ForgeQuestion::PullRequests,
+                because,
+                AskOutcome::NotSignedIn,
+            )
+        }),
+    );
+    kinds.extend(
+        each![AskOutcome:
+            AskOutcome::Answered { points: Some(_) } => AskOutcome::Answered { points: Some(points()) },
+            AskOutcome::Answered { points: None } => AskOutcome::Answered { points: None },
+            AskOutcome::NotSignedIn => AskOutcome::NotSignedIn,
+            AskOutcome::MustWait { .. } => AskOutcome::MustWait { until: at(LATER) },
+            AskOutcome::Unreachable { points: Some(_) } => AskOutcome::Unreachable { points: Some(points()) },
+            AskOutcome::Unreachable { points: None } => AskOutcome::Unreachable { points: None },
+            AskOutcome::Unknown => AskOutcome::Unknown,
+        ]
+        .map(|outcome| asked(ForgeQuestion::PullRequests, because, outcome)),
+    );
+    kinds.extend(
+        each![Head:
+            Head::Local => Head::Local,
+            Head::Pushed => Head::Pushed,
+            Head::Unknown => Head::Unknown,
+        ]
+        .map(|head| Kind::ChangeMoved {
+            head,
+            from: commit("a"),
+            to: commit("b"),
+        }),
+    );
+    kinds.extend(
+        each![PullRequestBecame:
+            PullRequestBecame::Came => PullRequestBecame::Came,
+            PullRequestBecame::Went => PullRequestBecame::Went,
+            PullRequestBecame::Merged { .. } => PullRequestBecame::Merged { head: commit("a"), at: at(LATER) },
+            PullRequestBecame::ChecksEnded { .. } => PullRequestBecame::ChecksEnded {
+                passed: 12,
+                failed: 1,
+                running: 2,
+            },
+            PullRequestBecame::Unknown => PullRequestBecame::Unknown,
+        ]
+        .map(|became| Kind::PullRequestChanged {
+            pull_request: item(13),
+            became,
+        }),
+    );
+    kinds.extend(
+        each![AgentStatus:
+            AgentStatus::NoStatus => AgentStatus::NoStatus,
+            AgentStatus::Idle => AgentStatus::Idle,
+            AgentStatus::Working => AgentStatus::Working,
+            AgentStatus::Done => AgentStatus::Done,
+            AgentStatus::Failed => AgentStatus::Failed,
+            AgentStatus::Blocked { on: None } => AgentStatus::Blocked { on: None },
+            AgentStatus::Blocked { on: Some(WaitsFor::Permission) } => {
+                AgentStatus::Blocked { on: Some(WaitsFor::Permission) }
+            },
+            AgentStatus::Blocked { on: Some(WaitsFor::Question) } => {
+                AgentStatus::Blocked { on: Some(WaitsFor::Question) }
+            },
+            AgentStatus::Blocked { on: Some(WaitsFor::Login) } => {
+                AgentStatus::Blocked { on: Some(WaitsFor::Login) }
+            },
+            AgentStatus::Blocked { on: Some(WaitsFor::Unknown) } => {
+                AgentStatus::Blocked { on: Some(WaitsFor::Unknown) }
+            },
+            AgentStatus::Unknown => AgentStatus::Unknown,
+        ]
+        .map(|status| Kind::SessionStatusChanged {
+            from: status,
+            to: status,
+            became_at: at(LATER),
+        }),
+    );
+    kinds.extend(
+        each![MessageKind:
+            MessageKind::Note => MessageKind::Note,
+            MessageKind::Question => MessageKind::Question,
+            MessageKind::Answer => MessageKind::Answer,
+            MessageKind::Escalation => MessageKind::Escalation,
+            MessageKind::Unknown => MessageKind::Unknown,
+        ]
+        .map(|of| Kind::MessageSent {
+            to: "claude@kp/api".parse().expect("an address"),
+            of,
+        }),
+    );
+    kinds
 }
 
 fn asked(question: ForgeQuestion, because: AskedBecause, outcome: AskOutcome) -> Kind {
@@ -108,11 +236,11 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
     let of_the_entry = keys(serde_json::to_value(entry(Kind::Unknown)).expect("written"));
     assert_eq!(of_the_entry.len(), 4, "{of_the_entry:?}");
 
-    for kind in each_kind![
+    let kinds = each![Kind:
         Kind::ForgeAsked { .. } => asked(
             ForgeQuestion::PullRequests,
             AskedBecause::ToldToAsk,
-            AskOutcome::Answered { points: None },
+            AskOutcome::Answered { points: Some(points()) },
         ),
         Kind::ChangeAppeared => Kind::ChangeAppeared,
         Kind::ChangeMoved { .. } => Kind::ChangeMoved {
@@ -141,7 +269,8 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
         Kind::MessageHandedOver { .. } => Kind::MessageHandedOver { to: to() },
         Kind::EventsMissed { .. } => Kind::EventsMissed { events: 3 },
         Kind::Unknown => Kind::Unknown,
-    ] {
+    ];
+    for kind in kinds.into_iter().chain(each_value_in_a_kind()) {
         let of_the_kind = keys(serde_json::to_value(&kind).expect("written"));
         let of_both: Vec<_> = of_the_kind.intersection(&of_the_entry).collect();
         assert!(of_both.is_empty(), "{kind:?} has {of_both:?}");
@@ -240,12 +369,6 @@ fn each_subject() {
 
 #[test]
 fn a_question_to_a_forge() {
-    let points = Points {
-        cost: 1,
-        remaining: 4942,
-        limit: 5000,
-        resets_at: at(LATER),
-    };
     let text = ForgeQuestion::Text {
         number: item(1234),
         repository: "github.com/acme/widgets".parse().expect("a repository"),
@@ -260,7 +383,7 @@ fn a_question_to_a_forge() {
                 ForgeQuestion::PullRequests,
                 AskedBecause::BeganToWork,
                 AskOutcome::Answered {
-                    points: Some(points),
+                    points: Some(points()),
                 },
             ),
             json!({ "about": "pull-requests" }),
@@ -325,7 +448,7 @@ fn a_question_to_a_forge() {
                 ForgeQuestion::Titles { repositories: 1 },
                 AskedBecause::SomebodyWaits,
                 AskOutcome::Unreachable {
-                    points: Some(points),
+                    points: Some(points()),
                 },
             ),
             json!({ "about": "titles", "repositories": 1 }),

@@ -1,6 +1,5 @@
 //! One example or more of everything that an entry can hold.
 
-use chrono::TimeDelta;
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
     Points, PullRequestBecame, Subject, WaitsFor,
@@ -182,7 +181,7 @@ fn kinds() -> Vec<Kind> {
         Kind::ForgeAsked { .. } => Kind::ForgeAsked {
             question: ForgeQuestion::PullRequests,
             because: AskedBecause::ToldToAsk,
-            took: TimeDelta::milliseconds(412),
+            took_ms: 412,
             outcome: AskOutcome::NotSignedIn,
         },
         Kind::ChangeAppeared => Kind::ChangeAppeared,
@@ -215,13 +214,13 @@ fn kinds() -> Vec<Kind> {
 }
 
 /// Entries that hold everything that one can: every kind, every actor and subject, and every value in a kind.
-pub(crate) fn all() -> Vec<Happened> {
+pub fn all() -> Vec<Happened> {
     let mut all_kinds = kinds();
     for question in questions() {
         all_kinds.push(Kind::ForgeAsked {
             question,
             because: AskedBecause::ToldToAsk,
-            took: TimeDelta::zero(),
+            took_ms: 0,
             outcome: AskOutcome::NotSignedIn,
         });
     }
@@ -229,7 +228,7 @@ pub(crate) fn all() -> Vec<Happened> {
         all_kinds.push(Kind::ForgeAsked {
             question: ForgeQuestion::PullRequests,
             because,
-            took: TimeDelta::zero(),
+            took_ms: 0,
             outcome: AskOutcome::NotSignedIn,
         });
     }
@@ -237,7 +236,7 @@ pub(crate) fn all() -> Vec<Happened> {
         all_kinds.push(Kind::ForgeAsked {
             question: ForgeQuestion::PullRequests,
             because: AskedBecause::ToldToAsk,
-            took: TimeDelta::zero(),
+            took_ms: 0,
             outcome,
         });
     }

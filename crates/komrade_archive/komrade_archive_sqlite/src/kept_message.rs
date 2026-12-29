@@ -13,6 +13,8 @@ use komrade_walkie_talkie::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::document::place_of;
+
 /// What is kept is no message that this build reads, or a message could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum KeptMessageError {
@@ -357,17 +359,6 @@ fn not_a_message(reason: impl ToString) -> KeptMessageError {
     KeptMessageError::NotAMessage {
         reason: reason.to_string(),
     }
-}
-
-/// Where a document is wrong. What the parser says of it can repeat a text of the message.
-fn place_of(error: &serde_json::Error) -> String {
-    let what = match error.classify() {
-        serde_json::error::Category::Io => "not written",
-        serde_json::error::Category::Syntax => "no JSON",
-        serde_json::error::Category::Data => "a value of another kind",
-        serde_json::error::Category::Eof => "cut off",
-    };
-    format!("{what} at line {} column {}", error.line(), error.column())
 }
 
 #[cfg(test)]
