@@ -2527,6 +2527,200 @@ mod tests {
         assert_eq!(selected(&mut cx), None);
     }
 
+    /// The right button goes down at `at`, `by` from there the mouse is moved, and it is let go when `then` says so.
+    fn right_button(
+        cx: &mut VisualTestContext,
+        at: gpui::Point<Pixels>,
+        by: (f32, f32),
+        then: LetGo,
+    ) {
+        let (right, no_keys) = (MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, right, no_keys);
+        cx.run_until_parked();
+        let to = at + point(px(by.0), px(by.1));
+        if to != at {
+            cx.simulate_mouse_move(to, right, no_keys);
+        }
+        if then == LetGo::Now {
+            cx.simulate_mouse_up(to, right, no_keys);
+        }
+        cx.run_until_parked();
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum LetGo {
+        Now,
+        Later,
+    }
+
+    /// Lets so much time pass that a ring is drawn, when there is one.
+    fn the_ring_is_drawn(cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        }
+    }
+
+    /// The letters of the stamps that were set on the line `line` of the new Cargo.toml.
+    fn stamps_on(
+        hq: &Entity<HqWindow>,
+        line: u32,
+        cx: &mut VisualTestContext,
+    ) -> Vec<&'static str> {
+        let files = files_in(hq, cx);
+        let on_it = files.stamps.iter().filter(|it| {
+            let is_there = it.place.new.is_some_and(|span| span.start == line);
+            it.path.as_str() == "Cargo.toml" && is_there
+        });
+        on_it
+            .map(|it| komrade_hq_change::words::stamp(it).0)
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_quick_move_with_the_right_button_sets_a_stamp_and_no_ring_is_seen(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let numbers = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let in_the_code = point(numbers.right() + px(60.), numbers.center().y);
+        for (at, by, letter) in [
+            (numbers.center(), (0., 40.), "B"),
+            (in_the_code, (-40., 0.), "D"),
+            (in_the_code, (300., 0.), "K"),
+        ] {
+            right_button(&mut cx, at, by, LetGo::Now);
+            assert!(cx.debug_bounds("ring").is_none());
+            assert_eq!(stamps_on(&hq, 5, &mut cx), [letter]);
+            assert_eq!(files_in(&hq, &mut cx).ring, None);
+            the_ring_is_drawn(&mut cx);
+            assert!(cx.debug_bounds("ring").is_none(), "also not later");
+        }
+    }
+
+    #[gpui::test]
+    fn the_ring_is_drawn_while_the_button_is_down_and_says_the_word_of_the_way_i_go(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let (right, no_keys) = (MouseButton::Right, gpui::Modifiers::default());
+        let at = point(
+            px(700.),
+            cx.debug_bounds("numbers:12")
+                .expect("it is drawn")
+                .center()
+                .y,
+        );
+        right_button(&mut cx, at, (0., 0.), LetGo::Later);
+        assert!(cx.debug_bounds("ring").is_none(), "not yet");
+        the_ring_is_drawn(&mut cx);
+        let ring = cx.debug_bounds("ring").expect("now it is");
+        assert_eq!((ring.center(), ring.size), (at, size(px(168.), px(168.))));
+        let row = cx
+            .debug_bounds("in-the-row:P")
+            .expect("the row is under it");
+        assert_eq!(row.center().y, at.y + px(133.));
+        assert!(cx.debug_bounds("ring-word").is_none());
+
+        cx.simulate_mouse_move(at + point(px(50.), px(0.)), right, no_keys);
+        let word = cx.debug_bounds("ring-word").expect("its word is beside it");
+        assert_eq!(word.left(), at.x + px(94.));
+        assert_eq!((word.center().y, word.size.height), (at.y, px(24.)));
+        cx.simulate_mouse_move(at + point(px(0.), px(-50.)), right, no_keys);
+        let word = cx.debug_bounds("ring-word").expect("its word is over it");
+        assert_eq!((word.center().x, word.bottom()), (at.x, at.y - px(94.)));
+
+        cx.simulate_mouse_move(at, right, no_keys);
+        assert!(cx.debug_bounds("ring-word").is_none());
+        let before = files_in(&hq, &mut cx).stamps;
+        cx.simulate_mouse_up(at, right, no_keys);
+        let files = files_in(&hq, &mut cx);
+        assert_eq!((files.ring, files.stamps), (None, before), "nothing is set");
+        assert!(files.selection.is_some(), "the line stays marked");
+    }
+
+    #[gpui::test]
+    fn a_short_press_leaves_the_ring_for_a_click_a_letter_or_to_be_closed(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let numbers = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let at = point(px(700.), numbers.center().y);
+        let opens = |cx: &mut VisualTestContext| {
+            right_button(cx, at, (0., 0.), LetGo::Now);
+            the_ring_is_drawn(cx);
+            assert!(cx.debug_bounds("ring").is_some());
+        };
+
+        opens(&mut cx);
+        let keep = cx.debug_bounds("way:K").expect("it is on the ring");
+        click(&mut cx, keep.center(), 1);
+        assert_eq!(stamps_on(&hq, 5, &mut cx), ["K"]);
+        assert!(cx.debug_bounds("ring").is_none());
+
+        opens(&mut cx);
+        cx.simulate_keystrokes("t");
+        assert_eq!(stamps_on(&hq, 5, &mut cx), ["T"]);
+        assert!(cx.debug_bounds("ring").is_none());
+
+        opens(&mut cx);
+        let another = cx.debug_bounds("numbers:2").expect("it is drawn");
+        click(&mut cx, another.center(), 1);
+        let files = files_in(&hq, &mut cx);
+        assert_eq!(files.ring, None);
+        let marked = files.selection.map(|it| it.rows());
+        assert_eq!(marked, Some(5..6), "the click marked nothing");
+
+        opens(&mut cx);
+        for (by, stays) in [(0., true), (-10., false)] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..gpui::ScrollEvent::default()
+            });
+            assert_eq!(files_in(&hq, &mut cx).ring.is_some(), stays, "{by}");
+        }
+
+        opens(&mut cx);
+        cx.simulate_keystrokes("j");
+        let files = files_in(&hq, &mut cx);
+        assert_eq!((files.ring, files.selection.is_some()), (None, true));
+        assert_eq!(cx.update(|_, cx| hq.read(cx).hq.focus()), Focus::Tab);
+
+        opens(&mut cx);
+        let voice = cx.debug_bounds("in-the-row:V").expect("it is in the row");
+        click(&mut cx, voice.center(), 1);
+        let toasts = cx.update(|_, cx| hq.read(cx).hq.view().toasts.to_vec());
+        assert!(
+            toasts
+                .iter()
+                .any(|it| it.toast.title == "Voice is not there yet")
+        );
+    }
+
+    #[gpui::test]
+    fn at_an_edge_the_ring_moves_in_and_the_way_counts_from_where_i_pressed(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let line = cx.debug_bounds("numbers:0").map(|it| it.center().y);
+        let line = line.or_else(|| cx.debug_bounds("numbers:1").map(|it| it.center().y));
+        let line = line.expect("the first line is drawn");
+        cx.simulate_resize(size(px(1440.), line + px(100.)));
+        let numbers = cx.debug_bounds("numbers:2").expect("it is drawn");
+        let at = point(px(700.), numbers.center().y);
+        right_button(&mut cx, at, (-40., 0.), LetGo::Later);
+        the_ring_is_drawn(&mut cx);
+        let ring = cx.debug_bounds("ring").expect("it is drawn");
+        assert_ne!(ring.center().y, at.y);
+        let word = cx.debug_bounds("ring-word").expect("left is Delete");
+        assert_eq!(word.right(), at.x - px(94.));
+        cx.simulate_mouse_up(
+            at + point(px(-40.), px(0.)),
+            MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(stamps_on(&hq, 2, &mut cx), ["D"]);
+    }
+
     #[gpui::test]
     fn i_write_words_next_to_the_code_and_a_press_in_their_field_leaves_the_keys_there(
         cx: &mut TestAppContext,

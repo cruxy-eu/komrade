@@ -21,6 +21,7 @@ use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
+use crate::ring::{Opens, RingInput};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
@@ -248,6 +249,23 @@ pub enum ChangeCommand {
     InTheList(ListCommand),
     /// Send what was not sent of every change of the row.
     Send,
+    /// Say words of my own there.
+    Speak,
+    /// I pressed the right button on `on`: the ring of the stamps opens.
+    OpenRing { on: RingOn, opens: Opens },
+    /// Something happens to the ring while it is there.
+    Ring(RingInput),
+}
+
+/// What the right button was pressed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RingOn {
+    Code(CodePoint),
+    /// The letter or the word of the stamp `number` of `change`.
+    Stamp {
+        change: ChangeRef,
+        number: u32,
+    },
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -710,6 +728,8 @@ impl ChangeState {
         self.stamping.open_what_i_want_to_see(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
         self.stamping.follow_the_words(there, moved_by);
+        let selected = self.selected().filter(|_| self.is_in_front());
+        self.stamping.follow_the_ring(selected, moved_by);
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));
@@ -1035,6 +1055,7 @@ impl ChangeState {
     /// the letters are theirs, or one in the field for my words.
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
+            Focus::Tab if self.stamping.has_a_ring() => Some(commands::on_the_ring(key)),
             Focus::Tab if self.stamping.is_listed() && self.is_in_front() => {
                 commands::in_the_list(key)
             }
@@ -1241,6 +1262,7 @@ impl ChangeState {
             clicked,
             stamps: Arc::default(),
             words: None,
+            ring: None,
             acted: None,
             row,
         }));
@@ -1741,6 +1763,24 @@ impl ChangeState {
                 self.stamping.send(row, self.subject.changes());
             }
             ChangeCommand::InTheList(command) => return self.run_in_the_list(command),
+            ChangeCommand::Speak => return Some(self.stamping.speak()),
+            ChangeCommand::OpenRing { on, opens } => {
+                self.stamping.keep_the_words();
+                match on {
+                    RingOn::Code(at) if self.is_selected(at) => {}
+                    RingOn::Code(at) => {
+                        self.press(at, Press::Place);
+                        self.release();
+                    }
+                    // One that is gone by now has no ring.
+                    RingOn::Stamp { change, number } => self.choose(&change, number)?,
+                }
+                self.stamping.open_ring(opens, self.selected());
+            }
+            ChangeCommand::Ring(input) => {
+                let command = self.stamping.in_the_ring(input)?;
+                return self.run(command);
+            }
         }
         None
     }
@@ -1888,6 +1928,24 @@ impl ChangeState {
         });
         let on_changes: Vec<_> = on_changes.collect();
         self.stamping.view(self.subject.row(), &on_changes)
+    }
+
+    /// What I selected, or the marked line.
+    fn selected(&self) -> Option<Selection> {
+        match &self.view {
+            ChangeView::Files(files) => files.selection,
+            _ => None,
+        }
+    }
+
+    /// Whether `at` is in code that I selected.
+    fn is_selected(&self, at: CodePoint) -> bool {
+        let side = at.side.in_layout(self.layout());
+        // The end of a line is of no concern: past it is on it, when the next line is selected too.
+        let columns = self
+            .selected()
+            .and_then(|it| it.columns_on(at.row, side, usize::MAX));
+        columns.is_some_and(|it| it.contains(&at.column))
     }
 
     /// Where a stamp would be now.

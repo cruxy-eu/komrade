@@ -18,10 +18,11 @@ use crate::list::{
     self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
     StampsView, Toward,
 };
+use crate::ring::{Comes, Opens, Ring, RingInput};
 use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
-use crate::state::ChangeEvent;
+use crate::state::{ChangeCommand, ChangeEvent};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -52,6 +53,7 @@ pub(crate) struct Stamping {
     hold_up: BTreeMap<ChangeRef, HoldsUp>,
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
+    ring: Option<RingAt>,
 }
 
 /// A comment whose file could not be read, so nothing of its change was sent.
@@ -61,6 +63,13 @@ struct HoldsUp {
     row: RowId,
     /// Its number.
     comment: u32,
+}
+
+/// The ring of the stamps, and what it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RingAt {
+    ring: Ring,
+    selection: Selection,
 }
 
 /// What I selected, or the marked line, as a stamp would be on it.
@@ -154,6 +163,7 @@ impl Stamping {
         there: Result<There, NoPlace>,
         does: Does,
     ) -> Option<ChangeEvent> {
+        self.ring = None;
         match there {
             Ok(There { at, rows, .. }) => {
                 self.acts_on(rows.start);
@@ -173,6 +183,7 @@ impl Stamping {
     /// Opens the field for my words on what I selected, or on the marked line, with the ones that are there.
     /// While one is open it stays, with what I typed: the palette offers this then too.
     pub(crate) fn write_words(&mut self, there: Result<There, NoPlace>) -> Option<ChangeEvent> {
+        self.ring = None;
         if self.writing.is_some() {
             return None;
         }
@@ -295,6 +306,61 @@ impl Stamping {
         };
         let it = self.thread(change, *thread);
         it.is_some_and(|it| it.thread.stands == Stands::NotSent)
+    }
+
+    /// Voice is not built, so the window says that.
+    pub(crate) fn speak(&mut self) -> ChangeEvent {
+        self.ring = None;
+        ChangeEvent::Say(Toast {
+            about: about_the_stamps(),
+            tone: ToastTone::Warning,
+            title: words::NO_VOICE.to_owned(),
+            reason: words::WRITE_THEM.to_owned(),
+            button: None,
+        })
+    }
+
+    pub(crate) fn has_a_ring(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    /// Opens the ring about `selection`. There is none about nothing.
+    pub(crate) fn open_ring(&mut self, opens: Opens, selection: Option<Selection>) {
+        self.ring = selection.map(|selection| RingAt {
+            ring: Ring::new(opens),
+            selection,
+        });
+    }
+
+    /// Takes in what happened to the ring. The answer is what I chose in it, as its letter does it.
+    pub(crate) fn in_the_ring(&mut self, input: RingInput) -> Option<ChangeCommand> {
+        match self.ring.as_mut()?.ring.handle(input) {
+            Comes::Stays => None,
+            Comes::Closes => {
+                self.ring = None;
+                None
+            }
+            Comes::Chose(chosen) => {
+                self.ring = None;
+                Some(chosen.command())
+            }
+        }
+    }
+
+    /// The ring goes along with what it is about, and closes when that ends or is another one. `selection` is what I
+    /// selected, while Changes is in front.
+    pub(crate) fn follow_the_ring(&mut self, selection: Option<Selection>, moved_by: MovedBy) {
+        let Some(at) = &mut self.ring else {
+            return;
+        };
+        let selection = selection.filter(|it| match moved_by {
+            MovedBy::Me => *it == at.selection,
+            MovedBy::TheFiles => true,
+        });
+        match selection {
+            Some(selection) => at.selection = selection,
+            None => self.ring = None,
+        }
     }
 
     /// Asks review for the next thing that I did, while I see `seen`. `head_of` says the head that the files of a change
@@ -790,6 +856,7 @@ impl Stamping {
             files.stamps = stamps.into();
         }
         files.acted = self.acted;
+        files.ring = self.ring.as_ref().map(|it| it.ring);
         files.words = self
             .writing
             .as_ref()
