@@ -226,6 +226,17 @@ pub struct QuestionsView {
     pub field: Field,
     /// The question whose answer `⌘Z` takes back.
     pub answered_last: Option<ItemId>,
+    /// What did not leave yet, and has no row that says so where I am.
+    pub leaves: Option<Leaves>,
+}
+
+/// An answer of mine that did not leave yet, for whoever does not see its question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaves {
+    pub question: Question,
+    pub mine: MyAnswer,
+    /// How many more of them there are, all given before it.
+    pub others: usize,
 }
 
 impl Default for QuestionsView {
@@ -252,6 +263,7 @@ impl Default for QuestionsView {
             writing: None,
             field: Field::HasNot,
             answered_last: None,
+            leaves: None,
         }
     }
 }
@@ -1084,8 +1096,28 @@ impl QuestionsState {
             writing: None,
             field: Field::HasNot,
             answered_last: self.mine.last().cloned().map(ItemId::Question),
+            leaves: self.leaves_unseen(&rows),
             rows,
         };
+    }
+
+    /// The last answer that did not leave yet, of those that none of `rows` tells me of.
+    fn leaves_unseen(&self, rows: &[RowView]) -> Option<Leaves> {
+        let rows = match self.shown {
+            Shown::List | Shown::Briefing => rows,
+            Shown::BehindAnotherPlace | Shown::Away => &[],
+        };
+        let is_seen = |id: &QuestionId| {
+            let mut rows = rows.iter();
+            rows.any(|it| it.mine.is_some() && it.question.id == ItemId::Question(id.clone()))
+        };
+        let mut unseen = self.mine.held().iter().rev().filter(|it| !is_seen(it));
+        let last = unseen.next()?;
+        Some(Leaves {
+            question: self.answered.get(last)?.clone(),
+            mine: self.mine.to(last)?.clone(),
+            others: unseen.count(),
+        })
     }
 
     fn how_many_wait(&self) -> usize {
