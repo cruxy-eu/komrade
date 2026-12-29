@@ -3,9 +3,8 @@
 use std::cmp::Ordering;
 
 use komrade_hq_shell::{PullRequestRef, Timestamp};
-use komrade_kernel::QuestionId;
-use komrade_kernel::{SessionAddress, SessionId};
-pub use komrade_questions_api::{AnsweredWhere, Choice, Pick, Sent};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
+pub use komrade_questions_api::{Advice, AnsweredWhere, Choice, Facts, Pick, Sent, Undoing};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 /// What names one thing on the list.
@@ -63,21 +62,7 @@ pub struct Asker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reference {
     PullRequest(PullRequestRef),
-    Ticket(TicketName),
-}
-
-/// What a ticket is called where it is kept, such as `SHOP-41`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TicketName(String);
-
-impl TicketName {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+    Ticket(TicketKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +89,7 @@ pub enum Asked {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Question,
-    /// A question whose answer nothing takes back.
+    /// A question whose answer nothing takes back, or may not.
     Final,
     Plan,
     Permission,
@@ -125,34 +110,6 @@ pub struct Part {
     pub pick: Pick,
     /// Whether something of it was too long, and is not all here.
     pub is_cut: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Advice {
-    /// The number of the answer, from 1.
-    Recommends {
-        answer: usize,
-        why: Option<QuestionText>,
-    },
-    Nothing {
-        why: QuestionText,
-    },
-}
-
-/// What its agent said around a question, as far as it did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Facts {
-    /// What else waits for the answer.
-    pub holds_up: Option<QuestionText>,
-    /// What happens when I say nothing.
-    pub without_an_answer: Option<QuestionText>,
-    pub undoing: Option<Undoing>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Undoing {
-    CanBeUndone,
-    Final,
 }
 
 /// A question that is not over.
@@ -209,8 +166,11 @@ pub enum How {
 impl Question {
     pub fn kind(&self) -> Kind {
         match &self.asked {
-            Asked::Choice { .. } if self.facts.undoing == Some(Undoing::Final) => Kind::Final,
-            Asked::Choice { .. } => Kind::Question,
+            Asked::Choice { .. } => match self.facts.undoing {
+                // What this app does not know may be as final, so no key answers it by itself.
+                Some(Undoing::Final | Undoing::Unknown) => Kind::Final,
+                Some(Undoing::CanBeUndone) | None => Kind::Question,
+            },
             Asked::Plan { .. } => Kind::Plan,
             Asked::Permission { .. } => Kind::Permission,
             Asked::Alarm { .. } => Kind::Alarm,
@@ -255,7 +215,7 @@ impl Part {
             Advice::Recommends { answer, why } => {
                 self.offers(*answer).then_some((*answer, why.as_ref()))
             }
-            Advice::Nothing { .. } => None,
+            Advice::Nothing { .. } | Advice::Unknown => None,
         }
     }
 }

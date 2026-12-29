@@ -106,7 +106,6 @@ pub enum Input {
     QuestionsRefused(Refusal),
     /// The stream of what agents ask me ended after it was open.
     QuestionsEnded,
-    /// What came of an answer to a question.
     /// What came of a reply that I sent.
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
@@ -469,7 +468,6 @@ pub enum Routed {
     Start(StartInput),
     Factories(FactoriesInput),
     Mail(MailInput),
-    /// What came of an answer to a question, or when.
     Replies(RepliesInput),
     Questions(QuestionsInput),
     Task(Effect),
@@ -1012,7 +1010,6 @@ pub struct Hq {
     mail: MailState,
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
-    /// What I answered to the questions.
     questions: QuestionsState,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.

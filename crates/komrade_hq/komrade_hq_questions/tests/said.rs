@@ -124,6 +124,93 @@ fn a_question_of_the_daemon_has_a_row_with_all_that_it_says() {
     assert_eq!(standing_of(row).unwrap().1, "2m");
 }
 
+/// The same question as [`asked`], as `komrade ask` can say it.
+fn asked_with(facts: api::Facts) -> api::OpenQuestion {
+    let mut open = asked("a", 0);
+    open.question.facts = facts;
+    open.question.standing = api::Standing::WorksOn;
+    open
+}
+
+fn undone(undoing: api::Undoing) -> api::OpenQuestion {
+    asked_with(api::Facts {
+        undoing: Some(undoing),
+        ..api::Facts::default()
+    })
+}
+
+#[test]
+fn what_an_agent_says_around_its_question_is_on_the_screen() {
+    let text = |it: &str| Some(QuestionText::new(it));
+    let facts = api::Facts {
+        holds_up: text("The release"),
+        without_an_answer: text("I take red"),
+        undoing: Some(api::Undoing::CanBeUndone),
+    };
+    let mut open = asked_with(facts.clone());
+    let key = "SHOP-41".parse().unwrap();
+    open.question.refs = vec![api::QuestionRef::Ticket { key }, api::QuestionRef::Unknown];
+    let api::Asked::Choice { parts } = &mut open.question.asked else {
+        panic!("it is a choice")
+    };
+    parts[0].background = text("It is for the door");
+    parts[0].advice = Some(api::Advice::Recommends {
+        answer: 1,
+        why: text("It stands out"),
+    });
+
+    let questions = with(all(vec![open]));
+    let row = &questions.view().rows[0];
+    assert_eq!(row.question.facts, facts);
+    assert_eq!(row.question.kind(), Kind::Question);
+    let references = row.question.references.iter().map(words::reference);
+    assert_eq!(references.collect::<Vec<_>>(), ["SHOP-41"]);
+    let part = &row.question.parts()[0];
+    assert_eq!(part.more, text("It is for the door"));
+    let why = text("It stands out");
+    assert_eq!(part.recommends(), Some((1, why.as_ref())));
+    assert_eq!(standing_of(row).unwrap().0, "works on");
+}
+
+#[test]
+fn a_final_question_of_the_daemon_is_answered_by_its_number_and_never_by_enter() {
+    // One of which a newer komrade says something that this one does not know may be as final.
+    for undoing in [api::Undoing::Final, api::Undoing::Unknown] {
+        let mut questions = with(all(vec![undone(undoing)]));
+        let row = &questions.view().rows[0];
+        assert_eq!(row.question.kind(), Kind::Final);
+        assert!(row.question.parts()[0].recommends().is_some());
+        for command in [
+            QuestionsCommand::GoOn,
+            QuestionsCommand::Say(komrade_hq_questions::Saying::YouDecide),
+        ] {
+            questions.handle(QuestionsInput::Command(command), at(5));
+            assert!(questions.view().rows[0].mine.is_none(), "{undoing:?}");
+        }
+        questions.handle(QuestionsInput::Command(QuestionsCommand::Choose(2)), at(6));
+        assert!(questions.view().rows[0].mine.is_some(), "{undoing:?}");
+    }
+
+    let mut questions = with(all(vec![undone(api::Undoing::CanBeUndone)]));
+    questions.handle(QuestionsInput::Command(QuestionsCommand::GoOn), at(5));
+    assert!(questions.view().rows[0].mine.is_some());
+}
+
+#[test]
+fn what_a_newer_daemon_says_and_this_app_does_not_know_is_not_guessed() {
+    let mut open = asked("a", 0);
+    open.question.standing = api::Standing::Unknown;
+    if let api::Asked::Choice { parts } = &mut open.question.asked {
+        parts[0].advice = Some(api::Advice::Unknown);
+    }
+    let mut questions = with(all(vec![open]));
+    let row = &questions.view().rows[0];
+    assert_eq!(standing_of(row), None);
+    assert_eq!(row.question.parts()[0].recommends(), None);
+    questions.handle(QuestionsInput::Command(QuestionsCommand::GoOn), at(5));
+    assert!(questions.view().rows[0].mine.is_none());
+}
+
 #[test]
 fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let on = |session: &str, on| api::InTerminal {

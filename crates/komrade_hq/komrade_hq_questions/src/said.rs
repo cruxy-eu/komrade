@@ -1,14 +1,15 @@
 //! What the daemon says of the questions, in the types of this feature.
 //!
-//! What travels says less than the screen can show: nobody says yet what waits for an answer, whether it can be undone, or
-//! why something is recommended. The screen has no line for what is missing.
+//! An agent that asks in a dialog says less than one that asks with `komrade ask`. The screen has no line for what is
+//! missing.
 
 use komrade_control_api::StreamMessage;
+use komrade_hq_shell::PullRequestRef;
 use komrade_questions_api as api;
 use komrade_questions_api::PartGiven;
 
 use crate::question::{
-    Advice, AnsweredWhere, Asked, Asker, Facts, ItemId, OpenQuestion, Part, Question, Standing,
+    AnsweredWhere, Asked, Asker, Facts, ItemId, OpenQuestion, Part, Question, Reference, Standing,
 };
 use crate::words;
 
@@ -37,9 +38,12 @@ impl From<&api::OpenQuestion> for OpenQuestion {
     fn from(open: &api::OpenQuestion) -> Self {
         Self {
             question: Question::from(&open.question),
-            // It asks in a dialog, which it does not go on without.
-            standing: Standing::StandsStill {
-                since: open.question.asked_at,
+            standing: match open.question.standing {
+                api::Standing::StandsStill => Standing::StandsStill {
+                    since: open.question.asked_at,
+                },
+                api::Standing::WorksOn => Standing::WorksOn,
+                api::Standing::Unknown => Standing::NotKnown,
             },
             answered: open.answered,
             sent: open.sent.clone(),
@@ -85,7 +89,7 @@ impl From<&api::Question> for Question {
         Self {
             id: ItemId::Question(question.id.clone()),
             asker: Asker::from(&question.asker),
-            references: Vec::new(),
+            references: question.refs.iter().filter_map(reference).collect(),
             asked: match &question.asked {
                 api::Asked::Choice { parts } => Asked::Choice {
                     parts: parts.iter().map(Part::from).collect(),
@@ -93,7 +97,7 @@ impl From<&api::Question> for Question {
                 // Its terminal shows what this app does not know.
                 api::Asked::Unknown => Asked::SomethingElse,
             },
-            facts: Facts::default(),
+            facts: question.facts.clone(),
             asked_at: question.asked_at,
         }
     }
@@ -109,14 +113,16 @@ impl From<&api::Asker> for Asker {
 }
 
 /// None for a kind that this app does not know.
-fn advice(it: &api::Advice) -> Option<Advice> {
+fn reference(it: &api::QuestionRef) -> Option<Reference> {
     match it {
-        api::Advice::Recommends { answer, why } => Some(Advice::Recommends {
-            answer: *answer,
-            why: why.clone(),
-        }),
-        api::Advice::Nothing { why } => Some(Advice::Nothing { why: why.clone() }),
-        api::Advice::Unknown => None,
+        api::QuestionRef::PullRequest { repository, number } => {
+            Some(Reference::PullRequest(PullRequestRef {
+                repository: repository.clone(),
+                number: number.get(),
+            }))
+        }
+        api::QuestionRef::Ticket { key } => Some(Reference::Ticket(key.clone())),
+        api::QuestionRef::Unknown => None,
     }
 }
 
@@ -125,9 +131,9 @@ impl From<&api::Part> for Part {
         Self {
             title: part.title.clone(),
             text: part.text.clone(),
-            more: None,
+            more: part.background.clone(),
             choices: part.choices.clone(),
-            advice: part.advice.as_ref().and_then(advice),
+            advice: part.advice.clone(),
             pick: part.pick,
             is_cut: part.is_cut,
         }

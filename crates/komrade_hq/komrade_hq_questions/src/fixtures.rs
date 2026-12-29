@@ -6,7 +6,7 @@ use komrade_kernel::SessionId;
 
 use crate::question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId,
-    OpenQuestion, Part, Pick, Question, Reference, Standing, TicketName, Undoing,
+    OpenQuestion, Part, Pick, Question, Reference, Standing, Undoing,
 };
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{PartGiven, QuestionText};
@@ -217,10 +217,7 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
                     without_an_answer: Some(text("It goes on waiting.")),
                     undoing: Some(Undoing::CanBeUndone),
                 },
-                references: vec![
-                    pull_request("acme/gadgets", 108),
-                    Reference::Ticket(TicketName::new("SHOP-41")),
-                ],
+                references: vec![pull_request("acme/gadgets", 108), ticket("SHOP-41")],
                 ..question(
                     "orders",
                     "claude@gadgets/store",
@@ -402,6 +399,10 @@ fn recommends(answer: usize, why: &str) -> Option<Advice> {
         answer,
         why: Some(text(why)),
     })
+}
+
+fn ticket(key: &str) -> Reference {
+    Reference::Ticket(key.parse().expect("the fixture is a ticket"))
 }
 
 fn pull_request(repository: &str, number: u64) -> Reference {

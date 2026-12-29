@@ -832,7 +832,7 @@ Depends on: B2.
 
 ### B5. Questions and the Briefing
 
-The two screens of HQ on which I answer what waits for me: [Questions and the Briefing](domains/hq.md#questions-and-the-briefing), of which [`hotline-and-briefing.html`](hotline-and-briefing.html) is an older design.
+The two screens of HQ on which I answer what waits for me: [the Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing), of which [`hotline-and-briefing.html`](hotline-and-briefing.html) is an older design.
 It lands as several pull requests, in this order.
 
 Delivers:
@@ -847,7 +847,7 @@ Delivers:
    Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, over fixtures alone, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
    An answer is held for its 8 seconds in the same crate, and can be taken back or left for later.
    Not built: the line at the bottom of the window that says what is about to leave, and to change an answer that left.
-   Over a daemon it says that nobody keeps what I decide, until the [decision log](#questions) is there, and nothing of what waits for an answer, whether it can be undone and why something is recommended, which nobody says yet.
+   Over a daemon it says that nobody keeps what I decide, until the [decision log](#questions) is there.
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
@@ -965,7 +965,7 @@ Depends on: D2 and B1.
 Delivers:
 
 - `komrade_hq_board`: the tasks of a factory in columns, the gates that wait for me, and the tab Tasks of a workspace.
-- The gates that wait for me on [Questions and in the Briefing](domains/hq.md#questions-and-the-briefing).
+- The gates that wait for me on [the Hotline and in the Briefing](domains/hq.md#the-hotline-and-the-briefing).
 - Child workspaces nested under their parent in the sidebar.
 
 Depends on: D2.

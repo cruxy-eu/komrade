@@ -176,7 +176,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
 
 `Workspaces` and `Inbox` above the list are two views of the same list, and `G` `I` goes from one to the other.
 In a list that is too narrow for every word, `Workspaces` is left out.
-`Hotline` next to them is no view of it: it leads to [the screens on which I answer](#questions-and-the-briefing).
+`Hotline` next to them is no view of it: it leads to [the screens on which I answer](#the-hotline-and-the-briefing).
 
 - **`Inbox` keeps what needs me**, and its number counts it.
   What that is grows with what komrade knows:
@@ -618,7 +618,7 @@ A place is a screen of its own that is about no workspace.
 
 | Place | Shows |
 |---|---|
-| **Hotline** and **Briefing** | What waits for my answer, as a list and one by one: see [Questions and the Briefing](#questions-and-the-briefing). |
+| **Hotline** and **Briefing** | What waits for my answer, as a list and one by one: see [the Hotline and the Briefing](#the-hotline-and-the-briefing). |
 | **Walkie Talkie** | Every [safehouse](walkie-talkie.md) I am in, the unread ones and the ones that wait for me first, each message with its type, and a question or a gate to answer. |
 | **Board** | The [board](orchestration.md) of one factory: its tasks in columns, by mission, the gates that wait for me, and who works it. |
 | **Komrades** | Each [Komrade](komrades.md), under its factory: its home, its agent CLI and model, what wakes it, whether it works the board, its missions with their workers, and what it last did. |
@@ -770,7 +770,7 @@ Under the messages is one field with its button, and it is always there.
   When my answer was on its way already, a [toast](#toasts) says that it was closed already, and mine is a later answer.
 - **While a daemon serves no mail, it is not known what waits**, so no option goes then.
 
-## Questions and the Briefing
+## The Hotline and the Briefing
 
 What agents ask me is on one screen, `Hotline`, and one by one in the Briefing.
 Both show the same questions.
@@ -915,6 +915,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
   Otherwise the rest of my sentence would be commands, and could land in the terminal of an agent.
 - **HQ alone holds what is for later**, in memory, so it is back when HQ starts again.
 - **What nothing takes back is answered by its number or by my words alone**, never by `⏎`, and `D` does nothing there.
+  The same holds when its agent says something of that which this version of HQ does not know.
   The number works once the question stood there for one second.
 - **No key and no click answers for a moment** where it could land on something else: 240 ms after a question comes into sight, by an answer, by any other key or as the screen opens, and 700 ms after the question that I am at changed by itself.
 - **A key that I hold answers once.**
@@ -1343,7 +1344,7 @@ A click on a line of code, or on its numbers, marks that line with a thin frame.
   So no feature learns of another.
 - **A letter right after `G` belongs to `G`**, so `G` `W` and `G` `B` go where they always go.
 - **They are for Changes alone.**
-  The code on [Questions and in the Briefing](#questions-and-the-briefing) takes no stamps, so their keys stay theirs.
+  The code on [the Hotline and in the Briefing](#the-hotline-and-the-briefing) takes no stamps, so their keys stay theirs.
 - **`U` takes off the stamp that is there now, and `⌘Z` takes back the last step**, so it brings back a stamp that another one replaced.
 - *Assumed*: **on a stamp that was sent, `U` and `⌫` resolve it**, whatever its agent did.
   On one that is [on its way](reviewing.md#stamps) no key does anything, and a toast says why.
@@ -1582,7 +1583,7 @@ The bindings are fixed in the first version.
 
 - **`N` and `P` do not go to the next and the previous file any more.**
   I choose a file in the tree, or scroll to it.
-  `P` is free there, and asks for an explanation on [Questions and in the Briefing](#the-keys-that-answer).
+  `P` is free there, and asks for an explanation on [the Hotline and in the Briefing](#the-keys-that-answer).
 - **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
   A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
 - **A key that I hold goes on only when its command goes one further**, as `J`, `⌘]` and `↓` do.
@@ -1617,7 +1618,7 @@ These come with what they are about, and are not on the main screen yet:
 | `⇧T` | Send the [stamps](#the-list-of-stamps) and the comments that were not sent |
 | `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
 | `M` | Write a message |
-| `G` `H` / `G` `B` | [Questions and the Briefing](#questions-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
+| `G` `H` / `G` `B` | [The Hotline and the Briefing](#the-hotline-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
 
 Seven letters mean something else with a marked line, a selection or the ring, `V` only with the last two:
 
@@ -1814,7 +1815,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The terminal** | `komrade_hq_terminal` | The grid of each session that I looked at, from a terminal emulator, for as long as its tab is open, and what is typed into it. |
 | **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
-| **Questions and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
+| **The Hotline and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
 | **The journal** | `komrade_hq_journal` | The entries from a number, the tail, and the filter. |

@@ -115,6 +115,7 @@ pub fn undoing(undoing: Undoing) -> &'static str {
     match undoing {
         Undoing::CanBeUndone => "Yes",
         Undoing::Final => "No",
+        Undoing::Unknown => "Not known",
     }
 }
 

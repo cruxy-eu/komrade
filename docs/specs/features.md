@@ -120,7 +120,7 @@ Design: [changes](domains/changes.md), [reviewing](domains/reviewing.md).
 - An agent gets its mail without my typing anything, and nothing is ever typed into a terminal of my own.
 - It crosses my machines over komrade's own mesh, so I need no remote control of an agent CLI to reach a session on another machine.
 
-Design: [the Walkie Talkie](domains/walkie-talkie.md), [Questions and the Briefing](domains/hq.md#questions-and-the-briefing), [addresses](architecture/addresses.md).
+Design: [the Walkie Talkie](domains/walkie-talkie.md), [the Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing), [addresses](architecture/addresses.md).
 
 ## Orchestration and the board
 

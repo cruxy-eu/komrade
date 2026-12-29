@@ -1,7 +1,7 @@
 //! What agents ask me, as a feature of komrade HQ: the questions that are open, those that are decided, and the one that
 //! I am at.
 //!
-//! `docs/specs/domains/hq.md` describes it, as Questions and the Briefing. [`QuestionsState`] is handed what the
+//! `docs/specs/domains/hq.md` describes it, as the Hotline and the Briefing. [`QuestionsState`] is handed what the
 //! daemon says is open and what is decided, has them in types of its own, and puts them in their order. The view is the module `ui`, behind the feature `ui`.
 //!
 //! | Type | Is |
@@ -41,7 +41,7 @@ pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,
-    OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, TicketName, Undoing,
+    OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, Undoing,
 };
 pub use said::QuestionsMessage;
 pub use state::{

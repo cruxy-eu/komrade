@@ -388,7 +388,7 @@ fn part_of(
         Some(Advice::Nothing { why }) => {
             Some(komrade_hq_shell::words::recommends_nothing(why.as_str()))
         }
-        Some(Advice::Recommends { .. }) | None => None,
+        Some(Advice::Recommends { .. } | Advice::Unknown) | None => None,
     };
     let words = given.flatten().and_then(|it| it.words.as_ref());
     let choices = part.choices.iter().zip(1..);
@@ -583,7 +583,7 @@ fn facts(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Div {
     let undoing = known.undoing.map(|it| {
         let colour = match it {
             Undoing::CanBeUndone => theme.text_2,
-            Undoing::Final => theme.orange,
+            Undoing::Final | Undoing::Unknown => theme.orange,
         };
         fact("Can be undone").child(div().text_color(colour).child(words::undoing(it)))
     });

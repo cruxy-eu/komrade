@@ -145,7 +145,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 
 #### What is assumed of the Hotline and the Briefing
 
-Tom chose [the two screens](domains/hq.md#questions-and-the-briefing) with their names, and approved [their page](hotline-and-briefing.html) as a whole.
+Tom chose [the two screens](domains/hq.md#the-hotline-and-the-briefing) with their names, and approved [their page](hotline-and-briefing.html) as a whole.
 He found the Hotline of that page too busy after, and chose a calm list with the question next to it, which is to become a table.
 These parts of it he did not decide one by one.
 komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
@@ -261,7 +261,7 @@ Until then the name in the line is enough.
 
 The main screen shows workspaces, and has no rows for the Walkie Talkie, the board, the Komrades, the journal and the fleet, which stood on top of the sidebar before.
 
-[Questions and the Briefing](domains/hq.md#reaching-them) have one word above the list and keys of their own, because I go there all day.
+[The Hotline and the Briefing](domains/hq.md#reaching-them) have one word above the list and keys of their own, because I go there all day.
 This is about the others.
 
 **Recommendation: from the palette, and with a key of its own once one is used daily.**
@@ -462,7 +462,7 @@ These were decided over [the page of the two screens](hotline-and-briefing.html)
 
 | Decision | Reason | Spec |
 |---|---|---|
-| What waits for my answer has two screens: a list, and the Briefing shows one question at a time. | Tom named both. | [Questions and the Briefing](domains/hq.md#questions-and-the-briefing) |
+| What waits for my answer has two screens: a list, and the Briefing shows one question at a time. | Tom named both. | [The Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing) |
 | `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | Tom approved it with the page. | [Reaching them](domains/hq.md#reaching-them) |
 | A question to me that is hard to answer goes back to its asker once, before I see it. | Tom approved it with the page. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
 
