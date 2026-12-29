@@ -58,7 +58,7 @@ pub use pull_request::{
     ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
-pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
+pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use source::{Source, SourceStatus};
 pub use stores::{

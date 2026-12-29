@@ -24,7 +24,7 @@ use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
 };
-use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
+use crate::request::{Answer, MarkError, RefreshError, Request, Ticket};
 use crate::source::{Source, SourceStatus};
 use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
@@ -144,14 +144,14 @@ pub enum Input {
     /// Someone is about to remove `commit`, the head of `change` that is checked out, and asks whether it was merged,
     /// under a number that the [answer](Output::AnswerMergedAt) names.
     MergedAtAsked {
-        id: RequestId,
+        id: Ticket,
         change: ChangeId,
         commit: CommitId,
     },
     /// The forge answered the [question](Output::AskMergedFrom) about `branches` that was asked for the request `id`, or
     /// gave no answer in time. An answer that arrives after that is taken too: review keeps what it says.
     MergedFromAnswered {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         branches: Vec<ChangeId>,
         answer: Result<Vec<MergedBranch>, FeedError>,
@@ -159,7 +159,7 @@ pub enum Input {
     /// Someone asks what has `number` in each of `repositories`, under a number that the
     /// [answer](Output::AnswerLookUp) names.
     LookUpAsked {
-        id: RequestId,
+        id: Ticket,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -167,7 +167,7 @@ pub enum Input {
     /// The forge of `host` answered the [question](Output::AskItems) that was asked for the request `id`, or gave no
     /// answer in time.
     ItemsAnswered {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         repositories: Vec<Repository>,
         answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
@@ -175,7 +175,7 @@ pub enum Input {
     /// Someone asks which open pull requests and issues of `repositories` have every one of `words` in their titles,
     /// under a number that the [answer](Output::AnswerTitles) names.
     TitlesAsked {
-        id: RequestId,
+        id: Ticket,
         words: TitleWords,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -183,20 +183,20 @@ pub enum Input {
     /// The forge of `host` answered the [question](Output::AskTitles) that was asked for the request `id`, or gave no
     /// answer in time.
     TitlesAnswered {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         answer: Result<FoundTitles, FeedError>,
     },
     /// The forge answered the [question](Output::AskItemText) that was asked for the request `id`, or gave no answer in
     /// time.
     ItemTextAnswered {
-        id: RequestId,
+        id: Ticket,
         repository: Repository,
         number: ItemNumber,
         answer: Result<Option<ItemText>, FeedError>,
     },
     /// A client asks something, under a number that its answer names.
-    Requested { id: RequestId, request: Request },
+    Requested { id: Ticket, request: Request },
 }
 
 /// Whether review asks a forge anything.
@@ -241,17 +241,17 @@ pub enum Output {
     /// rests, for the one who asked under the number `id`, and hand the answer back as [`Input::MergedFromAnswered`].
     /// Someone waits, so the edge gives the forge a short time.
     AskMergedFrom {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         branches: Vec<ChangeId>,
     },
     /// Answer the one who asked whether a commit was merged, under that number.
-    AnswerMergedAt { id: RequestId, answer: MergedAt },
+    AnswerMergedAt { id: Ticket, answer: MergedAt },
     /// Ask the feed of the forge of `host` at once what has `number` in `repositories`, all of that forge, also while it
     /// rests, for the one who asked under the number `id`, and hand the answer back as [`Input::ItemsAnswered`].
     /// Someone waits, so the edge gives the forge a short time.
     AskItems {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         number: ItemNumber,
         repositories: Vec<Repository>,
@@ -260,25 +260,25 @@ pub enum Output {
     /// forge, have `words` in their titles, also while it rests, for the one who asked under the number `id`, and hand
     /// the answer back as [`Input::TitlesAnswered`]. Someone waits, so the edge gives the forge a short time.
     AskTitles {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         words: TitleWords,
         repositories: Vec<Repository>,
     },
     /// Answer the one who asked which titles have some words, under their number.
-    AnswerTitles { id: RequestId, answer: TitlesKnown },
+    AnswerTitles { id: Ticket, answer: TitlesKnown },
     /// Ask the feed of the forge of `host` at once for the text of what has `number` in `repository`, also while it rests,
     /// for the request `id`, and hand the answer back as [`Input::ItemTextAnswered`]. Someone waits, so the edge gives
     /// the forge a short time.
     AskItemText {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         repository: Repository,
         number: ItemNumber,
     },
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
     AnswerLookUp {
-        id: RequestId,
+        id: Ticket,
         answer: BTreeMap<Repository, LookedUp>,
     },
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
@@ -306,7 +306,7 @@ pub enum Output {
     /// Hand on an event, to whoever hears review.
     Emit(ReviewEvent),
     /// Answer the request of that number.
-    Answer { id: RequestId, answer: Answer },
+    Answer { id: Ticket, answer: Answer },
 }
 
 /// Review: the changes it knows, with what its forges deliver of each, and how they are stacked.
@@ -370,13 +370,13 @@ pub struct Review {
     /// Every merge that this run said. One is said again when its branch comes back after its merges were let go.
     said_merged: BTreeSet<PullRequestId>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
-    ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
+    ask_merged: BTreeMap<Ticket, (ChangeId, CommitId)>,
     /// Who waits for the forges to say how the pull requests of some branches stand.
-    checks: BTreeMap<RequestId, Check>,
+    checks: BTreeMap<Ticket, Check>,
     /// Who waits for the forges to say what has a number.
-    look_ups: BTreeMap<RequestId, LookUp>,
+    look_ups: BTreeMap<Ticket, LookUp>,
     /// Those who wait to hear which titles have some words.
-    title_searches: BTreeMap<RequestId, TitleSearch>,
+    title_searches: BTreeMap<Ticket, TitleSearch>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
@@ -1385,7 +1385,7 @@ impl Review {
     /// ask about, and has used up a part of its time.
     fn asked_whether_merged(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         change: ChangeId,
         commit: CommitId,
         outputs: &mut Vec<Output>,
@@ -1405,12 +1405,7 @@ impl Review {
 
     /// Asks each forge of `branches` once about the ones that it has, for the one who asked under the number `id`: some
     /// of them in each question, so that one with no answer is one for its own branches alone.
-    fn asked_to_check(
-        &mut self,
-        id: RequestId,
-        branches: Vec<ChangeId>,
-        outputs: &mut Vec<Output>,
-    ) {
+    fn asked_to_check(&mut self, id: Ticket, branches: Vec<ChangeId>, outputs: &mut Vec<Output>) {
         let mut by_forge: BTreeMap<ForgeHost, BTreeSet<ChangeId>> = BTreeMap::new();
         for change in &branches {
             let host = ForgeHost::of(&change.repository);
@@ -1439,7 +1434,7 @@ impl Review {
     /// One that is switched off gives no answer.
     fn ask_merged_from(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         branches: Vec<ChangeId>,
         outputs: &mut Vec<Output>,
@@ -1470,7 +1465,7 @@ impl Review {
     /// One that is switched off is not asked.
     fn asked_to_look_up(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -1512,7 +1507,7 @@ impl Review {
     /// What the forge of `host` answered, or what is known of the number when it gave no answer.
     fn items_answered(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: &ForgeHost,
         repositories: Vec<Repository>,
         answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
@@ -1559,7 +1554,7 @@ impl Review {
     }
 
     /// Answers the look up of the number `id` once no forge is waited for any more.
-    fn answer_look_up(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+    fn answer_look_up(&mut self, id: Ticket, outputs: &mut Vec<Output>) {
         let is_done = |look_up: &LookUp| look_up.waits_for.is_empty();
         if self.look_ups.get(&id).is_some_and(is_done)
             && let Some(LookUp { found: answer, .. }) = self.look_ups.remove(&id)
@@ -1572,7 +1567,7 @@ impl Review {
     /// under `id`. One that is switched off is not asked.
     fn asked_for_titles(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         words: TitleWords,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -1614,7 +1609,7 @@ impl Review {
     /// What the forge of `host` found, or that it gave no answer.
     fn titles_answered(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: &ForgeHost,
         answer: Result<FoundTitles, FeedError>,
     ) {
@@ -1645,7 +1640,7 @@ impl Review {
 
     /// Answers the search of the number `id` once no forge is waited for any more: what the forges found, and then the
     /// open pull requests that are known and that they did not name.
-    fn answer_titles(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+    fn answer_titles(&mut self, id: Ticket, outputs: &mut Vec<Output>) {
         let is_done = |search: &TitleSearch| search.waits_for.is_empty();
         if !self.title_searches.get(&id).is_some_and(is_done) {
             return;
@@ -1681,7 +1676,7 @@ impl Review {
     }
 
     /// Answers the check of the number `id` once no branch is waited for any more.
-    fn answer_check(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+    fn answer_check(&mut self, id: Ticket, outputs: &mut Vec<Output>) {
         if !self
             .checks
             .get(&id)
@@ -1716,7 +1711,7 @@ impl Review {
     /// merged now: a merge is never taken back. What is kept is saved before anyone is answered.
     fn merged_from_answered(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: &ForgeHost,
         branches: Vec<ChangeId>,
         answer: Result<Vec<MergedBranch>, FeedError>,
@@ -1779,12 +1774,12 @@ impl Review {
     /// question `id` was, whatever is known.
     fn answer_whether_merged(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         branches: &[ChangeId],
         not_answered: &BTreeMap<ChangeId, FeedError>,
         outputs: &mut Vec<Output>,
     ) {
-        let answers: Vec<(RequestId, MergedAt)> = self
+        let answers: Vec<(Ticket, MergedAt)> = self
             .ask_merged
             .iter()
             .filter(|(_, (asked, _))| branches.contains(asked))

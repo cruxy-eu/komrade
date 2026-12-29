@@ -4,7 +4,7 @@ use std::num::NonZeroU64;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    Address, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
+    Address, MessageId, RequestId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
 };
 
 use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_of};
@@ -15,7 +15,6 @@ use crate::mailbox::Entry;
 use crate::message::{Draft, Holder, Kind, Message, Safehouse, Writer};
 use crate::requests::{Actor, Answer, Reaches, ReplyToMessage, SendError, SendMessage, Sent};
 use crate::scope::Filed;
-use crate::text::RequestId;
 
 #[derive(Debug)]
 pub(super) struct Unsent {

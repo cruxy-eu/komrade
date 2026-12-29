@@ -420,7 +420,7 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
-  The ID of a request is a `RequestId`, which moves from the Walkie Talkie to `komrade_kernel`, so review names no other feature.
+  The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.
 

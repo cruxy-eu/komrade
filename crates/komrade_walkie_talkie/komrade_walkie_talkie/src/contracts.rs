@@ -6,12 +6,12 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
+use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId};
 
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::scope::Scope;
-use crate::text::{Body, RequestId, Subject};
+use crate::text::{Body, Subject};
 
 /// What the IDs of the messages of a daemon are made from.
 #[derive(Debug, Clone, PartialEq, Eq)]

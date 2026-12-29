@@ -16,8 +16,8 @@ use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
     FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
     KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    ReviewStores, SinceMark, SourceId, TitleWords, TitlesKnown,
+    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewStores,
+    SinceMark, SourceId, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -513,13 +513,13 @@ struct Task<C> {
     shown: InboxProjection,
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
-    pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
+    pending: BTreeMap<Ticket, oneshot::Sender<Reply>>,
     /// Who waits to hear whether a commit was merged.
-    merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
+    merged_at_pending: BTreeMap<Ticket, oneshot::Sender<MergedAt>>,
     /// Who waits to hear what has a number.
-    look_ups_pending: BTreeMap<RequestId, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
+    look_ups_pending: BTreeMap<Ticket, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
     /// Who waits to hear which titles have some words.
-    titles_pending: BTreeMap<RequestId, oneshot::Sender<TitlesKnown>>,
+    titles_pending: BTreeMap<Ticket, oneshot::Sender<TitlesKnown>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -588,7 +588,7 @@ impl<C: ReviewContext> Task<C> {
                         }
                         self.looked_at_again().await;
                     }
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
                 }
@@ -638,12 +638,12 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::MergedAt(change, commit, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.merged_at_pending.insert(id, answer);
                     Input::MergedAtAsked { id, change, commit }
                 }
                 Message::LookUp(number, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.look_ups_pending.insert(id, answer);
                     Input::LookUpAsked {
                         id,
@@ -653,7 +653,7 @@ impl<C: ReviewContext> Task<C> {
                     }
                 }
                 Message::Titles(words, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.titles_pending.insert(id, answer);
                     Input::TitlesAsked {
                         id,
@@ -673,8 +673,8 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    fn next_request_id(&mut self) -> RequestId {
-        let id = RequestId::new(self.next_request);
+    fn next_ticket(&mut self) -> Ticket {
+        let id = Ticket::new(self.next_request);
         self.next_request += 1;
         id
     }
@@ -1136,7 +1136,7 @@ async fn fetch<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: the branches, and the number of the one who waits.
 struct Asked {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     branches: Vec<ChangeId>,
 }
@@ -1187,7 +1187,7 @@ async fn ask_merged_from<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: what has `number`, and the number of the one who waits.
 struct LookUp {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     number: ItemNumber,
     repositories: Vec<Repository>,
@@ -1261,7 +1261,7 @@ async fn ask_titles<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: the text of `number`, and the number of the one who waits.
 struct ReadText {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     repository: Repository,
     number: ItemNumber,

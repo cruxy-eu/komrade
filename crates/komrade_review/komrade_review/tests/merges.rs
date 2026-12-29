@@ -11,8 +11,8 @@ use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, BranchName, ChangeId, CheckedBranch, CheckedPullRequest, CommitId, FeedError, Input,
     KnownPullRequests, KnownSince, MergedAt, MergedBranch, MergedDetails, MergedPullRequest,
-    MergesFound, Output, PullRequestNumber, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    StatedBranch, Unmerged, UnmergedState,
+    MergesFound, Output, PullRequestNumber, Request, Review, ReviewConfig, ReviewEvent,
+    StatedBranch, Ticket, Unmerged, UnmergedState,
 };
 
 const BRANCH: &str = "feature/one";
@@ -621,7 +621,7 @@ fn an_old_merge_is_kept_while_a_checkout_is_at_it_and_no_merge_is_said_twice() {
 /// Someone asks, under the number `id`, whether [`BRANCH`] was merged at `commit`.
 fn asked(scene: &Scene, id: u64, commit: &str) -> Input {
     Input::MergedAtAsked {
-        id: RequestId::new(id),
+        id: Ticket::new(id),
         change: one(scene),
         commit: CommitId::new(commit).unwrap(),
     }
@@ -630,7 +630,7 @@ fn asked(scene: &Scene, id: u64, commit: &str) -> Input {
 /// The forge answers the question about [`BRANCH`] that was asked for the request `id`.
 fn answered(scene: &Scene, id: u64, answer: Result<Vec<MergedPullRequest>, FeedError>) -> Input {
     Input::MergedFromAnswered {
-        id: RequestId::new(id),
+        id: Ticket::new(id),
         host: Scene::host(),
         branches: vec![one(scene)],
         answer: answer.map(|pull_requests| {
@@ -645,7 +645,7 @@ fn answered(scene: &Scene, id: u64, answer: Result<Vec<MergedPullRequest>, FeedE
 
 fn question(scene: &Scene, id: u64) -> Output {
     Output::AskMergedFrom {
-        id: RequestId::new(id),
+        id: Ticket::new(id),
         host: Scene::host(),
         branches: vec![one(scene)],
     }
@@ -653,7 +653,7 @@ fn question(scene: &Scene, id: u64) -> Output {
 
 fn told(id: u64, answer: MergedAt) -> Output {
     Output::AnswerMergedAt {
-        id: RequestId::new(id),
+        id: Ticket::new(id),
         answer,
     }
 }
@@ -811,7 +811,7 @@ fn checked(outputs: &[Output], id: u64) -> Option<Vec<CheckedPullRequest>> {
         Output::Answer {
             id: answered,
             answer: Answer::PullRequestsChecked(checked),
-        } if *answered == RequestId::new(id) => Some(
+        } if *answered == Ticket::new(id) => Some(
             checked
                 .iter()
                 .map(|CheckedBranch { pull_request, .. }| pull_request.clone())
@@ -832,7 +832,7 @@ fn the_forge_is_asked_once_how_the_pull_requests_of_some_branches_stand_and_an_o
         repository: "elsewhere.example/acme/widgets".parse().unwrap(),
         ..one(&scene)
     };
-    let id = RequestId::new(1);
+    let id = Ticket::new(1);
 
     let asked = review.handle(
         Input::Requested {
@@ -916,7 +916,7 @@ fn a_forge_that_gives_no_answer_says_so_of_each_branch_though_a_merge_is_known()
 
     review.handle(
         Input::Requested {
-            id: RequestId::new(1),
+            id: Ticket::new(1),
             request: Request::CheckPullRequests {
                 branches: vec![one(&scene)],
             },
@@ -944,7 +944,7 @@ fn many_branches_are_checked_in_parts_and_one_without_an_answer_fails_its_own_al
             ..one(&scene)
         })
         .collect();
-    let id = RequestId::new(1);
+    let id = Ticket::new(1);
     let request = Request::CheckPullRequests {
         branches: branches.clone(),
     };

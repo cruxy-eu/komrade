@@ -11,7 +11,7 @@ use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, Commit, CommitId,
     CommitRange, FetchError, FileStatus, HeadToFetch, Input, Output, PullRequestSummary, Request,
-    RequestId, Review, ReviewConfig,
+    Review, ReviewConfig, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -331,13 +331,13 @@ fn a_head_that_cannot_be_fetched_says_why_and_is_asked_for_again_when_i_look_aga
     );
 
     let refresh = Input::Requested {
-        id: RequestId::new(1),
+        id: Ticket::new(1),
         request: Request::Refresh { repository: None },
     };
     let refreshed = stage.handle(5, refresh);
     assert_eq!(fetches(&refreshed).len(), 1);
     assert!(refreshed.contains(&Output::Answer {
-        id: RequestId::new(1),
+        id: Ticket::new(1),
         answer: Answer::Refreshed(Ok(())),
     }));
     assert_eq!(
