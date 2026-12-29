@@ -8,10 +8,10 @@ use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress, Worksp
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, Consent, End, EndWorkspaceError, EnrollError,
     FoundCheckouts, FoundWorktree, HubProject, IfWorkIsLost, Input, KeptWorkspaces, Layout,
-    LeftInError, Occupant, Output, Placement, Premises, ProjectUnavailable, ReadOccupantsError,
-    RemoveWorktreeError, RenameWorkspaceError, Request, RequestId, ToGiveUp, Unfinished, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    LeftInError, Occupant, Output, Placed, Placement, Premises, ProjectUnavailable,
+    ReadOccupantsError, RemoveWorktreeError, RenameWorkspaceError, Request, RequestId, ToGiveUp,
+    Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 
 const PLATFORM: &str = "github.com/acme/platform";
@@ -217,7 +217,8 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
         kept,
         [
             Output::Emit(WorkspacesEvent::WorkspacePlaced {
-                workspace: authz.clone()
+                workspace: authz.clone(),
+                how: Placed::Adopted,
             }),
             Output::Enroll {
                 id,
