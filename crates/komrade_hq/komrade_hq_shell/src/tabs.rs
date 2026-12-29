@@ -150,6 +150,29 @@ pub enum TabCommand {
     StartShellBeside,
 }
 
+impl TabCommand {
+    /// Whether it is about the tabs and the panes that are in sight. The others go to a tab, or are about none.
+    pub(crate) fn is_about_what_is_in_sight(&self) -> bool {
+        match self {
+            Self::GoToPlace(_)
+            | Self::Next
+            | Self::Previous
+            | Self::Go(_)
+            | Self::Move(_)
+            | Self::EnterPane(_)
+            | Self::CloseFront
+            | Self::Close(_)
+            | Self::StartShellBeside => true,
+            Self::GoTo(_)
+            | Self::Enter
+            | Self::GoToSession
+            | Self::GoToTheList
+            | Self::OpenInMyTerminal
+            | Self::Start(_) => false,
+        }
+    }
+}
+
 /// What I do with the mouse held down on a tab, or on the line between two panes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DragCommand {

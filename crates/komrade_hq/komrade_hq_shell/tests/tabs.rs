@@ -299,7 +299,9 @@ fn a_tab_that_i_go_to_leaves_the_place_and_one_that_i_would_close_stays() {
 
     let close = ShellInput::Command(ShellCommand::Tabs(TabCommand::CloseFront));
     assert_eq!(shell.handle(close, now()), []);
-    assert_eq!(shell.command_for("cmd-w"), None);
+    for key in ["cmd-w", "cmd-1", "cmd-}", "cmd-d", "cmd-t", "alt-cmd-left"] {
+        assert_eq!(shell.command_for(key), None, "{key} is about a tab");
+    }
     assert_eq!(shell.front(), Screen::WalkieTalkie);
 
     let go = ShellCommand::Tabs(TabCommand::GoTo(session("a")));

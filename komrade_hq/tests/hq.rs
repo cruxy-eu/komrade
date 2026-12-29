@@ -1209,10 +1209,12 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
         }
     }
     let of_the_terminal = komrade_hq_terminal::COMMANDS.iter().map(|it| it.name);
+    let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.name);
     let names: Vec<&str> = commands
         .iter()
         .map(|it| it.0)
         .chain(of_the_terminal)
+        .chain(of_the_mail)
         .collect();
     for (at, name) in names.iter().enumerate() {
         assert!(!names[at + 1..].contains(name), "two are called `{name}`");
@@ -1260,10 +1262,11 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..10],
+        commands[..11],
         [
             "Filter: Inbox",
             "New workspace",
+            "Walkie Talkie",
             "Refresh",
             "New session",
             "Go to its session",
@@ -1433,7 +1436,10 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     assert_eq!(hq.view().keys, None);
     press(&mut hq, "?");
     let keys = hq.view().keys.expect("the list of every key");
-    let with_a_key = every_command().iter().filter(|it| !it.1.is_empty()).count();
+    let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.keys);
+    let commands = every_command().into_iter().map(|it| it.1);
+    let with_a_key = commands.chain(of_the_mail);
+    let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
     assert_eq!(keys.len(), with_a_key + 2 - 2 * 3);
@@ -2477,8 +2483,11 @@ fn the_search_of_the_mail_has_the_keys_and_escape_ends_it_before_the_place() {
 #[test]
 fn g_and_w_go_to_the_workspace_of_the_open_safehouse() {
     let mut hq = at_my_mail();
-    press(&mut hq, "g");
-    press(&mut hq, "w");
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let Pressed::Runs(command) = hq.key("w", morning()) else {
+        panic!("G and W run a command");
+    };
+    hq.handle(Input::Command(command), morning());
 
     let view = hq.view();
     assert_eq!(view.front, Screen::Workspace);

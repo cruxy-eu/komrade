@@ -218,6 +218,18 @@ pub enum Refreshing {
     Asking,
 }
 
+impl ShellCommand {
+    /// Whether it is about a tab or a pane that is in sight, so that it does nothing while a place covers them.
+    fn is_about_what_the_tabs_show(&self) -> bool {
+        match self {
+            Self::Tabs(command) => command.is_about_what_is_in_sight(),
+            Self::Open(page) => *page == Page::NEW_TAB,
+            Self::OpenNewTabIn(_) | Self::OpenSessionMenu { .. } | Self::AskToEnd => true,
+            _ => false,
+        }
+    }
+}
+
 /// Every named command that no feature runs.
 /// `R` alone is the seen mark, so a refresh is `⌘R`, which a text field has no use for.
 pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
@@ -757,25 +769,16 @@ impl Shell {
                 }
                 if self.front.is_a_place() {
                     match command {
+                        _ if command.is_about_what_is_in_sight() => return Vec::new(),
                         TabCommand::GoToTheList => {
                             self.put_the_keys(Focus::Commands);
                             return Vec::new();
                         }
-                        TabCommand::OpenInMyTerminal => {}
                         TabCommand::GoTo(_)
                         | TabCommand::GoToSession
                         | TabCommand::Enter
                         | TabCommand::Start(_) => self.front = Screen::Workspace,
-                        // These are about the tabs that are in sight.
-                        TabCommand::GoToPlace(_)
-                        | TabCommand::Next
-                        | TabCommand::Previous
-                        | TabCommand::Go(_)
-                        | TabCommand::Move(_)
-                        | TabCommand::EnterPane(_)
-                        | TabCommand::CloseFront
-                        | TabCommand::Close(_)
-                        | TabCommand::StartShellBeside => return Vec::new(),
+                        _ => {}
                     }
                 }
                 if command == TabCommand::StartShellBeside && self.tabs.lacks_room_beside() {
@@ -1426,7 +1429,10 @@ impl Shell {
             Some(ShellCommand::Tabs(place))
         };
         match &self.over {
-            Over::Nothing => named(self.focus).or_else(place),
+            Over::Nothing => {
+                let command = named(self.focus).or_else(place);
+                command.filter(|it| self.shows_tabs() || !it.is_about_what_the_tabs_show())
+            }
             // The "+" closes by its own key, and the whole palette takes its place by that of the palette.
             Over::Palette(palette) if *palette.page() == Page::NEW_TAB => {
                 named(Focus::Commands).filter(|command| matches!(command, ShellCommand::Open(_)))
