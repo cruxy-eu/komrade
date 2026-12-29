@@ -227,7 +227,7 @@ This is about the others.
 
 **Recommendation: from the palette, and with a key of its own once one is used daily.**
 The list stays what it is, and what waits for me from any of them is in `Inbox`.
-It is due with [step B4](plan.md#b4-the-walkie-talkie-in-hq), which builds the first place.
+The Walkie Talkie, the first place, is built that way, and the card in `Inbox` that says what waits for me opens it too.
 
 #### One question over everything
 

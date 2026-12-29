@@ -196,7 +196,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
   While the fleet has not said whose a project is, the switch says nothing of it, so the question is on the card at the top.
   The main screen does not draw this card: it is an addition to it.
   A search hides it and does not count it, as it does with every card that it does not find.
-  Today it opens nothing, because the [Hotline](#the-hotline), which it leads to, is not built.
+  A click on it opens the [Walkie Talkie](#places) on `Waits for me`, and the [Hotline](#the-hotline) once that is built.
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
@@ -626,10 +626,15 @@ A place is a screen of its own that is about no workspace.
 
 - **A place is in front, or the open workspace is.**
   A place takes the room of the main area and the files, and the list stays, but for the Briefing, which hides it.
-  Selecting a workspace in the list brings it to the front, and `G` `W` goes from a place to the workspace it is about.
+  Selecting a workspace in the list brings it to the front, also with a click on the one that is selected, and `G` `W` goes from a place to the workspace it is about.
+  Going into the list with its key alone leaves the place where it is.
+- **`esc` leaves a place**, and so do the keys that go to a session or to Changes.
+  The tabs are as I left them, with the keys where they were.
+- **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
+- **The Walkie Talkie is built**, and the others come with what they show.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
-  [How I reach another](../open-questions.md#how-a-place-is-reached) is open until the first is built.
+  *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, and the Walkie Talkie also with a click on the [card of what waits for me](#the-inbox-is-a-filter).
 - *Assumed*: **a place follows the [switch of factories](#the-switch-of-factories)** where it is about a factory: the Komrades, the board and the safehouses.
 - **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter), the workspaces to look at.
   What waits for an answer is one: the Hotline.
@@ -637,7 +642,7 @@ A place is a screen of its own that is about no workspace.
 ### The safehouses in a list
 
 The place of the Walkie Talkie and the tab of a workspace each have a list of safehouses.
-Its state is built, and no window draws it yet: of my mail the window shows [what waits for me](#the-inbox-is-a-filter).
+The place is built, and the tab is not yet.
 
 | Filter | Has |
 |---|---|
@@ -655,19 +660,26 @@ Its state is built, and no window draws it yet: of my mail the window shows [wha
   What waits for me is listed whatever the switch says.
 - **A list that could not be read again stays as it was, and says why.**
   A safehouse that the daemon cannot read is named under every filter.
+- **While the daemon cannot be asked for my mail, what the list has stays**, and a line above it says why and of when it is.
+  A daemon that serves no mail says so in the same place, and then nothing is listed.
+- **A subject stands next to who opened the safehouse**, first among those who take part, because those are the words of that one.
 
 ### Reading a safehouse
 
-The selected safehouse of a list is open next to it, with its messages from the first one on.
+The selected safehouse of a list is open next to it, with all of its messages.
+It opens at the first one that I did not read, and at its end when I read them all.
 
 - **A safehouse is read once I chose it**: with a click, with `⏎`, or because the selection rested where a key brought it.
   The first one of a list is selected by itself, and is shown and not read.
 - **Nothing is read behind another window**, or in a tab that is not in sight.
   It is read once I look at it again.
 - **What is read is what was on the screen**, up to the last message that was.
-  One that comes later is read once it was on the screen too.
-  The view says which that is and is not built yet: until then the state goes by the last message that came.
+  A message was on the screen once its end was, so a long one is read when I scrolled through it.
+  One that comes later is read once it was on the screen too: the messages go on to it by themselves only while I am at their end.
 - **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
+  Its message says so, and since when.
+  *Assumed*: its options are shown and cannot be chosen until I can answer in the window.
+- **A message is shown as plain text**, whole, as it was written, and one that the daemon cannot read has a card that says so.
 - **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
 - **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
   When the daemon is back with an archive of before, the safehouse is read from its start.
@@ -1323,7 +1335,6 @@ These come with what they are about, and are not on the main screen yet:
 | `⇧T` | Send the review to its session |
 | `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
 | `M` | Write a message |
-| `G` `W` | Go from a place to the workspace it is about |
 | `G` `H` / `G` `B` | [The Hotline and the Briefing](#the-hotline-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
 
 ### The menu bar
@@ -1429,6 +1440,7 @@ Review's are the first two kinds:
 | [The files of a worktree](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) | While `Files` lists them. One that ends is opened again, also when the daemon does not know the worktree yet, and every few seconds when it serves no such stream: a newer daemon may take its place. | Nothing: it is no stream of review. |
 | [The sessions](../architecture/control-plane.md#sessions) of its machine | While the app has a window on the screen. | Nothing: it is no stream of review. |
 | My mailbox | While the app has a window on the screen. | Nothing. What it said last stays while the daemon is away, and goes when the daemon that answers serves no mail. |
+| The newest message of a safehouse | While that safehouse is open in the place that is in front. | Nothing. |
 
 - **Selecting a row that names a branch is following its change, and leaving the row ends the stream.**
   The app sends no operation for either.
