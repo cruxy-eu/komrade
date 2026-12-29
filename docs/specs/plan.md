@@ -76,7 +76,7 @@ flowchart LR
     B1["B1 hooks<br/>and status"] --> B3["B3 delivery"]
     B2["B2 mail"] --> B3
     B2 --> B4["B4 in HQ"]
-    B3 --> B5["B5 Hotline and<br/>Briefing"]
+    B3 --> B5["B5 Questions and<br/>Briefing"]
     B4 --> B5
   end
   subgraph C["C · The journal"]
@@ -815,7 +815,7 @@ Depends on: B1 and B2.
 Delivers:
 
 - `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer in the safehouse of the question.
-  The screens that are made for answering are [step B5](#b5-the-hotline-and-the-briefing).
+  The screens that are made for answering are [step B5](#b5-questions-and-the-briefing).
 - The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
   Built, with the place, where I read and answer.
@@ -830,9 +830,9 @@ Later:
 
 Depends on: B2.
 
-### B5. The Hotline and the Briefing
+### B5. Questions and the Briefing
 
-The two screens of HQ on which I answer what waits for me: [the Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing), as [`hotline-and-briefing.html`](hotline-and-briefing.html) shows them.
+The two screens of HQ on which I answer what waits for me: [Questions and the Briefing](domains/hq.md#questions-and-the-briefing), of which [`hotline-and-briefing.html`](hotline-and-briefing.html) is an older design.
 It lands as several pull requests, in this order.
 
 Delivers:
@@ -841,10 +841,11 @@ Delivers:
    One to me with answers that lacks the first two [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
    My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
    It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill for asking.
-   It is first, because without it every row of the Hotline would send me to the Briefing.
+   It is first, because without it a question would say too little to be answered.
    Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
-2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
-   Built of it: that state with its order and why a question needs a closer look, the word above the list with its number, and the place with its rows to read, from which I go to the safehouse or to the session of a question.
+2. Questions, and the state that both screens share: `komrade_hq_questions`.
+   Built of it: what is open and what is decided as a list, and the question that I am at, to read, over fixtures.
+   Over a daemon it says that questions are not served yet, and that nobody keeps what I decide.
    An answer can be held for its 8 seconds in `komrade_hq_replies`, and nothing sends one that way yet.
    The first key that does comes with a word on the screen for an answer that was dropped, with what I wrote in it.
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
@@ -963,7 +964,7 @@ Depends on: D2 and B1.
 Delivers:
 
 - `komrade_hq_board`: the tasks of a factory in columns, the gates that wait for me, and the tab Tasks of a workspace.
-- The gates that wait for me on [the Hotline and in the Briefing](domains/hq.md#the-hotline-and-the-briefing).
+- The gates that wait for me on [Questions and in the Briefing](domains/hq.md#questions-and-the-briefing).
 - Child workspaces nested under their parent in the sidebar.
 
 Depends on: D2.

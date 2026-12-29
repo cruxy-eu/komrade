@@ -6520,9 +6520,9 @@ dependencies = [
  "komrade_dirs",
  "komrade_fleet_client",
  "komrade_hq_change",
- "komrade_hq_hotline",
  "komrade_hq_inbox",
  "komrade_hq_mail",
+ "komrade_hq_questions",
  "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_start",
@@ -6566,20 +6566,6 @@ dependencies = [
  "komrade_review_api",
  "komrade_review_diff",
  "komrade_workspaces_api",
-]
-
-[[package]]
-name = "komrade_hq_hotline"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "gpui-pre",
- "komrade_control_api",
- "komrade_hq_shell",
- "komrade_hq_theme",
- "komrade_kernel",
- "komrade_sessions_api",
- "komrade_walkie_talkie_api",
 ]
 
 [[package]]

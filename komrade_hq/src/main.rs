@@ -103,10 +103,10 @@ mod mac {
         #[arg(long, value_name = "FILTER", requires = "screenshot", value_parser = mail_filter)]
         mail: Option<komrade_hq_mail::Filter>,
 
-        /// With `--fixtures`, open the Hotline before the window is drawn, with `silence`: nothing waits for an answer
+        /// With `--fixtures`, open the questions before the window is drawn, with `each-kind` of them, or with `silence`: none is open
         #[cfg(feature = "screenshot")]
-        #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = hotline)]
-        hotline: Option<komrade_hq::hq::fixtures::HotlineScene>,
+        #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = questions)]
+        questions: Option<komrade_hq::hq::fixtures::QuestionsScene>,
 
         /// Open the menu of the first session before the window is drawn
         #[cfg(feature = "screenshot")]
@@ -231,10 +231,11 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
-    fn hotline(written: &str) -> Result<komrade_hq::hq::fixtures::HotlineScene, String> {
-        use komrade_hq::hq::fixtures::HotlineScene;
+    fn questions(written: &str) -> Result<komrade_hq::hq::fixtures::QuestionsScene, String> {
+        use komrade_hq::hq::fixtures::QuestionsScene;
         match written {
-            "silence" => Ok(HotlineScene::Silence),
+            "each-kind" => Ok(QuestionsScene::EachKind),
+            "silence" => Ok(QuestionsScene::Silence),
             _ => Err(format!("`{written}` is no scene, as `silence` is")),
         }
     }
@@ -343,8 +344,8 @@ mod mac {
             None => source,
         };
         #[cfg(feature = "screenshot")]
-        let source = match args.hotline {
-            Some(scene) => Source::FixturesHotline(scene),
+        let source = match args.questions {
+            Some(scene) => Source::FixturesQuestions(scene),
             None => source,
         };
         #[cfg(feature = "screenshot")]
@@ -377,8 +378,10 @@ mod mac {
                     Command::Mail(komrade_hq_mail::MailCommand::Show { filter }),
                 ]
             });
-            let hotline = args.hotline.map(|_| {
-                Command::Shell(ShellCommand::GoToOrLeave(komrade_hq_shell::Screen::Hotline))
+            let questions = args.questions.map(|_| {
+                Command::Shell(ShellCommand::GoToOrLeave(
+                    komrade_hq_shell::Screen::Questions,
+                ))
             });
             let collapsed = args
                 .collapse
@@ -391,7 +394,7 @@ mod mac {
                 .chain(factories)
                 .chain(session_menu)
                 .chain(mail)
-                .chain(hotline)
+                .chain(questions)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [

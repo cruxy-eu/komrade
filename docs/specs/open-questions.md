@@ -145,16 +145,15 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 
 #### What is assumed of the Hotline and the Briefing
 
-Tom chose [the two screens](domains/hq.md#the-hotline-and-the-briefing) with their names, and approved [their page](hotline-and-briefing.html) as a whole.
+Tom chose [the two screens](domains/hq.md#questions-and-the-briefing) with their names, and approved [their page](hotline-and-briefing.html) as a whole.
+He found the Hotline of that page too busy after, and chose a calm list with the question next to it, which is to become a table.
 These parts of it he did not decide one by one.
 komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
 
 | Assumed | Spec |
 |---|---|
-| What can be decided on the row comes first, then what needs a closer look, then what went on without me. In each, who stands still is first, then who works on, then whom nobody knows of, and among them first what holds something else up. | [The order](domains/hq.md#the-order) |
-| A question that does not say whether it can be turned round is taken as one that can be. | [What is not decided on a row](domains/hq.md#what-is-not-decided-on-a-row) |
-| A question asked in the place of another one takes its row. | [The Hotline](domains/hq.md#the-hotline) |
-| `T` opens the session of an asker that is in no workspace in my terminal. | [The Hotline](domains/hq.md#the-hotline) |
+| A question of which nobody says whether its agent stands still comes last. | [The order](domains/hq.md#the-order) |
+| `T` opens the session of an asker that is in no workspace in my terminal. | [Questions](domains/hq.md#the-screen-of-the-questions) |
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An answer that the daemon refuses puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 
@@ -262,12 +261,12 @@ Until then the name in the line is enough.
 
 The main screen shows workspaces, and has no rows for the Walkie Talkie, the board, the Komrades, the journal and the fleet, which stood on top of the sidebar before.
 
-[The Hotline and the Briefing](domains/hq.md#reaching-them) have one word above the list and keys of their own, because I go there all day.
+[Questions and the Briefing](domains/hq.md#reaching-them) have one word above the list and keys of their own, because I go there all day.
 This is about the others.
 
 **Recommendation: from the palette, and with a key of its own once one is used daily.**
 The list stays what it is, and what waits for me from any of them is in `Inbox`.
-The Walkie Talkie, the first place, is built that way, and a row of the Hotline opens it too.
+The Walkie Talkie, the first place, is built that way, and the card of the mail that waits opens it too.
 
 #### One question over everything
 
@@ -275,12 +274,12 @@ The Walkie Talkie, the first place, is built that way, and a row of the Hotline 
 Without it the way from a session is `⌘L` `G` `H`, or the palette.
 
 **Recommendation: later, and only when it is missed.**
-The [Hotline](domains/hq.md#the-hotline) is used first.
+The [screen of the questions](domains/hq.md#the-screen-of-the-questions) is used first.
 A third way to answer the same question has to earn its place.
 
 #### Allowing a command without its terminal
 
-A session that is blocked on a permission is on the [Hotline](domains/hq.md#what-is-not-decided-on-a-row), and I answer it in its terminal.
+A session that is blocked on a permission is on [Questions](domains/hq.md#what-is-answered-in-its-terminal), and I answer it in its terminal.
 A hook of Claude Code can answer such a prompt, so HQ could.
 
 **Recommendation: later, after two things.**
@@ -296,7 +295,7 @@ Either that drawing moves into a crate that both use, or the app hands the Brief
 The commit that a question names has to be read as well, also when the branch moved on since.
 
 **Recommendation: a crate that both use, looked at closely before it is begun.**
-It is the largest unknown of [step B5](plan.md#b5-the-hotline-and-the-briefing), so the Briefing comes without code first, with the way to Changes.
+It is the largest unknown of [step B5](plan.md#b5-questions-and-the-briefing), so the Briefing comes without code first, with the way to Changes.
 
 #### Answers as rules
 
@@ -463,7 +462,7 @@ These were decided over [the page of the two screens](hotline-and-briefing.html)
 
 | Decision | Reason | Spec |
 |---|---|---|
-| What waits for my answer has two screens: the Hotline is a list for quick decisions, and the Briefing shows one question at a time. | Tom named both. | [The Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing) |
+| What waits for my answer has two screens: a list, and the Briefing shows one question at a time. | Tom named both. | [Questions and the Briefing](domains/hq.md#questions-and-the-briefing) |
 | `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | Tom approved it with the page. | [Reaching them](domains/hq.md#reaching-them) |
 | A question to me that is hard to answer goes back to its asker once, before I see it. | Tom approved it with the page. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
 

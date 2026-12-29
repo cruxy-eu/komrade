@@ -33,14 +33,19 @@ pub enum Screen {
     Workspace,
     /// The place that has my mail. It covers the tabs, which are as I left them once it is gone.
     WalkieTalkie,
-    /// The place where I answer what waits for me.
-    Hotline,
+    /// The place where I answer what agents ask me. It has a list of its own, which takes the place of the one at the left.
+    Questions,
 }
 
 impl Screen {
     /// Whether it is about no workspace, and covers the tabs.
     pub fn is_a_place(self) -> bool {
         self != Self::Workspace
+    }
+
+    /// Whether the list at the left is drawn next to it, when it is not hidden.
+    pub fn has_the_list(self) -> bool {
+        self != Self::Questions
     }
 }
 
@@ -284,7 +289,7 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         "Hotline",
         Group::GoTo,
         Kind::Often,
-        ShellCommand::GoToOrLeave(Screen::Hotline),
+        ShellCommand::GoToOrLeave(Screen::Questions),
         |_| true,
     )
     .with_symbol(Symbol::Hotline)
@@ -823,6 +828,9 @@ impl Shell {
             ShellInput::Command(ShellCommand::LeavePlace) => self.leaves_the_place(),
             ShellInput::Command(ShellCommand::Tabs(command)) => {
                 if command == TabCommand::GoToTheList {
+                    if !self.front.has_the_list() {
+                        return Vec::new();
+                    }
                     self.list = Panel::Shown;
                 }
                 if self.front.is_a_place() {
@@ -1042,6 +1050,9 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::ToggleList) => {
+                if !self.front.has_the_list() {
+                    return Vec::new();
+                }
                 self.list = match self.list {
                     Panel::Shown => Panel::Hidden,
                     Panel::Hidden => Panel::Shown,
@@ -1141,6 +1152,9 @@ impl Shell {
             ShellInput::Focused(focus) => {
                 // The field that they go to is in the list.
                 if focus == Focus::Text {
+                    if !self.front.has_the_list() {
+                        self.uncovers_the_tabs();
+                    }
                     self.list = Panel::Shown;
                     self.tabs.stay_here();
                 }
@@ -1504,6 +1518,11 @@ impl Shell {
     /// Whether I went from `screen` to the place in front, and come back to it.
     pub fn is_behind(&self, screen: Screen) -> bool {
         self.came_from.contains(&screen)
+    }
+
+    /// Where I go back to from the place in front.
+    pub fn behind(&self) -> Screen {
+        self.came_from.last().copied().unwrap_or_default()
     }
 
     /// What `key` does with the place in front when nothing else wants it: `escape` goes back to where I came from,

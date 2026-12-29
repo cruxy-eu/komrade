@@ -65,7 +65,7 @@ The host, its roles and the mount belong to the [architecture](../architecture/R
 | **Heading** | A project, or a folder of one, as one path over its cards in HQ's list, with a "+" that starts a workspace there: `platform/0.19`. |
 | **Home** | Of a client: the daemon of the machine it runs on, which it talks to alone. Of a Komrade: the machine and the directory it lives in, with its memory. |
 | **Hook** | What an agent CLI runs at a moment of its own: a tool starts, its turn ends. komrade installs its hooks for the sessions it starts. They report the status and carry the mail. |
-| **Hotline** | The screen of HQ that lists what waits for my answer, for quick decisions on the row. |
+| **Hotline** | The word above the list of HQ that leads to what agents ask me, with how many questions are open. |
 | **HQ** | The desktop app, `komrade_hq`. |
 | **Hub** | The machine a factory's state lives on, that of its projects included, and the one writer of that state. There is one for each factory. |
 | **Inbox** | Review's live state, which HQ's sidebar lists: project, workspace, its stack, its sessions. It maps the rows that workspaces and sessions state and the changes that review knows to items. On the screen of HQ, `Inbox` is a filter on that list: what needs me. |

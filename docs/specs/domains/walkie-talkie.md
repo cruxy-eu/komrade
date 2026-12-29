@@ -205,7 +205,7 @@ A question is open until it has an answer, or until [its asker closes it](#a-que
   The first one closes the escalation, by the rules for a question, and one that is answered before it was read waits no more.
 - **A question to me waits for me.**
   "Waits for me" in HQ is every open question to `tom`, every escalation to `tom` that I neither read nor answered, and every pending [gate](orchestration.md#gate).
-  I answer them on [the Hotline and in the Briefing](hq.md#the-hotline-and-the-briefing), or in their safehouse, and HQ sends an `answer` from `tom`, as any reply is sent.
+  I answer them in their safehouse, and HQ sends an `answer` from `tom`, as any reply is sent.
 - **A question can be answered by someone it was not sent to.**
   A coordinator that cannot answer sends a question of its own to me, and passes my answer on.
   It does not forward the asker's question.
@@ -213,11 +213,11 @@ A question is open until it has an answer, or until [its asker closes it](#a-que
 ### What a question can say
 
 A question to me is answered quickly when it says all that I need, and most of that is for its asker to say.
-The [Hotline and the Briefing](hq.md#the-hotline-and-the-briefing) show it, and an agent that is asked is helped by the same.
+Its safehouse shows it, and an agent that is asked is helped by the same.
 
 A question has a subject and a body, and says what follows next to them.
 All of it is optional, but for what makes a question to me [go back](#a-question-that-goes-back).
-What has no field yet comes with a later part of [step B5](../plan.md#b5-the-hotline-and-the-briefing).
+What has no field yet comes with a later part of [step B5](../plan.md#b5-questions-and-the-briefing).
 
 | A question can say | Because | Its field, and on the command line |
 |---|---|---|
@@ -247,7 +247,7 @@ After it was asked, its asker [closes it](#a-question-that-its-asker-closes) whe
 - **What a question says is what its asker says.**
   That something can be turned round is the word of the asker and no proof, and a client shows it as that.
 - **My mailbox has each question that waits whole.**
-  So the Hotline asks for none of its rows, and the Briefing asks `read` only for a body that was cut.
+  So HQ asks `read` only for a body that was cut.
 - **I can ask back and leave the question open.**
   Any reply of mine to a question is its answer today, so what I ask back has to be a question of mine in the same safehouse.
 - **My second answer says which one it takes the place of.**
@@ -272,7 +272,7 @@ A question to me that is hard to answer goes back to its asker once, before I se
 - **Several questions in one cannot be counted**, so the skill for asking says to ask one.
   How long a question may be is a limit already.
 - **It is for my time.**
-  The Hotline is as quick as its questions are clear.
+  An answer is as quick as its question is clear.
 
 #### A question that its asker closes
 
@@ -291,7 +291,7 @@ So whoever asked it can close it while it is open.
   One that was answered, or closed before, is refused with the message that did it.
 - **That it went on is refused for a question that it called final.**
   It can take that one back.
-- **`--took` names the answer that it went on with**, so that the Hotline can mark it among the others.
+- **`--took` names the answer that it went on with**, so that HQ can mark it among the others.
   It may be left out, and a number that the question does not give is refused.
 - **What takes the place of a final question is final too**, and is refused when it does not say so.
 - **It works also when nobody is there any more who was asked**: the workspace was archived, or its project is not known now.
@@ -748,7 +748,7 @@ Decided:
 - Mail is kept first, then delivered, and never lost.
 - Nothing is typed into my own shell, and mail to a session with no agent waits until one starts there.
 - I am an address, and what waits for me shows in HQ.
-- What waits for my answer is on the Hotline and in the Briefing, and a question says what those need.
+- What waits for my answer is in its safehouse, and a question says what those need.
 - A question to me that is hard to answer goes back to its asker once.
 
 Open:

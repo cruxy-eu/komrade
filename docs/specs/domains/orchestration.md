@@ -267,7 +267,7 @@ A gate is a decision that waits for a human.
 - **Anyone can open a gate, and only a human resolves it.**
   A coordinator or a worker opens one; I resolve it, from HQ or with `komrade gate resolve`.
   A Komrade never resolves a gate.
-- **A pending gate waits for me**, in [`Inbox`](hq.md#the-inbox-is-a-filter) of HQ and on its [Hotline](hq.md#the-hotline).
+- **A pending gate waits for me**, in [`Inbox`](hq.md#the-inbox-is-a-filter) of HQ and on its [Questions](hq.md#the-screen-of-the-questions).
 - **Resolving it wakes whoever opened it**, with the resolution as an `answer`.
 - **A gate waits until it is resolved.**
   It has no deadline.

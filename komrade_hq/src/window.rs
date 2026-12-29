@@ -16,11 +16,11 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
-use komrade_hq_hotline::ItemId;
-use komrade_hq_hotline::ui::HotlinePane;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_mail::ui::MailPane;
+use komrade_hq_questions::ui::QuestionsPane;
+use komrade_hq_questions::{Filter, ItemId};
 use komrade_hq_shell::{
     Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
     ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
@@ -71,8 +71,8 @@ pub(crate) enum Feed {
     FixturesTerminal(fixtures::TerminalScene),
     /// The inbox that the state holds itself, with three sessions in the workspace that is selected first.
     FixturesOfThreeSessions,
-    /// The inbox that the state holds itself, with my Hotline as this.
-    FixturesHotline(fixtures::HotlineScene),
+    /// The inbox that the state holds itself, with this as what agents ask me.
+    FixturesQuestions(fixtures::QuestionsScene),
 }
 
 /// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
@@ -219,7 +219,7 @@ pub struct HqWindow {
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
     mail: MailPane,
-    hotline: HotlinePane,
+    questions: QuestionsPane,
     change: ChangePane,
     terminal: TerminalPane,
     palette: PalettePane,
@@ -338,7 +338,7 @@ impl HqWindow {
             },
             inbox,
             mail,
-            hotline: HotlinePane::default(),
+            questions: QuestionsPane::default(),
             change: ChangePane::new(),
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
@@ -371,7 +371,7 @@ impl HqWindow {
             | Feed::FixturesEnding(_)
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
-            | Feed::FixturesHotline(_)
+            | Feed::FixturesQuestions(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 // Nobody keeps how the tabs are laid out: the window does so itself.
@@ -383,15 +383,17 @@ impl HqWindow {
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
-                let (sessions, mail) = match feed {
-                    Feed::FixturesHotline(scene) => (scene.sessions_at(now), scene.mail_at(now)),
-                    _ => (
-                        fixtures::sessions_at(now),
-                        fixtures::mail_with_questions_at(now),
-                    ),
+                let scene = match feed {
+                    Feed::FixturesQuestions(scene) => scene,
+                    _ => fixtures::QuestionsScene::default(),
                 };
-                this.arrive(Input::Sessions(sessions), now, window, cx);
-                this.arrive(Input::Mail(mail), now, window, cx);
+                let said = [
+                    Input::Sessions(fixtures::sessions_at(now)),
+                    Input::Mail(fixtures::mail_with_questions_at(now)),
+                ];
+                for said in said.into_iter().chain(scene.at(now)) {
+                    this.arrive(said, now, window, cx);
+                }
                 if !matches!(feed, Feed::FixturesWithoutProject) {
                     this.arrive(Input::Fleet(fixtures::fleet()), now, window, cx);
                 }
@@ -434,17 +436,19 @@ impl HqWindow {
         this
     }
 
-    /// Whether the Hotline is in front, and the row that I am at there.
-    fn at_the_hotline(&self) -> (Screen, Option<ItemId>) {
+    /// Whether the questions are in front, which of them are listed, and the one that I am at.
+    fn at_the_questions(&self) -> (Screen, Filter, Option<ItemId>) {
         let view = self.hq.view();
-        (view.front, view.hotline.selected.clone())
+        let questions = view.questions;
+        (view.front, questions.filter, questions.selected.clone())
     }
 
-    /// Scrolls to the row that I am at on the Hotline, when it is another one than `before` or I come in.
-    fn keep_the_question_in_sight(&self, before: &(Screen, Option<ItemId>)) {
-        let now = self.at_the_hotline();
-        if now.0 == Screen::Hotline && now != *before {
-            self.hotline.show_the_selected(self.hq.view().hotline);
+    /// Scrolls to the question that I am at, when it is another one than `before` or I come in.
+    fn keep_the_question_in_sight(&self, before: &(Screen, Filter, Option<ItemId>)) {
+        let now = self.at_the_questions();
+        if now.0 == Screen::Questions && now != *before {
+            let view = self.hq.view().questions;
+            self.questions.show_the_selected(view, Utc::now(), zone());
         }
     }
 
@@ -513,9 +517,9 @@ impl HqWindow {
         let is_in_sight = self.hq.is_in_sight(&input);
         // Of what a terminal says no pane gets another size, and it says much.
         let may_move_panes = !matches!(input, Input::Terminal(_));
-        let hotline = self.at_the_hotline();
+        let question = self.at_the_questions();
         let effects = self.hq.handle(input, at);
-        self.keep_the_question_in_sight(&hotline);
+        self.keep_the_question_in_sight(&question);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
         // The lines above the one I am at came or went.
         if let Some(palette) = self.hq.view().palette
@@ -611,10 +615,10 @@ impl HqWindow {
         let before = self.inbox.before_a_command(self.hq.view().inbox);
         let open = |hq: &Hq| hq.view().mail.open.as_ref().map(|it| it.id.clone());
         let was_open = open(&self.hq);
-        let hotline = self.at_the_hotline();
+        let question = self.at_the_questions();
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
-        self.keep_the_question_in_sight(&hotline);
+        self.keep_the_question_in_sight(&question);
         if open(&self.hq) != was_open {
             self.mail.show_the_selected(self.hq.view().mail);
         }
@@ -969,7 +973,7 @@ impl Render for HqWindow {
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_mail = Self::run(Command::Mail, cx);
-        let run_on_the_hotline = Self::run(Command::Hotline, cx);
+        let run_in_the_questions = Self::run(Command::Questions, cx);
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
         let run_in_the_switch = Self::run(Command::Factories, cx);
@@ -1117,17 +1121,26 @@ impl Render for HqWindow {
                 let place = self.mail.place(before(), view.mail, around, &theme, run);
                 Some(place.into_any_element())
             }
-            Screen::Hotline => {
-                let around = komrade_hq_hotline::ui::Around {
-                    connection: view.mail_connection,
-                    as_of: view.mail_as_of,
+            Screen::Questions => {
+                let back_to = match view.behind {
+                    Screen::Workspace => view.tabs.open.map(|it| it.name.clone()),
+                    Screen::WalkieTalkie => Some("Walkie Talkie".to_owned()),
+                    Screen::Questions => None,
+                };
+                let around = komrade_hq_questions::ui::Around {
                     now: around.now,
                     zone: around.zone,
+                    width: f32::from(window.viewport_size().width),
+                    back_to: back_to.unwrap_or_else(|| "Workspaces".to_owned()).into(),
                 };
-                let run = &run_on_the_hotline;
+                let run = Rc::clone(&run_in_the_shell);
+                let leave = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    run(ShellCommand::LeavePlace, window, cx);
+                });
+                let run = &run_in_the_questions;
                 let place = self
-                    .hotline
-                    .place(before(), view.hotline, around, &theme, run);
+                    .questions
+                    .screen(view.questions, &around, &theme, run, leave);
                 Some(place.into_any_element())
             }
         };
@@ -1189,30 +1202,34 @@ impl Render for HqWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .children(matches!(view.list, Panel::Shown).then(|| {
-                        let switch = view.switch.as_ref().map(|it| {
-                            parts::switch(it, &theme, &run_in_the_shell).into_any_element()
-                        });
-                        let top = parts::top::of_the_list(switch, &theme, &run_in_the_shell);
-                        let list = self.inbox.list(
-                            top,
-                            view.inbox,
-                            around,
-                            sides.list,
-                            &theme,
-                            &run_in_the_inbox,
-                        );
-                        let has_the_keys =
-                            matches!(view.focus, Focus::Session | Focus::Tab | Focus::TextInPlace);
-                        div()
-                            .flex()
-                            .flex_none()
-                            .h_full()
-                            .when(has_the_keys, |it| {
-                                it.capture_any_mouse_down(pressed_in(TabCommand::GoToTheList))
-                            })
-                            .child(list)
-                    }))
+                    .children(
+                        (view.list == Panel::Shown && view.front.has_the_list()).then(|| {
+                            let switch = view.switch.as_ref().map(|it| {
+                                parts::switch(it, &theme, &run_in_the_shell).into_any_element()
+                            });
+                            let top = parts::top::of_the_list(switch, &theme, &run_in_the_shell);
+                            let list = self.inbox.list(
+                                top,
+                                view.inbox,
+                                around,
+                                sides.list,
+                                &theme,
+                                &run_in_the_inbox,
+                            );
+                            let has_the_keys = matches!(
+                                view.focus,
+                                Focus::Session | Focus::Tab | Focus::TextInPlace
+                            );
+                            div()
+                                .flex()
+                                .flex_none()
+                                .h_full()
+                                .when(has_the_keys, |it| {
+                                    it.capture_any_mouse_down(pressed_in(TabCommand::GoToTheList))
+                                })
+                                .child(list)
+                        }),
+                    )
                     .child(
                         div()
                             .relative()
@@ -1316,7 +1333,7 @@ mod tests {
         VisualTestContext, point, size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Answer, Filter, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_inbox::{AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
     use komrade_hq_theme::theme;
@@ -2264,7 +2281,7 @@ mod tests {
         let (hq, mut cx) = window(cx);
         cx.simulate_resize(size(px(1200.), px(500.)));
         let all = InboxCommand::Show {
-            filter: Filter::All,
+            filter: komrade_hq_inbox::Filter::All,
         };
         cx.update(|window, cx| {
             hq.update(cx, |hq, cx| {

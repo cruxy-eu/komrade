@@ -175,8 +175,10 @@ pub enum InboxCommand {
     StartWorkBesideTheOpen,
     /// Start work under `heading`.
     StartWorkUnder { heading: HeadingId },
-    /// Go to where I answer what waits for me.
+    /// Go to where I answer what agents ask me.
     OpenHotline,
+    /// Go to my mail.
+    OpenMail,
 }
 
 impl InboxCommand {
@@ -218,8 +220,10 @@ pub enum InboxEvent {
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
-    /// I want to answer what waits for me.
+    /// I want to answer what agents ask me.
     HotlineAsked,
+    /// I want to read the mail that waits for me.
+    MailAsked,
     /// The selection went to the workspace that [`InboxInput::GoToWorkspace`] named.
     WentToTheWorkspace,
     /// I chose this session of the selected tile.
@@ -1103,6 +1107,7 @@ impl InboxState {
             InboxCommand::StartWorkUnder { heading } => Self::start_work(Some(heading), events),
             InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(&group, events),
             InboxCommand::OpenHotline => events.push(InboxEvent::HotlineAsked),
+            InboxCommand::OpenMail => events.push(InboxEvent::MailAsked),
             InboxCommand::OpenNotAdoptedHere => {
                 if let Some(group) = view::group_of_the_key(&self.view.groups) {
                     self.open_not_adopted(&group.id.clone(), events);

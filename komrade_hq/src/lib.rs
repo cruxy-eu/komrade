@@ -71,7 +71,7 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use crate::hq::fixtures::{Adopting, Creating, Ending, HotlineScene, TerminalScene};
+    use crate::hq::fixtures::{Adopting, Creating, Ending, QuestionsScene, TerminalScene};
     use crate::menu_bar;
     use crate::native_motion;
     use crate::parts::top::LIGHTS;
@@ -99,8 +99,8 @@ mod app {
         FixturesTerminal(TerminalScene),
         /// The inbox that the state holds itself, with three sessions in the workspace that is selected first.
         FixturesOfThreeSessions,
-        /// The inbox that the state holds itself, with my Hotline as this.
-        FixturesHotline(HotlineScene),
+        /// The inbox that the state holds itself, with this as what agents ask me.
+        FixturesQuestions(QuestionsScene),
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -145,7 +145,7 @@ mod app {
             Source::FixturesCreating(creating) => Ok(Feed::FixturesCreating(creating)),
             Source::FixturesTerminal(scene) => Ok(Feed::FixturesTerminal(scene)),
             Source::FixturesOfThreeSessions => Ok(Feed::FixturesOfThreeSessions),
-            Source::FixturesHotline(scene) => Ok(Feed::FixturesHotline(scene)),
+            Source::FixturesQuestions(scene) => Ok(Feed::FixturesQuestions(scene)),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

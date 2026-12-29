@@ -22,7 +22,6 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead};
-use komrade_hq_hotline::NoText;
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
@@ -377,22 +376,6 @@ async fn serve(
                             answer,
                         },
                     )));
-                });
-            }
-            // Nothing stops this either.
-            Effect::AskText { message, list } => {
-                let (mail, arrived) = (mail.clone(), arrived.clone());
-                tokio::spawn(async move {
-                    let answer = match mail.messages(&list).await {
-                        Ok(answer) => answer.map_err(|error| not_listed(&error)),
-                        Err(unsent) => Err(unsent_to_the_mail(&unsent)),
-                    };
-                    let answer = answer.map_err(|why| match why {
-                        NoAnswer::NotNow { .. } => NoText::NotNow,
-                        NoAnswer::Refused { .. } => NoText::Never,
-                    });
-                    // A window that is gone needs no input.
-                    let _ = arrived.unbounded_send(Arrived::now(Input::Text { message, answer }));
                 });
             }
             Effect::MarkMail {

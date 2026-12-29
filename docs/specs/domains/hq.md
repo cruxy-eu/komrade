@@ -1,7 +1,7 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, work in its sessions and look at what they changed.
-Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_hotline`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_replies` and `komrade_hq_theme`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_replies` and `komrade_hq_theme`.
 It is where I work in my sessions, with no terminal window of their own, and how I look at review.
 It is a native window, dark and quiet, and every part of it answers to a key.
 
@@ -14,7 +14,7 @@ The app holds no state of review, or of any other feature.
 It holds what I look at, and this document describes that: the concepts of the app as state, before anything is drawn.
 
 A line that starts with *Assumed* is not decided by Tom.
-komrade is built on it until he says otherwise, and the open questions list them all, of [the main screen](../open-questions.md#what-is-assumed-of-the-main-screen), of [the Hotline and the Briefing](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing) and of [projects](../open-questions.md#what-is-assumed-of-projects).
+komrade is built on it until he says otherwise, and the open questions list them all, of [the main screen](../open-questions.md#what-is-assumed-of-the-main-screen), of [Questions and the Briefing](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing) and of [projects](../open-questions.md#what-is-assumed-of-projects).
 [The plan](../plan.md#the-main-screen) says which part is built when.
 
 ## The window
@@ -176,7 +176,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
 
 `Workspaces` and `Inbox` above the list are two views of the same list, and `G` `I` goes from one to the other.
 In a list that is too narrow for every word, `Workspaces` is left out.
-`Hotline` next to them is no view of it: it leads to [the screens on which I answer](#the-hotline-and-the-briefing).
+`Hotline` next to them is no view of it: it leads to [the screens on which I answer](#questions-and-the-briefing).
 
 - **`Inbox` keeps what needs me**, and its number counts it.
   What that is grows with what komrade knows:
@@ -197,7 +197,7 @@ In a list that is too narrow for every word, `Workspaces` is left out.
   While the fleet has not said whose a project is, the switch says nothing of it, so the question is on the card at the top.
   The main screen does not draw this card: it is an addition to it.
   A search hides it and does not count it, as it does with every card that it does not find.
-  A click on it opens the [Hotline](#the-hotline).
+  A click on it opens my mail.
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
@@ -618,7 +618,7 @@ A place is a screen of its own that is about no workspace.
 
 | Place | Shows |
 |---|---|
-| **Hotline** and **Briefing** | What waits for my answer, as a list and one by one: see [the Hotline and the Briefing](#the-hotline-and-the-briefing). |
+| **Questions** and **Briefing** | What waits for my answer, as a list and one by one: see [Questions and the Briefing](#questions-and-the-briefing). |
 | **Walkie Talkie** | Every [safehouse](walkie-talkie.md) I am in, the unread ones and the ones that wait for me first, each message with its type, and a question or a gate to answer. |
 | **Board** | The [board](orchestration.md) of one factory: its tasks in columns, by mission, the gates that wait for me, and who works it. |
 | **Komrades** | Each [Komrade](komrades.md), under its factory: its home, its agent CLI and model, what wakes it, whether it works the board, its missions with their workers, and what it last did. |
@@ -632,13 +632,13 @@ A place is a screen of its own that is about no workspace.
 - **`esc` leaves a place** for what I came from, which may be another place, and the keys that go to a session or to Changes leave every one.
   The tabs are as I left them, with the keys where they were.
 - **The keys of the tabs do nothing in a place**, because the tabs are not in sight.
-- **The Hotline and the Walkie Talkie are built**, and the others come with what they show.
+- **Questions and the Walkie Talkie are built**, and the others come with what they show.
 - **The main screen draws none of them**, and the list has no rows for them.
-  The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
+  Questions and the Briefing are [reached](#reaching-them) by one word above it.
   *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie.
 - *Assumed*: **a place follows the [switch of factories](#the-switch-of-factories)** where it is about a factory: the Komrades, the board and the safehouses.
 - **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter), the workspaces to look at.
-  What waits for an answer is one: the Hotline.
+  What waits for an answer is one: Questions.
 
 ### The safehouses in a list
 
@@ -650,7 +650,7 @@ The place is built, and the tab is not yet.
 | `Unread` | The safehouses with a message to me that I did not read, and those that wait for me though I read them. The place opens on it. |
 | `All` | Every one: of mine the 50 newest, next to those with something left to do. A tab opens on it, because the mail between its sessions is never unread for me. |
 
-- **What waits for my answer has no filter**, because [the Hotline](#the-hotline) is that list.
+- **What waits for my answer has no filter**, because [Questions](#the-screen-of-the-questions) is that list.
 - **What is left for me comes first**, and the newest first among those, and among the others.
 - **The one that I am at stays where it is once I read it**, until I go to another one.
   Opening the search or choosing the same filter again is not going to another one.
@@ -716,7 +716,7 @@ The recommended one says why it is, and when its agent has a reason to recommend
 Under the messages is one field with its button, and it is always there.
 
 - **The field is for one message**: the one I am at, or else the oldest question that waits for me.
-  A question that I opened from [the Hotline](#the-hotline) is the one I am at, until it is answered.
+  A question that something else in the app opened is the one I am at, until it is answered.
   When its agent asks it anew meanwhile, I am at the new one, and when it ends without me the keys that answer rest for a second.
   *Assumed*: when nothing waits, it is the newest message to me.
   A line over it says what it does before I send: "Answers fail-fetch: How do we number the records?", or "Reply to spike".
@@ -769,23 +769,22 @@ Under the messages is one field with its button, and it is always there.
   When my answer was on its way already, a [toast](#toasts) says that it was closed already, and mine is a later answer.
 - **While a daemon serves no mail, it is not known what waits**, so no option goes then.
 
-## The Hotline and the Briefing
+## Questions and the Briefing
 
-What waits for my answer is on two screens, and both show the same questions.
+What agents ask me is on one screen, `Questions`, and one by one in the Briefing.
+Both show the same questions.
 
 | Screen | For |
 |---|---|
-| **The Hotline** | Quick decisions. It is a list, and I answer on the row. |
-| **The Briefing** | What needs a closer look. One question fills the window, and after my answer the next one does. |
+| **Questions** | All of them: what is open and what I decided at the left, and the question that I am at next to it. |
+| **The Briefing** | One question fills the window, and after my answer the next one does. |
 
-The design is [`hotline-and-briefing.html`](../hotline-and-briefing.html): open it in a browser and answer.
-Built of it are the word [`Hotline`](#reaching-them) with its number, [the order](#the-order), and the Hotline as a list to read: the rest comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
-Until then no key answers on a row, and `⏎` or a click opens the [safehouse](#reading-a-safehouse) of its question, where I can answer.
-A click on a command to allow only goes to its row, because the next key in its terminal could say yes.
-When the safehouse is not listed, because it is older than what my mailbox has, I stay on the Hotline and a [toast](#toasts) says so.
+An older design of both is [`hotline-and-briefing.html`](../hotline-and-briefing.html).
+Where it differs from this section, this section holds: the Hotline had its answers on its rows, and Tom found that too busy.
+Built are the word [`Hotline`](#reaching-them) with its number, and [Questions](#the-screen-of-the-questions) to read: the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
 
-Both hold every [question to me](walkie-talkie.md#a-question-and-its-answer) that is open, every escalation that I neither read nor answered, every [gate](orchestration.md#gate) that waits for me, and every session that is blocked on a permission.
-A session that is blocked on a login, or on a question in its own terminal, stays on its card and in `Inbox` alone.
+Both hold every question that an agent asks me and waits with, every plan that waits for a yes, every command to allow, and whatever else a session waits for in its terminal.
+A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-and-its-answer) is answered in its safehouse.
 
 ### Reaching them
 
@@ -793,85 +792,62 @@ A session that is blocked on a login, or on a question in its own terminal, stay
   It is the one thing that changes on the [main screen](#the-window).
   The Briefing has no word there, because it is one key further.
 - **`Hotline` is no view of the list**, as the two words before it are.
-  Its number counts what waits for my answer, one by one, where that of `Inbox` counts cards.
-  A question whose agent [went on](#when-its-agent-does-not-wait) is not in it.
-- **`G` `H` goes to the Hotline and `G` `B` to the Briefing**, and the same keys go back.
+  Its number counts what is open, one by one, where that of `Inbox` counts cards.
+- **`G` `H` goes to Questions and `G` `B` to the Briefing**, and the same keys go back.
   The palette has both.
 - **From a session it is `⌘L` first**, or the palette, because a session has every key without `⌘`.
   Whether one key brings a question over everything is [open](../open-questions.md#one-question-over-everything).
 - **`B` goes from one to the other**, at the same question and with the words that I typed.
   Both names stand at the top of both screens too.
-- **`esc` goes back to where I came from**: from the Briefing to the Hotline or to the workspace, whichever it was.
+- **`esc` goes back to where I came from**: from the Briefing to Questions or to the workspace, whichever it was.
 - **A click on "waits for you" on a card opens that question in the Briefing.**
-  The [card for what is of no workspace](#the-inbox-is-a-filter) opens the Hotline, because it stands for several.
+  The [card for the mail of no workspace](#the-inbox-is-a-filter) opens my mail.
 - **Both show what waits for me in every factory**, whatever the [switch](#the-switch-of-factories) says.
-  Going from a row to a safehouse that the switch leaves out has the switch go to its factory.
 - **Nothing opens them by itself.**
 
-### The Hotline
+### The screen of the questions
 
-The Hotline is a [place](#places), so the list of workspaces stays next to it.
+It is a [place](#places) with a list of its own, so the list of the workspaces is not next to it.
+`⌘L` and `\` do nothing there, and the way back at the top says where it leads.
 
-| A row shows | |
-|---|---|
-| The question | With one sentence next to it. |
-| The answers | Each with its number and what it leads to, or why its agent [cannot say that](walkie-talkie.md#a-question-that-goes-back). |
-| The recommendation | Which answer, and why. When there is none, why not. |
-| Who asks | With what else waits for the answer, and since when its agent stands still. |
-| *Open*: a time | When its agent [goes on by itself](../open-questions.md#an-agent-that-goes-on-by-itself). |
-
-- **Every row shows all of that**, so nothing opens or grows when I select it.
-- **It opens at its first row**, each time that I come in from the workspaces.
-- **I answer in any order**, with the mouse on any row or with the keys on the selected one.
-  After an answer the next open row is selected, so a run is `⏎` `2` `⏎`.
-- **My own words are typed on the row**, on its second line.
+- **The list is calm**: each question is one line, with a sign for what is no plain question, and the workspace of who asks.
+  *Open*: Tom wants it as a table later, with columns and groups.
+- **`Open` has what waits for me, with its number, and `Decided` what is over.**
+  `A` goes to the other one, and back to the question that I was at.
+- **`Decided` has the newest first, under its day**, and only questions: no permission, no plan and nothing that wants me to act.
+  What I chose is marked, what I wrote is in a box, and the rest is faint.
+  One that its agent did not wait for says that it went on, and with what.
+  One that I answered in its terminal can say that nobody knows with what.
+- **While nobody keeps what I decide, `Decided` says so.**
+- **A question shows all that its agent said**: what each answer leads to, what is recommended and why, what waits for it, what happens when I say nothing, and whether it can be undone.
+  What nobody said has no line.
+- **What it is about stands next to who asks**: its project, its pull request and its ticket, each when it is known.
+- **It opens at its first question**, each time that I come in from the workspaces.
 - **No row moves while I am there.**
-  A row that I answered stays where it is, dimmed, with what I said and "Undo".
-  It is gone the next time I come in.
-- **A row that waits no more stays in its place too**, dimmed, so nothing shifts under the pointer.
-  It says that I read it when it was an escalation that I opened from here, and that it waits no more otherwise.
-- *Assumed*: **a question that its agent asked in the place of another one has the row of that one**, marked as asked anew.
-  It would jump to the end otherwise, and no row moves.
-- **A row whose text my mailbox left out says so**, and HQ asks the daemon for it while I am there.
-  When the daemon has none, the row says that instead.
-- **A question that does not say whether it can be turned round says that on its row.**
+  One that waits no more stays in its place, dimmed, and says so.
+  A new one joins at the end, and has its place in the order the next time.
 - **`T` goes to the session that asks.**
   *Assumed*: one that is in no workspace has no tab, so it opens in my terminal.
   When the session is gone, a [toast](#toasts) says so.
-- **A new question joins at the end**, under a heading of its own, and stands in its group the next time.
-- **When nothing waits it says so**: "Radio silence. Nothing waits for you, Komrade."
+- **When nothing is open it says so**: "Radio silence. Nothing waits for you, Komrade."
   `⏎` goes back to where I was then.
   A question that comes at that moment waits behind another `⏎`, so a key that was meant to go back answers nothing.
   A second `⏎` within a second of the one that went back does nothing, because the keys may be in a session again.
 - **It says so only when that is known.**
-  While nobody says what the sessions do, one may wait for a permission, and it says that instead.
+  A daemon that serves no questions says nothing of them.
 
-### What is not decided on a row
+### What is answered in its terminal
 
-Some questions cannot be answered well from a row.
-Such a row takes no answer: it says why, and `⏎` or `B` opens it in the Briefing.
+HQ shows these, and says that they are answered in the terminal of their session, to which `T` goes.
 
-| The question | Why not on the row | In the Briefing |
-|---|---|---|
-| Cannot be turned round, such as a release | A quick key must not do what nothing takes back. | Its number takes it, and `⏎` never does. |
-| Needs a look at the code, as its agent says | The row has the size of the change, and not the code. | The lines it is about, and the rest of the change. |
-| Has nothing to choose from | It takes words, and often all of its text. | The whole text, and my own words. |
-| Is an escalation | It wants me to act, and not to choose. | The same, and `⏎` says that I read it. |
-| Is a command to allow | It is answered in the terminal of its session. | The command, and `T` goes to that terminal. |
-| Says something that only a later komrade knows | That may be a reason to look closer. | The whole text, and that it says more than is shown. |
+| What | Why |
+|---|---|
+| A command to allow | The next key in its terminal could say yes. |
+| A yes to a plan | Its terminal asks more with it than yes. |
+| Something to do that the agent cannot do | It goes on once I did it. |
+| Whatever else a session waits for in its terminal | Nobody says more of it. |
 
-- *Assumed*: **a question that does not say whether it can be turned round is decided on the row**, as one that can be.
-  Its agent is told to [say neither](walkie-talkie.md#a-question-to-me) only when nothing would have to be, and that it is final when in doubt.
-- **komrade does not guess that the code is needed.**
-  Most questions are about code, and few need it, so the agent says so.
-- **A question that recommends nothing and says why is decided on the row**, by its number.
-  `⏎` takes nothing there.
-- **`L` works on each of these rows, and `P` on each but a command**: they decide nothing.
-- **The keys that answer rest for a second when a row opened the Briefing, or a safehouse.**
-  A quick run of `⏎` down the list would open such a question and answer it unread.
-  The second begins once the question is there.
 - **`⏎` never goes to a terminal, and `T` alone does.**
-  In a prompt for a permission the next `⏎` would say yes.
 - Whether I can allow a command here is [open](../open-questions.md#allowing-a-command-without-its-terminal).
 
 ### The Briefing
@@ -905,7 +881,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `J` / `K` | Next and previous question |
 | `B` | The other screen |
 | `T` | The session that asks |
-| `A` | What I answered, as a list with a search |
+| `A` | What I decided, and back to what is open |
 | `Space` | In the Briefing: the code larger, and back |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
 | `esc` | Leaves the field, the larger code or a change of mind. Without one, goes back |
@@ -920,18 +896,12 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 
 ### The order
 
-*Assumed*: both have one order.
-First comes what can be decided on the row, under "Decide here".
-Then comes what needs a closer look, and last what went on without me.
-In each, who stands still is before who works on, then comes the one that something else waits for, and then the one that waited longest.
+Both have one order: who stands still longest is first, and who works on comes after.
+What an answer holds up is not weighed.
 
-- *Assumed*: **what else waits is not weighed.**
-  An agent says it in one text, so a question that holds something up comes before one that does not, and no further.
-- *Assumed*: **when nobody says whether the one who asks stands still, it comes after who works on.**
-  That is so for a plain shell, and for a session whose terminal is gone.
+- *Assumed*: **when nobody says whether the one who asks stands still, it comes last.**
 
 - **It is sorted when I come in from the workspaces**, and not while I go between the two, or to a safehouse and back.
-- **While nobody says what the sessions do, what they did last counts for ten seconds**, as in [`Inbox`](#the-inbox-is-a-filter).
 - The cost: a release that holds up much stands below a small question.
 
 ### One state
@@ -1359,7 +1329,7 @@ A click on a line of code, or on its numbers, marks that line with a thin frame.
   So no feature learns of another.
 - **A letter right after `G` belongs to `G`**, so `G` `W` and `G` `B` go where they always go.
 - **They are for Changes alone.**
-  The code on [the Hotline and in the Briefing](#the-hotline-and-the-briefing) takes no stamps, so their keys stay theirs.
+  The code on [Questions and in the Briefing](#questions-and-the-briefing) takes no stamps, so their keys stay theirs.
 - **`U` takes off the stamp that is there now, and `⌘Z` takes back the last step**, so it brings back a stamp that another one replaced.
 - *Assumed*: **on a stamp that was sent, `U` and `⌫` resolve it**, whatever its agent did.
   On one that is [on its way](reviewing.md#stamps) no key does anything, and a toast says why.
@@ -1598,7 +1568,7 @@ The bindings are fixed in the first version.
 
 - **`N` and `P` do not go to the next and the previous file any more.**
   I choose a file in the tree, or scroll to it.
-  `P` is free there, and asks back on [the Hotline and in the Briefing](#the-keys-that-answer).
+  `P` is free there, and asks back on [Questions and in the Briefing](#the-keys-that-answer).
 - **A key is the character that it types**, wherever a keyboard has it: `\` is behind `⌥` on a French and a German one, and so are `⌘[` and `⌘]`.
   A digit with `⌘` is the key at its place in the row of digits, also where that row types the digits with `⇧`.
 - **A key that I hold goes on only when its command goes one further**, as `J`, `⌘]` and `↓` do.
@@ -1633,7 +1603,7 @@ These come with what they are about, and are not on the main screen yet:
 | `⇧T` | Send the [stamps](#the-list-of-stamps) and the comments that were not sent |
 | `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
 | `M` | Write a message |
-| `G` `H` / `G` `B` | [The Hotline and the Briefing](#the-hotline-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
+| `G` `H` / `G` `B` | [Questions and the Briefing](#questions-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
 
 Seven letters mean something else with a marked line, a selection or the ring, `V` only with the last two:
 
@@ -1830,7 +1800,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The terminal** | `komrade_hq_terminal` | The grid of each session that I looked at, from a terminal emulator, for as long as its tab is open, and what is typed into it. |
 | **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
-| **The Hotline and the Briefing** | `komrade_hq_hotline` | The questions that wait for me and their order, the one I am at, what I left for later, and which question may be decided on its row. Both screens are views of it. |
+| **Questions and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
 | **The journal** | `komrade_hq_journal` | The entries from a number, the tail, and the filter. |
@@ -1842,7 +1812,7 @@ It also holds whether the list is shown, and what is open over the window: the p
 The other panels, focus mode, the undo history and the settings join it as they are built.
 A tab is a name to the shell, so it knows neither what a session is nor what a change is.
 The palette knows no feature: the app hands it what every feature offers.
-What I have to send to a message is in `komrade_hq_replies`, which is no feature either: an answer that I begin in a safehouse is the one that the Hotline shows.
+What I have to send to a message is in `komrade_hq_replies`, which is no feature either: an answer that I begin in a safehouse is the one that every feature shows.
 
 - **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
   It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.
@@ -1910,7 +1880,7 @@ Decided:
 - A switch at the top of the sidebar chooses one factory or all of them, and the list, the inbox and the search follow it.
 - The list is headings and cards: one heading for each project and folder, each with a "+", and a card for each workspace.
 - `Inbox` is a filter on the list, and no screen.
-- What waits for my answer has two screens: the Hotline, a list for quick decisions, and the Briefing, one question at a time.
+- What waits for my answer has two screens: Questions, a list with the question that I am at, and the Briefing, one question at a time.
   The word `Hotline` next to `Inbox` leads to both.
 - Machines are hidden in the sidebar unless I group by them, and appear where they are the subject.
 - HQ has the terminals of my sessions, so I work in one with no terminal window of its own.

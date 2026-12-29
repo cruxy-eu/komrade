@@ -8,7 +8,7 @@ use crate::state::{QuestionsCommand, QuestionsState, Shown};
 pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     Named::new(
         "Next question",
-        Group::Hotline,
+        Group::Questions,
         Kind::Moves,
         QuestionsCommand::Next,
         has_rows,
@@ -17,7 +17,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     .repeating(),
     Named::new(
         "Previous question",
-        Group::Hotline,
+        Group::Questions,
         Kind::Moves,
         QuestionsCommand::Previous,
         has_rows,
@@ -26,7 +26,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     .repeating(),
     Named::new(
         "What I decided",
-        Group::Hotline,
+        Group::Questions,
         Kind::Often,
         QuestionsCommand::ToggleDecided,
         |_| true,
@@ -34,7 +34,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     .with_keys("A", &["a"]),
     Named::new(
         "Go to the session that asks",
-        Group::Hotline,
+        Group::Questions,
         Kind::Often,
         QuestionsCommand::GoToSession,
         |it: &QuestionsState| it.selected().is_some(),

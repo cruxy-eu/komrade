@@ -10,7 +10,7 @@ pub enum Group {
     Workspace,
     Tabs,
     Changes,
-    Hotline,
+    Questions,
     WalkieTalkie,
     Window,
 }
@@ -21,7 +21,7 @@ impl Group {
         Self::Workspace,
         Self::Tabs,
         Self::Changes,
-        Self::Hotline,
+        Self::Questions,
         Self::WalkieTalkie,
         Self::Window,
     ];
@@ -32,7 +32,7 @@ impl Group {
             Self::Workspace => "Workspace",
             Self::Tabs => "Tabs and panes",
             Self::Changes => "Changes",
-            Self::Hotline => "Hotline",
+            Self::Questions => "Questions",
             Self::WalkieTalkie => "Walkie Talkie",
             Self::Window => "Window",
         }

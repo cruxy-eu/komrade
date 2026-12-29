@@ -12,12 +12,12 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
     Subject, TreeRow,
 };
-use komrade_hq_hotline::{Closer, Decided, HotlineCommand, ItemId};
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, Filter, InboxCommand, InboxEvent, InboxInput, SelectedRow,
     Sign,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
+use komrade_hq_questions::{Kept, NotKnown};
 use komrade_hq_replies::{
     LEAVES_AFTER, Leaves, Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber,
     Standing,
@@ -1218,7 +1218,7 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
         .map(|it| it.0)
         .chain(of_the_terminal)
         .chain(of_the_mail)
-        .chain(komrade_hq_hotline::COMMANDS.iter().map(|it| it.name))
+        .chain(komrade_hq_questions::COMMANDS.iter().map(|it| it.name))
         .collect();
     for (at, name) in names.iter().enumerate() {
         assert!(!names[at + 1..].contains(name), "two are called `{name}`");
@@ -1443,8 +1443,8 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let keys = hq.view().keys.expect("the list of every key");
     let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.keys);
     let commands = every_command().into_iter().map(|it| it.1);
-    let of_the_hotline = komrade_hq_hotline::COMMANDS.iter().map(|it| it.keys);
-    let with_a_key = commands.chain(of_the_mail).chain(of_the_hotline);
+    let of_the_questions = komrade_hq_questions::COMMANDS.iter().map(|it| it.keys);
+    let with_a_key = commands.chain(of_the_mail).chain(of_the_questions);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
@@ -2510,15 +2510,21 @@ fn g_and_w_go_to_the_workspace_of_the_open_safehouse() {
     assert_eq!(selected.title, "spike");
 }
 
-/// The Hotline over the fixtures, with a question of each kind.
-fn at_the_hotline(made_up: &mut fixtures::MadeUp) -> Hq {
+/// The questions over the fixtures, in front, with my mail behind them.
+fn at_the_questions(made_up: &mut fixtures::MadeUp) -> Hq {
+    let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    assert_eq!(hq.view().front, Screen::Questions);
+    hq
+}
+
+fn with_what_agents_ask(scene: fixtures::QuestionsScene, made_up: &mut fixtures::MadeUp) -> Hq {
     let mut hq = over_the_fixtures();
     let sessions = Input::Sessions(fixtures::sessions_at(morning()));
-    does(&mut hq, sessions, made_up);
     let mail = Input::Mail(fixtures::mail_with_questions_at(morning()));
-    does(&mut hq, mail, made_up);
-    keys(&mut hq, &["g", "h"], morning(), made_up);
-    assert_eq!(hq.view().front, Screen::Hotline);
+    for said in [sessions, mail].into_iter().chain(scene.at(morning())) {
+        does(&mut hq, said, made_up);
+    }
     hq
 }
 
@@ -2536,60 +2542,42 @@ fn keys(hq: &mut Hq, keys: &[&str], now: Timestamp, made_up: &mut fixtures::Made
 }
 
 #[test]
-fn the_word_hotline_counts_what_waits_for_my_answer_and_leads_to_it() {
-    let mut hq = Hq::new();
-    hq.handle(Input::Sessions(fixtures::sessions_at(morning())), morning());
-    assert_eq!(
-        hq.view().inbox.hotline,
-        1,
-        "a session asks for a permission"
-    );
-    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
-    assert_eq!(hq.view().inbox.hotline, 2, "and one asks me a question");
-
-    let answer = Command::Inbox(InboxCommand::OpenHotline);
-    hq.handle(Input::Command(answer), morning());
-    assert_eq!(hq.view().front, Screen::Hotline);
-    assert_eq!(hq.view().hotline.rows.len(), 2);
-
-    hq.handle(Input::MailEnded, noon());
-    hq.handle(Input::MailRefused(Refusal::Unreachable), noon());
-    assert_eq!(hq.view().inbox.hotline, 2, "they wait still");
-    hq.handle(Input::MailRefused(Refusal::NotServed), noon());
-    assert_eq!(hq.view().inbox.hotline, 1);
-    hq.handle(Input::SessionsRefused(Refusal::NotServed), noon());
-    assert_eq!(hq.view().inbox.hotline, 0);
-}
-
-#[test]
-fn the_scene_of_silence_has_nothing_that_waits() {
-    let mut hq = over_the_fixtures();
-    let scene = fixtures::HotlineScene::Silence;
-    hq.handle(Input::Sessions(scene.sessions_at(morning())), morning());
-    hq.handle(Input::Mail(scene.mail_at(morning())), morning());
-    let hotline = Command::Shell(ShellCommand::GoToOrLeave(Screen::Hotline));
-    hq.handle(Input::Command(hotline), morning());
-    assert_eq!(hq.view().inbox.hotline, 0);
-    assert_eq!(hq.view().hotline.came_since_the_silence, Some(0));
-}
-
-#[test]
-fn the_word_and_the_inbox_let_go_of_a_blocked_session_at_the_same_moment() {
-    let mut hq = Hq::new();
-    hq.handle(Input::Sessions(fixtures::sessions_at(morning())), morning());
-    hq.handle(Input::SessionsEnded, morning());
-    assert_eq!(hq.view().inbox.hotline, 1);
-
-    let later = morning() + komrade_hq_shell::SESSIONS_HOLD_FOR;
-    assert!(hq.wakes_at().is_some_and(|it| it <= later));
-    hq.handle(Input::TimePassed, later);
-    assert_eq!(hq.view().inbox.hotline, 0);
-}
-
-#[test]
-fn the_same_keys_and_escape_go_back_from_the_hotline() {
+fn the_word_hotline_counts_the_questions_that_are_open_and_leads_to_them() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
+    let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
+    assert_eq!(hq.view().inbox.hotline, 8);
+
+    let word = Command::Inbox(InboxCommand::OpenHotline);
+    hq.handle(Input::Command(word), morning());
+    assert_eq!(hq.view().front, Screen::Questions);
+    assert_eq!(hq.view().questions.rows.len(), 8);
+
+    hq.handle(Input::MailRefused(Refusal::NotServed), noon());
+    assert_eq!(hq.view().inbox.hotline, 8, "they are no mail");
+}
+
+#[test]
+fn over_a_daemon_nobody_says_yet_what_is_open_and_what_was_decided() {
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    let questions = hq.view().questions;
+    assert_eq!(questions.not_known, Some(NotKnown::NotServed));
+    assert_eq!(questions.kept, Kept::NotYet);
+}
+
+#[test]
+fn the_card_of_the_mail_that_waits_leads_to_my_mail() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
+    let card = Command::Inbox(InboxCommand::OpenMail);
+    does(&mut hq, Input::Command(card), made_up);
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+}
+
+#[test]
+fn the_same_keys_and_escape_go_back_from_the_questions() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
     keys(&mut hq, &["g", "h"], noon(), made_up);
     assert_eq!(hq.view().front, Screen::Workspace);
     keys(&mut hq, &["g", "h"], noon(), made_up);
@@ -2598,38 +2586,69 @@ fn the_same_keys_and_escape_go_back_from_the_hotline() {
 }
 
 #[test]
-fn enter_on_each_row_opens_its_safehouse_and_escape_comes_back_to_the_row() {
+fn the_keys_stay_in_the_questions_as_the_list_of_the_workspaces_is_not_next_to_them() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
-    let rows = hq.view().hotline.rows.clone();
-    let questions = rows.iter().filter_map(|it| it.item.question());
-    for question in questions {
-        let id = ItemId::Message(question.message.clone());
-        let open = Command::Hotline(HotlineCommand::Open(id));
-        does(&mut hq, Input::Command(open), made_up);
-
-        assert_eq!(hq.view().front, Screen::WalkieTalkie);
-        let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
-        assert_eq!(open.id, question.safehouse);
-        let brings = open.brings.as_ref().map(|it| &it.message);
-        assert_eq!(brings, Some(&question.message));
-        let selected = hq.view().hotline.selected.clone();
-        keys(&mut hq, &["escape"], noon(), made_up);
-        assert_eq!(hq.view().front, Screen::Hotline);
-        assert_eq!(hq.view().hotline.selected, selected);
-        assert_eq!(hq.view().hotline.rows.len(), rows.len());
-    }
+    let mut hq = at_the_questions(made_up);
+    let list = hq.view().list;
+    let selected = hq.view().questions.selected.clone();
+    keys(&mut hq, &["cmd-l", "\\", "j"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::Questions);
+    assert_eq!(hq.view().keys_in, Area::Main);
+    assert_eq!(hq.view().list, list);
+    assert_ne!(hq.view().questions.selected, selected);
 }
 
 #[test]
-fn a_quick_digit_and_enter_send_nothing_for_a_final_question_that_a_row_opened() {
+fn t_in_the_questions_goes_to_the_session_that_asks_and_not_to_the_one_in_front() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
-    let mut rows = hq.view().hotline.rows.iter();
-    let row = rows.find(|it| it.decided == Decided::Closer(Closer::Final));
-    let id = row.expect("one is final").item.id();
-    let open = Command::Hotline(HotlineCommand::Open(id));
-    does(&mut hq, Input::Command(open), made_up);
+    let mut hq = at_the_questions(made_up);
+    let questions = hq.view().questions;
+    let selected = questions.selected.clone();
+    let row = questions
+        .rows
+        .iter()
+        .find(|it| Some(&it.question.id) == selected.as_ref());
+    let session = row.map(|it| it.question.asker.session.clone());
+
+    keys(&mut hq, &["t"], noon(), made_up);
+
+    let view = hq.view();
+    assert_eq!(view.front, Screen::Workspace);
+    let at = view.tabs.panes.iter().filter_map(|it| it.front());
+    let at: Vec<_> = at.map(|it| it.tab.clone()).collect();
+    let session = session.map(Tab::Session);
+    assert_eq!(at, session.into_iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn escape_comes_back_to_my_mail_when_i_went_to_the_questions_from_there() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_my_mail();
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    assert_eq!(hq.view().front, Screen::Questions);
+    assert_eq!(hq.view().behind, Screen::WalkieTalkie);
+    keys(&mut hq, &["escape"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+}
+
+/// Something in the app asks for the question `number` in its safehouse.
+fn opens_the_safehouse_at(hq: &mut Hq, number: u64, made_up: &mut fixtures::MadeUp) {
+    let open = MailInput::OpenAt {
+        safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
+        message: format!("msg-7f3a9c-{number}").parse().unwrap(),
+    };
+    does(hq, Input::Messages(open), made_up);
+}
+
+fn with_my_mail(made_up: &mut fixtures::MadeUp) -> Hq {
+    with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up)
+}
+
+#[test]
+fn a_quick_digit_and_enter_send_nothing_for_a_question_whose_safehouse_just_opened() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = with_my_mail(made_up);
+    opens_the_safehouse_at(&mut hq, 832, made_up);
     sees_the_last_message(&mut hq);
 
     let quick = morning() + TimeDelta::milliseconds(900);
@@ -2656,58 +2675,14 @@ fn a_quick_digit_and_enter_send_nothing_for_a_final_question_that_a_row_opened()
 }
 
 #[test]
-fn t_on_the_hotline_goes_to_the_session_that_asks_and_not_to_the_one_in_front() {
+fn a_safehouse_of_another_factory_opens_and_the_switch_goes_there() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
-    let selected = hq.view().hotline.selected.clone();
-    let mut rows = hq.view().hotline.rows.iter();
-    let row = rows.find(|it| Some(it.item.id()) == selected);
-    let session = row.and_then(|it| it.item.session()).cloned();
-
-    keys(&mut hq, &["t"], noon(), made_up);
-
-    let view = hq.view();
-    assert_eq!(view.front, Screen::Workspace);
-    let at = view.tabs.panes.iter().filter_map(|it| it.front());
-    let at = at.map(|it| it.tab.clone());
-    let at: Vec<_> = at.collect();
-    assert_eq!(
-        at,
-        session.map(Tab::Session).into_iter().collect::<Vec<_>>()
-    );
-}
-
-/// A click on the row of the question `number`.
-fn opens_the_row(hq: &mut Hq, number: u64, made_up: &mut fixtures::MadeUp) {
-    let id = ItemId::Message(format!("msg-7f3a9c-{number}").parse().unwrap());
-    let open = Command::Hotline(HotlineCommand::Open(id));
-    does(hq, Input::Command(open), made_up);
-}
-
-#[test]
-fn escape_comes_back_to_the_hotline_also_when_i_came_there_from_the_walkie_talkie() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_my_mail();
-    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
-    assert_eq!(hq.view().front, Screen::WalkieTalkie);
-    let rows = hq.view().hotline.rows.clone();
-
-    keys(&mut hq, &["escape"], noon(), made_up);
-    assert_eq!(hq.view().front, Screen::Hotline);
-    assert_eq!(hq.view().hotline.rows, rows);
-    keys(&mut hq, &["escape"], noon(), made_up);
-    assert_eq!(hq.view().front, Screen::Workspace);
-}
-
-#[test]
-fn a_row_of_another_factory_opens_its_safehouse_and_the_switch_goes_there() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
+    let mut hq = with_my_mail(made_up);
     hq.handle(Input::Fleet(fixtures::fleet()), morning());
     choose_factory(&mut hq, Some("acme"));
 
     // It went on without me, so it does not wait: what does is listed whatever the switch says.
-    opens_the_row(&mut hq, 829, made_up);
+    opens_the_safehouse_at(&mut hq, 829, made_up);
 
     assert_eq!(hq.view().front, Screen::WalkieTalkie);
     let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
@@ -2719,9 +2694,9 @@ fn a_row_of_another_factory_opens_its_safehouse_and_the_switch_goes_there() {
 }
 
 #[test]
-fn a_row_of_somebody_of_no_factory_has_every_list_be_about_all_of_them() {
+fn a_safehouse_with_somebody_of_no_factory_has_every_list_be_about_all_of_them() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
+    let mut hq = with_my_mail(made_up);
     let mut mail = fixtures::mail_with_questions_at(morning());
     if let StreamMessage::Snapshot(snapshot) = &mut mail {
         for safehouse in &mut snapshot.state.safehouses {
@@ -2734,7 +2709,7 @@ fn a_row_of_somebody_of_no_factory_has_every_list_be_about_all_of_them() {
     choose_factory(&mut hq, Some("acme"));
     assert_ne!(groups(&hq).len(), all);
 
-    opens_the_row(&mut hq, 829, made_up);
+    opens_the_safehouse_at(&mut hq, 829, made_up);
 
     assert_eq!(hq.view().front, Screen::WalkieTalkie);
     assert_eq!(hq.view().switch.expect("there is one").chosen, None);
@@ -2742,29 +2717,26 @@ fn a_row_of_somebody_of_no_factory_has_every_list_be_about_all_of_them() {
 }
 
 #[test]
-fn a_row_whose_safehouse_is_not_listed_stays_on_the_hotline_and_a_toast_says_why() {
+fn a_safehouse_that_is_not_listed_does_not_open_and_a_toast_says_why() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = at_the_hotline(made_up);
+    let mut hq = with_my_mail(made_up);
     let mut mail = fixtures::mail_with_questions_at(morning());
     if let StreamMessage::Snapshot(snapshot) = &mut mail {
         snapshot.state.safehouses.clear();
     }
     does(&mut hq, Input::Mail(mail), made_up);
 
-    opens_the_row(&mut hq, 831, made_up);
+    opens_the_safehouse_at(&mut hq, 831, made_up);
 
-    assert_eq!(hq.view().front, Screen::Hotline);
+    assert_eq!(hq.view().front, Screen::Workspace);
     assert_eq!(hq.view().toasts.len(), 1);
 }
 
 #[test]
 fn a_second_enter_does_nothing_right_after_the_one_that_left_the_silence() {
     let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = over_the_fixtures();
-    let scene = fixtures::HotlineScene::Silence;
-    let sessions = Input::Sessions(scene.sessions_at(morning()));
-    does(&mut hq, sessions, made_up);
-    does(&mut hq, Input::Mail(scene.mail_at(morning())), made_up);
+    let mut hq = with_what_agents_ask(fixtures::QuestionsScene::Silence, made_up);
+    assert_eq!(hq.view().inbox.hotline, 0);
     keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
     assert_eq!(hq.view().front, Screen::Workspace);
 
@@ -2998,9 +2970,9 @@ fn a_question_in_a_factory_that_is_not_listed_is_on_the_switch_alone() {
     assert!(hq.view().switch.expect("two factories").another_needs_me);
 }
 
-/// On the Hotline, with an answer to the question 830 that is held since the morning.
+/// An answer to the question 830 of my mail is held since the morning.
 fn with_an_answer_that_is_held() -> Hq {
-    let mut hq = at_the_hotline(&mut fixtures::MadeUp::default());
+    let mut hq = with_my_mail(&mut fixtures::MadeUp::default());
     let message: MessageId = "msg-7f3a9c-830".parse().unwrap();
     let write = ReplyCommand::Write {
         message: message.clone(),

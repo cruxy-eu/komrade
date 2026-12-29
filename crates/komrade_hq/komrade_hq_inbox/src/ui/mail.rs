@@ -15,7 +15,7 @@ use crate::words;
 /// It has two lines, as high as those of a tile.
 pub(super) const HEIGHT: f32 = 2. * AROUND + 2. * LINE + BETWEEN_LINES;
 
-/// A click on it goes to where I answer them.
+/// A click on it goes to my mail.
 pub(super) fn card(card: &MailCard, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let hover = theme.hover;
@@ -23,7 +23,7 @@ pub(super) fn card(card: &MailCard, theme: &Theme, run: &Run) -> Stateful<Div> {
         .id("mail-that-waits")
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
-        .on_click(move |_, window, cx| run(InboxCommand::OpenHotline, window, cx))
+        .on_click(move |_, window, cx| run(InboxCommand::OpenMail, window, cx))
         .h(px(HEIGHT))
         .w_full()
         .min_w_0()
