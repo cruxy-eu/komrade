@@ -933,9 +933,13 @@ Both screens are two views of one state: an answer on one is there on the other.
 
 - *Assumed*: **an answer leaves after 8 seconds**, also when I left the screen.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
-  A line at the bottom of the window says what is about to leave, wherever I am in HQ, with "Undo".
+  A line in the bar at the top of the window says what is about to leave, wherever I am in HQ, with "Undo".
+  It stands in the room that the bar has free, so it covers nothing: after the tabs of the widest pane at the top, next to the subject of the open safehouse, and in the head of the Hotline and of the Briefing.
+  Where that is too little the question is cut first, then what I said, and the time and "Undo" always stay.
+  *Assumed*: next to many tabs there is no room, so they get narrower while the line is there, and the last ones are cut when that is not enough.
+  *Assumed*: of my own words it has the first 60 characters, and an answer that I chose is there whole.
   *Assumed*: where a row of the Hotline or the Briefing itself says it already there is no line, since it would hide the answers to the next question.
-  It tells of the last one that I gave, with how many more there are, and stays while an answer cannot leave, with why.
+  It tells of the last one that I gave, which is the one that `⌘Z` takes back, with how many more there are, and stays while an answer cannot leave, with why.
 - **It leaves only while the daemon is heard, and only when it is known that its question still waits.**
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
@@ -944,8 +948,9 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
+  What did not leave yet comes before a question that I left for later, and before a part while the line at the top says what leaves, so that the key takes back what the line names.
   I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
-  Once the last one left it takes back nothing older, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
+  Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
 - **After that it can be changed, and not taken back.**
   "Change" opens the question again, and what I say now is sent as a second answer that says which one it takes the place of.

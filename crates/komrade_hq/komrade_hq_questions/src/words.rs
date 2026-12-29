@@ -186,6 +186,16 @@ fn pull_request(word: &str) -> Option<&str> {
     (is_a_code && is_a_number).then_some(word)
 }
 
+/// `text`, cut after a word where it is longer than `characters`.
+fn at_most(characters: usize, text: &str) -> String {
+    let Some((end, _)) = text.char_indices().nth(characters) else {
+        return text.to_owned();
+    };
+    let cut = &text[..end];
+    let cut = cut.rsplit_once(' ').map_or(cut, |(before, _)| before);
+    format!("{}…", cut.trim_end())
+}
+
 /// What a line of the table says, on one line and without the full stop at its end.
 fn in_a_row(text: &str) -> String {
     let line = on_one_line(text);
@@ -477,9 +487,18 @@ pub fn mine(
     Some((says, is))
 }
 
+/// How many characters of my own words the top of the window has. An answer that I chose is there whole.
+const OWN_WORDS_AT_MOST: usize = 60;
+
 /// What I said, in the line that tells of it wherever I am.
 pub fn leaves(leaves: &Leaves) -> String {
-    said_in_a_row(&leaves.question, &leaves.mine.given)
+    let my_words = |words: &str| format!("“{}”", at_most(OWN_WORDS_AT_MOST, &in_a_row(words)));
+    said_with(
+        Some(&leaves.question),
+        &leaves.mine.given,
+        in_a_row,
+        my_words,
+    )
 }
 
 /// How many more did not leave yet, after the one that the line tells of.
