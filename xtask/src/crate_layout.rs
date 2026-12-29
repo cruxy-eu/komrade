@@ -9,6 +9,7 @@
 //! So does a dependency that a row lists on such a crate: a crate cannot depend on what is not there yet.
 //! The planned crate has a row of its own, so a name that no row and no crate carries still fails.
 //! A crate has one row in all of the files together: none fails, and so do two, also when they are in two files.
+//! A row in `crates.md` itself fails, because the row of a crate goes in the file of its group.
 //! A file of a group without a table fails too, because then its header is not the one that the check knows.
 //!
 //! The hyphenated crates that the plan removes have no such row, as `checks.md` says,
@@ -34,7 +35,7 @@ use crate::workspace::Workspace;
 /// The directory with a file for each group of crates, relative to the workspace root.
 pub const GROUPS: &str = "docs/specs/architecture/crates";
 
-/// The rules for every crate, which have no table. It is read too, so that a row which a merge brings back is seen.
+/// The rules for every crate, which have no row. It is read too, so that a row which a merge leaves there is seen.
 const ENTRY: &str = "docs/specs/architecture/crates.md";
 
 /// The header row that starts a table of new crates.
@@ -93,18 +94,21 @@ struct CrateRow {
 
 impl CrateLayout {
     pub fn load(root: &Path) -> Result<Self, CrateLayoutError> {
-        let mut files = vec![TableFile::read(root, ENTRY.to_owned())?];
+        let mut files = Vec::new();
         for path in group_files(root)? {
             files.push(TableFile::read(root, path)?);
         }
-        Self::of(&files)
+        let layout = Self::of(&files)?;
+        layout.check_entry(&TableFile::read(root, ENTRY.to_owned())?)?;
+        Ok(layout)
     }
 
+    /// The layout that the files of the groups hold.
     fn of(files: &[TableFile]) -> Result<Self, CrateLayoutError> {
         let mut rows: BTreeMap<String, CrateRow> = BTreeMap::new();
         for file in files {
             let in_file = table::rows(&file.text, HEADER);
-            if in_file.is_empty() && file.path != ENTRY {
+            if in_file.is_empty() {
                 return Err(CrateLayoutError::NoTable {
                     path: file.path.clone(),
                 });
@@ -126,6 +130,43 @@ impl CrateLayout {
             }
         }
         Ok(CrateLayout { rows })
+    }
+
+    /// Fails when `entry`, the rules for every crate, holds the row of one.
+    fn check_entry(&self, entry: &TableFile) -> Result<(), CrateLayoutError> {
+        let Some(row) = table::rows(&entry.text, HEADER).into_iter().next() else {
+            return Ok(());
+        };
+        let place = Place {
+            file: entry.path.clone(),
+            line: row.line,
+        };
+        let (name, _) = parse_row(&row, place.clone())?;
+        let file = self
+            .group_file_of(&name)
+            .map_or_else(|| format!("{GROUPS}/<group>.md"), str::to_owned);
+        Err(CrateLayoutError::RowInEntry { name, place, file })
+    }
+
+    /// The file of the group that a crate belongs to: the one with its row, or else the one with the crates whose names
+    /// start as its name does, `komrade_review_…`. `None` when its name does not say it.
+    fn group_file_of(&self, name: &str) -> Option<&str> {
+        if let Some(row) = self.rows.get(name) {
+            return Some(&row.place.file);
+        }
+        let alike = |other: &str| {
+            let parts = name.split('_').zip(other.split('_'));
+            parts.take_while(|(part, other)| part == other).count()
+        };
+        // Almost every crate starts with `komrade`, so one part alone says nothing.
+        let most = self.rows.keys().map(|other| alike(other)).max()?;
+        let mut files = self
+            .rows
+            .iter()
+            .filter(|(other, _)| most >= 2 && alike(other) == most)
+            .map(|(_, row)| row.place.file.as_str());
+        let file = files.next()?;
+        files.all(|other| other == file).then_some(file)
     }
 
     /// The layout of one group whose file holds `text`.
@@ -294,6 +335,13 @@ pub enum CrateLayoutError {
          the crate in backticks, what it holds, and its dependencies in backticks or `{NONE}`"
     )]
     MalformedRow { place: Place },
+    #[error("{place}: the row of `{name}` goes in the file of its group, {file}")]
+    RowInEntry {
+        name: String,
+        place: Place,
+        /// The file of its group, or how its path reads when the name of the crate does not say which one that is.
+        file: String,
+    },
     #[error("{second}: `{name}` has a second row, next to the one at {first}")]
     TwoRows {
         name: String,
@@ -506,24 +554,57 @@ Some prose in between.
         let rows = "| Crate | Holds | Depends on |\n|---|---|---|\n| `komrade_review` | A. | — |\n";
 
         let error = CrateLayout::of(&[
-            file(ENTRY, rows),
             file("docs/specs/architecture/crates/review.md", rows),
+            file("docs/specs/architecture/crates/shared.md", rows),
         ])
         .err()
         .unwrap();
 
         assert_eq!(
             error.to_string(),
-            "docs/specs/architecture/crates/review.md:3: `komrade_review` has a second row, \
-             next to the one at docs/specs/architecture/crates.md:3"
+            "docs/specs/architecture/crates/shared.md:3: `komrade_review` has a second row, \
+             next to the one at docs/specs/architecture/crates/review.md:3"
         );
+    }
+
+    #[test]
+    fn a_row_in_the_rules_for_every_crate_fails_and_the_file_of_its_group_is_named() {
+        let layout = CrateLayout::parse(TABLES).unwrap();
+        let error = |name: &str| {
+            let text =
+                format!("| Crate | Holds | Depends on |\n|---|---|---|\n| `{name}` | A. | — |\n");
+            let error = layout.check_entry(&file(ENTRY, &text)).err().unwrap();
+            error.to_string()
+        };
+
+        assert_eq!(
+            error("komrade_review_conformance"),
+            "docs/specs/architecture/crates.md:3: the row of `komrade_review_conformance` goes in the file of its \
+             group, docs/specs/architecture/crates/review.md"
+        );
+        assert_eq!(
+            error("komrade_kernel"),
+            "docs/specs/architecture/crates.md:3: the row of `komrade_kernel` goes in the file of its group, \
+             docs/specs/architecture/crates/review.md"
+        );
+        assert_eq!(
+            error("komrade_weather"),
+            "docs/specs/architecture/crates.md:3: the row of `komrade_weather` goes in the file of its group, \
+             docs/specs/architecture/crates/<group>.md"
+        );
+    }
+
+    #[test]
+    fn the_rules_for_every_crate_need_no_table() {
+        let layout = CrateLayout::parse(TABLES).unwrap();
+
+        assert!(layout.check_entry(&file(ENTRY, "# Crate layout\n")).is_ok());
     }
 
     #[test]
     fn the_rows_of_every_file_count() {
         let header = "| Crate | Holds | Depends on |\n|---|---|---|\n";
         let layout = CrateLayout::of(&[
-            file(ENTRY, "# Crate layout\n"),
             file(
                 "docs/specs/architecture/crates/review.md",
                 &format!("{header}| `komrade_review` | Review. | `komrade_kernel` |\n"),

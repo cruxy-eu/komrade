@@ -26,7 +26,7 @@ A row of a crate that does not exist yet is a plan, and [the plan](../plan.md) s
 | [The shared crates](crates/shared.md) | The names that every group uses, git, GitHub, tmux, the event bus and the directories. |
 
 A new crate gets its row in the file of its group and a `//!` of its own, and nothing in this document or in `AGENTS.md`.
-[The `dependencies` check](../guidelines/checks.md) reads the rows of every file, and fails for a crate that has none or two.
+[The `dependencies` check](../guidelines/checks.md) reads the rows of every file, and fails for a crate that has none or two, or one in this document.
 
 ## Names
 
