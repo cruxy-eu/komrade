@@ -247,7 +247,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 | `komrade dispatch read <dispatch> [--lines <n>]` | Prints what its worker's terminal shows. |
 | `komrade dispatch stop <dispatch>` | Stops its worker. The task goes back to ready. |
 | `komrade done [--failed] <summary>...` | A worker's one report on its dispatch: done, or that it could not finish. |
-| `komrade gate open <task> <question>... [--options <a,b,c>]` | Asks a human to decide. |
+| `komrade gate open <task> '<question>' [--option '<answer>: <what it leads to>']...` | Asks a human to decide. |
 | `komrade gate list [<factory>]`, `komrade gate resolve <gate> <resolution>...` | Lists the gates that wait, and settles one. |
 | `komrade board <factory> [--mission <m>]` | Prints the board: the tasks in their columns. |
 

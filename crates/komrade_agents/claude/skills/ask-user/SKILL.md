@@ -45,7 +45,7 @@ komrade radio ask --to tom 'Which branch does the fix for the lost lock go on?' 
 - **The question is one line**, of at most 200 characters, and names the thing, not "this" or "the issue". One that does not fit goes whole into `--body`, and the line says it in short.
 - **Each answer is short**, at most 80 characters, **and says after `: ` what it leads to for the user**, the bad side too, in at most 200. Give 2 to 8, or none when the user has to answer in their own words.
 - **Say what you would do, and why.** When you do not know, say that and why: `--no-recommendation 'both cost the same, and it is about taste'`. Do not make a recommendation up.
-- **`--final`** when what is decided cannot be taken back: deleted data, something published, a message to others. `--can-undo` when it can. Leave both out when you are not sure.
+- **`--final`** when what is decided cannot be taken back: deleted data, something published, a message to others. Say it too when you doubt. `--can-undo` when it can. Leave both out only when nothing would have to be undone.
 - **`--holds-up`** says what waits for the answer, when something does.
 - **When nobody can decide it without reading the code, say so** in the body, and name the files, the lines and the commit. Otherwise the user should not have to look anything up.
 - **Background is a few sentences**, in `--body`. One with a quote in it goes over the standard input:

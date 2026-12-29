@@ -864,7 +864,7 @@ fn no_debug_says_what_was_written() {
 }
 
 #[test]
-fn a_question_that_goes_back_says_what_is_missing_and_how_to_say_it() {
+fn a_question_that_goes_back_says_what_is_missing() {
     let one = Lacking::WhatAnswersLeadTo { answers: vec![2] };
     let several = Lacking::WhatAnswersLeadTo {
         answers: vec![1, 3],
@@ -873,12 +873,12 @@ fn a_question_that_goes_back_says_what_is_missing_and_how_to_say_it() {
 
     assert_eq!(
         said(vec![one, Lacking::Advice]),
-        "the user reads it in a list, without your context, and cannot tell from it\n\
-         - what answer 2 leads to: `--option '<answer>: <what happens then>'`, or `--as-it-is '<why you cannot say>'`\n\
-         - what you would do: `--recommend '<answer>: <why>'`, or `--no-recommendation '<why>'`\n\
-         Say it and ask again"
+        "the question does not say what answer 2 leads to, and what the asker would do"
     );
-    assert!(said(vec![several]).contains("what the answers 1, 3 lead to"));
+    assert_eq!(
+        said(vec![several]),
+        "the question does not say what the answers 1 and 3 lead to"
+    );
 }
 
 #[test]
@@ -886,10 +886,35 @@ fn a_part_of_a_question_that_a_daemon_does_not_know_is_refused_and_one_that_a_cl
  {
     let ask = json!({ "request": "r-1c77x0ab", "to": "tom", "question": "Which base?" });
     assert!(serde_json::from_value::<Ask>(ask.clone()).is_ok());
-    let mut later = ask;
-    later["goes_on_at"] = json!("15:00");
-    assert!(serde_json::from_value::<Ask>(later).is_err());
+    let send = json!({
+        "request": "r-1c77x0ab", "to": "tom", "type": "question", "subject": "Which base?",
+    });
+    let final_answer = json!([{ "answer": "main", "leads_to": "it ships", "final": true }]);
+    let recommends = json!({ "advises": "recommends", "answer": 1, "why": "it ships", "sure": 1 });
+    let no_preference = json!({ "advises": "no-preference", "why": "it rains", "sure": 1 });
+    for (part, unknown, says) in [
+        ("goes_on_at", json!("15:00"), "`goes_on_at`"),
+        ("options", final_answer.clone(), "`final`"),
+        ("advice", recommends.clone(), "`sure`"),
+        ("advice", no_preference, "`sure`"),
+    ] {
+        let mut later = ask.clone();
+        later[part] = unknown;
+        let refused = serde_json::from_value::<Ask>(later).unwrap_err();
+        assert!(refused.to_string().contains(says), "{part}: {refused}");
+    }
+    let mut later = send;
+    assert!(serde_json::from_value::<Send>(later.clone()).is_ok());
+    later["options"] = final_answer.clone();
+    assert!(serde_json::from_value::<Send>(later).is_err());
 
+    let read: Asks =
+        serde_json::from_value(json!({ "options": final_answer, "advice": recommends })).unwrap();
+    assert_eq!(read.options[0].leads_to, Some(text("it ships")));
+    assert!(matches!(
+        read.advice,
+        Some(Advice::Recommends { answer: 1, .. })
+    ));
     let asks: Asks = serde_json::from_value(json!({
         "advice": { "advises": "to-wait", "why": "it rains" }, "undoing": "in-an-hour",
     }))

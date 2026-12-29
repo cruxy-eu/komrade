@@ -88,7 +88,7 @@ pub struct RadioSendArgs {
 
     /// An answer that a question gives to choose from, and what it leads to, as `main: 0.19 ships with the bug`. Once for
     /// each, 2 to 8
-    #[arg(long = "option", value_name = "ANSWER: LEADS TO")]
+    #[arg(long = "option", value_name = "ANSWER: LEADS TO", allow_hyphen_values = true, value_parser = question::text)]
     pub options: Vec<String>,
 
     /// The safehouse that it goes on in, as `sh-7f3a9c-813`. A new one when it is left out
@@ -398,6 +398,9 @@ impl Radio {
                     "Nothing was sent: {refused}. In `--option` the answer ends at the first `: `, and what it leads to \
                      follows. One that is part of the answer is written `\\: `."
                 )),
+                SendError::GoesBack { lacks } => {
+                    CmdError::failed(format!("Nothing was sent: {}.", question::goes_back(&lacks)))
+                }
                 refused => CmdError::failed(format!("Nothing was sent: {refused}.")),
             }
             .into()

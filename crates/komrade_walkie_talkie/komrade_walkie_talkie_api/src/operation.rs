@@ -5,7 +5,7 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
-use crate::asks::goes_back;
+use crate::asks::{as_asked, missing};
 use crate::messages::{ListMessages, MessagesOf};
 use crate::{
     Advice, Asks, Choice, Lacking, MailReference, MailText, MessageReference, Timestamp, Undoing,
@@ -59,7 +59,11 @@ pub struct Send {
     #[serde(default, skip_serializing_if = "MailText::is_empty")]
     pub body: MailText,
     /// The answers that a question gives to choose from. The rest of what a question can say is for [`Ask`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "as_asked::options"
+    )]
     pub options: Vec<Choice>,
     /// The workspace that my own short forms start from. That of a session is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,7 +96,7 @@ pub enum SendKind {
 /// "leads_to": "…" }, …], "advice": { "advises": "recommends", "answer": 1, "why": "…" }, "undoing": "can-be-undone",
 /// "holds_up": "…" }`
 ///
-/// A field that the daemon does not know is refused, as in [`Send`].
+/// A field that the daemon does not know is refused, as in [`Send`], and so is one inside an answer or the advice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ask {
@@ -109,9 +113,17 @@ pub struct Ask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#in: Option<SafehouseId>,
     /// These five as in [`Asks`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "as_asked::options"
+    )]
     pub options: Vec<Choice>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "as_asked::advice"
+    )]
     pub advice: Option<Advice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoing: Option<Undoing>,
@@ -243,7 +255,7 @@ pub enum SendError {
         how: Ended,
     },
     /// A question of a session to me, which I cannot decide on from what it says. The daemon remembers nothing of it.
-    #[error("{}", goes_back(lacks))]
+    #[error("the question does not say {}", missing(lacks))]
     GoesBack { lacks: Vec<Lacking> },
     #[error("that is your own address")]
     ToYourself,

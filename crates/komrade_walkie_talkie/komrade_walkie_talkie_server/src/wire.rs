@@ -154,15 +154,16 @@ fn undoing(undoing: wire::Undoing) -> Result<mail::Undoing, wire::SendError> {
 }
 
 fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
-    let question = if ask.body.is_empty() {
-        mail::Question::new(ask.question.as_str()).map_err(not_valid(wire::Field::Question))?
-    } else {
-        mail::Question {
-            subject: mail::Subject::new(ask.question.as_str())
-                .map_err(not_valid(wire::Field::Question))?,
-            body: mail::Body::new(ask.body.as_str()).map_err(not_valid(wire::Field::Body))?,
-        }
-    };
+    let question = mail::Question::with_body(ask.question.as_str(), ask.body.as_str());
+    let question = question.map_err(|error| {
+        let field = match error {
+            mail::QuestionError::BodyTooLong { .. } => wire::Field::Body,
+            mail::QuestionError::Empty
+            | mail::QuestionError::TooLong { .. }
+            | mail::QuestionError::NotASubject { .. } => wire::Field::Question,
+        };
+        not_valid(field)(error)
+    })?;
     let holds_up = ask
         .holds_up
         .as_ref()

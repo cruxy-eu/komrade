@@ -324,6 +324,8 @@ fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
     serde_json::from_str(&row.message).map_err(|error| not_a_message(place_of(&error)))
 }
 
+/// What a list says of it. What a question says next to its words is not looked at: one whose parts are damaged is listed, and
+/// is damaged once it is read.
 fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary, KeptMessageError> {
     let is_answer = matches!(document.kind, KeptKind::Answer | KeptKind::LaterAnswer);
     if is_answer && document.subject.is_some() {
@@ -474,6 +476,7 @@ mod tests {
             (r#""holds_up":"#, r#""goes_on_at":"#),
             (r#"{"answer":"main"}"#, r#"{"answer":"main","final":true}"#),
             (r#""recommends":{"#, r#""prefers":{"#),
+            (r#""recommends":{"#, r#""recommends":{"sure":true,"#),
             (r#""kind":"question""#, r#""kind":"note""#),
         ] {
             let mut later = row.clone();

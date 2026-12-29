@@ -236,11 +236,11 @@ impl Subject {
     }
 }
 
-/// A question as it was typed: what stands in its first line is the subject, and all of it is the body when it says more.
+/// A question as it was typed, as the subject and the body of its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
-    pub subject: Subject,
-    pub body: Body,
+    pub(crate) subject: Subject,
+    pub(crate) body: Body,
 }
 
 /// Why a text is no [`Question`].
@@ -250,9 +250,25 @@ pub enum QuestionError {
     Empty,
     #[error("{error}")]
     TooLong { error: BodyError },
+    /// It has a body, and is no subject.
+    #[error("{error}")]
+    NotASubject { error: SubjectError },
+    #[error("{error}")]
+    BodyTooLong { error: BodyError },
 }
 
 impl Question {
+    /// `text` as the subject of `body`, or `text` [alone](Self::new) when that says nothing.
+    pub fn with_body(text: &str, body: &str) -> Result<Self, QuestionError> {
+        let body = Body::new(body).map_err(|error| QuestionError::BodyTooLong { error })?;
+        if one_line(body.as_str()).is_empty() {
+            return Self::new(text);
+        }
+        let subject = Subject::new(text).map_err(|error| QuestionError::NotASubject { error })?;
+        Ok(Self { subject, body })
+    }
+
+    /// The first line of `text` is the subject, and all of it is the body when it says more.
     pub fn new(text: &str) -> Result<Self, QuestionError> {
         let body = Body::new(text.trim()).map_err(|error| QuestionError::TooLong { error })?;
         let mut lines = body.as_str().lines().map(one_line);
@@ -554,6 +570,32 @@ mod tests {
         assert!(matches!(
             Question::new(&"a".repeat(65_537)),
             Err(QuestionError::TooLong { .. })
+        ));
+    }
+
+    #[test]
+    fn a_question_with_a_body_is_its_subject_and_a_body_that_says_nothing_is_none() {
+        let long = "é".repeat(201);
+        let asked = Question::with_body("Which\nbase?", "Release\nor main?").unwrap();
+
+        assert_eq!(asked.subject.0, "Which base?");
+        assert_eq!(asked.body.0, "Release\nor main?");
+        for nothing in ["", " \n", "\u{202e}"] {
+            assert_eq!(
+                Question::with_body(&long, nothing),
+                Question::new(&long),
+                "{nothing:?}"
+            );
+        }
+        assert!(matches!(
+            Question::with_body(&long, "more"),
+            Err(QuestionError::NotASubject {
+                error: SubjectError::TooLong { .. }
+            })
+        ));
+        assert!(matches!(
+            Question::with_body("Which base?", &"a".repeat(65_537)),
+            Err(QuestionError::BodyTooLong { .. })
         ));
     }
 

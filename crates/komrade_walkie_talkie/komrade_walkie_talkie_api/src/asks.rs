@@ -74,30 +74,70 @@ pub enum Lacking {
     Unknown,
 }
 
-/// What is missing, and how to say it.
-pub(crate) fn goes_back(lacks: &[Lacking]) -> String {
-    let mut lines = vec![
-        "the user reads it in a list, without your context, and cannot tell from it".to_owned(),
-    ];
-    lines.extend(lacks.iter().map(|lacking| {
-        match lacking {
-            Lacking::WhatAnswersLeadTo { answers } => {
-                let numbers: Vec<_> = answers.iter().map(ToString::to_string).collect();
-                let which = match numbers.as_slice() {
-                    [one] => format!("answer {one} leads"),
-                    several => format!("the answers {} lead", several.join(", ")),
-                };
-                format!(
-                    "- what {which} to: `--option '<answer>: <what happens then>'`, or \
-                 `--as-it-is '<why you cannot say>'`"
-                )
+/// What `lacks` says, in one line. How to say it is for a client, which knows its own words.
+pub(crate) fn missing(lacks: &[Lacking]) -> String {
+    let missing = lacks.iter().map(|lacking| match lacking {
+        Lacking::WhatAnswersLeadTo { answers } => {
+            let numbers: Vec<_> = answers.iter().map(ToString::to_string).collect();
+            match numbers.as_slice() {
+                [one] => format!("what answer {one} leads to"),
+                several => format!("what the answers {} lead to", several.join(" and ")),
             }
-            Lacking::Advice => "- what you would do: `--recommend '<answer>: <why>'`, or \
-                            `--no-recommendation '<why>'`"
-                .to_owned(),
-            Lacking::Unknown => "- something that this komrade does not know of".to_owned(),
         }
-    }));
-    lines.push("Say it and ask again".to_owned());
-    lines.join("\n")
+        Lacking::Advice => "what the asker would do".to_owned(),
+        Lacking::Unknown => "something that this komrade does not know of".to_owned(),
+    });
+    missing.collect::<Vec<_>>().join(", and ")
+}
+
+/// Reads the parts of a question that is asked. A field in one that this build does not know is refused there: without it
+/// the daemon would send another question. In a message that a client reads it is left out, so that a client that is older
+/// than its daemon reads the rest.
+pub(crate) mod as_asked {
+    use serde::{Deserialize, Deserializer};
+
+    use super::{Advice, Choice};
+    use crate::MailText;
+
+    #[derive(Deserialize)]
+    #[serde(remote = "Choice", deny_unknown_fields)]
+    struct WholeChoice {
+        answer: MailText,
+        #[serde(default)]
+        leads_to: Option<MailText>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(
+        remote = "Advice",
+        tag = "advises",
+        rename_all = "kebab-case",
+        deny_unknown_fields
+    )]
+    enum WholeAdvice {
+        Recommends {
+            answer: usize,
+            why: MailText,
+        },
+        NoPreference {
+            why: MailText,
+        },
+        #[serde(other)]
+        Unknown,
+    }
+
+    pub(crate) fn options<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Choice>, D::Error> {
+        #[derive(Deserialize)]
+        struct Asked(#[serde(deserialize_with = "WholeChoice::deserialize")] Choice);
+
+        let options = Vec::<Asked>::deserialize(from)?;
+        Ok(options.into_iter().map(|Asked(choice)| choice).collect())
+    }
+
+    pub(crate) fn advice<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Advice>, D::Error> {
+        #[derive(Deserialize)]
+        struct Asked(#[serde(deserialize_with = "WholeAdvice::deserialize")] Advice);
+
+        Ok(Option::<Asked>::deserialize(from)?.map(|Asked(advice)| advice))
+    }
 }

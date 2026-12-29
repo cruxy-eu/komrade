@@ -226,11 +226,12 @@ What has no field yet comes with a later part of [step B5](../plan.md#b5-the-hot
 | *Open*: [a time](../open-questions.md#an-agent-that-goes-on-by-itself), and what the asker does then. | The asker need not stand still for something small. | |
 
 - **On the command line an answer ends at the first `: `**, a colon and a space, and what follows is what it leads to.
-  One that is part of the answer is written `\: `.
-  `--recommend` names one of the answers whole, and the longest one that fits.
+  One that is part of a text is written `\: `, and a backslash right before one `\\: `.
+  `--recommend` names one of the answers whole, and is refused when it fits two, with how to write each.
+- **A text may start with a dash**, and is refused when it is a flag, because then the text before that flag was forgotten.
 - **I give answers to choose from too**, with `--option`, and what each leads to.
-  The rest is for an agent, which asks with `ask` alone.
-- **What a daemon does not know of a question is refused**, and never dropped in silence, as it is sent and as it is read from the archive.
+  The rest is for an agent, which the CLI has ask with `ask` alone.
+- **What a daemon does not know of a question is refused**, also inside an answer or the advice, and never dropped in silence, as it is sent and as it is read from the archive.
   A question without the word that it is final would be another question.
 
 And after it was asked, its asker can say, once the part of B5 for it is there:
@@ -389,6 +390,7 @@ So the skill `ask-user` teaches an agent more than the command:
   When it works by itself it is the Walkie Talkie, also for what is final, and my answer there counts.
 - **It does not ask** what the code can tell it, nor what is easy to turn round and inside its task.
 - **It asks for one decision, and says what each answer leads to for me**, what it would do and why, or honestly that it recommends nothing and why, whether it can be turned round, and what waits for it.
+  In doubt it says that it is final, and it says neither only when nothing would have to be turned round.
   The skill has the command for each, and what [goes back](#a-question-that-goes-back) teaches the same.
 
 ## Requests that can be sent twice
@@ -439,7 +441,7 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 
 | Operation | Does | Asked by |
 |---|---|---|
-| `send` | Sends a new message, which opens a safehouse. | Any address, as itself. |
+| `send` | Sends a new message, which opens a safehouse, or goes on in one that the caller is in. | Any address, as itself. |
 | `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
 | `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
