@@ -664,13 +664,13 @@ Handing mail over to an agent that works is built in the state machine and in th
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. By a scope, such as a workspace, I list each safehouse with a message in it, and what is unread or open there is what is left for me. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
-| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits is whole, but for a body that is cut, and names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
+| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits is whole, but for a body that is cut, and names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. HQ shows it as [the list of the Walkie Talkie](hq.md#the-safehouses-in-a-list). |
 | Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
 | `ask` | Whole, with every part of [what a question can say](#what-a-question-can-say) that has a field, and one to me that says too little goes back. |
 | `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
-| `messages`, and its stream | Whole, as `komrade radio listen`. No window shows it yet. |
-| `mark` | As read. As unread again is not there. No window asks for it yet. |
+| `messages`, and its stream | Whole, as `komrade radio listen`, and in HQ as the messages of [the safehouse that is open](hq.md#reading-a-safehouse). |
+| `mark` | As read. As unread again is not there. HQ asks for it when I [read a safehouse](hq.md#reading-a-safehouse). |
 | The skills | Whole for what is built of mail. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |
