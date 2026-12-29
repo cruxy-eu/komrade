@@ -10,7 +10,7 @@ use komrade_kernel::JournalId;
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
 
-use crate::connection::SharedDatabase;
+use crate::connection::{SharedDatabase, first_row};
 use crate::kept_entry::{self, EntryRow, KeptEntryError};
 
 /// The `id` of the row that holds the book: a daemon has one journal.
@@ -75,9 +75,8 @@ fn moment(row: &Row) -> Result<Option<Timestamp>, JournalStoreError> {
 }
 
 async fn id_of(connection: &Connection) -> Result<Option<JournalId>, JournalStoreError> {
-    let rows = connection.query("SELECT journal FROM journal_book WHERE id = ?1", [ROW]);
-    let mut rows = rows.await.map_err(failed)?;
-    let Some(row) = rows.next().await.map_err(failed)? else {
+    let query = "SELECT journal FROM journal_book WHERE id = ?1";
+    let Some(row) = first_row(connection, query, [ROW]).await.map_err(failed)? else {
         return Ok(None);
     };
     let id = text(&row, 0)?.ok_or_else(|| unreadable("its ID is no text"))?;
@@ -92,8 +91,7 @@ async fn span_of(connection: &Connection) -> Result<Option<Span>, JournalStoreEr
         "SELECT number FROM journal_entries ORDER BY number LIMIT 1",
         "SELECT number FROM journal_entries ORDER BY number DESC LIMIT 1",
     ] {
-        let mut rows = connection.query(query, ()).await.map_err(failed)?;
-        let Some(row) = rows.next().await.map_err(failed)? else {
+        let Some(row) = first_row(connection, query, ()).await.map_err(failed)? else {
             return Ok(None);
         };
         ends.push(number(&row)?);
@@ -188,8 +186,10 @@ async fn keep(
             continue;
         }
         let query = "SELECT number, at, entry FROM journal_entries WHERE number = ?1";
-        let mut rows = connection.query(query, [number]).await.map_err(failed)?;
-        let before = match rows.next().await.map_err(failed)? {
+        let before = match first_row(connection, query, [number])
+            .await
+            .map_err(failed)?
+        {
             Some(before) => entry_row(&before)?,
             None => None,
         };

@@ -238,7 +238,7 @@ mod tests {
         }
     }
 
-    /// Through which number a cut goes, of the entries 1 to the last one of `ages`, each so many days old.
+    /// Through which number a cut goes, of the entries 1 to the last one of `ages`, each so many days old. There is one.
     fn cut_through(keep: Keep, ages: &[Option<i64>]) -> Option<u64> {
         let entries = (1..).zip(ages).map(|(of, age)| {
             let at = age.map(|days| NOW.with_timezone(&Utc) - TimeDelta::days(days));
@@ -256,12 +256,16 @@ mod tests {
         assert_eq!(cut_through(by_age, &[old, old, new, new]), Some(2));
         assert_eq!(cut_through(by_age, &[Some(90), new]), None);
         assert_eq!(cut_through(by_age, &[old, old, old]), Some(2));
-        assert_eq!(cut_through(by_age, &[]), None);
 
         let by_number = keeping(90, 2);
         assert_eq!(cut_through(by_number, &[new, new]), None);
         assert_eq!(cut_through(by_number, &[new, new, new, new]), Some(2));
         assert_eq!(cut_through(by_number, &[old, old, old, new]), Some(3));
+    }
+
+    #[test]
+    fn of_no_entries_none_goes() {
+        assert_eq!(keeping(1, 1).cut_through([], number(7), NOW), None);
     }
 
     #[test]
