@@ -1092,7 +1092,9 @@ impl Questions {
         let standing = of_it.map(|it| it.open.question.asker.standing);
         let how = match asker {
             StillAsks::Asks | StillAsks::NotKnown => return,
-            StillAsks::WentOn if standing == Some(Standing::WorksOn) => return,
+            StillAsks::WentOn | StillAsks::Interrupted if standing == Some(Standing::WorksOn) => {
+                return;
+            }
             // What an answer from here came to is not known either: the agent may have taken another one.
             StillAsks::WentOn => How::NotKnown,
             // It may have been in the dialog before I interrupted its agent.
@@ -1711,8 +1713,10 @@ mod tests {
     #[test]
     fn what_an_agent_does_that_works_on_does_not_end_its_question_and_its_own_end_does() {
         let mut questions = with_one_that_works_on();
-        let out = questions.handle(looked(StillAsks::WentOn), at(5));
-        assert_eq!((how(&out), questions.open().count()), (None, 1));
+        for goes_on in [StillAsks::WentOn, StillAsks::Interrupted] {
+            let out = questions.handle(looked(goes_on), at(5));
+            assert_eq!((how(&out), questions.open().count()), (None, 1));
+        }
         let out = questions.handle(looked(StillAsks::Gone), at(6));
         assert_eq!(how(&out), Some(&How::AskerGone));
     }

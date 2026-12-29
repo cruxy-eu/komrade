@@ -111,7 +111,7 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 
 - **Nothing that its agent does ends its question**, because it proves nothing.
   It ends when its agent has my answer, or when its agent is gone, also when the session stays.
-  An agent that only ended its turn is not gone, and one that was started again is another one, which asks again when it still wants to know.
+  An agent that only ended its turn, or that I interrupted, is not gone, and one that was started again is another one, which asks again when it still wants to know.
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
 - One that is too many, or is no question here, is refused, and the command says so: it is in no terminal.
