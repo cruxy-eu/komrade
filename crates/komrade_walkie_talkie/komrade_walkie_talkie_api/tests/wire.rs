@@ -10,8 +10,8 @@ use komrade_walkie_talkie_api::{
     ListedSafehouses, MailText, Mark, MarkAs, MarkError, Message, MessageId, MessagesError,
     MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read,
     ReadError, ReadSafehouse, Reply, Scope, Send, SendError, SendKind, Sent, Since, TakeBack, Then,
-    Timestamp, Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation, WentOn,
-    WentOnWithoutMe, WorkspaceNotKnown, Writer,
+    Timestamp, ToMark, Undoing, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkieOperation,
+    WentOn, WentOnWithoutMe, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -211,10 +211,11 @@ fn every_operation_is_its_name_and_its_keys() {
                 request: "r-c41b9d60".to_owned(),
                 question: "msg-7f3a9c-815".parse().unwrap(),
                 with: text("release"),
+                took: Some(1),
             }),
             json!({
                 "operation": "went-on", "request": "r-c41b9d60", "question": "msg-7f3a9c-815",
-                "with": "release",
+                "with": "release", "took": 1,
             }),
         ),
         (
@@ -303,11 +304,22 @@ fn every_operation_is_its_name_and_its_keys() {
         ),
         (
             request(&Mark {
-                safehouse: "sh-7f3a9c-813".parse().unwrap(),
-                up_to: 815,
+                what: ToMark::Safehouse {
+                    safehouse: "sh-7f3a9c-813".parse().unwrap(),
+                    up_to: 815,
+                },
                 r#as: MarkAs::Read,
             }),
             json!({ "operation": "mark", "safehouse": "sh-7f3a9c-813", "up_to": 815, "as": "read" }),
+        ),
+        (
+            request(&Mark {
+                what: ToMark::Messages {
+                    messages: vec!["msg-7f3a9c-819".parse().unwrap()],
+                },
+                r#as: MarkAs::Read,
+            }),
+            json!({ "operation": "mark", "messages": ["msg-7f3a9c-819"], "as": "read" }),
         ),
     ];
 
@@ -908,6 +920,7 @@ fn a_question_that_went_on_without_me_is_told_whole_and_leaves_by_what_said_so()
     let went_on = |number: u64| WentOnWithoutMe {
         message: format!("msg-7f3a9c-{number}").parse().unwrap(),
         with: text("release"),
+        took: Some(1),
         sent_at: Timestamp::UNIX_EPOCH,
         question: Waiting {
             instead_of: Some("msg-7f3a9c-809".parse().unwrap()),
@@ -942,7 +955,7 @@ fn a_question_that_went_on_without_me_is_told_whole_and_leaves_by_what_said_so()
     travels(
         came,
         json!({ "change": "went-on-changed", "went_on": {
-            "message": "msg-7f3a9c-819", "with": "release", "sent_at": "1970-01-01T00:00:00Z",
+            "message": "msg-7f3a9c-819", "with": "release", "took": 1, "sent_at": "1970-01-01T00:00:00Z",
             "question": {
                 "message": "msg-7f3a9c-815", "safehouse": "sh-7f3a9c-813", "type": "question",
                 "from": "claude@kp/0.19/api", "session": "a1b2c3d4", "subject": "Which base?",
@@ -1007,6 +1020,14 @@ fn what_closes_a_question_is_asked_for_and_refused_in_its_own_words() {
             question: id(question),
         },
         json!({ "error": "stays-final", "question": question }),
+    );
+    travels(
+        &SendError::NoSuchAnswer {
+            question: id(question),
+            answer: 3,
+            given: 2,
+        },
+        json!({ "error": "no-such-answer", "question": question, "answer": 3, "given": 2 }),
     );
     travels(
         &SendError::AskedOfAnother {

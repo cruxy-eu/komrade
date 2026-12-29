@@ -43,7 +43,7 @@ pub use operation::{
     Ask, Check, CheckError, Checked, Cut, Ended, Field, Kind, LastMessage, ListError,
     ListSafehouses, ListedSafehouse, ListedSafehouses, Mark, MarkAs, MarkError, Message, NotMarked,
     Only, Opener, Reaches, Read, ReadError, ReadSafehouse, Reply, Send, SendError, SendKind, Sent,
-    TakeBack, Then, WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WentOn,
+    TakeBack, Then, ToMark, WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WentOn,
     WorkspaceNotKnown, Writer,
 };
 pub use text::{

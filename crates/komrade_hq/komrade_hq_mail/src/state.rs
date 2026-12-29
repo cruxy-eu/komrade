@@ -136,7 +136,11 @@ pub enum MailEvent {
     },
     /// Tell the daemon what I read. What it says is taken in as [`MailInput::Marked`], and nothing more of that safehouse is
     /// marked until then: one that the app gives up is answered too, with [`NoAnswer::NotNow`].
-    MarkAsked { question: QuestionId, mark: Mark },
+    MarkAsked {
+        question: QuestionId,
+        safehouse: SafehouseId,
+        mark: Mark,
+    },
     /// This is all that waits for me now, the oldest first, wherever it is shown.
     WaitsForMe(Vec<Waiting>),
     /// I want to go to this workspace.

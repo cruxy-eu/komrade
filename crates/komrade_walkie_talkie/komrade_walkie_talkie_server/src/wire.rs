@@ -82,9 +82,11 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
             most: list.most,
         })),
         WalkieTalkieOperation::Mark(mark) => match mark.r#as {
-            wire::MarkAs::Read => Ok(Request::Mark(mail::MarkRead {
-                safehouse: mark.safehouse,
-                up_to: mark.up_to,
+            wire::MarkAs::Read => Ok(Request::Mark(match mark.what {
+                wire::ToMark::Safehouse { safehouse, up_to } => {
+                    mail::MarkRead::Safehouse { safehouse, up_to }
+                }
+                wire::ToMark::Messages { messages } => mail::MarkRead::Messages { messages },
             })),
         },
     }
@@ -238,7 +240,10 @@ fn went_on_without(went_on: wire::WentOn) -> Result<mail::SettleQuestion, wire::
     Ok(mail::SettleQuestion {
         request: mail::RequestId::new(&went_on.request).map_err(not_valid(wire::Field::Request))?,
         question: message_named(went_on.question),
-        settles: mail::Settles::WentOn { with },
+        settles: mail::Settles::WentOn {
+            with,
+            took: went_on.took,
+        },
     })
 }
 
@@ -427,12 +432,8 @@ fn kind_to(kind: mail::BareKind) -> wire::Kind {
     match kind {
         mail::BareKind::Note => wire::Kind::Note,
         mail::BareKind::Question => wire::Kind::Question,
-        mail::BareKind::Settled {
-            how: mail::Settled::TakenBack,
-        } => wire::Kind::TakenBack,
-        mail::BareKind::Settled {
-            how: mail::Settled::WentOn,
-        } => wire::Kind::WentOn,
+        mail::BareKind::TakenBack => wire::Kind::TakenBack,
+        mail::BareKind::WentOn => wire::Kind::WentOn,
         mail::BareKind::Answer => wire::Kind::Answer,
         mail::BareKind::Escalation => wire::Kind::Escalation,
     }
@@ -543,10 +544,17 @@ fn waiting_to(handed: mail::HandedMessage) -> wire::Waiting {
 }
 
 fn went_on_to(went_on: mail::WentOn) -> wire::WentOnWithoutMe {
+    let took = match went_on.said.kind {
+        mail::Kind::Settled {
+            how: mail::Settled::WentOn { took },
+        } => took,
+        _ => None,
+    };
     let said = message_to(went_on.said);
     wire::WentOnWithoutMe {
         message: said.id,
         with: said.body,
+        took,
         sent_at: said.sent_at,
         question: waiting_to(went_on.question),
     }
@@ -607,6 +615,15 @@ fn send_error(error: mail::SendError) -> wire::SendError {
             mail::NotClosedError::StaysFinal { question } => {
                 wire::SendError::StaysFinal { question }
             }
+            mail::NotClosedError::NoSuchAnswer {
+                question,
+                answer,
+                given,
+            } => wire::SendError::NoSuchAnswer {
+                question,
+                answer,
+                given,
+            },
             mail::NotClosedError::Answered { question, answer } => {
                 wire::SendError::Answered { question, answer }
             }

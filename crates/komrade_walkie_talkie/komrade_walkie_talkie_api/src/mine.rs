@@ -14,7 +14,7 @@ pub struct MyMail {
     pub unread: usize,
     /// What wants an answer or an action of me, by ID, which is the oldest first.
     pub waits: Vec<Waiting>,
-    /// The questions to me whose asker went on without my answer, until I read that, by the ID of what says so. They are not
+    /// The questions to me whose asker went on without my answer, until I read that or answer all the same, by the ID of what says so. They are not
     /// in `waits`, and nobody waits for me with them. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub went_on: Vec<WentOnWithoutMe>,
@@ -59,6 +59,9 @@ pub struct WentOnWithoutMe {
     pub message: MessageId,
     /// What they did, in their words.
     pub with: MailText,
+    /// The number of the answer that it is, of those that the question gives to choose from. Missing when they do not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<usize>,
     pub sent_at: Timestamp,
     pub question: Waiting,
 }
@@ -82,7 +85,7 @@ pub enum MyMailChange {
     WentOnChanged {
         went_on: Box<WentOnWithoutMe>,
     },
-    /// I read that they went on.
+    /// I read that they went on, or answered all the same.
     WentOnLeft {
         message: MessageId,
     },

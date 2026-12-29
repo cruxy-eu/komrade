@@ -10,7 +10,7 @@ use common::{
 use komrade_walkie_talkie::{
     Actor, Advice, AskQuestion, Asked, Asks, Choices, Comes, Ended, Kind, KnownWorkspaces,
     MailConfig, MessageReference, NotClosedError, Question, Reaches, Says, SendError, SendMessage,
-    Settled, Stands, Undoing, Why,
+    SettleQuestion, Settled, Settles, Stands, Undoing, Why,
 };
 
 fn asks(undoing: Undoing) -> Box<Asks> {
@@ -110,6 +110,56 @@ async fn nobody_goes_on_without_the_answer_to_something_final() {
     assert_eq!(refused, Err(SendError::NotClosed { error }));
     assert_eq!(waits, 1);
     assert!(taken.is_ok());
+}
+
+#[tokio::test]
+async fn my_answer_to_what_went_on_without_me_takes_it_out_of_that() {
+    // I reply to the question, or to what says that they went on.
+    for replied_to in [1, 2] {
+        let mut mail = Mail::new();
+        mail.send(agent(API), question("1", "tom")).await.unwrap();
+        mail.settle(agent(API), went_on("2", 1, "release"))
+            .await
+            .unwrap();
+        assert_eq!(mail.mine().await.unwrap().went_on.len(), 1);
+
+        let sent = mail
+            .reply(Actor::Me, replying("3", replied_to, "main"))
+            .await;
+
+        assert_eq!(sent.unwrap().closes, None);
+        let mine = mail.mine().await.unwrap();
+        assert_eq!(mine.went_on, [], "replied to {replied_to}");
+        assert_eq!(mine.unread, 2, "I read neither of the two");
+    }
+}
+
+#[tokio::test]
+async fn whoever_goes_on_says_which_answer_they_took_and_it_is_one_of_the_question() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), question("1", "tom")).await.unwrap();
+    let taking = |request, took| SettleQuestion {
+        settles: Settles::WentOn {
+            with: Why::new("main, the release is out").unwrap(),
+            took: Some(took),
+        },
+        ..taking_back(request, 1, None)
+    };
+
+    for (request, answer) in [("2", 0), ("3", 3)] {
+        let refused = mail.settle(agent(API), taking(request, answer)).await;
+        let error = NotClosedError::NoSuchAnswer {
+            question: message_id(1),
+            answer,
+            given: 2,
+        };
+        assert_eq!(refused, Err(SendError::NotClosed { error }));
+    }
+    mail.settle(agent(API), taking("4", 2)).await.unwrap();
+
+    let mine = mail.mine().await.unwrap();
+    let how = Settled::WentOn { took: Some(2) };
+    assert_eq!(mine.went_on[0].said.kind, Kind::Settled { how });
 }
 
 #[tokio::test]

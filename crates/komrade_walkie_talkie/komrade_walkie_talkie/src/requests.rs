@@ -129,6 +129,8 @@ pub enum Settles {
     /// Refused for a question that said that the decision is final.
     WentOn {
         with: Why,
+        /// The number of the answer that it is, when it is one that the question gives.
+        took: Option<usize>,
     },
 }
 
@@ -517,11 +519,15 @@ pub enum HearError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MarkRead {
-    pub safehouse: SafehouseId,
-    /// The position of the last message that I was shown, so one that came since stays unread. A damaged one has no ID to
-    /// name, and has a position.
-    pub up_to: u64,
+pub enum MarkRead {
+    Safehouse {
+        safehouse: SafehouseId,
+        /// The position of the last message that I was shown, so one that came since stays unread. A damaged one has no ID
+        /// to name, and has a position.
+        up_to: u64,
+    },
+    /// These alone, whatever else is unread in their safehouses.
+    Messages { messages: Vec<MessageId> },
 }
 
 /// Why nothing is known to be marked.
@@ -548,7 +554,7 @@ pub struct MyMail {
     /// The messages that want an answer or an action of me, the oldest first. A question of a session that ended is
     /// not among them: nobody waits for its answer.
     pub waits: Vec<HandedMessage>,
-    /// The questions to me whose asker went on without my answer, until I read that.
+    /// The questions to me whose asker went on without my answer, until I read that or answer all the same.
     pub went_on: Vec<WentOn>,
     /// Those with something unread or a question to me, and the newest of the others.
     pub safehouses: Vec<ListedSafehouse>,

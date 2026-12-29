@@ -143,6 +143,7 @@ pub fn went_on(request: &str, question: u64, with: &str) -> SettleQuestion {
     SettleQuestion {
         settles: Settles::WentOn {
             with: Why::new(with).unwrap(),
+            took: None,
         },
         ..taking_back(request, question, None)
     }

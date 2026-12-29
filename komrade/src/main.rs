@@ -682,6 +682,7 @@ mod tests {
         ));
         assert!(is_taken("take-back 815"));
         assert!(!is_taken("went-on 815"));
+        assert!(!is_taken("went-on 815 --took 1"));
         assert!(!is_taken("went-on 815 --with --request"));
     }
 

@@ -66,7 +66,7 @@ komrade has seven types of message.
 | `note` | Something the recipient should know. | None. | No, unless the recipient is a sleeping Komrade with a trigger on mail. |
 | `question` | Something the sender needs answered before it goes on. | The task and the dispatch it is about, when it is about one. | Yes. |
 | `taken-back` | Its sender needs no answer to their question any more. | None: `in reply to` names the question, and the body is why, when they say it. | No. |
-| `went-on` | Its sender went on without an answer to their question. | None: `in reply to` names the question, and the body is with what. | No. |
+| `went-on` | Its sender went on without an answer to their question. | The number of the answer that it took, when it is one that the question gives. `in reply to` names the question, and the body is with what. | No. |
 | `answer` | The answer to a question or to an escalation. | None: `in reply to` names what it answers. | Yes. |
 | `done` | A worker finished its dispatch. | The task, the dispatch, the outcome (`succeeded` or `failed`), the files it changed and the path of a report, when it wrote one. | Yes. |
 | `escalation` | Something is wrong, and the recipient must act. | The task and the dispatch, when it is about one, and the stop reason when komrade sent it. | Yes. |
@@ -173,6 +173,7 @@ Each received message is read or unread, for its recipient alone.
 - **HQ marks what it showed me**, up to the last message that was on the screen.
   One that came a moment later stays unread.
   A damaged message that it showed as damaged is read too.
+  What went on without me is marked by itself, by its ID, and nothing else of its safehouse is.
 - **That is my own mailbox alone.**
   Mail to a workspace stays unread for its main session, also when I read it.
 - **I can mark a message or a safehouse unread again.**
@@ -281,7 +282,7 @@ So whoever asked it can close it while it is open.
 | The asker says | On the command line | What becomes of it |
 |---|---|---|
 | That it takes the question back, and why when it wants to. | `komrade radio take-back 815 --because 'the test showed it'` | It waits no more. |
-| That it went on without the answer, and with what. | `komrade radio went-on 815 --with 'release/0.19'` | It waits no more, and I am [told so](#the-live-state) until I read that. |
+| That it went on without the answer, and with what. | `komrade radio went-on 815 --with 'release/0.19' --took 1` | It waits no more, and I am [told so](#the-live-state) until I read that or answer all the same. |
 | The same question, better. | `komrade radio ask --instead-of 815 '…'` | The new one waits in its place, in the same safehouse. |
 
 - **Each is a message to whoever was asked**, in the safehouse of the question, which it closes in the same save.
@@ -290,6 +291,8 @@ So whoever asked it can close it while it is open.
   One that was answered, or closed before, is refused with the message that did it.
 - **That it went on is refused for a question that it called final.**
   It can take that one back.
+- **`--took` names the answer that it went on with**, so that the Hotline can mark it among the others.
+  It may be left out, and a number that the question does not give is refused.
 - **What takes the place of a final question is final too**, and is refused when it does not say so.
 - **It works also when nobody is there any more who was asked**: the workspace was archived, or its project is not known now.
   Its asker may stand still for the answer.
@@ -297,6 +300,8 @@ So whoever asked it can close it while it is open.
   It is a question in every other way: one to me that says too little [goes back](#a-question-that-goes-back), and the first one stays open then.
 - **My answer to a question that was closed is delivered as any [later answer](#a-question-and-its-answer) is.**
   It says which question it answers, and nothing tells me that the question was closed.
+- **My answer to a question that went on takes it out of what went on without me**, whether I reply to the question or to what says so.
+  What I did not read of it stays unread.
 - **Whoever waits or checks for the answer to a question that was closed is told that none comes.**
 
 ## Delivery
@@ -471,14 +476,14 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `send` | Sends a new message, which opens a safehouse, or goes on in one that the caller is in. | Any address, as itself. |
 | `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question or an escalation of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `take-back` | Closes an open question of the caller, with why or without. | Whoever asked it. |
-| `went-on` | Closes an open question of the caller that is not final, and says with what they went on. | Whoever asked it. |
+| `went-on` | Closes an open question of the caller that is not final, and says with what they went on, and which answer that is. | Whoever asked it. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
 | `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
 | `ask` | Sends a question, in a new safehouse or in one that the caller is in, with all that [it can say](#what-a-question-can-say). With a body the question is the subject. Without one its first line is, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. With `instead_of` it takes the place of an open question of the caller. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |
-| `mark` | Marks a safehouse read in my own mailbox, up to the position of a message, or unread. | Me. |
+| `mark` | Marks a safehouse read in my own mailbox, up to the position of a message, or single messages by their IDs, or unread. | Me. |
 
 ### Waiting for mail
 
@@ -587,7 +592,7 @@ Its live state is a mailbox, and HQ follows that of `tom` at every hub.
 A message that waits for me is in it with all that it says, and an escalation too.
 It never changes, so it is told once when it comes, and by its ID when it waits no more: `waiting-changed`, `waiting-left`.
 What waits is in the order of the IDs, which is the oldest first.
-Next to it are the questions that went on without me, `went_on`: each whole, with what its asker did, until I read that.
+Next to it are the questions that went on without me, `went_on`: each whole, with what its asker did, until I read that or answer all the same.
 They wait for nothing, so the number of what waits for me does not count them, and they come and go in the same way: `went-on-changed`, `went-on-left`.
 A question that takes the place of another says which, `instead_of`.
 For the safehouse that is open, HQ follows the [subject](../architecture/control-plane.md) `messages` with that safehouse as its [scope](#listening), and asks for each message that it misses.

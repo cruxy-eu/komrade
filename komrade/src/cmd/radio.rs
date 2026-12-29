@@ -236,6 +236,10 @@ pub struct RadioWentOnArgs {
     #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = question::text)]
     pub with: String,
 
+    /// The number of the answer that it is, when it is one that your question gives
+    #[arg(long, value_name = "NUMBER")]
+    pub took: Option<usize>,
+
     /// The ID that an earlier try printed, so that it is not said twice
     #[arg(long)]
     pub request: Option<String>,
@@ -860,6 +864,7 @@ pub async fn radio_went_on(args: RadioWentOnArgs) -> Result<(), CmdError> {
         request,
         question: args.question,
         with: MailText::new(args.with),
+        took: args.took,
     };
     let sent = radio.went_on(&went_on, tried).await?;
     print(args.radio.output, &sent, || {

@@ -103,6 +103,8 @@ pub(super) enum Written {
         safehouse: Box<Safehouse>,
         /// Whose mailbox has what it answers, when it is an answer.
         asked: Option<Holder>,
+        /// What says there that somebody went on without this answer.
+        went_on: Option<MessageId>,
     },
 }
 
@@ -162,6 +164,10 @@ impl WalkieTalkie {
                 address: to.address,
             });
         }
+        let went_on = match &written {
+            Written::GoesOn { went_on, .. } => went_on.clone(),
+            Written::Message(_) => None,
+        };
         let (writes, goes_on) = match written {
             Written::Message(message) => {
                 let goes_on = match &message.within {
@@ -293,8 +299,9 @@ impl WalkieTalkie {
         });
         let mut mailboxes = vec![mailbox];
         let sent = sent(&message, &addresses);
-        if let (Some(answered), Some(mut asked)) = (&sent.closes, found.asked) {
-            asked.close(answered);
+        let dealt_with = sent.closes.as_ref().or(went_on.as_ref());
+        if let (Some(message), Some(mut asked)) = (dealt_with, found.asked) {
+            asked.close(message);
             mailboxes.push(asked);
         }
         let stage = Stage::KeepSent {
@@ -387,7 +394,7 @@ fn settled(settles: Settles) -> (Settled, Body) {
             let because = because.map(Body::from).unwrap_or_default();
             (Settled::TakenBack, because)
         }
-        Settles::WentOn { with } => (Settled::WentOn, with.into()),
+        Settles::WentOn { with, took } => (Settled::WentOn { took }, with.into()),
     }
 }
 
@@ -537,10 +544,14 @@ pub(super) fn go_on_in(
         (Err(_), GoesOn::Settle(_)) => last.clone(),
         (Err(error), _) => return Err(SendError::Address { error }),
     };
-    let asked = wants_answer_of(message, &by).then(|| message.holder.clone());
+    let went_on = safehouse.went_on_without(message, &by);
+    let went_on = went_on.map(|it| it.id.clone());
+    let answers = wants_answer_of(message, &by) || went_on.is_some();
+    let asked = answers.then(|| message.holder.clone());
     let written = Written::GoesOn {
         on: message.id.clone(),
         asked,
+        went_on,
         writes,
         safehouse,
     };
@@ -669,7 +680,7 @@ fn sent_to_whoever_was_there(message: &Message) -> Sent {
 fn wants(kind: &Kind) -> Wants {
     match kind {
         Kind::Settled {
-            how: Settled::WentOn,
+            how: Settled::WentOn { .. },
         } => Wants::ToBeKnown,
         Kind::Note | Kind::Answer { .. } | Kind::Settled { .. } => Wants::Nothing,
         Kind::Question { .. } => Wants::AnAnswer,

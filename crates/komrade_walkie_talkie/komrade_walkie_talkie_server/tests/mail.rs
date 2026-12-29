@@ -22,8 +22,8 @@ use komrade_walkie_talkie_client::{
     self as wire, Advice, Ask, Asks, Check, CheckError, Choice, Field, Lacking, LastMessage,
     ListError, ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference,
     MessagesError, MessagesOf, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope,
-    Send, SendError, SendKind, Since, Then, Undoing, WaitForMail, Waited, WalkieTalkieClient,
-    Writer,
+    Send, SendError, SendKind, Since, Then, ToMark, Undoing, WaitForMail, Waited,
+    WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{
     SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
@@ -542,8 +542,10 @@ async fn what_i_mark_is_read_in_my_mailbox_and_no_session_marks() {
     let note = message("1", "tom", SendKind::Note);
     let sent = soon(api.send(&note)).await.unwrap().unwrap();
     let mark = Mark {
-        safehouse: sent.safehouse,
-        up_to: 1,
+        what: ToMark::Safehouse {
+            safehouse: sent.safehouse,
+            up_to: 1,
+        },
         r#as: MarkAs::Read,
     };
 
@@ -1201,6 +1203,7 @@ async fn a_question_that_its_asker_went_on_without_is_told_to_me_and_ends_a_wait
         request: "request-4".to_owned(),
         question: "2".parse().unwrap(),
         with: MailText::new("release"),
+        took: Some(1),
     };
     let (waited, said) = tokio::join!(soon(api.wait_for_mail(&waits)), async {
         soon(api.went_on(&went_on)).await.unwrap().unwrap()
@@ -1234,6 +1237,16 @@ async fn a_question_that_its_asker_went_on_without_is_told_to_me_and_ends_a_wait
     };
     assert_eq!(went_on.message, said.id);
     assert_eq!(went_on.with, MailText::new("release"));
+    assert_eq!(went_on.took, Some(1));
     assert_eq!(went_on.question.message, better.id);
     assert!(went_on.question.instead_of.is_some());
+
+    let seen = Mark {
+        what: ToMark::Messages {
+            messages: vec![said.id],
+        },
+        r#as: MarkAs::Read,
+    };
+    assert_eq!(soon(me.mark(&seen)).await.unwrap(), Ok(()));
+    assert_eq!(soon(me.my_mail()).await.unwrap().went_on, []);
 }

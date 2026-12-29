@@ -241,7 +241,7 @@ async fn a_message_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
             how: Settled::TakenBack,
         },
         Kind::Settled {
-            how: Settled::WentOn,
+            how: Settled::WentOn { took: Some(2) },
         },
     ];
     let mut messages = vec![first];

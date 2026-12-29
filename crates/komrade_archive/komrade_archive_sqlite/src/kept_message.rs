@@ -79,6 +79,9 @@ struct KeptMessage {
     as_it_is: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instead_of: Option<MessageId>,
+    /// The number of the answer that whoever went on took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    took: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,7 +190,7 @@ pub(crate) fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
 /// The row of `message`.
 pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
     let nothing = Asks::default();
-    let mut replaces = None;
+    let (mut replaces, mut took_answer) = (None, None);
     let (kind, asks) = match &message.kind {
         Kind::Note => (KeptKind::Note, &nothing),
         Kind::Question { asks, instead_of } => {
@@ -198,8 +201,11 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
             how: Settled::TakenBack,
         } => (KeptKind::TakenBack, &nothing),
         Kind::Settled {
-            how: Settled::WentOn,
-        } => (KeptKind::WentOn, &nothing),
+            how: Settled::WentOn { took },
+        } => {
+            took_answer = *took;
+            (KeptKind::WentOn, &nothing)
+        }
         Kind::Answer {
             comes: Comes::First,
         } => (KeptKind::Answer, &nothing),
@@ -233,6 +239,7 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
         holds_up: asks.holds_up().map(|it| it.as_str().to_owned()),
         as_it_is: asks.as_it_is().map(|it| it.as_str().to_owned()),
         instead_of: replaces,
+        took: took_answer,
         subject: (message.subject.as_ref()).map(|it| it.as_str().to_owned()),
         typed_to: message.typed_to.clone(),
         in_reply_to: message.in_reply_to.clone(),
@@ -289,7 +296,12 @@ pub(crate) fn read_summary(row: &SummaryRow) -> Result<MessageSummary, KeptMessa
 /// The kind of a message with what a question says, which it takes out of `document`.
 fn kind_of(document: &mut KeptMessage) -> Result<Kind, KeptMessageError> {
     let asks = asks_of(document)?;
-    let instead_of = document.instead_of.take();
+    let (instead_of, took) = (document.instead_of.take(), document.took.take());
+    if took.is_some() && !matches!(document.kind, KeptKind::WentOn) {
+        return Err(not_a_message(
+            "it says which answer it took, and not that somebody went on",
+        ));
+    }
     Ok(match document.kind {
         KeptKind::Question => Kind::Question {
             asks: Box::new(asks),
@@ -303,7 +315,7 @@ fn kind_of(document: &mut KeptMessage) -> Result<Kind, KeptMessageError> {
             how: Settled::TakenBack,
         },
         KeptKind::WentOn => Kind::Settled {
-            how: Settled::WentOn,
+            how: Settled::WentOn { took },
         },
         KeptKind::Answer => Kind::Answer {
             comes: Comes::First,
@@ -370,12 +382,8 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
         kind: match document.kind {
             KeptKind::Note => BareKind::Note,
             KeptKind::Question => BareKind::Question,
-            KeptKind::TakenBack => BareKind::Settled {
-                how: Settled::TakenBack,
-            },
-            KeptKind::WentOn => BareKind::Settled {
-                how: Settled::WentOn,
-            },
+            KeptKind::TakenBack => BareKind::TakenBack,
+            KeptKind::WentOn => BareKind::WentOn,
             KeptKind::Answer | KeptKind::LaterAnswer => BareKind::Answer,
             KeptKind::Escalation => BareKind::Escalation,
         },
@@ -537,15 +545,17 @@ mod tests {
             typed_to: None,
             ..question()
         };
-        for (how, kept) in [
-            (Settled::TakenBack, "taken-back"),
-            (Settled::WentOn, "went-on"),
+        let took = Some(2);
+        for (how, kept, said) in [
+            (Settled::TakenBack, "taken-back", ""),
+            (Settled::WentOn { took: None }, "went-on", ""),
+            (Settled::WentOn { took }, "went-on", r#","took":2"#),
         ] {
             let row = write(&settled(how)).unwrap();
             assert_eq!(
                 row.summary.message,
                 format!(
-                    r#"{{"kind":"{kept}","in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}}"#
+                    r#"{{"kind":"{kept}"{said},"in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}}"#
                 )
             );
             assert_eq!(read(&row), Ok(settled(how)));

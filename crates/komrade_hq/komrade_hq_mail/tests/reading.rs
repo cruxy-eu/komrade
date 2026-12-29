@@ -13,7 +13,7 @@ use komrade_hq_mail::{
 };
 use komrade_hq_shell::Attention;
 use komrade_walkie_talkie_api::{
-    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Scope, Since,
+    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Scope, Since, ToMark,
 };
 
 /// Two unread safehouses, of which the newer one is selected by itself.
@@ -79,9 +79,12 @@ fn answers(mail: &Mail, after: u64, positions: &[u64], newest: u64) -> MailInput
 fn marks(mail: &Mail, up_to: u64) -> MailEvent {
     MailEvent::MarkAsked {
         question: mail.last_marked(),
+        safehouse: id(3),
         mark: Mark {
-            safehouse: id(3),
-            up_to,
+            what: ToMark::Safehouse {
+                safehouse: id(3),
+                up_to,
+            },
             r#as: MarkAs::Read,
         },
     }

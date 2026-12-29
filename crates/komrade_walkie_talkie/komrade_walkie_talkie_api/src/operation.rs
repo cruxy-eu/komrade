@@ -177,7 +177,7 @@ impl Operation for TakeBack {
 /// `went-on`: says that whoever asks went on without the answer to an open question of theirs, and with what, which closes
 /// it. It is refused for a question that said that the decision is final.
 ///
-/// `{ "operation": "went-on", "request": "r-c41b9d60", "question": "msg-7f3a9c-815", "with": "…" }`
+/// `{ "operation": "went-on", "request": "r-c41b9d60", "question": "msg-7f3a9c-815", "with": "…", "took": 1 }`
 ///
 /// A field that the daemon does not know is refused, as in [`Send`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +187,10 @@ pub struct WentOn {
     pub request: String,
     pub question: MessageReference,
     pub with: MailText,
+    /// The number of the answer that it is, when it is one that the question gives to choose from. Their numbers count from
+    /// 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<usize>,
 }
 
 impl Operation for WentOn {
@@ -344,6 +348,14 @@ pub enum SendError {
         "you said of `{question}` that the decision is final, so the question in its place says that too"
     )]
     StaysFinal { question: MessageId },
+    #[error(
+        "`{question}` gives {given} answers to choose from, and none of them is number {answer}"
+    )]
+    NoSuchAnswer {
+        question: MessageId,
+        answer: usize,
+        given: usize,
+    },
     #[error(
         "the question that it takes the place of was asked of `{asked}`, and `--to` names somebody else"
     )]
@@ -773,17 +785,31 @@ pub enum ReadError {
     NotRead { reason: String },
 }
 
-/// `mark`: marks what I was shown of a safehouse, in my own mailbox alone. It is refused to a session.
+/// `mark`: marks what I was shown, in my own mailbox alone. It is refused to a session.
 ///
 /// `{ "operation": "mark", "safehouse": "sh-7f3a9c-813", "up_to": 815, "as": "read" }`
+///
+/// `{ "operation": "mark", "messages": ["msg-7f3a9c-819"], "as": "read" }`
 ///
 /// It needs no ID of the request: the same one again changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
-    pub safehouse: SafehouseId,
-    /// The position of the last message that I was shown, as `messages` says it. What came after it stays as it is.
-    pub up_to: u64,
+    #[serde(flatten)]
+    pub what: ToMark,
     pub r#as: MarkAs,
+}
+
+/// What I was shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ToMark {
+    Safehouse {
+        safehouse: SafehouseId,
+        /// The position of the last message of it, as `messages` says it. What came after it stays as it is.
+        up_to: u64,
+    },
+    /// These alone, whatever else is unread in their safehouses.
+    Messages { messages: Vec<MessageId> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

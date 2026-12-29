@@ -84,7 +84,7 @@ Nothing tells you that it came, so check before a step that it may change and be
 A question that you leave open costs the user time, so close it when it is settled:
 
 - **The question does not matter any more**: `komrade radio take-back 815 --because 'the test showed it'`.
-- **You went on without the answer**: `komrade radio went-on 815 --with 'release/0.19'`. Never with something that is final.
+- **You went on without the answer**: `komrade radio went-on 815 --with 'release/0.19' --took 1`. `--took` is the number of the answer, when it is one that you gave to choose from. Never with something that is final.
 - **You can say it better**: ask again with `--instead-of 815`, and say all of it again, `--final` too. The old one is closed.
 
 The number is the one in the ID of your question, `msg-7f3a9c-815`.

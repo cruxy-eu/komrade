@@ -35,15 +35,19 @@ pub enum Settled {
     /// It does not matter any more.
     TakenBack,
     /// They did something without an answer.
-    WentOn,
+    WentOn {
+        /// The number of the answer that they took, of those that their question gives to choose from.
+        took: Option<usize>,
+    },
 }
 
-/// The kind of a message, without what a question says next to its words.
+/// The kind of a message, without what is said next to its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BareKind {
     Note,
     Question,
-    Settled { how: Settled },
+    TakenBack,
+    WentOn,
     Answer,
     Escalation,
 }
@@ -53,7 +57,10 @@ impl From<&Kind> for BareKind {
         match kind {
             Kind::Note => Self::Note,
             Kind::Question { .. } => Self::Question,
-            Kind::Settled { how } => Self::Settled { how: *how },
+            Kind::Settled { how } => match how {
+                Settled::TakenBack => Self::TakenBack,
+                Settled::WentOn { .. } => Self::WentOn,
+            },
             Kind::Answer { .. } => Self::Answer,
             Kind::Escalation => Self::Escalation,
         }
@@ -328,6 +335,8 @@ pub enum SafehouseError {
     SettledWithSubject { message: MessageId },
     #[error("`{message}` goes on without an answer to what is final, or asks it as if it were not")]
     PassesFinal { message: MessageId },
+    #[error("`{message}` went on with an answer that the question does not give")]
+    TookNoAnswer { message: MessageId },
 }
 
 /// Why nobody can settle a question or ask another one in its place.
@@ -347,6 +356,14 @@ pub enum NotClosedError {
     IsFinal { question: MessageId },
     #[error("`{question}` says that the decision is final, and what takes its place does not")]
     StaysFinal { question: MessageId },
+    #[error(
+        "`{question}` gives {given} answers to choose from, and none of them is number {answer}"
+    )]
+    NoSuchAnswer {
+        question: MessageId,
+        answer: usize,
+        given: usize,
+    },
 }
 
 /// Why a message cannot go on in a [`Safehouse`].
@@ -402,7 +419,8 @@ impl Safehouse {
     ///
     /// # Errors
     ///
-    /// [`NotClosedError`] when it is no open question of theirs, or when they go on without the answer to something final.
+    /// [`NotClosedError`] when it is no open question of theirs, when they go on without the answer to something final, or
+    /// with one that the question does not give.
     pub fn settle(
         &self,
         question: &MessageId,
@@ -414,6 +432,13 @@ impl Safehouse {
         if passes_final(asked, &kind) {
             let question = question.clone();
             return Err(NotClosedError::IsFinal { question });
+        }
+        if let Some((answer, given)) = not_given(asked, &kind) {
+            return Err(NotClosedError::NoSuchAnswer {
+                question: question.clone(),
+                answer,
+                given,
+            });
         }
         Ok(draft.into_message(safehouse, Some(question.clone()), kind, None))
     }
@@ -468,6 +493,15 @@ impl Safehouse {
             },
             _ => NotClosedError::Closed { question, by },
         })
+    }
+
+    /// What says that whoever asked went on without the answer that a reply of `writer` to `message` is, whether they reply
+    /// to the question or to that.
+    pub(crate) fn went_on_without(&self, message: &Message, writer: &Writer) -> Option<&Message> {
+        let says_so =
+            |it: &&Message| it.by != *writer && BareKind::from(&it.kind) == BareKind::WentOn;
+        let mut said = self.messages().filter(says_so);
+        said.find(|it| it.id == message.id || it.closes() == Some(&message.id))
     }
 
     fn holds(&self, message: &MessageId) -> Result<&Message, NotInSafehouse> {
@@ -531,6 +565,9 @@ impl Safehouse {
                 if passes_final(answered, &message.kind) {
                     return Err(SafehouseError::PassesFinal { message: id });
                 }
+                if not_given(answered, &message.kind).is_some() {
+                    return Err(SafehouseError::TookNoAnswer { message: id });
+                }
             }
             if settles && message.subject.is_some() {
                 return Err(SafehouseError::SettledWithSubject { message: id });
@@ -586,11 +623,26 @@ fn passes_final(question: &Message, closes: &Kind) -> bool {
     is_final(&question.kind)
         && match closes {
             Kind::Settled {
-                how: Settled::WentOn,
+                how: Settled::WentOn { .. },
             } => true,
             Kind::Question { .. } => !is_final(closes),
             _ => false,
         }
+}
+
+/// The number of the answer that `closes` went on with, and how many `question` gives, when it is none of those.
+fn not_given(question: &Message, closes: &Kind) -> Option<(usize, usize)> {
+    let Kind::Settled {
+        how: Settled::WentOn { took: Some(answer) },
+    } = closes
+    else {
+        return None;
+    };
+    let given = match &question.kind {
+        Kind::Question { asks, .. } => asks.choices().map_or(0, |it| it.iter().count()),
+        _ => 0,
+    };
+    (!(1..=given).contains(answer)).then_some((*answer, given))
 }
 
 /// Whether a reply of `writer` to `message` is its answer: whoever asked something, or cannot go on until somebody acts,
@@ -899,7 +951,7 @@ mod tests {
         });
 
         assert_eq!(of(settled(Settled::TakenBack)), Ok(2));
-        assert_eq!(of(settled(Settled::WentOn)), refused);
+        assert_eq!(of(settled(Settled::WentOn { took: None })), refused);
         assert_eq!(of(question(2, Some(1), Some(Undoing::Final))), Ok(2));
         assert_eq!(of(question(2, Some(1), None)), refused);
         let can_be_undone = Some(Undoing::CanBeUndone);
