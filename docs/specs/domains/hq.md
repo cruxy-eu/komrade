@@ -190,7 +190,10 @@ The card that I am on keeps its place in the list when I looked at what failed o
 - *Assumed*: **a question or a gate that is of no workspace, such as one of a Komrade, has a card of its own at the top of `Inbox`.**
   One card is for all of them: "2 messages wait for you", and from whom.
   It counts as one, and is there whatever factory I chose, also for a session that is in no project.
-  A session in another project is on its own card there, which the dot of the switch tells.
+  A session in a project of another factory is on its own card there, which the dot of the switch tells.
+  While the fleet has not said whose a project is, the switch says nothing of it, so the question is on the card at the top.
+  The main screen does not draw this card: it is an addition to it.
+  A search hides it and does not count it, as it does with every card that it does not find.
   Today it opens nothing, because the [place](#places) that has the messages is not built.
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
