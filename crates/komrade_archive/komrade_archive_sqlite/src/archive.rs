@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
+use komrade_journal::JournalStores;
 use komrade_review::ReviewStores;
 use komrade_session::SessionStores;
 use komrade_walkie_talkie::MailStores;
@@ -15,6 +16,7 @@ use crate::connection::SharedDatabase;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::former_files::{FormerFiles, NoFormerFiles};
+use crate::journal::SqliteJournalStore;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::layouts::SqliteLayoutStore;
 use crate::mail::SqliteMailStore;
@@ -29,7 +31,7 @@ use crate::workspaces::SqliteWorkspaceStore;
 ///
 /// It is an [`ArchiveContext`], so it has a store for everything a komrade keeps, and a feature takes it as
 /// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`], the
-/// sessions as [`SessionStores`], and the Walkie Talkie as [`MailStores`].
+/// sessions as [`SessionStores`], the Walkie Talkie as [`MailStores`], and the journal as [`JournalStores`].
 /// The tables of one feature know nothing of another's: each store has its own, named after its feature.
 ///
 /// One process has the file open at a time. A clone is the same archive.
@@ -44,6 +46,7 @@ pub struct SqliteArchive {
     sessions: SqliteSessionStore,
     token_key: SqliteTokenKeyStore,
     mail: SqliteMailStore,
+    journal: SqliteJournalStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -186,7 +189,8 @@ impl SqliteArchive {
             layouts: SqliteLayoutStore::new(opened.clone()),
             sessions: SqliteSessionStore::new(opened.clone()),
             token_key: SqliteTokenKeyStore::new(opened.clone()),
-            mail: SqliteMailStore::new(opened),
+            mail: SqliteMailStore::new(opened.clone()),
+            journal: SqliteJournalStore::new(opened),
         }
     }
 }
@@ -258,6 +262,14 @@ impl MailStores for SqliteArchive {
 
     fn mail(&self) -> &SqliteMailStore {
         &self.mail
+    }
+}
+
+impl JournalStores for SqliteArchive {
+    type JournalStore = SqliteJournalStore;
+
+    fn journal(&self) -> &SqliteJournalStore {
+        &self.journal
     }
 }
 

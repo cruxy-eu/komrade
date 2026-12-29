@@ -6188,6 +6188,7 @@ name = "komrade_archive"
 version = "0.1.0"
 dependencies = [
  "komrade_fleet",
+ "komrade_journal",
  "komrade_review",
  "komrade_session",
  "komrade_walkie_talkie",
@@ -6204,6 +6205,8 @@ dependencies = [
  "komrade_archive",
  "komrade_fleet",
  "komrade_fleet_conformance",
+ "komrade_journal",
+ "komrade_journal_conformance",
  "komrade_kernel",
  "komrade_review",
  "komrade_session",
@@ -6660,6 +6663,16 @@ dependencies = [
  "chrono",
  "komrade_control_client",
  "komrade_journal_api",
+]
+
+[[package]]
+name = "komrade_journal_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_journal",
+ "komrade_kernel",
+ "tokio",
 ]
 
 [[package]]

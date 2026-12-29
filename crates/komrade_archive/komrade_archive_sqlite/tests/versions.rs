@@ -17,8 +17,44 @@ use komrade_workspaces::{
 use tempfile::TempDir;
 use turso::{Builder, Connection};
 
-/// Takes the archive of this build back to one of before a forgotten clone kept when it was placed.
-const WITHOUT_PLACED_AT: &str = "ALTER TABLE workspaces_forgotten DROP COLUMN placed_at";
+/// What takes the tables of an archive back from each version to the one before it, the newest first. A new step of the
+/// schema is a new line here, and no test needs to know of it.
+const BACK_FROM: &[(i64, &[&str])] = &[
+    (
+        10,
+        &["DROP TABLE journal_entries", "DROP TABLE journal_book"],
+    ),
+    // It changed rows alone.
+    (9, &[]),
+    (
+        8,
+        &["ALTER TABLE workspaces_forgotten DROP COLUMN placed_at"],
+    ),
+    (
+        7,
+        &[
+            "DROP TABLE mail_messages",
+            "DROP TABLE mailboxes",
+            "CREATE TABLE mail_messages (position INTEGER PRIMARY KEY, id TEXT NOT NULL, safehouse TEXT NOT NULL, \
+             writer TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, request TEXT NOT NULL, \
+             message TEXT NOT NULL, body TEXT NOT NULL)",
+            "CREATE INDEX mail_messages_by_id ON mail_messages (id)",
+            "CREATE TABLE mailboxes (address TEXT PRIMARY KEY, mailbox TEXT NOT NULL)",
+        ],
+    ),
+    (
+        6,
+        &[
+            "DROP TABLE mail_book",
+            "DROP TABLE mail_messages",
+            "DROP TABLE mailboxes",
+        ],
+    ),
+    (5, &["DROP TABLE sessions_token_key"]),
+    (4, &["DROP TABLE workspace_layouts"]),
+    (3, &["DROP TABLE polling"]),
+    (2, &["DROP TABLE sessions"]),
+];
 
 /// The version that a later komrade gives an archive.
 const LATER: i64 = 1000;
@@ -100,6 +136,19 @@ impl Data {
             Left(self),
         )
         .await
+    }
+
+    /// Leaves an archive of `version` here, with what `statements` write in it.
+    async fn left_at(&self, version: i64, statements: &[&str]) {
+        drop(self.open().await.expect("the archive opens"));
+        let set_version = format!("PRAGMA user_version = {version}");
+        let back = BACK_FROM.iter().filter(|(from, _)| *from > version);
+        let back = back.flat_map(|(_, statements)| statements.iter().copied());
+        let all: Vec<&str> = back
+            .chain(statements.iter().copied())
+            .chain([set_version.as_str()])
+            .collect();
+        write_to_the_file(&self.file("archive.db"), &all).await;
     }
 
     /// Writes `statements` to a database, and leaves its files here under `name` as a daemon that was killed does:
@@ -442,21 +491,19 @@ async fn sessions_are_taken_over_once_whatever_becomes_of_them_and_of_their_file
 }
 
 #[tokio::test]
-async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
+async fn the_archive_can_be_taken_back_from_the_version_of_this_build() {
     let data = Data::new();
     drop(data.open().await.expect("the archive opens"));
-    let without = [
-        "DROP TABLE sessions",
-        "DROP TABLE polling",
-        "DROP TABLE workspace_layouts",
-        "DROP TABLE sessions_token_key",
-        "DROP TABLE mail_book",
-        "DROP TABLE mail_messages",
-        "DROP TABLE mailboxes",
-        WITHOUT_PLACED_AT,
-        "PRAGMA user_version = 1",
-    ];
-    write_to_the_file(&data.file("archive.db"), &without).await;
+
+    let newest = BACK_FROM.first().map(|(from, _)| *from);
+
+    assert_eq!(newest, Some(version(&data.file("archive.db")).await));
+}
+
+#[tokio::test]
+async fn an_archive_with_no_sessions_yet_takes_them_over_and_is_copied_first() {
+    let data = Data::new();
+    data.left_at(1, &[]).await;
     data.left_sessions_of_v0_1_0();
 
     let archive = data.open().await.expect("the archive opens");
@@ -486,18 +533,7 @@ async fn sessions_that_cannot_be_listed_stop_the_start_and_are_taken_over_by_the
 async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_copied_first() {
     let data = Data::new();
     data.left_sessions_of_v0_1_0();
-    drop(data.open().await.expect("the archive opens"));
-    let without = [
-        "DROP TABLE polling",
-        "DROP TABLE workspace_layouts",
-        "DROP TABLE sessions_token_key",
-        "DROP TABLE mail_book",
-        "DROP TABLE mail_messages",
-        "DROP TABLE mailboxes",
-        WITHOUT_PLACED_AT,
-        "PRAGMA user_version = 2",
-    ];
-    write_to_the_file(&data.file("archive.db"), &without).await;
+    data.left_at(2, &[]).await;
     data.left_polling("stopped");
 
     let archive = data.open().await.expect("the archive opens");
@@ -514,18 +550,8 @@ async fn what_was_polled_is_taken_over_once_and_an_archive_with_the_sessions_is_
 #[tokio::test]
 async fn an_archive_of_before_panes_were_laid_out_is_copied_and_keeps_layouts_from_then_on() {
     let data = Data::new();
-    drop(data.open().await.expect("the archive opens"));
-    let without = [
-        "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', '{}')",
-        "DROP TABLE workspace_layouts",
-        "DROP TABLE sessions_token_key",
-        "DROP TABLE mail_book",
-        "DROP TABLE mail_messages",
-        "DROP TABLE mailboxes",
-        WITHOUT_PLACED_AT,
-        "PRAGMA user_version = 3",
-    ];
-    write_to_the_file(&data.file("archive.db"), &without).await;
+    let kept = ["INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', '{}')"];
+    data.left_at(3, &kept).await;
 
     let archive = data.open().await.expect("the archive opens");
     let layout = PaneLayout::new("kp/main".parse().expect("an address"));
@@ -774,23 +800,13 @@ async fn a_move_that_was_cut_off_before_the_log_was_removed_is_finished() {
 #[tokio::test]
 async fn mail_that_does_not_say_whose_it_is_is_let_go_and_its_numbers_are_not_used_again() {
     let data = Data::new();
-    drop(data.open().await.expect("the archive opens"));
-    let of_before = [
-        "DROP TABLE mail_messages",
-        "DROP TABLE mailboxes",
-        "CREATE TABLE mail_messages (position INTEGER PRIMARY KEY, id TEXT NOT NULL, safehouse TEXT NOT NULL, \
-         writer TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, request TEXT NOT NULL, \
-         message TEXT NOT NULL, body TEXT NOT NULL)",
-        "CREATE INDEX mail_messages_by_id ON mail_messages (id)",
-        "CREATE TABLE mailboxes (address TEXT PRIMARY KEY, mailbox TEXT NOT NULL)",
+    let kept = [
         "INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 7)",
         "INSERT INTO mail_messages VALUES (7, 'msg-7f3a9c-7', 'sh-7f3a9c-7', 'me', 'tom', 'claude@kp/main', \
          'r-00000001', '{}', '')",
         "INSERT INTO mailboxes VALUES ('claude@kp/main', '{}')",
-        WITHOUT_PLACED_AT,
-        "PRAGMA user_version = 6",
     ];
-    write_to_the_file(&data.file("archive.db"), &of_before).await;
+    data.left_at(6, &kept).await;
 
     let archive = data.open().await.expect("the archive opens");
 
@@ -804,14 +820,11 @@ async fn mail_that_does_not_say_whose_it_is_is_let_go_and_its_numbers_are_not_us
 #[tokio::test]
 async fn a_clone_that_was_forgotten_before_it_kept_when_it_was_placed_does_not_say_so() {
     let data = Data::new();
-    drop(data.open().await.expect("the archive opens"));
-    let of_version_7 = [
-        WITHOUT_PLACED_AT,
+    let kept = [
         "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', NULL)",
         "INSERT INTO workspaces_forgotten (address, project, directory) VALUES ('kp/main', 'kp', '/git/kp/main')",
-        "PRAGMA user_version = 7",
     ];
-    write_to_the_file(&data.file("archive.db"), &of_version_7).await;
+    data.left_at(7, &kept).await;
 
     let archive = data.open().await.expect("the archive opens");
 
@@ -831,8 +844,7 @@ async fn a_clone_that_was_forgotten_before_it_kept_when_it_was_placed_does_not_s
 #[tokio::test]
 async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
     let data = Data::new();
-    drop(data.open().await.expect("the archive opens"));
-    let of_version_7 = [
+    let kept = [
         "INSERT INTO mail_book (id, mark, last_number) VALUES (1, '7f3a9c', 3)",
         r#"INSERT INTO mail_messages
             (position, id, safehouse, writer, sender, holder, recipient, request, message, body)
@@ -846,10 +858,8 @@ async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
         r#"INSERT INTO mailboxes (holder, mailbox) VALUES
             ('me', '{"entries":[{"message":"msg-7f3a9c-3","safehouse":"sh-7f3a9c-3","from":"claude@kp/api","position":3,"read":"unread","wants":"nothing"}],"checks":[]}'),
             ('session:a1b2c3d4', '{"entries":[{"message":"msg-7f3a9c-2","safehouse":"sh-7f3a9c-1","from":"tom","position":2,"read":"unread","wants":"nothing"}],"checks":[]}')"#,
-        WITHOUT_PLACED_AT,
-        "PRAGMA user_version = 7",
     ];
-    write_to_the_file(&data.file("archive.db"), &of_version_7).await;
+    data.left_at(7, &kept).await;
 
     let archive = data.open().await.expect("the archive opens");
 
@@ -879,15 +889,11 @@ async fn mail_of_version_7_is_let_go_and_leaves_no_mailbox_damaged() {
 #[tokio::test]
 async fn a_question_of_version_8_says_who_read_it_and_one_to_a_workspace_that_nobody_there_did() {
     let data = Data::new();
-    drop(data.open().await.expect("the archive opens"));
-    let of_version_8 = [
-        r#"INSERT INTO mailboxes (holder, mailbox) VALUES
+    let kept = [r#"INSERT INTO mailboxes (holder, mailbox) VALUES
             ('me', '{"entries":[{"message":"msg-7f3a9c-1","safehouse":"sh-7f3a9c-1","from":"claude@kp/api","by":"session:a1b2c3d4","position":1,"read":"read","wants":"an-answer"}],"checks":[]}'),
             ('session:0c7e55aa', '{"entries":[{"message":"msg-7f3a9c-2","safehouse":"sh-7f3a9c-2","from":"claude@kp/api","by":"session:a1b2c3d4","position":2,"read":"read","wants":"an-answer"},{"message":"msg-7f3a9c-3","safehouse":"sh-7f3a9c-3","from":"claude@kp/api","by":"session:a1b2c3d4","position":3,"read":"unread","wants":"nothing"}],"checks":[]}'),
-            ('workspace:kp/main', '{"entries":[{"message":"msg-7f3a9c-4","safehouse":"sh-7f3a9c-4","from":"claude@kp/api","by":"session:a1b2c3d4","position":4,"read":"read","wants":"an-answer"}],"checks":[]}')"#,
-        "PRAGMA user_version = 8",
-    ];
-    write_to_the_file(&data.file("archive.db"), &of_version_8).await;
+            ('workspace:kp/main', '{"entries":[{"message":"msg-7f3a9c-4","safehouse":"sh-7f3a9c-4","from":"claude@kp/api","by":"session:a1b2c3d4","position":4,"read":"read","wants":"an-answer"}],"checks":[]}')"#];
+    data.left_at(8, &kept).await;
 
     let archive = data.open().await.expect("the archive opens");
 

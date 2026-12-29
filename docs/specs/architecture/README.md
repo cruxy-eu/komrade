@@ -149,7 +149,7 @@ Every one of these but the control plane, the archive and the adapters to tmux, 
 
 ```mermaid
 flowchart TB
-  BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["the archive over SQLite · the mesh · the git adapter and the machine layer<br/>the agent CLIs it knows · review's clones · the adapter of each forge<br/>the journal's files · each feature's configuration"]
+  BIN["komrade daemon<br/>the binary"] -->|builds| PARTS["the archive over SQLite · the mesh · the git adapter and the machine layer<br/>the agent CLIs it knows · review's clones · the adapter of each forge<br/>each feature's configuration"]
   subgraph H["komrade_daemon: the composition root"]
     M["mounts each feature, in the roles of this machine"]
     R["routes every event to the inputs it becomes, and to the journal"]
@@ -218,7 +218,7 @@ komrade is used on my own network and my own fleet, and has to work when the int
 |---|---|
 | Workspaces, sessions and agents, on every machine of mine at home | tmux, and the mesh on the home network: its relay runs there. See [the mesh without the internet](fleet.md#without-the-internet). |
 | Mail, the board, missions and gates | The hub of each factory. |
-| The journal | Each daemon's own files. |
+| The journal | The archive of each daemon. |
 | The inbox as the forges last told it, with its stacks, shown as old | The archive. |
 | Every diff whose head was fetched, and what is new since my last look | Review's clones, and the diff review kept. |
 | Read, unread, seen and viewed, and my reviews | The archive. |
@@ -260,7 +260,7 @@ See [open questions](../open-questions.md#where-reviews-live).
 | Missions, tasks, dispatches, gates | The same | No. |
 | Marks, kept diffs, reviews, what each forge last said | The same | No. |
 | The commits of every head that was fetched | Review's clones, in the data directory | No. |
-| The journal | Files of one day each, in the state directory | No, for as long as retention keeps them. |
+| The journal | The archive of that daemon | No, for as long as retention keeps it. |
 | The home and the memory of a Komrade | A directory for each, in the data directory | No. |
 | The key of the daemon | `secret.key` in the data directory | No. |
 | The status of a session, the inbox, the board as a view | The memory of a feature | Yes, and built again from what is there. |
@@ -287,7 +287,7 @@ What is left in `~/.config/komrade/config.toml` is about this machine alone, and
 | `[daemon] relay_url` | The relay of the mesh. Without it a daemon is local: a fleet of one. |
 | `[daemon] workspaces_root` | Where komrade makes the directory of a project that I select none for. `projects` in the data directory when it is not set. |
 | `[review]` | As today: `pull_request_limit`, `keep_marks`, and the forges other than GitHub. |
-| `[journal]` | The tail, and how long facts and traffic are kept. |
+| `[journal]` | The tail, and for how many days and up to how many entries it is kept. |
 | `[agents.<cli>]` | Where an agent CLI is, and its default model. |
 
 Nothing tunable is a constant in the code.

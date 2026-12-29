@@ -124,6 +124,7 @@ komrade_fleet_server = { path = "crates/komrade_fleet/komrade_fleet_server" }
 komrade_journal = { path = "crates/komrade_journal/komrade_journal" }
 komrade_journal_api = { path = "crates/komrade_journal/komrade_journal_api" }
 komrade_journal_server = { path = "crates/komrade_journal/komrade_journal_server" }
+komrade_journal_conformance = { path = "crates/komrade_journal/komrade_journal_conformance" }
 komrade_journal_client = { path = "crates/komrade_journal/komrade_journal_client" }
 komrade_walkie_talkie = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie" }
 komrade_walkie_talkie_api = { path = "crates/komrade_walkie_talkie/komrade_walkie_talkie_api" }

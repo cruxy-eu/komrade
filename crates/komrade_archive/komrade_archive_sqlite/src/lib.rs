@@ -14,6 +14,7 @@
 //! | [`SqliteSessionStore`] | `komrade_session::SessionStore` | The records of the sessions of this machine: one root for each, by its ID. | `sessions` |
 //! | [`SqliteTokenKeyStore`] | `komrade_session::TokenKeyStore` | The key that signs the tokens of the sessions, in one row. | `sessions_token_key` |
 //! | [`SqliteMailStore`] | `komrade_walkie_talkie::MailStore` | The mail: one row for each message, which is never written again, one root for each mailbox, by its holder, and what the IDs of the messages are made from. | `mail_messages`, `mailboxes`, `mail_book` |
+//! | [`SqliteJournalStore`] | `komrade_journal::JournalStore` | The journal: one row for each entry, by its number, which is never written again, and what tells the journal from every other one. | `journal_entries`, `journal_book` |
 //!
 //! A store works on whole roots. A root is one row, written as one JSON document that is this crate's own (the key is
 //! its bytes),
@@ -33,17 +34,20 @@
 //!
 //! This crate is part of the IO edge: it reads and writes one database file, and the copies of it.
 //! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
-//! `kept_directory`, `kept_polling`, `kept_workspace`, `kept_layout`, `kept_session`, `kept_message` and `kept_mailbox`, and which tables each version has
+//! `kept_directory`, `kept_polling`, `kept_workspace`, `kept_layout`, `kept_session`, `kept_message`, `kept_mailbox` and `kept_entry`, and which tables each version has
 //! is in `schema`.
 
 mod archive;
 mod change_marks;
 mod connection;
+mod document;
 mod fleet_directory;
 mod former;
 mod former_files;
+mod journal;
 mod kept;
 mod kept_directory;
+mod kept_entry;
 mod kept_layout;
 mod kept_mailbox;
 mod kept_marks;
@@ -66,6 +70,7 @@ pub use archive::{OpenArchiveError, SqliteArchive};
 pub use change_marks::SqliteChangeMarksStore;
 pub use fleet_directory::SqliteDirectoryStore;
 pub use former_files::{FormerFiles, NoFormerFiles};
+pub use journal::SqliteJournalStore;
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
 pub use layouts::SqliteLayoutStore;
 pub use mail::SqliteMailStore;

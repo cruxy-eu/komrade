@@ -94,6 +94,10 @@ pub(crate) const STEPS: &[Step] = &[
                     CASE WHEN holder LIKE 'workspace:%' THEN 'session:not-kept' ELSE holder END || '"}}'
             )"#],
     },
+    Step {
+        version: 10,
+        statements: &[JOURNAL_BOOK, JOURNAL_ENTRIES],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -220,6 +224,19 @@ const MAIL_MESSAGES_WITH_HOLDER: &str = "CREATE TABLE mail_messages (
 const MAILBOXES_OF_HOLDERS: &str = "CREATE TABLE mailboxes (
     holder TEXT PRIMARY KEY,
     mailbox TEXT NOT NULL
+)";
+
+/// What tells the journal from every other one, in one row.
+const JOURNAL_BOOK: &str = "CREATE TABLE journal_book (
+    id INTEGER PRIMARY KEY,
+    journal TEXT NOT NULL
+)";
+
+/// The document of each entry of the journal under its number, with when it happened.
+const JOURNAL_ENTRIES: &str = "CREATE TABLE journal_entries (
+    number INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    entry TEXT NOT NULL
 )";
 
 #[cfg(test)]

@@ -241,7 +241,8 @@ fn of_a_question(asked: &ForgeAsked) -> Happened {
         kind: Kind::ForgeAsked {
             question,
             because,
-            took: *took,
+            // A question takes no time at all when the clock was set back meanwhile.
+            took_ms: took.num_milliseconds().try_into().unwrap_or(0),
             outcome,
         },
     }
@@ -933,28 +934,29 @@ mod tests {
                 ),
             ),
         ] {
-            let took = chrono::TimeDelta::milliseconds(412);
-            let asked = entry(FeatureEvent::Review(ReviewEvent::ForgeAsked(ForgeAsked {
-                host: "github.com".parse().unwrap(),
-                question,
-                because,
-                took,
-                outcome,
-            })));
-            let (question, because, outcome) = expected;
-            let expected = Happened {
-                actor: Some(Actor::Daemon),
-                subject: Some(Subject::Forge {
+            let (expected_question, expected_because, expected_outcome) = expected;
+            for (took_ms, expected_ms) in [(412, 412), (-5, 0)] {
+                let asked = entry(FeatureEvent::Review(ReviewEvent::ForgeAsked(ForgeAsked {
                     host: "github.com".parse().unwrap(),
-                }),
-                kind: Kind::ForgeAsked {
-                    question,
+                    question: question.clone(),
                     because,
-                    took,
-                    outcome,
-                },
-            };
-            assert_eq!(asked, Some(expected));
+                    took: chrono::TimeDelta::milliseconds(took_ms),
+                    outcome: outcome.clone(),
+                })));
+                let expected = Happened {
+                    actor: Some(Actor::Daemon),
+                    subject: Some(Subject::Forge {
+                        host: "github.com".parse().unwrap(),
+                    }),
+                    kind: Kind::ForgeAsked {
+                        question: expected_question.clone(),
+                        because: expected_because,
+                        took_ms: expected_ms,
+                        outcome: expected_outcome,
+                    },
+                };
+                assert_eq!(asked, Some(expected));
+            }
         }
     }
 }

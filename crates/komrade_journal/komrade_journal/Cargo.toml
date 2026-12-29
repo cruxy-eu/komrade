@@ -7,7 +7,13 @@ license.workspace = true
 rust-version.workspace = true
 description = "What happened on a machine, numbered, sans-IO: the entries of the journal and its tail"
 
+[features]
+memory = []
+
 [dependencies]
 chrono.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true
+
+[package.metadata.komrade]
+io_features = ["memory"]

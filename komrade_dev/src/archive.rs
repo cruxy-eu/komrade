@@ -6,6 +6,7 @@ use komrade_archive::ArchiveContext;
 use komrade_fleet::{
     FleetDirectory, FleetStores, MemoryDirectoryStore, MemoryFleetStores, MemoryPollingStore,
 };
+use komrade_journal::{JournalStores, MemoryJournalStore};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryStores};
 use komrade_session::{MemorySessionStore, MemoryTokenKeyStore, SessionStores};
@@ -24,6 +25,7 @@ pub struct DevArchive {
     sessions: Arc<MemorySessionStore>,
     token_key: Arc<MemoryTokenKeyStore>,
     mail: MemoryMailStore,
+    journal: MemoryJournalStore,
 }
 
 impl DevArchive {
@@ -101,6 +103,14 @@ impl MailStores for DevArchive {
 
     fn mail(&self) -> &MemoryMailStore {
         &self.mail
+    }
+}
+
+impl JournalStores for DevArchive {
+    type JournalStore = MemoryJournalStore;
+
+    fn journal(&self) -> &MemoryJournalStore {
+        &self.journal
     }
 }
 
