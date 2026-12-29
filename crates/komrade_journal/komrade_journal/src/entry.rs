@@ -117,6 +117,14 @@ pub enum Kind {
     WorkspaceWithdrawn,
     SessionStarted,
     SessionEnded,
+    /// Its agent is blocked, done, failed or gone. That it works or is idle is no entry.
+    SessionStatusChanged {
+        from: AgentStatus,
+        to: AgentStatus,
+        /// When, as the agent said it, which the daemon may hear later. Of one that went without a word it is when the
+        /// daemon saw that.
+        became_at: Timestamp,
+    },
     MessageSent {
         to: Address,
         of: MessageKind,
@@ -128,6 +136,30 @@ pub enum Kind {
     EventsMissed {
         events: u64,
     },
+}
+
+/// What the agent of a session does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStatus {
+    /// There is none, or it did not say what it does.
+    NoStatus,
+    Idle,
+    Working,
+    Done,
+    Failed,
+    /// It cannot go on without me. `None` when nothing says what for.
+    Blocked {
+        on: Option<WaitsFor>,
+    },
+}
+
+/// What a blocked agent waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitsFor {
+    Permission,
+    /// My answer to a question.
+    Question,
+    Login,
 }
 
 /// What a forge was asked.

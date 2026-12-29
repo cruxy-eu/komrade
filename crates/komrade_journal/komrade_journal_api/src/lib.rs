@@ -18,8 +18,8 @@ mod tail;
 pub mod words;
 
 pub use entry::{
-    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind, Points,
-    PullRequestBecame, Subject,
+    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
+    Points, PullRequestBecame, Subject, WaitsFor,
 };
 pub use tail::{JournalChange, JournalOperation, Tail};
 

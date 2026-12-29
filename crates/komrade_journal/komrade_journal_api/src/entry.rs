@@ -78,6 +78,10 @@ pub enum Subject {
 }
 
 /// What happened, with what there is to say of it.
+///
+/// `{ "kind": "session-status-changed", "from": { "is": "working" }, "to": { "is": "done" }, "became_at": "…" }`
+///
+/// Its keys stand next to those of its [`Entry`], so none has the name of one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Kind {
@@ -106,6 +110,14 @@ pub enum Kind {
     WorkspaceWithdrawn,
     SessionStarted,
     SessionEnded,
+    /// Its agent is blocked, done, failed or gone. That it works or is idle is no entry.
+    SessionStatusChanged {
+        from: AgentStatus,
+        to: AgentStatus,
+        /// When, as the agent said it, which the daemon may hear later. Of one that went without a word it is when the
+        /// daemon saw that.
+        became_at: Timestamp,
+    },
     MessageSent {
         to: Address,
         #[serde(rename = "type")]
@@ -118,6 +130,41 @@ pub enum Kind {
     EventsMissed {
         events: u64,
     },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What the agent of a session does.
+///
+/// `{ "is": "blocked", "on": "permission" }`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum AgentStatus {
+    /// There is none, or it did not say what it does.
+    #[serde(rename = "none")]
+    NoStatus,
+    Idle,
+    Working,
+    Done,
+    Failed,
+    /// It cannot go on without me.
+    Blocked {
+        /// Missing when nothing says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<WaitsFor>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a blocked agent waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WaitsFor {
+    Permission,
+    /// My answer to a question.
+    Question,
+    Login,
     #[serde(other)]
     Unknown,
 }

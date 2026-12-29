@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_kernel::{SessionAddress, SessionId, SessionName, WorkspaceAddress};
 
-use crate::agent::Conversation;
+use crate::agent::{AgentStatusChange, Conversation};
 use crate::contracts::{
     EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, Show,
     ShowTerminalError, StartTerminal, StartTerminalError, StartedBy, TerminalWindow,
@@ -383,6 +383,13 @@ pub enum SessionsEvent {
     ConversationKept { id: SessionId },
     /// These are in another place now, and so have another address. It is not kept yet of each of them.
     SessionsPlaced { ids: Vec<SessionId> },
+    /// Its agent stopped, waits for me or is gone, with the address that it has now. What its agent did before the
+    /// daemon started is not said, and neither is that an agent works or that I looked at what it finished.
+    SessionStatusChanged {
+        session: Session,
+        address: Option<SessionAddress>,
+        change: AgentStatusChange,
+    },
 }
 
 /// How the terminal of a session stands.

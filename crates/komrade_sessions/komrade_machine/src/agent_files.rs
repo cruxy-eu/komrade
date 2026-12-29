@@ -145,6 +145,29 @@ impl AgentFiles {
         read(&self.file(session, "toml")?)
     }
 
+    /// Every session of which something is known.
+    ///
+    /// # Errors
+    ///
+    /// [`AgentFilesError`] when the directory cannot be read.
+    pub fn sessions(&self) -> Result<Vec<SessionId>, AgentFilesError> {
+        let entries = match std::fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(disk(&self.directory, &error)),
+        };
+        let mut sessions = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(|error| disk(&self.directory, &error))?.path();
+            if path.extension().is_some_and(|it| it == "toml")
+                && let Some(id) = path.file_stem().and_then(|it| it.to_str())
+            {
+                sessions.push(SessionId::from(id));
+            }
+        }
+        Ok(sessions)
+    }
+
     /// Says that the agent of `session` runs, until what this returns is dropped.
     ///
     /// # Errors

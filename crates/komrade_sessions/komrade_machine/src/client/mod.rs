@@ -4,7 +4,7 @@ use crate::prelude::*;
 use crate::worktree::WorktreeManager;
 use komrade_git::{GitBackend, GitoxideBackend};
 use komrade_pty::PtyBackend;
-use komrade_session::{SessionStore, SessionsEvent};
+use komrade_session::{AgentStatusChange, SessionStore, SessionsEvent};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -381,6 +381,23 @@ impl<C: Context> Client<C> {
         id: &komrade_session::SessionId,
     ) -> std::result::Result<Option<KeptSession>, komrade_session::SessionStoreError> {
         handed::session_kept(&self.context, self.places(), id).await
+    }
+
+    /// Tell whoever hears what happens to a session that its agent does something else now. Of a session that is not kept
+    /// any more nothing is told: it ended, and with it its agent.
+    pub async fn tell_status_change(
+        &self,
+        id: &komrade_session::SessionId,
+        change: AgentStatusChange,
+    ) -> std::result::Result<(), komrade_session::SessionStoreError> {
+        if let Some(KeptSession { session, address }) = self.session_kept(id).await? {
+            self.context.tell(SessionsEvent::SessionStatusChanged {
+                session,
+                address,
+                change,
+            });
+        }
+        Ok(())
     }
 
     /// What the sessions that are kept are called now, and which is the main one of each workspace. Neither tmux nor a disk is asked.

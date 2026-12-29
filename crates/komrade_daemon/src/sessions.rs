@@ -292,7 +292,8 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
 }
 
 impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions<C, K> {
-    /// Runs `work` where it may wait for tmux and the disk, or returns why it broke off.
+    /// Runs `work` where it may wait for tmux and the disk, or returns why it broke off. What it learned of the agents is
+    /// told before this returns.
     async fn carry_out<T, F>(
         &self,
         work: impl FnOnce(Arc<Client<C>>) -> F + Send + 'static,
@@ -301,14 +302,21 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
         T: Send + 'static,
         F: Future<Output = T>,
     {
-        let client = Arc::clone(&self.client);
+        let (client, agents) = (Arc::clone(&self.client), Arc::clone(&self.agents));
         let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || runtime.block_on(work(client)))
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "work on the sessions broke off");
-                error.to_string()
+        let work = move || {
+            runtime.block_on(async move {
+                let done = work(Arc::clone(&client)).await;
+                if let Err(error) = agents.tell_changes(&client).await {
+                    tracing::warn!(%error, "what an agent became is told with the next work on the sessions");
+                }
+                done
             })
+        };
+        tokio::task::spawn_blocking(work).await.map_err(|error| {
+            tracing::error!(%error, "work on the sessions broke off");
+            error.to_string()
+        })
     }
 
     /// Runs `work`, which attaches to a terminal, once fewer than [`ATTACHED_AT_ONCE`] others do. It counts until it is
@@ -1328,6 +1336,7 @@ impl AttachedTerminal for MachineTerminal {
             tracing::warn!(%error, "an attached terminal counts for its size as before");
         }
         // I went to a window that was attached already, as to another tab of HQ.
+        // A change that this is the first to hear of is told with the next work on the sessions: its report comes too.
         if to == api::Sizing::Fits {
             let (agents, session) = (Arc::clone(&self.agents), self.session.clone());
             let looked = tokio::task::spawn_blocking(move || agents.look(&session, now()));

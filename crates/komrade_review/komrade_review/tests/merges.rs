@@ -191,10 +191,35 @@ fn on_a_first_start_a_merge_of_before_is_no_news_and_one_that_comes_after_is() {
 }
 
 #[test]
-fn what_was_merged_before_a_project_was_added_is_no_news_though_the_run_is_older() {
+fn a_merge_that_this_run_saw_open_is_news_also_when_the_clock_here_is_ahead() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let open = scene.pull_request(&scene.widgets(), NUMBER, BRANCH, DEFAULT_BRANCH);
+    review.handle(Input::Delivered(scene.delivery(vec![open])), scene.at(1));
+    let nothing_open = Input::Delivered(scene.delivery(Vec::new()));
+    review.handle(nothing_open, scene.at(3));
+
+    // By the clock of the forge that is before the start, for both.
+    let merges = vec![
+        merged_at_minute(&scene, NUMBER, -3),
+        merged_at_minute(&scene, 2, -3),
+    ];
+    let mut said = said_with_since(&review.handle(found(&scene, merges), scene.at(4)));
+
+    said.sort_by_key(|(number, _)| *number != NUMBER);
+    let expected = [
+        (NUMBER, KnownSince::ThisRun),
+        (2, KnownSince::BeforeTheStart),
+    ];
+    assert_eq!(said, expected);
+}
+
+#[test]
+fn a_branch_that_is_known_late_brings_the_merges_since_the_start_and_none_of_before() {
     let scene = Scene::new();
     let mut review = Review::new(Scene::config());
     review.handle(scene.stated(0, Vec::new()), scene.at(0));
+    // Nobody looked at the night's work until then, or its project was added.
     let added = 100;
     let stated = scene.stated(added, vec![at_commit(&scene, HEAD)]);
     review.handle(stated, scene.at(added));
@@ -209,7 +234,7 @@ fn what_was_merged_before_a_project_was_added_is_no_news_though_the_run_is_older
     said.sort_by_key(|(number, _)| *number);
     let expected = [
         (1, KnownSince::BeforeTheStart),
-        (2, KnownSince::BeforeTheStart),
+        (2, KnownSince::ThisRun),
         (3, KnownSince::ThisRun),
     ];
     assert_eq!(said, expected);
@@ -219,12 +244,55 @@ fn what_was_merged_before_a_project_was_added_is_no_news_though_the_run_is_older
 fn a_branch_that_comes_back_after_its_merges_were_let_go_says_them_as_of_before() {
     let scene = Scene::new();
     let mut review = run(&scene);
-    let answer = found(&scene, vec![merged(&scene, NUMBER, HEAD)]);
+    // One was seen open in this run, and nobody saw the other one.
+    let open = scene.pull_request(&scene.widgets(), NUMBER, BRANCH, DEFAULT_BRANCH);
+    review.handle(Input::Delivered(scene.delivery(vec![open])), scene.at(1));
+    let nothing_open = Input::Delivered(scene.delivery(Vec::new()));
+    review.handle(nothing_open, scene.at(MERGED));
+    let merges = vec![
+        merged(&scene, NUMBER, HEAD),
+        merged_at_minute(&scene, 2, MERGED),
+    ];
+    let answer = found(&scene, merges);
     let first = review.handle(answer.clone(), scene.at(4));
     review.handle(scene.stated(5, Vec::new()), scene.at(5));
     let let_go = 5 + ReviewConfig::KEEP_MERGES_DAYS * DAY;
     review.handle(scene.stated(let_go, Vec::new()), scene.at(let_go));
 
+    let back = let_go + 1;
+    let stated = scene.stated(back, vec![at_commit(&scene, HEAD)]);
+    review.handle(stated, scene.at(back));
+    let again = review.handle(answer, scene.at(back + 1));
+
+    let since = |outputs: &[Output], known| {
+        let mut said = said_with_since(outputs);
+        said.sort_by_key(|(number, _)| *number);
+        assert_eq!(said, [(NUMBER, known), (2, known)]);
+    };
+    since(&first, KnownSince::ThisRun);
+    since(&again, KnownSince::BeforeTheStart);
+}
+
+#[test]
+fn a_merge_whose_pull_request_was_kept_open_is_news_once_also_when_its_branch_comes_back() {
+    let scene = Scene::new();
+    let mut before = run(&scene);
+    let open = scene.pull_request(&scene.widgets(), NUMBER, BRANCH, DEFAULT_BRANCH);
+    let delivered = before.handle(Input::Delivered(scene.delivery(vec![open])), scene.at(1));
+    let known = vec![kept(&delivered).expect("a delivery is saved")];
+    let mut review = Review::new(Scene::config());
+    review.handle(Input::KnownPullRequestsLoaded { known }, scene.at(DAY));
+    let stated = scene.stated(DAY, vec![at_commit(&scene, HEAD)]);
+    review.handle(stated, scene.at(DAY));
+    let nothing_open = Input::Delivered(scene.delivery(Vec::new()));
+    review.handle(nothing_open, scene.at(DAY + 1));
+    let answer = found(&scene, vec![merged(&scene, NUMBER, HEAD)]);
+    let first = review.handle(answer.clone(), scene.at(DAY + 2));
+
+    let gone = DAY + 3;
+    review.handle(scene.stated(gone, Vec::new()), scene.at(gone));
+    let let_go = gone + ReviewConfig::KEEP_MERGES_DAYS * DAY;
+    review.handle(scene.stated(let_go, Vec::new()), scene.at(let_go));
     let back = let_go + 1;
     let stated = scene.stated(back, vec![at_commit(&scene, HEAD)]);
     review.handle(stated, scene.at(back));

@@ -362,10 +362,13 @@ pub struct Review {
     /// The changes whose forge said in this run what was merged from their branch, as long as nothing says that it may
     /// be another answer now.
     answered: BTreeSet<ChangeId>,
-    /// Every pull request that a forge named as open, in this run or in what was kept of it: the merge of one is news.
+    /// When this run took its first input: what was merged before is no news.
+    started: Option<Timestamp>,
+    /// Every pull request that a forge named as open, in this run or in what was kept of it, and that is not known as
+    /// merged since: the merge of one is news, though the clock of this machine may say that it is from before the start.
     seen_open: BTreeSet<PullRequestId>,
-    /// Since when each known change is known in this run: what was merged from its branch before is no news.
-    known_from: BTreeMap<ChangeId, Timestamp>,
+    /// Every merge that this run said. One is said again when its branch comes back after its merges were let go.
+    said_merged: BTreeSet<PullRequestId>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
     ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
     /// Who waits for the forges to say how the pull requests of some branches stand.
@@ -505,8 +508,9 @@ impl Review {
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
+            started: None,
             seen_open: BTreeSet::new(),
-            known_from: BTreeMap::new(),
+            said_merged: BTreeSet::new(),
             answered: BTreeSet::new(),
             ask_merged: BTreeMap::new(),
             checks: BTreeMap::new(),
@@ -521,6 +525,7 @@ impl Review {
 
     /// Takes one thing that happened at `now`, and returns what should happen, in order.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Output> {
+        self.started.get_or_insert(now);
         let mut outputs = Vec::new();
         let known_since = self.news_since(&input);
         match input {
@@ -1026,13 +1031,6 @@ impl Review {
             self.stated.values().flat_map(StatedBranches::iter),
         );
         let before = std::mem::replace(&mut self.changes, changes);
-        self.known_from
-            .retain(|change, _| self.changes.get(change).is_some());
-        for (change, _) in self.changes.iter() {
-            if !self.known_from.contains_key(change) {
-                self.known_from.insert(change.clone(), now);
-            }
-        }
         self.follow_up_changes(outputs);
         self.follow_up_looks(outputs);
         self.follow_up_merges(now, outputs);
@@ -1314,6 +1312,14 @@ impl Review {
         found: Vec<(MergedBranch, BTreeSet<CommitId>)>,
         outputs: &mut Vec<Output>,
     ) {
+        for (branch, _) in &found {
+            if let Some(open) = branch.unmerged.as_ref().filter(|it| it.is_open()) {
+                self.seen_open.insert(PullRequestId {
+                    repository: branch.change.repository.clone(),
+                    number: open.number,
+                });
+            }
+        }
         let mut learned = Vec::new();
         self.told_by(host, outputs, |known| {
             for (branch, commits) in found {
@@ -1329,7 +1335,7 @@ impl Review {
             }
             outputs.extend(learned.merged.into_iter().map(|merged| {
                 Output::Emit(ReviewEvent::PullRequestMerged {
-                    known: self.merge_known_since(&change, &merged),
+                    known: self.count_merge_as_said(&change, &merged),
                     change: change.clone(),
                     pull_request: merged.number,
                     head: merged.head,
@@ -1345,14 +1351,17 @@ impl Review {
         }
     }
 
-    /// Whether `merged`, a pull request of `change` that was not known as merged, is news.
-    fn merge_known_since(&self, change: &ChangeId, merged: &MergedPullRequest) -> KnownSince {
+    /// Takes that `merged`, a pull request of `change` that was not known as merged, is said now, and returns whether it
+    /// is news: it is no news the next time.
+    fn count_merge_as_said(&mut self, change: &ChangeId, merged: &MergedPullRequest) -> KnownSince {
         let id = PullRequestId {
             repository: change.repository.clone(),
             number: merged.number,
         };
-        let known_from = self.known_from.get(change);
-        if self.seen_open.contains(&id) || known_from.is_some_and(|from| merged.at >= *from) {
+        let was_open = self.seen_open.remove(&id);
+        let is_since_the_start = self.started.is_some_and(|started| merged.at >= started);
+        let is_said_first = self.said_merged.insert(id);
+        if is_said_first && (was_open || is_since_the_start) {
             KnownSince::ThisRun
         } else {
             KnownSince::BeforeTheStart
