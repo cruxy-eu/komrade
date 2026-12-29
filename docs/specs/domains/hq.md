@@ -185,19 +185,9 @@ In a list that is too narrow for every word, `Workspaces` is left out.
   |---|---|
   | [H1](../plan.md#h1-the-list) | An unread change, or a check that failed. Also a pull request that has no workspace here, by itself or under a workspace. |
   | [B1](../plan.md#b1-hooks-and-status) | A session that is blocked or waits for me, or whose turn failed and I did not look since. |
-  | [B4](../plan.md#b4-the-walkie-talkie-in-hq) | A question to me from one of its sessions that is open, or an escalation that I neither read nor answered. |
   | [D4](../plan.md#d4-the-board-in-hq) | A [gate](orchestration.md#gate) that waits for me. |
 
-  A session whose message waits for me has the sign of one that waits, and says "waits for you" since that was sent, whatever its agent does, and also when it is a plain shell.
-  One whose agent is blocked keeps that sign, because it needs me more.
-- *Assumed*: **a question or a gate that is of no workspace, such as one of a Komrade, has a card of its own at the top of `Inbox`.**
-  One card is for all of them: "2 messages wait for you", and from whom.
-  It counts as one, and is there whatever factory I chose, also for a session that is in no project.
-  A session in a project of another factory is on its own card there, which the dot of the switch tells.
-  While the fleet has not said whose a project is, the switch says nothing of it, so the question is on the card at the top.
-  The main screen does not draw this card: it is an addition to it.
-  A search hides it and does not count it, as it does with every card that it does not find.
-  A click on it opens my mail.
+- **Mail is on no card**: what I did not read is in the [Walkie Talkie](#the-safehouses-in-a-list).
 - **It keeps the headings, the cards and their keys.**
   A heading with nothing in it is left out, and so is the line of the worktrees that are not adopted.
 - **The card I am on stays while it is selected**, also when nothing in it needs me any more.
@@ -619,7 +609,7 @@ A place is a screen of its own that is about no workspace.
 | Place | Shows |
 |---|---|
 | **Hotline** and **Briefing** | What waits for my answer, as a list and one by one: see [the Hotline and the Briefing](#the-hotline-and-the-briefing). |
-| **Walkie Talkie** | Every [safehouse](walkie-talkie.md) I am in, the unread ones and the ones that wait for me first, each message with its type, and a question or a gate to answer. |
+| **Walkie Talkie** | Every [safehouse](walkie-talkie.md) I am in, the unread ones first, each message with its type, and a field to reply in. |
 | **Board** | The [board](orchestration.md) of one factory: its tasks in columns, by mission, the gates that wait for me, and who works it. |
 | **Komrades** | Each [Komrade](komrades.md), under its factory: its home, its agent CLI and model, what wakes it, whether it works the board, its missions with their workers, and what it last did. |
 | **Journal** | The [journal](journal.md) of every daemon, live, filtered by kind, actor, machine, project and words. |
@@ -647,18 +637,17 @@ The place is built, and the tab is not yet.
 
 | Filter | Has |
 |---|---|
-| `Unread` | The safehouses with a message to me that I did not read, and those that wait for me though I read them. The place opens on it. |
-| `All` | Every one: of mine the 50 newest, next to those with something left to do. A tab opens on it, because the mail between its sessions is never unread for me. |
+| `Unread` | The safehouses with a message to me that I did not read. The place opens on it. |
+| `All` | Every one: of mine the 50 newest, next to those with something unread. A tab opens on it, because the mail between its sessions is never unread for me. |
 
 - **What waits for my answer has no filter**, because the [Hotline](#the-screen-of-the-questions) is that list.
-- **What is left for me comes first**, and the newest first among those, and among the others.
+- **What I did not read comes first**, and the newest first among those, and among the others.
 - **The one that I am at stays where it is once I read it**, until I go to another one.
   Opening the search or choosing the same filter again is not going to another one.
-- **What is left for me is what my own mailbox says**, in the tab too.
+- **What I did not read is what my own mailbox says**, in the tab too.
   Reading is no new message, so the list of a workspace is not asked for again after it.
 - **The search is for words in any order**, in the subject, the addresses and what is shown of the last message.
 - **The place follows the switch of factories** by the projects of who takes part.
-  What waits for me is listed whatever the switch says.
 - **A list that could not be read again stays as it was, and says why.**
   A safehouse that the daemon cannot read is named under every filter.
 - **While the daemon cannot be asked for my mail, what the list has stays**, and a line above it says why and of when it is.
@@ -681,25 +670,18 @@ One that my mailbox does not know yet is one that I did not read.
 - **What came while I was at the end starts at the first new message**: after I looked elsewhere, was behind another window, or lost the daemon.
   When the new ones fit, the end is at the bottom.
   When they do not, the first one is at the top, and those below are read as I scroll to them.
-- **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
-  There is no list of questions alone: what agents ask me is on [a screen of its own](#the-screen-of-the-questions), and leaves the mail.
-  Its message says so, and since when.
-  I [answer it](#answering-in-a-safehouse) with its options, or in the field under the messages.
 - **A safehouse reads as a chat**: who wrote a message, when, and its text, with no box around it.
   My own messages have the accent colour.
   They are not at another side, because agents write long texts to each other too.
 - **Notes of one writer to one recipient that follow each other are a group**, with the name and the time over the first one alone.
   *Assumed*: a group ends after five minutes without a message, with the day, and at a message of another type.
-- **Only what is asked of me has a box**: a question to me with its options, and whatever waits for me.
-  An escalation keeps it for as long as I have the safehouse open, also once I read it.
-  A question between two agents has its type, and no box.
 - **Everybody has a short name**: the workspace.
   Two sessions of one workspace add the session.
   *Assumed*: two workspaces of one name add as much of the path as tells them apart.
   I am "You", and the whole address shows when I point at the name.
 - **Who a message is to is said when it is not obvious**: it is when only two take part, and when it is the writer of the message before.
-- **Every type but a note is said**, and an answer names the question that it answers.
-- **A message has its own subject over its text**, unless that is the subject of the safehouse, or the "Re:" of it: an agent asks its question there.
+- **Every type but a note is said**, and a reply names the message that it replies to when that does not stand right over it.
+- **A message has its own subject over its text**, unless that is the subject of the safehouse, or the "Re:" of it.
 - **A message is shown as plain text**, whole, as it was written, but for its blocks of code between fences.
   Those have a frame of their own, never wrap and scroll sideways.
   The name of a language next to a fence is not shown, and anything else there is a line of the code.
@@ -712,44 +694,30 @@ One that my mailbox does not know yet is one that I did not read.
 
 ### Answering in a safehouse
 
-A question that waits for me has its options in its box, each with what it leads to.
-The recommended one says why it is, and when its agent has a reason to recommend none, that is under them.
 Under the messages is one field with its button, and it is always there.
 
-- **The field is for one message**: the one I am at, or else the oldest question that waits for me.
-  A question that something else in the app opened is the one I am at, until it is answered.
-  When its agent asks it anew meanwhile, I am at the new one, and when it ends without me the keys that answer rest for a second.
-  *Assumed*: when nothing waits, it is the newest message to me.
-  A line over it says what it does before I send: "Answers fail-fetch: How do we number the records?", or "Reply to spike".
-  It names the option that I chose too.
+- **The field is for one message**: the one I am at, or else the newest message to me.
+  A line over it says what it replies to before I send: "Reply to spike: Which base?".
   When no message is to me, it says how I choose one.
-- **The message that I am at is marked**, and so is the one that the field is for when several wait.
+- **The message that I am at is marked.**
 - **It grows with what I write, up to eight lines**, and the messages stay where they are.
   They move only as far as it takes to keep the one I am at in sight.
 - **What I began for another message is under that message**, with what became of it, and a click goes on with it.
 
 | Key | Does |
 |---|---|
-| `1` to `8` | Chooses that option of the question I am at, or of the oldest one that waits for me, and leaves the keys where they are. The same key again lets go of it. When the question is not whole on the screen, the first press only brings it there. |
-| `M` | My own words: puts the keys in the field of the question I am at, or of the oldest one that waits for me, or else of the newest message to me. That message comes in sight. |
-| `⏎` | Sends what I chose and wrote, while I am at the reply. When its message is not on the screen, the first press only brings it there. A click on the button does the same. |
+| `M` | Puts the keys in the field, for the message I am at or else for the newest one to me. That message comes in sight. |
+| `⏎` | Sends what I wrote, while I am at the reply. When its message is not on the screen, the first press only brings it there. A click on the button does the same. |
 | `⇧⏎` | Is a line break in the field. |
-| `esc` | Leaves the reply. What I chose and wrote stays. |
+| `esc` | Leaves the reply. What I wrote stays. |
 
-- **An answer is an option, words, or both.**
-  With both, it is the option, an empty line and the words.
-- **What I write to an escalation to me is its answer**, for as long as nobody answered it.
-- **To a message that asks nothing I write a reply**, also in mail between two agents: a click on "Reply" begins one, which shows while I point at the message.
-- **What I write to a question or an escalation between two agents may be its answer, and close it.**
-  The line over the field says so before I send, and its button says "Answer".
-  No key goes to such a message by itself.
-  A question to me that my mailbox does not know yet says the same.
-- **When the newest message to me says that its asker [went on without me](walkie-talkie.md#a-question-that-its-asker-closes), `M` is for the question**, and so is a click on "Reply" at that message: a reply to it would be a note.
+- **A click on "Reply" begins one to any message that I did not write**, also in mail between two agents.
+  It shows while I point at the message.
 - **`⏎` sends only while I am at the reply.**
   When I come back to one that I left, it reads the safehouse, as everywhere in the list.
   I left it too when the keys went to another part of the window.
 - **Only I leave the field**: with `esc`, `⏎`, a click elsewhere, or for another safehouse or place.
-  It keeps the keys when its question is answered meanwhile, and while the messages are read again from an archive of before.
+  It keeps the keys while the messages are read again from an archive of before.
   It goes only when its message is not among those.
 - **Messages that come while I write do not move the ones on the screen.**
 - **What I did not send stays for as long as the window is open**, for each message.
@@ -763,12 +731,6 @@ Under the messages is one field with its button, and it is always there.
 - **What I let go of is on the clipboard**, and a toast says that too, so a wrong click costs nothing.
 - **What was sent and cannot be read any more** says so, also in a [toast](#toasts).
   It stays to be copied until I let go of it, and is never sent again.
-- **A question is "answered" when an answer to it is among the messages.**
-  One that does not wait for another reason, because its asker is gone, "waits no more".
-- **A question that somebody else answered meanwhile says so.**
-  Its option is let go of, and named, and the words that I wrote to it go as a reply.
-  When my answer was on its way already, a [toast](#toasts) says that it was closed already, and mine is a later answer.
-- **While a daemon serves no mail, it is not known what waits**, so no option goes then.
 
 ## The Hotline and the Briefing
 
@@ -785,7 +747,7 @@ Where it differs from this section, this section holds: the Hotline had its answ
 Built are the word [`Hotline`](#reaching-them) with its number, and [its screen](#the-screen-of-the-questions) and [the Briefing](#the-briefing) with [the keys that answer](#the-keys-that-answer), over [what the daemon says](questions.md): the rest comes with [step B5](../plan.md#b5-questions-and-the-briefing).
 
 Both hold every question that an agent asks me and waits with, every plan that waits for a yes, every command to allow, and whatever else a session waits for in its terminal.
-A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-and-its-answer) is answered in its safehouse.
+What reaches me by the [Walkie Talkie](walkie-talkie.md) is on neither: it is mail, and I reply to it in its safehouse.
 
 ### Reaching them
 
@@ -803,7 +765,6 @@ A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-an
   Each has the way to the other at its top.
 - **`esc` goes back to where I came from**: from the Briefing to the Hotline or to the workspace, whichever it was.
 - **A click on "waits for you" on a card opens that question in the Briefing.**
-  The [card for the mail of no workspace](#the-inbox-is-a-filter) opens my mail.
 - **Both show what waits for me in every factory**, whatever the [switch](#the-switch-of-factories) says.
 - **Nothing opens them by itself.**
 
@@ -1826,7 +1787,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | **The change** | `komrade_hq_change` | What the open workspace changes: its files as the tree at the side, the file I am at, and the diff of that file or of every file, in one column or two. Also the stamps on it, the ring, and what I say. |
 | **The terminal** | `komrade_hq_terminal` | The grid of each session that I looked at, from a terminal emulator, for as long as its tab is open, and what is typed into it. |
 | **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
-| **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
+| **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, and what I reply there. Also the Walkie Talkie of a workspace. |
 | **The Hotline and the Briefing** | `komrade_hq_questions` | What agents ask me and what I decided, their order, and the one I am at. Both screens are views of it. |
 | **The board** | `komrade_hq_board` | The board of one factory, its gates, and who works it. Also the tasks of a workspace. |
 | **The Komrades** | `komrade_hq_komrades` | Each Komrade and what it is doing. |
@@ -1839,7 +1800,7 @@ It also holds whether the list is shown, and what is open over the window: the p
 The other panels, focus mode, the undo history and the settings join it as they are built.
 A tab is a name to the shell, so it knows neither what a session is nor what a change is.
 The palette knows no feature: the app hands it what every feature offers.
-What I have to send to a message is in `komrade_hq_replies`, which is no feature either: an answer that I begin in a safehouse is the one that every feature shows.
+What I have to send to a message is in `komrade_hq_replies`, which is no feature either: what I begin there stays while I go elsewhere.
 
 - **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
   It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.

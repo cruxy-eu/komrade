@@ -5,7 +5,7 @@ One that it asks in a dialog it does not go on without.
 All of them are in one list, which the daemon of their machine makes, and I answer from there without a look for the terminal.
 
 *Built today*: the list, the [decision log](#the-decision-log), `komrade ask`, `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
-What agents ask over the Walkie Talkie, with `komrade radio ask`, is still [a question of the Walkie Talkie](walkie-talkie.md), and is not in this list yet.
+[The Walkie Talkie](walkie-talkie.md) only sends messages, and none of them is a question of this list.
 
 **No question is lost.**
 When the daemon does not know whether a question is over, it stays on the list.
@@ -136,7 +136,7 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 - A command that waits for one that is over and that I answered is told the answer, also when its agent was gone before it had it.
 - The command ends when its agent does: it would print the answer to nobody.
 - After a restart the 45 seconds begin anew.
-- A note does not wake an agent whose turn is over, so it has the answer in its next turn.
+- An agent whose turn is over is not [woken](../plan.md#b3-delivery) yet, so it has the answer in its next turn.
 
 ### The dialog of a question
 

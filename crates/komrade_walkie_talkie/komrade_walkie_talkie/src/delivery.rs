@@ -99,8 +99,6 @@ pub enum Delivery {
 pub struct HandedMail {
     pub address: Address,
     pub messages: Vec<HandedMessage>,
-    /// As in a [`CheckedMail`](crate::CheckedMail).
-    pub closed: Vec<MessageId>,
     /// Those that it was given before, as often as one is, and was never seen to go on with. They wait for a check.
     pub given_before: Vec<MessageId>,
     /// Those that this build cannot read.
@@ -139,7 +137,6 @@ impl HandedMail {
         Self {
             address,
             messages: Vec::new(),
-            closed: Vec::new(),
             given_before: Vec::new(),
             unreadable: Vec::new(),
             rest: Rest::Nothing,

@@ -84,9 +84,6 @@ pub struct HandedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<Message>,
-    /// As in a [`Checked`](crate::Checked). Missing when there is none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub closed: Vec<MessageId>,
     /// Those that are not handed over any more, because the agent was never seen to go on after them. They wait for a
     /// check. Missing when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -28,7 +28,6 @@ use crate::ending::{
     self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, Toward, WorkspaceEnd,
 };
 use crate::homes::{Homes, Settling};
-use crate::mail::{self, WaitingMail};
 use crate::offers;
 use crate::sessions::Sessions;
 use crate::signs::RollUps;
@@ -52,8 +51,6 @@ pub enum InboxInput {
     SessionsEnded,
     /// The daemon that answers does not serve the sessions: what they did before is not known any more.
     SessionsNotServed,
-    /// These messages wait for me, and no other.
-    MailWaits(Vec<WaitingMail>),
     /// This many wait for my answer, one by one.
     HotlineWaits(usize),
     /// Something I did, by a key or a click.
@@ -96,8 +93,6 @@ pub enum InboxInput {
     KeysLeft,
     /// List what is within this alone. When the selected tile is not, the selection goes to the first workspace that is.
     ListWithin(Within),
-    /// The switch of factories says itself when something of these projects needs me that the list is not about.
-    SwitchTellsOf(BTreeSet<ProjectName>),
 }
 
 /// Something I did in the inbox.
@@ -177,8 +172,6 @@ pub enum InboxCommand {
     StartWorkUnder { heading: HeadingId },
     /// Go to where I answer what agents ask me.
     OpenHotline,
-    /// Go to my mail.
-    OpenMail,
 }
 
 impl InboxCommand {
@@ -222,8 +215,6 @@ pub enum InboxEvent {
     RefreshAnswered,
     /// I want to answer what agents ask me.
     HotlineAsked,
-    /// I want to read the mail that waits for me.
-    MailAsked,
     /// The selection went to the workspace that [`InboxInput::GoToWorkspace`] named.
     WentToTheWorkspace,
     /// I chose this session of the selected tile.
@@ -346,8 +337,6 @@ pub struct InboxState {
     held: Option<Held>,
     /// The sessions as they were last said. A search reads them also after their stream ended, so what it lists stays.
     sessions: Sessions,
-    /// The messages that wait for me.
-    mail: Vec<WaitingMail>,
     /// How many wait for my answer.
     hotline: usize,
     /// Which state of the sessions that is, while their stream is open.
@@ -368,7 +357,6 @@ pub struct InboxState {
     /// The heading that I selected, while the keys are at one. The selected tile stays the one the window shows.
     heading: Option<HeadingId>,
     within: Within,
-    switch_tells_of: BTreeSet<ProjectName>,
     filter: Filter,
     display: DisplayOptions,
     /// The inbox as it is listed, worked out again when the inbox changes and not for each input.
@@ -408,7 +396,6 @@ impl InboxState {
             inbox: Inbox::default(),
             held: None,
             sessions: Sessions::default(),
-            mail: Vec::new(),
             hotline: 0,
             held_sessions: None,
             agents_hold_until: None,
@@ -420,7 +407,6 @@ impl InboxState {
             homes: Homes::default(),
             heading: None,
             within: Within::default(),
-            switch_tells_of: BTreeSet::new(),
             filter: Filter::default(),
             display,
             apart: Apart::default(),
@@ -467,12 +453,6 @@ impl InboxState {
                 inbox.now = now;
                 inbox.take_sessions(message);
             }),
-            InboxInput::MailWaits(mail) => self.keeping_the_selection(|inbox| {
-                inbox.now = now;
-                inbox.sessions.wait_for(&mail);
-                inbox.mail = mail;
-                inbox.follow_the_roll_ups();
-            }),
             InboxInput::HotlineWaits(waits) => self.hotline = waits,
             InboxInput::SessionsEnded => {
                 if self.held_sessions.take().is_some() {
@@ -497,7 +477,6 @@ impl InboxState {
                 }
             }
             InboxInput::ListWithin(within) => self.list_within(within, &mut events),
-            InboxInput::SwitchTellsOf(projects) => self.switch_tells_of = projects,
             InboxInput::KeysLeft => {
                 if self.rests_at().is_some() {
                     self.chosen = Chosen::ByMe;
@@ -767,22 +746,6 @@ impl InboxState {
             .collect();
         let in_no_row = said.all().filter(|it| !named.contains(&it.id));
         in_no_row.map(|it| it.terminal.clone()).collect()
-    }
-
-    /// The messages that wait for me and that nothing else shows while the list is about `within`, once review said its
-    /// rows.
-    pub(crate) fn mail_on_no_card(&self, within: &Within) -> Vec<&WaitingMail> {
-        match self.held {
-            Some(_) => {
-                let is_told_of = |group: &Group| {
-                    let project = arrange::project_of(&group.id);
-                    arrange::is_within(group, within)
-                        || project.is_some_and(|it| self.switch_tells_of.contains(&it))
-                };
-                mail::told_nowhere_else(&self.mail, &self.apart.inbox, is_told_of)
-            }
-            None => Vec::new(),
-        }
     }
 
     fn put_the_selection_at(&mut self, row: Option<String>) {
@@ -1107,7 +1070,6 @@ impl InboxState {
             InboxCommand::StartWorkUnder { heading } => Self::start_work(Some(heading), events),
             InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(&group, events),
             InboxCommand::OpenHotline => events.push(InboxEvent::HotlineAsked),
-            InboxCommand::OpenMail => events.push(InboxEvent::MailAsked),
             InboxCommand::OpenNotAdoptedHere => {
                 if let Some(group) = view::group_of_the_key(&self.view.groups) {
                     self.open_not_adopted(&group.id.clone(), events);

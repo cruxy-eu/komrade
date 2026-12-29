@@ -353,10 +353,6 @@ enum KeptPullRequestBecame {
 #[serde(remote = "MessageKind", rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptMessageKind {
     Note,
-    Question,
-    TakenBack,
-    WentOn,
-    Answer,
     Escalation,
 }
 

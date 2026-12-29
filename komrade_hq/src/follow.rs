@@ -418,9 +418,7 @@ async fn serve(
                 };
                 tokio::spawn(async move {
                     let outcome = match mail.reply(&reply).await {
-                        Ok(Ok(sent)) => Outcome::Sent {
-                            closes: sent.closes,
-                        },
+                        Ok(Ok(_)) => Outcome::Sent,
                         Ok(Err(error)) => not_replied(&error),
                         Err(unsent) => reply_unsent(&unsent),
                     };
@@ -1317,21 +1315,13 @@ fn not_replied(error: &ReplyError) -> Outcome {
             Outcome::Damaged { reason }
         }
         ReplyError::NoAddress
-        | ReplyError::NotASession
         | ReplyError::UnknownAddress { .. }
         | ReplyError::AmbiguousAddress { .. }
         | ReplyError::AddressesNotKnown { .. }
         | ReplyError::WorkspaceGone { .. }
-        | ReplyError::GoesBack { .. }
         | ReplyError::ToYourself
+        | ReplyError::EscalationToUser
         | ReplyError::NoSuchMessage { .. }
-        | ReplyError::NotYourQuestion { .. }
-        | ReplyError::Answered { .. }
-        | ReplyError::Closed { .. }
-        | ReplyError::IsFinal { .. }
-        | ReplyError::StaysFinal { .. }
-        | ReplyError::NoSuchAnswer { .. }
-        | ReplyError::AskedOfAnother { .. }
         | ReplyError::NoSuchSafehouse { .. }
         | ReplyError::NotValid { .. }
         | ReplyError::RequestUsed { .. }

@@ -10,13 +10,12 @@
 //! | Type | Is |
 //! |---|---|
 //! | [`InboxState`] | The inbox of one window. |
-//! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review or of the sessions, what waits for me in my mail, and what I did. |
+//! | [`InboxInput`], [`InboxCommand`] | What reaches it: a message of review or of the sessions and what I did. |
 //! | [`InboxEvent`], [`SelectedRow`] | What happened in it: the selection came to another row, the keys went into the search field or left it, a line of Display options changed, I went into the selected tile or chose a session or a worktree to adopt, or I asked for the page of those in the palette. |
 //! | [`AdoptionOutcome`] | What came of adopting a worktree. |
 //! | [`WorkspaceEnd`], [`QuestionView`], [`EndOutcome`] | Archiving or removing the open workspace, the question before it, and what came of it. |
 //! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `All`, or `Inbox` for what needs me, and the lines of Display options, which the app keeps. |
 //! | [`Waiting`] | How many things need me in each project, also in one that the list is not about. |
-//! | [`WaitingMail`], [`MailCard`] | A message that waits for me, and the card for those whose session is on no other. |
 //! | [`InboxView`] | What the window shows: the groups with their headings and tiles, and what the main area is about. |
 //! | [`COMMANDS`], [`FIELD_KEYS`] | The commands of the inbox by their names, with their keys and when each can be done, and the keys that leave its search field. |
 //! | [`words`] | What the view says in words. |
@@ -55,7 +54,6 @@ mod commands;
 mod ending;
 pub mod fixtures;
 mod homes;
-mod mail;
 mod offers;
 mod sessions;
 mod signs;
@@ -76,7 +74,6 @@ pub use ending::{
     Answer, AnswerView, Came, EndOutcome, EndingSession, Held, QuestionCommand, QuestionView,
     Toward, WorkspaceEnd,
 };
-pub use mail::{MailCard, WaitingMail};
 pub use signs::Sign;
 pub use state::{
     InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, LEFT_OUT, SelectedRow,

@@ -18,8 +18,7 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WaitingMail,
-    WorkspaceEnd,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
 use komrade_hq_mail::{
     MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
@@ -566,11 +565,6 @@ pub fn route(event: Event) -> Vec<Routed> {
                 Screen::Questions,
             )))]
         }
-        Event::Inbox(InboxEvent::MailAsked) => {
-            vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
-                Screen::WalkieTalkie,
-            )))]
-        }
         Event::Inbox(InboxEvent::WentToTheWorkspace) => {
             vec![Routed::Shell(ShellInput::WentToTheList)]
         }
@@ -677,9 +671,6 @@ pub fn route(event: Event) -> Vec<Routed> {
                 Routed::Mail(MailInput::ListWithin(within)),
             ]
         }
-        Event::Factories(FactoriesEvent::TellsOf(projects)) => {
-            vec![Routed::Inbox(InboxInput::SwitchTellsOf(projects))]
-        }
         Event::Factories(FactoriesEvent::Gone) => {
             vec![Routed::Shell(ShellInput::FactoriesClosed)]
         }
@@ -689,9 +680,6 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::Copied { text }) => {
             let text = text.as_str().to_owned();
             vec![Routed::Task(Effect::Copy { text })]
-        }
-        Event::Mail(MailEvent::WaitsNotKnown) => {
-            vec![Routed::Inbox(InboxInput::MailWaits(Vec::new()))]
         }
         Event::Questions(QuestionsEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
@@ -769,14 +757,6 @@ pub fn route(event: Event) -> Vec<Routed> {
         })],
         Event::Replies(RepliesEvent::Sent { message, came }) => match came {
             Came::AsSent => Vec::new(),
-            Came::AfterAnAnswer => vec![Routed::Shell(ShellInput::Say(Toast {
-                about: ToastSubject::new(format!("answer:{message}")),
-                tone: ToastTone::Warning,
-                title: "Your answer came later".to_owned(),
-                reason: "The question was closed already. Yours was sent as a later answer."
-                    .to_owned(),
-                button: None,
-            }))],
             Came::AfterILetGo => vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("answer:{message}")),
                 tone: ToastTone::Warning,
@@ -805,18 +785,6 @@ pub fn route(event: Event) -> Vec<Routed> {
                 reason,
                 button: None,
             }))]
-        }
-        Event::Mail(MailEvent::WaitsForMe(waits)) => {
-            let questions = waits.iter().map(|it| it.message.clone()).collect();
-            let waits = waits.into_iter().map(|it| WaitingMail {
-                session: it.session,
-                from: it.from,
-                since: it.sent_at,
-            });
-            vec![
-                Routed::Inbox(InboxInput::MailWaits(waits.collect())),
-                Routed::Replies(RepliesInput::Waits(questions)),
-            ]
         }
         Event::Mail(MailEvent::Follow(scopes)) => {
             vec![Routed::Task(Effect::FollowMessages { scopes })]
@@ -2427,7 +2395,7 @@ pub mod fixtures {
         message
     }
 
-    /// My mailbox as the first message of a stream: one question waits for me, of a session of the inbox.
+    /// My mailbox as the first message of a stream: one message is unread, of a session of the inbox.
     pub fn mail_at(now: komrade_hq_shell::Timestamp) -> MailMessage {
         komrade_hq_mail::fixtures::mine_at(now)
     }

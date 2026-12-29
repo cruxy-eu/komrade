@@ -22,7 +22,7 @@ use komrade_sessions_api::{
     WhoAmI, WorkToLose,
 };
 use komrade_walkie_talkie_api::{
-    Ask, Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
+    Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
     ListSafehouses, ListedSafehouses, MyMail, MyMailChange, Reply as ReplyToMessage, Send,
     SendError, Sent, TakeDelivery, WalkieTalkie, WalkieTalkieOperation,
 };
@@ -479,10 +479,6 @@ impl FeatureServer for FakeMail {
                 ask(serde_json::to_string(&send).unwrap());
                 Reply::of::<Send>(mail.sent.clone())
             }
-            WalkieTalkieOperation::Ask(question) => {
-                ask(serde_json::to_string(&question).unwrap());
-                Reply::of::<Ask>(mail.sent.clone())
-            }
             WalkieTalkieOperation::Reply(reply) => {
                 ask(serde_json::to_string(&reply).unwrap());
                 Reply::of::<ReplyToMessage>(mail.sent.clone())
@@ -504,8 +500,6 @@ impl FeatureServer for FakeMail {
                 Reply::of::<DeliveryPrinted>(Ok(()))
             }
             other @ (WalkieTalkieOperation::Read(_)
-            | WalkieTalkieOperation::TakeBack(_)
-            | WalkieTalkieOperation::WentOn(_)
             | WalkieTalkieOperation::WaitForMail(_)
             | WalkieTalkieOperation::Messages(_)
             | WalkieTalkieOperation::Mark(_)) => {

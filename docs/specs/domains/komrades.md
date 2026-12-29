@@ -56,7 +56,7 @@ A Komrade has several.
 
 | Kind | Fires when | Example |
 |---|---|---|
-| Mail | A question, an answer, a `done` or an `escalation` reaches its mailbox. | Always on. |
+| Mail | A message reaches its mailbox: a note, a `done` or an `escalation`. | Always on. |
 | Schedule | A time comes round. | Every weekday at 09:00, Europe/Brussels. |
 | Journal | An entry of the [journal](journal.md) matches its filter. | A task became ready in `komrade`. A pull request opened in `platform`. |
 

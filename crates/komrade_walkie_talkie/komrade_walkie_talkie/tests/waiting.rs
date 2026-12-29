@@ -1,34 +1,19 @@
-//! Looking for mail, as whoever waits for it does, and checking for an answer alone.
+//! Looking for mail, as whoever waits for it does, and checking for the replies to one message alone.
 
 mod common;
 
-use common::{
-    API, MAIN, Mail, agent, checking, message_id, note, numbers, replying, taking_back, went_on,
-};
+use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Arrived, AskQuestion, Asked, CheckError, CheckMail, Question, Sought,
-    Then,
+    Actor, AddressesError, Arrived, CheckError, CheckMail, Reference, SendMessage, Sought, Then,
 };
 
-fn asking(request: &str, to: &str) -> AskQuestion {
-    AskQuestion {
-        request: common::request_id(request),
-        asked: Asked::Somebody {
-            to: to.to_owned(),
-            within: None,
-        },
-        question: Question::new("Which base?").unwrap(),
-        asks: Box::default(),
-    }
+fn replies_to(message: u64) -> Sought {
+    Sought::RepliesTo(message_id(message))
 }
 
-fn answers_to(question: u64) -> Sought {
-    Sought::AnswersTo(message_id(question))
-}
-
-fn for_answers(request: &str, question: u64) -> CheckMail {
+fn for_replies(request: &str, message: u64) -> CheckMail {
     CheckMail {
-        sought: answers_to(question),
+        sought: replies_to(message),
         ..checking(request)
     }
 }
@@ -58,27 +43,27 @@ async fn looking_for_mail_takes_none_of_it() {
 }
 
 #[tokio::test]
-async fn whoever_waits_for_an_answer_gets_it_alone_and_the_other_mail_stays_unread() {
+async fn whoever_waits_for_a_reply_gets_it_alone_and_the_other_mail_stays_unread() {
     let mut mail = Mail::new();
-    mail.ask_question(agent(API), asking("1", "tom"))
+    mail.send(agent(API), note("1", "tom", "Which base?"))
         .await
         .unwrap();
     mail.send(agent(MAIN), note("1", API, "Something else"))
         .await
         .unwrap();
-    let asked = mail.look_for(agent(API), answers_to(1)).await;
-    let early = mail.check(agent(API), for_answers("a", 1)).await.unwrap();
+    let asked = mail.look_for(agent(API), replies_to(1)).await;
+    let early = mail.check(agent(API), for_replies("a", 1)).await.unwrap();
     mail.reply(Actor::Me, replying("1", 1, "main"))
         .await
         .unwrap();
 
-    let answered = mail.look_for(agent(API), answers_to(1)).await;
+    let answered = mail.look_for(agent(API), replies_to(1)).await;
     let peek = CheckMail {
         then: Then::LeaveUnread,
-        ..for_answers("b", 1)
+        ..for_replies("b", 1)
     };
     let peeked = mail.check(agent(API), peek).await.unwrap();
-    let checked = mail.check(agent(API), for_answers("a", 1)).await.unwrap();
+    let checked = mail.check(agent(API), for_replies("a", 1)).await.unwrap();
     let rest = mail.check(agent(API), checking("c")).await.unwrap();
 
     assert_eq!(asked, Ok(Arrived::NotYet));
@@ -89,11 +74,11 @@ async fn whoever_waits_for_an_answer_gets_it_alone_and_the_other_mail_stays_unre
     assert_eq!(numbers(&rest), [2]);
 }
 
-/// Another command of the same session may have taken the answer while this one waited.
+/// Another command of the same session may have taken the reply while this one waited.
 #[tokio::test]
-async fn an_answer_that_was_read_meanwhile_is_still_there_for_whoever_waits_for_it() {
+async fn a_reply_that_was_read_meanwhile_is_still_there_for_whoever_waits_for_it() {
     let mut mail = Mail::new();
-    mail.ask_question(agent(API), asking("1", "tom"))
+    mail.send(agent(API), note("1", "tom", "Which base?"))
         .await
         .unwrap();
     mail.reply(Actor::Me, replying("1", 1, "main"))
@@ -102,8 +87,8 @@ async fn an_answer_that_was_read_meanwhile_is_still_there_for_whoever_waits_for_
     mail.check(agent(API), checking("a")).await.unwrap();
     let events = mail.events.len();
 
-    let looked = mail.look_for(agent(API), answers_to(1)).await;
-    let checked = mail.check(agent(API), for_answers("b", 1)).await.unwrap();
+    let looked = mail.look_for(agent(API), replies_to(1)).await;
+    let checked = mail.check(agent(API), for_replies("b", 1)).await.unwrap();
 
     assert_eq!(looked, Ok(Arrived::Yes));
     assert_eq!((numbers(&checked), checked.left), (vec![2], 0));
@@ -111,35 +96,86 @@ async fn an_answer_that_was_read_meanwhile_is_still_there_for_whoever_waits_for_
 }
 
 #[tokio::test]
-async fn nobody_waits_for_the_answer_to_a_question_that_they_did_not_ask() {
+async fn nobody_waits_for_replies_to_a_message_that_they_did_not_send() {
     let mut mail = Mail::new();
-    mail.ask_question(agent(API), asking("1", MAIN))
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
         .await
         .unwrap();
-    mail.send(agent(API), note("2", MAIN, "No question"))
-        .await
-        .unwrap();
-    let refused = |question| CheckError::NoSuchQuestion {
-        question: message_id(question),
+    let refused = |message| CheckError::NotSentByYou {
+        message: message_id(message),
     };
 
-    for (who, question) in [(MAIN, 1), (API, 2), (API, 7)] {
-        let looked = mail.look_for(agent(who), answers_to(question)).await;
-        let checked = mail.check(agent(who), for_answers("a", question)).await;
-        assert_eq!(looked, Err(refused(question)), "{who} {question}");
-        assert_eq!(checked, Err(refused(question)), "{who} {question}");
+    for (who, message) in [(MAIN, 1), (API, 7)] {
+        let looked = mail.look_for(agent(who), replies_to(message)).await;
+        let checked = mail.check(agent(who), for_replies("a", message)).await;
+        assert_eq!(looked, Err(refused(message)), "{who} {message}");
+        assert_eq!(checked, Err(refused(message)), "{who} {message}");
+    }
+}
+
+/// Neither is what they wait for: what they add themselves, and what somebody replies to that.
+#[tokio::test]
+async fn only_what_somebody_else_replies_to_that_message_ends_the_wait_for_a_reply() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
+    mail.reply(agent(API), replying("2", 1, "Or release?"))
+        .await
+        .unwrap();
+    let before = mail.look_for(agent(API), replies_to(1)).await;
+    mail.reply(agent(MAIN), replying("3", 2, "Release."))
+        .await
+        .unwrap();
+    let to_the_second = mail.look_for(agent(API), replies_to(1)).await;
+    mail.reply(agent(MAIN), replying("4", 1, "On main."))
+        .await
+        .unwrap();
+    let after = mail.look_for(agent(API), replies_to(1)).await;
+
+    assert_eq!(before, Ok(Arrived::NotYet));
+    assert_eq!(to_the_second, Ok(Arrived::NotYet));
+    assert_eq!(after, Ok(Arrived::Yes));
+}
+
+/// It comes right after the message whose sender waits, in the same safehouse, whomever it is to.
+#[tokio::test]
+async fn a_message_of_its_own_in_the_safehouse_ends_no_wait_for_a_reply() {
+    // Whoever waits sees one to themselves alone.
+    for (to, seen) in [(REVIEWER, 1), (API, 2)] {
+        let mut mail = Mail::new();
+        let first = mail.send(agent(API), note("1", MAIN, "Which base?")).await;
+        let safehouse = first.unwrap().safehouse;
+        let aside = SendMessage {
+            within: Some(safehouse.clone()),
+            ..note("2", to, "Whose is the port in the config?")
+        };
+        mail.send(agent(MAIN), aside).await.unwrap();
+
+        let before = mail.look_for(agent(API), replies_to(1)).await;
+        let shown = mail.read(agent(API), Reference::Safehouse(safehouse)).await;
+        mail.reply(agent(MAIN), replying("3", 1, "On main."))
+            .await
+            .unwrap();
+        let after = mail.look_for(agent(API), replies_to(1)).await;
+        let checked = mail.check(agent(API), for_replies("a", 1)).await.unwrap();
+
+        assert_eq!(before, Ok(Arrived::NotYet), "{to}");
+        assert_eq!(shown.unwrap().messages.len(), seen, "{to}");
+        assert_eq!(after, Ok(Arrived::Yes), "{to}");
+        assert_eq!(numbers(&checked), [3], "{to}");
     }
 }
 
 #[tokio::test]
 async fn mail_that_cannot_be_looked_at_is_never_said_to_be_missing() {
     let mut mail = Mail::new();
-    mail.ask_question(agent(API), asking("1", "tom"))
+    mail.send(agent(API), note("1", "tom", "Which base?"))
         .await
         .unwrap();
     mail.unreadable = |_| true;
 
-    for sought in [Sought::Unread, answers_to(1)] {
+    for sought in [Sought::Unread, replies_to(1)] {
         let looked = mail.look_for(agent(API), sought).await;
         assert!(
             matches!(looked, Err(CheckError::NotReadNow { .. })),
@@ -154,31 +190,4 @@ async fn mail_that_cannot_be_looked_at_is_never_said_to_be_missing() {
         matches!(mine, Err(CheckError::AddressesNotKnown { .. })),
         "{mine:?}"
     );
-}
-
-#[tokio::test]
-async fn whoever_waits_for_an_answer_hears_that_none_comes_once_the_question_was_closed() {
-    for settles in [taking_back("2", 1, None), went_on("2", 1, "release")] {
-        let mut mail = Mail::new();
-        let asked = mail.ask_question(agent(API), asking("1", "tom")).await;
-        asked.unwrap();
-        let before = mail.look_for(agent(API), answers_to(1)).await;
-        mail.settle(agent(API), settles).await.unwrap();
-
-        let after = mail.look_for(agent(API), answers_to(1)).await;
-        let checked = mail.check(agent(API), for_answers("4", 1)).await;
-        mail.reply(Actor::Me, replying("3", 1, "Main."))
-            .await
-            .unwrap();
-        let answered = mail.look_for(agent(API), answers_to(1)).await;
-
-        assert_eq!(before, Ok(Arrived::NotYet));
-        let closed = CheckError::NoAnswerComes {
-            question: message_id(1),
-            by: message_id(2),
-        };
-        assert_eq!(after, Err(closed.clone()));
-        assert_eq!(checked, Err(closed), "nor does a check say that it waits");
-        assert_eq!(answered, Ok(Arrived::Yes), "one that comes counts");
-    }
 }

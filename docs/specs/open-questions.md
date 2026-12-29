@@ -186,7 +186,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
 | Resolved stamps stay in the list under a folded line, with who did it. Opening one again makes a new stamp that names it. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
-| "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply, which closes the question. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
+| "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
 | An agent resolves with `komrade stamp resolve`, by the number of the stamp in its review log, and only what was sent. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
 
 #### A key for the ring
@@ -266,7 +266,7 @@ This is about the others.
 
 **Recommendation: from the palette, and with a key of its own once one is used daily.**
 The list stays what it is, and what waits for me from any of them is in `Inbox`.
-The Walkie Talkie, the first place, is built that way, and the card of the mail that waits opens it too.
+The Walkie Talkie, the first place, is built that way.
 
 #### One question over everything
 
@@ -307,7 +307,7 @@ A rule that komrade keeps would be a second place for the same.
 
 #### An agent that goes on by itself
 
-An agent may [name a time](domains/walkie-talkie.md#what-a-question-can-say) and say what it does then when I did not answer.
+An agent may [name a time](domains/questions.md#a-question) and say what it does then when I did not answer.
 
 **Recommendation: yes, for what can be turned round.**
 Never for a permission, a gate or something final: that an agent went on with a question that it called final is refused.
@@ -464,7 +464,7 @@ These were decided over [the page of the two screens](hotline-and-briefing.html)
 |---|---|---|
 | What waits for my answer has two screens: a list, and the Briefing shows one question at a time. | Tom named both. | [The Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing) |
 | `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | Tom approved it with the page. | [Reaching them](domains/hq.md#reaching-them) |
-| A question to me that is hard to answer goes back to its asker once, before I see it. | Tom approved it with the page. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
+| A question to me that is hard to answer goes back to its asker, before I see it. | Tom approved it with the page. | [`komrade ask`](cli.md#what-agents-ask-me) |
 
 These are about stamps, and what Tom did not decide of them is [assumed](#what-is-assumed-of-the-stamps).
 

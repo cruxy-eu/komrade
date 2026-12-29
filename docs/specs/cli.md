@@ -188,25 +188,23 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--option '<answer>: <what it leads to>']... [--in <safehouse>]` | Sends a message. A question of an agent goes with `ask`. `--body-file -` reads the standard input. |
-| `komrade radio ask (--to <address> \| --instead-of <question>) '<question>' [--body <text> \| --body-file <f>] [--in <safehouse>] [--option '<answer>: <what it leads to>']... [--recommend '<answer>: <why>' \| --no-recommendation <why>] [--can-undo \| --final] [--holds-up <what>] [--as-it-is <why>] [--wait [--timeout <t>]]` | Asks with all that [a question can say](domains/walkie-talkie.md#what-a-question-can-say), and with `--wait` blocks until the answer is there, prints it and marks it read. With `--instead-of` it takes the place of an open question of mine, which is closed. |
-| `komrade radio take-back <question> [--because <why>]` | Says that a question that I asked needs no answer any more, which [closes it](domains/walkie-talkie.md#a-question-that-its-asker-closes). |
-| `komrade radio went-on <question> --with <what> [--took <number>]` | Says that I went on without the answer to a question that I asked, and with what, which closes it. `--took` is the number of the answer that it is, when the question gives it. It is refused for a question that said `--final`. |
-| `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Replies to a message, in its safehouse. The first answer to a question or to an escalation closes it. `--body-file -` reads the standard input. |
+| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|escalation] [--in <safehouse>] [--wait [--timeout <t>]]` | Sends a message. With `--wait` it blocks until a message replies to this one, prints that and marks it read. `--body-file -` reads the standard input. |
+| `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Replies to a message, in its safehouse. `--body-file -` reads the standard input. |
 | `komrade radio check [--wait [--timeout <t>]] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
-| `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses, and marks nothing. `--address` is for me alone. |
+| `komrade radio list [--address <a>] [--unread]` | Lists safehouses, and marks nothing. `--address` is for me alone. |
 | `komrade radio show <safehouse>` | One safehouse, whole, also by a message in it. It marks nothing. |
 | `komrade radio listen [<address>\|<safehouse>] [--last <n>]` | Prints each message as it is sent, until Ctrl-C: of everybody on this daemon, or of one session, one workspace or one safehouse. `--last` prints that many of the last ones first, 1,000 at most. It marks nothing, and is for me alone. |
 
 *Built*.
 
+- **`--type escalation` is refused when it is to me**, and the text names `komrade ask`.
 - **`--wait` waits as long as it takes, or as long as `--timeout` says**, such as `90s` or `5m`.
   It goes on while the daemon starts again, and says once that it gives no answer.
   So it does while the mail cannot be read now, and it says once on standard error what is not known.
 - **A command that is stopped while it waits took no mail.**
 - **The exit code is 3 when the time was over first**, 1 when something failed, and 0 when the mail is there.
-  A question stays open then, and its answer comes with the next `check`.
-- **`ask --wait -o json` prints one document**: `sent`, as `ask` answers it, and `checked`, as `check` does, with no message when the time was over.
+  A reply that comes later is there with the next `check`.
+- **`send --wait -o json` prints one document**: `sent`, as `send` answers it, and `checked`, as `check` does, with no message when the time was over.
   What was sent is on standard error before the wait.
 
 - **A command asks as whoever runs it.**
@@ -215,7 +213,6 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **What I read is in the theme, and what an agent reads is plain.**
   I read "Radio silence. No unread mail for tom.", and an agent "No unread mail for claude@kp/0.19/main."
   Of a line that both read, the facts come first and the theme only closes it: "Sent to tom: msg-7f3a9c-820. Over."
-  A reply that closes a question ends with "Over and out."
 - **A message is sent once.**
   When the daemon gives no answer, the command asks it three times under one ID, and then prints that ID for `--request`.
   When no daemon runs, it says that nothing was sent, and keeps nothing to send later.
@@ -264,7 +261,6 @@ All are built.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
-- **It says what is not in it**: what agents ask with `komrade radio ask` is in `komrade radio list --waits-for-me` until they are one list.
 
 ## Orchestration
 

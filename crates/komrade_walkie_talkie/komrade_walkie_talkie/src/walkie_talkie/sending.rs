@@ -1,5 +1,4 @@
-//! What is sent: a message, a question, a reply and what settles a question, and the first answer to a request that comes
-//! again.
+//! What is sent: a message and a reply, and the first answer to a request that comes again.
 
 use std::num::NonZeroU64;
 
@@ -10,20 +9,13 @@ use komrade_kernel::{
 
 use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_of};
 use crate::addresses::{AddressBook, AddressesError, SessionStands};
-use crate::asks::Asks;
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
-use crate::mailbox::{Entry, Read, Wants};
-use crate::message::{
-    BareKind, Comes, Draft, Holder, Kind, Message, NotClosedError, Safehouse, Says, Settled,
-    Writer, wants_answer_of,
-};
-use crate::requests::{
-    Actor, Answer, AskQuestion, Asked, MessageReference, Reaches, ReplyToMessage, SendError,
-    SendMessage, Sent, SettleQuestion, Settles,
-};
+use crate::mailbox::Entry;
+use crate::message::{Draft, Holder, Kind, Message, Safehouse, Writer};
+use crate::requests::{Actor, Answer, Reaches, ReplyToMessage, SendError, SendMessage, Sent};
 use crate::scope::Filed;
-use crate::text::{Body, RequestId, Subject};
+use crate::text::RequestId;
 
 #[derive(Debug)]
 pub(super) struct Unsent {
@@ -36,75 +28,34 @@ pub(super) struct Unsent {
 #[derive(Debug)]
 pub(super) enum Writes {
     Message(SendMessage),
-    GoesOn(GoesOn),
+    Reply(ReplyToMessage),
 }
 
 impl Writes {
     pub(super) fn request(&self) -> &RequestId {
         match self {
             Self::Message(message) => &message.request,
-            Self::GoesOn(goes_on) => goes_on.request(),
-        }
-    }
-}
-
-/// What goes on from one message, which it names, and goes to whoever is at the other end of that.
-#[derive(Debug)]
-pub(super) enum GoesOn {
-    Reply(ReplyToMessage),
-    Settle(SettleQuestion),
-    Instead(AskInstead),
-}
-
-impl GoesOn {
-    pub(super) fn request(&self) -> &RequestId {
-        match self {
             Self::Reply(reply) => &reply.request,
-            Self::Settle(settle) => &settle.request,
-            Self::Instead(instead) => &instead.request,
-        }
-    }
-
-    fn from(&self) -> &MessageReference {
-        match self {
-            Self::Reply(reply) => &reply.message,
-            Self::Settle(settle) => &settle.question,
-            Self::Instead(instead) => &instead.question,
         }
     }
 }
 
-/// A question that takes the place of another one.
 #[derive(Debug)]
-pub(super) struct AskInstead {
-    request: RequestId,
-    question: MessageReference,
-    to: Option<String>,
-    subject: Subject,
-    body: Body,
-    asks: Box<Asks>,
-}
-
-#[derive(Debug)]
-pub(super) struct GoingOn {
-    pub(super) writes: GoesOn,
+pub(super) struct Replying {
+    pub(super) reply: ReplyToMessage,
     pub(super) from: Address,
     pub(super) by: Writer,
     pub(super) addresses: AddressBook,
 }
 
-/// What is sent, once it is known what it goes on from.
+/// What is sent, once it is known what it replies to.
 #[derive(Debug)]
 pub(super) enum Written {
     Message(SendMessage),
-    GoesOn {
-        writes: GoesOn,
-        on: MessageId,
+    Reply {
+        reply: ReplyToMessage,
+        to: MessageId,
         safehouse: Box<Safehouse>,
-        /// Whose mailbox has what it answers, when it is an answer.
-        asked: Option<Holder>,
-        /// What says there that somebody went on without this answer.
-        went_on: Option<MessageId>,
     },
 }
 
@@ -112,7 +63,7 @@ impl Written {
     pub(super) fn request(&self) -> &RequestId {
         match self {
             Self::Message(message) => &message.request,
-            Self::GoesOn { writes, .. } => writes.request(),
+            Self::Reply { reply, .. } => &reply.request,
         }
     }
 }
@@ -151,23 +102,11 @@ impl WalkieTalkie {
         } = sending;
         let reader = addresses.reader(&by);
         let reads = addresses.read_by(&by);
-        // A question to a workspace is taken back all the same by whoever is its main session since.
-        let settles = matches!(
-            written,
-            Written::GoesOn {
-                writes: GoesOn::Settle(_),
-                ..
-            }
-        );
-        if !settles && reads.holders.contains(&to.holder) {
+        if reads.holders.contains(&to.holder) {
             return Err(SendError::ToYourself {
                 address: to.address,
             });
         }
-        let went_on = match &written {
-            Written::GoesOn { went_on, .. } => went_on.clone(),
-            Written::Message(_) => None,
-        };
         let (writes, goes_on) = match written {
             Written::Message(message) => {
                 let goes_on = match &message.within {
@@ -188,12 +127,11 @@ impl WalkieTalkie {
                 };
                 (Writes::Message(message), goes_on)
             }
-            Written::GoesOn {
-                writes,
-                on,
+            Written::Reply {
+                reply,
+                to,
                 safehouse,
-                ..
-            } => (Writes::GoesOn(writes), Some((*safehouse, on))),
+            } => (Writes::Reply(reply), Some((*safehouse, to))),
         };
         let within = goes_on.as_ref().map(|(safehouse, _)| safehouse);
         let mut mailbox = found.mailbox;
@@ -224,64 +162,33 @@ impl WalkieTalkie {
             (Writes::Message(message), goes_on) => {
                 let draft = draft(message.request, Some(message.to), message.body);
                 match goes_on {
-                    None => Safehouse::open(draft, message.says, message.subject),
+                    None => Safehouse::open(draft, message.kind, message.subject),
                     Some((safehouse, last)) => safehouse
-                        .go_on(&last, draft, message.says, message.subject)
+                        .go_on(&last, draft, message.kind, message.subject)
                         .map_err(|error| SendError::NoSuchSafehouse {
                             safehouse: error.safehouse,
                         })?,
                 }
             }
-            (Writes::GoesOn(writes), Some((safehouse, on))) => match writes {
-                GoesOn::Reply(reply) => safehouse
-                    .answer(&on, draft(reply.request, None, reply.body.into()))
-                    .map_err(|_| SendError::NoSuchMessage {
-                        message: reply.message,
-                    })?,
-                GoesOn::Settle(settle) => {
-                    let (how, said) = settled(settle.settles);
-                    safehouse
-                        .settle(&on, draft(settle.request, None, said), how)
-                        .map_err(not_closed)?
-                }
-                GoesOn::Instead(instead) => {
-                    let draft = draft(instead.request, instead.to, instead.body);
-                    safehouse
-                        .ask_instead(&on, draft, instead.asks, instead.subject)
-                        .map_err(not_closed)?
-                }
-            },
-            (Writes::GoesOn(writes), None) => {
+            (Writes::Reply(reply), Some((safehouse, to))) => safehouse
+                .reply(&to, draft(reply.request, None, reply.body.into()))
+                .map_err(|_| SendError::NoSuchMessage {
+                    message: reply.message,
+                })?,
+            (Writes::Reply(reply), None) => {
                 return Err(SendError::NoSuchMessage {
-                    message: writes.from().clone(),
+                    message: reply.message,
                 });
             }
         };
-        let own_question = message.closes().filter(|_| message.asked_by().is_none());
-        if let Some(question) = own_question {
-            // Whoever was asked has the question in the same mailbox that this comes to.
-            mailbox.close(question);
-        }
         if let Writer::Session { id } = &by {
-            // Whoever took a question gets its answer: without it, the question would stay open for ever. So it is with an
-            // escalation, whose sender stands still until then, and with a question that nobody has to answer any more.
-            let closes = matches!(
-                message.kind,
-                Kind::Answer {
-                    comes: Comes::First
-                } | Kind::Settled { .. }
-            );
             let most = self.config.messages_in_a_safehouse;
-            if before >= most && !closes {
+            if before >= most {
                 return Err(SendError::SafehouseFull { most });
             }
             self.check_sends(id, now)?;
-            let most = self.config.entries_in_a_mailbox;
-            if mailbox.entries().len() >= most {
-                mailbox.drop_questions_of(|it| addresses.is_gone(&it.by, &it.from));
-            }
-            let is_full = mailbox.entries().len() >= most;
-            if is_full && message.holder != Holder::Me && !closes {
+            let most = self.config.unread_in_a_mailbox;
+            if mailbox.unread().len() >= most && message.holder != Holder::Me {
                 return Err(SendError::MailboxFull {
                     address: message.to,
                     most,
@@ -294,16 +201,8 @@ impl WalkieTalkie {
             from: message.from.clone(),
             by: message.by.clone(),
             position: book.last.get(),
-            read: Read::Unread,
-            wants: wants(&message.kind),
         });
-        let mut mailboxes = vec![mailbox];
         let sent = sent(&message, &addresses);
-        let dealt_with = sent.closes.as_ref().or(went_on.as_ref());
-        if let (Some(message), Some(mut asked)) = (dealt_with, found.asked) {
-            asked.close(message);
-            mailboxes.push(asked);
-        }
         let stage = Stage::KeepSent {
             request: message.request.clone(),
             sent,
@@ -319,7 +218,7 @@ impl WalkieTalkie {
         };
         let changes = MailChanges {
             sent: Some(NewMessage { book, message }),
-            mailboxes,
+            mailboxes: vec![mailbox],
         };
         Ok(Step::Save(Box::new(stage), Box::new(changes)))
     }
@@ -357,51 +256,6 @@ pub(super) fn refused(error: SendError) -> Step {
     Step::done(Answer::Sent(Err(error)))
 }
 
-/// What sends `question`.
-pub(super) fn as_writes(question: AskQuestion) -> Writes {
-    let AskQuestion {
-        request,
-        asked,
-        question,
-        asks,
-    } = question;
-    let (subject, body) = (question.subject, question.body);
-    match asked {
-        Asked::Somebody { to, within } => Writes::Message(SendMessage {
-            request,
-            to,
-            near: None,
-            says: Says::Question { asks },
-            subject,
-            body,
-            within,
-        }),
-        Asked::InsteadOf { question, to } => Writes::GoesOn(GoesOn::Instead(AskInstead {
-            request,
-            question,
-            to,
-            subject,
-            body,
-            asks,
-        })),
-    }
-}
-
-/// How a question is settled, and what its asker says of that.
-fn settled(settles: Settles) -> (Settled, Body) {
-    match settles {
-        Settles::TakesBack { because } => {
-            let because = because.map(Body::from).unwrap_or_default();
-            (Settled::TakenBack, because)
-        }
-        Settles::WentOn { with, took } => (Settled::WentOn { took }, with.into()),
-    }
-}
-
-fn not_closed(error: NotClosedError) -> SendError {
-    SendError::NotClosed { error }
-}
-
 pub(super) fn begin_send(unsent: Unsent) -> Step {
     let wanted = Wanted::SentBefore {
         by: writer(&unsent.actor),
@@ -421,9 +275,7 @@ pub(super) fn writer(actor: &Actor) -> Writer {
 pub(super) fn sent_before(before: &Message, unsent: &Unsent) -> Result<Sent, SendError> {
     let is_the_same = match &unsent.writes {
         Writes::Message(message) => is_the_same(before, message),
-        Writes::GoesOn(GoesOn::Reply(reply)) => is_the_same_reply(before, reply),
-        Writes::GoesOn(GoesOn::Settle(settle)) => settles_the_same(before, settle),
-        Writes::GoesOn(GoesOn::Instead(instead)) => asks_the_same_instead(before, instead),
+        Writes::Reply(reply) => is_the_same_reply(before, reply),
     };
     if !is_the_same {
         return Err(SendError::RequestUsed {
@@ -452,26 +304,27 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     let by = writer(&actor);
     let message = match writes {
         Writes::Message(message) => message,
-        Writes::GoesOn(writes) => {
+        Writes::Reply(reply) => {
             let wanted = Wanted::Safehouse {
-                named: writes.from().clone().into(),
+                named: reply.message.clone().into(),
                 reader: addresses.reader(&by),
             };
-            let going_on = GoingOn {
-                writes,
+            let replying = Replying {
+                reply,
                 from,
                 by,
                 addresses,
             };
-            return Ok(Step::Load(Box::new(Stage::ToGoOn(going_on)), wanted));
+            return Ok(Step::Load(Box::new(Stage::ToReply(replying)), wanted));
         }
     };
     let near = workspace_of(&from).or_else(|| message.near.clone());
     let (holder, address) = addresses
         .recipient(&message.to, near.as_ref())
         .map_err(|error| SendError::Address { error })?;
-    if let Says::Question { asks } = &message.says {
-        can_be_decided(asks, &by, &holder)?;
+    match message.kind {
+        Kind::Escalation if holder == Holder::Me => return Err(SendError::EscalationToMe),
+        Kind::Escalation | Kind::Note => {}
     }
     Ok(load_to_send(Sending {
         written: Written::Message(message),
@@ -482,77 +335,38 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     }))
 }
 
-/// Refuses a question of an agent to me that does not say what I need to decide on it.
-fn can_be_decided(asks: &Asks, by: &Writer, asked: &Holder) -> Result<(), SendError> {
-    match (by, asked) {
-        (Writer::Session { .. }, Holder::Me) => match asks.lacks() {
-            lacks if lacks.is_empty() => Ok(()),
-            lacks => Err(SendError::GoesBack { lacks }),
-        },
-        _ => Ok(()),
-    }
-}
-
-/// Goes on from a message of `safehouse`: to whoever wrote that, or to whom the sender wrote it themselves.
-pub(super) fn go_on_in(
-    going_on: GoingOn,
+/// Replies to a message of `safehouse`: to whoever wrote that, or to whom the sender wrote it themselves.
+pub(super) fn reply_in(
+    replying: Replying,
     safehouse: Option<Box<Safehouse>>,
 ) -> Result<Step, SendError> {
-    let GoingOn {
-        writes,
+    let Replying {
+        reply,
         from,
         by,
         addresses,
-    } = going_on;
+    } = replying;
     let no_such_message = || match addresses.read_by(&by).not_known {
         Some(reason) => SendError::AddressesNotKnown { reason },
         None => SendError::NoSuchMessage {
-            message: writes.from().clone(),
+            message: reply.message.clone(),
         },
     };
     let safehouse = safehouse.ok_or_else(no_such_message)?;
     let reader = addresses.reader(&by);
     let message = (safehouse.messages())
-        .find(|it| writes.from().names(&it.id) && reader.sees(it))
+        .find(|it| reply.message.names(&it.id) && reader.sees(it))
         .ok_or_else(no_such_message)?;
-    match &writes {
-        GoesOn::Reply(_) | GoesOn::Settle(_) => {}
-        GoesOn::Instead(instead) => {
-            let question = safehouse.open_question_of(&by, &message.id);
-            let question = question.map_err(not_closed)?;
-            if let Some(to) = &instead.to {
-                let (holder, _) = addresses
-                    .recipient(to, workspace_of(&from).as_ref())
-                    .map_err(|error| SendError::Address { error })?;
-                if holder != question.holder {
-                    return Err(SendError::AskedOfAnother {
-                        asked: question.to.clone(),
-                    });
-                }
-            }
-            can_be_decided(&instead.asks, &by, &question.holder)?;
-        }
-    }
     let (holder, last) = if message.by == by {
         (message.holder.clone(), &message.to)
     } else {
         (Holder::from(&message.by), &message.from)
     };
-    let address = match (addresses.last_of(&holder, last), &writes) {
-        (Ok(address), _) => address,
-        // Nobody has to be there for a question to be settled, and somebody may wait for its answer until it is.
-        (Err(_), GoesOn::Settle(_)) => last.clone(),
-        (Err(error), _) => return Err(SendError::Address { error }),
-    };
-    let went_on = safehouse.went_on_without(message, &by);
-    let went_on = went_on.map(|it| it.id.clone());
-    let answers = wants_answer_of(message, &by) || went_on.is_some();
-    let asked = answers.then(|| message.holder.clone());
-    let written = Written::GoesOn {
-        on: message.id.clone(),
-        asked,
-        went_on,
-        writes,
+    let address = addresses.last_of(&holder, last);
+    let address = address.map_err(|error| SendError::Address { error })?;
+    let written = Written::Reply {
+        to: message.id.clone(),
+        reply,
         safehouse,
     };
     Ok(load_to_send(Sending {
@@ -565,13 +379,12 @@ pub(super) fn go_on_in(
 }
 
 fn load_to_send(sending: Sending) -> Step {
-    let (asked, within) = match &sending.written {
-        Written::Message(message) => (None, message.within.clone()),
-        Written::GoesOn { asked, .. } => (asked.clone(), None),
+    let within = match &sending.written {
+        Written::Message(message) => message.within.clone(),
+        Written::Reply { .. } => None,
     };
     let wanted = Wanted::ToSend {
         to: sending.to.holder.clone(),
-        asked,
         within,
         reader: sending.addresses.reader(&sending.by),
     };
@@ -585,7 +398,7 @@ fn is_the_same(before: &Message, message: &SendMessage) -> bool {
     let opened = SafehouseId::opened_by(&before.id);
     before.subject.as_ref() == Some(&message.subject)
         && before.body == message.body
-        && before.kind == Kind::from(message.says.clone())
+        && before.kind == message.kind
         && before.safehouse == *message.within.as_ref().unwrap_or(&opened)
         && is_to_the_same(before, &message.to)
 }
@@ -597,40 +410,8 @@ fn is_to_the_same(before: &Message, typed: &str) -> bool {
 }
 
 fn is_the_same_reply(before: &Message, reply: &ReplyToMessage) -> bool {
-    // Nothing else but what settles a question is without a subject.
-    before.subject.is_none()
-        && !matches!(before.kind, Kind::Settled { .. })
-        && goes_on_from(before, &reply.message)
+    (before.replied_to()).is_some_and(|it| reply.message.names(&it.message))
         && before.body == *reply.body.as_body()
-}
-
-fn settles_the_same(before: &Message, settle: &SettleQuestion) -> bool {
-    let (how, said) = settled(settle.settles.clone());
-    before.kind == Kind::Settled { how }
-        && goes_on_from(before, &settle.question)
-        && before.body == said
-}
-
-fn asks_the_same_instead(before: &Message, instead: &AskInstead) -> bool {
-    let Kind::Question {
-        asks,
-        instead_of: Some(question),
-    } = &before.kind
-    else {
-        return false;
-    };
-    instead.question.names(question)
-        && *asks == instead.asks
-        && before.subject.as_ref() == Some(&instead.subject)
-        && before.body == instead.body
-        && match &instead.to {
-            None => before.typed_to.is_none(),
-            Some(to) => is_to_the_same(before, to),
-        }
-}
-
-fn goes_on_from(before: &Message, named: &MessageReference) -> bool {
-    (before.in_reply_to.as_ref()).is_some_and(|it| named.names(it))
 }
 
 /// What is answered about `message`, by the `addresses` of now.
@@ -659,7 +440,6 @@ fn sent(message: &Message, addresses: &AddressBook) -> Sent {
 /// What is answered about `message` when nobody knows whether its recipient is still there.
 fn sent_to_whoever_was_there(message: &Message) -> Sent {
     Sent {
-        closes: message.closes().cloned(),
         id: message.id.clone(),
         safehouse: message.safehouse.clone(),
         to: message.to.clone(),
@@ -677,24 +457,13 @@ fn sent_to_whoever_was_there(message: &Message) -> Sent {
     }
 }
 
-fn wants(kind: &Kind) -> Wants {
-    match kind {
-        Kind::Settled {
-            how: Settled::WentOn { .. },
-        } => Wants::ToBeKnown,
-        Kind::Note | Kind::Answer { .. } | Kind::Settled { .. } => Wants::Nothing,
-        Kind::Question { .. } => Wants::AnAnswer,
-        Kind::Escalation => Wants::Action,
-    }
-}
-
 fn moved(message: &Message) -> Moved {
     Moved {
         message: message.id.clone(),
         safehouse: message.safehouse.clone(),
         from: message.from.clone(),
         to: message.to.clone(),
-        kind: BareKind::from(&message.kind),
+        kind: message.kind,
         at: message.sent_at,
     }
 }

@@ -8,7 +8,6 @@ use komrade_kernel::{
     WorkspaceAddress, WorkspaceName,
 };
 
-use crate::mailbox::{Entry, Mailbox, Wants};
 use crate::message::{Holder, Reader, Writer};
 use crate::requests::{Actor, Reaches};
 
@@ -494,57 +493,6 @@ impl AddressBook {
     pub fn my_address(&self) -> Address {
         Address::Name {
             name: self.me.clone(),
-        }
-    }
-
-    /// Whether somebody waits for the recipient of `entry` to do something. A session that ended waits for no answer, and
-    /// what it wanted done is still to do.
-    pub(crate) fn waits(&self, entry: &Entry) -> bool {
-        match entry.wants {
-            Wants::AnAnswer => !self.is_gone(&entry.by, &entry.from),
-            Wants::Action | Wants::ToBeKnown | Wants::Nothing => entry.waits(),
-        }
-    }
-
-    /// Has the main session of a workspace be handed the questions that another one read and left open: it reads the mail
-    /// there no more, so it cannot answer them. One whose record is not read, or that has no address now, may be the main
-    /// one again. Nothing comes again of a workspace that ended, which nobody reads.
-    pub(crate) fn hand_on(&self, mailbox: &mut Mailbox) {
-        let holder = mailbox.holder();
-        let Holder::Workspace { address, .. } = holder else {
-            return;
-        };
-        if self.address_of(holder).is_none() {
-            return;
-        }
-        let main = self.mains.get(address);
-        mailbox.hand_on(|question, reader| {
-            let Writer::Session { id } = reader else {
-                return false;
-            };
-            let may_be_back = self.without_address.contains(id) || self.not_read.contains(id);
-            main != Some(id) && !may_be_back && self.waits(question)
-        });
-    }
-
-    /// Whether whoever wrote something, as `from` then, never reads an answer: their session ended, or the workspace that
-    /// it is in did.
-    pub(crate) fn is_gone(&self, by: &Writer, from: &Address) -> bool {
-        let (Writer::Session { id }, Address::Session { workspace, .. }) = (by, from) else {
-            return false;
-        };
-        if self.session(id).is_some() || self.without_address.contains(id) {
-            return false;
-        }
-        let may_be_there = self.not_read.contains(id);
-        match self.project(&workspace.project).map(|it| &it.workspaces) {
-            // A session of it is nowhere in this book while it goes on.
-            Some(KnownWorkspaces::NotRead { .. }) => false,
-            Some(KnownWorkspaces::Read(_)) => {
-                let workspace = self.by_name_of_project(workspace.clone());
-                !may_be_there || self.living_at(&workspace).is_none()
-            }
-            None => !may_be_there,
         }
     }
 

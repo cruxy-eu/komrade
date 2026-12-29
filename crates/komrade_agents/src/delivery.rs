@@ -185,7 +185,7 @@ fn messages(count: usize) -> String {
 mod tests {
     use super::*;
     use crate::claude::{AROUND_THE_MAIL, is_seen_whole};
-    use crate::{AsksToRead, MailWriter, message_text};
+    use crate::{MailWriter, message_text};
 
     fn is_short(text: &str) -> bool {
         text.len() <= 2_000
@@ -208,16 +208,12 @@ mod tests {
             safehouse: "sh-7f3a9c-813".to_owned(),
             kind: "note".to_owned(),
             in_reply_to: None,
-            instead_of: None,
-            asked_by: None,
             from: "claude@kp/0.19/api".to_owned(),
             by: MailWriter::Agent,
             to: "claude@kp/0.19/main".to_owned(),
             sent_at: "2026-12-28 14:02".to_owned(),
             subject: Some("The port is 8443 now"),
             body,
-            asks: AsksToRead::default(),
-            is_closed: false,
             cut_of: None,
         }
     }

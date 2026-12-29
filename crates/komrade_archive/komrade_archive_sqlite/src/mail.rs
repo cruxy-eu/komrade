@@ -791,7 +791,7 @@ mod tests {
             kind: Kind::Note,
             subject: Some(Subject::new("The port").unwrap()),
             body: Body::default(),
-            in_reply_to: None,
+            follows: None,
             request: RequestId::new(&format!("r-{number:08}")).unwrap(),
             sent_at: chrono::DateTime::UNIX_EPOCH,
             id,

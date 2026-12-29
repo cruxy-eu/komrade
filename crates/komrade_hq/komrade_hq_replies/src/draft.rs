@@ -17,14 +17,6 @@ impl RequestNumber {
     }
 }
 
-/// One of the answers that a question offers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChosenOption {
-    /// Its number in the question, from 1.
-    pub number: usize,
-    pub says: MailText,
-}
-
 /// How a draft stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Standing {
@@ -44,9 +36,6 @@ pub enum Standing {
 /// What I have for one message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Draft {
-    pub option: Option<ChosenOption>,
-    /// The option that I had chosen when its question did not wait any more, while there are words that went with it.
-    pub went: Option<ChosenOption>,
     /// What I wrote, which may be nothing.
     pub words: MailText,
     pub standing: Standing,
@@ -58,8 +47,6 @@ pub struct Draft {
 pub(crate) struct Sending {
     pub(crate) request: RequestNumber,
     pub(crate) body: MailText,
-    /// Whether it went to a question that waited for me.
-    pub(crate) waited: bool,
     /// When it goes out again. Missing while an answer may come.
     pub(crate) again_at: Option<Timestamp>,
 }
@@ -67,8 +54,6 @@ pub(crate) struct Sending {
 impl Default for Draft {
     fn default() -> Self {
         Self {
-            option: None,
-            went: None,
             words: MailText::new(""),
             standing: Standing::Writing,
             sending: None,
@@ -79,7 +64,7 @@ impl Default for Draft {
 impl Draft {
     /// Whether there is nothing to send.
     pub fn is_empty(&self) -> bool {
-        self.option.is_none() && self.words.as_str().trim().is_empty()
+        self.words.as_str().trim().is_empty()
     }
 
     /// Whether nothing in it changes now, because it is on its way, or was sent or may be.
@@ -98,14 +83,9 @@ impl Draft {
         }
     }
 
-    /// The one body that a reply has: the option, and what I wrote under it.
+    /// What is sent of it.
     pub fn body(&self) -> MailText {
-        let words = self.words.as_str().trim();
-        let option = self.option.as_ref().map(|it| it.says.as_str());
-        let parts = option
-            .into_iter()
-            .chain((!words.is_empty()).then_some(words));
-        MailText::new(parts.collect::<Vec<_>>().join("\n\n"))
+        MailText::new(self.words.as_str().trim())
     }
 }
 

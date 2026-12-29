@@ -11,8 +11,8 @@ use super::{
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::Given;
-use crate::mailbox::{Mailbox, Wants};
-use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer, closed_by};
+use crate::mailbox::Mailbox;
+use crate::message::{Holder, Message, Reader, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
     Then, WaitsForMain,
@@ -22,9 +22,6 @@ use crate::text::RequestId;
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;
 
-/// What it writes of a question whose answer nobody waits for any more.
-const THAT_IT_IS_CLOSED: usize = 60;
-
 #[derive(Debug)]
 pub(super) struct Checking {
     pub(super) check: CheckMail,
@@ -32,8 +29,6 @@ pub(super) struct Checking {
     pub(super) by: Writer,
     /// Why it is not known whether they read the mail of their workspace too.
     workspace_not_known: Option<String>,
-    /// Which session reads the mail of their workspace now is found in it, when it is known.
-    addresses: Option<AddressBook>,
     /// The workspace they are in, when no main session is known there. Its mailbox is looked at and handed to nobody.
     without_main: Option<Holder>,
     waits_for_main: Option<WaitsForMain>,
@@ -43,7 +38,6 @@ impl Checking {
     /// The mailboxes that they read, of those that were `loaded`, their own first. What is said of the others is kept
     /// here.
     pub(super) fn take(&mut self, mut loaded: Vec<LoadedMailbox>) -> Result<Mailboxes, CheckError> {
-        hand_on(&mut loaded, self.addresses.as_ref());
         let is_without_main = |it: &mut LoadedMailbox| match it {
             LoadedMailbox::Read(mailbox) => self.without_main.as_ref() == Some(mailbox.holder()),
             LoadedMailbox::Unreadable { .. } => false,
@@ -58,18 +52,6 @@ impl Checking {
             self.workspace_not_known = not_read;
         }
         Ok(mailboxes)
-    }
-}
-
-/// Has the questions in `loaded` be unread again that a main session of before left open, as `addresses` say.
-pub(super) fn hand_on(loaded: &mut [LoadedMailbox], addresses: Option<&AddressBook>) {
-    let Some(addresses) = addresses else {
-        return;
-    };
-    for mailbox in loaded {
-        if let LoadedMailbox::Read(mailbox) = mailbox {
-            addresses.hand_on(mailbox);
-        }
     }
 }
 
@@ -141,26 +123,10 @@ impl Mailboxes {
             .collect()
     }
 
-    /// The questions among `messages` whose answer nobody waits for any more. One that is open waits in the mailbox that it
-    /// went to, whether it was read or not. Of one to a mailbox that is not here nothing is known.
-    pub(super) fn closed(&self, messages: &[HandedMessage]) -> Vec<MessageId> {
-        let all = || std::iter::once(&self.own).chain(&self.of_workspace);
-        let questions = (messages.iter().map(|it| &it.message))
-            .filter(|it| matches!(it.kind, Kind::Question { .. }));
-        let closed = questions.filter(|question| {
-            let mut went_to = all().filter(|it| *it.holder() == question.holder);
-            went_to.next().is_some_and(|mailbox| {
-                let mut entries = mailbox.entries().iter();
-                !entries.any(|it| it.message == question.id && it.wants == Wants::AnAnswer)
-            })
-        });
-        closed.map(|it| it.id.clone()).collect()
-    }
-
     pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {
-        self.own.mark_read(messages, &self.by);
+        self.own.mark_read(messages);
         for mailbox in &mut self.of_workspace {
-            mailbox.mark_read(messages, &self.by);
+            mailbox.mark_read(messages);
         }
         let mut all = vec![self.own];
         all.extend(self.of_workspace);
@@ -169,9 +135,9 @@ impl Mailboxes {
 
     fn hand_over(mut self, request: RequestId, messages: Vec<MessageId>) -> Vec<Mailbox> {
         for mailbox in &mut self.of_workspace {
-            mailbox.mark_read(&messages, &self.by);
+            mailbox.mark_read(&messages);
         }
-        self.own.hand_over(request, messages, &self.by);
+        self.own.hand_over(request, messages);
         let mut all = vec![self.own];
         all.extend(self.of_workspace);
         all
@@ -208,10 +174,10 @@ impl WalkieTalkie {
                 let unread = mailboxes.unread().into_iter().cloned().collect();
                 self.hand_over_these(checking, mailboxes, unread, Again::New)
             }
-            Sought::AnswersTo(question) => {
-                let wanted = safehouse_of(question, &checking.by);
-                let stage = Stage::ToHandOverAnswers {
-                    question: question.clone(),
+            Sought::RepliesTo(message) => {
+                let wanted = safehouse_of(message, &checking.by);
+                let stage = Stage::ToHandOverReplies {
+                    message: message.clone(),
                     checking,
                     mailboxes,
                 };
@@ -220,15 +186,15 @@ impl WalkieTalkie {
         }
     }
 
-    pub(super) fn hand_over_answers(
+    pub(super) fn hand_over_replies(
         &self,
-        question: &MessageId,
+        message: &MessageId,
         checking: Checking,
         mailboxes: Mailboxes,
         safehouse: Option<&Safehouse>,
     ) -> Step {
-        match answers_to(question, &checking.by, safehouse) {
-            Ok(answers) => self.hand_over_these(checking, mailboxes, answers, Again::New),
+        match replies_to(message, &checking.by, safehouse) {
+            Ok(replies) => self.hand_over_these(checking, mailboxes, replies, Again::New),
             Err(refused) => Step::done(Answer::Checked(Err(refused))),
         }
     }
@@ -330,7 +296,6 @@ impl WalkieTalkie {
         unreadable.truncate(named);
         let checked = CheckedMail {
             address: checking.address.clone(),
-            closed: mailboxes.closed(&messages),
             messages,
             unreadable,
             more_unreadable,
@@ -370,8 +335,6 @@ pub(super) struct Looks {
     pub(super) holders: Vec<Holder>,
     /// As in [`Checking`].
     pub(super) workspace_not_known: Option<String>,
-    /// As in [`Checking`].
-    pub(super) addresses: Option<AddressBook>,
     /// As in [`Checking`]. It is none of the `holders`.
     without_main: Option<Holder>,
 }
@@ -401,7 +364,6 @@ pub(super) fn looks(
         by,
         holders,
         workspace_not_known,
-        addresses: addresses.ok(),
         without_main,
     })
 }
@@ -416,7 +378,6 @@ pub(super) fn begin_check(
         by,
         mut holders,
         workspace_not_known,
-        addresses,
         without_main,
     } = match looks(&actor, addresses) {
         Ok(looks) => looks,
@@ -428,7 +389,6 @@ pub(super) fn begin_check(
         address,
         by,
         workspace_not_known,
-        addresses,
         without_main,
         waits_for_main: None,
     };
@@ -441,26 +401,18 @@ pub(super) fn begin_look(
     addresses: Result<AddressBook, AddressesError>,
     sought: Sought,
 ) -> Step {
-    let Looks {
-        by,
-        holders,
-        addresses,
-        ..
-    } = match looks(&actor, addresses) {
+    let Looks { by, holders, .. } = match looks(&actor, addresses) {
         Ok(looks) => looks,
         Err(refused) => return Step::done(Answer::LookedFor(Err(refused))),
     };
     match sought {
         Sought::Unread => {
             let of = MailOf::Holders(holders);
-            Step::Load(
-                Box::new(Stage::ToLook { by, addresses }),
-                Wanted::Mailboxes { of },
-            )
+            Step::Load(Box::new(Stage::ToLook { by }), Wanted::Mailboxes { of })
         }
-        Sought::AnswersTo(question) => {
-            let wanted = safehouse_of(&question, &by);
-            Step::Load(Box::new(Stage::ToLookForAnswers { question, by }), wanted)
+        Sought::RepliesTo(message) => {
+            let wanted = safehouse_of(&message, &by);
+            Step::Load(Box::new(Stage::ToLookForReplies { message, by }), wanted)
         }
     }
 }
@@ -489,65 +441,53 @@ pub(super) fn looked(
     })
 }
 
-pub(super) fn looked_for_answers(
-    question: &MessageId,
+pub(super) fn looked_for_replies(
+    message: &MessageId,
     by: &Writer,
     safehouse: Option<&Safehouse>,
 ) -> Result<Arrived, CheckError> {
-    let answers = answers_to(question, by, safehouse)?;
-    Ok(match answers.is_empty() {
+    let replies = replies_to(message, by, safehouse)?;
+    Ok(match replies.is_empty() {
         true => Arrived::NotYet,
         false => Arrived::Yes,
     })
 }
 
-/// The safehouse of a question that `by` asked.
-fn safehouse_of(question: &MessageId, by: &Writer) -> Wanted {
+/// The safehouse of a message that `by` sent.
+fn safehouse_of(message: &MessageId, by: &Writer) -> Wanted {
     Wanted::Safehouse {
-        named: Reference::Message(question.clone()),
+        named: Reference::Message(message.clone()),
         reader: Reader::These(vec![Holder::from(by)]),
     }
 }
 
-/// The answers that `safehouse` has to a question that `by` asked, the first one first. None means that one may still
-/// come.
-fn answers_to(
-    question: &MessageId,
+/// The replies that `safehouse` has to a message that `by` sent, the first one first. What they add to it themselves is
+/// none.
+fn replies_to(
+    message: &MessageId,
     by: &Writer,
     safehouse: Option<&Safehouse>,
 ) -> Result<Vec<MessageId>, CheckError> {
-    let asked = safehouse.filter(|it| {
-        it.message(question)
-            .is_some_and(|it| it.by == *by && matches!(it.kind, Kind::Question { .. }))
-    });
-    let asked = asked.ok_or_else(|| CheckError::NoSuchQuestion {
-        question: question.clone(),
-    })?;
-    let answers = asked.messages().filter(|it| {
-        matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
-    });
-    let answers: Vec<_> = answers.map(|it| it.id.clone()).collect();
-    match closed_by(asked.messages(), question) {
-        Some(closed) if answers.is_empty() => Err(CheckError::NoAnswerComes {
-            question: question.clone(),
-            by: closed.id.clone(),
-        }),
-        _ => Ok(answers),
-    }
+    let is_theirs = |it: &&Safehouse| it.message(message).is_some_and(|it| it.by == *by);
+    let Some(safehouse) = safehouse.filter(is_theirs) else {
+        return Err(CheckError::NotSentByYou {
+            message: message.clone(),
+        });
+    };
+    let is_reply =
+        |it: &&Message| it.replied_to().is_some_and(|it| it.message == *message) && it.by != *by;
+    let replies = safehouse.messages().filter(is_reply);
+    Ok(replies.map(|it| it.id.clone()).collect())
 }
 
 /// As many characters as a message takes at most in what is printed of a check.
 pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let message = &handed.message;
-    let asks = match &message.kind {
-        Kind::Question { asks, .. } => THAT_IT_IS_CLOSED + asks.printed(),
-        Kind::Note | Kind::Settled { .. } | Kind::Answer { .. } | Kind::Escalation => 0,
-    };
     let id = message.id.to_string().len();
-    let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());
-    let names = message.from.to_string().len() + message.to.to_string().len() + asked_by;
+    let replied_to = (message.replied_to()).map_or(0, |it| it.from.to_string().len());
+    let names = message.from.to_string().len() + message.to.to_string().len() + replied_to;
     let subject = (message.subject.as_ref()).map_or(0, |it| printed_length(it.as_str()));
-    // Its own ID stands there again when it is cut, and it may name the one that it answers, whose ID is as long.
+    // Its own ID stands there again when it is cut, and it may name the one that it replies to, whose ID is as long.
     let around = AROUND_A_MESSAGE + names + 4 * id;
-    around + subject + printed_length(message.body.as_str()) + asks
+    around + subject + printed_length(message.body.as_str())
 }

@@ -57,12 +57,9 @@ A message may come a second time, with the same ID. Act on it once.
 
 A subagent leaves the mail alone: it checks nothing and sends nothing. When you are one, tell the agent that started you what somebody else needs to know.
 
-- **note**: something to know. It wants no reply.
-- **question**: answer it with a reply, unless `nobody waits for an answer any more` stands below it.
-- **answer**: what somebody says to a question or an escalation of yours.
-- **no answer needed**: whoever asked you that question took it back. Do not answer it any more.
-- **went on without an answer**: whoever asked you that question says what they did. Reply only when that is wrong.
-- **escalation**: work of the sender stands still until somebody acts. Reply once it is done, which tells them to go on, or say so to the user when you cannot help.
+- **note**: something to know, or to answer when it asks you something.
+- **reply**: what somebody says to a message. The line names whose it was: a yes of the user to somebody else is none to you.
+- **escalation**: the work of the sender stands still until you act. Reply once it is done, which tells them to go on, or reply that you cannot help.
 
 When the output was lost, the command that it printed first has the same messages again, as `komrade radio check --request r-4k2m9x7a`.
 A long message is cut, and says so. `komrade radio show 815` prints it whole, with every other message of its safehouse.
@@ -76,36 +73,34 @@ komrade radio reply 815 --body 'release/0.19, because the migration is only ther
 The number is the one in the ID of the message, `msg-7f3a9c-815`.
 Answer what is asked, and only that.
 
-## Ask
+## Ask another agent
+
+A question to another agent is a message that asks something:
 
 ```bash
-komrade radio ask --to claude@api 'Which base do you use for the stack?' --option release/0.19 --option main
+komrade radio send --to claude@api --subject 'Which base do you use for the stack, release/0.19 or main?'
 ```
 
 A question to the user has a skill of its own, ask-user: they read it in a list and have not seen your work.
 Never open a question dialog of your own for a question to somebody else: they do not see it.
 
-Then go on with what does not depend on the answer.
+Then go on with what does not depend on the reply.
 When nothing is left, end your turn, and say what you wait for.
-The answer comes to you while you work, and otherwise it is there the next time you check.
+The reply comes to you while you work, and otherwise it is there the next time you check.
 
-When the answer should come soon and you can do nothing without it, wait for it, once:
+When the reply should come soon and you can do nothing without it, wait for it, once:
 
 ```bash
-komrade radio ask --to claude@api 'Is the port in the config yours?' --wait --timeout 90s
+komrade radio send --to claude@api --subject 'Is the port in the config yours?' --wait --timeout 90s
 ```
 
-- Exit code 0: the answer is printed.
-- Exit code 3: the time was over first. The question stays open, so do not ask it again and do not wait again. Go on with other work, or end your turn.
-- Exit code 1: something failed, and the text says what. When it printed `Sent to`, the question is there: do not ask it again, and check later.
+- Exit code 0: the reply is printed.
+- Exit code 3: the time was over first. Do not send it again and do not wait again. Go on with other work, or end your turn.
+- Exit code 1: something failed, and the text says what. When it printed `Sent to`, the message is there: do not send it again, and check later.
 
 `komrade radio check --wait --timeout 90s` waits for any mail, with the same exit codes.
 
-A question that you leave open costs its reader time, so close it when it is settled:
-
-- **It does not matter any more**: `komrade radio take-back 815 --because 'the test showed it'`.
-- **You went on without the answer**: `komrade radio went-on 815 --with 'release/0.19' --took 1`. `--took` is the number of the answer, when it is one that you gave to choose from.
-- **You can say it better**: ask again with `--instead-of 815`, and say all of it again. The old one is closed.
+When you need the answer no more, reply to your own message and say so.
 
 ## Send
 
@@ -115,18 +110,19 @@ komrade radio send --to claude@api --subject 'The port is 8443 now' --body 'It c
 
 The subject of the first message names the safehouse, and everybody sees it in a list.
 Say the topic in a few words, about 60 characters, with the name of the thing: "Offsets: numbering records across partitions", and never "Question", "Update" or "Help needed".
-In `ask` the question is that subject, so it names the thing too.
+A short question is its own subject, and names the thing too.
 Another topic is a new message, and not a reply in the old safehouse.
 
 Send what somebody needs to know for their work, and nothing else: no acknowledgement, no thanks, no "on it", no progress that nobody asked for.
 
-When your work stands still until somebody acts, send that once with `--type escalation`, to whoever can act, and say what they have to do.
+When your work stands still until another agent acts, send that agent one message with `--type escalation`, and say what they have to do.
+An escalation never goes to the user, who would not see it: ask them with `komrade ask '<the question>'`, as the skill ask-user says, also when you are stuck and do not know how to go on.
 
 Put a text in single quotes, or the shell runs what stands between backticks.
-A longer one, or one with a quote in it, goes over the standard input, with `send`, with `reply` and with `ask`:
+A longer one, or one with a quote in it, goes over the standard input, with `send` and with `reply`:
 
 ```bash
-komrade radio ask --to claude@api 'Who reads the port?' --body-file - <<'EOF'
+komrade radio send --to claude@api --subject 'Who reads the port?' --body-file - <<'EOF'
 It's read in `config::load`, and I want to move it.
 Does anything of yours call that?
 EOF
@@ -152,5 +148,3 @@ These two mark nothing as read:
 komrade radio list
 komrade radio show sh-7f3a9c-813
 ```
-
-`komrade radio list --waits-for-me` lists those in which somebody waits for you.

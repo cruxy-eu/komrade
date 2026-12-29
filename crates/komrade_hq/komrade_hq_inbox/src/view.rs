@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
-    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, Within, WorkspaceKind,
+    ChangeRef, OpenWorkspace, RowId, SessionName, ShownWorktree, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
@@ -18,7 +18,6 @@ use crate::arrange::{
     self, Arranged, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing,
     Section, Show, Waiting,
 };
-use crate::mail::MailCard;
 use crate::sessions::Sessions;
 use crate::signs::{self, Sign};
 use crate::state::{InboxState, LEFT_OUT, SelectedRow};
@@ -51,8 +50,6 @@ pub struct InboxView {
     pub display: DisplayOptions,
     /// The row of the workspace that the window shows, when the selected tile is one.
     pub open: Option<RowId>,
-    /// The card over the list, while `Inbox` is listed and a message waits for me whose session is on no other card.
-    pub mail: Option<MailCard>,
     /// The last line of the list, while the time filter leaves an item out.
     pub left_out: Option<LeftOut>,
     /// The search, while there is one.
@@ -294,15 +291,6 @@ pub enum Tone {
 }
 
 impl Stands {
-    /// How a session stands of which a message waits for me since `since`, and whose terminal is `state`.
-    pub(crate) fn waiting(since: Timestamp, state: TerminalState) -> Self {
-        Self {
-            says: Some(words::waits(state)),
-            tone: Tone::Sign(Sign::Waits),
-            since: Some(since),
-        }
-    }
-
     /// How `session` stands by its agent and its terminal.
     pub(crate) fn of(session: &Session) -> Self {
         let says = words::stands(session.agent, session.state);
@@ -384,21 +372,12 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         .iter()
         .filter(|it| arrange::is_within(it, within));
     let nothing_is_here = listed_groups.all(|group| group.rows.is_empty());
-    let on_no_card = inbox.mail_on_no_card(within);
-    // A search lists and counts what it finds, and this is on no card that it could find.
-    let has_a_card = !on_no_card.is_empty() && words.is_empty();
-    let need_me = arranged.need_me + usize::from(has_a_card);
-    let mail = MailCard::of(&on_no_card).filter(|_| has_a_card && inbox.filter() == Filter::Inbox);
-    let mut waiting = arrange::waiting(&apart.inbox, listing);
-    waiting.everywhere += usize::from(!inbox.mail_on_no_card(&Within::Everything).is_empty());
     // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
     let nothing_needs_me = inbox.filter() == Filter::Inbox
         && arranged.need_me == 0
-        && on_no_card.is_empty()
         && items_left_out == 0
         && (arranged.all > 0 || some_are_behind || nothing_is_here);
     let empty = match rows_in_the_inbox {
-        _ if mail.is_some() => None,
         0 if groups.is_empty() => Some(Empty::NoRows),
         _ if nothing_needs_me && (groups.is_empty() || words.is_empty()) => {
             Some(Empty::NothingNeedsMe)
@@ -424,13 +403,12 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         agents: agents(listing),
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
-        need_me,
+        need_me: arranged.need_me,
         hotline: inbox.hotline(),
-        waiting,
+        waiting: arrange::waiting(&apart.inbox, listing),
         all: arranged.all,
         display,
         open: open.map(|tile| RowId::new(&tile.row.id)),
-        mail,
         left_out: (items_left_out > 0).then(|| LeftOut {
             items: items_left_out,
             unread: unread_left_out,

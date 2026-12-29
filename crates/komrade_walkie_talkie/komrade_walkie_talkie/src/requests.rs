@@ -10,12 +10,11 @@ use komrade_kernel::{
 };
 
 use crate::addresses::FindAddressError;
-use crate::asks::{Asks, Lacking, Why};
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
-use crate::message::{Message, NotClosedError, Says};
+use crate::message::{Kind, Message};
 use crate::scope::Scope;
-use crate::text::{Body, Question, ReplyBody, RequestId, Subject};
+use crate::text::{Body, ReplyBody, RequestId, Subject};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.
@@ -32,9 +31,6 @@ pub enum Actor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Send(Box<SendMessage>),
-    /// Sends a question as an agent asks it.
-    Ask(Box<AskQuestion>),
-    Settle(Box<SettleQuestion>),
     Reply(Box<ReplyToMessage>),
     Check(CheckMail),
     /// Whether that mail is there. It changes nothing, so whoever waits for mail and leaves took none.
@@ -54,7 +50,7 @@ pub enum Request {
     Hear(HearMail),
     /// Marks what I was shown of a safehouse as read, in my own mailbox alone. The same one again changes nothing.
     Mark(MarkRead),
-    /// What of my mail is left to do, and what is new in it. It is the same whoever asks.
+    /// What of my mail is unread, and what is new in it. It is the same whoever asks.
     Mine,
 }
 
@@ -81,57 +77,11 @@ pub struct SendMessage {
     pub to: String,
     /// The workspace that my own short forms start from. That of a session is known.
     pub near: Option<WorkspaceAddress>,
-    pub says: Says,
+    pub kind: Kind,
     pub subject: Subject,
     pub body: Body,
     /// The safehouse that the sender is in and goes on in.
     pub within: Option<SafehouseId>,
-}
-
-/// Asks somebody something.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AskQuestion {
-    pub request: RequestId,
-    pub asked: Asked,
-    pub question: Question,
-    pub asks: Box<Asks>,
-}
-
-/// Who is asked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Asked {
-    Somebody {
-        /// As in a [`SendMessage`], and what follows too.
-        to: String,
-        within: Option<SafehouseId>,
-    },
-    /// Whoever has an open question of the same asker, which this one takes the place of.
-    InsteadOf {
-        question: MessageReference,
-        /// Who that is, when the asker says it.
-        to: Option<String>,
-    },
-}
-
-/// Says of an open question of whoever asks that they wait for its answer no more.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SettleQuestion {
-    pub request: RequestId,
-    pub question: MessageReference,
-    pub settles: Settles,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Settles {
-    TakesBack {
-        because: Option<Why>,
-    },
-    /// Refused for a question that said that the decision is final.
-    WentOn {
-        with: Why,
-        /// The number of the answer that it is, when it is one that the question gives.
-        took: Option<usize>,
-    },
 }
 
 /// Replies to a message, which goes to whoever is at the other end of it.
@@ -185,8 +135,6 @@ pub struct Sent {
     /// Whom it is for, in full.
     pub to: Address,
     pub reaches: Reaches,
-    /// The question or the escalation that it closes, as the first answer to it.
-    pub closes: Option<MessageId>,
 }
 
 /// Who reads a message that was sent.
@@ -211,25 +159,19 @@ pub enum Reaches {
 pub enum SendError {
     #[error("this session is in no workspace, so it has no address and sends no mail")]
     NoAddress,
-    /// A question of mine is sent as any other message.
-    #[error("only an agent asks: the user sends a question")]
-    NotASession,
     #[error("{error}")]
     Address { error: FindAddressError },
-    /// A question of an agent to me, which I cannot decide on from what it says. Nothing of it is remembered.
-    #[error("the user cannot decide on this question from what it says")]
-    GoesBack { lacks: Vec<Lacking> },
     #[error("which addresses there are is not known now: {reason}")]
     AddressesNotKnown { reason: String },
     /// Also when the sender did not send or receive it.
     #[error("you have no message `{message}`")]
     NoSuchMessage { message: MessageReference },
-    #[error("{error}")]
-    NotClosed { error: NotClosedError },
-    #[error("the question that it takes the place of was asked of `{asked}`")]
-    AskedOfAnother { asked: Address },
     #[error("`{address}` is your own address")]
     ToYourself { address: Address },
+    #[error(
+        "an escalation goes to another agent, and the user would not see it: ask them with `komrade ask`"
+    )]
+    EscalationToMe,
     /// Also when the sender is not in it.
     #[error("you are in no safehouse `{safehouse}`")]
     NoSuchSafehouse { safehouse: SafehouseId },
@@ -272,8 +214,8 @@ pub enum SendError {
 pub enum Sought {
     /// Everything that is unread.
     Unread,
-    /// The answers to a question that they asked, also when they were read before.
-    AnswersTo(MessageId),
+    /// The replies to a message that they sent, also when they were read before.
+    RepliesTo(MessageId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,8 +246,6 @@ pub struct CheckedMail {
     /// Whose mail it is.
     pub address: Address,
     pub messages: Vec<HandedMessage>,
-    /// The questions among the messages whose answer nobody waits for any more.
-    pub closed: Vec<MessageId>,
     /// The first ones that are there and that this build cannot read. They stay unread.
     pub unreadable: Vec<MessageId>,
     /// How many more of those there were among the mail that this check came to.
@@ -337,11 +277,6 @@ pub struct HandedMessage {
 }
 
 impl HandedMessage {
-    /// `message` with nothing of its body.
-    pub(crate) fn without_body(message: Message) -> Self {
-        Self::beginning(message, 0)
-    }
-
     /// `message` with as much of its body as takes `most` characters where it is read.
     pub(crate) fn beginning(message: Message, most: usize) -> Self {
         let beginning = message.body.beginning(most);
@@ -359,12 +294,9 @@ impl HandedMessage {
 /// Why no mail was handed over. That is never the same as there being none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
-    /// Also when somebody else asked it.
-    #[error("you asked no question `{question}`")]
-    NoSuchQuestion { question: MessageId },
-    /// Whoever asked it closed it before anybody answered, so waiting for an answer never ends.
-    #[error("nobody answers `{question}` any more: whoever asked it closed it with `{by}`")]
-    NoAnswerComes { question: MessageId, by: MessageId },
+    /// Also when somebody else sent it.
+    #[error("you sent no message `{message}`")]
+    NotSentByYou { message: MessageId },
     #[error("this session is in no workspace, so it has no address and gets no mail")]
     NoAddress,
     #[error("which addresses there are is not known now: {reason}")]
@@ -402,13 +334,11 @@ pub enum Whose {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Only {
     Unread,
-    /// Somebody waits for the address to answer or to act.
-    Waiting,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedSafehouses {
-    /// Whose `unread` and `open_question` these are: mine in the safehouses of a scope.
+    /// Whose `unread` these are: mine in the safehouses of a scope.
     pub of: Address,
     pub safehouses: Vec<ListedSafehouse>,
     /// Those among them that are there and that this build cannot read.
@@ -424,8 +354,6 @@ pub struct ListedSafehouses {
 pub struct ListedSafehouse {
     pub safehouse: KeptSafehouse,
     pub unread: usize,
-    /// The oldest question in it that waits for an answer of that address.
-    pub open_question: Option<MessageId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -558,22 +486,10 @@ pub struct MyMail {
     pub me: Address,
     /// How many messages to me I did not read.
     pub unread: usize,
-    /// The messages that want an answer or an action of me, the oldest first. A question of a session that ended is
-    /// not among them: nobody waits for its answer.
-    pub waits: Vec<HandedMessage>,
-    /// The questions to me whose asker went on without my answer, until I read that or answer all the same.
-    pub went_on: Vec<WentOn>,
-    /// Those with something unread or a question to me, and the newest of the others.
+    /// Those with something unread, and the newest of the others.
     pub safehouses: Vec<ListedSafehouse>,
     /// Those with something in them that belongs above, and that this build cannot read.
     pub unreadable: BTreeSet<SafehouseId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WentOn {
-    pub question: HandedMessage,
-    /// What its asker says that they did.
-    pub said: Message,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

@@ -14,7 +14,7 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::{
     Kind, LastMessage, ListedSafehouse, ListedSafehouses, MailText, MyMail, MyMailChange, Newest,
-    NewestChange, Opener, SafehouseId, Scope, Waiting, WorkspaceAddress, Writer,
+    NewestChange, Opener, SafehouseId, Scope, WorkspaceAddress, Writer,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -54,7 +54,6 @@ pub fn safehouse(number: u64, with: &str, unread: usize) -> ListedSafehouse {
         with: vec![with.parse().unwrap(), "tom".parse().unwrap()],
         messages: 1,
         unread,
-        open_question: None,
         last_at: at(number.try_into().unwrap()),
         last: Some(LastMessage::Read {
             kind: Kind::Note,
@@ -65,28 +64,10 @@ pub fn safehouse(number: u64, with: &str, unread: usize) -> ListedSafehouse {
     }
 }
 
-pub fn waiting(number: u64) -> Waiting {
-    Waiting {
-        message: format!("msg-7f3a9c-{number}").parse().unwrap(),
-        safehouse: id(number),
-        kind: Kind::Question,
-        from: API.parse().unwrap(),
-        session: Some("a1b2c3d4".into()),
-        subject: None,
-        body: MailText::default(),
-        asks: None,
-        instead_of: None,
-        sent_at: at(0),
-        cut: None,
-    }
-}
-
-pub fn mine(safehouses: &[ListedSafehouse], waits: &[Waiting]) -> MyMail {
+pub fn mine(safehouses: &[ListedSafehouse]) -> MyMail {
     MyMail {
         me: "tom".parse().unwrap(),
         unread: safehouses.iter().map(|it| it.unread).sum(),
-        waits: waits.to_vec(),
-        went_on: Vec::new(),
         safehouses: safehouses.to_vec(),
         unreadable: Vec::new(),
     }
@@ -288,10 +269,6 @@ impl Mail {
         for event in self.state.handle(input, self.now) {
             let of_the_replies = match &event {
                 MailEvent::Reply(command) => Some(RepliesInput::Command(command.clone())),
-                MailEvent::WaitsForMe(waits) => {
-                    let waits = waits.iter().map(|it| it.message.clone());
-                    Some(RepliesInput::Waits(waits.collect()))
-                }
                 _ => None,
             };
             match &event {

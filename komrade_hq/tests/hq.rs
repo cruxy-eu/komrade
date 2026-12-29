@@ -13,8 +13,7 @@ use komrade_hq_change::{
     Subject, TreeRow,
 };
 use komrade_hq_inbox::{
-    AdditionOutcome, DisplayOptions, Filter, InboxCommand, InboxEvent, InboxInput, SelectedRow,
-    Sign,
+    AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_questions::{
@@ -379,52 +378,6 @@ fn option_f_hides_and_shows_the_files_and_command_1_goes_to_the_first_tab() {
     );
     let first_tab = ShellCommand::Tabs(TabCommand::GoToPlace(1));
     assert_eq!(hq.command_for("cmd-1"), Some(Command::Shell(first_tab)));
-}
-
-/// The session of the fixtures whose question waits for me.
-fn asking() -> SessionId {
-    SessionId::from("e5f6a7b8")
-}
-
-#[test]
-fn a_question_to_me_is_on_the_card_of_its_session_until_a_daemon_serves_no_mail() {
-    let mut hq = Hq::new();
-    hq.handle(Input::WindowOpened, morning());
-    hq.handle(Input::Review(fixtures::snapshot_at(morning())), morning());
-    hq.handle(Input::Sessions(fixtures::sessions_at(morning())), morning());
-    let sign = |hq: &Hq| hq.view().inbox.agents[&asking()].sign;
-    assert_eq!(sign(&hq), Some(Sign::Done));
-
-    assert_eq!(
-        hq.handle(Input::Mail(fixtures::mail_at(morning())), morning()),
-        [],
-        "no mail is in sight"
-    );
-    assert_eq!(sign(&hq), Some(Sign::Waits));
-    assert_eq!(hq.view().inbox.mail, None);
-
-    assert_eq!(hq.handle(Input::MailEnded, noon()), [Effect::FollowMail]);
-    hq.handle(Input::MailRefused(Refusal::Unreachable), noon());
-    assert_eq!(sign(&hq), Some(Sign::Waits), "it waits still");
-
-    hq.handle(Input::MailRefused(Refusal::NotServed), noon());
-    assert_eq!(sign(&hq), Some(Sign::Done));
-}
-
-#[test]
-fn a_question_whose_session_is_nowhere_has_a_card_over_the_inbox() {
-    let mut hq = Hq::new();
-    let rows = fixtures::snapshot_without_project_at(morning());
-    hq.handle(Input::Review(rows), morning());
-    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
-        filter: Filter::Inbox,
-    });
-    hq.handle(Input::Command(only_what_needs_me), morning());
-
-    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
-
-    let card = hq.view().inbox.mail.clone().expect("a card");
-    assert_eq!(card.messages, 1);
 }
 
 #[test]
@@ -2432,8 +2385,8 @@ fn sees_the_last_message(hq: &mut Hq) -> Vec<Effect> {
     in_the_mail(hq, seen)
 }
 
-/// The same as [`at_my_mail`], with the question to me on the screen.
-fn at_the_question() -> Hq {
+/// The same as [`at_my_mail`], with what it opens on the screen.
+fn sees_my_mail() -> Hq {
     let mut hq = at_my_mail();
     sees_the_last_message(&mut hq);
     hq
@@ -2718,15 +2671,6 @@ fn what_i_type_goes_to_no_terminal_and_to_no_other_question_when_mine_ends() {
 }
 
 #[test]
-fn the_card_of_the_mail_that_waits_leads_to_my_mail() {
-    let made_up = &mut fixtures::MadeUp::default();
-    let mut hq = with_what_agents_ask(fixtures::QuestionsScene::EachKind, made_up);
-    let card = Command::Inbox(InboxCommand::OpenMail);
-    does(&mut hq, Input::Command(card), made_up);
-    assert_eq!(hq.view().front, Screen::WalkieTalkie);
-}
-
-#[test]
 fn the_same_keys_and_escape_go_back_from_the_questions() {
     let made_up = &mut fixtures::MadeUp::default();
     let mut hq = at_the_questions(made_up);
@@ -2973,7 +2917,7 @@ fn reply_of(effects: &[Effect]) -> (RequestNumber, &str) {
     reply
 }
 
-/// How the draft of the question to me stands.
+/// How the one draft of the open safehouse stands.
 fn standing(hq: &Hq) -> Standing {
     let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
     open.replies[0].draft.standing.clone()
@@ -2984,27 +2928,8 @@ fn comes_of(hq: &mut Hq, request: RequestNumber, outcome: AnswerOutcome) -> Vec<
     hq.handle(Input::Replies(answered), morning())
 }
 
-#[test]
-fn an_option_that_i_choose_in_a_safehouse_is_sent_and_says_why_when_it_was_not() {
-    let mut hq = at_the_question();
-    press(&mut hq, "2");
-    assert_eq!(hq.focus(), Focus::Tab);
-
-    let effects = press(&mut hq, "enter");
-
-    let (request, body) = reply_of(&effects);
-    assert_eq!(body, "The leader hands out the numbers");
-    assert_eq!(standing(&hq), Standing::Sending);
-    let reason = "nobody listens".to_owned();
-    let not_asked = AnswerOutcome::NotAsked {
-        reason: reason.clone(),
-    };
-    comes_of(&mut hq, request, not_asked);
-    assert_eq!(standing(&hq), Standing::NotSent { reason });
-}
-
-/// Sends an answer to the question to me of the fixtures, whichever feature I do it in.
-fn sends_an_answer(hq: &mut Hq) -> Vec<Effect> {
+/// Sends a reply to a message of the fixtures, whichever feature I do it in.
+fn sends_a_reply(hq: &mut Hq) -> Vec<Effect> {
     let message: MessageId = "msg-7f3a9c-816".parse().unwrap();
     let write = ReplyCommand::Write {
         message: message.clone(),
@@ -3018,7 +2943,7 @@ fn sends_an_answer(hq: &mut Hq) -> Vec<Effect> {
 #[test]
 fn what_may_be_sent_goes_out_again_once_the_daemon_is_heard_or_after_a_while() {
     let mut hq = at_my_mail();
-    let effects = sends_an_answer(&mut hq);
+    let effects = sends_a_reply(&mut hq);
     let first = reply_of(&effects);
     let not_known = || AnswerOutcome::NotKnown {
         reason: "it gave no answer".to_owned(),
@@ -3032,6 +2957,26 @@ fn what_may_be_sent_goes_out_again_once_the_daemon_is_heard_or_after_a_while() {
     let at = morning() + komrade_hq_replies::ASKS_AGAIN_AFTER;
     assert!(hq.wakes_at().is_some_and(|it| it <= at));
     assert_eq!(reply_of(&hq.handle(Input::TimePassed, at)), first);
+}
+
+#[test]
+fn a_reply_that_i_write_in_a_safehouse_is_sent_and_says_why_when_it_was_not() {
+    let mut hq = sees_my_mail();
+    press(&mut hq, "m");
+    let words = MailText::new("A counter for each partition");
+    in_the_mail(&mut hq, MailCommand::Write { words });
+
+    let effects = press(&mut hq, "enter");
+
+    let (request, body) = reply_of(&effects);
+    assert_eq!(body, "A counter for each partition");
+    assert_eq!(standing(&hq), Standing::Sending);
+    let reason = "nobody listens".to_owned();
+    let not_asked = AnswerOutcome::NotAsked {
+        reason: reason.clone(),
+    };
+    comes_of(&mut hq, request, not_asked);
+    assert_eq!(standing(&hq), Standing::NotSent { reason });
 }
 
 #[test]
@@ -3070,20 +3015,9 @@ fn the_palette_over_the_field_leaves_what_i_write_and_gives_the_keys_back() {
 }
 
 #[test]
-fn an_answer_that_came_after_another_one_is_said_in_a_toast() {
-    let mut hq = at_my_mail();
-    let effects = sends_an_answer(&mut hq);
-    let (request, _) = reply_of(&effects);
-
-    comes_of(&mut hq, request, AnswerOutcome::Sent { closes: None });
-
-    assert_eq!(hq.view().toasts.len(), 1);
-}
-
-#[test]
 fn what_i_let_go_of_is_on_the_clipboard_and_a_toast_says_so() {
     let mut hq = at_my_mail();
-    let effects = sends_an_answer(&mut hq);
+    let effects = sends_a_reply(&mut hq);
     let (request, _) = reply_of(&effects);
     let reason = "it gave no answer".to_owned();
     comes_of(&mut hq, request, AnswerOutcome::NotKnown { reason });
@@ -3100,7 +3034,7 @@ fn what_i_let_go_of_is_on_the_clipboard_and_a_toast_says_so() {
 #[test]
 fn what_was_sent_and_is_damaged_is_said_in_a_toast_and_not_sent_again() {
     let mut hq = at_my_mail();
-    let effects = sends_an_answer(&mut hq);
+    let effects = sends_a_reply(&mut hq);
     let (request, _) = reply_of(&effects);
 
     let reason = "a line is missing".to_owned();
@@ -3109,19 +3043,6 @@ fn what_was_sent_and_is_damaged_is_said_in_a_toast_and_not_sent_again() {
     assert_eq!(hq.view().toasts.len(), 1);
     let heard = hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
     assert!(!heard.iter().any(|it| matches!(it, Effect::Reply { .. })));
-}
-
-#[test]
-fn what_i_chose_is_not_sent_when_i_come_back_from_the_list() {
-    let mut hq = at_the_question();
-    press(&mut hq, "1");
-    let to_the_list = ShellCommand::Tabs(TabCommand::GoToTheList);
-    hq.handle(Input::Command(Command::Shell(to_the_list)), morning());
-    let back = ShellCommand::Show(Screen::WalkieTalkie);
-    hq.handle(Input::Command(Command::Shell(back)), morning());
-
-    let read = Command::Mail(MailCommand::OpenSelected);
-    assert_eq!(hq.command_for("enter"), Some(read));
 }
 
 #[test]
@@ -3160,26 +3081,4 @@ fn the_mail_and_the_inbox_hear_which_factory_i_chose() {
 
     assert!(heard.contains(&Routed::Mail(MailInput::ListWithin(within.clone()))));
     assert!(heard.contains(&Routed::Inbox(InboxInput::ListWithin(within))));
-}
-
-/// The dot of the switch says it, so the card over the inbox does not say it once more.
-#[test]
-fn a_question_in_a_factory_that_is_not_listed_is_on_the_switch_alone() {
-    let mut hq = over_the_fixtures();
-    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
-    hq.handle(sessions, morning());
-    hq.handle(Input::Fleet(fixtures::fleet()), morning());
-    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
-
-    // The card is there under this filter alone.
-    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
-        filter: Filter::Inbox,
-    });
-    hq.handle(Input::Command(only_what_needs_me), morning());
-
-    choose_factory(&mut hq, Some("acme"));
-
-    assert!(!groups(&hq).contains(&"project:platform"));
-    assert_eq!(hq.view().inbox.mail, None);
-    assert!(hq.view().switch.expect("two factories").another_needs_me);
 }

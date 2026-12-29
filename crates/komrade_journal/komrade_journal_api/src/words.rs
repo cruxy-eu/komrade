@@ -125,10 +125,6 @@ where
         Kind::MessageSent { to, of } => {
             let kind = match of {
                 MessageKind::Note => "a note",
-                MessageKind::Question => "a question",
-                MessageKind::TakenBack => "the withdrawal of a question",
-                MessageKind::WentOn => "notice of going on unanswered",
-                MessageKind::Answer => "an answer",
                 MessageKind::Escalation => "an escalation",
                 MessageKind::Unknown => "a message",
             };
@@ -723,8 +719,8 @@ mod tests {
             ),
             (
                 in_safehouse(),
-                sent(MessageKind::Question),
-                "sent a question to tom: msg-7f3a9c-813, in sh-7f3a9c-813",
+                sent(MessageKind::Note),
+                "sent a note to tom: msg-7f3a9c-813, in sh-7f3a9c-813",
             ),
             (
                 in_safehouse(),

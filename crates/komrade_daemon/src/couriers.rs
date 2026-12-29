@@ -5,7 +5,7 @@ use std::sync::Arc;
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{Couriers, Letter, Mailed};
 use komrade_sessions_server::SessionAddresses;
-use komrade_walkie_talkie::{Body, RequestId, Says, SendError, SendMessage, Subject};
+use komrade_walkie_talkie::{Body, Kind, RequestId, SendError, SendMessage, Subject};
 
 use crate::control::Mounted;
 
@@ -42,7 +42,7 @@ impl Couriers for CouriersHere {
             request,
             to: address,
             near: None,
-            says: Says::Note,
+            kind: Kind::Note,
             subject,
             body,
             within: None,
@@ -73,14 +73,11 @@ fn mailed(id: &QuestionId, error: &SendError) -> Mailed {
         // Only a letter to this question has its ID.
         SendError::RequestUsed { .. } => Mailed::Sent,
         SendError::NoAddress
-        | SendError::NotASession
         | SendError::Address { .. }
-        | SendError::GoesBack { .. }
         | SendError::AddressesNotKnown { .. }
         | SendError::NoSuchMessage { .. }
-        | SendError::NotClosed { .. }
-        | SendError::AskedOfAnother { .. }
         | SendError::ToYourself { .. }
+        | SendError::EscalationToMe
         | SendError::NoSuchSafehouse { .. }
         | SendError::SafehouseFull { .. }
         | SendError::MailboxFull { .. }

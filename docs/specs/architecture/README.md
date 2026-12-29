@@ -192,7 +192,7 @@ sequenceDiagram
   A->>M: hook: a tool starts
   M->>H: the session works
   H->>Me: the glyph turns
-  A->>H: mail: a question to tom
+  A->>H: komrade ask: a question to me
   H->>Me: it waits for me
   Me->>H: my answer
   H->>A: handed over at its next tool boundary

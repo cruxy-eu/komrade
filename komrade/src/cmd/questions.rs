@@ -31,10 +31,6 @@ use crate::local_daemon::{ControlPlane, SocketArgs};
 /// How long the agent has to take an answer. Its hook waits for it, so it does at once when it is there.
 const TAKEN_WITHIN: Duration = Duration::from_secs(5);
 
-/// What the list does not have yet.
-const NOT_IN_IT: &str = "What agents ask with `komrade radio ask` is not in this list yet: `komrade radio list \
-                         --waits-for-me` has it.";
-
 /// Arguments for `komrade questions`.
 #[derive(Args)]
 pub struct QuestionsArgs {
@@ -476,7 +472,6 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
         }));
     }
     lines.extend(not_kept(&list.keeping));
-    lines.push(NOT_IN_IT.to_owned());
     lines.join("\n")
 }
 
@@ -810,7 +805,6 @@ q-4k2m9x7a  claude@kp/api  now
 
 Answer with `komrade answer q-4k2m9x7a 1`:";
         assert!(printed.starts_with(expected), "{printed}");
-        assert!(printed.ends_with(NOT_IN_IT), "{printed}");
     }
 
     #[tokio::test]
@@ -1067,8 +1061,8 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             ..OpenQuestions::default()
         };
         let printed = list_text(&unreadable, at);
-        let line = "\n1 question cannot be read by this komrade.\n";
-        assert!(printed.contains(line), "{printed}");
+        let line = "\n1 question cannot be read by this komrade.";
+        assert!(printed.ends_with(line), "{printed}");
         assert!(!printed.contains("No agent waits"), "{printed}");
     }
 }

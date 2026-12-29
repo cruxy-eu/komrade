@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
 
-use crate::message::BareKind;
+use crate::message::Kind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WalkieTalkieEvent {
@@ -27,6 +27,6 @@ pub struct Moved {
     pub safehouse: SafehouseId,
     pub from: Address,
     pub to: Address,
-    pub kind: BareKind,
+    pub kind: Kind,
     pub at: DateTime<Utc>,
 }

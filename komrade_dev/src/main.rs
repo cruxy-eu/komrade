@@ -156,7 +156,6 @@ mod tests {
             kind: SendKind::Note,
             subject: MailText::new("Done"),
             body: MailText::default(),
-            options: vec![],
             near: None,
             r#in: None,
         };
@@ -177,7 +176,7 @@ mod tests {
             send("dev").await;
             let check = Check {
                 request: "check-main".to_owned(),
-                answer_to: None,
+                replies_to: None,
                 then: Then::MarkRead,
                 characters: 24_000,
             };
@@ -190,6 +189,6 @@ mod tests {
         let last = checked.messages.last().unwrap();
         assert_eq!(last.id, to_main.id);
         assert_eq!(last.from.to_string(), "claude@widgets/auth");
-        assert_eq!((mine.unread, mine.waits.len()), (3, 2));
+        assert_eq!((mine.unread, mine.safehouses.len()), (3, 3));
     }
 }

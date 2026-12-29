@@ -9,13 +9,13 @@ use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
-    MyMail, MyMailChange, Newest, NewestChange, Scope, Waiting,
+    MyMail, MyMailChange, Newest, NewestChange, Scope,
 };
 
 use crate::answering::{Answering, Brings, ReplyTo};
 use crate::list::{Filter, List, Listed, Toward};
 use crate::reading::{Knows, QuestionId, Reading};
-use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, ReplyView, Shown};
+use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, Shown};
 
 /// How many safehouses of a workspace are listed.
 const MOST_OF_A_WORKSPACE: usize = 50;
@@ -125,17 +125,6 @@ pub enum MailCommand {
     GoToWorkspace,
     /// Put the keys in the field of a reply.
     Reply(ReplyTo),
-    /// Choose the option with this number, from 1, of the question that I am at, or of the oldest one that waits for me.
-    /// The one that is chosen already is let go of. When the question is not on the screen, it comes there, and nothing is
-    /// chosen.
-    ChooseOption {
-        number: usize,
-    },
-    /// The same of `message`, by a click.
-    ChooseOptionOf {
-        message: MessageId,
-        number: usize,
-    },
     /// This is what the field of the reply holds.
     Write {
         words: MailText,
@@ -182,10 +171,6 @@ pub enum MailEvent {
         safehouse: SafehouseId,
         mark: Mark,
     },
-    /// This is all that waits for me now, the oldest first, wherever it is shown.
-    WaitsForMe(Vec<Waiting>),
-    /// What waits for me is not known any more: the daemon that answers does not serve mail.
-    WaitsNotKnown,
     /// I want to go to this workspace.
     WorkspaceAsked(WorkspaceAddress),
     /// I did this with a reply. The app holds what I have for each message, and hands it back as [`MailInput::Drafts`].
@@ -299,8 +284,6 @@ pub struct MailState {
     /// How many safehouses were opened in this window.
     opened: u64,
     follows: BTreeSet<Scope>,
-    /// What was last said to wait for me, or none while that is not known.
-    waits: Option<Vec<Waiting>>,
     pub(crate) drafts: Drafts,
     /// The reply that I am at.
     pub(crate) answering: Option<Answering>,
@@ -329,7 +312,6 @@ impl MailState {
             lists: BTreeMap::new(),
             workspaces: BTreeMap::new(),
             follows: BTreeSet::new(),
-            waits: None,
             drafts: Drafts::default(),
             answering: None,
             brings: None,
@@ -423,13 +405,11 @@ impl MailState {
         }
         self.renew_the_list();
         self.keep_what_is_open();
-        self.remember_what_waits();
         self.open_at_what_is_unread();
         events.extend(self.leaves_a_reply_that_is_over());
         self.go_on_to_what_came();
         events.extend(self.marks_what_i_look_at());
         self.view.open = self.open_view();
-        events.extend(self.says_what_waits());
         events.extend(self.follows_what_is_in_sight());
         events
     }
@@ -520,8 +500,6 @@ impl MailState {
             }
             MailCommand::GoToWorkspace
             | MailCommand::Reply(_)
-            | MailCommand::ChooseOption { .. }
-            | MailCommand::ChooseOptionOf { .. }
             | MailCommand::Write { .. }
             | MailCommand::Send
             | MailCommand::SendTo { .. }
@@ -567,7 +545,6 @@ impl MailState {
             self.view = MailView::default();
             return;
         };
-        self.view.me = self.mine.as_ref().map(|it| it.me.clone());
         let of_workspace = self.workspace_in_sight();
         let of_workspace = of_workspace.and_then(|it| self.workspaces.get(it));
         let listed = match &shown {
@@ -625,22 +602,6 @@ impl MailState {
         }
     }
 
-    /// An escalation waits until it is read, which is as soon as I see it.
-    fn remember_what_waits(&mut self) {
-        let Some(mine) = &self.mine else {
-            return;
-        };
-        for (id, reading) in &mut self.readings {
-            let waits = mine.waits.iter().filter(|it| it.safehouse == *id);
-            reading.waits(waits.map(|it| it.message.clone()));
-        }
-    }
-
-    /// When the last message of `safehouse` was sent that my mailbox knows of.
-    pub(crate) fn mailbox_knows_up_to(&self, safehouse: &SafehouseId) -> Option<Timestamp> {
-        knows_up_to(self.mine.as_ref()?, safehouse)
-    }
-
     fn open_at_what_is_unread(&mut self) {
         let selected = self.list_in_sight().and_then(List::selected);
         let selected = selected.map(|it| (it.id().clone(), it.unread()));
@@ -682,14 +643,10 @@ impl MailState {
     fn open_view(&self) -> Option<OpenView> {
         let safehouse = self.list_in_sight()?.selected()?.safehouse();
         let reading = self.readings.get(&safehouse.id);
-        let waits = self.mine.iter().flat_map(|it| &it.waits);
-        let waits = waits.filter(|it| it.safehouse == safehouse.id);
-        let waits: Vec<_> = waits.map(|it| it.message.clone()).collect();
         let messages = reading.map(|it| it.messages().clone()).unwrap_or_default();
         let replies = self.replies();
-        let field = self.field(&replies);
-        let is_marked = |it: &&ReplyView| it.is_at != ReplyAt::Elsewhere || waits.len() > 1;
-        let marked = field.as_ref().filter(is_marked);
+        let field = self.field();
+        let marked = field.as_ref().filter(|it| it.is_at == ReplyAt::Field);
         let wrote = messages.iter().filter_map(|it| it.message.as_ref());
         let wrote = wrote.flat_map(|it| [&it.from, &it.to]);
         let take_part = safehouse.with.iter().chain([&safehouse.opened_by.from]);
@@ -707,22 +664,10 @@ impl MailState {
             opens_at: reading.and_then(Reading::opens_at),
             goes_on_at: reading.and_then(Reading::goes_on_at),
             brings: self.brings.clone(),
-            waits,
-            waited: reading.map(|it| it.waited().clone()).unwrap_or_default(),
-            over: self.questions_that_are_over(),
             replies,
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
             window: self.window,
         })
-    }
-
-    fn says_what_waits(&mut self) -> Option<MailEvent> {
-        let waits = self.mine.as_ref().map(|it| it.waits.clone());
-        if waits == self.waits {
-            return None;
-        }
-        self.waits.clone_from(&waits);
-        Some(waits.map_or(MailEvent::WaitsNotKnown, MailEvent::WaitsForMe))
     }
 
     fn follows_what_is_in_sight(&mut self) -> Option<MailEvent> {

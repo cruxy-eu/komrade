@@ -267,11 +267,5 @@ pub enum PullRequestBecame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageKind {
     Note,
-    Question,
-    /// Whoever asked a question needs no answer any more.
-    TakenBack,
-    /// Whoever asked a question went on without an answer.
-    WentOn,
-    Answer,
     Escalation,
 }

@@ -27,18 +27,15 @@ use crate::requests::{
 };
 use crate::scope::{Filed, Scope};
 use crate::text::RequestId;
-use checking::{
-    Checking, Handing, Mailboxes, begin_check, begin_look, hand_on, looked, looked_for_answers,
-};
+use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
-use listing::{Left, Listing, begin_read, listed, read};
+use listing::{Listing, Unread, begin_read, listed, read};
 use marking::{Marking, begin_mark, mark, marked};
-use my_mail::{MyMailbox, Waits, begin_mine, mine_that_wait, my_mail};
+use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
-    GoesOn, GoingOn, Sending, Unsent, Writes, as_writes, begin_send, go_on_in, refused, send_new,
-    sent_before, writer,
+    Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
 
 /// How much there may be of what. I am held by none of the counts.
@@ -52,13 +49,13 @@ pub struct MailConfig {
     pub body_characters: usize,
     pub messages_in_a_safehouse: usize,
     /// Mine takes more: nobody but me makes room in it.
-    pub entries_in_a_mailbox: usize,
+    pub unread_in_a_mailbox: usize,
     /// How many messages a session sends in [`sends_within`](Self::sends_within).
     pub sends: usize,
     pub sends_within: TimeDelta,
     /// How many safehouses one list has.
     pub listed: usize,
-    /// How many of my safehouses in which nothing is left to do are in my mail, the newest ones.
+    /// How many of my safehouses in which nothing is unread are in my mail, the newest ones.
     pub newest_of_mine: usize,
     /// How many messages a listener is told at once at most.
     pub heard: usize,
@@ -66,11 +63,6 @@ pub struct MailConfig {
     pub heard_bytes: usize,
     /// The characters of the last message in a safehouse that a list of mine has.
     pub last_characters: usize,
-    /// The characters of the body of a message that waits for me that my mail has.
-    pub waiting_characters: usize,
-    /// The characters of all those bodies together, as they are read, with those of the questions that went on without me
-    /// after them. They are filled from the oldest on, and once one does not fit, it and every later one is cut to nothing.
-    pub all_waiting_characters: usize,
     pub delivery: DeliveryLimits,
 }
 
@@ -82,7 +74,7 @@ impl Default for MailConfig {
             unreadable_named: 10,
             body_characters: 8_000,
             messages_in_a_safehouse: 200,
-            entries_in_a_mailbox: 500,
+            unread_in_a_mailbox: 500,
             sends: 60,
             sends_within: TimeDelta::minutes(10),
             listed: 200,
@@ -90,8 +82,6 @@ impl Default for MailConfig {
             heard: 100,
             heard_bytes: 1024 * 1024,
             last_characters: 200,
-            waiting_characters: 4_000,
-            all_waiting_characters: 200_000,
             delivery: DeliveryLimits::default(),
         }
     }
@@ -161,8 +151,6 @@ pub enum Wanted {
     ToSend {
         /// Whose mailbox.
         to: Holder,
-        /// Whose mailbox holds the question that this may close.
-        asked: Option<Holder>,
         within: Option<SafehouseId>,
         /// The one who sends.
         reader: Reader,
@@ -204,7 +192,6 @@ pub struct ToSend {
     pub book: Option<MailBook>,
     /// The one of whoever it goes to.
     pub mailbox: Mailbox,
-    pub asked: Option<Mailbox>,
     pub within: Option<Safehouse>,
 }
 
@@ -260,8 +247,8 @@ struct Asked {
 enum Stage {
     /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
     BeforeSending(Unsent),
-    /// Which safehouse the message is in that something goes on from.
-    ToGoOn(GoingOn),
+    /// Which safehouse the message is in that is replied to.
+    ToReply(Replying),
     ToSend(Sending),
     KeepSent {
         request: RequestId,
@@ -273,17 +260,16 @@ enum Stage {
         mine: Mine,
     },
     ToCheck(Checking),
-    ToHandOverAnswers {
-        question: MessageId,
+    ToHandOverReplies {
+        message: MessageId,
         checking: Checking,
         mailboxes: Mailboxes,
     },
     ToLook {
         by: Writer,
-        addresses: Option<AddressBook>,
     },
-    ToLookForAnswers {
-        question: MessageId,
+    ToLookForReplies {
+        message: MessageId,
         by: Writer,
     },
     ToHandOver {
@@ -294,7 +280,7 @@ enum Stage {
     KeepRead {
         checking: Checking,
         checked: CheckedMail,
-        /// Those that were unread: an answer may have been read before.
+        /// Those that were unread: a reply may have been read before.
         first: BTreeSet<MessageId>,
     },
     ToDeliver(Delivering),
@@ -312,7 +298,7 @@ enum Stage {
     ToList(Listing),
     List {
         listing: Listing,
-        left: Left,
+        unread: Unread,
         among: Among,
     },
     ToRead {
@@ -330,23 +316,12 @@ enum Stage {
     ToMine {
         addresses: AddressBook,
     },
-    MineThatWait {
-        mine: MyMailbox,
-    },
-    MineWentOn {
-        waits: Waits,
-        mine: MyMailbox,
-        /// What says that somebody went on, each without its question yet.
-        went_on: Vec<Message>,
-    },
-    MineToDo {
-        waits: Waits,
+    MineUnread {
         mine: MyMailbox,
     },
     MineNewest {
-        waits: Waits,
         mine: MyMailbox,
-        to_do: Vec<InList>,
+        unread: Vec<InList>,
     },
 }
 
@@ -476,21 +451,8 @@ impl WalkieTalkie {
                 actor,
                 addresses,
             }),
-            Request::Ask(question) => match actor {
-                Actor::Me => Step::done(Answer::Sent(Err(SendError::NotASession))),
-                Actor::Session { .. } => begin_send(Unsent {
-                    writes: as_writes(*question),
-                    actor,
-                    addresses,
-                }),
-            },
             Request::Reply(reply) => begin_send(Unsent {
-                writes: Writes::GoesOn(GoesOn::Reply(*reply)),
-                actor,
-                addresses,
-            }),
-            Request::Settle(settle) => begin_send(Unsent {
-                writes: Writes::GoesOn(GoesOn::Settle(*settle)),
+                writes: Writes::Reply(*reply),
                 actor,
                 addresses,
             }),
@@ -516,8 +478,8 @@ impl WalkieTalkie {
                 Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent))),
                 None => send_new(unsent).unwrap_or_else(refused),
             },
-            (Stage::ToGoOn(going_on), Loaded::Safehouse(safehouse)) => {
-                go_on_in(going_on, safehouse).unwrap_or_else(refused)
+            (Stage::ToReply(replying), Loaded::Safehouse(safehouse)) => {
+                reply_in(replying, safehouse).unwrap_or_else(refused)
             }
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
                 let step = self.send(sending, *found, now);
@@ -530,13 +492,13 @@ impl WalkieTalkie {
                 }
             }
             (
-                Stage::ToHandOverAnswers {
-                    question,
+                Stage::ToHandOverReplies {
+                    message,
                     checking,
                     mailboxes,
                 },
                 Loaded::Safehouse(safehouse),
-            ) => self.hand_over_answers(&question, checking, mailboxes, safehouse.as_deref()),
+            ) => self.hand_over_replies(&message, checking, mailboxes, safehouse.as_deref()),
             (Stage::ToDeliver(delivering), Loaded::Mailboxes(mailboxes)) => {
                 self.deliver(delivering, mailboxes, now)
             }
@@ -548,16 +510,15 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.delivered(delivering, mailboxes, give, messages, now),
-            (Stage::ToLook { by, addresses }, Loaded::Mailboxes(mut mailboxes)) => {
-                hand_on(&mut mailboxes, addresses.as_ref());
+            (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {
                     Writer::Me => None,
                     Writer::Session { id } => self.given.get(id),
                 };
                 Step::done(Answer::LookedFor(looked(&by, &mailboxes, given)))
             }
-            (Stage::ToLookForAnswers { question, by }, Loaded::Safehouse(safehouse)) => {
-                let looked = looked_for_answers(&question, &by, safehouse.as_deref());
+            (Stage::ToLookForReplies { message, by }, Loaded::Safehouse(safehouse)) => {
+                let looked = looked_for_replies(&message, &by, safehouse.as_deref());
                 Step::done(Answer::LookedFor(looked))
             }
             (
@@ -577,11 +538,11 @@ impl WalkieTalkie {
             (
                 Stage::List {
                     listing,
-                    left,
+                    unread,
                     among,
                 },
                 Loaded::Safehouses(safehouses),
-            ) => Step::done(Answer::Listed(listed(listing, &left, &among, safehouses))),
+            ) => Step::done(Answer::Listed(listed(listing, &unread, &among, safehouses))),
             (
                 Stage::ToRead {
                     named,
@@ -601,24 +562,13 @@ impl WalkieTalkie {
             }
             (Stage::ToMark(marking), Loaded::Mailbox(mailbox)) => mark(marking, mailbox),
             (Stage::ToMine { addresses }, Loaded::Mailbox(mailbox)) => {
-                mine_that_wait(addresses, mailbox)
+                self.mine_unread(MyMailbox { addresses, mailbox })
             }
-            (Stage::MineThatWait { mine }, Loaded::Messages(messages)) => {
-                self.mine_that_went_on(mine, messages)
+            (Stage::MineUnread { mine }, Loaded::Safehouses(unread)) => {
+                self.mine_newest(mine, unread)
             }
-            (
-                Stage::MineWentOn {
-                    mine,
-                    waits,
-                    went_on,
-                },
-                Loaded::Messages(questions),
-            ) => self.mine_to_do(mine, waits, went_on, questions),
-            (Stage::MineToDo { mine, waits }, Loaded::Safehouses(to_do)) => {
-                self.mine_newest(mine, waits, to_do)
-            }
-            (Stage::MineNewest { mine, waits, to_do }, Loaded::Safehouses(newest)) => {
-                let mine = my_mail(mine, waits, to_do, newest, self.config.newest_of_mine);
+            (Stage::MineNewest { mine, unread }, Loaded::Safehouses(newest)) => {
+                let mine = my_mail(mine, unread, newest, self.config.newest_of_mine);
                 Step::done(Answer::Mine(Ok(mine)))
             }
             (stage, _) => Step::done(stage.failed(&MailStoreError::Unavailable {
@@ -729,12 +679,12 @@ impl Stage {
             Self::KeepRead { .. } | Self::KeepDelivered { .. } => Mine::Untouched,
             // These save nothing.
             Self::BeforeSending(_)
-            | Self::ToGoOn(_)
+            | Self::ToReply(_)
             | Self::ToSend(_)
             | Self::ToCheck(_)
-            | Self::ToHandOverAnswers { .. }
+            | Self::ToHandOverReplies { .. }
             | Self::ToLook { .. }
-            | Self::ToLookForAnswers { .. }
+            | Self::ToLookForReplies { .. }
             | Self::ToHandOver { .. }
             | Self::ToDeliver(_)
             | Self::ToDeliverMessages { .. }
@@ -744,9 +694,7 @@ impl Stage {
             | Self::ToHear(_)
             | Self::ToMark(_)
             | Self::ToMine { .. }
-            | Self::MineThatWait { .. }
-            | Self::MineWentOn { .. }
-            | Self::MineToDo { .. }
+            | Self::MineUnread { .. }
             | Self::MineNewest { .. } => Mine::Untouched,
         }
     }
@@ -775,8 +723,8 @@ impl Stage {
                     }
                 }))
             }
-            Self::ToGoOn(GoingOn { writes, .. }) => {
-                Answer::Sent(Err(not_read(writes.request().clone(), reason)))
+            Self::ToReply(Replying { reply, .. }) => {
+                Answer::Sent(Err(not_read(reply.request, reason)))
             }
             Self::ToSend(Sending { written, .. }) => {
                 Answer::Sent(Err(not_read(written.request().clone(), reason)))
@@ -785,7 +733,7 @@ impl Stage {
                 Answer::Sent(Err(SendError::NotKept { request, reason }))
             }
             Self::ToCheck(_)
-            | Self::ToHandOverAnswers { .. }
+            | Self::ToHandOverReplies { .. }
             | Self::ToHandOver { .. }
             | Self::KeepRead { .. } => Answer::Checked(Err(not_checked(reason))),
             Self::ToDeliver(_) | Self::ToDeliverMessages { .. } | Self::KeepDelivered { .. } => {
@@ -793,7 +741,7 @@ impl Stage {
                     error: not_checked(reason),
                 }))
             }
-            Self::ToLook { .. } | Self::ToLookForAnswers { .. } => {
+            Self::ToLook { .. } | Self::ToLookForReplies { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }
             Self::ToList(_) | Self::List { .. } => {
@@ -805,11 +753,9 @@ impl Stage {
                 MailStoreError::Unreadable { .. } => MarkError::NotRead { reason },
                 MailStoreError::Unavailable { .. } => MarkError::NotMarked { reason },
             })),
-            Self::ToMine { .. }
-            | Self::MineThatWait { .. }
-            | Self::MineWentOn { .. }
-            | Self::MineToDo { .. }
-            | Self::MineNewest { .. } => Answer::Mine(Err(MyMailError::NotRead { reason })),
+            Self::ToMine { .. } | Self::MineUnread { .. } | Self::MineNewest { .. } => {
+                Answer::Mine(Err(MyMailError::NotRead { reason }))
+            }
         }
     }
 }

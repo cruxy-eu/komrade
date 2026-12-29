@@ -198,10 +198,6 @@ fn each_value_in_a_kind() -> Vec<Kind> {
     kinds.extend(
         each![MessageKind:
             MessageKind::Note => MessageKind::Note,
-            MessageKind::Question => MessageKind::Question,
-            MessageKind::TakenBack => MessageKind::TakenBack,
-            MessageKind::WentOn => MessageKind::WentOn,
-            MessageKind::Answer => MessageKind::Answer,
             MessageKind::Escalation => MessageKind::Escalation,
             MessageKind::Unknown => MessageKind::Unknown,
         ]
@@ -311,7 +307,7 @@ fn an_entry_is_one_map_with_its_kind_on_it() {
         }),
         kind: Kind::MessageSent {
             to: "tom".parse().expect("an address"),
-            of: MessageKind::Question,
+            of: MessageKind::Note,
         },
     };
 
@@ -324,7 +320,7 @@ fn an_entry_is_one_map_with_its_kind_on_it() {
             "subject": { "is": "message", "id": "msg-7f3a9c-813", "safehouse": "sh-7f3a9c-813" },
             "kind": "message-sent",
             "to": "tom",
-            "type": "question",
+            "type": "note",
         }),
     );
 }
@@ -616,10 +612,6 @@ fn each_kind_about_a_message_and_what_was_missed() {
     let to = || "tom".parse().expect("an address");
     for (of, called) in [
         (MessageKind::Note, "note"),
-        (MessageKind::Question, "question"),
-        (MessageKind::TakenBack, "taken-back"),
-        (MessageKind::WentOn, "went-on"),
-        (MessageKind::Answer, "answer"),
         (MessageKind::Escalation, "escalation"),
     ] {
         kind_is_written_as(

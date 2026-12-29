@@ -153,10 +153,6 @@ fn kind(kind: &core::Kind) -> api::Kind {
             to: to.clone(),
             of: match of {
                 core::MessageKind::Note => api::MessageKind::Note,
-                core::MessageKind::Question => api::MessageKind::Question,
-                core::MessageKind::TakenBack => api::MessageKind::TakenBack,
-                core::MessageKind::WentOn => api::MessageKind::WentOn,
-                core::MessageKind::Answer => api::MessageKind::Answer,
                 core::MessageKind::Escalation => api::MessageKind::Escalation,
             },
         },
@@ -397,10 +393,6 @@ mod tests {
         }
         for (said, expected) in [
             (core::MessageKind::Note, api::MessageKind::Note),
-            (core::MessageKind::Question, api::MessageKind::Question),
-            (core::MessageKind::TakenBack, api::MessageKind::TakenBack),
-            (core::MessageKind::WentOn, api::MessageKind::WentOn),
-            (core::MessageKind::Answer, api::MessageKind::Answer),
             (core::MessageKind::Escalation, api::MessageKind::Escalation),
         ] {
             let to = || "tom".parse().unwrap();

@@ -1,15 +1,14 @@
 //! The fixtures, taken in as the app takes in what a daemon says.
 
 use komrade_hq_mail::talk::{self, Part, Talk};
-use komrade_hq_mail::{Contact, MailEvent, MailInput, MailState, Shown, fixtures};
+use komrade_hq_mail::{Contact, MailInput, MailState, Shown, fixtures};
 use komrade_hq_shell::Names;
 
 #[test]
 fn the_fixtures_have_mail_for_the_place_and_for_a_workspace() {
     let now = fixtures::as_of();
     let mut mail = MailState::new();
-    let said = mail.handle(MailInput::Mine(fixtures::mine_at(now)), now);
-    assert!(matches!(said.as_slice(), [MailEvent::WaitsForMe(waits)] if waits.len() == 1));
+    mail.handle(MailInput::Mine(fixtures::mine_at(now)), now);
 
     mail.handle(MailInput::InSight(Some(Shown::Place)), now);
     let place = mail.view().list.as_ref().unwrap();
@@ -33,20 +32,8 @@ fn every_safehouse_of_the_fixtures_can_be_opened() {
     mail.handle(MailInput::Mine(fixtures::mine_at(now)), now);
     mail.handle(MailInput::InSight(Some(Shown::Place)), now);
     let open = mail.view().open.clone().unwrap();
-    assert_eq!(open.waits.len(), 1);
 
-    let messages = fixtures::messages_at(&open.id, now).unwrap();
-
-    let question = messages
-        .messages
-        .iter()
-        .filter_map(|it| it.message.as_ref());
-    let question = question.filter(|it| it.asks.as_ref().is_some_and(|it| !it.options.is_empty()));
-    let asked: Vec<_> = question.map(|it| it.id.clone()).collect();
-    assert_eq!(
-        asked, open.waits,
-        "the one that waits has something to choose"
-    );
+    assert!(fixtures::messages_at(&open.id, now).is_some());
     assert_eq!(open.contact, Contact::Connecting);
 }
 
@@ -63,8 +50,6 @@ fn a_talk_of_the_fixtures_has_three_sides_a_group_and_a_block_of_code() {
     let talk = Talk {
         messages: &messages,
         names: &names,
-        me: Some(&me),
-        waited: &Default::default(),
         now: fixtures::as_of(),
         zone: chrono::FixedOffset::east_opt(0).unwrap(),
     };

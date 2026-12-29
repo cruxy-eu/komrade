@@ -4,7 +4,7 @@ use komrade_hq_shell::{
     Binding, Focus, Group, Kind, Named, Offer, Symbol, bound_to, command_for, offered,
 };
 
-use crate::answering::{ReplyTo, option_of};
+use crate::answering::ReplyTo;
 use crate::list::Filter;
 use crate::state::{MailCommand, MailState};
 
@@ -54,22 +54,13 @@ pub const COMMANDS: &[Named<MailCommand, MailState>] = &[
     )
     .with_keys("esc", &["escape"]),
     Named::new(
-        "Answer in my own words",
+        "Reply to a message",
         Group::WalkieTalkie,
         Kind::Acts,
         MailCommand::Reply(ReplyTo::TheNext),
         |mail: &MailState| mail.next_to_reply_to().is_some(),
     )
     .with_keys("M", &["m"]),
-    // It stands for every number, and none of them is for the palette.
-    Named::new(
-        "Choose an answer",
-        Group::WalkieTalkie,
-        Kind::Acts,
-        MailCommand::ChooseOption { number: 1 },
-        |_| false,
-    )
-    .with_keys("1 – 8", &["1"]),
     Named::new(
         "Go to the workspace of the safehouse",
         Group::WalkieTalkie,
@@ -136,20 +127,12 @@ impl MailState {
         if !is_in_sight(self) {
             return None;
         }
-        if self.is_at_a_reply()
-            && matches!(focus, Focus::Commands | Focus::Tab | Focus::TextInPlace)
-        {
-            match key {
-                "enter" => return Some(MailCommand::Send),
-                "escape" => return Some(MailCommand::LeaveReply),
-                _ if self.is_writing() => return None,
-                _ => {}
-            }
-        }
-        let is_in_a_field = matches!(focus, Focus::Text | Focus::TextInPlace);
-        if let Some(number) = option_of(key).filter(|_| !is_in_a_field) {
-            let is_there = self.asks_with_option(number).is_some();
-            return is_there.then_some(MailCommand::ChooseOption { number });
+        if self.is_writing() && matches!(focus, Focus::Commands | Focus::Tab | Focus::TextInPlace) {
+            return match key {
+                "enter" => Some(MailCommand::Send),
+                "escape" => Some(MailCommand::LeaveReply),
+                _ => None,
+            };
         }
         let command =
             command_for(COMMANDS, key, focus).or_else(|| bound_to(&FIELD_KEYS, key, focus))?;

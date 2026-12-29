@@ -5,7 +5,6 @@
 mod listen;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::io::{IsTerminal, Read as _};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,18 +13,15 @@ use backon::{ConstantBuilder, Retryable};
 use clap::{Args, ValueEnum};
 use humantime_serde::re::humantime;
 use komrade_agents::{
-    AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,
-    mail_text, quoted_cell, what_mail_counts_for,
+    LineWidth, MailToRead, MailWriter, RepliedToRead, mail_text, quoted_cell, what_mail_counts_for,
 };
 use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
-use komrade_questions_client as questions;
 use komrade_walkie_talkie_client::{
-    Address, Advice, Ask, Check, CheckError, Checked, Choice, Field, Lacking, ListSafehouses,
-    ListedSafehouse, ListedSafehouses, MailReference, MailText, Message, MessageId,
-    MessageReference, MessagesOf, Only, Opener, Reaches, Read, Reply, SafehouseId, Send, SendError,
-    SendKind, Sent, TakeBack, Then, Timestamp, Undoing, WaitForMail, Waited, WaitsForMain, WentOn,
-    WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Address, Check, CheckError, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses,
+    MailReference, MailText, Message, MessageReference, MessagesOf, Only, Opener, Reaches, Read,
+    Reply, SafehouseId, Send, SendError, SendKind, Sent, Then, Timestamp, WaitForMail, Waited,
+    WaitsForMain, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -50,7 +46,6 @@ const TRIES: usize = 3;
 /// How long a daemon that broke off has to come back before the next try.
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
-use crate::cmd::typed_question::{self as question, AsksArgs};
 pub use listen::{RadioListenArgs, radio_listen};
 
 /// What everything of `komrade radio` takes.
@@ -87,11 +82,6 @@ pub struct RadioSendArgs {
     #[arg(long = "type", value_enum, default_value = "note")]
     pub kind: SentKind,
 
-    /// An answer that a question gives to choose from, and what it leads to, as `main: 0.19 ships with the bug`. Once for
-    /// each, 2 to 8
-    #[arg(long = "option", value_name = "ANSWER: LEADS TO", allow_hyphen_values = true, value_parser = question::text)]
-    pub options: Vec<String>,
-
     /// The safehouse that it goes on in, as `sh-7f3a9c-813`. A new one when it is left out
     #[arg(long = "in")]
     pub within: Option<SafehouseId>,
@@ -99,6 +89,10 @@ pub struct RadioSendArgs {
     /// The ID that an earlier try printed, so that the message is not sent twice
     #[arg(long)]
     pub request: Option<String>,
+
+    /// For the next message that replies to this one
+    #[command(flatten)]
+    pub waits: WaitArgs,
 
     #[command(flatten)]
     pub radio: RadioArgs,
@@ -108,9 +102,7 @@ pub struct RadioSendArgs {
 pub enum SentKind {
     /// It is there to be read
     Note,
-    /// It waits for an answer
-    Question,
-    /// Work stands still until somebody acts
+    /// Work stands still until another agent acts
     Escalation,
 }
 
@@ -164,92 +156,6 @@ impl Until {
         })
         .await;
     }
-}
-
-/// Arguments for `komrade radio ask`.
-#[derive(Args)]
-pub struct RadioAskArgs {
-    /// Who is asked: a session, as `claude@kp/0.19/api`, or `claude@api` for one near you, or the name of the user
-    #[arg(long, required_unless_present = "instead_of")]
-    pub to: Option<String>,
-
-    /// The open question of yours that this one takes the place of, as `msg-7f3a9c-815` or `815`. That one is closed, and
-    /// `--to` may be left out
-    #[arg(long, conflicts_with = "within")]
-    pub instead_of: Option<MessageReference>,
-
-    /// The question, in one line. Without a body it may have more, and a list shows the first one
-    #[arg(required = true)]
-    pub question: Vec<String>,
-
-    /// What else there is to say
-    #[arg(long, conflicts_with = "body_file")]
-    pub body: Option<String>,
-
-    /// The file that holds the body, or `-` for the standard input
-    #[arg(long)]
-    pub body_file: Option<PathBuf>,
-
-    /// The safehouse that it goes on in, as `sh-7f3a9c-813`. A new one when it is left out
-    #[arg(long = "in")]
-    pub within: Option<SafehouseId>,
-
-    #[command(flatten)]
-    pub asks: AsksArgs,
-
-    /// Why you cannot say what each answer leads to
-    #[arg(long, value_name = "WHY", allow_hyphen_values = true, value_parser = question::text)]
-    pub as_it_is: Option<String>,
-
-    /// The ID that an earlier try printed, so that the question is not sent twice
-    #[arg(long)]
-    pub request: Option<String>,
-
-    #[command(flatten)]
-    pub waits: WaitArgs,
-
-    #[command(flatten)]
-    pub radio: RadioArgs,
-}
-
-/// Arguments for `komrade radio take-back`.
-#[derive(Args)]
-pub struct RadioTakeBackArgs {
-    /// The question that you asked, as `msg-7f3a9c-815` or `815`
-    pub question: MessageReference,
-
-    /// Why nobody has to answer it any more
-    #[arg(long, value_name = "WHY", allow_hyphen_values = true, value_parser = question::text)]
-    pub because: Option<String>,
-
-    /// The ID that an earlier try printed, so that it is not said twice
-    #[arg(long)]
-    pub request: Option<String>,
-
-    #[command(flatten)]
-    pub radio: RadioArgs,
-}
-
-/// Arguments for `komrade radio went-on`.
-#[derive(Args)]
-pub struct RadioWentOnArgs {
-    /// The question that you asked, as `msg-7f3a9c-815` or `815`
-    pub question: MessageReference,
-
-    /// What you went on with, as `release/0.19`
-    #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = question::text)]
-    pub with: String,
-
-    /// The number of the answer that it is, when it is one that your question gives
-    #[arg(long, value_name = "NUMBER")]
-    pub took: Option<usize>,
-
-    /// The ID that an earlier try printed, so that it is not said twice
-    #[arg(long)]
-    pub request: Option<String>,
-
-    #[command(flatten)]
-    pub radio: RadioArgs,
 }
 
 /// Arguments for `komrade radio reply`.
@@ -306,10 +212,6 @@ pub struct RadioListArgs {
     /// Those with something unread
     #[arg(long)]
     pub unread: bool,
-
-    /// Those in which somebody waits for an answer or an action
-    #[arg(long)]
-    pub waits_for_me: bool,
 
     #[command(flatten)]
     pub radio: RadioArgs,
@@ -390,23 +292,6 @@ impl Radio {
         self.sent(&send.request, tried, || client.send(send)).await
     }
 
-    async fn ask(&self, ask: &Ask, tried: Tried) -> Result<Sent, CmdError> {
-        let client = self.daemon.walkie_talkie();
-        self.sent(&ask.request, tried, || client.ask(ask)).await
-    }
-
-    async fn take_back(&self, take: &TakeBack, tried: Tried) -> Result<Sent, CmdError> {
-        let client = self.daemon.walkie_talkie();
-        self.sent(&take.request, tried, || client.take_back(take))
-            .await
-    }
-
-    async fn went_on(&self, went_on: &WentOn, tried: Tried) -> Result<Sent, CmdError> {
-        let client = self.daemon.walkie_talkie();
-        self.sent(&went_on.request, tried, || client.went_on(went_on))
-            .await
-    }
-
     async fn reply(&self, reply: &Reply, tried: Tried) -> Result<Sent, CmdError> {
         let client = self.daemon.walkie_talkie();
         self.sent(&reply.request, tried, || client.reply(reply))
@@ -453,29 +338,6 @@ impl Radio {
                     "A message was sent with the request {request} before, and the daemon cannot read it any more: \
                      {reason}. Nothing more was sent."
                 )),
-                refused @ SendError::NotValid {
-                    field: Field::Options,
-                    ..
-                } => CmdError::failed(format!(
-                    "Nothing was sent: {refused}. In `--option` the answer ends at the first `: `, and what it leads to \
-                     follows. One that is part of the answer is written `\\: `."
-                )),
-                SendError::GoesBack { lacks } => {
-                    let cannot_say = match lacks.iter().any(|it| matches!(it, Lacking::WhatAnswersLeadTo { .. })) {
-                        true => " When you cannot say what they lead to, say why with `--as-it-is '<why>'`.",
-                        false => "",
-                    };
-                    CmdError::failed(format!("Nothing was sent: {}.{cannot_say}", question::goes_back(&lacks.iter().map(lacking).collect::<Vec<_>>())))
-                }
-                ref refused @ SendError::Answered { ref answer, .. } => {
-                    CmdError::failed(format!(
-                        "Nothing was sent: {refused}. `komrade radio check` has the answer, or `komrade radio show \
-                         {answer}` when you read it before."
-                    ))
-                }
-                ref refused @ SendError::StaysFinal { .. } => CmdError::failed(format!(
-                    "Nothing was sent: {refused}. Ask again with `--final`."
-                )),
                 refused => CmdError::failed(format!("Nothing was sent: {refused}.")),
             }
             .into()
@@ -494,7 +356,7 @@ impl Radio {
         say: &dyn Fn(&str),
     ) -> Result<Checked, CmdError> {
         let wait = WaitForMail {
-            answer_to: check.answer_to.clone(),
+            replies_to: check.replies_to.clone(),
         };
         let mut patience = first;
         let mut said = None;
@@ -586,14 +448,9 @@ impl Radio {
             Some(_) => self.near().await,
             None => None,
         };
-        let only = [
-            (args.unread, Only::Unread),
-            (args.waits_for_me, Only::WaitsForMe),
-        ];
-        let only = only.into_iter().filter(|(asked, _)| *asked);
         let list = ListSafehouses {
             of: (args.address.clone()).map(|typed| MessagesOf::Typed { typed, near }),
-            only: only.map(|(_, only)| only).collect::<BTreeSet<_>>(),
+            only: args.unread.then_some(Only::Unread).into_iter().collect(),
             most: MOST_LISTED,
         };
         let listed = self.daemon.walkie_talkie().safehouses(&list).await;
@@ -607,8 +464,7 @@ impl Radio {
 fn may_pass(refused: &CheckError) -> bool {
     match refused {
         CheckError::AddressesNotKnown { .. } | CheckError::NotReadNow { .. } => true,
-        CheckError::NoSuchQuestion { .. }
-        | CheckError::NoAnswerComes { .. }
+        CheckError::NotSentByYou { .. }
         | CheckError::NoAddress
         | CheckError::NotValid { .. }
         | CheckError::NotRead { .. } => false,
@@ -627,10 +483,7 @@ fn no_mail(refused: &CheckError) -> CmdError {
         | CheckError::NotReadNow { .. } => {
             format!("It is not known whether mail came: {refused}.")
         }
-        CheckError::NoSuchQuestion { .. }
-        | CheckError::NoAnswerComes { .. }
-        | CheckError::NoAddress
-        | CheckError::NotValid { .. } => {
+        CheckError::NotSentByYou { .. } | CheckError::NoAddress | CheckError::NotValid { .. } => {
             format!("No mail came: {refused}.")
         }
     })
@@ -735,16 +588,10 @@ fn request_id() -> String {
     format!("r-{}", drawn.collect::<String>())
 }
 
-/// Send a message.
-pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
+/// Send a message, and wait for a reply to it when that is asked for.
+pub async fn radio_send(args: RadioSendArgs) -> Result<Heard, CmdError> {
     let body = body(args.body, args.body_file)?;
     let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
-    if radio.reader == Reader::Agent && args.kind == SentKind::Question {
-        bail!(CmdError::failed(
-            "Nothing was sent: an agent asks with `komrade radio ask --to <address> '<question>'`, which takes a body and \
-             `--in` too."
-        ));
-    }
     let (tried, request) = Tried::with(args.request);
     let send = Send {
         request,
@@ -752,100 +599,25 @@ pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
         to: args.to,
         kind: match args.kind {
             SentKind::Note => SendKind::Note,
-            SentKind::Question => SendKind::Question,
             SentKind::Escalation => SendKind::Escalation,
         },
         subject: MailText::new(args.subject),
         body: MailText::new(body),
-        options: args
-            .options
-            .iter()
-            .map(|it| choice(question::choice(it)))
-            .collect(),
         r#in: args.within,
     };
     let sent = radio.send(&send, tried).await?;
-    print(args.radio.output, &sent, || sent_line(&sent))
-}
-
-fn text(text: &questions::QuestionText) -> MailText {
-    MailText::new(text.as_str())
-}
-
-/// What was typed for a question, as the mail has it, and the same for the three after it.
-fn choice(typed: questions::Choice) -> Choice {
-    Choice {
-        answer: text(&typed.answer),
-        leads_to: typed.leads_to.as_ref().map(text),
-    }
-}
-
-fn mail_advice(typed: questions::Advice) -> Advice {
-    match typed {
-        questions::Advice::Recommends { answer, why } => Advice::Recommends {
-            answer,
-            why: why.as_ref().map(text).unwrap_or_default(),
-        },
-        questions::Advice::Nothing { why } => Advice::NoPreference { why: text(&why) },
-        questions::Advice::Unknown => Advice::Unknown,
-    }
-}
-
-fn undoing(typed: questions::Undoing) -> Undoing {
-    match typed {
-        questions::Undoing::CanBeUndone => Undoing::CanBeUndone,
-        questions::Undoing::Final => Undoing::Final,
-        questions::Undoing::Unknown => Undoing::Unknown,
-    }
-}
-
-fn lacking(lacks: &Lacking) -> question::Lacking {
-    match lacks {
-        Lacking::WhatAnswersLeadTo { answers } => question::Lacking::WhatAnswersLeadTo {
-            answers: answers.clone(),
-        },
-        Lacking::Advice => question::Lacking::Advice,
-        Lacking::Unknown => question::Lacking::Unknown,
-    }
-}
-
-/// Ask a question, and wait for the answer when that is asked for.
-pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
-    let unclear = |error| CmdError::failed(format!("Nothing was sent: {error}."));
-    let question = question::question(args.question).map_err(unclear)?;
-    let options: Vec<_> = (args.asks.options.iter())
-        .map(|it| question::choice(it))
-        .collect();
-    let advice = question::advice(&args.asks, &options).map_err(unclear)?;
-    let body = body(args.body, args.body_file)?;
-    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
-    let (tried, request) = Tried::with(args.request);
-    let ask = Ask {
-        request,
-        to: args.to,
-        instead_of: args.instead_of,
-        question: MailText::new(question),
-        body: MailText::new(body),
-        r#in: args.within,
-        options: options.into_iter().map(choice).collect(),
-        advice: advice.map(mail_advice),
-        undoing: question::undoing(&args.asks).map(undoing),
-        holds_up: args.asks.holds_up.map(MailText::new),
-        as_it_is: args.as_it_is.map(MailText::new),
-    };
-    let sent = radio.ask(&ask, tried).await?;
     if !args.waits.wait {
-        print(args.radio.output, &sent, || asked_line(&sent))?;
+        print(args.radio.output, &sent, || sent_line(&sent))?;
         return Ok(Heard::Done);
     }
-    // It is said before the wait, which may be stopped: the question is there whatever comes of it.
+    // It is said before the wait, which may be stopped: the message is there whatever comes of it.
     match args.radio.output {
-        TextOrJson::Text => println!("{}", asked_line(&sent)),
-        TextOrJson::Json => eprintln!("{}", asked_line(&sent)),
+        TextOrJson::Text => println!("{}", sent_line(&sent)),
+        TextOrJson::Json => eprintln!("{}", sent_line(&sent)),
     }
     let check = Check {
         request: request_id(),
-        answer_to: Some(sent.id.clone()),
+        replies_to: Some(sent.id.clone()),
         then: Then::MarkRead,
         characters: CHARACTERS,
     };
@@ -859,22 +631,26 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
         Err(error) => {
             if args.radio.output == TextOrJson::Json {
                 let checked = None;
-                print(TextOrJson::Json, &Asked { sent, checked }, String::new)?;
+                print(
+                    TextOrJson::Json,
+                    &SentAndHeard { sent, checked },
+                    String::new,
+                )?;
             }
             return Err(error);
         }
     };
     let heard = heard(&checked);
     let timeout = args.waits.timeout;
-    let text = answer_text(&checked, &check, timeout, radio.reader, line_width());
+    let text = reply_text(&checked, &check, timeout, radio.reader, line_width());
     let checked = Some(checked);
-    print(args.radio.output, &Asked { sent, checked }, || text)?;
+    print(args.radio.output, &SentAndHeard { sent, checked }, || text)?;
     Ok(heard)
 }
 
-/// What a question that waited for its answer prints as one document.
+/// What a message that waited for a reply prints as one document.
 #[derive(Debug, Serialize)]
-struct Asked {
+struct SentAndHeard {
     sent: Sent,
     /// With no message when the time was over first, and missing when the daemon was not there to say.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -892,37 +668,6 @@ fn heard(checked: &Checked) -> Heard {
         true => Heard::Done,
         false => Heard::NothingInTime,
     }
-}
-
-/// Say that a question of whoever asks needs no answer any more.
-pub async fn radio_take_back(args: RadioTakeBackArgs) -> Result<(), CmdError> {
-    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
-    let (tried, request) = Tried::with(args.request);
-    let take = TakeBack {
-        request,
-        question: args.question,
-        because: args.because.map(MailText::new),
-    };
-    let sent = radio.take_back(&take, tried).await?;
-    print(args.radio.output, &sent, || {
-        closed_line(&sent, "Nobody has to answer it any more")
-    })
-}
-
-/// Say that whoever asks went on without the answer to a question of theirs, and with what.
-pub async fn radio_went_on(args: RadioWentOnArgs) -> Result<(), CmdError> {
-    let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
-    let (tried, request) = Tried::with(args.request);
-    let went_on = WentOn {
-        request,
-        question: args.question,
-        with: MailText::new(args.with),
-        took: args.took,
-    };
-    let sent = radio.went_on(&went_on, tried).await?;
-    print(args.radio.output, &sent, || {
-        closed_line(&sent, "It says what you went on with")
-    })
 }
 
 /// Reply to a message.
@@ -944,7 +689,7 @@ pub async fn radio_check(args: RadioCheckArgs) -> Result<Heard, CmdError> {
     let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
     let check = Check {
         request: args.request.unwrap_or_else(request_id),
-        answer_to: None,
+        replies_to: None,
         then: if args.peek {
             Then::LeaveUnread
         } else {
@@ -1013,7 +758,6 @@ pub async fn radio_list(args: RadioListArgs) -> Result<(), CmdError> {
 /// What stands above the rows of a list and below them, when there is something to say.
 fn around_a_list(listed: &ListedSafehouses, reader: Reader) -> (Option<String>, Option<String>) {
     let above = match reader {
-        // The subject of a question is the question itself.
         Reader::Agent if !listed.safehouses.is_empty() => {
             let openers = listed.safehouses.iter().map(|it| it.opened_by.written_by);
             Some(format!(
@@ -1056,7 +800,7 @@ pub async fn radio_show(args: RadioShowArgs) -> Result<(), CmdError> {
         .map_err(|refused| CmdError::failed(format!("Nothing is shown: {refused}.")))?;
     print(args.radio.output, &read, || {
         let heading = format!("{} in {}.", messages(read.messages.len()), read.id);
-        mail_text(&heading, &to_read(&read.messages, &[]), line_width())
+        mail_text(&heading, &to_read(&read.messages), line_width())
     })
 }
 
@@ -1097,29 +841,8 @@ pub(super) fn body(text: Option<String>, file: Option<PathBuf>) -> Result<String
 /// The facts first, and the theme only closes them: an agent reads this line too.
 fn sent_line(sent: &Sent) -> String {
     let Sent {
-        id,
-        to,
-        reaches,
-        closes,
-        ..
+        id, to, reaches, ..
     } = sent;
-    if let Some(question) = closes {
-        let who_reads = match reaches {
-            Reaches::SessionEnded { .. } => {
-                " That session ended, so the user alone can read the answer."
-            }
-            Reaches::SessionWithoutAddress { .. } => {
-                " That session has no address now, and finds the answer once it has one again."
-            }
-            Reaches::Me
-            | Reaches::Session { .. }
-            | Reaches::NobodyYet
-            | Reaches::WorkspaceEnded
-            | Reaches::NotKnown
-            | Reaches::Unknown => "",
-        };
-        return format!("Answered {question} with {id}, to {to}.{who_reads} Over and out.");
-    }
     match reaches {
         Reaches::Me | Reaches::Unknown => format!("Sent to {to}: {id}. Over."),
         Reaches::Session { session } if matches!(to, Address::Workspace { .. }) => {
@@ -1150,29 +873,6 @@ fn sent_line(sent: &Sent) -> String {
     }
 }
 
-/// What is said of a question that was sent, which may have closed another one.
-fn asked_line(sent: &Sent) -> String {
-    let question = Sent {
-        closes: None,
-        ..sent.clone()
-    };
-    let line = sent_line(&question);
-    match &sent.closes {
-        Some(replaced) => format!("{line}\nIt takes the place of {replaced}, which is closed."),
-        None => line,
-    }
-}
-
-/// What is said of what closed a question of whoever sent it.
-fn closed_line(sent: &Sent, means: &str) -> String {
-    let Sent { id, to, closes, .. } = sent;
-    let question = match closes {
-        Some(question) => question.to_string(),
-        None => "the question".to_owned(),
-    };
-    format!("Closed {question} with {id}, to {to}. {means}. Over and out.")
-}
-
 fn messages(count: usize) -> String {
     match count {
         1 => "1 message".to_owned(),
@@ -1180,8 +880,8 @@ fn messages(count: usize) -> String {
     }
 }
 
-/// The answer that `check` waited for, or that there was none in the time that was given.
-fn answer_text(
+/// The reply that `check` waited for, or that there was none in the time that was given.
+fn reply_text(
     checked: &Checked,
     check: &Check,
     timeout: Option<Duration>,
@@ -1193,7 +893,7 @@ fn answer_text(
     }
     let after = timeout.map(|it| format!(" after {}", humantime::format_duration(it)));
     let mut lines = vec![format!(
-        "No answer{}. The question stays open, and the answer comes with `komrade radio check`.",
+        "No reply{}. When one comes, `komrade radio check` has it.",
         after.unwrap_or_default()
     )];
     lines.extend(notes(checked));
@@ -1201,9 +901,9 @@ fn answer_text(
 }
 
 /// What there is to say of a check that was handed nothing, before it waits: mail that it does not hear of is not waited
-/// for in silence. An answer comes to whoever asked, whatever becomes of the mail of their workspace.
+/// for in silence. A reply comes to whoever wrote, whatever becomes of the mail of their workspace.
 fn before_waiting(checked: &Checked, check: &Check) -> String {
-    match check.answer_to {
+    match check.replies_to {
         Some(_) => String::new(),
         None => notes(checked).join("\n"),
     }
@@ -1264,11 +964,7 @@ fn checked_text(checked: &Checked, check: &Check, reader: Reader, width: LineWid
                 Some(again) if !has_none => format!("{count} for {address}. {again}."),
                 _ => format!("{count} for {address}."),
             };
-            mail_text(
-                &heading,
-                &to_read(&checked.messages, &checked.closed),
-                width,
-            )
+            mail_text(&heading, &to_read(&checked.messages), width)
         }
     };
     if notes.is_empty() {
@@ -1283,15 +979,15 @@ fn workspace_not_known(reason: &str) -> String {
     )
 }
 
-/// Those of `messages` that are `closed` say so. Whoever reads a safehouse sees there what closed a question.
-pub(crate) fn to_read<'a>(messages: &'a [Message], closed: &[MessageId]) -> Vec<MailToRead<'a>> {
+pub(crate) fn to_read(messages: &[Message]) -> Vec<MailToRead<'_>> {
     let to_read = messages.iter().map(|message| MailToRead {
         id: message.id.to_string(),
         safehouse: message.safehouse.to_string(),
-        kind: message.kind.to_string(),
-        in_reply_to: message.in_reply_to.as_ref().map(ToString::to_string),
-        instead_of: message.instead_of.as_ref().map(ToString::to_string),
-        asked_by: message.asked_by.as_ref().map(ToString::to_string),
+        kind: kind(message),
+        in_reply_to: message.in_reply_to.as_ref().map(|it| RepliedToRead {
+            id: it.message.to_string(),
+            from: it.from.to_string(),
+        }),
         from: message.from.to_string(),
         by: mail_writer(message.written_by),
         to: message.to.to_string(),
@@ -1302,38 +998,15 @@ pub(crate) fn to_read<'a>(messages: &'a [Message], closed: &[MessageId]) -> Vec<
             .to_string(),
         subject: message.subject.as_ref().map(MailText::as_str),
         body: message.body.as_str(),
-        asks: asks_to_read(message),
-        is_closed: closed.contains(&message.id),
         cut_of: message.cut.map(|cut| cut.of),
     });
     to_read.collect()
 }
 
-fn asks_to_read(message: &Message) -> AsksToRead<'_> {
-    let Some(asks) = &message.asks else {
-        return AsksToRead::default();
-    };
-    let options = asks.options.iter().map(|it| ChoiceToRead {
-        answer: it.answer.as_str(),
-        leads_to: it.leads_to.as_ref().map(MailText::as_str),
-    });
-    AsksToRead {
-        options: options.collect(),
-        advice: asks.advice.as_ref().map(|advice| match advice {
-            Advice::Recommends { answer, why } => AdviceToRead::Recommends {
-                answer: *answer,
-                why: why.as_str(),
-            },
-            Advice::NoPreference { why } => AdviceToRead::NoPreference { why: why.as_str() },
-            Advice::Unknown => AdviceToRead::Unknown,
-        }),
-        undoing: asks.undoing.map(|undoing| match undoing {
-            Undoing::CanBeUndone => UndoingToRead::CanBeUndone,
-            Undoing::Final => UndoingToRead::Final,
-            Undoing::Unknown => UndoingToRead::Unknown,
-        }),
-        holds_up: asks.holds_up.as_ref().map(MailText::as_str),
-        as_it_is: asks.as_it_is.as_ref().map(MailText::as_str),
+fn kind(message: &Message) -> String {
+    match message.in_reply_to {
+        Some(_) => "reply".to_owned(),
+        None => message.kind.to_string(),
     }
 }
 
@@ -1395,11 +1068,9 @@ fn table(listed: &ListedSafehouses, now: Timestamp, width: LineWidth) -> Table {
 const BETWEEN_COLUMNS: usize = 2;
 
 fn waits(safehouse: &ListedSafehouse) -> String {
-    let question = safehouse.open_question.is_some();
-    match (question, safehouse.unread) {
-        (true, _) => "question".to_owned(),
-        (false, 0) => "-".to_owned(),
-        (false, unread) => format!("{unread} unread"),
+    match safehouse.unread {
+        0 => "-".to_owned(),
+        unread => format!("{unread} unread"),
     }
 }
 
@@ -1427,7 +1098,7 @@ pub fn ago(since: chrono::TimeDelta) -> String {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
 
     use komrade_control_api::{Actor, RunId, Token};
@@ -1441,7 +1112,7 @@ mod tests {
         KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked};
+    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
@@ -1463,11 +1134,8 @@ mod tests {
             written_by: Writer::Agent,
             to: MAIN.parse().unwrap(),
             in_reply_to: None,
-            instead_of: None,
-            asked_by: None,
             subject: Some(text("The port is 7001")),
             body: MailText::default(),
-            asks: None,
             sent_at: Timestamp::UNIX_EPOCH,
             cut: None,
         }
@@ -1484,7 +1152,6 @@ mod tests {
         Checked {
             address: MAIN.parse().unwrap(),
             messages,
-            closed: vec![],
             unreadable: vec![],
             more_unreadable: 0,
             left: 0,
@@ -1500,7 +1167,6 @@ mod tests {
             safehouse: "sh-7f3a9c-813".parse().unwrap(),
             to: to.parse().unwrap(),
             reaches,
-            closes: None,
         }
     }
 
@@ -1511,7 +1177,6 @@ mod tests {
             kind: SendKind::Note,
             subject: text("The port is 7001"),
             body: MailText::default(),
-            options: vec![],
             near: None,
             r#in: None,
         }
@@ -1520,7 +1185,7 @@ mod tests {
     fn check() -> Check {
         Check {
             request: "r-0d4f7b12".to_owned(),
-            answer_to: None,
+            replies_to: None,
             then: Then::MarkRead,
             characters: CHARACTERS,
         }
@@ -1570,127 +1235,26 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_answer_that_closes_a_question_ends_the_exchange() {
-        let session = || "claude@kp/api".parse().unwrap();
-        let answered = |reaches| Sent {
-            closes: Some("msg-7f3a9c-809".parse().unwrap()),
-            ..sent("claude@kp/api", reaches)
-        };
-
-        assert_eq!(
-            sent_line(&answered(Reaches::Session { session: session() })),
-            "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. Over and out."
-        );
-        assert_eq!(
-            sent_line(&answered(Reaches::SessionEnded { session: session() })),
-            "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. That session ended, so the user alone can \
-             read the answer. Over and out."
-        );
-        let without = Reaches::SessionWithoutAddress { session: session() };
-        assert_eq!(
-            sent_line(&answered(without)),
-            "Answered msg-7f3a9c-809 with msg-7f3a9c-813, to claude@kp/api. That session has no address now, and \
-             finds the answer once it has one again. Over and out."
-        );
-        let later = sent(
-            "claude@kp/api",
-            Reaches::SessionEnded { session: session() },
-        );
-        assert_eq!(
-            sent_line(&later),
-            "Sent to claude@kp/api: msg-7f3a9c-813. That session ended, so the user alone can read it. Over."
-        );
-    }
-
     #[tokio::test]
-    async fn a_reply_and_a_question_go_out_with_a_request_that_finds_out_what_became_of_them() {
+    async fn a_reply_goes_out_with_a_request_that_finds_out_what_became_of_it() {
         let (request, reason) = ("r-8f2k1q9z".to_owned(), "the disk is gone".to_owned());
         let torn = daemon(Mail {
             sent: Err(SendError::NotKept { request, reason }),
             ..Mail::default()
         });
         let radio = tuned(&torn, as_session()).await;
-        let ask = Ask {
-            request: "r-8f2k1q9z".to_owned(),
-            question: text("Which base?"),
-            ..question()
-        };
         let reply = Reply {
             request: "r-8f2k1q9z".to_owned(),
             message: "813".parse().unwrap(),
             body: text("On main."),
         };
 
-        let asked = soon(radio.ask(&ask, Tried::Never)).await;
         let replied = soon(radio.reply(&reply, Tried::Never)).await;
 
-        for refused in [asked, replied] {
-            is_said_to_be_maybe_sent(&refused.unwrap_err(), "the disk is gone");
-        }
+        is_said_to_be_maybe_sent(&replied.unwrap_err(), "the disk is gone");
         let sent = torn.asked();
         assert!(sent[0].starts_with("login@kp/main: {"), "{sent:?}");
-        assert!(sent[0].contains(r#""question":"Which base?""#), "{sent:?}");
-        assert!(sent[1].contains(r#""message":"813""#), "{sent:?}");
-    }
-
-    #[tokio::test]
-    async fn a_question_that_goes_back_says_that_nothing_was_sent_and_what_to_say() {
-        let lacks = vec![
-            Lacking::WhatAnswersLeadTo { answers: vec![1] },
-            Lacking::Advice,
-        ];
-        let goes_back = SendError::GoesBack { lacks };
-        let options = (Field::Options, "answers 1 and 2 are the same".to_owned());
-        let answered = SendError::Answered {
-            question: "msg-7f3a9c-813".parse().unwrap(),
-            answer: "msg-7f3a9c-815".parse().unwrap(),
-        };
-        for (refused, says) in [
-            (answered, "`komrade radio show msg-7f3a9c-815`"),
-            (
-                SendError::StaysFinal {
-                    question: "msg-7f3a9c-813".parse().unwrap(),
-                },
-                "Ask again with `--final`",
-            ),
-            (goes_back.clone(), "`--recommend '<answer>: <why>'`"),
-            (goes_back, "`--as-it-is '<why>'`"),
-            (
-                SendError::NotValid {
-                    field: options.0,
-                    reason: options.1,
-                },
-                r"is written `\: `",
-            ),
-        ] {
-            let daemon = daemon(Mail {
-                sent: Err(refused),
-                ..Mail::default()
-            });
-            let radio = tuned(&daemon, as_session()).await;
-            let said = soon(radio.ask(&question(), Tried::Never)).await;
-            let said = said.unwrap_err().to_string();
-            assert!(said.starts_with("Nothing was sent: "), "{said}");
-            assert!(said.contains(says), "{said}");
-        }
-    }
-
-    #[test]
-    fn what_closed_a_question_is_said_and_never_as_its_answer() {
-        let sent = Sent {
-            closes: Some("msg-7f3a9c-815".parse().unwrap()),
-            ..sent("tom", Reaches::Me)
-        };
-
-        let better = asked_line(&sent);
-        let taken = closed_line(&sent, "Nobody has to answer it any more");
-
-        assert!(better.starts_with("Sent to tom"), "{better}");
-        let replaced = "It takes the place of msg-7f3a9c-815, which is closed.";
-        assert!(better.ends_with(replaced), "{better}");
-        assert!(taken.starts_with("Closed msg-7f3a9c-815 with "), "{taken}");
-        assert!(!taken.contains("nswered"), "{taken}");
+        assert!(sent[0].contains(r#""message":"813""#), "{sent:?}");
     }
 
     #[test]
@@ -1768,24 +1332,19 @@ mod tests {
 
     #[test]
     fn a_list_says_what_waits_and_who_else_is_in_it() {
-        let safehouse = |open_question: Option<&str>, unread, minutes| ListedSafehouse {
+        let safehouse = |unread, minutes| ListedSafehouse {
             id: "sh-7f3a9c-813".parse().unwrap(),
             subject: text("Which base?"),
             opened_by: opener("claude@kp/api", Writer::Agent),
             with: vec!["claude@kp/api".parse().unwrap(), "tom".parse().unwrap()],
             messages: 1,
             unread,
-            open_question: open_question.map(|it| it.parse().unwrap()),
             last_at: Timestamp::UNIX_EPOCH - chrono::TimeDelta::minutes(minutes),
             last: None,
         };
         let listed = ListedSafehouses {
             of: "tom".parse().unwrap(),
-            safehouses: vec![
-                safehouse(Some("msg-7f3a9c-813"), 1, 2),
-                safehouse(None, 2, 180),
-                safehouse(None, 0, 3000),
-            ],
+            safehouses: vec![safehouse(1, 2), safehouse(2, 180), safehouse(0, 3000)],
             unreadable: vec![],
             more: false,
             workspace_not_known: None,
@@ -1807,7 +1366,7 @@ mod tests {
         assert_eq!(
             table.rows,
             [
-                row("question", "2m ago"),
+                row("1 unread", "2m ago"),
                 row("2 unread", "3h ago"),
                 row("-", "2d ago")
             ]
@@ -1816,19 +1375,20 @@ mod tests {
 
     #[test]
     fn a_reply_of_mine_is_printed_with_my_words_alone() {
-        let answer = Message {
-            kind: Kind::Answer,
+        let reply = Message {
             from: "tom".parse().unwrap(),
             written_by: Writer::User,
-            in_reply_to: Some("msg-7f3a9c-812".parse().unwrap()),
-            asked_by: Some(MAIN.parse().unwrap()),
+            in_reply_to: Some(RepliedTo {
+                message: "msg-7f3a9c-812".parse().unwrap(),
+                from: MAIN.parse().unwrap(),
+            }),
             subject: None,
             body: text("yes"),
             ..message()
         };
 
         let printed = checked_text(
-            &checked(vec![answer]),
+            &checked(vec![reply]),
             &check(),
             Reader::Agent,
             LineWidth::Any,
@@ -1838,7 +1398,7 @@ mod tests {
         let lines: Vec<_> = printed.lines().collect();
         assert!(
             lines[0].starts_with(
-                "msg-7f3a9c-813  answer to msg-7f3a9c-812 of login@kp/main  from tom (the user)  to login@kp/main  "
+                "msg-7f3a9c-813  reply to msg-7f3a9c-812 of login@kp/main  from tom (the user)  to login@kp/main  "
             ),
             "{printed}"
         );
@@ -1848,7 +1408,7 @@ mod tests {
     /// The subject of a sender never reaches a line of its own, where it would look like a row of komrade.
     #[test]
     fn a_long_subject_is_quoted_and_ends_before_the_edge() {
-        let forged = format!("Done{}sh-7f3a9c-1  question  tom", " ".repeat(120));
+        let forged = format!("Done{}sh-7f3a9c-1  1 unread  tom", " ".repeat(120));
         let listed = ListedSafehouses {
             of: "tom".parse().unwrap(),
             safehouses: vec![ListedSafehouse {
@@ -1858,7 +1418,6 @@ mod tests {
                 with: vec!["claude@kp/api".parse().unwrap()],
                 messages: 1,
                 unread: 1,
-                open_question: None,
                 last_at: Timestamp::UNIX_EPOCH,
                 last: None,
             }],
@@ -1900,7 +1459,6 @@ mod tests {
                 with: vec![],
                 messages: 1,
                 unread: 1,
-                open_question: None,
                 last_at: Timestamp::UNIX_EPOCH,
                 last: None,
             }],
@@ -2222,25 +1780,13 @@ mod tests {
         let agent = agent.daemon;
         let bodies = ["\n", "\t", "\"\\", "👩", "a\n"];
         for (number, body) in (0..15).zip(bodies.iter().cycle()) {
-            // Each answer is another one.
-            let options = (0..8).map(|answer| Choice {
-                answer: text(&format!("{answer}{}", "\"".repeat(79))),
-                leads_to: Some(text(&"\"".repeat(200))),
-            });
-            let ask = Ask {
+            let long = Send {
                 request: format!("request-{number}"),
-                question: text(&"\"".repeat(200)),
+                subject: text(&"\"".repeat(200)),
                 body: MailText::new(body.repeat(10_000)),
-                options: options.collect(),
-                advice: Some(Advice::Recommends {
-                    answer: 8,
-                    why: text(&"\"".repeat(300)),
-                }),
-                undoing: Some(Undoing::CanBeUndone),
-                holds_up: Some(text(&"\"".repeat(200))),
-                ..question()
+                ..to_me()
             };
-            let sent = soon(agent.walkie_talkie().ask(&ask)).await.unwrap();
+            let sent = soon(agent.walkie_talkie().send(&long)).await.unwrap();
             assert!(sent.is_ok(), "{sent:?}");
         }
 
@@ -2300,32 +1846,23 @@ mod tests {
         (agent, mine)
     }
 
-    fn question() -> Ask {
-        Ask {
-            request: "r-8f2k1q9z".to_owned(),
-            to: Some("tom".to_owned()),
-            instead_of: None,
-            question: text("Which base?"),
-            body: MailText::default(),
-            r#in: None,
-            options: vec![],
-            advice: None,
-            undoing: None,
-            holds_up: None,
-            as_it_is: None,
+    fn to_me() -> Send {
+        Send {
+            to: "tom".to_owned(),
+            ..note()
         }
     }
 
     #[tokio::test]
-    async fn the_answer_to_a_question_is_waited_for_over_a_restart_of_the_daemon() {
+    async fn a_reply_is_waited_for_over_a_restart_of_the_daemon() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let store = MemoryMailStore::new();
         let daemon = mail_at(&socket, &store);
         let (agent, mine) = both_at(&socket);
-        let asked = soon(agent.ask(&question(), Tried::Never)).await.unwrap();
+        let asked = soon(agent.send(&to_me(), Tried::Never)).await.unwrap();
         let check = Check {
-            answer_to: Some(asked.id.clone()),
+            replies_to: Some(asked.id.clone()),
             ..check()
         };
         let until = Until::ItIsThere;
@@ -2356,19 +1893,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wait_ends_with_its_time_and_says_that_the_question_stays_open() {
+    async fn a_wait_ends_with_its_time_and_says_how_a_reply_is_had_later() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let _daemon = mail_at(&socket, &MemoryMailStore::new());
         let (agent, mine) = both_at(&socket);
-        let asked = soon(agent.ask(&question(), Tried::Never)).await.unwrap();
+        let asked = soon(agent.send(&to_me(), Tried::Never)).await.unwrap();
         let note = Send {
             to: "claude@kp/api".to_owned(),
             ..note()
         };
         soon(mine.send(&note, Tried::Never)).await.unwrap();
         let check = Check {
-            answer_to: Some(asked.id),
+            replies_to: Some(asked.id),
             ..check()
         };
         let timeout = Duration::from_millis(100);
@@ -2379,10 +1916,10 @@ mod tests {
         let waited = waited.unwrap();
         assert_eq!(heard(&waited), Heard::NothingInTime);
         let timeout = Some(Duration::from_secs(90));
-        let said = answer_text(&waited, &check, timeout, Reader::Agent, LineWidth::Any);
+        let said = reply_text(&waited, &check, timeout, Reader::Agent, LineWidth::Any);
         assert_eq!(
             said,
-            "No answer after 1m 30s. The question stays open, and the answer comes with `komrade radio check`.\n\
+            "No reply after 1m 30s. When one comes, `komrade radio check` has it.\n\
              1 more unread: the next `komrade radio check` has them."
         );
     }
@@ -2508,7 +2045,6 @@ mod tests {
         let refused = soon(radio.list(&RadioListArgs {
             address: Some("tom".to_owned()),
             unread: true,
-            waits_for_me: false,
             radio: RadioArgs {
                 output: TextOrJson::Text,
                 daemon: SocketArgs::default(),
