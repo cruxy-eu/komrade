@@ -216,6 +216,10 @@ pub fn draw(
             pressed_button,
             ..MouseMoveEvent::default()
         };
+        // It opens in a window that has the keys alone.
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .map_err(not_drawn)?;
+        cx.run_until_parked();
         let events = std::iter::once(down.to_platform_input());
         let events = events.chain(up).chain([moves.to_platform_input()]);
         send(&mut cx, window, events)?;
