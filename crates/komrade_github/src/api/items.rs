@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::answer::Author;
+use super::spent::RATE_LIMIT;
 use super::{Item, ItemKind, ItemState, NumberIn, RepositoryName};
 
 /// What is read of either kind.
@@ -52,7 +53,7 @@ pub(super) fn question(number: u64, repositories: &[RepositoryName]) -> Value {
         variables.insert(format!("n{at}"), json!(repository.name));
     }
     json!({
-        "query": format!("query ($number: Int!{parameters}) {{\n{fields}}}\n{ITEM}"),
+        "query": format!("query ($number: Int!{parameters}) {{\n  {RATE_LIMIT}\n{fields}}}\n{ITEM}"),
         "variables": variables,
     })
 }

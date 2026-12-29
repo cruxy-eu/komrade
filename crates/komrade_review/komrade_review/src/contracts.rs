@@ -78,6 +78,9 @@ pub trait PullRequestFeed: Send + Sync {
     fn ask_now(&self) -> impl Future<Output = ()> + Send;
 
     /// What the forge says next, or why it could not be asked.
+    ///
+    /// Each question that the feed asked is in it too, before what the forge answered to it, and also when that answer
+    /// is not: what a question cost is told to nobody else.
     fn next(&self) -> impl Future<Output = Result<FeedNews, Exn<FeedError>>> + Send;
 }
 

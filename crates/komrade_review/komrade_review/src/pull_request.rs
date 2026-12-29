@@ -2,6 +2,7 @@
 
 use komrade_kernel::Repository;
 
+use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::contracts::FeedError;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
@@ -106,6 +107,8 @@ pub enum FeedNews {
     PullRequests(Delivery),
     /// What was merged from the branches that the feed was asked to look for.
     Merges(MergesFound),
+    /// The feed asked its forge something, whether it works or rests.
+    Asked(ForgeAsked),
 }
 
 /// A pull request that its forge says was merged.

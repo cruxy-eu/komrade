@@ -9,6 +9,7 @@ use super::answer::GraphError;
 use super::{AskError, RepositoryName};
 
 const QUERY: &str = "query ($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { cost limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     issueOrPullRequest(number: $number) {
       ... on Issue {
@@ -131,6 +132,7 @@ mod tests {
         let error = GraphError {
             kind: kind.map(str::to_owned),
             message: message.into(),
+            path: Value::Null,
         };
         found(Data { repository: None }, &[error])
     }

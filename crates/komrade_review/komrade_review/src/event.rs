@@ -1,5 +1,6 @@
 //! What review tells without being asked, for whoever the composition root routes it to.
 
+use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::pull_request::Checks;
 use crate::source::SourceStatus;
@@ -111,6 +112,8 @@ pub enum ReviewEvent {
         host: ForgeHost,
         status: SourceStatus,
     },
+    /// A forge was asked something, which cost what it says. It says nothing of any change.
+    ForgeAsked(ForgeAsked),
     /// Review's clone has the head `head` of the change now, and review counted its commits past my read mark.
     HeadFetched { change: ChangeId, head: CommitId },
     /// I read the change, up to the head `head`: the one I had on the screen.

@@ -124,7 +124,7 @@ fn the_whole_list(pull_requests: Vec<OpenPullRequest>) -> Option<ListPage> {
 }
 
 /// The question a round starts with: the first page of both lists, a whole page of each.
-fn first_question(number: u64) -> Effect {
+fn first_question(number: u64, because: AskedBecause) -> Effect {
     let first_page = Page {
         first: PAGE_SIZE,
         after: None,
@@ -135,6 +135,7 @@ fn first_question(number: u64) -> Effect {
             opened: Some(first_page.clone()),
             asking_review: Some(first_page),
         },
+        because,
     })
 }
 
@@ -145,7 +146,10 @@ fn a_feed_that_starts_to_work_asks_for_both_lists_and_delivers_the_whole_set() {
     let gadgets = github.gadgets();
     let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
 
-    assert_eq!(feed.handle(Event::Work, github.at(0)), [first_question(1)]);
+    assert_eq!(
+        feed.handle(Event::Work, github.at(0)),
+        [first_question(1, AskedBecause::BeganToWork)]
+    );
 
     let with_checks = OpenPullRequest {
         checks: CommitChecks {
@@ -246,6 +250,7 @@ fn a_list_that_goes_on_is_asked_for_page_after_page_and_the_other_one_is_not_ask
                 }),
                 asking_review: None,
             },
+            because: AskedBecause::BeganToWork,
         })]
     );
 
@@ -292,6 +297,7 @@ fn no_more_pull_requests_are_read_than_the_limit_and_mine_come_first() {
                 opened: Some(up_to_the_limit.clone()),
                 asking_review: Some(up_to_the_limit),
             },
+            because: AskedBecause::BeganToWork,
         })]
     );
 
@@ -325,6 +331,7 @@ fn no_more_pull_requests_are_read_than_the_limit_and_mine_come_first() {
                 }),
                 asking_review: None,
             },
+            because: AskedBecause::BeganToWork,
         })],
         "one more of mine fits, and three are read already"
     );
@@ -361,7 +368,10 @@ fn a_feed_asks_when_it_starts_to_work_and_when_it_is_asked_now_and_never_twice_a
         asking_review: the_whole_list(Vec::new()),
     };
 
-    assert_eq!(feed.handle(Event::Work, github.at(0)), [first_question(1)]);
+    assert_eq!(
+        feed.handle(Event::Work, github.at(0)),
+        [first_question(1, AskedBecause::BeganToWork)]
+    );
     assert_eq!(
         feed.handle(Event::AskNow, github.at(0)),
         [],
@@ -378,7 +388,7 @@ fn a_feed_asks_when_it_starts_to_work_and_when_it_is_asked_now_and_never_twice_a
     assert_eq!(feed.handle(Event::Work, github.at(1)), []);
     assert_eq!(
         feed.handle(Event::AskNow, github.at(2)),
-        [first_question(2)]
+        [first_question(2, AskedBecause::ToldToAsk)]
     );
     feed.handle(
         Event::Answered {
@@ -389,7 +399,10 @@ fn a_feed_asks_when_it_starts_to_work_and_when_it_is_asked_now_and_never_twice_a
     );
 
     feed.handle(Event::Rest, github.at(3));
-    assert_eq!(feed.handle(Event::Work, github.at(4)), [first_question(3)]);
+    assert_eq!(
+        feed.handle(Event::Work, github.at(4)),
+        [first_question(3, AskedBecause::BeganToWork)]
+    );
 }
 
 #[test]
@@ -413,7 +426,10 @@ fn a_feed_that_is_told_to_rest_gives_up_its_round_and_takes_no_answer_of_it() {
     );
     assert_eq!(answered_too_late, []);
 
-    assert_eq!(feed.handle(Event::Work, github.at(2)), [first_question(2)]);
+    assert_eq!(
+        feed.handle(Event::Work, github.at(2)),
+        [first_question(2, AskedBecause::BeganToWork)]
+    );
     let of_the_round_before = feed.handle(
         Event::Answered {
             question: 1,
@@ -457,7 +473,7 @@ fn github_asking_to_wait_ends_the_round_and_nothing_is_asked_until_that_moment()
     );
     assert_eq!(
         feed.handle(Event::AskNow, github.at(30)),
-        [first_question(2)]
+        [first_question(2, AskedBecause::ToldToAsk)]
     );
 }
 
@@ -478,7 +494,7 @@ fn a_failure_ends_the_round_in_review_s_words_and_the_next_event_asks_again() {
 
     assert_eq!(
         feed.handle(Event::AskNow, github.at(1)),
-        [first_question(2)]
+        [first_question(2, AskedBecause::ToldToAsk)]
     );
     let unreachable = feed.handle(
         Event::Answered {
@@ -536,7 +552,10 @@ fn a_pull_request_that_someone_starts_to_look_at_starts_a_round_unless_one_is_as
         opened: the_whole_list(Vec::new()),
         asking_review: the_whole_list(Vec::new()),
     };
-    assert_eq!(feed.handle(Event::Work, github.at(0)), [first_question(1)]);
+    assert_eq!(
+        feed.handle(Event::Work, github.at(0)),
+        [first_question(1, AskedBecause::BeganToWork)]
+    );
 
     assert_eq!(
         feed.handle(looking_at(&github, &[4]), github.at(0)),
@@ -553,7 +572,7 @@ fn a_pull_request_that_someone_starts_to_look_at_starts_a_round_unless_one_is_as
 
     assert_eq!(
         feed.handle(looking_at(&github, &[4, 5]), github.at(1)),
-        [first_question(2)]
+        [first_question(2, AskedBecause::PullRequestLookedAt)]
     );
     feed.handle(
         Event::Answered {
@@ -575,7 +594,7 @@ fn a_pull_request_that_someone_starts_to_look_at_starts_a_round_unless_one_is_as
     assert_eq!(feed.handle(looking_at(&github, &[]), github.at(2)), []);
     assert_eq!(
         feed.handle(looking_at(&github, &[5]), github.at(3)),
-        [first_question(3)],
+        [first_question(3, AskedBecause::PullRequestLookedAt)],
         "a pull request that someone looks at again joins again"
     );
 }
@@ -587,7 +606,7 @@ fn a_review_screen_asks_github_also_while_the_feed_rests_and_not_while_github_as
 
     assert_eq!(
         feed.handle(looking_at(&github, &[4]), github.at(0)),
-        [first_question(1)]
+        [first_question(1, AskedBecause::PullRequestLookedAt)]
     );
     let until = github.at(10);
     feed.handle(
@@ -604,7 +623,7 @@ fn a_review_screen_asks_github_also_while_the_feed_rests_and_not_while_github_as
     );
     assert_eq!(
         feed.handle(looking_at(&github, &[4, 5, 6]), github.at(10)),
-        [first_question(2)]
+        [first_question(2, AskedBecause::PullRequestLookedAt)]
     );
 }
 
@@ -630,7 +649,9 @@ fn lists(question: u64, opened: Vec<OpenPullRequest>) -> Event {
 /// The branches that the effects ask after, and the number of that question.
 fn asks_after(effects: &[Effect]) -> Option<(u64, Vec<String>)> {
     effects.iter().find_map(|effect| match effect {
-        Effect::AskForMerges { question, branches } => Some((
+        Effect::AskForMerges {
+            question, branches, ..
+        } => Some((
             *question,
             branches.iter().map(|it| it.branch.clone()).collect(),
         )),
@@ -872,7 +893,7 @@ fn a_round_that_has_pages_to_read_when_github_asked_to_wait_asks_for_none_of_the
     );
     assert_eq!(
         feed.handle(Event::AskNow, github.at(10)),
-        [first_question(2)]
+        [first_question(2, AskedBecause::ToldToAsk)]
     );
 }
 
@@ -923,7 +944,7 @@ fn a_feed_that_is_told_to_rest_while_it_is_asked_once_at_rest_asks_for_no_furthe
 
     assert_eq!(
         feed.handle(Event::AskNow, github.at(0)),
-        [first_question(1)]
+        [first_question(1, AskedBecause::ToldToAsk)]
     );
     let page = |question| Event::Answered {
         question,
@@ -964,4 +985,65 @@ fn a_feed_that_is_told_to_rest_while_it_is_asked_once_at_rest_asks_after_no_furt
         answer: Ok(Vec::new()),
     };
     assert_eq!(feed.handle(answered, github.at(1)), []);
+}
+
+/// Why each question among the effects is asked.
+fn reasons(effects: &[Effect]) -> Vec<AskedBecause> {
+    let reason = |effect: &Effect| match effect {
+        Effect::Ask(question) => Some(question.because),
+        Effect::AskForMerges { because, .. } => Some(*because),
+        Effect::Deliver(_) | Effect::DeliverMerges(_) | Effect::Fail(_) => None,
+    };
+    effects.iter().filter_map(reason).collect()
+}
+
+#[test]
+fn every_question_of_a_round_has_the_reason_of_what_began_it() {
+    let github = GitHub::new();
+    let widgets = github.widgets();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    let branches = (0..=BRANCHES_PER_QUESTION)
+        .map(|number| change(&format!("b{number:02}")))
+        .collect();
+    feed.handle(Event::LookForMerges(branches), github.at(0));
+
+    let first_page = feed.handle(looking_at(&github, &[4]), github.at(0));
+    let refreshed_meanwhile = feed.handle(Event::AskNow, github.at(0));
+    let goes_on = Event::Answered {
+        question: 1,
+        answer: Ok(FoundPullRequests {
+            opened: Some(ListPage {
+                pull_requests: vec![github.pull_request(&widgets, 4)],
+                next: Some(Cursor::new(MORE_OPENED)),
+            }),
+            asking_review: None,
+        }),
+    };
+    let second_page = feed.handle(goes_on, github.at(0));
+    let first_branches = feed.handle(lists(2, Vec::new()), github.at(0));
+    let answered = Event::MergesAnswered {
+        question: 3,
+        answer: Ok(Vec::new()),
+    };
+    let other_branches = feed.handle(answered, github.at(0));
+
+    assert_eq!(refreshed_meanwhile, [], "one round is enough for both");
+    for asked in [first_page, second_page, first_branches, other_branches] {
+        assert_eq!(reasons(&asked), [AskedBecause::PullRequestLookedAt]);
+    }
+}
+
+#[test]
+fn branches_that_join_between_two_rounds_are_the_reason_that_they_are_asked_after() {
+    let github = GitHub::new();
+    let mut feed = Feed::new(GitHubFeedConfig::new(github.host()));
+    feed.handle(Event::Work, github.at(0));
+    feed.handle(lists(1, Vec::new()), github.at(0));
+
+    let joined = feed.handle(
+        Event::LookForMerges(BTreeSet::from([change("a")])),
+        github.at(1),
+    );
+
+    assert_eq!(reasons(&joined), [AskedBecause::BranchesJoined]);
 }

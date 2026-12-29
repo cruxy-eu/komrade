@@ -16,6 +16,7 @@
 //! from one run to the next: review says when to [save](Output::SaveKnownPullRequests) one, and starts from
 //! the roots that were [loaded](Input::KnownPullRequestsLoaded). [`ReviewStores`] is every store of review as one type.
 
+mod asked;
 mod change;
 mod changes;
 mod checkout;
@@ -35,6 +36,7 @@ mod stores;
 mod vocabulary;
 mod whole_file;
 
+pub use asked::{AskOutcome, AskedBecause, ForgeAsked, ForgeQuestion, Points};
 pub use change::ChangeId;
 pub use changes::StackPlace;
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};

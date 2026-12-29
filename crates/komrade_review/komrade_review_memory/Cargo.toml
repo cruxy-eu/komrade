@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "The contracts of review and of its inbox in memory: the rows of a source, what a forge knows and what review's clones hold, from what they are told, and its stores"
 
 [dependencies]
+chrono.workspace = true
 exn.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
@@ -15,5 +16,4 @@ komrade_review_inbox.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
-chrono.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

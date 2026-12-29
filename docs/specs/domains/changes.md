@@ -697,6 +697,10 @@ A round starts with one query, which asks for two lists, and for each pull reque
   With no such branch there is no such query.
   A feed that rests asks too when something I do needs to know it, after the branches that it is about alone.
   Without an answer the delivery stands, and the next round asks again.
+- **Each question says what it cost.**
+  Every query also asks GitHub for its own cost and for what is left, which costs nothing itself, and the feed hands that on with why it asked: review says [`ForgeAsked`](../architecture/events.md#the-events-of-review).
+  An answer without it is as good as any, and one that is of no use says it all the same.
+  A question that never left is not said: nobody is signed in, or there is no connection.
 - **When GitHub asks to wait, nothing is asked until that moment**, whichever question it said it to: no next page, no next branches, and no branch that something I do needs.
   A round that still has pages to read is given up, and the branches that are left wait for the next round.
 - **An event while a round runs starts no second round**, and a feed that is told to rest gives its round up.

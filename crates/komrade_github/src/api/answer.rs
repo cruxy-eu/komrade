@@ -6,7 +6,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use exn::{Exn, ResultExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
+use super::spent::{Answer, RATE_LIMIT_NAME, Spent};
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, OpenPullRequest, Pages,
     RepositoryName, StackPlace,
@@ -47,10 +49,17 @@ const RATE_LIMITED: &str = "RATE_LIMITED";
 
 /// The body of an answer to a GraphQL query.
 #[derive(Deserialize)]
-struct Body<T> {
-    data: Option<T>,
+struct Body {
+    data: Option<Value>,
     #[serde(default)]
     errors: Vec<GraphError>,
+}
+
+/// What an answer says that is no refusal.
+pub(super) struct Said<T> {
+    pub(super) data: T,
+    /// What went wrong with a part of it.
+    pub(super) errors: Vec<GraphError>,
 }
 
 /// What GitHub says went wrong with a part of an answer.
@@ -59,10 +68,14 @@ pub(super) struct GraphError {
     #[serde(rename = "type")]
     pub(super) kind: Option<String>,
     pub(super) message: String,
+    /// The names that lead to that part, from the top of the data. Any value is taken: an answer is not lost for it.
+    #[serde(default)]
+    pub(super) path: Value,
 }
 
+/// The data of an answer to the question for the lists.
 #[derive(Deserialize)]
-struct Data {
+pub(super) struct Data {
     opened: Option<List>,
     asking: Option<List>,
 }
@@ -161,50 +174,44 @@ struct Count {
 }
 
 impl Response {
-    /// What this answer says to the question for `pages`, read at `now`.
-    pub(crate) fn read(
+    /// The data of this answer, read at `now`, what GitHub said went wrong next to it, and what the question cost,
+    /// which is also said when the data is not what was asked for.
+    pub(super) fn said<T: DeserializeOwned>(
         &self,
-        pages: &Pages,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
-    ) -> exn::Result<FoundPullRequests, AskError> {
-        let (data, messages) = self.data::<Data>(now, wait_when_unsaid)?;
-        let page = |asked: bool, list: Option<List>| match (asked, list) {
-            (false, _) => Ok(None),
-            (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
-            (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
-                messages: messages.join("; "),
-            })
-            .raise(unreadable())),
+    ) -> Answer<Said<T>> {
+        let (mut data, mut errors) = match self.data(now, wait_when_unsaid) {
+            Ok(it) => it,
+            Err(error) => {
+                return Answer {
+                    found: Err(error),
+                    spent: Spent::NotSaid,
+                };
+            }
         };
-        Ok(FoundPullRequests {
-            opened: page(pages.opened.is_some(), data.opened)?,
-            asking_review: page(pages.asking_review.is_some(), data.asking)?,
-        })
+        let spent = Spent::take_from(&mut data);
+        errors.retain(|error| !error.is_about_the_cost());
+        let data = serde_json::from_value(data)
+            .or_raise(|| UnreadableBody::NotTheJson)
+            .or_raise(unreadable);
+        Answer {
+            found: data.map(|data| Said { data, errors }),
+            spent,
+        }
     }
 
-    /// The data of this answer, read at `now`, and what GitHub said went wrong next to it, in its words, as
-    /// [`data_and_errors`](Self::data_and_errors) reads them.
-    pub(crate) fn data<T: DeserializeOwned>(
-        &self,
-        now: DateTime<Utc>,
-        wait_when_unsaid: Duration,
-    ) -> exn::Result<(T, Vec<String>), AskError> {
-        let (data, errors) = self.data_and_errors(now, wait_when_unsaid)?;
-        Ok((data, errors.into_iter().map(|it| it.message).collect()))
-    }
-
-    /// The data of this answer, read at `now`, and what GitHub said went wrong next to it.
+    /// The data of this answer as it arrived, and what GitHub said went wrong with a part of it.
     ///
     /// GitHub says how long to wait in one of three ways, and they are read in its order:
     /// a `Retry-After`, a rate limit that ran out with the moment it is reset,
     /// and a refusal that names a rate limit and no time, which asks for `wait_when_unsaid`.
     /// It refuses with a status, and also with the status `200` and an error in place of the data.
-    pub(super) fn data_and_errors<T: DeserializeOwned>(
+    fn data(
         &self,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
-    ) -> exn::Result<(T, Vec<GraphError>), AskError> {
+    ) -> exn::Result<(Value, Vec<GraphError>), AskError> {
         match self.status {
             status if (200..300).contains(&status) => {}
             UNAUTHORIZED => return Err(Exn::new(AskError::NotSignedIn)),
@@ -219,7 +226,7 @@ impl Response {
             }
             status => return Err(Exn::new(answered(status))),
         }
-        let body: Body<T> = serde_json::from_slice(&self.body)
+        let body: Body = serde_json::from_slice(&self.body)
             .or_raise(|| UnreadableBody::NotTheJson)
             .or_raise(unreadable)?;
         let Some(data) = body.data else {
@@ -227,9 +234,8 @@ impl Response {
             if let Some(wait) = self.wait(now, wait_when_unsaid, refused_for_a_limit) {
                 return Err(Exn::new(wait));
             }
-            let messages: Vec<String> = body.errors.into_iter().map(|it| it.message).collect();
             return Err(Exn::new(UnreadableBody::Refused {
-                messages: messages.join("; "),
+                messages: messages(&body.errors),
             })
             .raise(AskError::Unreachable {
                 reason: "GitHub refused the question".into(),
@@ -261,6 +267,28 @@ impl Response {
     }
 }
 
+/// The lists that `said` has, of which each that `pages` names has to be there.
+pub(super) fn found(said: Said<Data>, pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+    let page = |asked: bool, list: Option<List>| match (asked, list) {
+        (false, _) => Ok(None),
+        (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
+        (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
+            messages: messages(&said.errors),
+        })
+        .raise(unreadable())),
+    };
+    Ok(FoundPullRequests {
+        opened: page(pages.opened.is_some(), said.data.opened)?,
+        asking_review: page(pages.asking_review.is_some(), said.data.asking)?,
+    })
+}
+
+/// What `errors` say, in the words of GitHub.
+fn messages(errors: &[GraphError]) -> String {
+    let messages: Vec<&str> = errors.iter().map(|it| it.message.as_str()).collect();
+    messages.join("; ")
+}
+
 fn unreadable() -> AskError {
     AskError::Unreachable {
         reason: "GitHub's answer could not be read".into(),
@@ -274,6 +302,11 @@ fn answered(status: u16) -> AskError {
 }
 
 impl GraphError {
+    /// Whether it is the cost alone that went wrong, which nobody asked for.
+    fn is_about_the_cost(&self) -> bool {
+        self.path.get(0).and_then(Value::as_str) == Some(RATE_LIMIT_NAME)
+    }
+
     fn names_a_rate_limit(&self) -> bool {
         self.kind.as_deref() == Some(RATE_LIMITED)
             || self.message.to_lowercase().contains("rate limit")
@@ -358,7 +391,7 @@ fn checks(rollup: Rollup) -> CommitChecks {
 mod tests {
     use chrono::TimeZone;
 
-    use super::super::Page;
+    use super::super::{Budget, Page};
     use super::*;
 
     const WAIT_WHEN_UNSAID: Duration = Duration::from_secs(60);
@@ -368,6 +401,19 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
+    }
+
+    /// What GitHub says of a question that cost one point.
+    const RATE_LIMIT: &str = r#""rateLimit": { "cost": 1, "limit": 5000, "remaining": 4943, "resetAt": "2026-11-30T09:51:53Z" }"#;
+
+    /// What [`RATE_LIMIT`] is read as.
+    fn one_point() -> Spent {
+        let left = Budget {
+            limit: 5000,
+            remaining: 4943,
+            resets_at: Utc.with_ymd_and_hms(2026, 11, 30, 9, 51, 53).unwrap(),
+        };
+        Spent::Points { cost: 1, left }
     }
 
     /// The first page of both lists.
@@ -459,10 +505,61 @@ mod tests {
         }
     }
 
+    /// What `response` answers to the question for `pages`.
+    fn answered(response: &Response, pages: &Pages) -> Answer<FoundPullRequests> {
+        let said = response.said(now(), WAIT_WHEN_UNSAID);
+        said.and_then(|said| found(said, pages))
+    }
+
     fn read(response: &Response, pages: &Pages) -> Result<FoundPullRequests, AskError> {
-        response
-            .read(pages, now(), WAIT_WHEN_UNSAID)
-            .map_err(|error| (*error).clone())
+        let answer = answered(response, pages);
+        answer.found.map_err(|error| (*error).clone())
+    }
+
+    #[test]
+    fn an_answer_is_read_whether_it_says_what_the_question_cost_or_not() {
+        let with = |rate_limit: &str| {
+            let list = list(&[node("OPEN", "null")], None);
+            let body =
+                format!(r#"{{ "data": {{ {rate_limit} "opened": {list}, "asking": {list} }} }}"#);
+            let answer = answered(&answer(OK, &body), &both_lists());
+            (answer.spent, answer.found.expect("the lists are there"))
+        };
+
+        let (said, lists) = with(&format!("{RATE_LIMIT},"));
+        let cost_alone = with(r#""rateLimit": { "cost": 1 },"#);
+        let not_said = with("");
+
+        assert_eq!(said, one_point());
+        assert_eq!(
+            lists.opened,
+            the_page_of(pull_request()),
+            "the pull requests are read next to it"
+        );
+        assert_eq!(cost_alone, (Spent::NotSaid, lists.clone()));
+        assert_eq!(not_said, (Spent::NotSaid, lists));
+    }
+
+    #[test]
+    fn an_answer_that_is_of_no_use_says_what_the_question_cost_all_the_same() {
+        let list = list(&[], None);
+        let one_list_is_missing =
+            format!(r#"{{ "data": {{ {RATE_LIMIT}, "opened": {list}, "asking": null }} }}"#);
+        let not_what_was_asked_for =
+            format!(r#"{{ "data": {{ {RATE_LIMIT}, "opened": 4, "asking": {list} }} }}"#);
+
+        for body in [one_list_is_missing, not_what_was_asked_for] {
+            let answer = answered(&answer(OK, &body), &both_lists());
+            assert_eq!(answer.spent, one_point(), "{body}");
+            assert_eq!(*answer.found.unwrap_err(), unreadable(), "{body}");
+        }
+    }
+
+    fn the_page_of(pull_request: OpenPullRequest) -> Option<ListPage> {
+        Some(ListPage {
+            pull_requests: vec![pull_request],
+            next: None,
+        })
     }
 
     #[test]
@@ -632,13 +729,11 @@ mod tests {
     fn a_token_that_github_does_not_take_is_not_signed_in() {
         const UNAUTHORIZED: u16 = 401;
 
-        assert_eq!(
-            read(
-                &answer(UNAUTHORIZED, r#"{ "message": "Bad credentials" }"#),
-                &both_lists()
-            ),
-            Err(AskError::NotSignedIn)
-        );
+        let refused = answer(UNAUTHORIZED, r#"{ "message": "Bad credentials" }"#);
+        let answer = answered(&refused, &both_lists());
+
+        assert_eq!(*answer.found.unwrap_err(), AskError::NotSignedIn);
+        assert_eq!(answer.spent, Spent::NotSaid, "it was asked");
     }
 
     #[test]

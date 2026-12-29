@@ -7,11 +7,14 @@
 //! each whole, with how its checks stand.
 //! GitHub's REST API would need a search for each list, which it answers with no `ETag`, and then one request
 //! for each pull request and one for the checks of each head.
+//!
+//! Each question also asks what it takes of the points of the login, and each [`Answer`] says it.
 
 mod answer;
 mod client;
 mod items;
 mod merged;
+mod spent;
 mod text;
 mod titles;
 
@@ -20,9 +23,12 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 
 pub use client::{GitHubClient, GitHubClientConfig, GitHubClientError};
+pub use spent::{Answer, Budget, Spent};
 pub use text::ItemText;
 
 /// GitHub as its login sees it: the questions that review's adapter asks.
+///
+/// Each answer says what the question took, also one that failed. One about nothing is answered without asking GitHub.
 pub trait GitHubApi: Send + Sync {
     /// The pages that `pages` names, of the two lists of open pull requests that concern the login:
     /// the ones it opened, and the ones that ask the login itself for a review, and no team it is in.
@@ -30,7 +36,7 @@ pub trait GitHubApi: Send + Sync {
     fn pull_requests(
         &self,
         pages: &Pages,
-    ) -> impl Future<Output = exn::Result<FoundPullRequests, AskError>> + Send;
+    ) -> impl Future<Output = Answer<FoundPullRequests>> + Send;
 
     /// The pull requests that were merged from each of `branches`, [`BRANCHES_PER_QUESTION`] at most: the newest ten
     /// of each, whoever opened them. A branch of a repository that is not there, or that the login cannot read, is not
@@ -38,14 +44,14 @@ pub trait GitHubApi: Send + Sync {
     fn merged_from(
         &self,
         branches: &[HeadBranch],
-    ) -> impl Future<Output = exn::Result<Vec<MergedBranch>, AskError>> + Send;
+    ) -> impl Future<Output = Answer<Vec<MergedBranch>>> + Send;
 
     /// What has `number` in each of `repositories`, a pull request or an issue, in their order.
     fn items(
         &self,
         number: u64,
         repositories: &[RepositoryName],
-    ) -> impl Future<Output = exn::Result<Vec<NumberIn>, AskError>> + Send;
+    ) -> impl Future<Output = Answer<Vec<NumberIn>>> + Send;
 
     /// The open pull requests and issues of `repositories` whose titles have every one of `words`, what changed last
     /// first, as whole words. Of more words than GitHub takes the last ones are left out, so a title may lack them. A
@@ -54,7 +60,7 @@ pub trait GitHubApi: Send + Sync {
         &self,
         words: &[String],
         repositories: &[RepositoryName],
-    ) -> impl Future<Output = exn::Result<TitlesPage, AskError>> + Send;
+    ) -> impl Future<Output = Answer<TitlesPage>> + Send;
 
     /// The text of the pull request or the issue that has `number` in `repository`, or `None` when nothing that the
     /// login may read has it.
@@ -62,7 +68,7 @@ pub trait GitHubApi: Send + Sync {
         &self,
         number: u64,
         repository: &RepositoryName,
-    ) -> impl Future<Output = exn::Result<Option<ItemText>, AskError>> + Send;
+    ) -> impl Future<Output = Answer<Option<ItemText>>> + Send;
 }
 
 /// What has a number in one repository.
